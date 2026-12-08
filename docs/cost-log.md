@@ -10,3 +10,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-A1: milestone 4 spec rows (19), stubs, milestones (wip/06-a1) | general-purpose (opus), worktree | 139K | 22 calls |
 | 2026-12-08 | M4-T: STEP dependency spike, read-only (`docs/briefs/round-06/report-t.md`) | general-purpose (opus) | 121K | 31 calls |
 | 2026-12-08 | M4 review: A1 (spec rows) | Fable review (general-purpose) | 143K | 15 calls; accept with fixes, 2 major (ENG-053 oracle wording, BLD-042 box area) |
+| 2026-12-08 | M4-S: Renode peripheral smoke test, read-only (`docs/briefs/round-06/report-s.md`) | firmware-builder (sonnet) | 140K | 45 calls |
+| 2026-12-08 | M4-A2: ADR 0017 second-order tier, ADR 0018 serial buses (wip/06-a2 a396d09) | general-purpose (opus), worktree | 210K | 43 calls |
