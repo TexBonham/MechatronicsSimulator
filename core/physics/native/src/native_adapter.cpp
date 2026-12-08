@@ -341,7 +341,7 @@ struct NativeAdapter::Engine {
     std::vector<Eigen::Index> shaft_of;          // per neutral body: its transmission when it is a shaft, else -1
     std::vector<std::pair<Eigen::Index, Eigen::Index>> springs;  // (v DOF, -1) or (member, node), spring order
     std::vector<Eigen::Index> payload_bodies;
-    std::vector<std::pair<Eigen::Index, std::size_t>> rope_payloads;  // (free body under world, rope ending at it)
+    std::vector<std::pair<Eigen::Index, std::vector<std::size_t>>> rope_payloads;  // (named payload, its ropes)
     std::vector<Eigen::Index> neutral_dof_to_engine;  // neutral velocity DOF -> engine velocity DOF
     std::vector<kernel::JointDrive> drives;           // this step's drives, input order
     std::vector<Eigen::Index> driven;                 // joints carrying an engine drive (set_joint_drive)
@@ -737,16 +737,34 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
             provider.set_attachment(body, carrier, true, q);
             e->payload_bodies.push_back(body);
         }
-        for (std::size_t r = 0; r < model.ropes.size(); ++r) {
-            const Eigen::Index body = model.ropes[r].to_body;
-            if (body < 0 || static_cast<std::size_t>(body) >= e->neutral_bodies ||
-                std::ranges::find(e->payload_bodies, body) != e->payload_bodies.end()) {
-                continue;
-            }
+        if (!doc.has("rope_payloads")) {
+            throw AdapterError(0, "load: the document has no 'rope_payloads' key; a rope-hung payload is named by the "
+                                  "document, never inferred (DES-050)");
+        }
+        for (const json::Value& p : doc.at("rope_payloads").array("rope_payloads")) {
+            const Eigen::Index body = body_index(p, "rope payload body", e->neutral_bodies, false);
             const eng::Body& hung = item(provider.model().bodies, body);
-            if (hung.joint.type == eng::JointType::Free && hung.parent == -1) {
-                e->rope_payloads.emplace_back(body, r);
+            if (hung.joint.type != eng::JointType::Free || hung.parent != -1) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is not a free body under world");
             }
+            if (std::ranges::find(e->payload_bodies, body) != e->payload_bodies.end()) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is also a welded payload");
+            }
+            for (const auto& listed : e->rope_payloads) {
+                if (listed.first == body) {
+                    throw AdapterError(0, "load: rope payload '" + hung.name + "' listed twice");
+                }
+            }
+            std::vector<std::size_t> hung_ropes;
+            for (std::size_t r = 0; r < model.ropes.size(); ++r) {
+                if (model.ropes[r].to_body == body) {
+                    hung_ropes.push_back(r);
+                }
+            }
+            if (hung_ropes.empty()) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is the load end of no rope");
+            }
+            e->rope_payloads.emplace_back(body, std::move(hung_ropes));
         }
 
         for (const eng::LumpedBeam& beam : model.members) {
@@ -1392,15 +1410,23 @@ void NativeAdapter::disable_constraint(std::size_t constraint) {
 
 namespace {
 
-// A free body under world at a rope's load end is a payload hung on that rope (never welded): its mass changes as a
-// welded payload's does, its release is the rope's, and an attach to a carrier has no rope form.
-Eigen::Index hanging_rope(const std::vector<std::pair<Eigen::Index, std::size_t>>& rope_payloads, std::size_t payload) {
-    for (const auto& [body, rope] : rope_payloads) {
+// A rope payload is named by the document (DES-050): its mass changes as a welded payload's does, its release is
+// every rope ending on it, and an attach to a carrier has no rope form.
+const std::vector<std::size_t>* hanging_ropes(
+    const std::vector<std::pair<Eigen::Index, std::vector<std::size_t>>>& rope_payloads, std::size_t payload) {
+    for (const auto& [body, ropes] : rope_payloads) {
         if (static_cast<std::size_t>(body) == payload) {
-            return static_cast<Eigen::Index>(rope);
+            return &ropes;
         }
     }
-    return -1;
+    return nullptr;
+}
+
+std::string body_label(const eng::MultibodyProvider& provider, std::size_t neutral_bodies, std::size_t body) {
+    if (body < neutral_bodies) {
+        return "body " + std::to_string(body) + " '" + provider.model().bodies[body].name + "'";
+    }
+    return "body " + std::to_string(body);
 }
 
 }  // namespace
@@ -1428,8 +1454,9 @@ void NativeAdapter::release_load(std::size_t load) {
 void NativeAdapter::set_payload_mass(std::size_t payload, double mass) {
     Engine& e = engine("set_payload_mass");
     if (std::ranges::find(e.payload_bodies, index_of(payload)) == e.payload_bodies.end() &&
-        hanging_rope(e.rope_payloads, payload) < 0) {
-        throw AdapterError(e.steps, "set_payload_mass: body " + std::to_string(payload) + " is not a payload");
+        hanging_ropes(e.rope_payloads, payload) == nullptr) {
+        throw AdapterError(e.steps, "set_payload_mass: " + body_label(*e.provider, e.neutral_bodies, payload) +
+                                        " is not a payload the document names");
     }
     try {
         e.provider->set_body_mass(index_of(payload), mass);
@@ -1440,21 +1467,24 @@ void NativeAdapter::set_payload_mass(std::size_t payload, double mass) {
 
 void NativeAdapter::set_payload_attachment(std::size_t payload, std::size_t body) {
     Engine& e = engine("set_payload_attachment");
-    const Eigen::Index rope = hanging_rope(e.rope_payloads, payload);
-    if (rope >= 0) {
+    const std::vector<std::size_t>* ropes = hanging_ropes(e.rope_payloads, payload);
+    if (ropes != nullptr) {
         if (body != kernel::kWorldBody) {
             throw AdapterError(e.steps, "set_payload_attachment: payload " + std::to_string(payload) +
                                             " hangs on a rope; attaching it to a carrier has no rope form");
         }
         try {
-            e.provider->release_rope(rope);
+            for (const std::size_t rope : *ropes) {
+                e.provider->release_rope(index_of(rope));
+            }
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "set_payload_attachment: engine: " + error.cause());
         }
         return;
     }
     if (std::ranges::find(e.payload_bodies, index_of(payload)) == e.payload_bodies.end()) {
-        throw AdapterError(e.steps, "set_payload_attachment: body " + std::to_string(payload) + " is not a payload");
+        throw AdapterError(e.steps, "set_payload_attachment: " + body_label(*e.provider, e.neutral_bodies, payload) +
+                                        " is not a payload the document names");
     }
     Eigen::Index carrier = -1;
     bool attached = false;

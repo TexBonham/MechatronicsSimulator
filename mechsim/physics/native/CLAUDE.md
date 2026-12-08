@@ -32,6 +32,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | `ropes` | Engine fields; world ends -1; attachment damping and friction 0 (neutral rope has none) |
 | `contact` | null without `contacts`; geometries (world -1), material pairs, exclusions + parent-child pairs on non-free joints, slip velocity 1e-4 |
 | `payloads`, `starts` | Body indices; a shaft starts at its driven start / n |
+| `rope_payloads` | Always written: sorted neutral body indices of the `to_body` of every rope with `payload` true (DES-050); each must be a free body under world and not welded, else `UnmappableElementError`; the adapter refuses a document without the key |
 
 ## Section index
 

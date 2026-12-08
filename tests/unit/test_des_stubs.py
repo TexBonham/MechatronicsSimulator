@@ -76,13 +76,6 @@ def test_des_049() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-050")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_050() -> None:
-    """Mass change and release act on the payload a document field names; ropes on one payload release together."""
-    raise NotImplementedError
-
-
 @pytest.mark.req("DES-051")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_051() -> None:

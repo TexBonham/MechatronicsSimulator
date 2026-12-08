@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from mechsim import _core as core
 from mechsim.builder import structure
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import (
@@ -388,3 +389,86 @@ def test_substeps_are_written_and_run_at_h_over_substeps() -> None:
     assert physics.health().steps == 10
     assert physics.outputs().bodies[0].linear_velocity[2] == pytest.approx(-9.81 * 10 * 1e-3, rel=1e-12)
     assert physics.outputs().joint_positions[0] == pytest.approx(-9.81 * 0.5e-3**2 * 20 * 21 / 2, rel=1e-12)
+
+
+def _rope(name: str, to_body: str, x: float, payload: bool) -> dict[str, Any]:
+    return {
+        "name": name,
+        "from_body": "world",
+        "from_point": (f"{x} m", "0 m", "0.7 m"),
+        "to_body": to_body,
+        "to_point": (f"{x} m", "0 m", "0 m"),
+        "segments": 4,
+        "axial_stiffness": "1e5 N",
+        "damping": "200 N*s",
+        "mass_per_length": "0.01 kg/m",
+        "rest_length": "1 m",
+        "payload": payload,
+    }
+
+
+def _named_payload_model() -> PhysicsModel:
+    """A payload `load` hung on two ropes whose to end names it, and a counterweight `weight` on an unnamed rope."""
+    data = pendulum_data()
+    weight = free_body("weight")
+    weight["joint"]["position"] = ("2 m", "0 m", "-0.3 m")
+    data["bodies"] = [*data["bodies"], free_body("load"), weight]
+    data["ropes"] = [
+        _rope("left", "load", -0.2, True),
+        _rope("right", "load", 0.2, True),
+        _rope("counter", "weight", 2.0, False),
+    ]
+    return model_of(data)
+
+
+@pytest.mark.req("DES-050", "PHY-006", "PHY-008")
+def test_des_050() -> None:
+    """The document lists the rope-hung payloads the neutral model names (`Rope.payload`), once each, never a body
+    inferred from topology: the counterweight on the unnamed rope is no payload, its mass change and release are
+    refused naming it, the named payload's mass change is taken, and its release frees both its ropes at once."""
+    model = _named_payload_model()
+    names = [body.name for body in model.bodies]
+    doc = translate(model, step=1e-3).document
+    assert doc["rope_payloads"] == [names.index("load")]
+    unnamed = model_of(
+        {
+            **pendulum_data(),
+            "bodies": [*pendulum_data()["bodies"], free_body("load")],
+            "ropes": [_rope("line", "load", 0.0, False)],
+        }
+    )
+    assert translate(unnamed, step=1e-3).document["rope_payloads"] == []
+
+    prepared = prepare_model(model, None, 1e-3)
+    adapter = core.NativeAdapter()
+    adapter.load(core.PreparedModel(prepared.model_json, "", prepared.version), core.Rate(1000))
+    adapter.step()
+    with pytest.raises(Exception, match="'weight'"):
+        adapter.set_payload_mass(names.index("weight"), 5.0)
+    with pytest.raises(Exception, match="'weight'"):
+        adapter.release_load(names.index("weight"))
+    adapter.set_payload_mass(names.index("load"), 2.0)
+    adapter.step()
+    adapter.release_load(names.index("load"))
+    adapter.step()
+    ropes = adapter.outputs().ropes
+    assert [rope.slack for rope in ropes] == [True, True, False]
+    with pytest.raises(Exception, match="release"):
+        adapter.release_load(names.index("load"))
+
+
+@pytest.mark.req("DES-050", "PHY-019")
+def test_a_named_rope_payload_must_be_a_free_body_under_world_and_not_welded() -> None:
+    model = _named_payload_model()
+    with pytest.raises(UnmappableElementError, match="also welded"):
+        translate(model, payloads={"load": "link"})
+    data = pendulum_data()
+    data["ropes"] = [_rope("line", "link", 0.0, True)]
+    with pytest.raises(UnmappableElementError, match="not a free body under world"):
+        translate(model_of(data))
+    data = pendulum_data()
+    data["bodies"] = [*data["bodies"], free_body("load")]
+    rope = _rope("line", "load", 0.0, True)
+    rope["from_body"], rope["to_body"] = "load", "world"
+    with pytest.raises(ValueError, match="world end as the payload"):
+        model_of({**data, "ropes": [rope]})
