@@ -37,10 +37,12 @@ the `fault:<name>` criterion ref reads them).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import math
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
@@ -591,36 +593,59 @@ def host_build_dir(tree: Path, tick_hz: int, target: str) -> Path:
     return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key(tree)}"
 
 
-@contextlib.contextmanager
-def exclusive_lock(path: Path) -> Iterator[None]:
-    """Hold an exclusive lock on `path` (created if absent) across processes until the block ends; a second holder
-    waits. `fcntl.flock` on POSIX, `msvcrt.locking` on Windows; the lock goes with the process if it dies."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as handle:
+LOCK_WAIT_S = 3600.0
+"""The longest a process waits for a host build lock: far above one host build (minutes), so reaching it means a
+holder is stuck, and the wait ends in an error naming the lock file (invariant 7)."""
+_CONTENTION = (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+
+
+def _try_lock(handle: Any) -> bool:
+    """One non-blocking attempt: True when taken, False on contention; any other failure is raised."""
+    try:
         if sys.platform == "win32":
             import msvcrt
-            import time
 
             handle.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.05)
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
 
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in _CONTENTION:
+            return False
+        raise
+    return True
+
+
+def _unlock(handle: Any) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def exclusive_lock(path: Path, wait: float = LOCK_WAIT_S) -> Iterator[None]:
+    """Hold an exclusive lock on `path` (created if absent) across processes until the block ends; a second holder
+    retries every 50 ms on contention only (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows; the lock goes with
+    the process if it dies) and after `wait` seconds raises `WiringError` naming the lock file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        deadline = time.monotonic() + wait
+        while not _try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise WiringError(f"host build lock {path} still held after {wait:g} s")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(handle)
 
 
 _BUILD_SESSION: list[str] = []

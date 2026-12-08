@@ -13,7 +13,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a writer's branch cancels its superseded run; an integration head (round/**, main, claude/**) is always
+  # verified to the end (W-09).
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/wip/') }}
 
 jobs:
   firmware:

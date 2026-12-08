@@ -1,5 +1,6 @@
-"""The firmware host build lock (TST-045) and the session's whole-case run store (TST-046)."""
+"""The firmware host build lock (TST-045), the session's whole-case run key (TST-046) and the run groups (TST-047)."""
 
+import os
 import subprocess
 import sys
 import textwrap
@@ -8,13 +9,9 @@ from pathlib import Path
 import pytest
 
 from mechsim.testing import core_wiring
-from mechsim.testing.core_driver import CoreDriver, core_services
-from mechsim.testing.core_wiring import set_build_session, shared_build
-from mechsim.testing.runner import Services, run_case
+from mechsim.testing.core_wiring import WiringError, exclusive_lock, set_build_session, shared_build
 from mechsim.testing.schema import ROOT
-from tests.conftest import RUN_LOG, CaseRuns, content_key
-
-PENDULUM_CASE = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
+from tests.conftest import content_key, group_scope, load_groups
 
 # Each child records its arrival, then asks for the build. The builder waits until both children have arrived and
 # then holds the build for 0.5 s, so the second child is at the lock while the first builds: without the lock both
@@ -23,7 +20,7 @@ CHILD = textwrap.dedent(
     """
     import sys, time
     from pathlib import Path
-    from mechsim.testing.core_wiring import set_build_session, shared_build
+    from mechsim.testing.core_wiring import WiringError, exclusive_lock, set_build_session, shared_build
 
     directory, calls, arrivals = (Path(arg) for arg in sys.argv[1:4])
     if sys.argv[4]:
@@ -135,6 +132,37 @@ def test_a_failed_build_leaves_no_stamp(tmp_path: Path, monkeypatch: pytest.Monk
     with pytest.raises(RuntimeError, match="build failed"):
         shared_build(directory, fail)
     assert not directory.with_name("app.done").exists()
+    with exclusive_lock(directory.with_name("app.lock"), wait=0.0):
+        pass
+
+
+@pytest.mark.req("TST-045")
+def test_a_lock_held_past_the_wait_is_an_error_naming_the_file(tmp_path: Path) -> None:
+    lock = tmp_path / "app.lock"
+    expected = r"host build lock .*app\.lock still held after 0\.2 s"
+    with exclusive_lock(lock), pytest.raises(WiringError, match=expected), exclusive_lock(lock, wait=0.2):
+        pass
+    with exclusive_lock(lock, wait=0.0):
+        pass
+
+
+@pytest.mark.req("TST-045")
+def test_a_lock_failure_other_than_contention_is_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    def broken(*args: object) -> None:
+        raise OSError(errno.EBADF, "bad file descriptor")
+
+    if sys.platform == "win32":
+        import msvcrt
+
+        monkeypatch.setattr(msvcrt, "locking", broken)
+    else:
+        import fcntl
+
+        monkeypatch.setattr(fcntl, "flock", broken)
+    with pytest.raises(OSError, match="bad file descriptor"), exclusive_lock(tmp_path / "app.lock"):
+        pass
 
 
 # ===== Content key ==========================================================
@@ -236,30 +264,82 @@ def test_two_paths_share_a_key_only_when_every_referenced_file_matches(tmp_path:
     assert _key(tree, other / "C1_copy.yaml") != _key(tree, case)
 
 
-# ===== Store ================================================================
+# ===== Run groups ===========================================================
+
+GROUP_CONFTEST = textwrap.dedent(
+    """
+    import os
+    import pytest
+    from tests.conftest import pytest_collection_modifyitems, pytest_xdist_make_scheduler
+
+    @pytest.fixture
+    def case_runs():
+        return os.getpid()
+    """
+)
 
 
-@pytest.mark.req("TST-046")
-def test_a_stored_result_equals_a_fresh_run_of_the_pendulum(tmp_path: Path) -> None:
-    """Invariant 4: the result read back from the store is the fresh run's, score for score, with no second run."""
-    store = tmp_path / "store"
-    first = CaseRuns(store).result(PENDULUM_CASE)
-    assert len((store / RUN_LOG).read_text().splitlines()) == 1
-    read = CaseRuns(store).result(PENDULUM_CASE)
-    assert len((store / RUN_LOG).read_text().splitlines()) == 1
-    driver = CoreDriver()
-    fresh = run_case(PENDULUM_CASE, Services(lambda: driver, core_services().builder), None, None)
-    print(f"pendulum score: fresh {fresh.score.status}, stored {read.score.status}")
-    assert read.score == fresh.score
-    assert read.score == first.score
-    assert read.report == fresh.report
-    assert read.metadata == fresh.metadata
+@pytest.mark.req("TST-047")
+def test_two_tests_of_one_group_run_on_one_worker(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "conftest.py").write_text(GROUP_CONFTEST)
+    (project / "pytest.ini").write_text("[pytest]\n")
+    tests = ["def test_grouped_a(case_runs):\n    pass\n", "def test_grouped_b(case_runs):\n    pass\n"]
+    tests += [f"def test_free_{index}():\n    pass\n" for index in range(8)]
+    (project / "test_groups.py").write_text("\n\n".join(tests))
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-n",
+            "2",
+            "--dist",
+            "loadgroup",
+            "-v",
+            "-p",
+            "no:cacheprovider",
+            "--basetemp",
+            str(tmp_path / "base"),
+            "test_groups.py",
+        ],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
+    workers = {}
+    for line in run.stdout.splitlines():
+        for name in ("test_grouped_a", "test_grouped_b"):
+            if f"::{name}" in line and "PASSED" in line:
+                workers[name] = line.split("]")[0]
+    print(f"grouped tests ran on {workers}")
+    assert len(workers) == 2
+    assert workers["test_grouped_a"] == workers["test_grouped_b"]
 
 
-@pytest.mark.req("TST-046")
-def test_get_after_result_in_the_same_process_reuses_the_run_and_its_driver(tmp_path: Path) -> None:
-    runs = CaseRuns(tmp_path / "store")
-    result, driver = runs.get(PENDULUM_CASE)
-    assert runs.result(PENDULUM_CASE) is result
-    assert runs.get(PENDULUM_CASE)[1] is driver
-    assert len((tmp_path / "store" / RUN_LOG).read_text().splitlines()) == 1
+@pytest.mark.req("TST-047")
+def test_a_missing_groups_file_warns_once_and_falls_back_to_one_scope_per_test(tmp_path: Path) -> None:
+    (tmp_path / "gw0.json").write_text('{"t.py::a": "case_runs", "t.py::b": "case_runs"}')
+    with pytest.warns(UserWarning, match="gw1.json") as records:
+        groups = load_groups(tmp_path, ["gw0", "gw1", "gw2"])
+    assert len(records) == 1
+    assert "gw2.json" in str(records[0].message)
+    assert group_scope("t.py::a", groups) == "case_runs"
+    assert group_scope("t.py::b", groups) == "case_runs"
+    assert group_scope("t.py::c", groups) == "t.py::c"
+
+
+@pytest.mark.req("TST-047")
+def test_every_groups_file_present_gives_no_warning_and_an_xdist_suffix_wins(
+    tmp_path: Path, recwarn: pytest.WarningsRecorder
+) -> None:
+    (tmp_path / "gw0.json").write_text('{"t.py::a": "case_runs"}')
+    (tmp_path / "gw1.json").write_text("{}")
+    groups = load_groups(tmp_path, ["gw0", "gw1"])
+    assert len(recwarn) == 0
+    assert group_scope("t.py::a", groups) == "case_runs"
+    assert group_scope("t.py::z@native_gantry", groups) == "native_gantry"

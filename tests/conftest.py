@@ -3,7 +3,7 @@
 import hashlib
 import json
 import os
-import pickle
+import warnings
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,7 @@ from mechsim.design.schema import yaml_loader
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.materials.schema import DATA_DIR
 from mechsim.testing.core_driver import CoreDriver, core_services
-from mechsim.testing.core_wiring import exclusive_lock, set_build_session, tree_key
+from mechsim.testing.core_wiring import set_build_session, tree_key
 from mechsim.testing.runner import RunResult, Services, run_case
 from mechsim.testing.schema import DESIGNS_ROOT, ROOT
 
@@ -45,11 +45,12 @@ def content_key(
     chips: Path = CHIPS_DIR,
     root: Path = ROOT,
 ) -> str:
-    """The run store's key for a whole-case run (TST-045, round 5 ruling 97): a SHA-256 over the case file's bytes,
+    """The session cache's key for a whole-case run (TST-046, round 5 ruling 97): a SHA-256 over the case file's bytes,
     every file in the directory of the design it names (the design file, `integrity.yaml` and anything else beside
     it), the catalog file of every component type the design uses, the shipped materials, the chip directory the
-    firmware names, the firmware tree's identity as the host build cache computes it (`tree_key`), the baseline file
-    the case names, and the sorted binding pairs. The case file's own path is not in it."""
+    firmware names, the firmware tree's identity as the host build cache computes it (`tree_key`: its resolved path,
+    not its content), the baseline file the case names, and the sorted binding pairs. The case file's own path is
+    not in it."""
     digest = hashlib.sha256()
 
     def add(label: str, data: bytes) -> None:
@@ -107,57 +108,28 @@ def content_key(
 class CaseRuns:
     """Whole-case runs shared by the session (brief M3-X2d, TST-046). A run is keyed by `content_key` (the case's
     content, everything it references and the `bindings`, the CLI's `--set` pairs), so two calls with the same
-    content share one run and any differing byte or pair gets its own; no archive is written.
+    content share one run and any differing byte or pair gets its own; no archive is written. `get` gives the run
+    with its live `CoreDriver`, run once per process on first use; the cache lives for one session. Every run appends
+    one line to `<directory>/case-runs.log`, the count the terminal summary prints. Every test that takes
+    `case_runs` is in one run group (`run_group`), so under `-n` its runs happen once per session, not once per
+    worker. A test that needs a run of its own (run-twice determinism, a run into a folder, a run of an edited copy)
+    calls `run_case` itself and never goes through this cache."""
 
-    `get` gives the run with its live `CoreDriver`, run once per process on first use; `result` gives the
-    `RunResult` alone, read from the on-disk store under `store` (pytest's base temp directory shared by every
-    xdist worker) when any process of the session has run that key, else run here. Every run writes its result to
-    the store under an exclusive file lock, once per key. Every test that takes `case_runs` is put in one xdist
-    group (`pytest_collection_modifyitems`), so under `--dist loadgroup` the driver consumers' runs happen once per
-    session, not once per worker. A test that needs a run of its own (run-twice determinism, a run into a folder, a
-    run of an edited copy) calls `run_case` itself and never goes through this cache."""
-
-    def __init__(self, store: Path) -> None:
-        self._store = store
+    def __init__(self, directory: Path) -> None:
+        self._directory = directory
         self._runs: dict[str, tuple[RunResult, CoreDriver]] = {}
-        self._results: dict[str, RunResult] = {}
-
-    def _run(self, key: str, case: Path, bindings: Mapping[str, str] | None) -> tuple[RunResult, CoreDriver]:
-        driver = CoreDriver()
-        services = core_services()
-        result = run_case(case, Services(lambda: driver, services.builder), bindings, None)
-        self._store.mkdir(parents=True, exist_ok=True)
-        with (self._store / RUN_LOG).open("a", encoding="utf-8") as log:
-            log.write(f"{os.getpid()} {key} {case.name}\n")
-        path = self._store / f"{key}.pickle"
-        with exclusive_lock(self._store / f"{key}.lock"):
-            if not path.is_file():
-                partial = path.with_suffix(f".{os.getpid()}.part")
-                partial.write_bytes(pickle.dumps(result))
-                partial.replace(path)
-        return result, driver
 
     def get(self, case: Path, bindings: Mapping[str, str] | None = None) -> tuple[RunResult, CoreDriver]:
         key = content_key(case, bindings)
         if key not in self._runs:
-            self._runs[key] = self._run(key, case, bindings)
+            driver = CoreDriver()
+            services = core_services()
+            result = run_case(case, Services(lambda: driver, services.builder), bindings, None)
+            self._directory.mkdir(parents=True, exist_ok=True)
+            with (self._directory / RUN_LOG).open("a", encoding="utf-8") as log:
+                log.write(f"{os.getpid()} {key} {case.name}\n")
+            self._runs[key] = (result, driver)
         return self._runs[key]
-
-    def result(self, case: Path, bindings: Mapping[str, str] | None = None) -> RunResult:
-        key = content_key(case, bindings)
-        if key in self._runs:
-            return self._runs[key][0]
-        if key not in self._results:
-            path = self._store / f"{key}.pickle"
-            self._store.mkdir(parents=True, exist_ok=True)
-            with exclusive_lock(self._store / f"{key}.run.lock"):
-                if not path.is_file():
-                    self._runs[key] = self._run(key, case, bindings)
-                    return self._runs[key][0]
-            loaded = pickle.loads(path.read_bytes())
-            assert isinstance(loaded, RunResult)
-            self._results[key] = loaded
-        return self._results[key]
 
 
 def shared_temp(factory: pytest.TempPathFactory, config: pytest.Config) -> Path:
@@ -212,12 +184,35 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 GROUPS = "xdist-groups"
 
 
+def load_groups(directory: Path, workers: list[str]) -> dict[str, str]:
+    """The node id -> run group map the workers wrote (`<directory>/<worker>.json`). A worker whose file is missing
+    is one warning naming every missing file; its tests then fall back to one scope each (spread as under `load`)."""
+    groups: dict[str, str] = {}
+    missing: list[str] = []
+    for worker in workers:
+        path = directory / f"{worker}.json"
+        if not path.is_file():
+            missing.append(str(path))
+            continue
+        groups.update(json.loads(path.read_text(encoding="utf-8")))
+    if missing:
+        warnings.warn(f"run groups not written by every worker, missing: {', '.join(missing)}", stacklevel=2)
+    return groups
+
+
+def group_scope(nodeid: str, groups: Mapping[str, str]) -> str:
+    """The scheduling scope of a test: an xdist group suffix if xdist left one, else its run group, else itself."""
+    if "@" in nodeid:
+        return nodeid.rsplit("@", 1)[-1]
+    return groups.get(nodeid, nodeid)
+
+
 def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
-    """`--dist loadgroup` with the groups of `run_group`. xdist 3.8 marks a group by rewriting `Item._nodeid`, which
-    pytest 9.2 no longer reads (its node id is `Item._id`), so its own loadgroup scheduler sees no group and spreads
-    a group's tests over every worker. Each worker writes the groups it collected under the session's base temp
-    directory; this scheduler reads them when it first splits a node id (every worker has collected by then). A test
-    in no group is its own scope, so the rest distribute as under `load`."""
+    """`--dist loadgroup` with the groups of `run_group` (TST-047). xdist 3.8 marks a group by rewriting
+    `Item._nodeid`, which pytest 9.2 no longer reads (its node id is `Item._id`), so its own loadgroup scheduler sees
+    no group and spreads a group's tests over every worker. Each worker writes the groups it collected under the
+    session's base temp directory; this scheduler reads them once, when it first splits a node id (every worker has
+    collected by then). A test in no group is its own scope, so the rest distribute as under `load`."""
     if config.getvalue("dist") != "loadgroup":
         return None
     from xdist.scheduler import LoadScopeScheduling
@@ -230,14 +225,12 @@ def pytest_xdist_make_scheduler(config: pytest.Config, log: Any) -> Any:
             self._groups: dict[str, str] | None = None
 
         def _split_scope(self, nodeid: str) -> str:
-            if "@" in nodeid:
-                return nodeid.rsplit("@", 1)[-1]
             if self._groups is None:
                 self._groups = {}
                 if base is not None:
-                    for path in sorted((base / GROUPS).glob("*.json")):
-                        self._groups.update(json.loads(path.read_text(encoding="utf-8")))
-            return self._groups.get(nodeid, nodeid)
+                    workers = [f"gw{index}" for index in range(self.numnodes)]
+                    self._groups = load_groups(base / GROUPS, workers)
+            return group_scope(nodeid, self._groups)
 
     return RunGroupScheduling(config, log)
 

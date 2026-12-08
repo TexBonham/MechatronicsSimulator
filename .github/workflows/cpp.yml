@@ -13,7 +13,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a writer's branch cancels its superseded run; an integration head (round/**, main, claude/**) is always
+  # verified to the end (W-09).
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/wip/') }}
 
 jobs:
   cpp:
@@ -58,7 +60,8 @@ jobs:
     # MSVC through the VS developer environment (cl, Ninja and CMake on PATH); clang-tidy and the include-boundary
     # grep stay on the Linux job, which already covers every source file.
     runs-on: windows-2022
-    timeout-minutes: 180
+    # 210 until the windows-debug test step is measured at four jobs.
+    timeout-minutes: 210
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1

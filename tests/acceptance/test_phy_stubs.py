@@ -31,8 +31,10 @@ def test_phy_023() -> None:
     (`tests/reference`), every test on the native adapter (the only one), runs in a fresh interpreter and must end with
     no failure and no error. Strict expected failures
     are unconverted stubs, not results, and are listed by the run (PHY-023 row)."""
+    # -n 0: the child is one process whatever the parent's -n, so a CI worker running this test does not start four
+    # more workers of its own.
     run = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/reference", "-q", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "tests/reference", "-q", "-p", "no:cacheprovider", "-n", "0"],
         capture_output=True,
         text=True,
         check=False,
