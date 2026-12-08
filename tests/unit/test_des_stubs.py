@@ -60,3 +60,45 @@ def test_des_024() -> None:
     joint.
     """
     raise NotImplementedError
+
+
+@pytest.mark.req("DES-048")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_048() -> None:
+    """The environment states the air density for drag; absent, no drag is modelled."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-049")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_049() -> None:
+    """A body or a rope may declare drag data or a shape to derive it from; absent, no drag acts on it."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-050")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_050() -> None:
+    """Mass change and release act on the payload a document field names; ropes on one payload release together."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-051")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_051() -> None:
+    """URDF import keeps mesh references relative to the URDF file and reports a missing mesh file."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-052")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_052() -> None:
+    """The chip peripheral-mode vocabulary carries I2C and SPI modes."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-053")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_053() -> None:
+    """The pin-binding table binds a serial bus and rejects an address or chip-select used twice on one bus."""
+    raise NotImplementedError
