@@ -1,6 +1,6 @@
 """The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, every one through
 the facade and nothing else (TST-034, FAC-001). Headless (TST-035). `serve` runs the facade service and the browser
-client (VIE-012). `fea-import` writes FEA results into a design file's calibrations (INT-034).
+client (VIE-012).
 
 Exit status: 0 passed (or every file valid), 1 failed (a criterion failed, or a file is invalid), 2 error (a run error
 or a case that could not run, an unknown file kind, a missing path, a usage error, or no simulation driver wired).
@@ -20,7 +20,6 @@ from typing import TextIO
 from mechsim.facade.files import file_kind
 from mechsim.facade.server import serve
 from mechsim.facade.service import Facade, FacadeError, FacadeServices, default_services
-from mechsim.integrity.fea_import import FeaImportError, import_results
 
 EXIT_PASS = 0
 EXIT_FAIL = 1
@@ -154,21 +153,6 @@ def _serve_command(arguments: argparse.Namespace, services: CliServices | None, 
         return EXIT_PASS
 
 
-# ===== fea-import ======================================================
-
-
-def _fea_import(arguments: argparse.Namespace, out: TextIO, err: TextIO) -> int:
-    """INT-034, INT-035: write each result member's calibration into the design file; any refusal writes nothing."""
-    try:
-        written = import_results(arguments.result, arguments.design)
-    except (FeaImportError, OSError) as error:
-        err.write(f"error: {error}\n")
-        return EXIT_ERROR
-    for member in written:
-        out.write(f"{arguments.design}: calibrated {member} from {arguments.result} (source fea)\n")
-    return EXIT_PASS
-
-
 def _error_text(error: FacadeError) -> str:
     if error.field == "design":
         return f"--design {error.message}"
@@ -197,9 +181,6 @@ def build_parser() -> argparse.ArgumentParser:
     suite.add_argument("--design", type=Path, default=None, help="the cases' design file, <designs>/<name>/design.yaml")
     replay = commands.add_parser("replay", help="print a run's event timeline from its archive")
     replay.add_argument("archive", type=Path)
-    fea = commands.add_parser("fea-import", help="write FEA results into the design's flexible-member calibrations")
-    fea.add_argument("result", type=Path, help="an FEA result file (schemas/fea_result.json)")
-    fea.add_argument("--design", type=Path, required=True, help="the design file to calibrate")
     served = commands.add_parser("serve", help="serve the facade and the browser client on 127.0.0.1")
     served.add_argument("--files-root", type=Path, default=None, help="root that request paths are relative to")
     served.add_argument("--runs", type=Path, default=Path("runs"), help="archive folder for runs (default ./runs)")
@@ -228,8 +209,6 @@ def main(
         except OSError as error:
             stderr.write(f"error: {error}\n")
             return EXIT_ERROR
-    if arguments.command == "fea-import":
-        return _fea_import(arguments, stdout, stderr)
     facade = Facade(services or default_services())
     handlers: dict[str, Callable[[], int]] = {
         "validate": lambda: _validate(arguments.paths, facade, stdout, stderr),

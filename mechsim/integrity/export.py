@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import h5py  # type: ignore[import-untyped]
 import numpy as np
 from ruamel.yaml import YAML
 
@@ -55,6 +56,12 @@ FRAME = "member frame: x from the start to the end node, y and z the section's p
 JOINT_FRAME = (
     "world frame at the instant of the peak: the force and the torque the child body applies to `body` (the joint's "
     "parent) through the joint, the torque about the location, which is the child body's origin (the joint point)"
+)
+NO_JOINTS_NOTE = (
+    "joints and mounts not exported: the recording carries no model kinematics to place the joint reactions"
+)
+ALL_JOINTS_NOTE = (
+    "joints: every recorded joint, run-time payload joints included (no design file named the design's joints)"
 )
 UNITS = {"force": "N", "torque": "N m", "location": "m", "time": "s"}
 MOUNT = "fixed"
@@ -143,6 +150,7 @@ class LoadCase:
     joints: tuple[JointEntry, ...] = ()
     design_blob: str | None = None
     evaluate_from: float | None = None
+    notes: tuple[str, ...] = ()
 
     def to_json(self) -> str:
         data: dict[str, Any] = {
@@ -166,6 +174,7 @@ class LoadCase:
                 for entry in self.entries
             ],
             "run_id": self.run_id,
+            "notes": list(self.notes),
             "units": UNITS,
         }
         return json.dumps(data, sort_keys=True, indent=1)
@@ -174,7 +183,7 @@ class LoadCase:
         buffer = io.StringIO()
         buffer.write(
             f"# design {self.design_name} {self.design_version}; run {self.run_id}; blob {self.design_blob}; "
-            f"evaluate_from {self.evaluate_from}; {FRAME}\n"
+            f"evaluate_from {self.evaluate_from}; {''.join(f'note: {note}; ' for note in self.notes)}{FRAME}\n"
         )
         writer = csv.writer(buffer, lineterminator="\n")
         writer.writerow(CSV_HEADER)
@@ -396,13 +405,20 @@ def load_case(
     first = _first_row(times, evaluate_from)
     entries = _member_entries(raw, times, first, members)
     found = _joint_entries(recording, raw, times, first, members, joints)
-    return LoadCase(design_name, design_version, run_id, entries, found, design_blob, evaluate_from)
+    notes: tuple[str, ...] = ()
+    kinematics = getattr(recording, "kinematics", None)
+    if joints is None and (kinematics is None or len(kinematics.joints) == 0):
+        notes = (NO_JOINTS_NOTE,)
+    elif joints is None:
+        notes = (ALL_JOINTS_NOTE,)
+    return LoadCase(design_name, design_version, run_id, entries, found, design_blob, evaluate_from, notes)
 
 
 def design_joints(archive: Path) -> tuple[str, ...] | None:
-    """The joint names of the design file the archive records (D3), in file order; None when there is no archive or
-    it records no design file."""
-    if not archive.is_file():
+    """The joint names of the design file the archive records (D3), in file order; None when there is no archive, it
+    is not an HDF5 run archive (the `Archiver` protocol does not fix the format: another archiver's file records no
+    design for the export to read), or it records no design file. An HDF5 archive that cannot be read is an error."""
+    if not archive.is_file() or not h5py.is_hdf5(archive):
         return None
     try:
         with RunArchive(archive) as stored:

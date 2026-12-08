@@ -15,11 +15,10 @@ import numpy as np
 import pytest
 from ruamel.yaml import YAML
 
-from mechsim.cli import main
 from mechsim.design.schema import blob_hash, load_design
 from mechsim.integrity import fea_import
-from mechsim.integrity.export import load_case, write_beside
-from mechsim.integrity.fea_import import FeaImportError, import_results
+from mechsim.integrity.export import ALL_JOINTS_NOTE, NO_JOINTS_NOTE, design_joints, load_case, write_beside
+from mechsim.integrity.fea_import import FeaImportError, import_results, main
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.table import IntegrityReport
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, RecordArchiveReader, core_builder, core_services
@@ -614,23 +613,109 @@ def test_the_committed_schema_is_fresh_and_takes_a_result_file(tmp_path: Path) -
 
 
 @pytest.mark.req("INT-034", "INT-035")
-def test_the_cli_imports_and_refuses_a_mismatched_version(tmp_path: Path) -> None:
+def test_the_module_entry_point_imports_and_refuses_a_mismatched_version(tmp_path: Path) -> None:
     design = _cantilever(tmp_path)
     out, err = StringIO(), StringIO()
-    status = main(
-        ["fea-import", str(_result(tmp_path, _closed_form_member())), "--design", str(design)], out=out, err=err
-    )
+    status = main([str(_result(tmp_path, _closed_form_member())), "--design", str(design)], out=out, err=err)
     assert (status, err.getvalue()) == (0, "")
     assert "calibrated bar" in out.getvalue()
     before = design.read_bytes()
     out, err = StringIO(), StringIO()
-    status = main(
-        ["fea-import", str(_result(tmp_path, _closed_form_member(), "2.0.0")), "--design", str(design)],
-        out=out,
-        err=err,
-    )
+    status = main([str(_result(tmp_path, _closed_form_member(), "2.0.0")), "--design", str(design)], out=out, err=err)
     assert status == 2
+    assert err.getvalue().startswith("error: ")
     assert "design version 2.0.0" in err.getvalue()
     assert "version 1.0.0" in err.getvalue()
     assert design.read_bytes() == before
-    assert main(["fea-import", str(tmp_path / "none.yaml"), "--design", str(design)], out=out, err=err) == 2
+    assert main([str(tmp_path / "none.yaml"), "--design", str(design)], out=out, err=err) == 2
+    assert main([str(tmp_path / "none.yaml")], out=out, err=err) == 2
+    assert main(["--bogus"], out=out, err=err) == 2
+    printed = StringIO()
+    assert main([], out=printed, err=err) == 0
+    assert printed.getvalue() == fea_import.schema_text()
+
+
+@pytest.mark.req("INT-034")
+@pytest.mark.parametrize("frequency", ["8 rad/s", "8 rpm", "8 rad / s", "8 1/s", "8 / s", "8 hertz", "8 kilohertz"])
+def test_a_frequency_outside_hz_is_refused_by_unit(tmp_path: Path, frequency: str) -> None:
+    # 8 rad/s would read as 8 Hz (pint takes the radian as 1) and 8 rpm as 0.133 Hz: a 2 pi or 60 error, so only Hz
+    # and its prefixes are taken.
+    design = _cantilever(tmp_path)
+    body = f"  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: {frequency}\n"
+    with pytest.raises(FeaImportError, match="is refused; give the frequency in Hz"):
+        import_results(_result(tmp_path, body), design)
+
+
+@pytest.mark.req("INT-034")
+@pytest.mark.parametrize(("frequency", "hertz"), [("8 Hz", 8.0), ("8 kHz", 8e3), ("8 mHz", 8e-3), ("8e-1 MHz", 8e5)])
+def test_hz_and_its_prefixes_are_taken(tmp_path: Path, frequency: str, hertz: float) -> None:
+    design = _cantilever(tmp_path)
+    body = f"  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: {frequency}\n"
+    import_results(_result(tmp_path, body), design)
+    calibration = load_design(design).bodies[0].flexible.calibration  # type: ignore[union-attr]
+    assert calibration.first_natural_frequency == pytest.approx(hertz, rel=1e-15)  # type: ignore[union-attr]
+
+
+# ===== Export states and the combined instant ============================
+
+
+@pytest.mark.req("INT-032")
+def test_a_view_without_kinematics_says_its_joints_were_not_exported() -> None:
+    view = _with_member_series(_view(), "post")
+    view.kinematics = None
+    post = MemberSection("post", "steel", 1e-4, 1e-8, 1.0)
+    case = load_case(view, (post,), "d", "1.0.0", "r")
+    assert case.joints == ()
+    assert json.loads(case.to_json())["notes"] == [NO_JOINTS_NOTE]
+    assert f"note: {NO_JOINTS_NOTE};" in case.to_csv().splitlines()[0]
+    every = load_case(_view(), (), "d", "1.0.0", "r")
+    assert every.notes == (ALL_JOINTS_NOTE,)
+    named = load_case(_view(), (), "d", "1.0.0", "r", joints=("slide",))
+    assert ([joint.joint for joint in named.joints], named.notes) == (["slide"], ())
+
+
+@pytest.mark.req("INT-032")
+def test_a_file_another_archiver_wrote_names_no_design_joints(tmp_path: Path) -> None:
+    stand_in = tmp_path / "run.h5"
+    stand_in.write_text("{}", encoding="utf-8")
+    assert design_joints(stand_in) is None
+    assert design_joints(tmp_path / "absent.h5") is None
+
+
+@pytest.mark.req("INT-032")
+def test_the_reference_cantilever_root_mount_gives_its_combined_instant(tmp_path: Path) -> None:
+    # The B1 bar (designs/cantilever_beam, flexible, clamped by the mount `bar_mount`) released under its own weight
+    # for 0.3 s. The combined instant is the row where the strength check's mount stress |F| / A + |M| c / I_min
+    # (A = 1e-4 m^2, I = 8.3333e-10 m^4 both axes, c = 5 mm, the design's section) peaks, computed here from the
+    # recorded reactions; the release overshoot makes it a real peak, not the first row.
+    folder = tmp_path / "designs" / "cantilever_beam"
+    folder.mkdir(parents=True)
+    (folder / "design.yaml").write_text(
+        (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    case = tmp_path / "B1.yaml"
+    text = (ROOT / "test_cases" / "cantilever_beam" / "B1_cantilever.yaml").read_text(encoding="utf-8")
+    case.write_text(text.replace("  at: 6 s", "  at: 0.3 s"), encoding="utf-8")
+    designs = tmp_path / "designs"
+    driver = CoreDriver(designs_root=designs)
+    services = Services(lambda: driver, core_builder, RecordArchiver(designs), designs)
+    result: Any = run_case(case, services, None, tmp_path / "runs")
+    assert result.report is not None, result.score.error
+    metadata, _stored = RecordArchiveReader().open(tmp_path / "runs" / "B1-seed0.h5")
+    view = driver.recording()
+    exported = load_case(view, metadata.members, "cantilever_beam", "1.0.0", "B1-seed0", joints=("bar_mount",))
+    mount = exported.joints[0]
+    assert (mount.kind, mount.member) == ("mount", "bar")
+    assert mount.combined is not None
+    series = view.recording.series
+    force = -np.asarray(series["physics/joints/reaction_force"].values, dtype=np.float64)[:, 0, :]
+    moment = -np.asarray(series["physics/joints/reaction_moment"].values, dtype=np.float64)[:, 0, :]
+    stress = np.linalg.norm(force, axis=1) / 1e-4 + np.linalg.norm(moment, axis=1) * 5e-3 / 8.333333333333334e-10
+    row = int(np.argmax(stress))
+    assert row > 0
+    times = view.times()
+    combined_force, combined_torque = mount.combined
+    assert (combined_force.time, combined_torque.time) == (times[row], times[row])
+    assert combined_force.magnitude == float(np.linalg.norm(force[row]))
+    assert combined_torque.magnitude == float(np.linalg.norm(moment[row]))
+    assert mount.torque.magnitude >= combined_torque.magnitude

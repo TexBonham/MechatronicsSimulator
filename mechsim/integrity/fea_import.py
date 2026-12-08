@@ -3,15 +3,18 @@ gives per flexible member the load, the deflection at the load point (the tip of
 calibration of DES-034), the first natural frequency and optionally the stiffness, for one design version. The import
 writes each member's `calibration` block into the design file with `source: fea` and that version, through the
 round-trip YAML writer (L6), so the builder calibrates the lumped chain to it (BLD-019). Regenerate the schema with
-`uv run python -m mechsim.integrity.fea_import --write-schema`."""
+`uv run python -m mechsim.integrity.fea_import --write-schema`; import with
+`python -m mechsim.integrity.fea_import <result.yaml> --design <design.yaml>` (the `mechsim fea-import` subcommand
+arrives with the facade method, FAC-001)."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TextIO
 
 from pydantic import BeforeValidator, Field, ValidationError, WithJsonSchema, model_validator
 from ruamel.yaml import YAML
@@ -36,7 +39,20 @@ def _length(value: Any) -> float:
     return parse_quantity(value, "[length]")
 
 
+HERTZ_UNITS = ("Hz", "mHz", "kHz", "MHz", "GHz")
+HERTZ_PATTERN = r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s+(Hz|mHz|kHz|MHz|GHz)\s*$"
+_NUMBER = re.compile(r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
+
+
 def _frequency(value: Any) -> float:
+    """A frequency in Hz or a prefixed Hz only: pint reads `rad/s` as 1 / s and `rpm` as 1 / 60 s, so an angular
+    or per-minute rate would pass the dimension check with a 2 pi or 60 error; any other unit is refused by name."""
+    if isinstance(value, str) and re.match(HERTZ_PATTERN, value) is None:
+        unit = _NUMBER.sub("", value).strip()
+        raise ValueError(
+            f"frequency {value!r}: unit {unit!r} is refused; give the frequency in Hz ({', '.join(HERTZ_UNITS)}), "
+            "not an angular or per-minute rate"
+        )
     return parse_quantity(value, "1 / [time]")
 
 
@@ -46,7 +62,7 @@ def _stiffness(value: Any) -> float:
 
 Force = Annotated[float, BeforeValidator(_force), _QUANTITY]
 Length = Annotated[float, BeforeValidator(_length), _QUANTITY]
-Frequency = Annotated[float, BeforeValidator(_frequency), _QUANTITY]
+Frequency = Annotated[float, BeforeValidator(_frequency), WithJsonSchema({"type": "string", "pattern": HERTZ_PATTERN})]
 Stiffness = Annotated[float, BeforeValidator(_stiffness), _QUANTITY]
 
 
@@ -200,14 +216,40 @@ def schema_text() -> str:
     return json.dumps(fea_json_schema(), indent=2, sort_keys=True) + "\n"
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="FEA result file schema")
+def main(argv: list[str] | None = None, out: TextIO | None = None, err: TextIO | None = None) -> int:
+    """`python -m mechsim.integrity.fea_import <result.yaml> --design <design.yaml>` imports (INT-034, INT-035);
+    `--write-schema` writes the schema, no argument prints it. Exit 0 written, 2 an error (nothing written) or a
+    usage error, as the CLI's."""
+    stdout = out or sys.stdout
+    stderr = err or sys.stderr
+    parser = argparse.ArgumentParser(
+        prog="python -m mechsim.integrity.fea_import", description="Import FEA results into a design's calibrations"
+    )
+    parser.add_argument("result", type=Path, nargs="?", help="an FEA result file (schemas/fea_result.json)")
+    parser.add_argument("--design", type=Path, default=None, help="the design file to calibrate")
     parser.add_argument("--write-schema", action="store_true", help=f"write {SCHEMA_PATH}")
-    arguments = parser.parse_args(argv)
+    try:
+        arguments = parser.parse_args(argv)
+    except SystemExit as error:
+        if error.code == 0:
+            return 0
+        return 2
     if arguments.write_schema:
         SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
         return 0
-    sys.stdout.write(schema_text())
+    if arguments.result is None and arguments.design is None:
+        stdout.write(schema_text())
+        return 0
+    if arguments.result is None or arguments.design is None:
+        stderr.write("error: give the result file and --design <design.yaml>\n")
+        return 2
+    try:
+        written = import_results(arguments.result, arguments.design)
+    except (FeaImportError, OSError) as error:
+        stderr.write(f"error: {error}\n")
+        return 2
+    for member in written:
+        stdout.write(f"{arguments.design}: calibrated {member} from {arguments.result} (source fea)\n")
     return 0
 
 
