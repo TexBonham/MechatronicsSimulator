@@ -25,6 +25,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy
 from ruamel.yaml import YAML
 
 from mechsim.design.cad import (
@@ -161,7 +162,15 @@ class XmlUrdfImporter(UrdfImporter):
         bodies: list[UrdfBody] = []
         result_joints: list[UrdfJoint] = []
         root_is_world = links[root_link][1].find("inertial") is None
-        if not root_is_world:
+        world_meshes: list[UrdfMesh] = []
+        if root_is_world:
+            world_what = f"link {links[root_link][0]!r}"
+            shapes, world_meshes = _geometry(reader, world_what, links[root_link][1])
+            if len(shapes) > 0:
+                raise reader.error(
+                    f"{world_what}: the root link is the world, and the design model holds no collision shapes on it"
+                )
+        else:
             bodies.append(_body(reader, root_link, links[root_link]))
             fixed = f"world_{root_link}"
             if fixed in {joint.name for joint in joints.values()}:
@@ -176,7 +185,9 @@ class XmlUrdfImporter(UrdfImporter):
             result_joints.append(joint)
         if len(bodies) == 0:
             raise reader.error(f"robot {robot!r} has no body: its only link is the world")
-        return UrdfImportResult(name=robot, source=path.name, bodies=bodies, joints=result_joints)
+        return UrdfImportResult(
+            name=robot, source=path.name, bodies=bodies, joints=result_joints, world_meshes=world_meshes
+        )
 
 
 def _mapped(reader: _Reader, text: str, what: str) -> str:
@@ -358,6 +369,13 @@ def _body(reader: _Reader, name: str, link: tuple[str, ElementTree.Element]) -> 
     com, rpy = reader.origin(inertial, f"{what} inertial")
     tensor = _rotated(terms, rpy_matrix(*rpy))
     properties = MassPropertiesSI(mass=mass, center_of_mass=com, inertia=tensor)
+    shapes, meshes = _geometry(reader, what, element)
+    return UrdfBody(name=name, mass_properties=properties, shapes=shapes, meshes=meshes)
+
+
+def _geometry(reader: _Reader, what: str, element: ElementTree.Element) -> tuple[list[UrdfShape], list[UrdfMesh]]:
+    """A link's collision primitives and its visual and collision meshes (checked to exist); visual primitives are
+    display only and are not kept."""
     shapes: list[UrdfShape] = []
     meshes: list[UrdfMesh] = []
     roles: tuple[Literal["visual", "collision"], ...] = ("visual", "collision")
@@ -371,18 +389,17 @@ def _body(reader: _Reader, name: str, link: tuple[str, ElementTree.Element]) -> 
                 meshes.append(_mesh(reader, what, role, mesh))
             elif role == "collision":
                 shapes.append(_shape(reader, what, item, geometry))
-    return UrdfBody(name=name, mass_properties=properties, shapes=shapes, meshes=meshes)
+    return shapes, meshes
 
 
 def _check_inertia(reader: _Reader, what: str, terms: list[float]) -> None:
     ixx, iyy, izz, ixy, ixz, iyz = terms
-    minor2 = ixx * iyy - ixy * ixy
-    determinant = ixx * (iyy * izz - iyz * iyz) - ixy * (ixy * izz - iyz * ixz) + ixz * (ixy * iyz - iyy * ixz)
-    if ixx <= 0.0 or minor2 <= 0.0 or determinant <= 0.0:
-        raise reader.error(f"{what}: inertia tensor is not positive definite")
-    for first, second, third, label in ((ixx, iyy, izz, "izz"), (iyy, izz, ixx, "ixx"), (izz, ixx, iyy, "iyy")):
-        if first + second < third * (1.0 - TRIANGLE_SLACK):
-            raise reader.error(f"{what}: inertia violates the triangle inequality ({label} exceeds the other two)")
+    tensor = numpy.array([[ixx, ixy, ixz], [ixy, iyy, iyz], [ixz, iyz, izz]])
+    principal = sorted(float(value) for value in numpy.linalg.eigvalsh(tensor))
+    if principal[0] <= 0.0:
+        raise reader.error(f"{what}: inertia tensor is not positive definite (principal moments {principal})")
+    if principal[0] + principal[1] < principal[2] * (1.0 - TRIANGLE_SLACK):
+        raise reader.error(f"{what}: inertia violates the triangle inequality on its principal moments {principal}")
 
 
 def _rotated(
@@ -567,7 +584,8 @@ def design_text(result: UrdfImportResult, out: Path, material: str | None = None
     """The design file text for `out`: a header listing every mesh reference (DES-051) relative to the design file's
     folder, then the document."""
     lines = [f"# Imported from URDF {result.source} (mechsim.design.urdf); values SI with explicit units."]
-    meshes = [(body.name, mesh) for body in result.bodies for mesh in body.meshes]
+    meshes = [(WORLD, mesh) for mesh in result.world_meshes]
+    meshes.extend((body.name, mesh) for body in result.bodies for mesh in body.meshes)
     if len(meshes) > 0:
         lines.append("# Mesh references (DES-051), kept as files and never read, relative to this file:")
         for name, mesh in meshes:

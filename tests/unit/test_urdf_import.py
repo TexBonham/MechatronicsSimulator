@@ -137,24 +137,33 @@ def test_joint_origin_becomes_the_placement_in_the_parent_frame(tmp_path: Path) 
     )
     joint = XmlUrdfImporter().import_file(_write(tmp_path, text)).joints[0]
     assert joint.position == (0.1, -0.2, 0.3)
-    assert joint.orientation == rpy_quaternion(0.1, 0.2, 0.3)
+    # By hand, q = qz(0.3) qy(0.2) qx(0.1) with half angles 0.05, 0.1, 0.15 (cr = 0.99875026, sr = 0.04997917,
+    # cp = 0.99500417, sp = 0.09983342, cy = 0.98877108, sy = 0.14943813):
+    #   w = cr cp cy + sr sp sy = 0.983347443256356    x = sr cp cy - cr sp sy = 0.034270798550482
+    #   y = cr sp cy + sr cp sy = 0.106020511061796    z = cr cp sy - sr sp cy = 0.143572175027392
+    # 15-decimal literals: 1e-12 bounds their rounding.
+    expected = (0.983347443256356, 0.034270798550482, 0.106020511061796, 0.143572175027392)
+    for got, want in zip(joint.orientation, expected, strict=True):
+        assert abs(got - want) <= 1e-12
     assert joint.parent == "world"
 
 
 @pytest.mark.req("DES-021")
 @pytest.mark.req("DES-022")
 def test_inertial_rpy_turns_the_tensor_into_the_link_frame(tmp_path: Path) -> None:
-    # Inertia (1, 2, 3) in axes turned +90 deg about z: the axes' x is the link's y, so R I R^T = diag(2, 1, 3) in the
-    # link frame; cos(pi/2) = 6.1e-17 leaves off-diagonal terms of that size, within 1e-12.
+    # Inertia diag(1, 2, 3) in axes turned 30 deg about z: R = Rz(30 deg), c = sqrt(3)/2, s = 1/2, and
+    # I' = R I R^T: ixx = c^2 1 + s^2 2 = 1.25, iyy = s^2 1 + c^2 2 = 1.75, izz = 3,
+    # ixy = c s 1 - s c 2 = -c s = -0.4330127018922193, ixz = iyz = 0. The transpose R^T I R gives ixy = +0.433, so the
+    # sign tells the two apart. 1e-12 bounds the double rounding of the products of unit-scale terms.
     inertial = (
-        '<inertial><origin xyz="0.1 0.2 0.3" rpy="0 0 1.5707963267948966"/><mass value="2"/>'
+        '<inertial><origin xyz="0.1 0.2 0.3" rpy="0 0 0.5235987755982988"/><mass value="2"/>'
         '<inertia ixx="1" iyy="2" izz="3" ixy="0" ixz="0" iyz="0"/></inertial>'
     )
     text = _robot(_link("base", "") + _link("arm", inertial) + _joint("j", "fixed", "base", "arm"))
     properties = XmlUrdfImporter().import_file(_write(tmp_path, text)).bodies[0].mass_properties
     assert properties.mass == 2.0
     assert properties.center_of_mass == (0.1, 0.2, 0.3)
-    for got, want in zip(properties.inertia, (2.0, 1.0, 3.0, 0.0, 0.0, 0.0), strict=True):
+    for got, want in zip(properties.inertia, (1.25, 1.75, 3.0, -0.4330127018922193, 0.0, 0.0), strict=True):
         assert abs(got - want) <= 1e-12
 
 
@@ -561,3 +570,87 @@ def test_module_command_writes_the_design_and_reports_errors(
     missing = tmp_path / "missing.urdf"
     assert main([str(missing), "--out", str(out)]) == 2
     assert "cannot read" in capsys.readouterr().err
+
+
+# ===== Review fix round: principal moments, root link, branches ========
+
+
+@pytest.mark.req("DES-021")
+def test_triangle_inequality_is_checked_on_the_principal_moments(tmp_path: Path) -> None:
+    # Diagonal (1, 1.75, 1.75) passes a diagonal-only check, but iyz = 0.75 couples y and z: the y-z block
+    # [[1.75, 0.75], [0.75, 1.75]] has eigenvalues 1.75 +/- 0.75, so the principal moments are (1, 1, 2.5), and
+    # 1 + 1 < 2.5 breaks the triangle inequality.
+    inertial = (
+        '<inertial><mass value="1"/><inertia ixx="1" iyy="1.75" izz="1.75" ixy="0" ixz="0" iyz="0.75"/></inertial>'
+    )
+    text = _robot(_link("base", "") + _link("arm", inertial) + _joint("j", "fixed", "base", "arm"))
+    assert "link 'arm': inertia violates the triangle inequality on its principal moments" in _error(tmp_path, text)
+
+
+@pytest.mark.req("DES-021")
+def test_off_diagonal_inertia_that_is_not_positive_definite_is_rejected(tmp_path: Path) -> None:
+    # ixx = iyy = izz = 1, iyz = 1: the y-z block [[1, 1], [1, 1]] has eigenvalue 0, so the tensor is singular.
+    inertial = '<inertial><mass value="1"/><inertia ixx="1" iyy="1" izz="1" ixy="0" ixz="0" iyz="1"/></inertial>'
+    text = _robot(_link("base", "") + _link("arm", inertial) + _joint("j", "fixed", "base", "arm"))
+    assert "link 'arm': inertia tensor is not positive definite" in _error(tmp_path, text)
+
+
+@pytest.mark.req("DES-021")
+def test_root_world_joint_name_collision_is_an_error(tmp_path: Path) -> None:
+    text = _robot(_link("base") + _link("arm") + _joint("world_base", "fixed", "base", "arm"))
+    assert "joint 'world_base': the root link's world joint collides with a joint" in _error(tmp_path, text)
+
+
+@pytest.mark.req("DES-021")
+@pytest.mark.parametrize("tag", ["parent", "child"])
+def test_joint_without_parent_or_child_is_an_error(tmp_path: Path, tag: str) -> None:
+    ends = {"parent": '<child link="arm"/>', "child": '<parent link="base"/>'}
+    text = _robot(_link("base", "") + _link("arm") + f'<joint name="j" type="fixed">{ends[tag]}</joint>')
+    assert f"joint 'j': missing <{tag} link=...>" in _error(tmp_path, text)
+
+
+@pytest.mark.req("DES-021")
+def test_world_named_link_with_inertial_is_an_error(tmp_path: Path) -> None:
+    text = _robot(_link("world") + _link("arm") + _joint("j", "fixed", "world", "arm"))
+    assert "link 'world': the world link carries no <inertial>" in _error(tmp_path, text)
+
+
+@pytest.mark.req("DES-051")
+@pytest.mark.req("DES-027")
+def test_world_root_link_meshes_are_kept_and_checked(tmp_path: Path) -> None:
+    visual = '<visual><geometry><mesh filename="{}"/></geometry></visual>'
+    text = _robot(
+        _link("base", "", visual.format("base.stl")) + _link("arm") + _joint("j", "fixed", "base", "arm"), "bot"
+    )
+    assert "link 'base': missing visual mesh file 'base.stl'" in _error(tmp_path, text)
+    (tmp_path / "base.stl").write_bytes(b"")
+    result = XmlUrdfImporter().import_file(tmp_path / "robot.urdf")
+    assert [(mesh.role, mesh.reference, mesh.path) for mesh in result.world_meshes] == [
+        ("visual", "base.stl", str(tmp_path / "base.stl"))
+    ]
+    out = tmp_path / "design.yaml"
+    import_urdf(tmp_path / "robot.urdf", out, MATERIAL, "machined")
+    assert "#   world visual: base.stl (URDF: base.stl)" in out.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("DES-051")
+def test_world_root_link_collision_primitive_is_refused_naming_it(tmp_path: Path) -> None:
+    collision = '<collision><geometry><box size="1 1 1"/></geometry></collision>'
+    text = _robot(_link("base", "", collision) + _link("arm") + _joint("j", "fixed", "base", "arm"))
+    assert "link 'base': the root link is the world, and the design model holds no collision shapes" in _error(
+        tmp_path, text
+    )
+
+
+@pytest.mark.req("DES-021")
+def test_status_follows_open_geometry(tmp_path: Path) -> None:
+    out = tmp_path / "design.yaml"
+    import_urdf(PENDULUM_URDF, out, MATERIAL, "extrusion")
+    data = _load_yaml(out)
+    assert (data["status"], data["version"], data["source_hash"]) == ("release", "0.1.0", "unset")
+    assert "open_parameters" not in data
+    text = _robot(_link("base", "") + _link("arm") + _joint("j", "fixed", "base", "arm"))
+    import_urdf(_write(tmp_path, text), out, MATERIAL, "machined")
+    data = _load_yaml(out)
+    assert data["status"] == "draft"
+    assert [item["name"] for item in data["open_parameters"]] == ["arm_geometry"]  # type: ignore[union-attr]

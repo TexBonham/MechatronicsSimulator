@@ -108,6 +108,7 @@ class UrdfImportResult(_Result):
     source: str = Field(description="the URDF file's name")
     bodies: list[UrdfBody] = Field(min_length=1)
     joints: list[UrdfJoint]
+    world_meshes: list[UrdfMesh] = Field(default_factory=list, description="meshes of a root link that is the world")
 
 
 class StepImporter(ABC):
