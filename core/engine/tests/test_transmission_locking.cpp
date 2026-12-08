@@ -707,3 +707,210 @@ TEST_CASE("a self-locking screw lifted between n F and n F / eta_f creeps withou
         }
     }
 }
+
+// ===== Efficiency at the end rate ==========================================
+// ENG-056 (transmission.hpp (iv), brief M4-E10). Fixture: shaft J = 1e-4 on a lossy belt (n = 0.02, eta_f 0.9, eta_b
+// 0.8, k 1e5, no damping) with slip 1, gravity off, the output slider (1 kg) started at the stretch E0 = 1e-4 m
+// (F = k E0 = 10 N) and held there by an external force equal to the coupling force at each step's start, read from
+// transmission_states. With slip 1, n_eff = 0, so b = [0, -1]: the output row of K is (0, k) and its right-hand side
+// h (F - F) - h^2 k v_x is 0, so v_x stays 0 exactly; the slip offset follows n theta, so E (and F) stays at its start
+// value to round-off; the shaft row's K entries are k n n_eff = 0 on the shaft and -k n on the output, multiplied by
+// dv_x = 0. The shaft row is therefore J (omega' - omega) = h (T - n F) + loss, T its own torque: a single DOF with a
+// constant coupling force, the setting of (iv). The shaft's own torque is T = n F + tau (tau the net torque).
+//   L_f = (1 / eta_f - 1) n F = 0.0222 N m (shaft driving the load, omega > 0 with -n F < 0),
+//   L_b = (1 - eta_b) n F = 0.04 N m (load driving the shaft, omega < 0); at rest pass 1 takes the larger, L_b.
+namespace {
+
+constexpr double end_rate_j = 1e-4;
+constexpr double end_rate_n = 0.02;
+constexpr double end_rate_f = 10.0;
+
+struct EndRateRig {
+    MultibodyProvider provider;
+    SemiImplicitEuler integrator{StepConfig{}};
+    State state;
+};
+
+MultibodyModel end_rate_model() {
+    Transmission t = lossy_belt();
+    t.slip = 1.0;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(end_rate_j));
+    model.bodies.push_back(slider(1.0, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(t);
+    return model;
+}
+
+EndRateRig end_rate_rig(double omega0) {
+    EndRateRig rig{MultibodyProvider(end_rate_model()), SemiImplicitEuler{StepConfig{}}, State{}};
+    rig.state.q = rig.provider.neutral_positions();
+    rig.state.q[1] = -end_rate_f / 1e5;
+    rig.state.v = Eigen::VectorXd::Zero(2);
+    rig.state.v[0] = omega0;
+    return rig;
+}
+
+void end_rate_inputs(MultibodyProvider& provider, const State& state, double tau) {
+    const double f = provider.transmission_states(state.q, state.v).at(0).force;
+    provider.set_generalized_forces(Eigen::Vector2d(end_rate_n * f + tau, -f));
+}
+
+double loss_forward() {
+    return (1.0 / 0.9 - 1.0) * end_rate_n * end_rate_f;
+}
+
+double loss_backward() {
+    return (1.0 - 0.8) * end_rate_n * end_rate_f;
+}
+
+}  // namespace
+
+TEST_CASE("a shaft leaving rest under a constant torque loses exactly its stated efficiency loss", "[ENG-056]") {
+    // Oracle 1. tau = 0.1 N m > L_b > L_f. Step 1, pass 1 at rest: c = L_b / omega_s = 400 N m s/rad, omega_1 = h tau /
+    // (J + h c) = 2.5e-4 rad/s, above omega_s with r = 2.5, so the step is re-solved with -L_f (s = +1, P = -n F
+    // omega < 0): J omega' = J omega + h (tau - L_f), lambda = 0 because J omega + h tau >= h L_f. By induction
+    // omega_k = k h (tau - L_f) / J exactly in exact arithmetic (backward Euler with a constant torque is exact on
+    // the rate); round-off is 1e-16 per step against the asserted 1e-9. The published ratio is 1 - lambda / (L h) = 1.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double tau = 0.1;
+    const double h = rig.integrator.config().h;
+    const double rate = h * (tau - loss_forward()) / end_rate_j;
+    for (int k = 1; k <= 100; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[1] == 0.0);
+        const double ratio = rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio;
+        REQUIRE(ratio <= 1.0 + 1e-9);
+        if (k == 1 || k == 2 || k == 10 || k == 100) {
+            REQUIRE(close(rig.state.v[0], k * rate, 1e-9));
+        }
+    }
+}
+
+TEST_CASE("a shaft loaded below its efficiency loss creeps at omega_s tau / L", "[ENG-056][ENG-043]") {
+    // Oracle 2. tau = L_f / 2: pass 1 from rest gives about omega_s tau / L_b < omega_s, which stands; from then on the
+    // forward c = L_f / omega_s (the start rate is below omega_s), whose fixed point J w = J w + h (tau - c w) is w =
+    // omega_s tau / L_f = omega_s / 2, approached by the factor J / (J + h c) = 4.5e-7 per step: within 1e-9 after
+    // three steps. Every step stands: the rate stays below omega_s and the ratio below 1.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double tau = 0.5 * loss_forward();
+    for (int k = 1; k <= 20; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[0] > 0.0);
+        REQUIRE(rig.state.v[0] < omega_s);
+        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio < 1.0);
+    }
+    REQUIRE(close(rig.state.v[0], 0.5 * omega_s, 1e-9));
+}
+
+TEST_CASE("a steadily cruising shaft steps bit for bit as the frozen form and delivers n F omega / eta_f",
+          "[ENG-056][ENG-045]") {
+    // Oracle 3. omega = 50 rad/s and T = n F / eta_f: pass 1's explicit torque T - (n / eta_f) F is zero to round-off
+    // and c dv only damps it, so omega' = omega to round-off, r within 1e-9 of 1 and the step stands. The comparison:
+    // a copy of the provider stepped by the integrator alone (pass 1, no re-solve) from the same state gives the
+    // same q and v bit for bit, for 100 steps. Shaft power T omega against n F omega / eta_f to 1e-9.
+    EndRateRig rig = end_rate_rig(50.0);
+    const double tau = end_rate_n * end_rate_f / 0.9 - end_rate_n * end_rate_f;
+    for (int k = 0; k < 100; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        const MultibodyProvider twin = rig.provider;
+        State alone = rig.state;
+        static_cast<void>(rig.integrator.step(twin, alone));
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.q == alone.q);
+        REQUIRE(rig.state.v == alone.v);
+        REQUIRE(std::abs(rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio - 1.0) <= 1e-9);
+    }
+    const double torque = end_rate_n * end_rate_f + tau;
+    REQUIRE(close(torque * rig.state.v[0], end_rate_n * end_rate_f * rig.state.v[0] / 0.9, 1e-9));
+}
+
+TEST_CASE("a coasting shaft slows by h L / J per step and stops in the band without reversing", "[ENG-056][ENG-043]") {
+    // Oracle 4. tau = 0 (T = n F), omega_0 = 10.1 rad/s: each re-solved step gives omega' = omega - w*, w* = h L_f / J
+    // = 0.2222 rad/s, while omega >= w* (s A = J omega >= h L_f). At the first start rate below w* the loss alone would
+    // reverse the shaft, the stop row binds with lambda = h L_f - J omega in [0, h L_f] and omega' = 0 exactly; a start
+    // rate below omega_s stands instead. So the band (|omega| < omega_s) is reached after at most floor(omega_0 / w*)
+    // + 1 steps and at least floor(omega_0 / w*) (within one step of J omega_0 / (h L)), and omega never goes negative.
+    // Energy (ruling 66): the net input is zero (T cancels the lossless n F), so the shaft's kinetic energy never
+    // increases (the coupling's elastic energy k E^2 / 2 is constant: E does not move).
+    const double omega0 = 10.1;
+    EndRateRig rig = end_rate_rig(omega0);
+    const double h = rig.integrator.config().h;
+    const double drop = h * loss_forward() / end_rate_j;
+    const long whole = static_cast<long>(std::floor(omega0 / drop));
+    long reached = -1;
+    double energy = 0.5 * end_rate_j * omega0 * omega0;
+    for (long k = 1; k <= whole + 20; ++k) {
+        const double before = rig.state.v[0];
+        end_rate_inputs(rig.provider, rig.state, 0.0);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[0] >= 0.0);
+        const double kinetic = 0.5 * end_rate_j * rig.state.v[0] * rig.state.v[0];
+        REQUIRE(kinetic <= energy);
+        energy = kinetic;
+        if (before >= drop) {
+            REQUIRE(std::abs((before - rig.state.v[0]) - drop) <= 1e-9 * drop);
+        }
+        if (reached < 0 && rig.state.v[0] < omega_s) {
+            reached = k;
+        }
+    }
+    std::printf("  coast: band reached after %ld steps, omega_0 / w* = %.6g\n", reached, omega0 / drop);
+    REQUIRE(reached >= whole);
+    REQUIRE(reached <= whole + 1);
+    REQUIRE(rig.state.v[0] == 0.0);
+}
+
+TEST_CASE("a reversing shaft's drive energy less the load's equals the loss integral", "[ENG-056][ENG-043]") {
+    // Oracle 5. tau = +0.1 N m for 20 steps, then -0.1 N m; abs(tau) exceeds L_f and L_b. Every re-solved step with
+    // lambda = 0 (published ratio 1) has J (omega' - omega) = h (T - n F - s L), s = sign(omega'); times omega':
+    //   T omega' h - n F omega' h = (J / 2)(omega'^2 - omega^2) + (J / 2)(omega' - omega)^2 + L abs(omega') h,
+    // drive work less the work on the load (both at the end rate, the scheme's power) less the kinetic change and the
+    // scheme's own dissipation (J / 2) dw^2 (separate term) equals the loss integral, L = L_f for omega' > 0 and L_b
+    // for omega' < 0: the loss opposes the motion on both sides. Asserted per step to 1e-9 of the step's drive work.
+    // The crossing step: the pass-1 rate turns negative (s = -1) while the re-solve with +L_b would end positive, so
+    // the stop row binds, omega' = 0 exactly: every work term is zero and the budget is -dKE - (J / 2) dw^2 = 0
+    // (bounded by L omega_s h plus one step of the regularised form, here met exactly); the next step leaves rest
+    // backwards.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double h = rig.integrator.config().h;
+    const double load_torque = end_rate_n * end_rate_f;
+    double loss_integral = 0.0;
+    int crossings = 0;
+    bool negative = false;
+    for (int k = 1; k <= 60; ++k) {
+        double tau = 0.1;
+        if (k > 20) {
+            tau = -0.1;
+        }
+        const double omega = rig.state.v[0];
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        const double w = rig.state.v[0];
+        const double ratio = rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio;
+        REQUIRE(ratio <= 1.0 + 1e-9);
+        const double drive = (load_torque + tau) * w * h;
+        const double load = load_torque * w * h;
+        const double kinetic = 0.5 * end_rate_j * (w * w - omega * omega);
+        const double scheme = 0.5 * end_rate_j * (w - omega) * (w - omega);
+        if (ratio < 1.0) {
+            ++crossings;
+            REQUIRE(w == 0.0);
+            REQUIRE(std::abs(drive - load - kinetic - scheme) <= loss_backward() * omega_s * h);
+            continue;
+        }
+        double loss = loss_forward();
+        if (w < 0.0) {
+            loss = loss_backward();
+            negative = true;
+        }
+        loss_integral += loss * std::abs(w) * h;
+        REQUIRE(std::abs((drive - load - kinetic - scheme) - loss * std::abs(w) * h) <= 1e-9 * std::abs(drive));
+    }
+    std::printf("  reversal: loss integral %.12g J, crossing steps %d\n", loss_integral, crossings);
+    REQUIRE(crossings == 1);
+    REQUIRE(negative);
+    REQUIRE(rig.state.v[0] < 0.0);
+}

@@ -38,10 +38,12 @@ struct DrivenSchemeDecayRecord {
     std::vector<DrivenSchemeDecay> values;
 };
 
-// E9 (ruling 94, brief M3-X2i; engine transmission.hpp (iv)): a transmission whose frozen efficiency damping removed,
-// in some engine step, more than kEfficiencyDampingFactor times the loss it stands for; ratio is the run's largest
-// TransmissionOutput::efficiency_damping_ratio, time the end of that step (s). transmission is the neutral index.
-inline constexpr double kEfficiencyDampingFactor = 2.0;
+// E9 (ruling 94, briefs M3-X2i, M4-E10; engine transmission.hpp (iv), ENG-056): a transmission whose efficiency loss
+// removed, in some engine step, more than kEfficiencyDampingFactor times the loss it states; ratio is the run's
+// largest TransmissionOutput::efficiency_damping_ratio, time the end of that step (s). transmission is the neutral
+// index. Since the end-rate re-solve the engine's ratio is at most 1 + 1e-9 by construction, so the record is a guard
+// that stays empty.
+inline constexpr double kEfficiencyDampingFactor = 1.0 + 1e-9;
 
 struct EfficiencyDamping {
     std::size_t transmission = 0;

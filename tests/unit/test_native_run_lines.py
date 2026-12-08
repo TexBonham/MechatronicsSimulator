@@ -215,8 +215,8 @@ def test_the_largest_decay_of_the_run_is_kept_and_an_undriven_run_keeps_none() -
 
 def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, float, float]]:
     """The belt model with the carriage hanging on it (axis along gravity, -y), released from rest undriven: the
-    load back-drives the shaft from rest, the step the engine's frozen efficiency damping over-damps (transmission.hpp
-    (iv)). The record is taken before the run and read after it."""
+    load back-drives the shaft from rest, the step the frozen form over-damped (transmission.hpp (iv)); since the
+    end-rate re-solve the loss removed is the loss stated. The record is taken before the run and read after it."""
     model = _driven_model(_belt(efficiency), (0.0, 1.0, 0.0))
     prepared = prepare_model(model, None, H)
     adapter = core.make_physics_adapter("native")
@@ -228,23 +228,22 @@ def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, fl
     return [(int(index), float(ratio), float(time)) for index, ratio, time in record.values()]
 
 
-@pytest.mark.req("PHY-031")
-def test_a_belt_released_from_rest_states_its_efficiency_damping_ratio_once() -> None:
-    # One line per transmission and run: the run's largest ratio (above the factor 2 by the record's definition) and
-    # its time, inside the run. The ratio's value against its derivation is the engine adapter's test (native adapter:
-    # a belt shaft released from rest, [ENG-043][PHY-031]); here the record reaches the line through the binding.
+@pytest.mark.req("ENG-056", "PHY-031")
+def test_a_belt_released_from_rest_states_no_efficiency_line() -> None:
+    # The end-rate form (ENG-056) keeps every step's ratio at most 1 + 1e-9, so a release from rest leaves the guard
+    # record empty and no line is stated.
     values = _efficiency_record(0.95)
-    assert len(values) == 1
-    index, ratio, time = values[0]
-    assert index == 0
-    assert ratio > 2.0
-    assert 0.0 < time <= 30 * H
+    assert values == []
+    assert efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values) == ()
+
+
+@pytest.mark.req("PHY-031")
+def test_the_guard_line_states_the_ratio_and_time_it_is_given() -> None:
     model = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
-    (line,) = efficiency_damping_lines(model, values)
-    assert line.startswith("transmission 'belt': efficiency loss applied as shaft damping frozen at the step's start")
-    assert f"removed up to {ratio:.4g} times the loss it stands for in one step, at t = {time:.6g} s" in line
-    assert "flagged above 2" in line
-    assert "milestone 4 item E9" in line
+    (line,) = efficiency_damping_lines(model, [(0, 1.5, 0.25)])
+    assert line.startswith("transmission 'belt': efficiency loss removed up to 1.5 times the loss it states")
+    assert "at t = 0.25 s" in line
+    assert "flagged above 1.000000001" in line
 
 
 @pytest.mark.req("PHY-031")

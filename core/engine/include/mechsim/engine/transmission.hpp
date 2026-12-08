@@ -22,7 +22,8 @@ namespace mechsim::engine {
 //
 // Efficiency (ruling 47), regularised through a threshold shaft speed omega_s (MultibodyConfig::
 // friction_slip_threshold, the joints' friction threshold, frozen at the step's start rate as ruling 38 does for
-// friction). P = L omega is the power the coupling delivers to the shaft, s_w = min(|omega| / omega_s, 1):
+// friction; this is pass 1 of the step, re-solved as a torque outside the band by (iv)). P = L omega is the power the
+// coupling delivers to the shaft, s_w = min(|omega| / omega_s, 1):
 //   P < 0, Forward (shaft drives load):  g = n (1 + s_w (1 / eta_f - 1))
 //   P > 0, Backward (load drives shaft): g = n (1 + s_w (eta_b - 1))
 //   P = 0, Static (omega = 0, or F = 0):  g = n
@@ -47,45 +48,43 @@ namespace mechsim::engine {
 //       D_d) / K on the backward side (load back-driving the shaft); backward Euler contracts e by 1 / (1 + h / tau)
 //       per step. tau_f and tau_b are the approximation the adapter prints (ruling 47).
 // (iii) Above omega_s the explicit torque -g F is the hard switch's bit for bit, so every steady motion keeps its
-//       lag; the loss acts through c on the end-of-step rate and K keeps a = [n, -1]. The old a = [g, -1] applied
+//       lag; the loss acts through c on the end-of-step rate (r = 1 in steady motion, so (iv) leaves it as it is)
+//       and K keeps a = [n, -1]. The old a = [g, -1] applied
 //       the efficiency to the end-of-step force, which put energy in whenever the power flow reversed within a step
 //       (a shaft swinging on a belt against a held carriage, brief M3-E6); -c omega_end with c >= 0 never does.
 // PowerFlow keeps its values; Static now means the shaft starts the step at exactly zero speed (or F = 0).
-//  (iv) Release artefact (E9, ruling 94, brief M3-X2i). c is frozen at the step's start rate, so over a step it
-//       removes the impulse c omega_end h where the loss it stands for removes Lambda h, Lambda = beta |L| the loss
-//       torque (beta = 1 / eta_f - 1, 1 - eta_b, or their max at rest). Their ratio is
-//         r = c omega_end / Lambda = abs(omega_end) / max(abs(omega_start), omega_s),
-//       published per step as TransmissionOutput::efficiency_damping_ratio (0 when c = 0). Steady or slowing
-//       motion has r <= 1, the creep of (ii) r < 1; a ramp at constant acceleration a from rest with exact rates
-//       omega_k = k a h has r = (k + 1) / k <= 2 for k >= 1, equality at the first moving step. r > 2 therefore
-//       singles out a rate that more than doubled in one step: the step leaving rest (or nearly so), where the
-//       frozen c over-damps by more than the loss itself. Below 2 the excess impulse in a step is at most the loss
-//       once more (eta 0.95 acting as 0.90 for that step), the slow tail below; above it the line of (v) is owed.
-//       Bound on the lag of a shaft released from rest under a net torque tau (the drive less nothing else, with
-//       tau > Lambda), J its inertia, a = tau / J the acceleration it would have, h the step: backward Euler with
-//       c_k = Lambda / max(omega_k, omega_s) gives
-//         omega_(k+1) = (J omega_k + tau h) / (J + h c_k),
-//         omega_(k+1) - omega_k = a_p h omega_k / (omega_k + omega*)  for omega_k >= omega_s,
-//       with a_p = (tau - Lambda) / J the acceleration the loss allows and omega* = Lambda h / J = beta a h. So step
-//       k gains the physical increment a_p h times omega_k / (omega_k + omega*): it loses omega* / (omega_k +
-//       omega*) of a step, and r_k = omega_(k+1) / omega_k <= tau / Lambda = 1 / beta (the largest r, at the start).
-//       The first step from rest gives omega_1 = omega_s / (beta + J omega_s / (tau h)), about omega_s / beta when
-//       omega_s << omega*, and loses at most one step. While omega_k <= omega* the rate grows each step by at least
-//       (omega* + tau h / J) / (2 omega*) = (1 + beta) / (2 beta), each such step losing at most one step; once
-//       above omega* every step gains at least a_p h / 2 and loses at most omega* / (omega* + omega_k). Summing,
-//       the lag after K steps is at most
-//         N = 1 + ln(beta^2 a h / omega_s) / ln((1 + beta) / (2 beta)) + 1/2
-//             + (2 beta / (1 - beta)) ln(1 + K (1 - beta) / (2 beta))  steps,
-//       the logarithmic tail being the frozen rate's lag in any acceleration (r = 1 + a h / omega above omega_s); the
-//       ln term is dropped when beta^2 a h <= omega_s (no held phase).
-//       G7 on native (lift belt released from rest at 12.022 s): Lambda = 0.0526 x 0.151 N m, c at rest
-//       Lambda / omega_s = 79 N m s/rad, J = 2.8e-5 kg m^2, a = 5390 rad/s^2, beta a h = 0.28 rad/s; N = 1 + 2.17 +
-//       0.5 + 1.03 (K = 1000) = 4.7 steps; the recurrence gives 0.0019, 0.036, 0.61, 4.1 rad/s (recorded 0.002,
-//       0.038, 0.655, 3.86) against a_p h = 5.1 rad/s a step, a rate lag of 3.2 steps after four and 3.6 after
-//       1000, the rotor held near rest (under 0.04 rad/s) for two (the ruling's "about 2 ms"), r = 19 at release.
-//   (v) The proper form, the loss evaluated at the step's end rate by one re-solve as the rope's taut set does
-//       (rope.hpp), removes the artefact; it is milestone 4 item E9. Until then the native adapter publishes, per
-//       transmission and run, the largest r above the factor 2 of (iv) and its time as an approximation line.
+//  (iv) End-rate form (E9, ENG-056, brief M4-E10; rulings 94, 100). Frozen at the start rate, c removes over a step
+//       the impulse c omega_end h where the loss removes L h, L = beta abs(n F) (beta = 1 / eta_f - 1 driving, 1 -
+//       eta_b back-driven, `efficiency_loss`): r = abs(omega_end) / max(abs(omega_start), omega_s), about tau / L for
+//       a shaft leaving rest under a net torque tau (19.97 on G7's lift belt). Refreshing c at the end rate and solving
+//       again does not converge: from rest omega_1 = h tau / (J + h L / omega_s), about (tau / L) omega_s, and c_2 = L
+//       / omega_1 gives about (tau / L)^2 omega_s, each pass squaring the ratio while the true rate is h (tau - L) / J:
+//       the loss is a Coulomb-like torque of magnitude L, not a viscous one. The step is therefore a fixed sequence:
+//       1. Pass 1 is the frozen form above (with its rope taut-set passes, rope.hpp). A transmission with efficiency
+//          damping at the start (in contact, c > 0) stands if its pass-1 end rate is below omega_s in magnitude (the
+//          creep of (ii)) or its r is within `efficiency_ratio_band` (1e-9) of 1 (steady motion, (iii)).
+//       2. If any does not stand, the step is solved once more from its start (its own taut-set passes from pass 1's
+//          settled set), each such transmission with s = sign of its pass-1 end rate: the shaft gets the explicit
+//          torque -n F - s L (F, L at the start state, as the gain's -g F always was), no c, K and D unchanged (a =
+//          [n, -1]), and a stop row J = s e_shaft, s omega >= 0, impulse 0 <= lambda <= L h, after the lock rows in
+//          transmission order (multibody_provider.cpp, Constraints). No further solve: at most one re-solve per step;
+//          a step in which every transmission stands is pass 1 bit for bit.
+//       Single shaft, inertia J, start rate omega, the other torques T over the step, A = J omega + h T: the re-solve
+//       gives J omega' = A - h s L + s lambda. If s A >= h L, lambda = 0 and omega' = (A - h s L) / J: the loss is L
+//       exactly (from rest under a constant tau > L: omega_k = k h (tau - L) / J; a coast with T = 0 falls by h L / J
+//       per step). If 0 <= s A < h L the loss alone would reverse the shaft: the row binds, omega' = 0 exactly with
+//       lambda = h L - s A in [0, h L] (Coulomb stick: the realised loss torque L - lambda / h is at most L), so a
+//       coast stops in the band at the latest one step after J omega_0 / (h L) steps and never changes sign. If s A <
+//       0 (only through the coupling to other DOFs: on a single DOF pass 1 has sign(A)), lambda = h L and the net loss
+//       is zero for that step. Energy: the loss impulse (h L - lambda) s does work -(L - lambda / h) s omega' h at the
+//       end rate, <= 0 because s omega' >= 0 or the net loss is zero; the re-solve never adds energy (ruling 66).
+//       The brief's candidate (a transmission the loss would reverse keeps its pass-1 viscous result) needs a second
+//       re-solve when transmissions disagree, and its coast ends in a tail omega' = omega^2 / (omega + h L / J) of
+//       several steps; the capped row does both in the one re-solve.
+//       Published per step as TransmissionOutput::efficiency_damping_ratio, the impulse the loss removed over L h: 1 -
+//       lambda / (h L) in [0, 1] for a re-solved transmission, r for one that stands (below 1 in the band, within 1e-9
+//       of 1 in steady motion), 0 without efficiency damping at the start. It never exceeds 1 + 1e-9; the native
+//       adapter keeps an approximation line for a ratio above that as a guard (PHY-031).
 //
 // Self-locking lead screw (rulings 48, 55, ENG-044). The drive T is the shaft's whole own torque at the step start:
 // its generalized-force input (set_generalized_forces), every set_shaft_torque on the shaft, body wrenches reduced
@@ -155,8 +154,9 @@ struct TransmissionOutput {
     // Ruling 21 approximation value: pi omega h, the amplitude fraction backward Euler removes per period of the
     // coupling mode (omega^2 = k b^T H^-1 a at the end state; 0 out of contact); set in step() outputs only.
     double scheme_decay = 0.0;
-    // E9 (iv) above: the impulse the frozen efficiency damping removed over the step against the loss it stands for,
-    // abs(omega_end) / max(abs(omega_start), omega_s); 0 when the step applied no efficiency damping; step() only.
+    // E9 (iv) above: the impulse the efficiency loss removed over the step against L h: 1 - lambda / (L h) when the
+    // step re-solved it as a torque, abs(omega_end) / max(abs(omega_start), omega_s) when the frozen damping stood; 0
+    // when the step started with no efficiency damping; at most 1 + 1e-9; step() only.
     double efficiency_damping_ratio = 0.0;
 };
 
@@ -178,6 +178,14 @@ struct TransmissionCoupling {
 
 // Throws InvalidModelError naming transmission `index` for a parameter outside its range.
 void validate_transmission_parameters(const Transmission& transmission, Eigen::Index index);
+
+// The efficiency loss torque L = beta abs(lossless) of a shaft turning along direction (+1 or -1) against the
+// coupling's lossless shaft torque `lossless` = -n F: beta = 1 / eta_f - 1 when the shaft drives the load (lossless *
+// direction < 0), 1 - eta_b when the load drives the shaft (> 0), 0 when F = 0 (ENG-056, (iv) above).
+[[nodiscard]] double efficiency_loss(const Transmission& transmission, double lossless, double direction);
+
+// The band of (iv): a pass-1 rate ratio abs(omega_end) / max(abs(omega_start), omega_s) within this of 1 stands.
+inline constexpr double efficiency_ratio_band = 1e-9;
 
 // theta, omega: shaft; x, xdot: output joint; drive: the shaft's own torque T at the step start (N m), see above;
 // slip_threshold: omega_s, finite and > 0 (rad/s).

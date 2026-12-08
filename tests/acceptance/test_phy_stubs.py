@@ -407,23 +407,14 @@ def test_differential_rules_per_dimension() -> None:
 # ===== E9 approximation line on G7 (PHY-031, ruling 94, brief M3-X2i) =========================================
 
 
-@pytest.mark.req("PHY-031")
+@pytest.mark.req("PHY-031", "ENG-056")
 @pytest.mark.long_run
-def test_g7_on_native_states_the_lift_belt_efficiency_damping(case_runs: CaseRuns) -> None:
-    """G7 on native releases the lift rotor from rest (the drive cleared at 12.022 s, and again around the home): the
-    frozen efficiency damping (engine transmission.hpp (iv)) then removes far more than the loss it stands for, and
-    the run states it, one line per transmission at most, with the run's largest ratio above the factor 2 and its
-    time. The ratio's value against its derivation is the engine adapter's test; the hold itself is unchanged by the
-    line (hook_held 1.821 mm, the native baseline)."""
+def test_g7_on_native_states_no_efficiency_line(case_runs: CaseRuns) -> None:
+    """G7 on native releases the lift rotor from rest (the drive cleared at 12.022 s, and again around the home). The
+    frozen efficiency damping removed up to 19.97 times the loss there (brief M3-X2i); the end-rate re-solve
+    (ENG-056, engine transmission.hpp (iv)) keeps every step's ratio at most 1 + 1e-9, so no transmission states the
+    guard line, the x and y belts' unloaded start at 0.024 s included."""
     result, driver = case_runs.get(ROOT / "test_cases" / "gantry" / "G7.yaml")
     assert result.report is not None
     assert not result.report.errored, result.report.error
-    lines = [line for line in driver.approximations if "efficiency loss applied as shaft damping" in line]
-    for name in ("x_belt", "y_belt", "lift_belt"):
-        assert len([line for line in lines if line.startswith(f"transmission '{name}':")]) <= 1
-    (lift,) = [line for line in lines if line.startswith("transmission 'lift_belt':")]
-    pattern = r"removed up to ([0-9.e+-]+) times the loss it stands for in one step, at t = ([0-9.e+-]+) s"
-    found = re.search(pattern, lift)
-    assert found is not None
-    print(f"G7 lift_belt efficiency damping: ratio {found.group(1)} at {found.group(2)} s")
-    assert float(found.group(1)) > 2.0
+    assert [line for line in driver.approximations if "efficiency loss removed up to" in line] == []
