@@ -77,10 +77,12 @@ jobs:
         run: cmake --build --preset windows-debug -- -k 0
       # Short path (brief M4-V): a push to a writer's branch (refs/heads/wip/**) builds windows-debug but skips this
       # step, which took 2 h 18 min in round 5's last run; windows-release still runs every test. Pushes to round/**,
-      # main and claude/** and every pull request run it.
-      - name: Test windows-debug (reference tier runs on windows-release; unoptimised MSVC took 57 min on it)
+      # main and claude/** and every pull request run it. It skips the reference tier (57 min under unoptimised MSVC)
+      # and the long-horizon engine tests (label long, 95 percent of its 2 h 18 min; brief M4-P2a); windows-release and
+      # both Linux sanitizer jobs still run every test, both labels included.
+      - name: Test windows-debug (reference and long labels run on windows-release and the Linux sanitizer jobs)
         if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/')) }}
-        run: ctest --preset windows-debug -LE reference --parallel 4
+        run: ctest --preset windows-debug -LE "reference|long" --parallel 4
       - name: Configure windows-release
         run: cmake --preset windows-release
       - name: Build windows-release

@@ -389,6 +389,9 @@ void bind_cosim(py::module_& m) {
             return std::vector<kernel::TickRecord>(s.rows().begin(), s.rows().end());
         })
         .def("drain", &kernel::InMemoryRecorderSink::drain)
+        .def(
+            "drain_blocks", [](kernel::InMemoryRecorderSink& s) { return row_blocks(s.drain()); },
+            "drain() as blocks of columns: one per run of rows with the same layout (REC-019 bulk intake).")
         .def("drained", &kernel::InMemoryRecorderSink::drained)
         .def("subscriber_count", &kernel::InMemoryRecorderSink::subscriber_count)
         .def("subscriber_errors", &kernel::InMemoryRecorderSink::subscriber_errors);

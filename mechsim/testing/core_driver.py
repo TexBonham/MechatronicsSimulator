@@ -61,13 +61,26 @@ from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
 from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
 from mechsim.record.archive import write_archive as write_record_archive
-from mechsim.record.layout import DRIVE_DRIVEN, DRIVE_TORQUE, JOINT_POSITIONS, MEMBER_SERIES, ROPE_SERIES, Columns
+from mechsim.record.layout import (
+    CONTACT_ROW,
+    COUPLING_DIGEST,
+    COUPLING_VALUE,
+    DIGEST_LENGTH,
+    DRIVE_DRIVEN,
+    DRIVE_TORQUE,
+    JOINT_POSITIONS,
+    MEMBER_SERIES,
+    NAMED_GROUPS,
+    ROPE_MAX_TENSION,
+    ROPE_SERIES,
+    Columns,
+)
 from mechsim.record.reader import DriverError as DriverError
 from mechsim.record.reader import JointKinematics as JointKinematics
 from mechsim.record.reader import Kinematics as Kinematics
 from mechsim.record.reader import RecordArchiveReader as RecordArchiveReader
 from mechsim.record.reader import RecordingView as RecordingView
-from mechsim.record.stream import Recorder
+from mechsim.record.stream import Recorder, RowBlock, RowLayout
 from mechsim.record.tick import (
     WORLD_BODY,
     BodyState,
@@ -161,21 +174,46 @@ def _canonical(value: Any) -> Any:
 
 
 def payload_digest(value: Any) -> str:
-    """SHA-256 of a coupling payload's canonical content: every public field, floats by repr (REC-022 coverage)."""
-    text = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    """SHA-256 of a coupling payload's canonical content: every public field, floats by repr (REC-022, REC-028). A
+    bound payload object's text is built in C++ (`canonical_payload_text`), byte for byte the Python form's."""
+    text = core.canonical_payload_text(value)
+    if text is None:
+        text = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"))
+    return _text_digest(text)
 
 
-def coupling_sample(name: str, value: Any) -> CouplingSample:
-    if value is None:
-        return CouplingSample(name, "none")
-    if isinstance(value, bool):
-        return CouplingSample(name, "flag", float(value))
-    if isinstance(value, int):
-        return CouplingSample(name, "integer", float(value))
-    if isinstance(value, float):
-        return CouplingSample(name, "real", value)
-    return CouplingSample(name, "payload", float("nan"), payload_digest(value))
+def _text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+class CouplingDigests:
+    """Digests of the payload texts of one run's rows, per coupling name: a text equal to the name's previous one
+    reuses its digest (the digest is a function of the text alone), so an unchanged payload is hashed once."""
+
+    def __init__(self) -> None:
+        self._last: dict[str, tuple[str, str]] = {}
+
+    def digest(self, name: str, text: str) -> str:
+        last = self._last.get(name)
+        if last is not None and last[0] == text:
+            return last[1]
+        digest = _text_digest(text)
+        self._last[name] = (text, digest)
+        return digest
+
+
+def coupling_samples(row: Any, digests: CouplingDigests | None = None) -> tuple[CouplingSample, ...]:
+    """A bound row's coupling samples in name order (REC-028), payload texts from C++
+    (`TickRecord.coupling_samples`)."""
+    if digests is None:
+        digests = CouplingDigests()
+    samples: list[CouplingSample] = []
+    for name, kind, value, text in sorted(row.coupling_samples(), key=lambda entry: entry[0]):
+        if kind == "payload":
+            samples.append(CouplingSample(name, kind, value, digests.digest(name, text)))
+        else:
+            samples.append(CouplingSample(name, kind, value))
+    return tuple(samples)
 
 
 def _body_index(value: Any) -> int:
@@ -186,10 +224,13 @@ def _body_index(value: Any) -> int:
     return index
 
 
-def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None) -> TickRecord:
+def tick_record(
+    row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None, digests: CouplingDigests | None = None
+) -> TickRecord:
     """The record module's frozen mirror of one bound `TickRecord` (REC-020: a copy, never kernel memory); `events`
-    maps a tick to decoded firmware events, which follow the row's own events."""
-    data = row.to_dict()
+    maps a tick to decoded firmware events, which follow the row's own events; `digests` carries payload digests
+    from row to row (one per run)."""
+    data = row.to_dict(coupling=False)
     physics = data["physics"]
     bodies = tuple(
         BodyState(
@@ -253,7 +294,6 @@ def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None
         PayloadState(int(p["body"]), int(p["carrier"]), bool(p["attached"]), _vec(p["force"]))
         for p in physics.get("payloads", [])
     )
-    coupling = data["coupling"]
     row_events = tuple(RowEvent(int(e["time"]), e["source"], e["kind"], e["detail"]) for e in data["events"])
     return TickRecord(
         time=int(data["time"]),
@@ -275,8 +315,145 @@ def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None
         actuator_efforts=samples(data["actuator_efforts"]),
         controller_state=str(data["controller_state"]),
         events=row_events + tuple((events or {}).get(int(data["time"]), ())),
-        coupling=tuple(coupling_sample(name, coupling[name]) for name in sorted(coupling)),
+        coupling=coupling_samples(row, digests),
     )
+
+
+_BLOCK_PATHS = {
+    "time": "time/tick",
+    "steps": "physics/steps",
+    "body_position": "physics/bodies/position",
+    "body_orientation": "physics/bodies/orientation",
+    "body_angular_velocity": "physics/bodies/angular_velocity",
+    "body_linear_velocity": "physics/bodies/linear_velocity",
+    "joint_force": "physics/joints/generalized_force",
+    "reaction_moment": "physics/joints/reaction_moment",
+    "reaction_force": "physics/joints/reaction_force",
+    "constraint_force": "physics/constraints/force",
+    "translational_error": "physics/constraints/translational_error",
+    "rotational_error": "physics/constraints/rotational_error",
+    "contact_row": CONTACT_ROW,
+    "contact_tick": "physics/contacts/tick",
+    "contact_body_a": "physics/contacts/body_a",
+    "contact_body_b": "physics/contacts/body_b",
+    "contact_point": "physics/contacts/point",
+    "contact_force": "physics/contacts/force",
+    "member_start_moment": "physics/members/start_moment",
+    "member_start_force": "physics/members/start_force",
+    "member_end_moment": "physics/members/end_moment",
+    "member_end_force": "physics/members/end_force",
+    "rope_tension": "physics/ropes/tension",
+    "rope_slack": "physics/ropes/slack",
+    "rope_max_tension": "physics/ropes/max_tension",
+    "transmission_slip": "physics/transmissions/slip",
+    "transmission_slipping": "physics/transmissions/slipping",
+    "transmission_shaft_load_torque": "physics/transmissions/shaft_load_torque",
+    "transmission_force": "physics/transmissions/force",
+    "transmission_stretch": "physics/transmissions/stretch",
+    "transmission_power_flow": "physics/transmissions/power_flow",
+    "joint_positions": JOINT_POSITIONS,
+    "drive_torque": DRIVE_TORQUE,
+    "drive_driven": DRIVE_DRIVEN,
+    "payload_body": "physics/payloads/body",
+    "payload_carrier": "physics/payloads/carrier",
+    "payload_attached": "physics/payloads/attached",
+    "payload_force": "physics/payloads/force",
+}
+_PAYLOAD_KIND = 4
+
+
+def row_block(
+    raw: Mapping[str, Any],
+    decoded: Sequence[RowEvent] = (),
+    not_valid: Mapping[str, CarriedValidity] | None = None,
+    base_rate: Fraction = Fraction(1000),
+    digests: CouplingDigests | None = None,
+) -> RowBlock:
+    """One `InMemoryRecorderSink.drain_blocks()` block as the recorder's `RowBlock`: the rows `tick_record` would give,
+    as columns (REC-019 bulk intake). `decoded` (firmware events in time order, not yet attached) go with the first row
+    at or after their tick, after its own events; integrity crossings are canonicalised as `_canonical_crossings` does
+    (`time` the row's seconds); payload digests come from `digests` (one per run, REC-028)."""
+    if digests is None:
+        digests = CouplingDigests()
+    layout_values = raw["layout"]
+    layout = RowLayout(
+        bodies=int(layout_values["bodies"]),
+        joint_dofs=tuple(int(value) for value in layout_values["joint_dofs"]),
+        constraint_rows=tuple(int(value) for value in layout_values["constraint_rows"]),
+        members=int(layout_values["members"]),
+        ropes=int(layout_values["ropes"]),
+        transmissions=int(layout_values["transmissions"]),
+        joint_coordinates=int(layout_values["joint_coordinates"]),
+        payloads=int(layout_values["payloads"]),
+        named=tuple(tuple((str(name), str(unit)) for name, unit in group) for group in layout_values["named"]),
+        coupling=tuple(str(name) for name in layout_values["coupling"]),
+    )
+    columns: dict[str, Any] = {path: raw[key] for key, path in _BLOCK_PATHS.items()}
+    for group, entries, values in zip(NAMED_GROUPS, layout.named, raw["named"], strict=True):
+        for (name, _), column in zip(entries, values, strict=True):
+            columns[f"{group}/{name}"] = column
+    kinds: dict[str, Any] = {}
+    for name, codes, values, texts in raw["coupling"]:
+        columns[f"{COUPLING_VALUE}/{name}"] = values
+        digest_column = [b""] * len(texts)
+        for index in np.flatnonzero(codes == _PAYLOAD_KIND):
+            digest_column[index] = digests.digest(name, texts[index]).encode("ascii")
+        columns[f"{COUPLING_DIGEST}/{name}"] = np.array(digest_column, dtype=f"S{DIGEST_LENGTH}")
+        kinds[name] = codes
+    ticks = raw["time"]
+    own: dict[int, list[RowEvent]] = {}
+    for row, time, source, kind, detail in raw["events"]:
+        own.setdefault(int(row), []).append(RowEvent(int(time), source, kind, detail))
+    due: dict[int, list[RowEvent]] = {}
+    for event in decoded[: _taken_count(ticks, decoded)]:
+        due.setdefault(int(np.searchsorted(ticks, event.time, side="left")), []).append(event)
+    events: list[tuple[int, RowEvent]] = []
+    for row in sorted(set(own) | set(due)):
+        tick = int(ticks[row])
+        record = _canonical_crossings(
+            TickRecord(time=tick, events=(*own.get(row, ()), *due.get(row, ()))),
+            not_valid,
+            float(Fraction(tick) / base_rate),
+        )
+        events.extend((row, event) for event in record.events)
+    drive_error: tuple[int, int, str] | None = None
+    if raw["drive_error"] is not None:
+        row, joint, reason = raw["drive_error"]
+        drive_error = (int(row), int(joint), str(reason))
+    return RowBlock(layout, columns, kinds, tuple(raw["states"]), raw["state_index"], tuple(events), drive_error)
+
+
+def _taken_count(ticks: Any, decoded: Sequence[RowEvent]) -> int:
+    """How many of the time-ordered `decoded` events fall at or before the block's last tick."""
+    if len(ticks) == 0:
+        return 0
+    last = int(ticks[-1])
+    count = 0
+    while count < len(decoded) and decoded[count].time <= last:
+        count += 1
+    return count
+
+
+def _taken(block: RowBlock, decoded: Sequence[RowEvent]) -> int:
+    return _taken_count(block.columns["time/tick"], decoded)
+
+
+def _hold_rope_peaks(held: list[float], block: RowBlock, held_steps: int) -> None:
+    """The largest rope tension of the rows stamped within the first `held_steps` steps (rows end their step,
+    KER-009), as the per-row `max(held, tension)` gives it: a value replaces the peak only when larger, NaN never."""
+    ticks = block.columns["time/tick"]
+    maxima = block.columns[ROPE_MAX_TENSION]
+    rows = np.flatnonzero(ticks - 1 < held_steps)
+    if rows.size == 0:
+        return
+    for index in range(min(len(held), maxima.shape[1])):
+        values = maxima[rows, index]
+        values = values[~np.isnan(values)]
+        if values.size == 0:
+            continue
+        peak = float(values.max())
+        if peak > held[index]:
+            held[index] = peak
 
 
 # ===== Driver ===========================================================
@@ -567,24 +744,14 @@ class CoreDriver:
         if self._runner is not None:
             decoded = [RowEvent(tick, "controller", kind, detail) for tick, kind, detail in self._runner.events]
             decoded.sort(key=lambda event: event.time)
-        taken = 0
         held = [0.0] * len(model.ropes)
         held_steps = steps_before(self._evaluate_from(), config.physics_rate, config.physics_substeps)
-        for row in sink.drain():
-            # Rows are stamped at the end of their step (KER-009), so an event of the first controller step (tick 0)
-            # has no row of its own: it goes with the first row at or after its tick.
-            row_tick = int(row.time.count())
-            due: list[RowEvent] = []
-            while taken < len(decoded) and decoded[taken].time <= row_tick:
-                due.append(decoded[taken])
-                taken += 1
-            record = _canonical_crossings(
-                tick_record(row, {row_tick: due}), not_valid, float(Fraction(row_tick) / config.base_rate)
-            )
-            if row_tick - 1 < held_steps:
-                for index, tension in enumerate(record.physics.ropes[: len(held)]):
-                    held[index] = max(held[index], tension.max_tension)
-            recorder.write_row(record)
+        digests = CouplingDigests()
+        for raw in sink.drain_blocks():
+            block = row_block(raw, decoded, not_valid, config.base_rate, digests)
+            decoded = decoded[_taken(block, decoded) :]
+            _hold_rope_peaks(held, block, held_steps)
+            recorder.write_block(block)
         self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, default_registry())

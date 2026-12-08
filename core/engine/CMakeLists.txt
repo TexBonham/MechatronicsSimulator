@@ -50,7 +50,33 @@ add_executable(mechsim_engine_tests
     tests/test_transmissions.cpp
 )
 target_link_libraries(mechsim_engine_tests PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
-catch_discover_tests(mechsim_engine_tests)
+# Label `long`: the long-horizon tests, each over 60 s under unoptimised MSVC (brief M4-P1 report, section 4; 2,870 s to
+# 159 s there). windows-debug skips them (`-LE "reference|long"`); windows-release and both Linux sanitizer jobs run
+# them. One Catch2 spec selects them and its negation the rest, so every test is discovered exactly once.
+set(MECHSIM_ENGINE_LONG_TESTS
+    "\"carried validity gate: under gravity a settled loaded member*\""
+    "\"carried validity: under gravity a force resonance is flagged*\""
+    "\"carried validity: a ring at mid-span*\""
+    "\"carried validity: the evaluation start is a whole number of steps*\""
+    "\"energy: carried joints on a member with no drive*\""
+    "\"carried: with the carried mass a free parent's lag stays below one half*\""
+    "\"carried: a free parent just below the boundary*\""
+    "\"carried validity: a member driven through another carried member*\""
+    "\"carried validity: an impulse-like load is forgotten*\""
+    "\"carried validity: loaded*\""
+    "\"carried validity: a force at the member's first frequency*\""
+    "\"a rope's snap evaluation start*\""
+    "\"carried validity: the work and the flag are deterministic\""
+    "\"carried: the parent's reaction from the world is the sum of the weights*\""
+    "\"carried mass: a standing carriage steps bit-identically*\""
+    "\"a hanging load lifted until its rope unloads*\""
+    "\"carried validity: the same force at half the first frequency*\""
+)
+list(JOIN MECHSIM_ENGINE_LONG_TESTS "," mechsim_engine_long_spec)
+list(TRANSFORM MECHSIM_ENGINE_LONG_TESTS PREPEND "~" OUTPUT_VARIABLE mechsim_engine_short_terms)
+list(JOIN mechsim_engine_short_terms " " mechsim_engine_short_spec)
+catch_discover_tests(mechsim_engine_tests TEST_SPEC "${mechsim_engine_long_spec}" PROPERTIES LABELS long)
+catch_discover_tests(mechsim_engine_tests TEST_SPEC "${mechsim_engine_short_spec}")
 
 # Analytical reference tier (T1): `ctest --preset debug-sanitize -L reference` runs exactly these.
 add_executable(mechsim_engine_reference

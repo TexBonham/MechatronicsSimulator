@@ -31,6 +31,7 @@ pybind11_add_module(_core_ext MODULE
     src/bind_physics.cpp
     src/bind_recorder.cpp
     src/bind_signals.cpp
+    src/canonical.cpp
     src/errors.cpp
     src/factories.cpp
     src/module.cpp
