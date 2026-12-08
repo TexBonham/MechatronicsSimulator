@@ -131,12 +131,12 @@ Detail: `docs/milestones.md`.
 | Phase | Content |
 |---|---|
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
-| M4 | Next, over two rounds: round 6 physics, CAD, FEA, integrity; round 7 serial buses, anti-sway, emulated mode; plan draft `docs/briefs/round-06/plan.md`, dispatch not approved |
+| M4 | In flight over two rounds: round 6 (`round/06-milestone-4`) physics, CAD, FEA, integrity; round 7 serial buses, anti-sway, emulated mode; plan `docs/briefs/round-06/plan.md` |
 | M5 | Requirements doc milestone plan |
 
 ## Decisions
 
-Decisions log rows 1-51 in the architecture doc; ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-51 at the round 5 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 

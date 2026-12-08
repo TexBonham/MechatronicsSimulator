@@ -1,9 +1,12 @@
 # Round 6 and round 7 plan: milestone 4
 
-DRAFT, revision 2 (2026-12-08): the owner's answers to the ten open questions are folded in (Rulings below). Dispatch
-is not approved yet: nothing is dispatched and `round/06-milestone-4` is not cut. Milestone 4 runs over two rounds
-(ruling 1): round 6 carries the physics, CAD, FEA and integrity scope; round 7 carries the serial buses, the IMU with
-an anti-sway policy, and emulated mode. Sources: `docs/queue.md` (gate report carry list, Next items 2 and 3, rulings M4-1 to M4-9), `docs/milestones.md`,
+Signed off by the owner 2026-12-08 ("start wave 0 and continue until the end of the milestone"), with push
+permission for `round/**` and `wip/**` from the cloud session and no usage limit for now (W-04). The owner's answers
+to the ten open questions are in Rulings below. Branch `round/06-milestone-4` was cut on 2026-12-08 at bea459b
+(main at d619725 plus the hands-on test branch's documentation commit and the plan commit). Milestone 4 runs over
+two rounds (ruling 1): round 6 carries the physics, CAD, FEA and integrity scope; round 7 carries the serial buses,
+the IMU with an anti-sway policy, and emulated mode. Planned defaults apply until the owner rules on an open item;
+ADRs, contracts and the gates come back to the owner. Sources: `docs/queue.md` (gate report carry list, Next items 2 and 3, rulings M4-1 to M4-9), `docs/milestones.md`,
 the 30 spec rows tagged M4, round 5's measured costs in `docs/cost-log-archive.md`.
 
 ## Goal
@@ -190,9 +193,13 @@ Usage reserve (W-04): the weekly allowance is not known to the coordinator; the 
 | 9 | Tolerances owed: ACC-038, CTL-015, INT-013 | Not ruled; planned default: each brief proposes one with its derivation, the owner confirms at the gate |
 | 10 | Where the round runs | Implementation in cloud sessions; live testing on the owner's machine; testing through the GitHub workflows as far as possible (W-09) |
 
-Still open: permission for a cloud session to push `round/06-milestone-4` and `wip/06-*` (without it the session's
-`claude/` branch stands in for the round branch and writers' branches stay local until they land); the weekly usage
-allowance (W-04); the dispatch go-ahead itself.
+Given on 2026-12-08 with the go-ahead: push permission for `round/**` and `wip/**`; no usage limit for now.
+
+Decisions waiting for the owner (the planned default applies meanwhile): the STM32 part after the smoke test
+(`report-s.md`: the H7 reference platform works; the NUCLEO-G474RE has no Renode platform; planned default the H7,
+with the difference from the team's part recorded); STEP import after the spike (`report-t.md`: recommended as an
+optional extra `mechsim[cad]`; planned default: stays out of both rounds until ruled); ADRs 0017 and 0018
+(Proposed).
 
 ## Assumptions
 
