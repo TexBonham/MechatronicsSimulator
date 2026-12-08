@@ -22,7 +22,7 @@ Decisions log.
 | [0014](0014-mujoco-bridge-split.md) | MuJoCo bridge split: Python translation, C++ stepping | Accepted; MuJoCo half retired 2026-11-15 | refines R-11, ADR 0004 |
 | [0015](0015-facade-protocol.md) | Facade protocol: JSON over WebSocket, binary series frames | Accepted | R-16 (protocol), FAC-018 to FAC-020 |
 | [0016](0016-rope-model.md) | Rope model: lumped chain with unilateral tension, slack, length change and snap | Proposed | P4; round 5 ruling 2 |
-| [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces, backward Euler correction for impulsive ones, selected per run | Proposed | round 5 ruling 21; M4-6 |
+| [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces and loop rows, backward Euler impulse for unilateral ones, selected per run | Proposed | round 5 ruling 21; M4-6 |
 | [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Proposed | round 4 ruling 2; M4-4 |
 
 To add an ADR, copy `0000-template.md` to the next free number with a short slug and fill every section. Add a row to
