@@ -36,10 +36,14 @@ the `fault:<name>` criterion ref reads them).
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import math
+import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -578,26 +582,119 @@ def _message_specs(build: CoreBuild) -> tuple[list[Any], dict[str, str]]:
 
 
 # ===== Controller build =====================================================
+def tree_key(tree: Path) -> str:
+    """A firmware tree's identity in the host build cache: the hash of its resolved path."""
+    return hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
+
+
 def host_build_dir(tree: Path, tick_hz: int, target: str) -> Path:
     """One host build directory per firmware tree, target and tick rate: a CMake build tree binds to one source tree,
     so two checkouts sharing a temp directory must not share a build."""
-    tree_key = hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
-    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key}"
+    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key(tree)}"
+
+
+LOCK_WAIT_S = 3600.0
+"""The longest a process waits for a host build lock: far above one host build (minutes), so reaching it means a
+holder is stuck, and the wait ends in an error naming the lock file (invariant 7)."""
+_CONTENTION = (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+
+
+def _try_lock(handle: Any) -> bool:
+    """One non-blocking attempt: True when taken, False on contention; any other failure is raised."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in _CONTENTION:
+            return False
+        raise
+    return True
+
+
+def _unlock(handle: Any) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def exclusive_lock(path: Path, wait: float = LOCK_WAIT_S) -> Iterator[None]:
+    """Hold an exclusive lock on `path` (created if absent) across processes until the block ends; a second holder
+    retries every 50 ms on contention only (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows; the lock goes with
+    the process if it dies) and after `wait` seconds raises `WiringError` naming the lock file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        deadline = time.monotonic() + wait
+        while not _try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise WiringError(f"host build lock {path} still held after {wait:g} s")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+
+
+_BUILD_SESSION: list[str] = []
+
+
+def set_build_session(token: str) -> None:
+    """Name the session the calling process shares host builds with (every pytest-xdist worker of one run gives the
+    same token). Inside one session a finished build is reused by the next process without rebuilding; without a
+    token every process runs the (incremental) build once, so a firmware edit is never missed across sessions."""
+    _BUILD_SESSION.clear()
+    _BUILD_SESSION.append(token)
+
+
+def shared_build(directory: Path, build: Callable[[], str]) -> str:
+    """The library `build` makes in `directory`, built by one process at a time under `<directory>.lock`. A process
+    of the same build session that finds the stamp `<directory>.done` naming its session and an existing library
+    takes that library and does not call `build`."""
+    stamp = directory.with_name(directory.name + ".done")
+    with exclusive_lock(directory.with_name(directory.name + ".lock")):
+        if _BUILD_SESSION and stamp.is_file():
+            lines = stamp.read_text(encoding="utf-8").splitlines()
+            if len(lines) == 2 and lines[0] == _BUILD_SESSION[0] and Path(lines[1]).is_file():
+                return lines[1]
+        library = build()
+        session = ""
+        if _BUILD_SESSION:
+            session = _BUILD_SESSION[0]
+        stamp.write_text(f"{session}\n{library}\n", encoding="utf-8")
+        return library
 
 
 def _library(tree: Path, tick_hz: int, target: str) -> str:
     key = (str(tree), tick_hz, target)
     if key not in _LIBRARIES:
-        request = core.HostBuildRequest()
-        request.firmware_tree = str(tree)
-        request.work_dir = str(host_build_dir(tree, tick_hz, target))
-        request.tick_hz = tick_hz
-        request.app_target = target
-        try:
-            result = core.build_host_firmware(request)
-        except core.ControllerConfigError as error:
-            raise WiringError(f"firmware host build failed: {error}") from error
-        _LIBRARIES[key] = str(result.library)
+        directory = host_build_dir(tree, tick_hz, target)
+
+        def build() -> str:
+            request = core.HostBuildRequest()
+            request.firmware_tree = str(tree)
+            request.work_dir = str(directory)
+            request.tick_hz = tick_hz
+            request.app_target = target
+            try:
+                result = core.build_host_firmware(request)
+            except core.ControllerConfigError as error:
+                raise WiringError(f"firmware host build failed: {error}") from error
+            return str(result.library)
+
+        _LIBRARIES[key] = shared_build(directory, build)
     return _LIBRARIES[key]
 
 
