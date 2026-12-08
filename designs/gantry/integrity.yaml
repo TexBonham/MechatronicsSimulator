@@ -36,22 +36,18 @@ checks:
   - check: rope_snap
     tier: 2
 # Build-time design rules (INT-038, brief M4-B2): run after the build and before the first step of every run, and by
-# `mechsim validate` on a test case. Limits are REPLACEABLE sourced stand-ins (docs/gantry-team-inputs.md, "Design
-# rules"). No misalignment rule: the design declares no guide pair (each axis is one prismatic joint).
+# `mechsim validate` on a test case. Every limit is the rule's default, a placeholder, not sourced
+# (docs/gantry-team-inputs.md, "Design rules"). No misalignment rule: the design declares no guide pair.
 rules:
-  # Span over section depth of rail_x (clamped-clamped) and rail_y (pinned-roller): 0.5 m / 0.04 m = 12.5 against the
-  # default 20 (initial-sizing span/depth of a simply supported beam).
+  # rail_x (clamped-clamped) and rail_y (pinned-roller): 0.5 m over the 40 mm vertical depth = 12.5 against 20.
   - rule: support_spacing
-  # No member of the gantry has a free end, so the cantilever rule gives no rows; listed so a free end added later is
-  # judged (default 8 = 0.4 x 20, EN 1992-1-1 Table 7.4N's cantilever K over the simply supported K).
+  # No member has a free end, so no row; listed so a free end added later is judged.
   - rule: cantilever_ratio
   # Tip-over at the design load (rated 4.536 kg x 1.15 = 5.2164 kg at the rope's hook point). Footprint: the frame
-  # posts' base corners (two 0.1 m square posts at x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the
-  # frame), the posts' positions being the only support the design states. FINDING (brief M4-B2): the rule fails at the
-  # sourced margin 0 m: with y_axis at its upper limit the combined centre of mass projects 0.052 m outside the
-  # 0.1 m wide post footprint (the trolley's y travel of 0.5 m has no base under it in the stand-in frame; the frame is
-  # bolted to the world through frame_mount, so the run itself cannot tip). Shipped at warn, the limit unchanged, the
-  # finding recorded in docs/gantry-team-inputs.md: the gantry team owes the real base footprint.
+  # posts' base corners (x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame), the only support the
+  # design states. FINDING: free-standing as modelled (two in-line posts, no feet, a 30.5 kg stand-in frame) the
+  # gantry overturns beyond y of about 0.18 m at the design load, about 19 N m at full travel; is the frame anchored
+  # (give the anchor pattern) or free-standing (give the feet)? Shipped at warn, the margin unchanged.
   - rule: tip_over
     severity: warn
     parameters:

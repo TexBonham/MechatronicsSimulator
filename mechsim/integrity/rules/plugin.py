@@ -58,6 +58,7 @@ class RuleRow:
     limit: float
     flagged: bool
     detail: tuple[tuple[str, float], ...] = ()
+    note: str = ""
 
 
 @dataclass(frozen=True)
@@ -69,6 +70,7 @@ class RuleInputs:
     bodies: tuple[Body, ...]
     members: tuple[StructuralMember, ...]
     design_load: float | None
+    symmetric: frozenset[str] = frozenset()
 
 
 def rule_inputs(build: BuildResult) -> RuleInputs:
@@ -84,19 +86,45 @@ def rule_inputs(build: BuildResult) -> RuleInputs:
         if isinstance(rated, float) and isinstance(allowance, float):
             load = rated * (1.0 + allowance)
     gravity = (float(model.gravity[0]), float(model.gravity[1]), float(model.gravity[2]))
-    return RuleInputs(gravity, tuple(model.bodies), tuple(build.members), load)
+    symmetric = frozenset(
+        body.name
+        for body in build.design.bodies
+        if body.flexible is not None and body.flexible.section is not None and body.flexible.section.shape is not None
+    )
+    return RuleInputs(gravity, tuple(model.bodies), tuple(build.members), load, symmetric)
 
 
-def section_depth(member: StructuralMember, rule: str) -> float:
-    """The section depth h in the bending plane, 2 c with c the extreme fibre distance along the member's y (the
-    lumped chain bends in its x-y plane, ruling 65)."""
+@dataclass(frozen=True)
+class SectionDepth:
+    """A member's depth in its bending plane (m), the depth in the other plane (None when the section states no
+    fibre there) and the note the row carries."""
+
+    depth: float
+    other: float | None
+    note: str
+
+
+def section_depth(member: StructuralMember, rule: str, symmetric: frozenset[str] = frozenset()) -> SectionDepth:
+    """The section depth h in the bending plane, the member's x-y plane the lumped chain bends in (round 5 ruling 65):
+    c_plus + c_minus, which for the neutral section's one extreme fibre distance c_y is 2 c_y. Exact for a section
+    stated by its shape (symmetric); for an explicit fibre distance the row says 2 c_y overstates the depth of an
+    asymmetric section. The x-z plane is not judged; its depth 2 c_z gives the information ratio in the detail."""
     fibre = member.section.fibre_y
     if fibre is None:
         raise IntegrityError(
             f"design rule {rule}: member {member.name!r} has no extreme fibre distance in its bending plane "
             "(section fibre_y); state the section's shape, or fibre_y and fibre_z"
         )
-    return 2.0 * float(fibre)
+    note = (
+        "depth in the bending plane (member x-y, ruling 65); the x-z plane is not judged, its ratio is "
+        "other_plane_ratio"
+    )
+    if member.name not in symmetric:
+        note = f"{note}; depth 2 c_y from the stated extreme fibre, which overstates the depth of an asymmetric section"
+    other: float | None = None
+    if member.section.fibre_z is not None:
+        other = 2.0 * float(member.section.fibre_z)
+    return SectionDepth(2.0 * float(fibre), other, note)
 
 
 def _axis_quaternion(axis: Sequence[float], angle: float) -> mass.Quaternion:
@@ -167,8 +195,10 @@ __all__ = [
     "DesignRule",
     "LengthQuantity",
     "LengthVector",
+    "Pose",
     "RuleInputs",
     "RuleRow",
+    "SectionDepth",
     "Severity",
     "body_poses",
     "rule_inputs",

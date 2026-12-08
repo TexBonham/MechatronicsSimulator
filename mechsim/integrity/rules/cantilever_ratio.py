@@ -17,9 +17,8 @@ class CantileverRatioParameters(StrictModel):
     max_cantilever_to_depth: float = Field(
         default=8.0,
         gt=0.0,
-        description="Largest free overhang over the section depth (dimensionless). Default 8: the support spacing "
-        "default 20 times 0.4, the cantilever-to-simply-supported ratio of the span/depth factor K in EN 1992-1-1 "
-        "Table 7.4N (docs/gantry-team-inputs.md, REPLACEABLE).",
+        description="Largest free overhang over the section depth in the bending plane (dimensionless). Default 8, "
+        "placeholder, not sourced.",
     )
 
 
@@ -49,15 +48,16 @@ class CantileverRatio(DesignRule):
             free = overhangs(member)
             if len(free) == 0:
                 continue
-            depth = section_depth(member, self.name)
+            found = section_depth(member, self.name, inputs.symmetric)
             for end, length in free:
                 subject = member.name
                 if len(free) > 1:
                     subject = f"{member.name} ({end})"
-                value = length / depth
-                rows.append(
-                    RuleRow(subject, QUANTITY, value, limit, value > limit, (("overhang", length), ("depth", depth)))
-                )
+                value = length / found.depth
+                detail: list[tuple[str, float]] = [("overhang", length), ("depth", found.depth)]
+                if found.other is not None:
+                    detail.append(("other_plane_ratio", length / found.other))
+                rows.append(RuleRow(subject, QUANTITY, value, limit, value > limit, tuple(detail), found.note))
         return tuple(rows)
 
 

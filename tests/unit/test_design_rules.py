@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import io
 import math
 import shutil
@@ -12,18 +14,18 @@ from typing import Any
 import pytest
 
 from mechsim.cli import EXIT_ERROR, EXIT_PASS, default_services, main
-from mechsim.facade.files import validate_file
+from mechsim.facade.files import design_rule_errors, validate_file
 from mechsim.integrity.config import RULES, parse_config
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.cantilever_ratio import CantileverRatio, CantileverRatioParameters
 from mechsim.integrity.rules.misalignment import Misalignment, MisalignmentParameters
-from mechsim.integrity.rules.plugin import RuleInputs, RuleRow
-from mechsim.integrity.rules.service import evaluate_rules, rules_for_build, validate_case
+from mechsim.integrity.rules.plugin import RuleInputs, body_poses, rule_inputs, world_point
+from mechsim.integrity.rules.service import evaluate_rules, rules_for_build
 from mechsim.integrity.rules.support_spacing import SupportSpacing, SupportSpacingParameters
-from mechsim.integrity.rules.tip_over import TipOver, TipOverParameters
+from mechsim.integrity.rules.tip_over import TipOver, TipOverParameters, sampled_configurations
 from mechsim.physics.neutral import Body, StructuralMember
-from mechsim.testing.core_driver import RecordArchiveReader, core_builder
-from mechsim.testing.runner import prepare
+from mechsim.testing.core_driver import RecordArchiveReader, core_builder, core_services
+from mechsim.testing.runner import prepare, run_case, run_suite
 from mechsim.testing.schema import ROOT
 
 P1 = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
@@ -127,7 +129,9 @@ def test_support_spacing_limit_is_inclusive_and_one_step_above_flags() -> None:
     above = _member("above", above_length, FIBRE, [(0.0, "pinned"), (above_length, "roller")])
     below = _member("below", 0.5, FIBRE, [(0.0, "clamped"), (0.5, "clamped")])
     rows = rule.evaluate(_inputs(members=[at_limit, above, below]), parameters)
-    assert rows[0] == RuleRow("at", "span_to_depth", 20.0, 20.0, False, (("span", 1.25), ("depth", 0.0625)))
+    assert (rows[0].subject, rows[0].value, rows[0].limit, rows[0].flagged) == ("at", 20.0, 20.0, False)
+    assert rows[0].detail == (("span", 1.25), ("depth", 0.0625))
+    assert "overstates the depth of an asymmetric section" in rows[0].note
     assert rows[1].value == above_length * 16.0
     assert rows[1].value > 20.0
     assert rows[1].flagged
@@ -142,7 +146,10 @@ def test_a_cantilever_is_judged_by_the_cantilever_rule_only() -> None:
     inputs = _inputs(members=[cantilever])
     assert SupportSpacing().evaluate(inputs, SupportSpacingParameters()) == ()
     rows = CantileverRatio().evaluate(inputs, CantileverRatioParameters(max_cantilever_to_depth=8.0))
-    assert rows == (RuleRow("arm", "cantilever_to_depth", 8.0, 8.0, False, (("overhang", 0.5), ("depth", 0.0625))),)
+    assert [(row.subject, row.quantity, row.value, row.flagged) for row in rows] == [
+        ("arm", "cantilever_to_depth", 8.0, False)
+    ]
+    assert rows[0].detail == (("overhang", 0.5), ("depth", 0.0625))
 
 
 @pytest.mark.req("INT-014")
@@ -319,7 +326,7 @@ def test_a_moving_carriage_flags_at_its_extreme_only() -> None:
     (outside,) = TipOver().evaluate(_inputs(bodies=bodies(1.2), load=1.0), parameters)
     assert outside.value == pytest.approx(-0.1, abs=1e-15)
     assert outside.flagged
-    assert outside.detail == (("slide", 1.2),)
+    assert outside.detail == (("slide", 1.2), ("sampled_margin", outside.value), ("between_samples_bound", 0.0))
     at_reference = parameters.model_copy(update={"configurations": [{"slide": "0 m"}]})
     (reference,) = TipOver().evaluate(_inputs(bodies=bodies(1.2), load=1.0), at_reference)
     assert reference.value == 0.5
@@ -363,7 +370,8 @@ def test_tip_over_errors_name_what_is_missing() -> None:
         TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0)))
     explicit = _tip((0.0, 0.0, 0.0), "0 m", configurations=[{"slide_0": "0.05 m"}])
     (row,) = TipOver().evaluate(_inputs(bodies=many, load=1.0), explicit)
-    assert row.detail == (("slide_0", 0.05),)
+    assert row.detail[0] == ("slide_0", 0.05)
+    assert row.note == "explicit configurations, judged as given with no bound between them"
     with pytest.raises(IntegrityError, match="'slide_0'"):
         TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0), configurations=[{"slide_0": "1 rad"}]))
 
@@ -438,7 +446,7 @@ def test_the_same_rule_at_warn_runs_and_reports(tmp_path: Path) -> None:
     report = rules_for_build(built, tmp_path / "designs")
     assert report is not None
     (line,) = report.lines()
-    assert line.endswith("FLAGGED (warn)")
+    assert "FLAGGED (warn)" in line
     assert report.failures() == ()
     metadata, _ = RecordArchiveReader().open(tmp_path / "runs" / "P1-seed0.h5")
     assert metadata.report is not None
@@ -466,18 +474,178 @@ def test_validate_runs_the_rules_on_a_case(tmp_path: Path) -> None:
     assert "design rule tip_over (INT-018)" in errors[0]
     passing = tmp_path / "passing"
     _pendulum(passing, "fail", 0.0)
-    assert validate_case(P1, passing) == []
+    assert design_rule_errors(P1, passing) == []
+    (tmp_path / "designs" / "pendulum" / "design.yaml").write_text("name: pendulum\n", encoding="utf-8")
+    (broken,) = design_rule_errors(P1, root)
+    assert "design rules not evaluated, the case does not prepare" in broken
 
 
 @pytest.mark.req("INT-014")
 @pytest.mark.req("INT-018")
 @pytest.mark.req("INT-038")
 def test_the_gantry_passes_its_fail_rules() -> None:
-    assert validate_case(G3, ROOT / "designs") == []
+    assert design_rule_errors(G3, ROOT / "designs") == []
     built = core_builder(prepare(G3).design)
     report = rules_for_build(built, ROOT / "designs")
     assert report is not None
     rows = {(result.rule, result.row.subject): result for result in report.results}
     assert rows[("support_spacing", "rail_x")].row.value == 12.5
     assert rows[("support_spacing", "rail_y")].row.value == 12.5
+    assert dict(rows[("support_spacing", "rail_x")].row.detail)["other_plane_ratio"] == 25.0
     assert rows[("tip_over", "design")].severity == "warn"
+
+
+# ===== Fix round (stage review) =========================================
+
+
+@pytest.mark.req("INT-018")
+def test_the_gantry_tip_over_value_from_the_design_numbers() -> None:
+    # The worst configuration puts y_axis at its upper limit; the footprint edge is y = 0.05 m and the combined centre
+    # of mass lies inside the posts' x span, so the margin is 0.05 - sum(m y) / sum(m), masses read from the build
+    # (reviewer's hand figure: (0.684 + 3.130) / 37.387 = 0.1020 m, margin -0.0520 m).
+    built = core_builder(prepare(G3).design)
+    inputs = rule_inputs(built)
+    assert inputs.design_load is not None
+    poses = body_poses(inputs.bodies, {"x_axis": 0.0, "y_axis": 0.5, "lift_axis": 0.0})
+    total = inputs.design_load + sum(float(body.mass) for body in inputs.bodies)
+    moment = inputs.design_load * world_point(poses["hook"], (0.0, 0.0, -0.02))[1]
+    for body in inputs.bodies:
+        moment += float(body.mass) * world_point(poses[body.name], body.com)[1]
+    expected = 0.05 - moment / total
+    report = rules_for_build(built, ROOT / "designs")
+    assert report is not None
+    (row,) = [result.row for result in report.results if result.rule == "tip_over"]
+    print(f"gantry tip-over: hand {expected!r} m, measured {row.value!r} m, total mass {total!r} kg")
+    assert abs(row.value - expected) <= 1e-12
+    assert abs(total - 37.387) <= 5e-4
+    assert abs(row.value - -0.0520) <= 5e-5
+    assert dict(row.detail)["y_axis"] == 0.5
+
+
+def _arm(kind: str, limits: tuple[float, float]) -> list[Body]:
+    joint: dict[str, Any] = {"name": "turn", "type": kind, "position": _v((0.0, 0.0, 0.0), "m")}
+    if kind == "revolute":
+        joint["axis"] = [0.0, 0.0, 1.0]
+        joint["angular"] = [{"lower": _q(limits[0], "rad"), "upper": _q(limits[1], "rad")}]
+    else:
+        joint["angular"] = [{"lower": _q(limits[0], "rad"), "upper": _q(limits[1], "rad")} for _ in range(3)]
+    return [_base(1.0), _body("arm", 1.0, joint, "base", (0.3, 0.0, 0.0))]
+
+
+ARM = {"base": "base", "footprint": SQUARE, "payload_body": "arm", "payload_point": ["0.3 m", "0 m", "0 m"]}
+
+
+@pytest.mark.req("INT-018")
+def test_a_revolute_joint_whose_worst_margin_is_mid_range_is_never_read_high() -> None:
+    # Base 1 kg at the centre, an arm of 1 kg turning about z with the 1 kg load both at 0.3 m: combined centre of mass
+    # 0.2 (cos t, sin t), margin 0.5 - 0.2 max(abs(cos t), abs(sin t)); over [-0.5, 0.5] rad the worst is 0.3 m at
+    # t = 0, mid-range. With 2 samples (the limits) the sampled margin is 0.5 - 0.2 cos 0.5; delta = 1 rad, the bound
+    # (m_s / M) r delta / 2 = (2 / 3) 0.3 0.5 = 0.1 m, so the value is below the true 0.3 m.
+    true_worst = 0.3
+    two = TipOverParameters.model_validate({**ARM, "samples_per_rotary_joint": 2})
+    (row,) = TipOver().evaluate(_inputs(bodies=_arm("revolute", (-0.5, 0.5)), load=1.0), two)
+    detail = dict(row.detail)
+    assert abs(detail["between_samples_bound"] - 0.1) <= 1e-15
+    assert detail["sampled_margin"] <= 0.5 - 0.2 * math.cos(0.5) + 1e-15
+    assert row.value <= true_worst
+    assert "delta / 2" in row.note
+    (fine,) = TipOver().evaluate(
+        _inputs(bodies=_arm("revolute", (-0.5, 0.5)), load=1.0), TipOverParameters.model_validate(ARM)
+    )
+    assert fine.value <= true_worst
+    assert abs(fine.value - (true_worst - 2.0 / 3.0 * 0.3 * 0.125 / 2.0)) <= 1e-15
+
+
+@pytest.mark.req("INT-018")
+def test_the_reference_is_sampled_only_inside_the_limits() -> None:
+    def slide(limits: tuple[float, float]) -> list[Body]:
+        return [_base(), _body("carriage", 1.0, _joint("slide", "prismatic", limits=limits), "base")]
+
+    assert sampled_configurations(slide((0.2, 0.8)), 9)[0] == [{"slide": 0.2}, {"slide": 0.8}]
+    assert sampled_configurations(slide((-0.2, 0.8)), 9)[0] == [{"slide": -0.2}, {"slide": 0.8}, {"slide": 0.0}]
+
+
+@pytest.mark.req("INT-018")
+def test_a_limited_spherical_joint_is_refused_by_the_model_so_none_reaches_the_rule() -> None:
+    # The neutral model takes no limits on a spherical joint, so tip-over never meets one to sample; an unlimited
+    # spherical joint stays at its reference, as every unlimited joint does.
+    with pytest.raises(ValueError, match="takes no limits"):
+        _arm("spherical", (-0.1, 0.1))
+
+
+@pytest.mark.req("INT-018")
+def test_a_footprint_off_one_plane_is_an_error_not_projected() -> None:
+    bent = TipOverParameters.model_validate(
+        {
+            "base": "base",
+            "footprint": [*SQUARE[:3], ["0.5 m", "0.5 m", "0.01 m"]],
+            "payload_body": "base",
+        }
+    )
+    with pytest.raises(IntegrityError, match="do not lie in one plane"):
+        TipOver().evaluate(_inputs(bodies=[_base()], load=1.0), bent)
+
+
+@pytest.mark.req("INT-017")
+def test_misalignment_exactly_at_its_limit_passes() -> None:
+    parameters = MisalignmentParameters.model_validate({"pairs": [{"first": "left_guide", "second": "right_guide"}]})
+    (row,) = Misalignment().evaluate(_inputs(bodies=_guides()), parameters)
+    at_limit = parameters.model_copy(update={"max_misalignment": row.value})
+    (again,) = Misalignment().evaluate(_inputs(bodies=_guides()), at_limit)
+    assert again.value == again.limit
+    assert not again.flagged
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.req("INT-038")
+def test_the_pendulum_archive_is_byte_equal_with_and_without_the_rules_hook(tmp_path: Path) -> None:
+    services = core_services()
+    with_hook = run_case(P1, services, out_dir=tmp_path / "with")
+    without = run_case(P1, dataclasses.replace(services, rules=None), out_dir=tmp_path / "without")
+    assert with_hook.archive is not None
+    assert without.archive is not None
+    assert _sha(with_hook.archive) == _sha(without.archive)
+
+
+def _gantry(root: Path) -> None:
+    shutil.copytree(ROOT / "designs" / "gantry", root / "gantry")
+    config = root / "gantry" / "integrity.yaml"
+    config.write_text(config.read_text(encoding="utf-8").replace("severity: warn", "severity: fail"), encoding="utf-8")
+
+
+@pytest.mark.req("INT-038")
+def test_a_failing_rule_ends_run_and_suite_before_the_firmware_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+
+    def no_build(*args: Any, **kwargs: Any) -> Any:
+        started.append("controller_party")
+        raise AssertionError("the firmware host build started")
+
+    monkeypatch.setattr("mechsim.testing.core_driver.controller_party", no_build)
+    root = tmp_path / "designs"
+    _gantry(root)
+    services = core_services(root)
+
+    def driver() -> Any:
+        started.append("driver")
+        return services.driver()
+
+    spied = dataclasses.replace(services, driver=driver)
+    result = run_case(G3, spied, out_dir=tmp_path / "runs")
+    assert result.score.status == "error"
+    assert not result.score.ran
+    assert result.score.error is not None
+    assert "design rule tip_over (INT-018): design tip_over_margin" in result.score.error
+    assert "FLAGGED (fail)" in result.score.error
+    _pendulum(root, "fail")
+    suite = run_suite(ROOT / "test_cases" / "pendulum", spied, out_dir=tmp_path / "suite")
+    assert len(suite.score.cases) > 0
+    for case in suite.score.cases:
+        assert case.status == "error"
+        assert not case.ran
+    assert started == []

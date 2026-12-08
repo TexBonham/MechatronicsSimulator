@@ -35,9 +35,9 @@ class GuidePair(StrictModel):
 
 class MisalignmentParameters(StrictModel):
     max_misalignment: AngleQuantity = Field(
-        default=2.0 * math.pi / (180.0 * 60.0),
-        description="Largest angle between the axes of a guide pair. Default 2 arcmin (5.818e-4 rad), the low end of "
-        "the 2 to 10 arcmin SKF permits a deep groove ball bearing (docs/gantry-team-inputs.md, REPLACEABLE).",
+        default="2 arcmin",
+        validate_default=True,
+        description="Largest angle between the axes of a guide pair. Default 2 arcmin, placeholder, not sourced.",
     )
     pairs: list[GuidePair] = Field(default_factory=list, description="The guide pairs judged.")
 

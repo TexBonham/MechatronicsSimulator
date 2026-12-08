@@ -530,7 +530,7 @@ class Facade:
             raise FacadeError("not_found", f"{path}: no such file or folder", "FAC-010", "path")
         results: list[FileValidation] = []
         for file in files:
-            kind, errors = validate_file(file, self._services.designs_root)
+            kind, errors = validate_file(file, self._services.designs_root, self._services.runner)
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
         return ValidationResult(files=results)
 

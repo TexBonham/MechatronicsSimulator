@@ -105,7 +105,7 @@
       "properties": {
         "max_cantilever_to_depth": {
           "default": 8.0,
-          "description": "Largest free overhang over the section depth (dimensionless). Default 8: the support spacing default 20 times 0.4, the cantilever-to-simply-supported ratio of the span/depth factor K in EN 1992-1-1 Table 7.4N (docs/gantry-team-inputs.md, REPLACEABLE).",
+          "description": "Largest free overhang over the section depth in the bending plane (dimensionless). Default 8, placeholder, not sourced.",
           "exclusiveMinimum": 0.0,
           "title": "Max Cantilever To Depth",
           "type": "number"
@@ -412,8 +412,8 @@
       "additionalProperties": false,
       "properties": {
         "max_misalignment": {
-          "default": 0.0005817764173314432,
-          "description": "Largest angle between the axes of a guide pair. Default 2 arcmin (5.818e-4 rad), the low end of the 2 to 10 arcmin SKF permits a deep groove ball bearing (docs/gantry-team-inputs.md, REPLACEABLE).",
+          "default": "2 arcmin",
+          "description": "Largest angle between the axes of a guide pair. Default 2 arcmin, placeholder, not sourced.",
           "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
           "title": "Max Misalignment",
           "type": "string"
@@ -571,7 +571,7 @@
       "properties": {
         "max_span_to_depth": {
           "default": 20.0,
-          "description": "Largest span between supports over the section depth (dimensionless). Default 20: the usual initial-sizing span/depth of a simply supported steel beam (docs/gantry-team-inputs.md, REPLACEABLE).",
+          "description": "Largest span between supports over the section depth in the bending plane (dimensionless). Default 20, placeholder, not sourced.",
           "exclusiveMinimum": 0.0,
           "title": "Max Span To Depth",
           "type": "number"
@@ -647,7 +647,7 @@
             }
           ],
           "default": null,
-          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits; required above 8 limited joints.",
+          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits, judged as given with no bound between them; required above 8 limited joints.",
           "title": "Configurations"
         },
         "footprint": {
@@ -666,8 +666,8 @@
           "type": "array"
         },
         "margin": {
-          "default": 0.0,
-          "description": "Least distance inside the hull. Default 0 m: the static stability condition itself, the centre of mass over the support polygon (docs/gantry-team-inputs.md, REPLACEABLE).",
+          "default": "0 m",
+          "description": "Least distance inside the hull. Default 0 m, placeholder, not sourced: the bare static stability condition, no safety margin.",
           "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
           "title": "Margin",
           "type": "string"
@@ -687,6 +687,13 @@
           "minItems": 3,
           "title": "Payload Point",
           "type": "array"
+        },
+        "samples_per_rotary_joint": {
+          "default": 9,
+          "description": "Uniform samples over a limited revolute joint's range, both limits included; the bound on what lies between samples shrinks as 1 / (samples - 1).",
+          "minimum": 2,
+          "title": "Samples Per Rotary Joint",
+          "type": "integer"
         }
       },
       "required": [

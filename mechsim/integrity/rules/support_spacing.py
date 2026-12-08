@@ -19,8 +19,8 @@ class SupportSpacingParameters(StrictModel):
     max_span_to_depth: float = Field(
         default=20.0,
         gt=0.0,
-        description="Largest span between supports over the section depth (dimensionless). Default 20: the usual "
-        "initial-sizing span/depth of a simply supported steel beam (docs/gantry-team-inputs.md, REPLACEABLE).",
+        description="Largest span between supports over the section depth in the bending plane (dimensionless). "
+        "Default 20, placeholder, not sourced.",
     )
 
 
@@ -48,9 +48,12 @@ class SupportSpacing(DesignRule):
             if not supported_both_ends(member):
                 continue
             span = largest_span(member)
-            depth = section_depth(member, self.name)
-            value = span / depth
-            rows.append(RuleRow(member.name, QUANTITY, value, limit, value > limit, (("span", span), ("depth", depth))))
+            found = section_depth(member, self.name, inputs.symmetric)
+            value = span / found.depth
+            detail: list[tuple[str, float]] = [("span", span), ("depth", found.depth)]
+            if found.other is not None:
+                detail.append(("other_plane_ratio", span / found.other))
+            rows.append(RuleRow(member.name, QUANTITY, value, limit, value > limit, tuple(detail), found.note))
         return tuple(rows)
 
 

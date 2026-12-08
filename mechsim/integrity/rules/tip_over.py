@@ -1,15 +1,26 @@
 """Tip-over (INT-018): the combined centre of mass of every body plus the design load (rated load times 1 + allowance,
 INT-019) at the payload point, projected along gravity onto the plane of the declared support footprint (points on a
 base body, in its frame), must stay inside the footprint's convex hull by at least `margin`, for every sampled
-configuration: each limited joint at its lower limit, its upper limit and its reference (all combinations, at most
-`MAX_SAMPLED_JOINTS` limited joints), or the explicit `configurations`. Value: the least signed distance from the
-projected centre of mass to the hull's boundary over the configurations (negative outside); flagged below `margin`."""
+configuration, or the explicit `configurations`.
+
+Sampling: a limited prismatic joint at its lower and upper limit (and coordinate 0 when inside them): the combined
+centre of mass is affine in the prismatic coordinates and the signed distance to a convex polygon is concave, so the
+least margin over the box lies at a corner. A limited revolute joint over a uniform grid of `samples_per_rotary_joint`
+values from lower to upper (and 0 when inside), spacing delta; between samples its subtree (mass m_s, every point
+within r of the axis) turns at most delta / 2 from the nearest sample, moving the combined centre of mass by at most
+(m_s / M) r delta / 2 (a revolute joint limited on one side only: its limit and 0, delta / 2 taken as pi). The sum
+over the joints, times abs(g) / abs(n . g) (the oblique projection's stretch onto the support plane), bounds what lies
+between samples and is subtracted from each sampled margin, so the value is never above the true least margin to
+first order in the joints' interplay. The neutral model refuses limits on spherical, planar and free joints; a
+limited joint of another type than prismatic or revolute is an error. Unlimited joints stay at their reference.
+Value: the least bounded margin over the configurations (negative outside); flagged below `margin`."""
 
 from __future__ import annotations
 
 import itertools
 import math
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from pydantic import Field
 
@@ -18,10 +29,12 @@ from mechsim.integrity.rules.plugin import (
     DesignRule,
     LengthQuantity,
     LengthVector,
+    Pose,
     RuleInputs,
     RuleRow,
     Vector,
     body_poses,
+    world_axis,
     world_point,
 )
 from mechsim.physics.neutral import Body, Joint
@@ -41,17 +54,26 @@ class TipOverParameters(StrictModel):
     )
     payload_body: str = Field(description="The body the design load hangs from.")
     payload_point: LengthVector = Field(
-        default_factory=lambda: [0.0, 0.0, 0.0], description="Where the design load acts, in the payload body's frame."
+        default_factory=lambda: ["0 m", "0 m", "0 m"],
+        validate_default=True,
+        description="Where the design load acts, in the payload body's frame.",
     )
     margin: LengthQuantity = Field(
-        default=0.0,
-        description="Least distance inside the hull. Default 0 m: the static stability condition itself, the centre "
-        "of mass over the support polygon (docs/gantry-team-inputs.md, REPLACEABLE).",
+        default="0 m",
+        validate_default=True,
+        description="Least distance inside the hull. Default 0 m, placeholder, not sourced: the bare static stability "
+        "condition, no safety margin.",
+    )
+    samples_per_rotary_joint: int = Field(
+        default=9,
+        ge=2,
+        description="Uniform samples over a limited revolute joint's range, both limits included; the bound on what "
+        "lies between samples shrinks as 1 / (samples - 1).",
     )
     configurations: list[dict[str, str]] | None = Field(
         default=None,
         description="Explicit configurations (joint name to coordinate, a length or an angle) in place of the "
-        "sampled limits; required above 8 limited joints.",
+        "sampled limits, judged as given with no bound between them; required above 8 limited joints.",
     )
 
 
@@ -126,8 +148,10 @@ def signed_distance(point: Point2, hull: Sequence[Point2]) -> float:
     return -nearest
 
 
-def footprint_margin(points: Sequence[Vector], centre: Vector, gravity: Vector) -> float:
-    """Signed distance of `centre` projected along `gravity` onto the plane of `points` from their hull's boundary."""
+def footprint_margin(points: Sequence[Vector], centre: Vector, gravity: Vector) -> tuple[float, float]:
+    """Signed distance of `centre` projected along `gravity` onto the plane of `points` from their hull's boundary, and
+    the projection's largest stretch of a displacement, abs(g) / abs(n . g) (1 when gravity is normal to the plane). A
+    footprint off one plane by more than PLANE_TOLERANCE is an error, never projected."""
     origin = points[0]
     normal: Vector | None = None
     first: Vector | None = None
@@ -157,7 +181,8 @@ def footprint_margin(points: Sequence[Vector], centre: Vector, gravity: Vector) 
     hull = convex_hull([flat(point) for point in points])
     if len(hull) < 3:
         raise IntegrityError("design rule tip_over: the footprint points are collinear; they span no support area")
-    return signed_distance(flat(projected), hull)
+    stretch = math.sqrt(_dot(gravity, gravity)) / abs(along)
+    return signed_distance(flat(projected), hull), stretch
 
 
 def _bounds(joint: Joint) -> list[float | None]:
@@ -169,22 +194,27 @@ def _bounds(joint: Joint) -> list[float | None]:
     return out
 
 
-def _limits(body: Body) -> list[float] | None:
-    joint = body.joint
-    if joint is None or joint.type not in SAMPLED_TYPES:
-        if joint is not None and any(value is not None for value in _bounds(joint)):
-            raise IntegrityError(
-                f"design rule tip_over: joint {joint.name!r} ({joint.type}) is limited; only prismatic and revolute "
-                "joints are sampled, so list explicit configurations"
-            )
-        return None
+@dataclass(frozen=True)
+class Rotary:
+    """A limited revolute joint's contribution to the between-samples bound: its child body and the largest turn of
+    its subtree from the nearest sample (delta / 2)."""
+
+    joint: str
+    child: str
+    turn: float
+
+
+def _values(lower: float | None, upper: float | None, grid: int) -> list[float]:
     values: list[float] = []
-    for value in _bounds(joint):
-        if value is not None:
-            values.append(float(value))
-    if len(values) == 0:
-        return None
-    values.append(0.0)
+    if lower is not None and upper is not None and grid > 0:
+        step = (upper - lower) / (grid - 1)
+        values.extend(lower + index * step for index in range(grid - 1))
+        values.append(upper)
+    else:
+        values.extend(value for value in (lower, upper) if value is not None)
+    inside = (lower is None or lower <= 0.0) and (upper is None or upper >= 0.0)
+    if inside:
+        values.append(0.0)
     unique: list[float] = []
     for value in values:
         if value not in unique:
@@ -192,21 +222,42 @@ def _limits(body: Body) -> list[float] | None:
     return unique
 
 
-def sampled_configurations(bodies: Sequence[Body]) -> list[dict[str, float]]:
-    """Every combination of each limited joint at its lower limit, upper limit and reference (coordinate 0)."""
+def sampled_configurations(bodies: Sequence[Body], grid: int) -> tuple[list[dict[str, float]], list[Rotary]]:
+    """The sampled configurations and the limited rotary joints whose between-samples motion is bounded."""
     names: list[str] = []
     choices: list[list[float]] = []
+    rotary: list[Rotary] = []
+    limited = 0
     for body in bodies:
-        found = _limits(body)
-        if found is not None and body.joint is not None:
-            names.append(body.joint.name)
-            choices.append(found)
-    if len(names) > MAX_SAMPLED_JOINTS:
+        joint = body.joint
+        if joint is None:
+            continue
+        bounds = _bounds(joint)
+        if all(value is None for value in bounds):
+            continue
+        limited += 1
+        if joint.type == "prismatic":
+            names.append(joint.name)
+            choices.append(_values(bounds[0], bounds[1], 0))
+        elif joint.type == "revolute":
+            names.append(joint.name)
+            values = _values(bounds[0], bounds[1], grid)
+            choices.append(values)
+            if bounds[0] is not None and bounds[1] is not None:
+                rotary.append(Rotary(joint.name, body.name, (bounds[1] - bounds[0]) / (grid - 1) / 2.0))
+            else:
+                rotary.append(Rotary(joint.name, body.name, math.pi))
+        else:
+            raise IntegrityError(
+                f"design rule tip_over: joint {joint.name!r} ({joint.type}) is limited; only prismatic and revolute "
+                "joints are sampled, so list explicit configurations"
+            )
+    if limited > MAX_SAMPLED_JOINTS:
         raise IntegrityError(
-            f"design rule tip_over: {len(names)} limited joints (more than {MAX_SAMPLED_JOINTS}); list explicit "
+            f"design rule tip_over: {limited} limited joints (more than {MAX_SAMPLED_JOINTS}); list explicit "
             "configurations under the rule's parameters"
         )
-    return [dict(zip(names, combination, strict=True)) for combination in itertools.product(*choices)]
+    return [dict(zip(names, combination, strict=True)) for combination in itertools.product(*choices)], rotary
 
 
 def explicit_configurations(bodies: Sequence[Body], given: Sequence[dict[str, str]]) -> list[dict[str, float]]:
@@ -228,6 +279,53 @@ def explicit_configurations(bodies: Sequence[Body], given: Sequence[dict[str, st
     return out
 
 
+def _subtree(bodies: Sequence[Body], root: str) -> set[str]:
+    found = {root}
+    grew = True
+    while grew:
+        grew = False
+        for body in bodies:
+            if body.parent in found and body.name not in found:
+                found.add(body.name)
+                grew = True
+    return found
+
+
+def _distance_from_axis(point: Vector, origin: Vector, axis: Vector) -> float:
+    offset = (point[0] - origin[0], point[1] - origin[1], point[2] - origin[2])
+    along = offset[0] * axis[0] + offset[1] * axis[1] + offset[2] * axis[2]
+    squared = offset[0] ** 2 + offset[1] ** 2 + offset[2] ** 2 - along * along
+    return math.sqrt(max(0.0, squared))
+
+
+def between_samples(
+    rotary: Sequence[Rotary],
+    bodies: Sequence[Body],
+    poses: dict[str, Pose],
+    masses: Sequence[tuple[str, float, Vector]],
+    total: float,
+) -> float:
+    """Bound on the combined centre of mass's motion between samples: sum over the limited revolute joints of
+    (m_s / M) r turn, r the largest distance of a subtree point mass from the joint's axis."""
+    bound = 0.0
+    for item in rotary:
+        members = _subtree(bodies, item.child)
+        pose = poses[item.child]
+        joint_body = next(body for body in bodies if body.name == item.child)
+        if joint_body.joint is None:
+            raise TypeError("rotary joint without a joint")
+        axis = world_axis(pose, joint_body.joint.axis)
+        subtree_mass = 0.0
+        radius = 0.0
+        for owner, mass, point in masses:
+            if owner not in members:
+                continue
+            subtree_mass += mass
+            radius = max(radius, _distance_from_axis(point, pose[0], axis))
+        bound += subtree_mass / total * radius * item.turn
+    return bound
+
+
 class TipOver(DesignRule):
     name = "tip_over"
     requirement = "INT-018"
@@ -245,32 +343,55 @@ class TipOver(DesignRule):
         for role, name in (("base", parameters.base), ("payload_body", parameters.payload_body)):
             if name not in names:
                 raise IntegrityError(f"design rule tip_over: {role} {name!r} is not a body of the build")
+        rotary: list[Rotary] = []
         if parameters.configurations is None:
-            configurations = sampled_configurations(inputs.bodies)
+            configurations, rotary = sampled_configurations(inputs.bodies, parameters.samples_per_rotary_joint)
         else:
             configurations = explicit_configurations(inputs.bodies, parameters.configurations)
         if len(configurations) == 0:
             raise IntegrityError("design rule tip_over: the explicit configuration list is empty")
         worst = math.inf
-        worst_configuration: dict[str, float] = {}
+        worst_detail: tuple[tuple[str, float], ...] = ()
         for configuration in configurations:
             poses = body_poses(inputs.bodies, configuration)
-            total = inputs.design_load
-            load_at = world_point(poses[parameters.payload_body], parameters.payload_point)
-            weighted = [inputs.design_load * load_at[axis] for axis in range(3)]
+            masses: list[tuple[str, float, Vector]] = [
+                (
+                    parameters.payload_body,
+                    inputs.design_load,
+                    world_point(poses[parameters.payload_body], parameters.payload_point),
+                )
+            ]
             for body in inputs.bodies:
-                centre = world_point(poses[body.name], body.com)
-                total += float(body.mass)
+                masses.append((body.name, float(body.mass), world_point(poses[body.name], body.com)))
+            total = 0.0
+            weighted = [0.0, 0.0, 0.0]
+            for _owner, mass, point in masses:
+                total += mass
                 for axis in range(3):
-                    weighted[axis] += float(body.mass) * centre[axis]
+                    weighted[axis] += mass * point[axis]
             combined = (weighted[0] / total, weighted[1] / total, weighted[2] / total)
             points = [world_point(poses[parameters.base], point) for point in parameters.footprint]
-            value = footprint_margin(points, combined, inputs.gravity)
+            margin, stretch = footprint_margin(points, combined, inputs.gravity)
+            bound = stretch * between_samples(rotary, inputs.bodies, poses, masses, total)
+            value = margin - bound
             if value < worst:
                 worst = value
-                worst_configuration = configuration
-        detail = tuple(sorted(worst_configuration.items()))
-        return (RuleRow("design", "tip_over_margin", worst, parameters.margin, worst < parameters.margin, detail),)
+                worst_detail = (
+                    *sorted(configuration.items()),
+                    ("sampled_margin", margin),
+                    ("between_samples_bound", bound),
+                )
+        note = (
+            "sampled margin minus the between-samples bound: sum over limited revolute joints of "
+            "(m_s / M) r delta / 2, times abs(g) / abs(n . g)"
+        )
+        if parameters.configurations is not None:
+            note = "explicit configurations, judged as given with no bound between them"
+        return (
+            RuleRow(
+                "design", "tip_over_margin", worst, parameters.margin, worst < parameters.margin, worst_detail, note
+            ),
+        )
 
 
 RULE = TipOver
