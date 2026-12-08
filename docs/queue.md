@@ -14,7 +14,7 @@ nothing. Briefs of record in `docs/briefs/round-06/`; worktrees `../Mechatronics
 Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows ENG-053 to 056, PHY-038, DES-048 to 053, BLD-042,
 SIG-040, 041, LIB-036, 037, CTL-024, FW-032, 033 with strict stubs; milestones updated; reviewed, one fix round);
 C1 (close-out, Python: SCO-031 span start, TST-027 baseline note, PHY-026 wording, two docstrings; reviewed, audit
-clean, one fix round; verified on the pushed head by CI).
+clean, one fix round; the full verification is the CI run on the pushed head, pending).
 Reports filed: S (`report-s.md`: Renode runs the H7 reference platform with GPIO, encoder timer, PWM, ADC, USART and
 I2C exercised; the NUCLEO-G474RE has no Renode platform; a 1 ms lockstep step cost 31 to 37 ms of wall time, cause
 open), T (`report-t.md`: STEP import works on OCP with CoACD; recommended as an optional extra). Written, in review:
