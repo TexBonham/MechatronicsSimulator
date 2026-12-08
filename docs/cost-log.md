@@ -47,5 +47,15 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4 review: C2 | Fable review (general-purpose) | 168K | 14 calls; accept with fixes; 2 major (ACC-032 bound not derived, acc.md row) |
 | 2026-12-08 | M4-G: imports through the facade, load case complete (wip/06-g 96122dd) | module-writer (opus), worktree | 278K | 104 calls |
 | 2026-12-08 | Invariant audit: G | invariant-auditor (sonnet) | 44K | 4 calls; clean, 1 minor |
-| 2026-12-08 | M4-B2: build-time design rules (wip/06-b2 e9e0ad8) | module-writer (opus), worktree | pending usage | tip-over flags on the gantry, shipped at warn |
-| 2026-12-08 | M4-E10: efficiency loss at the end rate, baseline regenerated (wip/06-e10 2776e69) | module-writer (opus), worktree | pending usage | 31 baseline entries moved, no status changed |
+| 2026-12-08 | M4-B2: build-time design rules (wip/06-b2 e9e0ad8) | module-writer (opus), worktree | 294K | 89 calls; tip-over flags on the gantry, shipped at warn |
+| 2026-12-08 | M4-E10: efficiency loss at the end rate, baseline regenerated (wip/06-e10 2776e69) | module-writer (opus), worktree | 304K | 104 calls; 31 baseline entries moved, no status changed |
+| 2026-12-08 | M4 review: G; re-reviews after its fix round and after D1 (accept) | Fable review (general-purpose), resumed twice | 164K + ~64K | 15 + 5 + 8 calls |
+| 2026-12-08 | M4-G fix round (wip/06-g 7ae5039) | module-writer (opus), resumed | ~41K | 22 calls |
+| 2026-12-08 | M4-D1: a run reads its own folders (wip/06-g 6e54c43) | module-writer (opus), fresh in the G worktree | 203K | 74 calls |
+| 2026-12-08 | M4 review: B2; re-review (accept, 5 minors to B3) | Fable review (general-purpose), resumed once | 166K + ~42K | 15 + 5 calls |
+| 2026-12-08 | Invariant audit: B2 | invariant-auditor (sonnet) | 31K | 3 calls; clean, 2 minor |
+| 2026-12-08 | M4-B2 fix round (wip/06-b2 4d1715e) | module-writer (opus), resumed | ~57K | 29 calls; B2 first run 294K / 89 calls |
+| 2026-12-08 | M4-C2 fix round (wip/06-c2 4c8ccf6) | module-writer (opus), resumed | ~23K | 15 calls |
+| 2026-12-08 | M4-F and M4-U line-ending fixes after Windows CI | module-writer (opus), resumed | ~10K + ~3K | 9 + 3 calls |
+| 2026-12-08 | M4 review: E10 | Fable review (general-purpose) | 202K | 21 calls; accept with fixes, no blocker; rule re-derived independently |
+| 2026-12-08 | Invariant audit: E10 | invariant-auditor (sonnet) | 36K | 6 calls; clean |

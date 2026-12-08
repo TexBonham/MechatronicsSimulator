@@ -11,23 +11,47 @@ in it; push permission for `round/**` and `wip/**`; no usage limit; implementati
 through the GitHub workflows, W-09). The hands-on test (`wip/06-human-test`) is the owner's to order and gates
 nothing. Briefs of record in `docs/briefs/round-06/`; worktrees `../MechatronicsSimulator-06-<letter>`.
 
-Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows ENG-053 to 056, PHY-038, DES-048 to 053, BLD-042,
-SIG-040, 041, LIB-036, 037, CTL-024, FW-032, 033 with strict stubs; milestones updated; reviewed, one fix round);
-C1 (close-out, Python: SCO-031 span start, TST-027 baseline note, PHY-026 wording, two docstrings; reviewed, audit
-clean, one fix round; the full verification is the CI run on the pushed head, pending).
-Reports filed: S (`report-s.md`: Renode runs the H7 reference platform with GPIO, encoder timer, PWM, ADC, USART and
-I2C exercised; the NUCLEO-G474RE has no Renode platform; a 1 ms lockstep step cost 31 to 37 ms of wall time, cause
-open), T (`report-t.md`: STEP import works on OCP with CoACD; recommended as an optional extra). Written, in review:
-A2 (ADR 0017 generalized-alpha second-order tier, ADR 0018 serial bus mailbox; wip/06-a2 a396d09). In flight
-(2026-12-08): P1 (profile), V (CI short path, xdist, shared case runs), C1, C2 (close-out), U (URDF), E10 (efficiency
-loss at the end rate). Briefs written, not dispatched: F, B1, B2, E11, E13.
+Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows with strict stubs; reviewed, one fix round); C1
+(c399e38: close-out, Python; reviewed, audit clean, one fix round). Reports filed: S, T, P1 (`report-s.md`,
+`report-t.md`, `report-p1.md`).
 
-Waiting for the owner (planned default applies meanwhile): the STM32 part (default the H7 reference platform, the
-difference from the team's G474RE recorded); STEP import (default: out until ruled); ADRs 0017 and 0018 (Proposed).
-Rows a later brief must edit, from A1's review: the "Transmission coupling model" row for ENG-056 (E10); ENG-003 and
-PHY-031 for ENG-055 (E12); `lib.md` "IMU interface", `sig.md` "IMU model", `des.md` peripheral-mode note and DES-029
-for LIB-036, DES-052, DES-053 (K1, K2); ACC-026's tolerance text for ENG-053 (X1); BLD-036 and BLD-039 for DES-050
-(C2); LIB-020 rope diameter for BLD-042 (E13). Round 5's record follows.
+Accepted by review and audit, merged on the integration branch `wip/06-land1` (2b4b018, pushed 2026-12-08 23:19 UTC;
+it lands on the round branch when its CI run is green on every job, W-09): V (CI short path for `wip/**`, superseded
+runs cancelled on `wip/**`, bookkeeping pushes skip CI, ctest at four jobs, pytest-xdist on all three Python jobs,
+the host build cache lock, the content-keyed run cache; TST-045 to 047), U (URDF import, ACC-035 converted), F (FEA
+load-case export and result import, INT-032 to 035), A2 (ADR 0017 and ADR 0018, Proposed), B1 with B1b (bearing life,
+bearing and fastener grade data, the ISO 281 and ISO 76 equivalent loads; LIB-038, 039, DES-054), C2 (stall on any
+loss of synchronism, the payload named by the document), G with D1 (imports through the facade, FAC-021, 022; a
+run's files from the run's own folders), B2 (build-time design rules, INT-014, 015, 017, 018, 038). Measured on the
+new CI: Linux Python fast tier 6 to 10 min, long tier 26 min, Windows Python 13 min, Windows C++ on the short path
+12 min, clang 31 min, g++ about 60 min.
+
+In flight (2026-12-08 23:20 UTC): E10 fix round (review: accept with fixes; wip/06-e10 2776e69 pushed), P2a
+(recording path and the Windows debug `long` label), I6 (tier 2 buckling collapse and fastener break). The container
+restarted once at about 23:15 UTC; files and branches survived, background runs did not. Briefs written, not
+dispatched: E11 (after E10), E13 (after E11), B3 clearance (after B2; it also takes B2's five re-review minors: the
+tip-over configuration cap counts joints not configurations, the mid-range revolute test never exercises the bound,
+"first order" undersells the bound, the finding says y_axis travel 0.18 of 0.5 m, a base inside a rotary subtree).
+Not yet written: E12 (against ADR 0017), P2b (engine step reuse; E10's re-solve fires on nearly every moving step),
+Y, W, C4 (ENG-052), X1.
+
+Results of record so far. E10: G7 `hook_held` and G9 `load_held` 1.847 to 2.2385 mm (predicted 2.25; the bridge held
+2.177, a 3 percent difference recorded as open); 31 of 99 baseline entries moved, no status changed. B1 on G15:
+rated lives x 7.37e9, y 6.88e12, lift 5.7e16 revolutions; static factors 10.2, 39.8, 1109; the x wheels carry about
+85 N peak axial each. B2: tip-over reads -0.052 m on the gantry as modelled (two in-line posts, no feet), shipped at
+`warn`; support spacing 12.5 against 20 on both rails; the four default rule limits are placeholders, not sourced.
+C2: stall events now appear where steps are lost in motion (G16's undersized lift 58, G10 one); no baseline value
+moved.
+
+Waiting for the owner (planned default applies meanwhile): the STM32 part (default the H7 reference platform; the
+team's NUCLEO-G474RE has no Renode platform); STEP import (default: out until ruled; the spike recommends an optional
+extra); ADR 0017 and ADR 0018 (Proposed; look first at the energy oracle by force class, `rho_inf` fixed at 0.5, and
+TR-BDF2 as the alternative at fair rules); the contract changes of C2 (neutral `Rope.payload`, the engine document's
+required `rope_payloads`), G (two protocol request kinds, version kept at 1, one sentence added to ADR 0015) and V
+(INV-020's pinned pytest lines); the gantry findings (anchored or free-standing frame; the x wheels' axial load).
+Rows a later brief must edit, from A1's review: ENG-003 and PHY-031 for ENG-055 (E12); `lib.md` "IMU interface",
+`sig.md` "IMU model", `des.md` peripheral-mode note and DES-029 for LIB-036, DES-052, DES-053 (K1, K2); ACC-026's
+tolerance text for ENG-053 (X1); LIB-020 rope diameter for BLD-042 (E13). Round 5's record follows.
 
 Round 5 (milestone 3) ran on `round/05-milestone-3`, cut from main at cf5c74f on 2026-11-11 (round 4 merged by
 PR #6). Plan of record `docs/briefs/round-05/plan.md` (signed off 2026-11-11, with the owner's amendment: milestone
@@ -84,6 +108,15 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 | 8 | U: the design model has no mesh geometry kind. | Mesh references are kept in the import result and a header comment (DES-051); a link without collision primitives gets an open geometry, so the imported design is a draft until its geometry is stated. Mesh geometry stays out of milestone 4 (ADR 0002's later tier). | planned default |
 | 9 | A2 review of ADR 0017 (blocker and majors): the limit rule rebounds on the tier; contact read at the step's start gains energy; the Newton step's evaluation point; E10's re-solve; the constraint solve with a non-symmetric matrix; the start rule. | Fix round with these constraints: impulsive reactions are end-of-step velocity corrections that never enter the carried acceleration (ruling 43's inelastic landing on both tiers); unilateral elements are first order and L-stable at the step's end; ruling 66's energy oracle holds on the tier with no allowance; the residual at the predictor with the evaluation count stated; a symmetric system matrix preferred if it meets every oracle; a bounded start, the static start not required. | planned default; the owner reviews the ADR |
 | 10 | A2 review of ADR 0018 (majors): zero-fill against held values; eight reply slots against 32 outstanding; behaviour that differs from a real bus. | Fix round: the runtime holds what must persist and the firmware marks a write; one capacity invariant with a refused status, never silence; an unbound address is a no-acknowledge, read-only writes follow the part, and the sensor honours the control registers that gate its output from reset (so firmware that never configures the part reads no data in both modes). | planned default; the owner reviews the ADR |
+| 11 | C2 review: the engine document gained a required key (`rope_payloads`) under the unchanged format string `mechsim-native-1`. | No bump: no archive stores the engine document and nothing re-loads one (it is rebuilt from the neutral model on every run), so no reader can meet an older document, and a missing key is refused by name; the string is bumped when a stored document first exists. In the PHY row. | planned default; owner's call |
+| 12 | E10: the brief's candidate rule needed a second re-solve and left a slow tail on coast-down. | As implemented and re-derived by the review: pass 1 is the frozen damping; every transmission whose pass-1 end rate is at least the slip threshold and whose ratio is not within 1e-9 of 1 joins one shared re-solve with its loss as a torque against the pass-1 direction and a one-sided stop row capped at L h; ENG-056 stays in the unit tier with ENG-043 to 048; the loss uses the start-of-step coupling force and the largest change within a step is published per transmission above 0.1. | planned default |
+| 13 | G: two protocol request kinds added (`import_urdf`, `fea_import`); ADR 0015 has one exact-match integer version. | The version stays 1: it changes only when a message an existing client sends or receives changes (sentence added to ADR 0015); the imports write under the files root over the socket, refused for an existing file that is not a design file. | planned default; contract change for the owner |
+| 14 | B2 and G reviews: services were built once with default roots, so a design outside the default root got the shipped design's `integrity.yaml`, and `load_case` answered `not_found` for a case outside `test_cases/`. | Everything a run reads beside its design file comes from that file's folder, and what it records about its case from the case file the runner ran (brief D1). Archives written before the fix for cases outside `test_cases/` still answer `not_found` (stated in FAC-013). | planned default |
+| 15 | B1 review: drive force was counted as bearing load when the bearings' centroid is off the joint axis; the gantry's lives ignored the wheels' axial load. | Free components are removed at the joint origin before the transfer to the centroid; P = X F_r + Y F_a from a sourced factor table (Schaeffler TPI 165) and the static factor from P0 = max(F_r, 0.6 F_r + 0.5 F_a); a part without a table carries `axial_load_not_counted`. | planned default |
+| 16 | B2 review: tip-over sampled joint limits only; the default limits had no cited source. | Rotary joints are sampled on a grid with the between-samples bound subtracted; depth is judged in the member's bending plane with the other plane reported; the four default limits are labelled placeholders, not sourced (owed: M4-5 asks for sourced stand-ins). The gantry's tip-over finding is worded as a question of anchoring. | planned default; limits owed |
+| 17 | A2 reviews of ADR 0017 (three rounds). | Generalized-alpha stays the recommendation, on cost (about 2 evaluations a step against about 5 for TR-BDF2 at fair rules, which is as accurate or better on smooth motion and is the documented alternative); bilateral rows inside the solve, unilateral rows and events as end-of-step backward-Euler corrections; a backward-Euler-filtered start; `rho_inf` accepted only at 0.5; the energy oracle by force class (bias-driven motion: rise at most (omega h)^2 of the swing energy with no secular growth; elastic and unilateral classes 1e-9); rope-transition cases stay on the default tier until E12's gate oracle passes. | planned default; the owner reviews the ADR |
+| 18 | Windows CI found text-mode writes changing line endings (the FEA write-back rewrote a design file as CRLF). | A file the tool writes fresh uses LF on every platform; a write-back preserves the file's own line endings byte for byte; test fixtures are written as bytes. In INT-034 and DES-021. | planned default |
+| 19 | Landing practice under W-09. | Accepted branches are merged on an integration branch (`wip/06-land<n>`), which is pushed; the three workflows green on that head land the batch on the round branch by fast-forward; writers whose base must contain an accepted brief are cut from the integration branch. | coordinator |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 
