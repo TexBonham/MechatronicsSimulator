@@ -35,3 +35,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4 review: U with F | Fable review (general-purpose) | 210K | 20 calls; both accept with fixes; F 2 blockers (CLI import, design_joints on the fake archive) |
 | 2026-12-08 | M4-A2 fix round 2 (wip/06-a2 8bcd290) | general-purpose (opus), resumed | ~84K | 27 calls |
 | 2026-12-08 | M4 review: B1 | Fable review (general-purpose) | pending usage | accept with fixes; 3 major (sharing rule, T4 mismatch, axial load not counted) |
+| 2026-12-08 | M4-C2: stall event, payload named by the document (wip/06-c2 5bf576e, 504d740) | module-writer (opus), worktree; one follow-up on resume | 259K + ~25K | 116 calls + follow-up |
