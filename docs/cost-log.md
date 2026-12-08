@@ -21,3 +21,8 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-C1 fix round (wip/06-c1 cb103b8) | module-writer (opus), resumed | ~14K | 10 calls |
 | 2026-12-08 | M4-U: URDF import, ACC-035 converted (wip/06-u 09e2d56) | module-writer (opus), worktree | 223K | 63 calls |
 | 2026-12-08 | M4 re-review: C1 fix round, accept; C1 landed | Fable review (general-purpose), resumed | ~16K | 4 calls |
+| 2026-12-08 | M4-A2 fix round 1 (wip/06-a2 f35ae33) | general-purpose (opus), resumed | ~85K | 24 calls |
+| 2026-12-08 | M4 re-review: A2 fix round 1; 0018 accept, 0017 one more round (loop rows gain energy) | Fable review (general-purpose), resumed | ~75K | 7 calls |
+| 2026-12-08 | M4-V: CI short path, xdist, host build lock, content-hashed run cache (wip/06-v 7fe573e) | module-writer (opus), worktree | 204K | 76 calls |
+| 2026-12-08 | Invariant audit: V | invariant-auditor (sonnet) | 32K | 3 calls; clean, 3 minor |
+| 2026-12-08 | M4 review: V | Fable review (general-purpose) | 148K | 16 calls; accept with fixes; 2 major (PYTEST_ADDOPTS, dead store) |
