@@ -379,3 +379,106 @@ def test_the_cli_runs_with_no_display_and_loads_no_display_module() -> None:
         check=False,
     )
     assert module.returncode == EXIT_PASS
+
+
+# ===== import-urdf and fea-import through the facade (TST-034, FAC-021, FAC-022) =====
+
+URDF_FIXTURE = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+URDF_MATERIAL = "aluminium_6063_t5_extrusion"
+FEA_MEMBER = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"
+
+
+def _cantilever(path: Path) -> Path:
+    text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    return path
+
+
+def _fea_result(path: Path, version: str) -> Path:
+    path.write_text(f"schema_version: 1\ndesign_version: {version}\nmembers:\n{FEA_MEMBER}", encoding="utf-8")
+    return path
+
+
+@pytest.mark.req("TST-034", "FAC-021", "DES-021")
+def test_import_urdf_writes_the_module_entry_point_bytes_and_prints_its_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mechsim.design import urdf
+
+    urdf_path = tmp_path / "pendulum.urdf"
+    urdf_path.write_bytes(URDF_FIXTURE.read_bytes())
+    arguments = [str(urdf_path), "--out", str(tmp_path / "cli.yaml"), "--material", URDF_MATERIAL]
+    code, out, err = call(["import-urdf", *arguments, "--process", "extrusion", "--files-root", str(tmp_path)])
+    assert (code, out, err) == (EXIT_PASS, f"wrote {tmp_path / 'cli.yaml'}\n", "")
+    module_arguments = [str(urdf_path), "--out", str(tmp_path / "module.yaml"), "--material", URDF_MATERIAL]
+    assert urdf.main([*module_arguments, "--process", "extrusion"]) == 0
+    assert capsys.readouterr().out == f"wrote {tmp_path / 'module.yaml'}\n"
+    assert (tmp_path / "cli.yaml").read_bytes() == (tmp_path / "module.yaml").read_bytes()
+
+
+@pytest.mark.req("TST-034", "FAC-021")
+def test_import_urdf_confines_paths_to_the_current_folder_unless_given_a_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    code, out, err = call(["import-urdf", "pendulum.urdf", "--out", "here.yaml", "--material", URDF_MATERIAL])
+    assert (code, out, err) == (EXIT_PASS, "wrote here.yaml\n", "")
+    code, out, err = call(["import-urdf", "pendulum.urdf", "--out", "../escaped.yaml"])
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: ../escaped.yaml: outside the files root ")
+    assert err.count("\n") == 1
+    assert not (tmp_path.parent / "escaped.yaml").exists()
+
+
+@pytest.mark.req("TST-034", "FAC-021", "DES-021")
+def test_import_urdf_errors_are_one_error_line_and_usage_errors_exit_2(tmp_path: Path) -> None:
+    (tmp_path / "loop.urdf").write_text('<robot name="r"><link name="a"/><link name="b"/></robot>', encoding="utf-8")
+    root = ["--files-root", str(tmp_path)]
+    code, out, err = call(["import-urdf", str(tmp_path / "loop.urdf"), "--out", str(tmp_path / "l.yaml"), *root])
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: ")
+    assert "loop.urdf" in err
+    assert err.count("\n") == 1
+    assert not (tmp_path / "l.yaml").exists()
+    assert call(["import-urdf", str(tmp_path / "loop.urdf"), *root])[0] == EXIT_ERROR
+    assert call(["import-urdf", "x.urdf", "--out", "x.yaml", "--process", "cast"])[0] == EXIT_ERROR
+
+
+@pytest.mark.req("TST-034", "FAC-022", "INT-034", "INT-035")
+def test_fea_import_writes_the_module_calibration_and_refuses_a_version_mismatch(tmp_path: Path) -> None:
+    from mechsim.integrity import fea_import
+
+    design = _cantilever(tmp_path / "design.yaml")
+    reference = _cantilever(tmp_path / "reference.yaml")
+    result = _fea_result(tmp_path / "result.yaml", "1.0.0")
+    root = ["--files-root", str(tmp_path)]
+    code, out, err = call(["fea-import", str(result), "--design", str(design), *root])
+    module_out = io.StringIO()
+    assert fea_import.main([str(result), "--design", str(reference)], out=module_out, err=io.StringIO()) == 0
+    assert (code, err) == (EXIT_PASS, "")
+    assert out == module_out.getvalue().replace(str(reference), str(design))
+    assert out == f"{design}: calibrated bar from {result} (source fea)\n"
+    assert design.read_bytes() == reference.read_bytes()
+    before = design.read_bytes()
+    other = _fea_result(tmp_path / "other.yaml", "2.0.0")
+    code, out, err = call(["fea-import", str(other), "--design", str(design), *root])
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: ")
+    assert err.count("\n") == 1
+    assert "design version 2.0.0" in err
+    assert "version 1.0.0" in err
+    assert design.read_bytes() == before
+
+
+@pytest.mark.req("TST-034", "FAC-022")
+def test_fea_import_usage_and_path_errors_exit_2(tmp_path: Path) -> None:
+    design = _cantilever(tmp_path / "design.yaml")
+    result = _fea_result(tmp_path / "result.yaml", "1.0.0")
+    assert call(["fea-import", str(result)])[0] == EXIT_ERROR
+    code, _out, err = call(["fea-import", str(result), "--design", str(tmp_path / "none.yaml"), "--files-root", "/"])
+    assert code == EXIT_ERROR
+    assert err == f"error: --design {tmp_path / 'none.yaml'}: no such file\n"
+    code, _out, err = call(["fea-import", str(result), "--design", str(design), "--files-root", str(tmp_path / "x")])
+    assert code == EXIT_ERROR
+    assert "outside the files root" in err

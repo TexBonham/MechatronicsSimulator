@@ -244,6 +244,61 @@
       "title": "EventsRequest",
       "type": "object"
     },
+    "FeaImportPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "description": "FEA result file (schemas/fea_result.json), relative to the files root.",
+          "minLength": 1,
+          "title": "Result",
+          "type": "string"
+        },
+        "design": {
+          "description": "Design file to calibrate, confined to the files root (FAC-022).",
+          "minLength": 1,
+          "title": "Design",
+          "type": "string"
+        }
+      },
+      "required": [
+        "result",
+        "design"
+      ],
+      "title": "FeaImportPayload",
+      "type": "object"
+    },
+    "FeaImportRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "Protocol version; the service accepts only its own version.",
+          "title": "Version",
+          "type": "integer"
+        },
+        "message_id": {
+          "minLength": 1,
+          "title": "Message Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "fea_import",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/FeaImportPayload"
+        }
+      },
+      "required": [
+        "version",
+        "message_id",
+        "kind",
+        "payload"
+      ],
+      "title": "FeaImportRequest",
+      "type": "object"
+    },
     "GeometryRequest": {
       "additionalProperties": false,
       "properties": {
@@ -274,6 +329,93 @@
         "payload"
       ],
       "title": "GeometryRequest",
+      "type": "object"
+    },
+    "ImportUrdfPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "urdf": {
+          "description": "URDF file path, relative to the files root unless absolute (FAC-021).",
+          "minLength": 1,
+          "title": "Urdf",
+          "type": "string"
+        },
+        "out": {
+          "description": "Design file (.yaml) to write, confined to the files root as write_file.",
+          "minLength": 1,
+          "title": "Out",
+          "type": "string"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Every body's material (DES-037).",
+          "title": "Material"
+        },
+        "process": {
+          "anyOf": [
+            {
+              "enum": [
+                "machined",
+                "molded",
+                "extrusion"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Every body's process (DES-037).",
+          "title": "Process"
+        }
+      },
+      "required": [
+        "urdf",
+        "out"
+      ],
+      "title": "ImportUrdfPayload",
+      "type": "object"
+    },
+    "ImportUrdfRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1,
+          "description": "Protocol version; the service accepts only its own version.",
+          "title": "Version",
+          "type": "integer"
+        },
+        "message_id": {
+          "minLength": 1,
+          "title": "Message Id",
+          "type": "string"
+        },
+        "kind": {
+          "const": "import_urdf",
+          "title": "Kind",
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/ImportUrdfPayload"
+        }
+      },
+      "required": [
+        "version",
+        "message_id",
+        "kind",
+        "payload"
+      ],
+      "title": "ImportUrdfRequest",
       "type": "object"
     },
     "IntegrityResultsRequest": {
@@ -1738,7 +1880,9 @@
       "diff": "#/$defs/DiffRequest",
       "error": "#/$defs/ErrorResponse",
       "events": "#/$defs/EventsRequest",
+      "fea_import": "#/$defs/FeaImportRequest",
       "geometry": "#/$defs/GeometryRequest",
+      "import_urdf": "#/$defs/ImportUrdfRequest",
       "integrity_results": "#/$defs/IntegrityResultsRequest",
       "list_designs": "#/$defs/ListDesignsRequest",
       "list_runs": "#/$defs/ListRunsRequest",
@@ -1839,6 +1983,12 @@
     },
     {
       "$ref": "#/$defs/WriteFileRequest"
+    },
+    {
+      "$ref": "#/$defs/ImportUrdfRequest"
+    },
+    {
+      "$ref": "#/$defs/FeaImportRequest"
     },
     {
       "$ref": "#/$defs/OkResponse"

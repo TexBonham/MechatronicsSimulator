@@ -168,3 +168,100 @@ def test_an_integrity_error_fails_the_run_with_a_report(tmp_path: Path) -> None:
     result = run_case(case, services(designs, fake(), integrity=integrity), BIND, tmp_path / "runs")
     assert result.score.status == "error"
     assert result.score.error == "run error: member 'rail': no recorded end-loads"
+
+
+# ===== The facade's load case equals the files beside the archive (FAC-013) ==
+
+
+def _archived(tmp_path: Path, case_text: str, design_text: str = "name: synthetic\nversion: 1.2.3\n") -> Facade:
+    """A real HDF5 archive recording `case_text` as its test case; the reader serves the structural view (times 0 to
+    5 ms at 1 ms, the samples of `_OverlayReader`)."""
+    from fractions import Fraction
+
+    from mechsim.record.archive import write_archive
+    from mechsim.record.stream import Recorder
+    from tests.unit.test_record_support import finished, identity
+
+    archive = tmp_path / "S1-seed0.h5"
+    stored = identity(design_file=design_text.encode(), test_case_file=case_text.encode())
+    write_archive(archive, stored, finished(6), Recorder(Fraction(1000)).recording())
+    facade = Facade(FacadeServices(reader=_IntegrityReader(TABLE)))
+    facade.replay_open(archive)
+    return facade
+
+
+def _case(integrity: str) -> str:
+    return (ROOT / "test_cases" / "pendulum" / "P1_period.yaml").read_text(encoding="utf-8") + integrity
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.req("FAC-013", "INT-032", "INT-033", "TST-044")
+@pytest.mark.parametrize(
+    ("integrity", "start"),
+    [
+        # The integrity report's first sample is the first recorded sample at or after the case's start (TST-044,
+        # `RunInputs.windowed`), which `write_beside` passes as `evaluate_from`: 2.5 ms lands on the 3 ms sample, an
+        # exact sample time on itself, and no start (or 0) on the first sample.
+        ("integrity:\n  evaluate_from: 2.5 ms\n", 0.003),
+        ("integrity:\n  evaluate_from: 4 ms\n", 0.004),
+        ("integrity:\n  evaluate_from: 0 s\n", 0.0),
+        ("", 0.0),
+    ],
+)
+def test_the_load_case_counts_from_the_archived_case_evaluation_start(
+    tmp_path: Path, integrity: str, start: float
+) -> None:
+    facade = _archived(tmp_path, _case(integrity))
+    data = json.loads(facade.load_case("S1-seed0", "json").text)
+    assert data["evaluate_from"] == start
+    assert data["design_blob"] == "a"
+    assert data["joints"] == []
+    assert data["notes"] == []
+    assert all(entry["time"] >= start for entry in data["loads"])
+
+
+@pytest.mark.req("FAC-013", "TST-044")
+def test_an_archived_evaluation_start_past_the_run_or_left_open_is_not_found(tmp_path: Path) -> None:
+    facade = _archived(tmp_path, _case("integrity:\n  evaluate_from: 10 ms\n"))
+    with pytest.raises(FacadeError, match="last sample") as raised:
+        facade.load_case("S1-seed0", "csv")
+    assert (raised.value.code, raised.value.requirement_id) == ("not_found", "FAC-013")
+    other = tmp_path / "open"
+    other.mkdir()
+    facade = _archived(other, _case("integrity:\n  evaluate_from: ${start}\n"))
+    with pytest.raises(FacadeError, match="the archived test case does not load") as raised:
+        facade.load_case("S1-seed0", "json")
+    assert (raised.value.code, raised.value.requirement_id) == ("not_found", "FAC-013")
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    facade = _archived(broken, "id: S1\n")
+    with pytest.raises(FacadeError, match="the archived test case does not load") as raised:
+        facade.load_case("S1-seed0", "json")
+    assert raised.value.code == "not_found"
+
+
+@pytest.mark.req("FAC-013", "INT-032")
+def test_the_load_case_lists_the_archived_design_joints_and_leaves_rigid_members_out(tmp_path: Path) -> None:
+    # A design file naming a joint the fake recording has no reaction for: the export's own rule makes that an error
+    # naming the joint (never a row of zeros), so the facade lists exactly the archived design's joints.
+    facade = _archived(tmp_path, _case(""), "name: synthetic\nversion: 1.2.3\njoints:\n  - name: ghost_mount\n")
+    with pytest.raises(FacadeError, match="ghost_mount"):
+        facade.load_case("S1-seed0", "json")
+    rigid = MemberIntegrity("rail_y", math.nan, 0.0, math.nan, 0.0, math.nan, 0.0, ("end_loads_not_evaluated",))
+    stand_in = tmp_path / "stand_in"
+    stand_in.mkdir()
+    (stand_in / "S1-seed0.h5").write_bytes(b"not an hdf5 file")
+    facade = Facade(FacadeServices(reader=_IntegrityReader(IntegrityResults((TABLE.members[0], rigid)))))
+    facade.replay_open(stand_in / "S1-seed0.h5")
+    facade_text = facade.load_case("S1-seed0", "json").text
+    assert facade_text.endswith("}\n")
+    assert {entry["member"] for entry in json.loads(facade_text)["loads"]} == {"rail_x"}
+    assert facade.load_case("S1-seed0", "csv").text.endswith("\n")
+
+
+@pytest.mark.req("FAC-013", "TST-044")
+def test_an_archive_recording_no_test_case_counts_from_the_first_sample(tmp_path: Path) -> None:
+    data = json.loads(_archived(tmp_path, "").load_case("S1-seed0", "json").text)
+    assert data["evaluate_from"] == 0.0

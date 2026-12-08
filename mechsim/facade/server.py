@@ -72,6 +72,8 @@ REQUEST_KINDS = frozenset(
         "diff",
         "read_file",
         "write_file",
+        "import_urdf",
+        "fea_import",
     }
 )
 Frame = str | bytes
@@ -358,6 +360,10 @@ class FacadeServer:
             "diff": lambda: self._call(lambda: facade.diff(payload.suite_id)),
             "read_file": lambda: self._call(lambda: facade.read_file(Path(payload.path))),
             "write_file": lambda: self._call(lambda: facade.write_file(Path(payload.path), payload.text)),
+            "import_urdf": lambda: self._call(
+                lambda: facade.import_urdf(Path(payload.urdf), Path(payload.out), payload.material, payload.process)
+            ),
+            "fea_import": lambda: self._call(lambda: facade.fea_import(Path(payload.result), Path(payload.design))),
         }
         result = await handlers[kind]()
         if isinstance(result, str):

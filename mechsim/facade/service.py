@@ -13,16 +13,20 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import Field, JsonValue
+import h5py  # type: ignore[import-untyped]
+from pydantic import Field, JsonValue, ValidationError
 
-from mechsim.design.schema import DesignError, validate_design_file, yaml_loader
+from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
+from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, design_document, import_urdf
 from mechsim.facade.decimate import decimate
 from mechsim.facade.files import WRITABLE_KINDS, kind_of_text, validate_file
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
-from mechsim.integrity.export import load_case
-from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.export import design_joints, load_case
+from mechsim.integrity.fea_import import FeaImportError, import_results
+from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, IntegrityError
 from mechsim.record.archive import RunArchive
+from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
 from mechsim.schema_base import StrictModel
 from mechsim.scoring.score import (
@@ -36,7 +40,15 @@ from mechsim.scoring.score import (
 from mechsim.testing.baseline import BaselineDiff, BaselineError, baseline_target_note, write_baseline
 from mechsim.testing.driver import ArchiveReader, RecordView, RunMetadata
 from mechsim.testing.runner import RunResult, Services, run_case, run_id, run_suite
-from mechsim.testing.schema import ADAPTER_SETTING, DESIGNS_ROOT, ROOT, CaseError, adapter_refusal, load_test_case
+from mechsim.testing.schema import (
+    ADAPTER_SETTING,
+    DESIGNS_ROOT,
+    ROOT,
+    Case,
+    CaseError,
+    adapter_refusal,
+    load_test_case,
+)
 from mechsim.viewer import (
     ANGLE_UNIT,
     STRESS_UNIT,
@@ -53,6 +65,7 @@ from mechsim.viewer import (
 )
 
 RUN_ERROR_REQUIREMENT = "INV-007"
+URDF_PROCESSES = SIMPLE_PROCESSES
 CORE_MODULE = "mechsim._core"
 ProbeKind = Literal["body", "joint", "pin", "signal"]
 
@@ -383,6 +396,29 @@ class WriteResult(StrictModel):
     kind: str
 
 
+class UrdfImportSummary(StrictModel):
+    """A URDF import (FAC-021, DES-021): the design file written, its name and version, its status with the reason,
+    and notes (mesh references kept as files, DES-051; a material or process the import was not given, DES-037)."""
+
+    path: str
+    design_name: str
+    design_version: str
+    status: Literal["draft", "release"]
+    status_reason: str
+    notes: list[str]
+
+
+class FeaImportSummary(StrictModel):
+    """An FEA result import (FAC-022, INT-034): the design file calibrated, its name and version, the members written
+    and one note per member."""
+
+    path: str
+    design_name: str
+    design_version: str
+    members: list[str]
+    notes: list[str]
+
+
 # ===== Helpers ==========================================================
 
 
@@ -534,14 +570,15 @@ class Facade:
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
         return ValidationResult(files=results)
 
-    def _inside(self, path: Path) -> Path:
+    def _inside(self, path: Path, requirement: str = "FAC-017", field: str = "path") -> Path:
+        """`path` relative to the files root unless absolute, links resolved; outside the root `validation_failed`."""
         root = self._services.files_root.resolve()
         resolved = path
         if not path.is_absolute():
             resolved = root / path
         resolved = resolved.resolve()
         if not resolved.is_relative_to(root):
-            raise FacadeError("validation_failed", f"{path}: outside the files root {root}", "FAC-017", "path")
+            raise FacadeError("validation_failed", f"{path}: outside the files root {root}", requirement, field)
         return resolved
 
     def read_file(self, path: Path) -> FileContent:
@@ -583,6 +620,80 @@ class Facade:
                     target.write_bytes(previous)
                 raise FacadeError("validation_failed", "\n".join(errors), "FAC-017", "text")
         return WriteResult(path=path.as_posix(), kind=kind)
+
+    # ----- imports -----------------------------------------------------
+
+    def import_urdf(
+        self, urdf_path: Path, out_path: Path, material: str | None = None, process: str | None = None
+    ) -> UrdfImportSummary:
+        """FAC-021: `mechsim.design.urdf.import_urdf` writes the design file (DES-021). Both paths are confined to the
+        files root as `write_file` confines them, and as there the output's folder is made; the output must be a `.yaml`
+        file. A refused import writes nothing
+        and is `validation_failed` naming the file and element (DES-021), a missing input `not_found`."""
+        source = self._inside(urdf_path, "FAC-021", "urdf")
+        target = self._inside(out_path, "FAC-021", "out")
+        if not source.is_file():
+            raise FacadeError("not_found", f"{urdf_path}: no such URDF file", "FAC-021", "urdf")
+        if target.suffix != ".yaml":
+            raise FacadeError("validation_failed", f"{out_path}: the design must be a .yaml file", "FAC-021", "out")
+        with self._write_lock:
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                result = import_urdf(source, target, material, process)
+            except UrdfError as error:
+                raise FacadeError("validation_failed", str(error), "DES-021", "urdf") from error
+            except OSError as error:
+                raise FacadeError("not_found", f"{out_path}: {error}", "FAC-021", "out") from error
+        document = design_document(result, material, process)
+        opened = [str(item["name"]) for item in document.get("open_parameters", ())]
+        status: Literal["draft", "release"] = "release"
+        reason = "no value is open"
+        if len(opened) > 0:
+            status = "draft"
+            reason = f"open geometry of links without a collision primitive: {', '.join(opened)}"
+        notes = [f"{body.name} {mesh.role} mesh: {mesh.path}" for body in result.bodies for mesh in body.meshes]
+        notes[:0] = [f"world {mesh.role} mesh: {mesh.path}" for mesh in result.world_meshes]
+        if material is None:
+            notes.append("no material given: the loader rejects the bodies until each states one (DES-037)")
+        if process is None:
+            notes.append("no process given: the loader rejects the bodies until each states one (DES-037)")
+        return UrdfImportSummary(
+            path=out_path.as_posix(),
+            design_name=str(document["name"]),
+            design_version=str(document["version"]),
+            status=status,
+            status_reason=reason,
+            notes=notes,
+        )
+
+    def fea_import(self, result_path: Path, design_path: Path) -> FeaImportSummary:
+        """FAC-022: `mechsim.integrity.fea_import.import_results` writes each member's calibration into the design file
+        (INT-034). Both paths are confined to the files root as `write_file` confines them. A refused import leaves
+        the design file's bytes as they were and is `validation_failed` (INT-035 for a version mismatch, else INT-034),
+        a missing input `not_found`."""
+        result_file = self._inside(result_path, "FAC-022", "result")
+        design_file = self._inside(design_path, "FAC-022", "design")
+        for path, shown, field in ((result_file, result_path, "result"), (design_file, design_path, "design")):
+            if not path.is_file():
+                raise FacadeError("not_found", f"{shown}: no such file", "FAC-022", field)
+        with self._write_lock:
+            try:
+                members = import_results(result_file, design_file)
+            except FeaImportError as error:
+                requirement = "INT-034"
+                if "(INT-035)" in str(error):
+                    requirement = "INT-035"
+                raise FacadeError("validation_failed", str(error), requirement, "result") from error
+            except OSError as error:
+                raise FacadeError("not_found", f"{design_path}: {error}", "FAC-022", "design") from error
+            design = load_design(design_file)
+        return FeaImportSummary(
+            path=design_path.as_posix(),
+            design_name=design.name,
+            design_version=design.version,
+            members=list(members),
+            notes=[f"{design_path}: calibrated {member} from {result_path} (source fea)" for member in members],
+        )
 
     # ----- runs --------------------------------------------------------
 
@@ -904,21 +1015,73 @@ class Facade:
         )
 
     def load_case(self, run_id: str, file_format: str) -> LoadCaseResult:
-        """FAC-013: per member end the peak force and moment from the archived end-loads, CSV or JSON for FEA."""
+        """FAC-013, INT-032, INT-033: the load case exactly as `export.write_beside` writes it beside the archive: the
+        design blob hash from the run's metadata, the case's evaluation start (the first recorded sample at or after
+        its `integrity.evaluate_from`, the integrity report's first sample), the archived design file's joints (every
+        recorded joint, with the export's note, when the archive records none), and the member ends less the members
+        the archived table flags `end_loads_not_evaluated`; the text ends with a newline as the files do."""
+        if file_format not in ("csv", "json"):
+            raise FacadeError("invalid_message", f"unknown load-case format {file_format!r}", "FAC-013", "format")
         replay = self._replay(run_id)
         metadata = replay.metadata
+        members = metadata.members
+        if metadata.integrity is not None:
+            rigid = {row.member for row in metadata.integrity.members if LOADS_NOT_EVALUATED in row.flags}
+            members = tuple(member for member in members if member.name not in rigid)
         try:
+            joints = design_joints(replay.archive)
             found = load_case(
-                replay.view, metadata.members, metadata.design_name, metadata.design_version, metadata.run_id
+                replay.view,
+                members,
+                metadata.design_name,
+                metadata.design_version,
+                metadata.run_id,
+                design_blob=metadata.design_hash,
+                evaluate_from=self._evaluation_start(replay),
+                joints=joints,
             )
-        except IntegrityError as error:
+        except (IntegrityError, RecordError) as error:
             raise FacadeError("not_found", f"run {run_id}: {error.args[0]}", "FAC-013", "run_id") from error
         text = found.to_json()
         if file_format == "csv":
             text = found.to_csv()
-        elif file_format != "json":
-            raise FacadeError("invalid_message", f"unknown load-case format {file_format!r}", "FAC-013", "format")
+        if not text.endswith("\n"):
+            text += "\n"
         return LoadCaseResult(run_id=run_id, format=file_format, design_version=metadata.design_version, text=text)
+
+    def _evaluation_start(self, replay: _Replay) -> float | None:
+        """The first recorded sample at or after the archived case's `integrity.evaluate_from` (0 without one, and for
+        an archive that is not HDF5, which records no case); a start past the last sample is passed on as it is, for
+        the export to refuse; None for an empty recording."""
+        times = list(replay.view.times())
+        if len(times) == 0:
+            return None
+        start = 0.0
+        if h5py.is_hdf5(replay.archive):
+            start = self._archived_case_start(replay)
+        index = bisect.bisect_left(times, start)
+        if index >= len(times):
+            return start
+        return float(times[index])
+
+    def _archived_case_start(self, replay: _Replay) -> float:
+        run_id = replay.metadata.run_id
+        try:
+            with RunArchive(replay.archive) as stored:
+                text = stored.identity.test_case_file
+        except (OSError, ValueError, KeyError, RecordError) as error:
+            raise FacadeError("not_found", f"run {run_id}: {replay.archive}: {error}", "FAC-013", "run_id") from error
+        if len(text) == 0:
+            return 0.0
+        try:
+            case = Case.model_validate(yaml_loader().load(text.decode("utf-8")))
+            if case.integrity is None:
+                return 0.0
+            return case.integrity.start_seconds()
+        except (ValidationError, ValueError, TypeError) as error:
+            raise FacadeError(
+                "not_found", f"run {run_id}: the archived test case does not load: {error}", "FAC-013", "run_id"
+            ) from error
 
     def swing_angle(self, run_id: str, load: str, attachment: str) -> SwingAngleResult:
         """VIE-011 overlay: the load body's swing from the vertical (the archived design's gravity) through the

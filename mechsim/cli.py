@@ -1,6 +1,6 @@
-"""The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, every one through
-the facade and nothing else (TST-034, FAC-001). Headless (TST-035). `serve` runs the facade service and the browser
-client (VIE-012).
+"""The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, import-urdf and
+fea-import, every one through the facade and nothing else (TST-034, FAC-001). Headless (TST-035). `serve` runs the
+facade service and the browser client (VIE-012).
 
 Exit status: 0 passed (or every file valid), 1 failed (a criterion failed, or a file is invalid), 2 error (a run error
 or a case that could not run, an unknown file kind, a missing path, a usage error, or no simulation driver wired).
@@ -19,13 +19,14 @@ from typing import TextIO
 
 from mechsim.facade.files import file_kind
 from mechsim.facade.server import serve
-from mechsim.facade.service import Facade, FacadeError, FacadeServices, default_services
+from mechsim.facade.service import URDF_PROCESSES, Facade, FacadeError, FacadeServices, default_services
 
 EXIT_PASS = 0
 EXIT_FAIL = 1
 EXIT_ERROR = 2
 SET_HELP = "bind an open parameter, or override instance:<name>.<parameter> or instance:<name>.part"
 _STATUS_EXIT = {"pass": EXIT_PASS, "fail": EXIT_FAIL, "error": EXIT_ERROR}
+FILES_ROOT_HELP = "root the paths must lie under (default: the current folder)"
 
 CliServices = FacadeServices
 
@@ -124,6 +125,33 @@ def _replay(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
     return EXIT_PASS
 
 
+# ===== imports =========================================================
+
+
+def _import_urdf(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
+    """FAC-021: prints what `python -m mechsim.design.urdf` prints."""
+    facade.import_urdf(arguments.urdf, arguments.out, arguments.material, arguments.process)
+    out.write(f"wrote {arguments.out}\n")
+    return EXIT_PASS
+
+
+def _fea_import(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
+    """FAC-022: prints what `python -m mechsim.integrity.fea_import` prints."""
+    result = facade.fea_import(arguments.result, arguments.design)
+    for note in result.notes:
+        out.write(note + "\n")
+    return EXIT_PASS
+
+
+def _files_facade(arguments: argparse.Namespace, services: CliServices | None) -> Facade:
+    """The imports' paths are confined to `--files-root`, the current folder unless given (FAC-021, FAC-022)."""
+    chosen = services or default_services()
+    root = Path.cwd()
+    if arguments.files_root is not None:
+        root = arguments.files_root
+    return Facade(dataclasses.replace(chosen, files_root=root.resolve()))
+
+
 # ===== serve ===========================================================
 
 
@@ -181,6 +209,16 @@ def build_parser() -> argparse.ArgumentParser:
     suite.add_argument("--design", type=Path, default=None, help="the cases' design file, <designs>/<name>/design.yaml")
     replay = commands.add_parser("replay", help="print a run's event timeline from its archive")
     replay.add_argument("archive", type=Path)
+    imported = commands.add_parser("import-urdf", help="import a URDF file as a design file (DES-021)")
+    imported.add_argument("urdf", type=Path)
+    imported.add_argument("--out", type=Path, required=True, help="the design file to write")
+    imported.add_argument("--material", default=None, help="every body's material (URDF supplies none, DES-037)")
+    imported.add_argument("--process", default=None, choices=URDF_PROCESSES, help="every body's process (DES-037)")
+    imported.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
+    fea = commands.add_parser("fea-import", help="write FEA results into a design's calibrations (INT-034)")
+    fea.add_argument("result", type=Path, help="an FEA result file (schemas/fea_result.json)")
+    fea.add_argument("--design", type=Path, required=True, help="the design file to calibrate")
+    fea.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
     served = commands.add_parser("serve", help="serve the facade and the browser client on 127.0.0.1")
     served.add_argument("--files-root", type=Path, default=None, help="root that request paths are relative to")
     served.add_argument("--runs", type=Path, default=Path("runs"), help="archive folder for runs (default ./runs)")
@@ -209,12 +247,17 @@ def main(
         except OSError as error:
             stderr.write(f"error: {error}\n")
             return EXIT_ERROR
-    facade = Facade(services or default_services())
+    if arguments.command in ("import-urdf", "fea-import"):
+        facade = _files_facade(arguments, services)
+    else:
+        facade = Facade(services or default_services())
     handlers: dict[str, Callable[[], int]] = {
         "validate": lambda: _validate(arguments.paths, facade, stdout, stderr),
         "run": lambda: _run(arguments, facade, stdout),
         "suite": lambda: _suite(arguments, facade, stdout, stderr),
         "replay": lambda: _replay(arguments, facade, stdout),
+        "import-urdf": lambda: _import_urdf(arguments, facade, stdout),
+        "fea-import": lambda: _fea_import(arguments, facade, stdout),
     }
     try:
         return handlers[arguments.command]()

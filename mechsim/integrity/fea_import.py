@@ -48,7 +48,10 @@ def _frequency(value: Any) -> float:
     """A frequency in Hz or a prefixed Hz only: pint reads `rad/s` as 1 / s and `rpm` as 1 / 60 s, so an angular
     or per-minute rate would pass the dimension check with a 2 pi or 60 error; any other unit is refused by name."""
     if isinstance(value, str) and re.match(HERTZ_PATTERN, value) is None:
-        unit = _NUMBER.sub("", value).strip()
+        rest = _NUMBER.sub("", value)
+        unit = rest.strip()
+        if unit in HERTZ_UNITS and rest == rest.lstrip() and _NUMBER.match(value) is not None:
+            raise ValueError(f"frequency {value!r}: put a space between the number and the unit {unit!r}")
         raise ValueError(
             f"frequency {value!r}: unit {unit!r} is refused; give the frequency in Hz ({', '.join(HERTZ_UNITS)}), "
             "not an angular or per-minute rate"

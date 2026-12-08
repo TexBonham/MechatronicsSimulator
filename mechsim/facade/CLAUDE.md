@@ -27,7 +27,8 @@ runner, recorder, scoring and viewer.
 | `replay_open(archive)` | `ReplayHandle` keyed by run id; archive reader only (FAC-008) |
 | `events`, `timeline`, `probe(run_id, kind, name)`, `geometry` | viewer results (VIE-002 to VIE-006, VIE-015) |
 | `member_stress(run_id)`, `swing_angle(run_id, load, attachment)` | `MemberStressResult` (unit Pa, times, members with area, second moments y and z, fibres y and z, start, end), `SwingAngleResult` (unit rad, times, values; down from the archived design's gravity, an unreadable archive `not_found`); VIE-010, VIE-011 |
-| `integrity_results(run_id)`, `load_case(run_id, format)` | FAC-013: `IntegrityResultsResult` (the archived per-member table; `not_found` without one; `peak_stress`, `deflection`, `safety_factor` are `None` with `<quantity>_evaluated` false when integrity did not evaluate them, never NaN), `LoadCaseResult` (`csv` or `json` text, design version); requests `integrity_results`, `load_case`; `files.py` kind `integrity` (`integrity.yaml`) |
+| `integrity_results(run_id)`, `load_case(run_id, format)` | FAC-013: `IntegrityResultsResult` (the archived per-member table; `not_found` without one; `peak_stress`, `deflection`, `safety_factor` are `None` with `<quantity>_evaluated` false when integrity did not evaluate them, never NaN), `LoadCaseResult` (`csv` or `json` text, design version): byte for byte the `<run>.load_case.*` file beside the archive (blob from `design_hash`, start = first sample at or after the archived case's `integrity.evaluate_from` (`_evaluation_start`; non-HDF5 archive: first sample), joints `export.design_joints(archive)`, members less `end_loads_not_evaluated`, newline ended); requests `integrity_results`, `load_case`; `files.py` kind `integrity` (`integrity.yaml`) |
+| `import_urdf(urdf_path, out_path, material, process)`, `fea_import(result_path, design_path)` | FAC-021, FAC-022: `UrdfImportSummary` (path, design name, version, `status` draft/release, `status_reason`, `notes` meshes and missing material/process), `FeaImportSummary` (path, design name, version, `members`, `notes` = the module's lines); paths through `_inside(path, requirement, field)` (files root, links resolved); URDF output `.yaml`, folder made; errors `validation_failed` (DES-021; INT-035 mismatch else INT-034) or `not_found`, under `_write_lock`; `URDF_PROCESSES` for the CLI |
 | `series(run_id, names, t_start, t_end, points)` | `SeriesWindow`, decimated; archive untouched (FAC-007) |
 | `value_at(run_id, ref, t)` | latest sample at or before t; refs `pose:`, `joint:`, `signal:`, `actuator:` |
 | `scrub`, `pause`, `step`, `advance` | `CursorResult` (index, t, paused, samples) |
@@ -43,7 +44,8 @@ runner, recorder, scoring and viewer.
 | `replay_open`, `scrub`, `pause`, `step`, `advance` (`dt`, ruling 22) | the replay and its cursor |
 | `list_runs` | `list_runs()`: `RunList` of `<runs_dir>/*.h5` by run id plus open replays (`open`), sorted (ruling 22) |
 | `subscribe_series` | open replay: `ok` then one batch; otherwise held for the next run of that run id on the connection |
-| `events`, `timeline`, `geometry`, `value_at`, `probe`, `member_stress`, `swing_angle`, `read_file`, `write_file` | same-named methods |
+| `events`, `timeline`, `geometry`, `value_at`, `probe`, `member_stress`, `swing_angle`, `read_file`, `write_file`, `integrity_results`, `load_case` | same-named methods |
+| `import_urdf` (`urdf`, `out`, `material`, `process`), `fea_import` (`result`, `design`) | `import_urdf`, `fea_import` (brief M4-G) |
 
 Static route (M2-F2, VIE-012): `process_request` answers a request without `Upgrade: websocket` from `web/` (`/` is
 `index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; else 404; `..`, `.`, empty segments, `:`, backslash,
@@ -74,7 +76,7 @@ Pydantic message models, `extra="forbid"`, strict types, no domain logic.
 
 | Name | Role |
 |---|---|
-| `PROTOCOL_VERSION` | Integer, 1; exact match required (FAC-003) |
+| `PROTOCOL_VERSION` | Integer, 1; exact match required (FAC-003); additive kinds keep it (ADR 0015 has no minor number) |
 | `Message` | Discriminated union on `kind` of every message class |
 | `parse_message(text)` | JSON text or bytes to a `Message`; raises `ValidationError` |
 | `dump_message(msg)` | `Message` to JSON text |
@@ -85,7 +87,7 @@ Envelope: `version`, `message_id`, `kind`, `payload`.
 
 | Group | Kinds |
 |---|---|
-| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (M2-X5, ruling 22); M2-F1: `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`) (brief R), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`) |
+| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (M2-X5, ruling 22); M2-F1: `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`) (brief R), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`); M4-G: `import_urdf` (`urdf`, `out`, optional `material`, optional `process` machined/molded/extrusion), `fea_import` (`result`, `design`) |
 | Responses | `ok` (`request_id`, `result`), `error` (`request_id` or null, `code`, `message`, `requirement_id`) |
 | Events | `run_progress`, `run_ended` (`reason`, + `integrity_halt`), `tick_batch`, `timeline_event` (`category`, `label`) |
 
@@ -102,7 +104,8 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 
 - Unit: `tests/unit/test_facade_protocol.py`, `tests/unit/test_facade_service.py` (fakes; FAC-015 runs P1 on the core)
 - Conformance suite: `tests/acceptance/test_facade_conformance_stubs.py` (protocol only, one P1 run plus the CLI's
-  for FAC-015, busy and one-answer checks; FAC-013 still a stub)
+  for FAC-015, busy and one-answer checks; FAC-013 against the files beside a B1 archive; a good and a refused case
+  per import kind)
 - Invariant: `tests/invariant/test_fac_stubs.py` (clients import only the facade)
 - Browser client and static route: `tests/unit/test_web_client.py` (ruling 21: no browser)
 
@@ -112,15 +115,15 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 |---|---|---|
 | Base models | protocol.py | 54 |
 | Request payloads | protocol.py | 72 |
-| Response payloads | protocol.py | 178 |
-| Event payloads | protocol.py | 197 |
-| Messages | protocol.py | 255 |
-| Schema | protocol.py | 458 |
-| Frames and messages | server.py | 86 |
-| Listener and connections | server.py | 193 |
-| Facade server | server.py | 230 |
-| Static files | server.py | 474 |
-| Serve entry point | server.py | 523 |
-| Result models | service.py | 101 |
-| Helpers | service.py | 386 |
-| Facade | service.py | 476 |
+| Response payloads | protocol.py | 192 |
+| Event payloads | protocol.py | 211 |
+| Messages | protocol.py | 269 |
+| Schema | protocol.py | 484 |
+| Frames and messages | server.py | 88 |
+| Listener and connections | server.py | 195 |
+| Facade server | server.py | 232 |
+| Static files | server.py | 480 |
+| Serve entry point | server.py | 529 |
+| Result models | service.py | 114 |
+| Helpers | service.py | 422 |
+| Facade | service.py | 512 |

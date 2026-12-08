@@ -688,3 +688,168 @@ def test_the_facade_cursor_carries_leftover_play_time(tmp_path: Path) -> None:
     facade.pause("S1-seed0", False)
     assert facade.advance("S1-seed0", 0.0006).index == 0
     assert facade.advance("S1-seed0", 0.0006).index == 1
+
+
+# ===== Imports (FAC-021, FAC-022) =========================================
+
+URDF_FIXTURE = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+URDF_MATERIAL = "aluminium_6063_t5_extrusion"
+# A base link without <inertial> is the world; the arm has no collision primitive, so its geometry is open (DES-021).
+DRAFT_URDF = (
+    '<robot name="Two Link"><link name="base"/><link name="arm"><inertial><mass value="1"/>'
+    '<inertia ixx="1" iyy="1" izz="1" ixy="0" ixz="0" iyz="0"/></inertial></link>'
+    '<joint name="hinge" type="continuous"><parent link="base"/><child link="arm"/></joint></robot>'
+)
+FEA_MEMBER = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"
+
+
+def _files_facade(root: Path) -> Facade:
+    return Facade(FacadeServices(files_root=root))
+
+
+def _cantilever(folder: Path, name: str = "design.yaml") -> Path:
+    text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    path = folder / name
+    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    return path
+
+
+def _fea_result(folder: Path, version: str = "1.0.0", name: str = "result.yaml") -> Path:
+    path = folder / name
+    path.write_text(f"schema_version: 1\ndesign_version: {version}\nmembers:\n{FEA_MEMBER}", encoding="utf-8")
+    return path
+
+
+@pytest.mark.req("FAC-021", "DES-021")
+def test_import_urdf_writes_the_module_output_and_answers_name_version_and_status(tmp_path: Path) -> None:
+    from mechsim.design.urdf import import_urdf
+
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    facade = _files_facade(tmp_path)
+    result = facade.import_urdf(Path("pendulum.urdf"), Path("pendulum.yaml"), URDF_MATERIAL, "extrusion")
+    assert (result.path, result.design_version, result.status) == ("pendulum.yaml", "0.1.0", "release")
+    assert result.status_reason == "no value is open"
+    assert result.notes == []
+    import_urdf(tmp_path / "pendulum.urdf", tmp_path / "module.yaml", URDF_MATERIAL, "extrusion")
+    assert (tmp_path / "pendulum.yaml").read_bytes() == (tmp_path / "module.yaml").read_bytes()
+
+
+@pytest.mark.req("FAC-021", "DES-021", "DES-037")
+def test_import_urdf_reports_a_draft_with_its_open_geometry_and_missing_material_and_process(tmp_path: Path) -> None:
+    (tmp_path / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
+    result = _files_facade(tmp_path).import_urdf(Path("two.urdf"), Path("two.yaml"))
+    assert (result.design_name, result.status) == ("two_link", "draft")
+    assert result.status_reason == "open geometry of links without a collision primitive: arm_geometry"
+    assert result.notes == [
+        "no material given: the loader rejects the bodies until each states one (DES-037)",
+        "no process given: the loader rejects the bodies until each states one (DES-037)",
+    ]
+
+
+@pytest.mark.req("FAC-021", "DES-051")
+def test_import_urdf_notes_every_kept_mesh_reference(tmp_path: Path) -> None:
+    mesh = '<visual><geometry><mesh filename="arm.stl"/></geometry></visual>'
+    (tmp_path / "arm.stl").write_bytes(b"")
+    (tmp_path / "two.urdf").write_text(DRAFT_URDF.replace("</inertial>", "</inertial>" + mesh), encoding="utf-8")
+    result = _files_facade(tmp_path).import_urdf(Path("two.urdf"), Path("two.yaml"), URDF_MATERIAL, "machined")
+    assert result.notes == [f"arm visual mesh: {tmp_path / 'arm.stl'}"]
+
+
+@pytest.mark.req("FAC-021", "FAC-020", "DES-021")
+def test_import_urdf_refusals_carry_code_requirement_and_field_and_write_nothing(tmp_path: Path) -> None:
+    (tmp_path / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
+    (tmp_path / "loop.urdf").write_text('<robot name="r"><link name="a"/><link name="b"/></robot>', encoding="utf-8")
+    (tmp_path / "blocker").write_text("a file where the output's folder would go\n", encoding="utf-8")
+    facade = _files_facade(tmp_path)
+    cases: list[tuple[str, str, str | None, str, str, str]] = [
+        ("loop.urdf", "loop.yaml", None, "validation_failed", "DES-021", "urdf"),
+        ("two.urdf", "two.yaml", "cast", "validation_failed", "DES-021", "urdf"),
+        ("none.urdf", "none.yaml", None, "not_found", "FAC-021", "urdf"),
+        ("two.urdf", "two.txt", None, "validation_failed", "FAC-021", "out"),
+        ("two.urdf", "blocker/inner.yaml", None, "not_found", "FAC-021", "out"),
+    ]
+    for urdf, out, process, code, requirement, field in cases:
+        with pytest.raises(FacadeError) as raised:
+            facade.import_urdf(Path(urdf), Path(out), URDF_MATERIAL, process)
+        assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (code, requirement, field)
+        assert not (tmp_path / out).exists()
+    with pytest.raises(FacadeError, match=r"loop\.urdf"):
+        facade.import_urdf(Path("loop.urdf"), Path("loop.yaml"))
+    made = facade.import_urdf(Path("two.urdf"), Path("new/folder/two.yaml"), URDF_MATERIAL, "machined")
+    assert (made.path, (tmp_path / "new" / "folder" / "two.yaml").is_file()) == ("new/folder/two.yaml", True)
+
+
+@pytest.mark.req("FAC-021", "FAC-017")
+def test_import_urdf_paths_are_confined_to_the_files_root(tmp_path: Path) -> None:
+    # The rule of write_file (FAC-017): a path is relative to the files root unless absolute and, with every link
+    # resolved, must lie inside the root; `..`, an absolute path elsewhere and a link out of the root are refused.
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
+    (outside / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    facade = _files_facade(root)
+    attempts = [
+        (Path("two.urdf"), Path("../outside/two.yaml"), "out"),
+        (Path("two.urdf"), outside / "two.yaml", "out"),
+        (Path("two.urdf"), Path("link/two.yaml"), "out"),
+        (Path("../outside/two.urdf"), Path("two.yaml"), "urdf"),
+        (Path("link/two.urdf"), Path("two.yaml"), "urdf"),
+    ]
+    for urdf, out, field in attempts:
+        with pytest.raises(FacadeError, match="outside the files root") as raised:
+            facade.import_urdf(urdf, out, URDF_MATERIAL, "machined")
+        assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (
+            "validation_failed",
+            "FAC-021",
+            field,
+        )
+    assert sorted(path.name for path in outside.iterdir()) == ["two.urdf"]
+    assert not (root / "two.yaml").exists()
+    inside = facade.import_urdf(root / "two.urdf", root / "two.yaml", URDF_MATERIAL, "machined")
+    assert inside.status == "draft"
+
+
+@pytest.mark.req("FAC-022", "INT-034")
+def test_fea_import_writes_the_module_calibration_and_answers_the_members(tmp_path: Path) -> None:
+    from mechsim.integrity.fea_import import import_results
+
+    design = _cantilever(tmp_path)
+    reference = _cantilever(tmp_path, "reference.yaml")
+    _fea_result(tmp_path)
+    result = _files_facade(tmp_path).fea_import(Path("result.yaml"), Path("design.yaml"))
+    assert (result.path, result.design_name, result.design_version) == ("design.yaml", "cantilever_beam", "1.0.0")
+    assert result.members == ["bar"]
+    assert result.notes == ["design.yaml: calibrated bar from result.yaml (source fea)"]
+    import_results(tmp_path / "result.yaml", reference)
+    assert design.read_bytes() == reference.read_bytes()
+
+
+@pytest.mark.req("FAC-022", "INT-034", "INT-035", "FAC-020")
+def test_fea_import_refusals_carry_code_requirement_and_field_and_leave_the_design_unchanged(tmp_path: Path) -> None:
+    design = _cantilever(tmp_path)
+    _fea_result(tmp_path, "2.0.0", "other.yaml")
+    (tmp_path / "ghost.yaml").write_text(
+        f"schema_version: 1\ndesign_version: 1.0.0\nmembers:\n{FEA_MEMBER.replace('bar', 'ghost')}", encoding="utf-8"
+    )
+    (tmp_path / "bad.yaml").write_text("schema_version: [\n", encoding="utf-8")
+    before = design.read_bytes()
+    facade = _files_facade(tmp_path)
+    cases = [
+        ("other.yaml", "design.yaml", "validation_failed", "INT-035", "result"),
+        ("ghost.yaml", "design.yaml", "validation_failed", "INT-034", "result"),
+        ("bad.yaml", "design.yaml", "validation_failed", "INT-034", "result"),
+        ("none.yaml", "design.yaml", "not_found", "FAC-022", "result"),
+        ("ghost.yaml", "none.yaml", "not_found", "FAC-022", "design"),
+        ("../result.yaml", "design.yaml", "validation_failed", "FAC-022", "result"),
+        ("ghost.yaml", "/design.yaml", "validation_failed", "FAC-022", "design"),
+    ]
+    for result, target, code, requirement, field in cases:
+        with pytest.raises(FacadeError) as raised:
+            facade.fea_import(Path(result), Path(target))
+        assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (code, requirement, field)
+        assert design.read_bytes() == before
+    with pytest.raises(FacadeError, match=r"design version 2\.0\.0, but .* is version 1\.0\.0"):
+        facade.fea_import(Path("other.yaml"), Path("design.yaml"))
