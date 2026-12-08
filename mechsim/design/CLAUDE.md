@@ -9,7 +9,8 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 |---|---|
 | `schema.py` | models, `cross_check`, `validate_design_file`, `load_design`, `design_identity`, `blob_hash`, CLI |
 | `chip.py` | `Chip` (`chips/<name>/chip.yaml`), `PeripheralMode`, `load_chip`, `validate_chip_file`, `load_chips`, `shipped_chips`, CLI |
-| `cad.py` | abstract `StepImporter`, `UrdfImporter`, result models, `cross_check_mass` |
+| `cad.py` | abstract `StepImporter`, `UrdfImporter`, result models (`UrdfShape`, `UrdfMesh`, `UrdfBody`, `UrdfJoint` with placement, axis, limits, damping, friction), `cross_check_mass` |
+| `urdf.py` | `XmlUrdfImporter` (stdlib XML; `UrdfError` names file and element), `design_name`, `rpy_matrix`, `rpy_quaternion`, `design_document(result, material, process)`, `design_text`, `import_urdf(path, out, material, process)`, `main` (`python -m mechsim.design.urdf`); conventions in the DES-021 row |
 
 ## Model (`Design`, `extra="forbid"`, strict)
 
@@ -51,13 +52,14 @@ adc_input, pulse_output, uart_rx, uart_tx; READ_MODES and WRITE_MODES in `schema
 
 ## Open
 
-Importers (M4); physical wire properties (a later component type).
+STEP importer (M4, waits on the STEP decision); `mechsim import-urdf` needs a facade method (FAC-001); physical wire properties (a later component type).
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Mass cross-check | cad.py | 99 |
+| Mass cross-check | cad.py | 133 |
+| Design document | urdf.py | 443 |
 | Open values | schema.py | 113 |
 | Bodies | schema.py | 264 |
 | Joints | schema.py | 754 |
