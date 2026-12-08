@@ -1293,7 +1293,7 @@ TEST_CASE("native adapter: the rope payloads are the document's list, never infe
         load(adapter, doc);
         adapter.step();
         CHECK_THROWS_WITH(adapter.set_payload_mass(1, 2.0), Catch::Matchers::ContainsSubstring("'load'"));
-        CHECK_THROWS_WITH(adapter.release_load(1), Catch::Matchers::ContainsSubstring("'load'"));
+        CHECK_THROWS_WITH(adapter.release_load(1), Catch::Matchers::ContainsSubstring("release_load: body 1 'load'"));
         CHECK_THROWS_AS(adapter.set_payload_attachment(1, mechsim::kernel::kWorldBody), AdapterError);
         adapter.release_load(2);
         adapter.step();

@@ -1445,6 +1445,11 @@ void NativeAdapter::release_load(std::size_t load) {
             e.provider->release_rope(index_of(rope));
             return;
         }
+        if (std::ranges::find(e.payload_bodies, index_of(load)) == e.payload_bodies.end() &&
+            hanging_ropes(e.rope_payloads, load) == nullptr) {
+            throw AdapterError(e.steps, "release_load: " + body_label(*e.provider, e.neutral_bodies, load) +
+                                            " is not a payload the document names");
+        }
         set_payload_attachment(load, kernel::kWorldBody);
     } catch (const eng::EngineError& error) {
         throw AdapterError(e.steps, "release_load: engine: " + error.cause());
