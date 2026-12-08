@@ -33,7 +33,7 @@ from mechsim.scoring.score import (
     report_text,
     suite_baseline,
 )
-from mechsim.testing.baseline import BaselineDiff, baseline_text
+from mechsim.testing.baseline import BaselineDiff, BaselineError, baseline_target_note, write_baseline
 from mechsim.testing.driver import ArchiveReader, RecordView, RunMetadata
 from mechsim.testing.runner import RunResult, Services, run_case, run_id, run_suite
 from mechsim.testing.schema import ADAPTER_SETTING, DESIGNS_ROOT, ROOT, CaseError, adapter_refusal, load_test_case
@@ -669,6 +669,11 @@ class Facade:
     ) -> SuiteResultSummary:
         """Every case of the suite, the regression diff, `<out>/<name>_report.txt`, and on request the shareable
         Markdown report (SCO-012) and the summary as a baseline file."""
+        if baseline_path is not None:
+            try:
+                baseline_target_note(baseline_path)
+            except BaselineError as error:
+                raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
         target = out_dir or self.runs_dir
         run = run_suite(suite, self._runner(design), sets, target)
         text = report_text(run.score)
@@ -686,7 +691,10 @@ class Facade:
             markdown_path = str(report_path)
         written_baseline: str | None = None
         if baseline_path is not None:
-            baseline_path.write_text(baseline_text(suite_baseline(run.score)), encoding="utf-8")
+            try:
+                write_baseline(baseline_path, suite_baseline(run.score))
+            except BaselineError as error:
+                raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
             written_baseline = str(baseline_path)
         for case_run in run.runs:
             if case_run.archive is not None:
