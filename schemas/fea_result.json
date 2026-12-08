@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "FeaMemberResult": {
+      "additionalProperties": false,
+      "description": "One flexible member's FEA result: `load` at the load point and the `deflection` there, the\n`first_natural_frequency`, and optionally `stiffness` = load / deflection (checked within 1e-6 relative).",
+      "properties": {
+        "deflection": {
+          "description": "deflection at the load point under `load`",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Deflection",
+          "type": "string"
+        },
+        "first_natural_frequency": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?\\s+(Hz|mHz|kHz|MHz|GHz)\\s*$",
+          "title": "First Natural Frequency",
+          "type": "string"
+        },
+        "load": {
+          "description": "point load at the free tip, else at midspan (DES-034)",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Load",
+          "type": "string"
+        },
+        "member": {
+          "description": "the flexible body's name",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Member",
+          "type": "string"
+        },
+        "stiffness": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "load / deflection, optional cross-check",
+          "title": "Stiffness"
+        }
+      },
+      "required": [
+        "member",
+        "load",
+        "deflection",
+        "first_natural_frequency"
+      ],
+      "title": "FeaMemberResult",
+      "type": "object"
+    }
+  },
+  "$id": "fea_result.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An FEA result file: the design version it belongs to (INT-035) and one entry per member.",
+  "properties": {
+    "design_version": {
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "title": "Design Version",
+      "type": "string"
+    },
+    "members": {
+      "items": {
+        "$ref": "#/$defs/FeaMemberResult"
+      },
+      "minItems": 1,
+      "title": "Members",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "design_version",
+    "members"
+  ],
+  "title": "FeaResultFile",
+  "type": "object"
+}
