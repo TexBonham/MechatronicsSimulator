@@ -4,7 +4,18 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
-Round 5 (milestone 3) in flight on `round/05-milestone-3`, cut from main at cf5c74f on 2026-11-11 (round 4 merged by
+Between rounds (2026-12-08): round 5 (milestone 3) is closed and merged to main at d619725 (PR #7, 2026-11-18, CI
+green). The owner's hands-on test on `wip/06-human-test` has no findings recorded yet. The round 6 plan (milestone 4) is
+drafted in `docs/briefs/round-06/plan.md` (revision 2) with the owner's answers of 2026-12-08 folded in: milestone 4
+over two rounds (round 6 physics, CAD, FEA, integrity; round 7 serial buses, the IMU with an anti-sway policy,
+emulated mode); the hands-on test is the owner's to order and does not gate the round; the smoke test covers both the
+H7 Nucleo and the NUCLEO-G474RE; backward Euler stays the default integrator; a stall is raised whenever the predicted
+lead passes the pull-out lead; two close-out briefs; a fidelity row after M5; implementation in cloud sessions with
+testing through the GitHub workflows (W-09). Dispatch is not approved: nothing dispatched, `round/06-milestone-4` not
+cut; open with the owner: push permission for `round/**` and `wip/**` from a cloud session, the usage allowance
+(W-04), the dispatch go-ahead. Round 5's record follows.
+
+Round 5 (milestone 3) ran on `round/05-milestone-3`, cut from main at cf5c74f on 2026-11-11 (round 4 merged by
 PR #6). Plan of record `docs/briefs/round-05/plan.md` (signed off 2026-11-11, with the owner's amendment: milestone
 3 retires MuJoCo in favour of the own C++ engine). Landed on the round branch: A (ADR 0016), M+D (f85803d), R
 (163ad24), I1 (dafaa6c), E3 (bef4841: engine contact, members, ropes, mid-run changes, bindings, clamped far end;
@@ -39,7 +50,7 @@ verification on the merged head: ctest debug-sanitize 525 of 525 (without the re
 CI on the landing commit 3e1cd90: green on all three workflows and every job, confirmed 2026-11-17 (the cpp run took
 2 h 37 min, the Windows debug test step 2 h 18 min; noted under Next item 2). Round closed at d7c4c5f (cost rows
 archived: 150 rows, about 19.9M tokens; contract files swept; this queue); the owner confirmed every close item on
-2026-11-17 and ruled the milestone 4 questions (M4-1 to M4-9, below the gate report). The PR to main is deferred: the
+2026-11-17 and ruled the milestone 4 questions (M4-1 to M4-9, below the gate report).
 PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test runs on `wip/06-human-test`, cut from
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
@@ -323,11 +334,13 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The PR to main from `round/05-milestone-3`: merge commit, never rebase (round 4 PR #6 is the precedent); the text
-   is confirmed (`docs/briefs/round-05/pr.md`). After it lands: a branch off main for the owner's hands-on test
-   (`docs/human-test.md` is the walkthrough); the findings go into the round 6 plan; `round/06-milestone-4` is cut
-   fresh from main after the test's fixes land.
-2. Round 6 plan (milestone 4) for sign-off, assembled from the gate report's carry list and the close-out list below:
+1. Done 2026-11-18: PR #7 merged to main at d619725 (merge commit). Open: the owner's hands-on test on
+   `wip/06-human-test` (`docs/human-test.md` is the walkthrough); its findings go into the round 6 plan;
+   `round/06-milestone-4` is cut fresh from main after the test's fixes land.
+2. Round 6 and 7 plan (milestone 4): revision 2 in `docs/briefs/round-06/plan.md` carries the owner's rulings of
+   2026-12-08; nothing is dispatched before the owner's dispatch go-ahead. First on go-ahead: wave 0 (S, T, P1, A1, A2),
+   then V. It was assembled from the gate report's carry list and the close-out list below (two-way coupling moved out
+   by M4-6):
    CAD import and FEA load export; the static start (belts and rails loaded at t = 0, ruling 87) so the evaluation start
    can go; two-way coupling and the rope-hung payload's effect on the rail (rulings 65, 69, 70); the second-order
    integrator tier (ruling 21) and E9 proper (the efficiency loss at the step's end rate by one re-solve); I2C and SPI
