@@ -52,6 +52,7 @@ proposed <value>)".
 | CTL-021 | The runtime shall slow the controller on demand for a scheduled window by the slow-down factor in the run data. | Requirements doc, Controller requirements (timing) | M2 | unit | n/a |
 | CTL-022 | An emulated run shall be deterministic, with Renode's virtual time driven only by the kernel. | Architecture doc, Technology recommendation ("MCU emulation"); Architecture doc, Repository starting point (invariant 4) | M4 | invariant | identical |
 | CTL-023 | The runtime interface shall admit a further implementation, such as hardware in the loop, without a change to its callers. | Architecture doc, Seams reserved for the roadmap (hardware in the loop) | roadmap | unit | n/a |
+| CTL-024 | Both controller runtimes shall carry serial bus transactions: the native runtime through the board interface's per-tick transaction fields, the emulated runtime through the emulated I2C and SPI peripherals. | M4-3, M4-4 (`docs/queue.md`); ADR 0018; Architecture doc, Modules: core (controller runtime) | M4 | unit | n/a |
 
 ## Open parameters
 

@@ -8,3 +8,16 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 |------|------|------|:-------------:|-------|
 | 2026-12-08 | State check; root `CLAUDE.md` and queue corrected; round 6 plan draft (`docs/briefs/round-06/plan.md`) | inline | ~170K | coordinator; queue, milestones, rulings, M4 spec rows, round 5 cost archive |
 | 2026-12-08 | M4-A1: milestone 4 spec rows (19), stubs, milestones (wip/06-a1) | general-purpose (opus), worktree | 139K | 22 calls |
+| 2026-12-08 | M4-T: STEP dependency spike, read-only (`docs/briefs/round-06/report-t.md`) | general-purpose (opus) | 121K | 31 calls |
+| 2026-12-08 | M4 review: A1 (spec rows) | Fable review (general-purpose) | 143K | 15 calls; accept with fixes, 2 major (ENG-053 oracle wording, BLD-042 box area) |
+| 2026-12-08 | M4-S: Renode peripheral smoke test, read-only (`docs/briefs/round-06/report-s.md`) | firmware-builder (sonnet) | 140K | 45 calls |
+| 2026-12-08 | M4-A2: ADR 0017 second-order tier, ADR 0018 serial buses (wip/06-a2 a396d09) | general-purpose (opus), worktree | 210K | 43 calls |
+| 2026-12-08 | M4-A1 fix round (review findings), landed on the round branch | general-purpose (opus), resumed | ~7K | 5 calls |
+| 2026-12-08 | M4-P1: engine step profile, read-only (`docs/briefs/round-06/report-p1.md`) | general-purpose (opus) | 178K | 48 calls (cap 40 overrun) |
+| 2026-12-08 | M4-C1: close-out, Python (wip/06-c1 4117999) | module-writer (opus), worktree | 162K | 45 calls |
+| 2026-12-08 | Invariant audit: C1 | invariant-auditor (sonnet) | 39K | 6 calls; clean |
+| 2026-12-08 | M4 review: A2 (ADR 0017, ADR 0018) | Fable review (general-purpose) | 198K | 15 calls; both accept with fixes; 0017: 1 blocker (limit rebound), 5 major; 0018: 3 major |
+| 2026-12-08 | M4 review: C1 | Fable review (general-purpose) | 140K | 12 calls; accept with fixes; 1 major (TST-027 row wording), minors |
+| 2026-12-08 | M4-C1 fix round (wip/06-c1 cb103b8) | module-writer (opus), resumed | ~14K | 10 calls |
+| 2026-12-08 | M4-U: URDF import, ACC-035 converted (wip/06-u 09e2d56) | module-writer (opus), worktree | 223K | 63 calls |
+| 2026-12-08 | M4 re-review: C1 fix round, accept; C1 landed | Fable review (general-purpose), resumed | ~16K | 4 calls |

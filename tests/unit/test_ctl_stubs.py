@@ -51,3 +51,10 @@ def test_ctl_023() -> None:
     its callers.
     """
     raise NotImplementedError
+
+
+@pytest.mark.req("CTL-024")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_ctl_024() -> None:
+    """Both controller runtimes carry serial bus transactions."""
+    raise NotImplementedError

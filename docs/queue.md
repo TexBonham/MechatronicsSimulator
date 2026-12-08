@@ -4,16 +4,30 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
-Between rounds (2026-12-08): round 5 (milestone 3) is closed and merged to main at d619725 (PR #7, 2026-11-18, CI
-green). The owner's hands-on test on `wip/06-human-test` has no findings recorded yet. The round 6 plan (milestone 4) is
-drafted in `docs/briefs/round-06/plan.md` (revision 2) with the owner's answers of 2026-12-08 folded in: milestone 4
-over two rounds (round 6 physics, CAD, FEA, integrity; round 7 serial buses, the IMU with an anti-sway policy,
-emulated mode); the hands-on test is the owner's to order and does not gate the round; the smoke test covers both the
-H7 Nucleo and the NUCLEO-G474RE; backward Euler stays the default integrator; a stall is raised whenever the predicted
-lead passes the pull-out lead; two close-out briefs; a fidelity row after M5; implementation in cloud sessions with
-testing through the GitHub workflows (W-09). Dispatch is not approved: nothing dispatched, `round/06-milestone-4` not
-cut; open with the owner: push permission for `round/**` and `wip/**` from a cloud session, the usage allowance
-(W-04), the dispatch go-ahead. Round 5's record follows.
+Round 6 (milestone 4, first of two rounds) in flight on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
+d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
+`docs/briefs/round-06/plan.md` (signed off 2026-12-08: milestone 4 over rounds 6 and 7; the owner's ten rulings are
+in it; push permission for `round/**` and `wip/**`; no usage limit; implementation in cloud sessions with testing
+through the GitHub workflows, W-09). The hands-on test (`wip/06-human-test`) is the owner's to order and gates
+nothing. Briefs of record in `docs/briefs/round-06/`; worktrees `../MechatronicsSimulator-06-<letter>`.
+
+Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows ENG-053 to 056, PHY-038, DES-048 to 053, BLD-042,
+SIG-040, 041, LIB-036, 037, CTL-024, FW-032, 033 with strict stubs; milestones updated; reviewed, one fix round);
+C1 (close-out, Python: SCO-031 span start, TST-027 baseline note, PHY-026 wording, two docstrings; reviewed, audit
+clean, one fix round; the full verification is the CI run on the pushed head, pending).
+Reports filed: S (`report-s.md`: Renode runs the H7 reference platform with GPIO, encoder timer, PWM, ADC, USART and
+I2C exercised; the NUCLEO-G474RE has no Renode platform; a 1 ms lockstep step cost 31 to 37 ms of wall time, cause
+open), T (`report-t.md`: STEP import works on OCP with CoACD; recommended as an optional extra). Written, in review:
+A2 (ADR 0017 generalized-alpha second-order tier, ADR 0018 serial bus mailbox; wip/06-a2 a396d09). In flight
+(2026-12-08): P1 (profile), V (CI short path, xdist, shared case runs), C1, C2 (close-out), U (URDF), E10 (efficiency
+loss at the end rate). Briefs written, not dispatched: F, B1, B2, E11, E13.
+
+Waiting for the owner (planned default applies meanwhile): the STM32 part (default the H7 reference platform, the
+difference from the team's G474RE recorded); STEP import (default: out until ruled); ADRs 0017 and 0018 (Proposed).
+Rows a later brief must edit, from A1's review: the "Transmission coupling model" row for ENG-056 (E10); ENG-003 and
+PHY-031 for ENG-055 (E12); `lib.md` "IMU interface", `sig.md` "IMU model", `des.md` peripheral-mode note and DES-029
+for LIB-036, DES-052, DES-053 (K1, K2); ACC-026's tolerance text for ENG-053 (X1); BLD-036 and BLD-039 for DES-050
+(C2); LIB-020 rope diameter for BLD-042 (E13). Round 5's record follows.
 
 Round 5 (milestone 3) ran on `round/05-milestone-3`, cut from main at cf5c74f on 2026-11-11 (round 4 merged by
 PR #6). Plan of record `docs/briefs/round-05/plan.md` (signed off 2026-11-11, with the owner's amendment: milestone
@@ -55,6 +69,21 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
+
+| # | Question | Ruling | Status |
+|---|---|---|---|
+| 1 | A1 review: ENG-053's implicit drag form and what the pendulum oracle measures. | The frozen-magnitude form F = -c abs(v_start) v_end (dissipative for any end velocity, exact for drag alone); the oracle is a point bob on a rigid drag-free link, amplitude the swing angle at the turning points, asserted with the scheme's own loss accounted for or on the second-order tier. | planned default |
+| 2 | A1 review: BLD-042's box area was the largest face, which overstates drag and favours G12. | Drag data is a coefficient with a scalar area or a shape whose projected area follows the motion (sphere, box by face areas, cylinder by angle to its axis); default coefficients proposed with their caveats in the row; the case payload gets drag from its shape the same way. | planned default; coefficients proposed for the gate |
+| 3 | C1: a record with one sample has no interval, so ruling 95's rest test could not be formed. | A lone sample is at rest when its step pin is idle and its speed is exactly 0 (the strictest reading of ruling 95); in the SCO-031 row. No shipped case records one sample. | planned default |
+| 4 | C1 review: the MuJoCo include check is a prefix match (`mujocolike.h` fires; bare `mj*.h` and path-prefixed includes do not). | The PHY-026 row says so, on purpose; widening the regex is the owner's call. | planned default; owner's call recorded |
+| 5 | C1 review: `--write-baseline` keeps a note's text, not its bytes (a block scalar is rewritten in the writer's style); an invalid existing target is refused before any case runs. | As the TST-027 row now states. | planned default |
+| 6 | Plan: the clearance rule INT-016 needs a distance query the other build-time rules do not. | Split from B2 into its own brief B3. | coordinator |
+| 7 | U: the CLI may import only facade modules (FAC-001, TST-034), so `import-urdf` could not be wired as a subcommand; brief F's `fea-import` has the same constraint. | One follow-up brief after U and F land adds both as facade methods with their CLI subcommands; a protocol addition, so it comes back to the owner as a contract change. Until then `python -m mechsim.design.urdf`. | planned default |
+| 8 | U: the design model has no mesh geometry kind. | Mesh references are kept in the import result and a header comment (DES-051); a link without collision primitives gets an open geometry, so the imported design is a draft until its geometry is stated. Mesh geometry stays out of milestone 4 (ADR 0002's later tier). | planned default |
+| 9 | A2 review of ADR 0017 (blocker and majors): the limit rule rebounds on the tier; contact read at the step's start gains energy; the Newton step's evaluation point; E10's re-solve; the constraint solve with a non-symmetric matrix; the start rule. | Fix round with these constraints: impulsive reactions are end-of-step velocity corrections that never enter the carried acceleration (ruling 43's inelastic landing on both tiers); unilateral elements are first order and L-stable at the step's end; ruling 66's energy oracle holds on the tier with no allowance; the residual at the predictor with the evaluation count stated; a symmetric system matrix preferred if it meets every oracle; a bounded start, the static start not required. | planned default; the owner reviews the ADR |
+| 10 | A2 review of ADR 0018 (majors): zero-fill against held values; eight reply slots against 32 outstanding; behaviour that differs from a real bus. | Fix round: the runtime holds what must persist and the firmware marks a write; one capacity invariant with a refused status, never silence; an unbound address is a no-acknowledge, read-only writes follow the part, and the sensor honours the control registers that gate its output from reset (so firmware that never configures the part reads no data in both modes). | planned default; the owner reviews the ADR |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 

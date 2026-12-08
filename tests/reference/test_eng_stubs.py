@@ -74,3 +74,31 @@ def test_eng_021() -> None:
     penetration = 0.05 - state.q[2]
     print(f"rest penetration: target {target:.6e} m, measured {penetration:.6e} m")
     assert abs(penetration - target) <= 0.01 * target
+
+
+@pytest.mark.req("ENG-053")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_eng_053() -> None:
+    """Quadratic air drag on bodies and rope segments with drag data, linearised implicitly per step."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("ENG-054")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_eng_054() -> None:
+    """On request the run starts from the static equilibrium of the start pose; non-convergence is an error."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("ENG-055")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_eng_055() -> None:
+    """A second-order integrator tier is selectable per run; backward Euler stays the unchanged default."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("ENG-056")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_eng_056() -> None:
+    """A transmission's efficiency loss is evaluated at the step's end shaft rate by one re-solve."""
+    raise NotImplementedError
