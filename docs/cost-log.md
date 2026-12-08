@@ -42,3 +42,9 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4 re-reviews: A2 fix round 2 (0018 accept, 0017 accept after text fixes); B1 fix round (accept) | Fable review (general-purpose), resumed | ~52K + ~68K | 5 + 9 calls |
 | 2026-12-08 | M4-A2 fix round 3, text (wip/06-a2 329c66c) | general-purpose (opus), resumed | ~12K | 5 calls |
 | 2026-12-08 | M4-B1b: bearing life fix round (wip/06-b1 471dc8f) | module-writer (opus), fresh in the B1 worktree | 228K | 63 calls |
+| 2026-12-08 | M4-B1: static equivalent load (wip/06-b1 1821af7) | module-writer (opus), resumed | ~28K | 17 calls |
+| 2026-12-08 | M4-V: Windows test fix (wip/06-v b6d47bf) | module-writer (opus), resumed | ~5K | 4 calls |
+| 2026-12-08 | M4 review: C2 | Fable review (general-purpose) | 168K | 14 calls; accept with fixes; 2 major (ACC-032 bound not derived, acc.md row) |
+| 2026-12-08 | M4-G: imports through the facade, load case complete (wip/06-g 96122dd) | module-writer (opus), worktree | 278K | 104 calls |
+| 2026-12-08 | Invariant audit: G | invariant-auditor (sonnet) | 44K | 4 calls; clean, 1 minor |
+| 2026-12-08 | M4-B2: build-time design rules (wip/06-b2 e9e0ad8) | module-writer (opus), worktree | pending usage | tip-over flags on the gantry, shipped at warn |
