@@ -1501,9 +1501,16 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
             if _g16_margin(motor, part, masses[motor]) < 0.0:
                 # Ruling 99 (d): a negative derived margin (ACC-031) loses steps in the move: the report counts at
                 # least one in the span and fails, and the record's count is whole up to the first move and rises by
-                # at least one step after it (a pull-out while stepping is counted, not a stall event, SIG-033). The
-                # drive is disabled at the fault, so the count at the end is not a whole number of steps and is
+                # at least one step after it. Every tick that loses a whole step raises the stall output, commanded
+                # steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events after the rest.
+                # The drive is disabled at the fault, so the count at the end is not a whole number of steps and is
                 # printed, not rounded.
+                # The record holds the stall output only as `<motor>.stalled` events on its rising edges (SIG-033),
+                # not its level per tick nor the stepper's own missed-step output, so the same-tick rule is checked in
+                # the unit tier (test_stepper.cpp); here: a motor that loses whole steps in the move has at least one
+                # stall event, and every one lies inside the span in which it loses them, after the rest.
+                assert len(stalls) >= 1
+                assert all(time > rest_time for time in stalls)
                 assert measured >= 1.0
                 assert reported.status == "fail"
                 assert abs(before - round(before)) <= 0.25
@@ -1629,11 +1636,12 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     that plus m_x a c / eta against 0.019 N m, more than the 20 percent short ruling 91 asks (asserted). At rest the
     axis needs no torque (no gravity load; Coulomb friction only resists motion), so the hold is ample and every
     loss is in motion. Asserted: both shortfalls; the whole missed-step count from the record (`_g16_missed`) rising
-    at least once, each rise and any stall event while the x driver is stepping (SIG-033 raises `stalled`, the stall
-    event, only on a tick with no commanded microstep, so a pull-out while stepping is counted, not flagged; the
-    events are printed); the report's missed steps over the span from the first sample at least one whole step (a
-    count within 0.25 of a whole one is the report's own criterion; at least one means abs(count) above 0.75) and
-    failing, its least margin negative at a time the driver is stepping and failing, both naming the part."""
+    at least once and each rise while the x driver is stepping; every tick that loses a whole step raises the motor's
+    `stalled` output, commanded steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events
+    while the driver is stepping (printed; at least one, at most the steps lost plus one); the report's missed steps
+    over the span from the first sample at least one whole step (a count within 0.25 of a whole one is the report's
+    own criterion; at least one means abs(count) above 0.75) and failing, its least margin negative at a time the
+    driver is stepping and failing, both naming the part."""
     case = _start_at_zero(G16_CASE, tmp_path)
     registry = _g16_weak_registry(tmp_path)
     drivers: list[CoreDriver] = []
@@ -1679,6 +1687,9 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
         assert _stepping(drivers[0], "x_motor", loss), loss
     for stall in stalls:
         assert _stepping(drivers[0], "x_motor", stall), stall
+    # The record holds the stall output only as rising-edge events (SIG-033): the losses are in motion, so at least
+    # one stall event, each while the driver is stepping (above).
+    assert len(stalls) >= 1
     assert abs(missed_value) > 0.75
     assert missed.status == "fail"
     assert margin_value < 0.0
@@ -1689,6 +1700,7 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
 
 @pytest.mark.req("ACC-032")
 @pytest.mark.req("SCO-031")
+@pytest.mark.req("SIG-033")
 @pytest.mark.long_run
 def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     """G10, evaluated from the first sample (test-local copy, ruling 95): its x motor is stalled for 0.5 s from 8.5 s
@@ -1728,6 +1740,10 @@ def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None
     assert reported.measured is not None, reported.note
     assert abs(reported.measured) > 0.75
     assert reported.status == "fail"
+    # The record holds the stall output only as rising-edge events (SIG-033): the motor loses steps while stalled
+    # during its move, so at least one stall event, each inside the stall window [8.5 s, 9 s) in which it loses them.
+    assert len(stalls) >= 1
+    assert all(8.5 <= time < 9.0 for time in stalls)
 
 
 # ===== ACC-033 to ACC-034 ===================================================

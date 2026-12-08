@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -66,6 +67,7 @@ struct Doc {
     std::string ropes = "[]";
     std::string contact = "null";
     std::string payloads = "[]";
+    std::string rope_payloads = "[]";  // empty string: the key is left out (an older document)
     std::string starts = "[]";
     int substeps = 0;  // 0: the key is left out (one engine step per adapter step)
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
@@ -90,7 +92,14 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               substeps_key() + evaluation_key() + snap_key() + "}";
+               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + "}";
+    }
+
+    [[nodiscard]] std::string rope_payloads_key() const {
+        if (rope_payloads.empty()) {
+            return "";
+        }
+        return R"(, "rope_payloads": )" + rope_payloads;
     }
 
     [[nodiscard]] std::string substeps_key() const {
@@ -1155,7 +1164,15 @@ Doc hung_load(double mass) {
                 R"("segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
                 R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
                 R"("attachment_friction": 0.0}])";
+    doc.rope_payloads = "[1]";
     return doc;
+}
+
+std::string rope_json(int from_body, const std::string& from_point, int to_body, const std::string& to_point) {
+    return R"({"from_body": )" + std::to_string(from_body) + R"(, "from_point": )" + from_point +
+           R"(, "to_body": )" + std::to_string(to_body) + R"(, "to_point": )" + to_point +
+           R"(, "segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
+           R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, "attachment_friction": 0.0})";
 }
 
 struct HungReading {
@@ -1260,6 +1277,141 @@ TEST_CASE("native adapter: a rope-hung payload releases with its rope and takes 
         load(adapter, hung_load(1.0));
         CHECK(adapter.outputs().payloads.empty());
     }
+}
+
+TEST_CASE("native adapter: the rope payloads are the document's list, never inferred", "[DES-050][PHY-006][PHY-008]") {
+    SECTION("a document without the list is refused at load, naming the key") {
+        NativeAdapter adapter;
+        Doc doc = hung_load(1.0);
+        doc.rope_payloads.clear();
+        CHECK_THROWS_WITH(load(adapter, doc), Catch::Matchers::ContainsSubstring("rope_payloads"));
+    }
+    SECTION("an empty list: the hung free body is no payload") {
+        NativeAdapter adapter;
+        Doc doc = hung_load(1.0);
+        doc.rope_payloads = "[]";
+        load(adapter, doc);
+        adapter.step();
+        CHECK_THROWS_WITH(adapter.set_payload_mass(1, 2.0), Catch::Matchers::ContainsSubstring("'load'"));
+        CHECK_THROWS_WITH(adapter.release_load(1), Catch::Matchers::ContainsSubstring("release_load: body 1 'load'"));
+        CHECK_THROWS_AS(adapter.set_payload_attachment(1, mechsim::kernel::kWorldBody), AdapterError);
+        adapter.release_load(2);
+        adapter.step();
+        REQUIRE(adapter.events().size() == 1);
+        CHECK(adapter.events()[0].source == "rope");
+    }
+    SECTION("a listed body must be a free body under world at the load end of a rope, and not welded") {
+        Doc fixed = hung_load(1.0);
+        fixed.rope_payloads = "[0]";
+        NativeAdapter a;
+        CHECK_THROWS_WITH(load(a, fixed), Catch::Matchers::ContainsSubstring("'fitting'"));
+        Doc ropeless = hung_load(1.0);
+        ropeless.bodies.push_back(body("loose", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[2, 0, 0]"));
+        ropeless.rope_payloads = "[2]";
+        NativeAdapter b;
+        CHECK_THROWS_WITH(load(b, ropeless), Catch::Matchers::ContainsSubstring("no rope"));
+        Doc twice = hung_load(1.0);
+        twice.rope_payloads = "[1, 1]";
+        NativeAdapter c;
+        CHECK_THROWS_WITH(load(c, twice), Catch::Matchers::ContainsSubstring("twice"));
+        Doc welded = hung_load(1.0);
+        welded.payloads = R"([{"body": 1, "carrier": 0}])";
+        NativeAdapter d;
+        CHECK_THROWS_WITH(load(d, welded), Catch::Matchers::ContainsSubstring("welded"));
+        Doc outside = hung_load(1.0);
+        outside.rope_payloads = "[5]";
+        NativeAdapter f;
+        CHECK_THROWS_AS(load(f, outside), AdapterError);
+    }
+}
+
+TEST_CASE("native adapter: a counterweight on an unnamed rope is no payload; the named payload still changes",
+          "[DES-050][PHY-006][PHY-008][BLD-032]") {
+    // Body 0 a fitting fixed to the world; body 1 the named payload (m1 = 1 kg) on rope 0 from the fitting's origin;
+    // body 2 a counterweight (m_c = 3 kg) on rope 1 from the fitting's point 0.5 m along x, both straight down at rest
+    // length. Each rope's statics are the one-rope oracle's (brief M3-N5): the load end carries its body plus its end
+    // half-mass s = mu L / (2 N) = 1.25e-3 kg, (m + s) g. A mass change on the counterweight is refused naming it, so
+    // its rope still reads (m_c + s) g = 29.4422625 N after the payload goes to m2 = 2 kg, whose rope reads (m2 + s) g
+    // = 19.6322625 N. Settling as in the one-rope case: the slowest axial mode is the counterweight's,
+    // omega = sqrt(EA / (L m_c)) = 183 rad/s, damping rate (D / L) / (2 m_c) = 33 1/s, so the 1e-4 m step transient
+    // falls under 1e-9 relative in ln(1e9) / 33 = 0.62 s; 3 s is used before and after the change.
+    constexpr double m1 = 1.0;
+    constexpr double m2 = 2.0;
+    constexpr double counterweight = 3.0;
+    constexpr int settle = 3000;
+    const double share = kRopeMu * kRopeLength / (2.0 * kRopeSegments);
+    Doc doc = hung_load(m1);
+    doc.bodies.push_back(body("counterweight", -1, "free", "[0, 0, 1]", counterweight, "[]", "[]", {}, "[0.5, 0, -1]"));
+    doc.ropes = "[" + rope_json(0, "[0, 0, 0]", 1, "[0, 0, 0]") + ", " + rope_json(0, "[0.5, 0, 0]", 2, "[0, 0, 0]") +
+                "]";
+    NativeAdapter adapter;
+    load(adapter, doc);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    CHECK_THROWS_WITH(adapter.set_payload_mass(2, 5.0), Catch::Matchers::ContainsSubstring("'counterweight'"));
+    CHECK_THROWS_WITH(adapter.release_load(2), Catch::Matchers::ContainsSubstring("'counterweight'"));
+    adapter.set_payload_mass(1, m2);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    const std::vector<double> tensions = adapter.rope_load_end_tensions();
+    REQUIRE(tensions.size() == 2);
+    std::printf("named payload %.12g target %.12g; counterweight %.12g target %.12g\n", tensions[0],
+                (m2 + share) * g, tensions[1], (counterweight + share) * g);
+    CHECK_THAT(tensions[0], WithinRel((m2 + share) * g, 1e-9));
+    CHECK_THAT(tensions[1], WithinRel((counterweight + share) * g, 1e-9));
+}
+
+TEST_CASE("native adapter: a payload on two ropes shares the load and releases both ropes in one step",
+          "[DES-050][PHY-008][BLD-032][ENG-047]") {
+    // Two identical vertical ropes from a world-fixed fitting's points (+-0.2, 0, 0) to the payload's points
+    // (+-0.2, 0, 0), payload m = 1 kg at rest length below: by symmetry each rope carries half the payload plus its own
+    // end half-mass s = mu L / (2 N) = 1.25e-3 kg, as the one-rope oracle counts it (9.8222625 N for 1 kg on one
+    // rope), so each load-end tension is (m / 2 + s) g = 4.9172625 N. Settling: each rope's axial mode on half the
+    // mass, omega = sqrt(EA / (L m / 2)) = 447 rad/s, damping rate (D / L) / m = 200 1/s: 3 s is far past rounding.
+    // release_load(payload) releases both ropes in the step that follows: two rope events, both read slack, and the
+    // payload falls freely from rest. Semi-implicit Euler from z0 at rest: v_k = -g h k,
+    // z_n = z0 - h sum_{k=1..n} g h k = z0 - g h^2 n (n + 1) / 2, exact to rounding (no other force acts: no contact, no drag). A second release ends
+    // the run.
+    constexpr double mass = 1.0;
+    constexpr int settle = 3000;
+    constexpr double h = 1e-3;
+    const double share = kRopeMu * kRopeLength / (2.0 * kRopeSegments);
+    Doc doc = hung_load(mass);
+    doc.ropes = "[" + rope_json(0, "[0.2, 0, 0]", 1, "[0.2, 0, 0]") + ", " +
+                rope_json(0, "[-0.2, 0, 0]", 1, "[-0.2, 0, 0]") + "]";
+    NativeAdapter adapter;
+    load(adapter, doc);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    const std::vector<double> held = adapter.rope_load_end_tensions();
+    REQUIRE(held.size() == 2);
+    std::printf("two ropes: tensions %.12g, %.12g target %.12g\n", held[0], held[1], (mass / 2.0 + share) * g);
+    CHECK_THAT(held[0], WithinRel((mass / 2.0 + share) * g, 1e-9));
+    CHECK_THAT(held[1], WithinRel((mass / 2.0 + share) * g, 1e-9));
+    const double z0 = adapter.outputs().bodies[1].position[2];
+    adapter.release_load(1);
+    adapter.step();
+    REQUIRE(adapter.events().size() == 2);
+    CHECK(adapter.events()[0].kind == "load_released");
+    CHECK(adapter.events()[0].source == "rope");
+    CHECK(adapter.events()[1].kind == "load_released");
+    CHECK(adapter.events()[1].source == "rope");
+    REQUIRE(adapter.outputs().ropes.size() == 2);
+    CHECK(adapter.outputs().ropes[0].slack);
+    CHECK(adapter.outputs().ropes[1].slack);
+    constexpr int fall = 99;
+    for (int n = 0; n < fall; ++n) {
+        adapter.step();
+    }
+    const double steps = fall + 1.0;
+    const double drop = g * h * h * steps * (steps + 1.0) / 2.0;
+    std::printf("free fall after %g steps: %.15g target %.15g\n", steps, z0 - adapter.outputs().bodies[1].position[2],
+                drop);
+    CHECK_THAT(z0 - adapter.outputs().bodies[1].position[2], WithinRel(drop, 1e-12));
+    CHECK_THROWS_AS(adapter.release_load(1), AdapterError);
 }
 
 TEST_CASE("native adapter: a joint spring offset and stiffness change move the rest", "[PHY-008]") {
