@@ -73,6 +73,8 @@ Category = Literal[
     "payload",
     "end_effector",
     "rope",
+    "bearing",
+    "fastener",
 ]
 EndEffectorEvent = Literal["attach", "release"]
 FailureMode = Literal["stuck", "noisy", "dropped", "forced_level"]
@@ -85,10 +87,16 @@ REQUIRED_BY_CATEGORY: dict[str, tuple[str, ...]] = {
     "payload": ("mass",),
     "end_effector": ("capacity",),
     "rope": ("axial_stiffness", "damping", "mass_per_length", "rest_length"),
+    "bearing": ("dynamic_load_rating", "static_load_rating", "axial_factor", "roller", "rating_distance"),
+    "fastener": ("proof_load", "ultimate_load", "stress_area"),
 }
 # A catalog part carrying all of these is a member section a flexible body may take (LIB-030).
 SECTION_PARAMETERS: tuple[str, ...] = ("area", "second_moment", "length", "elastic_modulus", "density")
 ROPE_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["rope"]
+# A bearing part's ratings (LIB-038, INT-013); `rolling_diameter` is optional (tier `rolling`).
+BEARING_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["bearing"]
+# A fastener grade part's loads (LIB-039, INT-010).
+FASTENER_GRADE_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["fastener"]
 ATTACH_MOUNT = "attach"
 ATTACH_CATEGORIES: tuple[str, ...] = ("payload", "end_effector")
 END_EFFECTOR_EVENTS: tuple[str, ...] = ("attach", "release")

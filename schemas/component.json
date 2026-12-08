@@ -37,7 +37,9 @@
             "joint",
             "payload",
             "end_effector",
-            "rope"
+            "rope",
+            "bearing",
+            "fastener"
           ],
           "title": "Category",
           "type": "string"

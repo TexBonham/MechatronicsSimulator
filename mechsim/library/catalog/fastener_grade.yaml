@@ -1,0 +1,776 @@
+# Fastener property classes (LIB-039, round 5 ruling 27): ISO 898-1 carbon and alloy steel bolts, coarse thread,
+# minimum proof load F_p and minimum ultimate tensile load F_m,min per property class and size, with the nominal stress
+# area A_s,nom and pitch. One part per (class, size), named `iso898_<class>_<size>` with the dots as underscores
+# (class 8.8, size M5: `iso898_8_8_m5`; M3.5: `iso898_8_8_m3_5`); `registry.fastener_grade(grade, size)` reads it and
+# the fastener check's `grades` (INT-010) take the proof load as the rating. Every value from Engineering ToolBox's
+# ISO 898-1 tables, https://www.engineeringtoolbox.com/metric-bolts-minimum-ultimate-tensile-proof-loads-d_2026.html
+# ("Metric Bolts - Coarse Threads - Proof Loads" and "- Minimum Ultimate Tensile Loads"), sizes M3 to M10 and classes
+# 4.6 to 12.9 as the source lists them; REPLACEABLE sourced data (ruling M4-5): a secondary source of the standard.
+types:
+  - name: fastener_grade
+    version: 1.0.0
+    category: fastener
+    description: Steel bolt of an ISO 898-1 property class and size, with its proof and ultimate tensile loads.
+    parameters:
+      - name: proof_load
+        dimension: "[mass] * [length] / [time] ** 2"
+        minimum: "0 N"
+        minimum_exclusive: true
+        sweepable: false
+      - name: ultimate_load
+        dimension: "[mass] * [length] / [time] ** 2"
+        minimum: "0 N"
+        minimum_exclusive: true
+        sweepable: false
+      - name: stress_area
+        dimension: "[length] ** 2"
+        minimum: "0 m**2"
+        minimum_exclusive: true
+        sweepable: false
+      - name: pitch
+        dimension: "[length]"
+        minimum: "0 m"
+        minimum_exclusive: true
+        sweepable: false
+    tiers:
+      - name: rated
+        parameters: [proof_load, ultimate_load, stress_area, pitch]
+    mechanical:
+      mass:
+        source: geometry
+      mounts:
+        - name: thread
+          kind: bolt_pattern
+          offset: ["0 mm", "0 mm", "0 mm"]
+    electrical:
+      pins: []
+    ratings:
+      absolute_maximums:
+        - name: ultimate_load
+          parameter: ultimate_load
+    thermal:
+      held_constant: true
+      temperature: "298.15 K"
+    plugin:
+      python: mechsim.integrity.checks.fastener:Fastener
+parts:
+  - name: iso898_4_6_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 4.6.
+    values:
+      proof_load: "1130 N"
+      ultimate_load: "2010 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_4_8_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 4.8.
+    values:
+      proof_load: "1560 N"
+      ultimate_load: "2110 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_5_6_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 5.6.
+    values:
+      proof_load: "1410 N"
+      ultimate_load: "2510 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_5_8_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 5.8.
+    values:
+      proof_load: "1910 N"
+      ultimate_load: "2620 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_6_8_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 6.8.
+    values:
+      proof_load: "2210 N"
+      ultimate_load: "3020 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_8_8_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 8.8.
+    values:
+      proof_load: "2920 N"
+      ultimate_load: "4020 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_9_8_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 9.8.
+    values:
+      proof_load: "3270 N"
+      ultimate_load: "4530 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_10_9_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 10.9.
+    values:
+      proof_load: "4180 N"
+      ultimate_load: "5230 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_12_9_m3
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M3 x 0.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3 class 12.9.
+    values:
+      proof_load: "4880 N"
+      ultimate_load: "6140 N"
+      stress_area: "5.03 mm**2"
+      pitch: "0.5 mm"
+  - name: iso898_4_6_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 4.6.
+    values:
+      proof_load: "1530 N"
+      ultimate_load: "2710 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_4_8_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 4.8.
+    values:
+      proof_load: "2100 N"
+      ultimate_load: "2850 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_5_6_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 5.6.
+    values:
+      proof_load: "1900 N"
+      ultimate_load: "3390 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_5_8_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 5.8.
+    values:
+      proof_load: "2580 N"
+      ultimate_load: "3530 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_6_8_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 6.8.
+    values:
+      proof_load: "2980 N"
+      ultimate_load: "4070 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_8_8_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 8.8.
+    values:
+      proof_load: "3940 N"
+      ultimate_load: "5420 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_9_8_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 9.8.
+    values:
+      proof_load: "4410 N"
+      ultimate_load: "6100 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_10_9_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 10.9.
+    values:
+      proof_load: "5630 N"
+      ultimate_load: "7050 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_12_9_m3_5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M3.5 x 0.6 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M3.5 class 12.9.
+    values:
+      proof_load: "6580 N"
+      ultimate_load: "8270 N"
+      stress_area: "6.78 mm**2"
+      pitch: "0.6 mm"
+  - name: iso898_4_6_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 4.6.
+    values:
+      proof_load: "1980 N"
+      ultimate_load: "3510 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_4_8_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 4.8.
+    values:
+      proof_load: "2770 N"
+      ultimate_load: "3690 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_5_6_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 5.6.
+    values:
+      proof_load: "2460 N"
+      ultimate_load: "4390 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_5_8_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 5.8.
+    values:
+      proof_load: "3340 N"
+      ultimate_load: "4570 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_6_8_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 6.8.
+    values:
+      proof_load: "3860 N"
+      ultimate_load: "5270 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_8_8_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 8.8.
+    values:
+      proof_load: "5100 N"
+      ultimate_load: "7020 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_9_8_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 9.8.
+    values:
+      proof_load: "5710 N"
+      ultimate_load: "7900 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_10_9_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 10.9.
+    values:
+      proof_load: "7290 N"
+      ultimate_load: "9130 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_12_9_m4
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M4 x 0.7 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 12.9.
+    values:
+      proof_load: "8520 N"
+      ultimate_load: "10700 N"
+      stress_area: "8.78 mm**2"
+      pitch: "0.7 mm"
+  - name: iso898_4_6_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 4.6.
+    values:
+      proof_load: "3200 N"
+      ultimate_load: "5680 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_4_8_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 4.8.
+    values:
+      proof_load: "4400 N"
+      ultimate_load: "5960 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_5_6_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 5.6.
+    values:
+      proof_load: "3980 N"
+      ultimate_load: "7100 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_5_8_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 5.8.
+    values:
+      proof_load: "5400 N"
+      ultimate_load: "7380 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_6_8_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 6.8.
+    values:
+      proof_load: "6250 N"
+      ultimate_load: "8520 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_8_8_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 8.8.
+    values:
+      proof_load: "8230 N"
+      ultimate_load: "11350 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_9_8_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 9.8.
+    values:
+      proof_load: "9230 N"
+      ultimate_load: "12800 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_10_9_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 10.9.
+    values:
+      proof_load: "11800 N"
+      ultimate_load: "14800 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_12_9_m5
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M5 x 0.8 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M5 class 12.9.
+    values:
+      proof_load: "13800 N"
+      ultimate_load: "17300 N"
+      stress_area: "14.2 mm**2"
+      pitch: "0.8 mm"
+  - name: iso898_4_6_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 4.6.
+    values:
+      proof_load: "4520 N"
+      ultimate_load: "8040 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_4_8_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 4.8.
+    values:
+      proof_load: "6230 N"
+      ultimate_load: "8440 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_5_6_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 5.6.
+    values:
+      proof_load: "5630 N"
+      ultimate_load: "10000 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_5_8_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 5.8.
+    values:
+      proof_load: "7640 N"
+      ultimate_load: "10400 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_6_8_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 6.8.
+    values:
+      proof_load: "8840 N"
+      ultimate_load: "12100 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_8_8_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 8.8.
+    values:
+      proof_load: "11600 N"
+      ultimate_load: "16100 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_9_8_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 9.8.
+    values:
+      proof_load: "13100 N"
+      ultimate_load: "18100 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_10_9_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 10.9.
+    values:
+      proof_load: "16700 N"
+      ultimate_load: "20900 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_12_9_m6
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M6 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M6 class 12.9.
+    values:
+      proof_load: "19500 N"
+      ultimate_load: "24500 N"
+      stress_area: "20.1 mm**2"
+      pitch: "1 mm"
+  - name: iso898_4_6_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 4.6.
+    values:
+      proof_load: "6500 N"
+      ultimate_load: "11600 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_4_8_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 4.8.
+    values:
+      proof_load: "8920 N"
+      ultimate_load: "12100 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_5_6_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 5.6.
+    values:
+      proof_load: "8090 N"
+      ultimate_load: "14400 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_5_8_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 5.8.
+    values:
+      proof_load: "11000 N"
+      ultimate_load: "15000 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_6_8_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 6.8.
+    values:
+      proof_load: "12700 N"
+      ultimate_load: "17300 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_8_8_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 8.8.
+    values:
+      proof_load: "16800 N"
+      ultimate_load: "23100 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_9_8_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 9.8.
+    values:
+      proof_load: "18800 N"
+      ultimate_load: "26000 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_10_9_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 10.9.
+    values:
+      proof_load: "24000 N"
+      ultimate_load: "30100 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_12_9_m7
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M7 x 1 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 12.9.
+    values:
+      proof_load: "28000 N"
+      ultimate_load: "35300 N"
+      stress_area: "28.9 mm**2"
+      pitch: "1 mm"
+  - name: iso898_4_6_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 4.6.
+    values:
+      proof_load: "8240 N"
+      ultimate_load: "14600 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_4_8_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 4.8.
+    values:
+      proof_load: "11400 N"
+      ultimate_load: "15400 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_5_6_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 5.6.
+    values:
+      proof_load: "10200 N"
+      ultimate_load: "18300 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_5_8_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 5.8.
+    values:
+      proof_load: "13900 N"
+      ultimate_load: "19000 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_6_8_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 6.8.
+    values:
+      proof_load: "16100 N"
+      ultimate_load: "22000 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_8_8_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 8.8.
+    values:
+      proof_load: "21200 N"
+      ultimate_load: "29200 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_9_8_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 9.8.
+    values:
+      proof_load: "23800 N"
+      ultimate_load: "32900 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_10_9_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 10.9.
+    values:
+      proof_load: "30400 N"
+      ultimate_load: "38100 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_12_9_m8
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M8 x 1.25 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M8 class 12.9.
+    values:
+      proof_load: "35500 N"
+      ultimate_load: "44600 N"
+      stress_area: "36.6 mm**2"
+      pitch: "1.25 mm"
+  - name: iso898_4_6_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.6, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 4.6.
+    values:
+      proof_load: "13000 N"
+      ultimate_load: "23200 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_4_8_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 4.8, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 4.8.
+    values:
+      proof_load: "18000 N"
+      ultimate_load: "24400 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_5_6_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.6, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 5.6.
+    values:
+      proof_load: "16200 N"
+      ultimate_load: "29000 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_5_8_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 5.8, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 5.8.
+    values:
+      proof_load: "22000 N"
+      ultimate_load: "30200 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_6_8_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 6.8, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 6.8.
+    values:
+      proof_load: "25500 N"
+      ultimate_load: "34800 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_8_8_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 8.8, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 8.8.
+    values:
+      proof_load: "33700 N"
+      ultimate_load: "46400 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_9_8_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 9.8, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 9.8.
+    values:
+      proof_load: "37700 N"
+      ultimate_load: "52200 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_10_9_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 10.9, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 10.9.
+    values:
+      proof_load: "48100 N"
+      ultimate_load: "60300 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"
+  - name: iso898_12_9_m10
+    type: fastener_grade
+    tier: rated
+    description: ISO 898-1 property class 12.9, M10 x 1.5 coarse thread.
+    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M10 class 12.9.
+    values:
+      proof_load: "56300 N"
+      ultimate_load: "70800 N"
+      stress_area: "58 mm**2"
+      pitch: "1.5 mm"

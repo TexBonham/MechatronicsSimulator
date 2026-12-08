@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 
 from mechsim.integrity.plugin import (
+    BearingPart,
+    BearingSet,
     BodyPoses,
     CarriedLoad,
     FloatArray,
@@ -23,6 +25,7 @@ from mechsim.integrity.plugin import (
     SectionProperties,
     Wrenches,
 )
+from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.testing.driver import RecordView
 
 MEMBER_SERIES = (
@@ -36,6 +39,7 @@ REACTION_MOMENT = "physics/joints/reaction_moment"
 ROPE_MAX_TENSION = "physics/ropes/max_tension"
 BODY_POSITION = "physics/bodies/position"
 BODY_ORIENTATION = "physics/bodies/orientation"
+JOINT_POSITIONS = "physics/joint_positions"
 
 
 # ===== Section and series readers ===========================================
@@ -405,6 +409,7 @@ def run_inputs(
         design_tension=design_tension,
         bodies=_bodies(series, rows, model, chains, names),
         gravity=float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64))),
+        bearings=bearing_sets(build, series, rows, names),
     )
 
 
@@ -513,6 +518,93 @@ def _joints(build: Any, series: Mapping[str, Any], holder: Mapping[str, str], ro
                 force=forces[:, index, :].reshape(rows, 3),
                 moment=moments[:, index, :].reshape(rows, 3),
                 member=holder.get(str(fastening.joint)),
+            )
+        )
+    return tuple(out)
+
+
+# ===== Bearings =============================================================
+def _conjugate_rotate(orientation: FloatArray, vectors: FloatArray) -> FloatArray:
+    """World vectors (rows, 3) in the frame of the unit quaternions (rows, 4), w first: R^T v."""
+    w = orientation[:, :1]
+    u = -orientation[:, 1:]
+    t = 2.0 * np.cross(u, vectors)
+    result: FloatArray = vectors + w * t + np.cross(u, t)
+    return result
+
+
+def bearing_sets(
+    build: Any, series: Mapping[str, Any], rows: int, names: tuple[str, ...] = (), registry: Registry | None = None
+) -> tuple[BearingSet, ...]:
+    """The bearings each design joint declares (DES-054, INT-013) with the joint's recorded reaction (parent on child,
+    world-aligned, moment about the child origin) turned into the child body's frame by its recorded orientation, and
+    the joint's recorded coordinate (`physics/joint_positions`). A declared joint with no recorded reaction,
+    orientation or coordinate, and a part that is not a bearing part, are `IntegrityError`s. None without a physics
+    model (a draft build)."""
+    model = getattr(build, "physics", None)
+    design = getattr(build, "design", None)
+    if model is None or design is None:
+        return ()
+    declared = [joint for joint in getattr(design, "joints", ()) if len(getattr(joint, "bearings", ())) > 0]
+    if len(declared) == 0:
+        return ()
+    if registry is None:
+        registry = default_registry()
+    bodies = tuple(model.bodies)
+    order = [str(body.joint.name) for body in bodies if body.joint is not None]
+    out: list[BearingSet] = []
+    for joint in declared:
+        label = f"bearings {[str(item.name) for item in joint.bearings]} on joint {joint.name!r}"
+        if str(joint.name) not in order or REACTION_FORCE not in series or REACTION_MOMENT not in series:
+            raise IntegrityError(f"{label}: the joint has no recorded reaction (INT-013)")
+        index = order.index(str(joint.name))
+        forces = np.asarray(series[REACTION_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)[:, index, :]
+        moments = np.asarray(series[REACTION_MOMENT].values, dtype=np.float64).reshape(rows, -1, 3)[:, index, :]
+        child = str(joint.child)
+        place = [str(body.name) for body in bodies].index(child)
+        if len(names) > 0:
+            if child not in names:
+                raise IntegrityError(f"{label}: the recording has no pose of body {child!r}")
+            place = names.index(child)
+        if BODY_ORIENTATION not in series:
+            raise IntegrityError(f"{label}: the recording has no {BODY_ORIENTATION}")
+        orientation = np.asarray(series[BODY_ORIENTATION].values, dtype=np.float64).reshape(rows, -1, 4)[:, place, :]
+        if JOINT_POSITIONS not in series or str(joint.name) not in tuple(series[JOINT_POSITIONS].names):
+            raise IntegrityError(f"{label}: the recording has no coordinate of the joint in {JOINT_POSITIONS}")
+        columns = tuple(series[JOINT_POSITIONS].names)
+        coordinate = np.asarray(series[JOINT_POSITIONS].values, dtype=np.float64).reshape(rows, -1)
+        axis = tuple(float(value) for value in joint.axis)
+        parts: list[BearingPart] = []
+        for item in joint.bearings:
+            try:
+                found = registry.part(str(item.part))
+            except RegistryError as error:
+                raise IntegrityError(f"bearing {item.name!r}: {error}") from error
+            parts.append(BearingPart.from_values(str(item.part), found.values))
+        axes: list[tuple[float, ...]] = []
+        turns: list[float] = []
+        for item in joint.bearings:
+            chosen = axis
+            if item.axis is not None:
+                chosen = tuple(float(value) for value in item.axis)
+            axes.append(chosen)
+            ratio = 1.0
+            if item.turns_per_joint_turn is not None:
+                ratio = float(item.turns_per_joint_turn)
+            turns.append(ratio)
+        out.append(
+            BearingSet(
+                joint=str(joint.name),
+                joint_type=joint.type,
+                axis=(axis[0], axis[1], axis[2]),
+                names=tuple(str(item.name) for item in joint.bearings),
+                parts=tuple(parts),
+                positions=np.asarray([[float(value) for value in item.position] for item in joint.bearings]),
+                axes=np.asarray(axes, dtype=np.float64),
+                turns=tuple(turns),
+                force=_conjugate_rotate(orientation, forces),
+                moment=_conjugate_rotate(orientation, moments),
+                coordinate=coordinate[:, columns.index(str(joint.name))].copy(),
             )
         )
     return tuple(out)

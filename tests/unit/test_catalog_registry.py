@@ -11,10 +11,12 @@ from mechsim.library.registry import RegistryError, default_registry, load_regis
 from mechsim.library.schema import CATALOG_DIR, load_catalog_file
 
 SHIPPED_TYPES = [
+    "bearing",
     "belt_pulley",
     "brake",
     "end_effector",
     "estop_relay",
+    "fastener_grade",
     "flexible_beam",
     "hook",
     "imu",
