@@ -48,3 +48,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-G: imports through the facade, load case complete (wip/06-g 96122dd) | module-writer (opus), worktree | 278K | 104 calls |
 | 2026-12-08 | Invariant audit: G | invariant-auditor (sonnet) | 44K | 4 calls; clean, 1 minor |
 | 2026-12-08 | M4-B2: build-time design rules (wip/06-b2 e9e0ad8) | module-writer (opus), worktree | pending usage | tip-over flags on the gantry, shipped at warn |
+| 2026-12-08 | M4-E10: efficiency loss at the end rate, baseline regenerated (wip/06-e10 2776e69) | module-writer (opus), worktree | pending usage | 31 baseline entries moved, no status changed |
