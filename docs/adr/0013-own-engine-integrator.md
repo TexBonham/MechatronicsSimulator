@@ -99,7 +99,8 @@ differential comparison must account for. Option D stays a test oracle for smoot
 
 ## Amendment 2026-12-08 (round 5 ruling 21, M4-6, plan ruling 5)
 
-- The reserved later tier is opened by ADR 0017 (proposed): generalized-alpha with a bias Jacobian, selected per run by
+- The reserved later tier is opened by ADR 0017 (proposed): generalized-alpha on the smooth forces with the bias evaluated at the
+  predictor and a backward Euler correction for contact, limits, loops and rope transitions, selected per run by
   `physics.integrator`, rho_inf 0.5 by default. Option A stays the default integrator and is unchanged (invariant 6).
 - The trigger differs from this ADR's: not the beam references (they pass by refining the segmentation) but
   backward Euler's amplitude loss on resolved modes, which hides physical losses such as G12's air drag (ruling 21).
