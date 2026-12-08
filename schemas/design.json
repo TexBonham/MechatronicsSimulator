@@ -123,6 +123,81 @@
       "title": "AngularLimits",
       "type": "object"
     },
+    "BearingDeclaration": {
+      "additionalProperties": false,
+      "description": "A rolling bearing or linear guide block on a joint (DES-054, INT-013): a catalog part of a `bearing` type\n(LIB-038), its position in the child body's frame (the joint frame carried with the child), its rotation axis there\n(default: the joint's axis on a revolute joint and for a guide; a rolling bearing on a prismatic joint must declare\nit) and, on a revolute joint, the bearing's turns per joint turn (default 1).",
+      "properties": {
+        "axis": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Axis"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "part": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Part",
+          "type": "string"
+        },
+        "position": {
+          "items": {
+            "anyOf": [
+              {
+                "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+                "type": "string"
+              },
+              {
+                "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+                "type": "string"
+              }
+            ]
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Position",
+          "type": "array"
+        },
+        "turns_per_joint_turn": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turns Per Joint Turn"
+        }
+      },
+      "required": [
+        "name",
+        "part",
+        "position"
+      ],
+      "title": "BearingDeclaration",
+      "type": "object"
+    },
     "Body": {
       "additionalProperties": false,
       "properties": {
@@ -1283,6 +1358,13 @@
           ],
           "default": null,
           "title": "Axis"
+        },
+        "bearings": {
+          "items": {
+            "$ref": "#/$defs/BearingDeclaration"
+          },
+          "title": "Bearings",
+          "type": "array"
         },
         "child": {
           "pattern": "^[a-z][a-z0-9_]*$",

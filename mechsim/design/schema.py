@@ -808,6 +808,29 @@ class Placement(_Placed):
     """The joint frame in the parent body's frame."""
 
 
+BEARING_JOINTS = ("revolute", "prismatic")
+
+
+class BearingDeclaration(_Strict):
+    """A rolling bearing or linear guide block on a joint (DES-054, INT-013): a catalog part of a `bearing` type
+    (LIB-038), its position in the child body's frame (the joint frame carried with the child), its rotation axis there
+    (default: the joint's axis on a revolute joint and for a guide; a rolling bearing on a prismatic joint must declare
+    it) and, on a revolute joint, the bearing's turns per joint turn (default 1)."""
+
+    name: Name
+    part: Name
+    position: LengthVector
+    axis: UnitVector | None = None
+    turns_per_joint_turn: Fraction | None = None
+
+    @model_validator(mode="after")
+    def _valid(self) -> BearingDeclaration:
+        if self.axis is not None:
+            _unit_vector(self.axis, f"bearing {self.name!r} axis")
+        _require_positive(self.turns_per_joint_turn, f"bearing {self.name!r} turns_per_joint_turn")
+        return self
+
+
 class Joint(_Strict):
     name: Name
     type: JointType
@@ -817,6 +840,7 @@ class Joint(_Strict):
     axis: Annotated[UnitVector | OpenValue | None, BeforeValidator(_choice)] = None
     linear: list[LinearDof] = Field(default_factory=list)
     angular: list[AngularDof] = Field(default_factory=list)
+    bearings: list[BearingDeclaration] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _dofs(self) -> Joint:
@@ -839,6 +863,16 @@ class Joint(_Strict):
                 raise ValueError(f"joint {self.name!r} of type {self.type} takes no limits")
         if self.parent == self.child:
             raise ValueError(f"joint {self.name!r} joins body {self.child!r} to itself")
+        if len(self.bearings) > 0 and self.type not in BEARING_JOINTS:
+            raise ValueError(
+                f"joint {self.name!r} of type {self.type} takes no bearings (revolute or prismatic, DES-054)"
+            )
+        if self.type != "revolute":
+            for bearing in self.bearings:
+                if bearing.turns_per_joint_turn is not None:
+                    raise ValueError(
+                        f"joint {self.name!r} bearing {bearing.name!r}: turns_per_joint_turn is for a revolute joint"
+                    )
         return self
 
 
@@ -1350,6 +1384,7 @@ def cross_check(
     _check_contact(design, materials, errors)
     _check_messages(design, errors)
     _check_ropes(design, registry, errors)
+    _check_bearings(design, registry, errors)
     return errors
 
 
@@ -1397,6 +1432,29 @@ def _check_ropes(design: Design, registry: Registry, errors: list[str]) -> None:
         for key, end in (("from", rope.from_end), ("to", rope.to_end)):
             if end.body is not None and end.body not in bodies and end.body != WORLD:
                 errors.append(f"{path}.{key}.body: unknown body {end.body!r}")
+
+
+def _check_bearings(design: Design, registry: Registry, errors: list[str]) -> None:
+    """Bearing names unique across the design, each part a catalog part of a `bearing` type, and a rolling bearing (not
+    rated in distance) on a prismatic joint with its axis declared (DES-054, LIB-038)."""
+    names = [bearing.name for joint in design.joints for bearing in joint.bearings]
+    _duplicates(names, "bearing name", errors)
+    for index, joint in enumerate(design.joints):
+        for place, bearing in enumerate(joint.bearings):
+            path = f"joints[{index}].bearings[{place}].part"
+            if not registry.has_part(bearing.part):
+                errors.append(f"{path}: unknown catalog part {bearing.part!r}")
+                continue
+            kind = registry.part(bearing.part).type
+            if registry.component_type(kind).category != "bearing":
+                errors.append(f"{path}: part {bearing.part!r} is a {kind!r}, not a bearing part (LIB-038)")
+                continue
+            distance = registry.part(bearing.part).values.get("rating_distance", 0.0)
+            if joint.type == "prismatic" and bearing.axis is None and distance == 0.0:
+                errors.append(
+                    f"joints[{index}].bearings[{place}].axis: rolling bearing {bearing.name!r} on prismatic joint "
+                    f"{joint.name!r} must declare its axis (DES-054)"
+                )
 
 
 def _check_material(path: str, material: Any, materials: dict[str, Material], errors: list[str]) -> Material | None:

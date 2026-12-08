@@ -22,6 +22,11 @@ checks:
       ratings:
         frame_mount: 8.23 kN
         rail_x_mount: 8.23 kN
+  - check: bearing
+    # Bearing life (INT-013, brief M4-B1) of the 24 V-wheel bearings the design declares on x_axis, y_axis and
+    # lift_axis (REPLACEABLE sourced part ooznest_vslot_wheel_625_2rs, placeholder layout; docs/gantry-team-inputs.md).
+    # Static safety at the check's default 1 (ball bearings, normal operation); no repetition target: the gantry team
+    # gives none, so the life is reported, not judged.
   - check: impact
     parameters:
       # PLACEHOLDER (brief M3-GV: no published source for the gantry's impact factor, step threshold or window).

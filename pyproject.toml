@@ -63,6 +63,8 @@ src = [".", "tools"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "C4", "SIM", "RUF", "PT", "N"]
+# SIM108 asks for conditional expressions; the project forbids them (root CLAUDE.md, general preferences).
+ignore = ["SIM108"]
 
 [tool.ruff.format]
 quote-style = "double"

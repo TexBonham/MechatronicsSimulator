@@ -77,7 +77,7 @@ from tests.reference.test_integrity_checks import (
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "schemas" / "examples" / "integrity.yaml"
 STATIC = "deflection_not_evaluated"
-SHIPPED = ("buckling", "deflection", "fastener", "fatigue", "impact", "resonance", "strength")
+SHIPPED = ("bearing", "buckling", "deflection", "fastener", "fatigue", "impact", "resonance", "strength")
 
 
 # ===== Plugin interface and registry (INT-001) ==========================

@@ -472,6 +472,45 @@ joints:
         friction: 5 N
         damping: 0 N*s/m
         backlash: 0 m
+    # REPLACEABLE placeholder layout (brief M4-B1, ruling M4-5): four Ooznest V-slot wheels (two 625-2RS each, one
+    # bearing 2.5 mm either side of the wheel's mid-plane along its axle) straddling the 2040's 40 mm vertical face,
+    # wheel centres 40 mm + the 21.75 mm rolling diameter = 61.75 mm apart across the rail, 100 mm apart along it
+    # (no carriage on rail_x is drawn: the trolley's 0.1 m length stands in);
+    # positions in the child body's frame, centred on the joint origin. The carriage plate is not in the
+    # design (docs/gantry-team-inputs.md, "Bearings").
+    bearings:
+      - name: x_wheel_1a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -30.875 mm, -50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_1b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -30.875 mm, -50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_2a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 30.875 mm, -50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_2b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 30.875 mm, -50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_3a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -30.875 mm, 50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_3b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -30.875 mm, 50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_4a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 30.875 mm, 50 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: x_wheel_4b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 30.875 mm, 50 mm]
+        axis: [1.0, 0.0, 0.0]
   - name: y_axis
     type: prismatic
     parent: rail_y
@@ -488,6 +527,45 @@ joints:
         friction: 5 N
         damping: 0 N*s/m
         backlash: 0 m
+    # REPLACEABLE placeholder layout (brief M4-B1, ruling M4-5): four Ooznest V-slot wheels (two 625-2RS each, one
+    # bearing 2.5 mm either side of the wheel's mid-plane along its axle) straddling the 2040's 40 mm vertical face,
+    # wheel centres 40 mm + the 21.75 mm rolling diameter = 61.75 mm apart across the rail, 100 mm apart along it
+    # (the trolley box's 0.1 m length);
+    # positions in the child body's frame, centred on the joint origin. The carriage plate is not in the
+    # design (docs/gantry-team-inputs.md, "Bearings").
+    bearings:
+      - name: y_wheel_1a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -50 mm, -30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_1b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -50 mm, -30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_2a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -50 mm, 30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_2b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -50 mm, 30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_3a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 50 mm, -30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_3b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 50 mm, -30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_4a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 50 mm, 30.875 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: y_wheel_4b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 50 mm, 30.875 mm]
+        axis: [1.0, 0.0, 0.0]
   - name: lift_axis
     type: prismatic
     parent: trolley
@@ -502,6 +580,45 @@ joints:
         friction: 0 N
         damping: 0 N*s/m
         backlash: 0 m
+    # REPLACEABLE placeholder layout (brief M4-B1, ruling M4-5): four Ooznest V-slot wheels (two 625-2RS each, one
+    # bearing 2.5 mm either side of the wheel's mid-plane along its axle) straddling the 2040's 40 mm vertical face,
+    # wheel centres 40 mm + the 21.75 mm rolling diameter = 61.75 mm apart across the rail, 80 mm apart along it
+    # (the lift carriage box's 0.08 m height; the lift rail is not drawn);
+    # positions in the child body's frame, centred on the joint origin. The carriage plate is not in the
+    # design (docs/gantry-team-inputs.md, "Bearings").
+    bearings:
+      - name: lift_wheel_1a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -30.875 mm, -40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_1b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -30.875 mm, -40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_2a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 30.875 mm, -40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_2b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 30.875 mm, -40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_3a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, -30.875 mm, 40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_3b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, -30.875 mm, 40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_4a
+        part: ooznest_vslot_wheel_625_2rs
+        position: [-2.5 mm, 30.875 mm, 40 mm]
+        axis: [1.0, 0.0, 0.0]
+      - name: lift_wheel_4b
+        part: ooznest_vslot_wheel_625_2rs
+        position: [2.5 mm, 30.875 mm, 40 mm]
+        axis: [1.0, 0.0, 0.0]
   - name: hook_swing
     type: spherical
     parent: lift_carriage

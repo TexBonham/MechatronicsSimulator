@@ -1,5 +1,65 @@
 {
   "$defs": {
+    "BearingCheckEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "const": "bearing",
+          "title": "Check",
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/$defs/BearingParameters"
+        },
+        "tier": {
+          "const": 1,
+          "default": 1,
+          "description": "Fidelity tier (INT-003).",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "title": "BearingCheckEntry",
+      "type": "object"
+    },
+    "BearingParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "minimum_repetitions": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least life in repetitions of the test case; absent: not judged.",
+          "title": "Minimum Repetitions"
+        },
+        "minimum_static_safety": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least static safety factor s0 = C0 / max P (ISO 76); absent: 1 for ball parts, 1.5 for roller parts (normal operation).",
+          "title": "Minimum Static Safety"
+        }
+      },
+      "title": "BearingParameters",
+      "type": "object"
+    },
     "BucklingCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -113,9 +173,41 @@
       "title": "FastenerCheckEntry",
       "type": "object"
     },
+    "FastenerGrade": {
+      "additionalProperties": false,
+      "description": "An ISO 898-1 property class (\"8.8\") and thread size (\"M5\") (LIB-039).",
+      "properties": {
+        "grade": {
+          "description": "ISO 898-1 property class, for example '8.8'.",
+          "pattern": "^\\d+\\.\\d$",
+          "title": "Grade",
+          "type": "string"
+        },
+        "size": {
+          "description": "Metric coarse thread size, for example 'M5'.",
+          "pattern": "^M\\d+(\\.\\d+)?$",
+          "title": "Size",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "size"
+      ],
+      "title": "FastenerGrade",
+      "type": "object"
+    },
     "FastenerParameters": {
       "additionalProperties": false,
       "properties": {
+        "grades": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FastenerGrade"
+          },
+          "description": "ISO 898-1 class and size per fastening name; its proof load is the rating unless `ratings` gives one (LIB-039).",
+          "title": "Grades",
+          "type": "object"
+        },
         "ratings": {
           "additionalProperties": {
             "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
@@ -358,6 +450,7 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "bearing": "#/$defs/BearingCheckEntry",
             "buckling": "#/$defs/BucklingCheckEntry",
             "deflection": "#/$defs/DeflectionCheckEntry",
             "fastener": "#/$defs/FastenerCheckEntry",
@@ -370,6 +463,9 @@
           "propertyName": "check"
         },
         "oneOf": [
+          {
+            "$ref": "#/$defs/BearingCheckEntry"
+          },
           {
             "$ref": "#/$defs/BucklingCheckEntry"
           },
