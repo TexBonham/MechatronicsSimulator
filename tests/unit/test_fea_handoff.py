@@ -661,6 +661,27 @@ def test_a_frequency_outside_hz_is_refused_by_unit(tmp_path: Path, frequency: st
 
 
 @pytest.mark.req("INT-034")
+@pytest.mark.parametrize(("frequency", "unit"), [("8Hz", "Hz"), ("8kHz", "kHz"), ("8e-1MHz", "MHz"), ("8Hz ", "Hz")])
+def test_a_hertz_value_without_a_space_is_told_to_add_one(tmp_path: Path, frequency: str, unit: str) -> None:
+    design = _cantilever(tmp_path)
+    before = design.read_bytes()
+    body = f"  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: '{frequency}'\n"
+    with pytest.raises(FeaImportError, match=f"put a space between the number and the unit '{unit}'") as caught:
+        import_results(_result(tmp_path, body), design)
+    assert "is refused" not in str(caught.value)
+    assert design.read_bytes() == before
+
+
+@pytest.mark.req("INT-034")
+@pytest.mark.parametrize("frequency", ["Hz", "8 Hzz", "8Hzz"])
+def test_a_unit_without_a_number_or_a_misspelt_hertz_is_refused_by_unit(tmp_path: Path, frequency: str) -> None:
+    design = _cantilever(tmp_path)
+    body = f"  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: '{frequency}'\n"
+    with pytest.raises(FeaImportError, match="is refused; give the frequency in Hz"):
+        import_results(_result(tmp_path, body), design)
+
+
+@pytest.mark.req("INT-034")
 @pytest.mark.parametrize(("frequency", "hertz"), [("8 Hz", 8.0), ("8 kHz", 8e3), ("8 mHz", 8e-3), ("8e-1 MHz", 8e5)])
 def test_hz_and_its_prefixes_are_taken(tmp_path: Path, frequency: str, hertz: float) -> None:
     design = _cantilever(tmp_path)
@@ -694,6 +715,26 @@ def test_a_file_another_archiver_wrote_names_no_design_joints(tmp_path: Path) ->
     _write(stand_in, "{}")
     assert design_joints(stand_in) is None
     assert design_joints(tmp_path / "absent.h5") is None
+
+
+@pytest.mark.req("INT-032")
+def test_an_hdf5_file_that_is_no_run_archive_is_an_error_naming_it(tmp_path: Path) -> None:
+    import h5py
+
+    # Tagged as a format 2 run archive but missing every identity attribute: the archive reader cannot read it.
+    other = tmp_path / "other.h5"
+    with h5py.File(other, "w") as handle:
+        handle.attrs["format"] = "mechsim-run-archive"
+        handle.attrs["format_version"] = np.int64(2)
+    assert h5py.is_hdf5(other)
+    with pytest.raises(IntegrityError, match=r"other\.h5: cannot read the design file the archive records: "):
+        design_joints(other)
+    # An HDF5 file of another kind (no run-archive format tag) is the same error, not a record-module exception.
+    foreign = tmp_path / "foreign.h5"
+    with h5py.File(foreign, "w") as handle:
+        handle.create_dataset("unrelated", data=np.zeros(3))
+    with pytest.raises(IntegrityError, match=r"foreign\.h5: cannot read the design file the archive records: .*not a"):
+        design_joints(foreign)
 
 
 @pytest.mark.req("INT-032")

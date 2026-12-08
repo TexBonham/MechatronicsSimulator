@@ -514,7 +514,6 @@ def test_conformance_fac_013(ws: ClientConnection, session: Session) -> None:
 
 
 def _integrity_through_the_protocol(ws: ClientConnection, session: Session) -> None:
-    from mechsim.integrity.export import load_case
     from mechsim.integrity.service import IntegrityService
     from mechsim.testing.core_driver import RecordArchiveReader, core_builder
     from mechsim.testing.runner import prepare
@@ -553,7 +552,123 @@ def _integrity_through_the_protocol(ws: ClientConnection, session: Session) -> N
         }
         for entry in direct.members
     ]
-    exported = load_case(view, metadata.members, metadata.design_name, metadata.design_version, metadata.run_id)
-    for file_format, text in (("json", exported.to_json()), ("csv", exported.to_csv())):
+    # The facade's load case is the file the run wrote beside its archive, byte for byte (FAC-013, INT-032, INT-033):
+    # the same blob hash, evaluation start and design joints, so a client and the file never disagree.
+    archived = Path(ran["archive"])
+    texts: dict[str, str] = {}
+    for file_format in ("json", "csv"):
         answer = request(ws, "load_case", {"run_id": run_id, "format": file_format}).answer["payload"]["result"]
-        assert answer["text"] == text
+        beside = archived.with_name(f"{archived.stem}.load_case.{file_format}")
+        assert answer["text"].encode("utf-8") == beside.read_bytes()
+        texts[file_format] = answer["text"]
+    data = json.loads(texts["json"])
+    assert data["design_blob"] == metadata.design_hash
+    assert [joint["joint"] for joint in data["joints"]] == ["bar_mount"]
+    assert data["notes"] == []
+    _load_case_from_an_evaluation_start(ws, session)
+
+
+def _load_case_from_an_evaluation_start(ws: ClientConnection, session: Session) -> None:
+    """B1 again as B2 with `integrity.evaluate_from: 0.5137 s`: the report's first sample, and so the export's
+    `evaluate_from`, is the first 1 ms sample at or after the start, 0.514 s (TST-044); the facade's text equals the
+    files beside the archive byte for byte with that non-zero start."""
+    folder = session.root / "test_cases" / "cantilever_beam"
+    text = (folder / "B1_cantilever.yaml").read_text(encoding="utf-8").replace("id: B1", "id: B2", 1)
+    (folder / "B2_cantilever.yaml").write_text(text + "integrity:\n  evaluate_from: 0.5137 s\n", encoding="utf-8")
+    case = "test_cases/cantilever_beam/B2_cantilever.yaml"
+    payload = {"design": "designs/cantilever_beam/design.yaml", "test_case": case, "seed": 0, "mode": "none"}
+    ran = request(ws, "run_case", payload).answer["payload"]["result"]
+    assert request(ws, "replay_open", {"archive": ran["archive"]}).answer["kind"] == "ok"
+    archived = Path(ran["archive"])
+    for file_format in ("json", "csv"):
+        answer = request(ws, "load_case", {"run_id": ran["run_id"], "format": file_format}).answer
+        beside = archived.with_name(f"{archived.stem}.load_case.{file_format}")
+        assert answer["payload"]["result"]["text"].encode("utf-8") == beside.read_bytes()
+    data = json.loads(archived.with_name(f"{archived.stem}.load_case.json").read_text(encoding="utf-8"))
+    print(f"evaluate_from: expected the 0.514 s sample, exported {data['evaluate_from']!r} s")
+    assert data["evaluate_from"] == pytest.approx(0.514, abs=1e-12)
+    assert all(joint["force"]["time"] >= data["evaluate_from"] for joint in data["joints"])
+
+
+# ===== Imports (FAC-021, FAC-022) ========================================
+
+URDF_FIXTURE = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+URDF_MATERIAL = "aluminium_6063_t5_extrusion"
+
+
+@pytest.mark.req("FAC-021", "DES-021", "FAC-020")
+def test_conformance_import_urdf(ws: ClientConnection, session: Session) -> None:
+    """A good URDF import writes the design file the module writes and answers its name, version and status; a
+    refused one answers `validation_failed` naming the file and element and writes nothing; a path out of the files
+    root is refused before anything is read."""
+    from mechsim.design.urdf import import_urdf
+
+    folder = session.root / "imports"
+    folder.mkdir(exist_ok=True)
+    shutil.copy(URDF_FIXTURE, folder / "pendulum.urdf")
+    payload = {"urdf": "imports/pendulum.urdf", "out": "imports/pendulum.yaml", "material": URDF_MATERIAL}
+    answer = request(ws, "import_urdf", {**payload, "process": "extrusion"}).answer
+    assert answer["kind"] == "ok", answer
+    result = answer["payload"]["result"]
+    assert (result["path"], result["status"], result["design_version"]) == ("imports/pendulum.yaml", "release", "0.1.0")
+    reference = folder / "reference.yaml"
+    import_urdf(folder / "pendulum.urdf", reference, URDF_MATERIAL, "extrusion")
+    assert (folder / "pendulum.yaml").read_bytes() == reference.read_bytes()
+    (folder / "broken.urdf").write_text('<robot name="r"><link name="a"/><link name="b"/></robot>', encoding="utf-8")
+    refused = assert_error(
+        request(ws, "import_urdf", {**payload, "urdf": "imports/broken.urdf", "out": "imports/broken.yaml"}),
+        "validation_failed",
+        "DES-021",
+    )
+    assert "broken.urdf" in refused["message"]
+    assert not (folder / "broken.yaml").exists()
+    escape = assert_error(
+        request(ws, "import_urdf", {**payload, "out": "../escaped.yaml"}), "validation_failed", "FAC-021"
+    )
+    assert "outside the files root" in escape["message"]
+    assert not (session.root.parent / "escaped.yaml").exists()
+    unknown = request(ws, "import_urdf", {**payload, "process": "cast"})
+    assert_error(unknown, "invalid_message", "FAC-002")
+    extra = request(ws, "import_urdf", {**payload, "colour": "red"})
+    assert_error(extra, "invalid_message", "FAC-002")
+
+
+@pytest.mark.req("FAC-022", "INT-034", "INT-035", "FAC-020")
+def test_conformance_fea_import(ws: ClientConnection, session: Session) -> None:
+    """A good FEA import writes the calibration the module writes; a result for another design version answers
+    `validation_failed` citing INT-035 and leaves the design file's bytes unchanged; an escape is refused."""
+    from mechsim.integrity.fea_import import import_results
+
+    folder = session.root / "fea"
+    folder.mkdir(exist_ok=True)
+    text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    text = text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4")
+    for name in ("design.yaml", "reference.yaml"):
+        (folder / name).write_text(text, encoding="utf-8")
+    member = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"
+    (folder / "result.yaml").write_text(f"schema_version: 1\ndesign_version: 1.0.0\nmembers:\n{member}", "utf-8")
+    (folder / "other.yaml").write_text(f"schema_version: 1\ndesign_version: 2.0.0\nmembers:\n{member}", "utf-8")
+    answer = request(ws, "fea_import", {"result": "fea/result.yaml", "design": "fea/design.yaml"}).answer
+    assert answer["kind"] == "ok", answer
+    result = answer["payload"]["result"]
+    assert (result["design_name"], result["design_version"], result["members"]) == ("cantilever_beam", "1.0.0", ["bar"])
+    import_results(folder / "result.yaml", folder / "reference.yaml")
+    assert (folder / "design.yaml").read_bytes() == (folder / "reference.yaml").read_bytes()
+    before = (folder / "design.yaml").read_bytes()
+    mismatch = assert_error(
+        request(ws, "fea_import", {"result": "fea/other.yaml", "design": "fea/design.yaml"}),
+        "validation_failed",
+        "INT-035",
+    )
+    assert "2.0.0" in mismatch["message"]
+    assert "1.0.0" in mismatch["message"]
+    assert (folder / "design.yaml").read_bytes() == before
+    assert_error(
+        request(ws, "fea_import", {"result": "fea/result.yaml", "design": "../design.yaml"}),
+        "validation_failed",
+        "FAC-022",
+    )
+    assert_error(
+        request(ws, "fea_import", {"result": "fea/none.yaml", "design": "fea/design.yaml"}), "not_found", "FAC-022"
+    )
+    assert_error(request(ws, "fea_import", {"result": "fea/result.yaml"}), "invalid_message", "FAC-002")

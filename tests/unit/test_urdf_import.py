@@ -637,9 +637,9 @@ def test_world_root_link_meshes_are_kept_and_checked(tmp_path: Path) -> None:
 def test_world_root_link_collision_primitive_is_refused_naming_it(tmp_path: Path) -> None:
     collision = '<collision><geometry><box size="1 1 1"/></geometry></collision>'
     text = _robot(_link("base", "", collision) + _link("arm") + _joint("j", "fixed", "base", "arm"))
-    assert "link 'base': the root link is the world, and the design model holds no collision shapes" in _error(
-        tmp_path, text
-    )
+    message = _error(tmp_path, text)
+    assert "link 'base': the root link is the world, and the design model holds no collision shapes" in message
+    assert message.endswith("give the link an <inertial> so it becomes a body fixed to the world")
 
 
 @pytest.mark.req("DES-021")

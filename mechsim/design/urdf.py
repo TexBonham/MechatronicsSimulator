@@ -168,7 +168,8 @@ class XmlUrdfImporter(UrdfImporter):
             shapes, world_meshes = _geometry(reader, world_what, links[root_link][1])
             if len(shapes) > 0:
                 raise reader.error(
-                    f"{world_what}: the root link is the world, and the design model holds no collision shapes on it"
+                    f"{world_what}: the root link is the world, and the design model holds no collision shapes on it; "
+                    "give the link an <inertial> so it becomes a body fixed to the world"
                 )
         else:
             bodies.append(_body(reader, root_link, links[root_link]))

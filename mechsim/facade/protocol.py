@@ -175,6 +175,20 @@ class WriteFilePayload(StrictModel):
     text: str = Field(description="Full YAML text; written only when it validates against the file's schema.")
 
 
+class ImportUrdfPayload(StrictModel):
+    urdf: NonEmptyText = Field(description="URDF file path, relative to the files root unless absolute (FAC-021).")
+    out: NonEmptyText = Field(description="Design file (.yaml) to write, confined to the files root as write_file.")
+    material: NonEmptyText | None = Field(default=None, description="Every body's material (DES-037).")
+    process: Literal["machined", "molded", "extrusion"] | None = Field(
+        default=None, description="Every body's process (DES-037)."
+    )
+
+
+class FeaImportPayload(StrictModel):
+    result: NonEmptyText = Field(description="FEA result file (schemas/fea_result.json), relative to the files root.")
+    design: NonEmptyText = Field(description="Design file to calibrate, confined to the files root (FAC-022).")
+
+
 # ===== Response payloads ====================================================
 
 
@@ -380,6 +394,16 @@ class WriteFileRequest(_Envelope):
     payload: WriteFilePayload
 
 
+class ImportUrdfRequest(_Envelope):
+    kind: Literal["import_urdf"]
+    payload: ImportUrdfPayload
+
+
+class FeaImportRequest(_Envelope):
+    kind: Literal["fea_import"]
+    payload: FeaImportPayload
+
+
 class OkResponse(_Envelope):
     kind: Literal["ok"]
     payload: OkPayload
@@ -435,6 +459,8 @@ Message = Annotated[
     | DiffRequest
     | ReadFileRequest
     | WriteFileRequest
+    | ImportUrdfRequest
+    | FeaImportRequest
     | OkResponse
     | ErrorResponse
     | RunProgressEvent

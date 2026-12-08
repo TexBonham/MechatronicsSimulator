@@ -11,6 +11,7 @@ from mechsim.design.chip import validate_chip_file
 from mechsim.design.schema import validate_design_file, yaml_loader
 from mechsim.integrity.config import FILE_NAME as INTEGRITY_FILE_NAME
 from mechsim.integrity.config import load_config
+from mechsim.integrity.fea_import import FeaImportError, load_result
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.library.schema import CatalogError, load_catalog_file
 from mechsim.materials.database import MaterialSet
@@ -25,7 +26,8 @@ WRITABLE_KINDS = ("design", "case")
 
 
 def kind_of_text(path: Path, text: str) -> str | None:
-    """design, case, suite, catalog, chip, baseline, material, material overrides, physics model or integrity; None
+    """design, case, suite, catalog, chip, baseline, material, material overrides, physics model, integrity or
+    fea_result (INT-034: `schema_version`, `design_version` and `members`); None
     when it is none of them. Chips, materials, physics models and integrity configurations (`integrity.yaml`, INT-002)
     by location and name, the others by their top-level keys."""
     if path.name == "chip.yaml":
@@ -52,6 +54,8 @@ def kind_of_text(path: Path, text: str) -> str | None:
         return "material_overrides"
     if {"bodies", "joints"} <= keys:
         return "design"
+    if {"schema_version", "design_version", "members"} <= keys:
+        return "fea_result"
     return None
 
 
@@ -98,6 +102,12 @@ def validate_file(path: Path, designs_root: Path) -> tuple[str | None, list[str]
         except IntegrityError as error:
             return kind, [str(error)]
         return kind, []
+    if kind == "fea_result":
+        try:
+            load_result(path)
+        except FeaImportError as error:
+            return kind, [str(error)]
+        return kind, []
     if kind == "catalog":
         try:
             load_catalog_file(path)
@@ -105,5 +115,6 @@ def validate_file(path: Path, designs_root: Path) -> tuple[str | None, list[str]
             return kind, [str(error)]
         return kind, []
     return None, [
-        f"{path}: not a design, test case, suite, catalog, chip, baseline, material, physics model or integrity file"
+        f"{path}: not a design, test case, suite, catalog, chip, baseline, material, physics model, integrity or FEA "
+        "result file"
     ]

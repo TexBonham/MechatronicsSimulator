@@ -102,6 +102,8 @@ python3 tools/check_imports.py                        # import boundaries (invar
 python3 tools/traceability.py --write                 # regenerate docs/spec/traceability.md after spec or test edits
 uv run mechsim run test_cases/gantry/G3.yaml --design designs/gantry/design.yaml
 uv run mechsim suite test_cases/gantry --design designs/gantry/design.yaml
+uv run mechsim import-urdf robot.urdf --out designs/robot/design.yaml --material <name> --process machined
+uv run mechsim fea-import fea_result.yaml --design designs/<name>/design.yaml
 cmake --preset release && cmake --build --preset release
 ```
 
