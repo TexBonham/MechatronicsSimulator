@@ -62,40 +62,6 @@ def test_int_030() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("INT-032")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_032() -> None:
-    """Integrity shall export, per test case, the peak force and torque at each joint and mount as a load-case file
-    giving location, direction and magnitude.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-033")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_033() -> None:
-    """Every load-case export shall record the design version it belongs to."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-034")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_034() -> None:
-    """Integrity shall import FEA results (stiffness, deflection, natural frequencies) and write the calibrated
-    deflection and first natural frequency of each matching flexible member into the design file, with the design
-    version recorded, for the builder to use."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-035")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_035() -> None:
-    """An FEA import shall record the design version it belongs to and end with an error when that version
-    differs from the design being calibrated.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("INT-038")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_int_038() -> None:
