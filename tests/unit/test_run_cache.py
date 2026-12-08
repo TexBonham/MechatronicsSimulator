@@ -168,27 +168,36 @@ def test_a_lock_failure_other_than_contention_is_raised(tmp_path: Path, monkeypa
 # ===== Content key ==========================================================
 
 
+MARK = "# revision a"
+
+
+def _write(path: Path, text: str) -> None:
+    """A fixture file with LF line endings on every platform and a trailing comment `_edit` can change by content."""
+    path.write_text(f"{text}{MARK}\n", encoding="utf-8", newline="\n")
+
+
 def _tree(tmp_path: Path) -> dict[str, Path]:
     designs = tmp_path / "designs"
     (designs / "d").mkdir(parents=True)
-    (designs / "d" / "design.yaml").write_text(
-        "name: d\ncomponents:\n  - name: m\n    type: motor\nfirmware:\n  path: fw\n  chip: c\n"
+    _write(
+        designs / "d" / "design.yaml",
+        "name: d\ncomponents:\n  - name: m\n    type: motor\nfirmware:\n  path: fw\n  chip: c\n",
     )
-    (designs / "d" / "integrity.yaml").write_text("members: []\n")
+    _write(designs / "d" / "integrity.yaml", "members: []\n")
     catalog = tmp_path / "catalog"
     catalog.mkdir()
-    (catalog / "motor.yaml").write_text("type: motor\n")
-    (catalog / "unused.yaml").write_text("type: unused\n")
+    _write(catalog / "motor.yaml", "type: motor\n")
+    _write(catalog / "unused.yaml", "type: unused\n")
     materials = tmp_path / "materials"
     materials.mkdir()
-    (materials / "petg.yaml").write_text("name: petg\n")
+    _write(materials / "petg.yaml", "name: petg\n")
     chips = tmp_path / "chips"
     (chips / "c").mkdir(parents=True)
-    (chips / "c" / "pins.yaml").write_text("pins: []\n")
+    _write(chips / "c" / "pins.yaml", "pins: []\n")
     cases = tmp_path / "cases"
     cases.mkdir()
-    (cases / "C1.yaml").write_text("id: C1\ndesign:\n  name: d\n  version: 0.1.0\nbaseline: baseline.yaml\n")
-    (cases / "baseline.yaml").write_text("entries: []\n")
+    _write(cases / "C1.yaml", "id: C1\ndesign:\n  name: d\n  version: 0.1.0\nbaseline: baseline.yaml\n")
+    _write(cases / "baseline.yaml", "entries: []\n")
     return {"designs": designs, "catalog": catalog, "materials": materials, "chips": chips, "root": tmp_path}
 
 
@@ -197,8 +206,11 @@ def _key(tree: dict[str, Path], case: Path, bindings: dict[str, str] | None = No
 
 
 def _edit(path: Path) -> None:
+    """One byte changed by content, not by offset: the fixture's comment `revision a` becomes `revision b`, so the
+    file still parses and every reference in it is unchanged."""
     data = path.read_bytes()
-    path.write_bytes(data[:-2] + bytes([data[-2] ^ 1]) + data[-1:])
+    assert data.count(MARK.encode()) == 1
+    path.write_bytes(data.replace(MARK.encode(), MARK.encode()[:-1] + b"b"))
 
 
 @pytest.mark.req("TST-046")
@@ -260,7 +272,7 @@ def test_two_paths_share_a_key_only_when_every_referenced_file_matches(tmp_path:
     (other / "C1_copy.yaml").write_bytes(case.read_bytes())
     (other / "baseline.yaml").write_bytes((tmp_path / "cases" / "baseline.yaml").read_bytes())
     assert _key(tree, other / "C1_copy.yaml") == _key(tree, case)
-    (other / "baseline.yaml").write_text("entries: [changed]\n")
+    _write(other / "baseline.yaml", "entries: [changed]\n")
     assert _key(tree, other / "C1_copy.yaml") != _key(tree, case)
 
 
@@ -343,3 +355,14 @@ def test_every_groups_file_present_gives_no_warning_and_an_xdist_suffix_wins(
     assert len(recwarn) == 0
     assert group_scope("t.py::a", groups) == "case_runs"
     assert group_scope("t.py::z@native_gantry", groups) == "native_gantry"
+
+
+@pytest.mark.req("TST-046")
+def test_the_key_does_not_depend_on_the_path_separator(tmp_path: Path) -> None:
+    tree = _tree(tmp_path)
+    (tmp_path / "designs" / "d" / "parts").mkdir()
+    _write(tmp_path / "designs" / "d" / "parts" / "p.yaml", "name: p\n")
+    case = tmp_path / "cases" / "C1.yaml"
+    forward = Path(str(case).replace("\\", "/"))
+    backward = Path(str(case).replace("/", os.sep))
+    assert _key(tree, forward) == _key(tree, backward) == _key(tree, case)
