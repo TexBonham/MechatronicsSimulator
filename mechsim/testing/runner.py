@@ -35,6 +35,7 @@ from mechsim.design.schema import (
 )
 from mechsim.integrity.export import write_beside
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import dimensions_equal
@@ -555,6 +556,7 @@ class Services:
     designs_root: Path = DESIGNS_ROOT
     registry: Registry | None = None
     integrity: IntegrityCheck | None = None
+    rules: Callable[[Any, Path], RulesReport | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -675,8 +677,10 @@ def run_case(
     case = prepared.case
     if variant.seed is not None:
         case = case.model_copy(update={"seed": variant.seed})
+    rules: RulesReport | None = None
     try:
         build = services.builder(prepared.design, case.physics.adapter)
+        rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)
         faults = fault_timeline(case, config.base_rate)
@@ -692,7 +696,8 @@ def run_case(
         for fault in faults:
             driver.schedule_fault(fault)
     except RunnerError as error:
-        return RunResult(_scored(not_run(case, case.id, case.design, case.seed, str(error), variant.sweep), variant))
+        text = with_rule_lines(str(error), rules)
+        return RunResult(_scored(not_run(case, case.id, case.design, case.seed, text, variant.sweep), variant))
     if dry:
         score = not_run(case, case.id, case.design, case.seed, "dry run: configured, not run", variant.sweep)
         return RunResult(_scored(score, variant), config=config, commands=tuple(commands), faults=tuple(faults))
@@ -704,11 +709,13 @@ def run_case(
             integrity = services.integrity(build, case, recording)
     except (RunnerError, IntegrityError) as error:
         return RunResult(
-            _scored(run_failed(case, str(error), variant.sweep), variant),
+            _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
             config=config,
             commands=tuple(commands),
             faults=tuple(faults),
         )
+    if rules is not None:
+        report = replace(report, notes=(*rules.lines(), *report.notes))
     if isinstance(integrity, IntegrityReport) and len(integrity.notes) > 0:
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
     adapter = case.physics.adapter
@@ -760,6 +767,28 @@ def run_case(
         stepper_drives(build),
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def design_rules(services: Services, build: Any) -> RulesReport | None:
+    """The build-time design rules (INT-038) after the build and before the driver: a flagged `fail` row, or a rule
+    that cannot be evaluated, ends the case before any simulation (invariant 7)."""
+    if services.rules is None:
+        return None
+    try:
+        report = services.rules(build, services.designs_root)
+    except IntegrityError as error:
+        raise RunnerError(str(error)) from error
+    if report is not None and len(report.failures()) > 0:
+        others = [result.line() for result in report.results if not (result.row.flagged and result.severity == "fail")]
+        raise RunnerError("\n".join((*report.failures(), *others)))
+    return report
+
+
+def with_rule_lines(error: str, rules: RulesReport | None) -> str:
+    """A run error's text with the design rules' report lines after it, so warn rows ride in the error report."""
+    if rules is None or len(rules.lines()) == 0:
+        return error
+    return "\n".join((error, *rules.lines()))
 
 
 def design_gravity(design: Design) -> tuple[float, float, float] | None:

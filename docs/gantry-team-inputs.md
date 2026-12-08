@@ -136,6 +136,26 @@ The x axis's life falls by a factor of about 250 and its static factor to 10.2, 
 No repetition target is set (owed by the gantry team). The numbers rest on the placeholder layout, rolling diameter
 and f0 above.
 
+## Design rules (brief M4-B2, INT-014 to INT-018, INT-038)
+
+Build-time design rules in `designs/gantry/integrity.yaml` `rules:`, evaluated on every run's build before the first
+step and by `mechsim validate` on a case. Every limit below is the rule's default and a placeholder, not sourced:
+the gantry team owes its own.
+
+| Rule | Limit (default) | Label | Gantry value | Flag |
+|---|---|---|---|---|
+| support_spacing | span / depth 20 | placeholder, not sourced | rail_x 12.5, rail_y 12.5 in the bending plane (0.5 m over the 2040's 40 mm vertical depth); 25 in the other plane (20 mm), not judged | within, severity fail |
+| cantilever_ratio | overhang / depth 8 | placeholder, not sourced | no row: neither rail has a free end | none, severity fail |
+| misalignment | 2 arcmin | placeholder, not sourced | not listed: the design declares no guide pair (one prismatic joint per axis) | none |
+| tip_over | margin 0 m | placeholder, not sourced | -0.0520 m at x_axis 0, y_axis 0.5 m, lift_axis 0 (design load 5.2164 kg at the hook's rope point; centre of mass sum(m y) / sum(m) = (0.684 + 3.130) / 37.387 = 0.1020 m against the 0.05 m edge) | FLAGGED, shipped at warn |
+
+Tip-over footprint: the design states no base, so the footprint is the frame posts' base corners (two 0.1 m square
+posts at x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame's frame). FINDING (brief M4-B2):
+free-standing as modelled (two in-line posts, no feet, a 30.5 kg stand-in frame) the gantry overturns beyond y of
+about 0.18 m at the design load, about 19 N m at full travel; is the frame anchored (give the anchor pattern) or
+free-standing (give the feet)? The rule stays at `warn` with its margin unchanged; the run bolts the frame to the
+world through `frame_mount`, so no run tips.
+
 ## Round 5 (milestone 3): placeholders added, with their files
 
 | Placeholder | Value | File |

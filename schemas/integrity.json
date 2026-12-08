@@ -100,6 +100,48 @@
       "title": "BucklingParameters",
       "type": "object"
     },
+    "CantileverRatioParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_cantilever_to_depth": {
+          "default": 8.0,
+          "description": "Largest free overhang over the section depth in the bending plane (dimensionless). Default 8, placeholder, not sourced.",
+          "exclusiveMinimum": 0.0,
+          "title": "Max Cantilever To Depth",
+          "type": "number"
+        }
+      },
+      "title": "CantileverRatioParameters",
+      "type": "object"
+    },
+    "CantileverRatioRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/CantileverRatioParameters"
+        },
+        "rule": {
+          "const": "cantilever_ratio",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "CantileverRatioRuleEntry",
+      "type": "object"
+    },
     "DeflectionCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -260,6 +302,55 @@
       "title": "FatigueParameters",
       "type": "object"
     },
+    "GuidePair": {
+      "additionalProperties": false,
+      "properties": {
+        "clearance": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lateral clearance the run-out is judged by.",
+          "title": "Clearance"
+        },
+        "first": {
+          "description": "First joint of the pair (prismatic guide or revolute shaft).",
+          "title": "First",
+          "type": "string"
+        },
+        "second": {
+          "description": "Second joint, of the same type.",
+          "title": "Second",
+          "type": "string"
+        },
+        "travel": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Travel of a prismatic pair (needs clearance).",
+          "title": "Travel"
+        }
+      },
+      "required": [
+        "first",
+        "second"
+      ],
+      "title": "GuidePair",
+      "type": "object"
+    },
     "ImpactCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -317,6 +408,56 @@
       "type": "object"
     },
     "JsonValue": {},
+    "MisalignmentParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_misalignment": {
+          "default": "2 arcmin",
+          "description": "Largest angle between the axes of a guide pair. Default 2 arcmin, placeholder, not sourced.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Max Misalignment",
+          "type": "string"
+        },
+        "pairs": {
+          "description": "The guide pairs judged.",
+          "items": {
+            "$ref": "#/$defs/GuidePair"
+          },
+          "title": "Pairs",
+          "type": "array"
+        }
+      },
+      "title": "MisalignmentParameters",
+      "type": "object"
+    },
+    "MisalignmentRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/MisalignmentParameters"
+        },
+        "rule": {
+          "const": "misalignment",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "MisalignmentRuleEntry",
+      "type": "object"
+    },
     "NoParameters": {
       "additionalProperties": false,
       "description": "A check without parameters.",
@@ -425,6 +566,48 @@
       "title": "StrengthCheckEntry",
       "type": "object"
     },
+    "SupportSpacingParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_span_to_depth": {
+          "default": 20.0,
+          "description": "Largest span between supports over the section depth in the bending plane (dimensionless). Default 20, placeholder, not sourced.",
+          "exclusiveMinimum": 0.0,
+          "title": "Max Span To Depth",
+          "type": "number"
+        }
+      },
+      "title": "SupportSpacingParameters",
+      "type": "object"
+    },
+    "SupportSpacingRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/SupportSpacingParameters"
+        },
+        "rule": {
+          "const": "support_spacing",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "SupportSpacingRuleEntry",
+      "type": "object"
+    },
     "ThermalSlot": {
       "additionalProperties": false,
       "description": "Thermal check slot (INT-036): accepted and recorded, not evaluated in v1.",
@@ -438,6 +621,116 @@
         }
       },
       "title": "ThermalSlot",
+      "type": "object"
+    },
+    "TipOverParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "description": "The body the footprint points are on.",
+          "title": "Base",
+          "type": "string"
+        },
+        "configurations": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits, judged as given with no bound between them; required above 8 limited joints.",
+          "title": "Configurations"
+        },
+        "footprint": {
+          "description": "Support points in the base body's frame; their plane is the support plane.",
+          "items": {
+            "items": {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "minItems": 3,
+          "title": "Footprint",
+          "type": "array"
+        },
+        "margin": {
+          "default": "0 m",
+          "description": "Least distance inside the hull. Default 0 m, placeholder, not sourced: the bare static stability condition, no safety margin.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Margin",
+          "type": "string"
+        },
+        "payload_body": {
+          "description": "The body the design load hangs from.",
+          "title": "Payload Body",
+          "type": "string"
+        },
+        "payload_point": {
+          "description": "Where the design load acts, in the payload body's frame.",
+          "items": {
+            "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Payload Point",
+          "type": "array"
+        },
+        "samples_per_rotary_joint": {
+          "default": 9,
+          "description": "Uniform samples over a limited revolute joint's range, both limits included; the bound on what lies between samples shrinks as 1 / (samples - 1).",
+          "minimum": 2,
+          "title": "Samples Per Rotary Joint",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "footprint",
+        "payload_body"
+      ],
+      "title": "TipOverParameters",
+      "type": "object"
+    },
+    "TipOverRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/TipOverParameters"
+        },
+        "rule": {
+          "const": "tip_over",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "parameters"
+      ],
+      "title": "TipOverRuleEntry",
       "type": "object"
     }
   },
@@ -493,6 +786,36 @@
         ]
       },
       "title": "Checks",
+      "type": "array"
+    },
+    "rules": {
+      "description": "Build-time design rules (INT-038), evaluated after the build and before the first step; absent: none.",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "cantilever_ratio": "#/$defs/CantileverRatioRuleEntry",
+            "misalignment": "#/$defs/MisalignmentRuleEntry",
+            "support_spacing": "#/$defs/SupportSpacingRuleEntry",
+            "tip_over": "#/$defs/TipOverRuleEntry"
+          },
+          "propertyName": "rule"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/CantileverRatioRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/MisalignmentRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/SupportSpacingRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/TipOverRuleEntry"
+          }
+        ]
+      },
+      "title": "Rules",
       "type": "array"
     },
     "schema_version": {
