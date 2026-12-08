@@ -27,3 +27,8 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | Invariant audit: V | invariant-auditor (sonnet) | 32K | 3 calls; clean, 3 minor |
 | 2026-12-08 | M4 review: V | Fable review (general-purpose) | 148K | 16 calls; accept with fixes; 2 major (PYTEST_ADDOPTS, dead store) |
 | 2026-12-08 | M4-B1: bearing life check, bearing and fastener grade data, gantry bearings (wip/06-b1 6d99f8e) | module-writer (opus), worktree | 343K | 162 calls (cap 150 overrun) |
+| 2026-12-08 | M4-V fix round (wip/06-v 9995983) | module-writer (opus), resumed | ~31K | 18 calls |
+| 2026-12-08 | M4 re-review: V fix round, accept | Fable review (general-purpose), resumed | ~27K | 3 calls |
+| 2026-12-08 | Invariant audit: B1 | invariant-auditor (sonnet) | 45K | 9 calls; 1 minor (silent NaN static row) |
+| 2026-12-08 | M4-F: FEA load-case export and result import (wip/06-f f2678d3) | module-writer (opus), worktree | 225K | 78 calls |
+| 2026-12-08 | Invariant audit: U and F | invariant-auditor (sonnet) | 44K | 6 calls; U clean; F blocker (CLI imports integrity, FAC-001) |
