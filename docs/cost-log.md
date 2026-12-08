@@ -36,3 +36,9 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-A2 fix round 2 (wip/06-a2 8bcd290) | general-purpose (opus), resumed | ~84K | 27 calls |
 | 2026-12-08 | M4 review: B1 | Fable review (general-purpose) | pending usage | accept with fixes; 3 major (sharing rule, T4 mismatch, axial load not counted) |
 | 2026-12-08 | M4-C2: stall event, payload named by the document (wip/06-c2 5bf576e, 504d740) | module-writer (opus), worktree; one follow-up on resume | 259K + ~25K | 116 calls + follow-up |
+| 2026-12-08 | Invariant audit: C2 | invariant-auditor (sonnet) | 43K | 5 calls; clean |
+| 2026-12-08 | M4 re-review: U and F fix rounds, accept both | Fable review (general-purpose), resumed | ~24K | 7 calls |
+| 2026-12-08 | M4-U fix round (wip/06-u 231a516); M4-F fix round (wip/06-f 6f7a89e) | module-writer (opus), resumed | ~15K + ~18K | 9 + 14 calls |
+| 2026-12-08 | M4 re-reviews: A2 fix round 2 (0018 accept, 0017 accept after text fixes); B1 fix round (accept) | Fable review (general-purpose), resumed | ~52K + ~68K | 5 + 9 calls |
+| 2026-12-08 | M4-A2 fix round 3, text (wip/06-a2 329c66c) | general-purpose (opus), resumed | ~12K | 5 calls |
+| 2026-12-08 | M4-B1b: bearing life fix round (wip/06-b1 471dc8f) | module-writer (opus), fresh in the B1 worktree | 228K | 63 calls |
