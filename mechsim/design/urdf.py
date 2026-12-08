@@ -604,7 +604,7 @@ def import_urdf(path: Path, out: Path, material: str | None = None, process: str
     if process is not None and process not in SIMPLE_PROCESSES:
         raise UrdfError(f"process {process!r} must be one of {', '.join(SIMPLE_PROCESSES)}")
     result = XmlUrdfImporter().import_file(path)
-    out.write_text(design_text(result, out, material, process), encoding="utf-8")
+    out.write_text(design_text(result, out, material, process), encoding="utf-8", newline="\n")
     return result
 
 
