@@ -123,6 +123,19 @@ def equivalent_loads(force: FloatArray, axis: FloatArray, part: BearingPart) -> 
     return loads
 
 
+def static_loads(force: FloatArray, axis: FloatArray, part: BearingPart) -> FloatArray:
+    """ISO 76 static equivalent load per sample: P0 = max(Fr, X0 Fr + Y0 Fa) with the part's static factors, else
+    Fr + Y Fa with its scalar Y."""
+    signed = force @ axis
+    radial = np.linalg.norm(force - np.outer(signed, axis), axis=1)
+    axial = np.abs(signed)
+    if part.static_radial_factor > 0.0 or part.static_axial_factor > 0.0:
+        combined: FloatArray = np.maximum(radial, part.static_radial_factor * radial + part.static_axial_factor * axial)
+        return combined
+    plain: FloatArray = radial + part.axial_factor * axial
+    return plain
+
+
 def motion(bearings: BearingSet, index: int) -> FloatArray:
     """Revolutions (or, for a guide rated in distance, metres of travel) in each sample: 0 at the first."""
     part = bearings.parts[index]
@@ -205,26 +218,31 @@ class Bearing(IntegrityCheck):
                 if not np.all(np.isfinite(share)):
                     raise IntegrityError(f"bearing {name!r} on joint {bearings.joint!r}: non-finite load (INT-013)")
                 loads = equivalent_loads(share, axis, part)
-                axial = self._uncounted_axial(name, part, share, axis, notes)
+                counted = len(part.load_factors) > 0 or part.axial_factor > 0.0
+                axial = self._uncounted_axial(name, part, share, axis, notes, counted, "life")
                 steps = motion(bearings, index)
                 rows.append(self._life(name, part, loads, steps, times, parameters, notes, axial))
-                rows.append(self._static(name, part, loads, times, parameters, notes, axial))
+                counted = part.static_axial_factor > 0.0 or part.axial_factor > 0.0
+                axial = self._uncounted_axial(name, part, share, axis, notes, counted, "static safety")
+                static = static_loads(share, axis, part)
+                rows.append(self._static(name, part, static, times, parameters, notes, axial))
         return CheckResult(self.name, tier, tuple(rows), notes=tuple(notes))
 
     @staticmethod
     def _uncounted_axial(
-        name: str, part: BearingPart, share: FloatArray, axis: FloatArray, notes: list[str]
+        name: str, part: BearingPart, share: FloatArray, axis: FloatArray, notes: list[str], counted: bool, what: str
     ) -> tuple[tuple[str, float], ...]:
-        """The peak axial share as detail when the part counts none of it (no table, Y = 0), with its note."""
-        if len(part.load_factors) > 0 or part.axial_factor > 0.0 or share.shape[0] == 0:
+        """The peak axial share as detail when the part counts none of it on this side (dynamic: no table and Y 0;
+        static: no Y0 and Y 0), with its note."""
+        if counted or share.shape[0] == 0:
             return ()
         peak = float(np.max(axial_loads(share, axis)))
         scale = float(np.max(np.linalg.norm(share, axis=1)))
         if peak <= RESIDUAL_TOLERANCE * scale:
             return ()
         notes.append(
-            f"bearing {name!r}: up to {peak!r} N of axial load is not counted (part {part.name!r} has no factor table "
-            "and Y 0): the life and static safety are not conservative (INT-013)"
+            f"bearing {name!r}: up to {peak!r} N of axial load is not counted in the {what} (part {part.name!r}): "
+            f"the {what} is not conservative (INT-013)"
         )
         return (("peak_axial_load", peak),)
 

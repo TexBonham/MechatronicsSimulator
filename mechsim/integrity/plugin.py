@@ -247,7 +247,8 @@ class BearingPart:
     """A catalog bearing part's ratings (LIB-038), SI: C and C0 (N), the axial factor Y, roller (life exponent 10/3)
     or ball (3), `rating_distance` 0 for a bearing rated per million revolutions else the travel (m) a linear guide's
     C is rated for, and the rolling diameter (m) a wheel or roller rolls on a rail with (None: not given). A radial
-    ball bearing's factor table: `static_factor` f0 and `load_factors` rows (f0 Fa / C0r, e, X, Y), empty without."""
+    ball bearing's factor table: `static_factor` f0 and `load_factors` rows (f0 Fa / C0r, e, X, Y), empty without; its
+    ISO 76 static factors X0, Y0 (0: not given)."""
 
     name: str
     dynamic_rating: float
@@ -258,6 +259,8 @@ class BearingPart:
     rolling_diameter: float | None = None
     static_factor: float = 0.0
     load_factors: tuple[tuple[float, float, float, float], ...] = ()
+    static_radial_factor: float = 0.0
+    static_axial_factor: float = 0.0
 
     @classmethod
     def from_values(
@@ -293,6 +296,8 @@ class BearingPart:
             rolling,
             factor,
             tuple(load_factors),
+            float(values.get("static_radial_factor", 0.0)),
+            float(values.get("static_axial_factor", 0.0)),
         )
 
     def exponent(self) -> float:

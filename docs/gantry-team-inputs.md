@@ -114,6 +114,8 @@ linear between rows, held at the end rows. f0 12.4 is the Schaeffler 625-2Z data
 PLACEHOLDER until Ooznest or the gantry team gives the wheel bearing's own. Before this the axial factor was a
 placeholder 0, which left the axial share out of P. The joint's free component (the drive force along a prismatic
 axis) is now removed at the joint origin before the reaction is shared.
+The static safety factor uses the ISO 76 static equivalent load P0 = max(Fr, 0.6 Fr + 0.5 Fa) (the same Schaeffler
+TPI 165, page 8, "Equivalent static bearing load": P0 = F0r, or 0.6 F0r + 0.5 F0a), no longer the dynamic P.
 
 Wheel axial loading at G15 (this round's run, per bearing, design load carried): x_axis about 85 N peak and 43 N mean
 axial against 13 to 18 N peak and 5 to 12 N mean radial (the wheels on the 2040's face carry the x carriage's side
@@ -121,15 +123,16 @@ load along their axles); y_axis 5.8 to 6.3 N peak, 1.4 to 1.5 N mean axial again
 under 0.9 N axial and 0.5 N radial.
 
 Bearing life at G15 (INT-013; the case carries the design load, factor 1; evaluated from 1 s): the governing bearing
-per axis, L10 in revolutions of the wheel, and the axis's least static safety factor s0 = C0 / max P:
+per axis, L10 in revolutions of the wheel, and the axis's least static safety factor s0 = C0 / max P0 (before:
+C0 / max P, the dynamic load):
 
-| Axis | Before (axial share not counted, drive force shared) | After (ISO 281 factors, free component removed) |
+| Axis | Before (axial share not counted, drive force shared) | After (ISO 281 factors, free component removed, ISO 76 P0) |
 |---|---|---|
-| x_axis | 1.87e12 (x_wheel_1b, P_eq 11.94 N), s0 29.9 | 7.37e9 (x_wheel_2b, P_eq 75.7 N, 1.3e9 repetitions of G15), s0 4.36 |
-| y_axis | 7.12e12 (y_wheel_3b, P_eq 7.65 N), s0 39.8 | 6.88e12 (y_wheel_3b, P_eq 7.74 N, 1.4e12 repetitions), s0 31.6 |
-| lift_axis | 8.5e17 (lift_wheel_1b, P_eq 0.155 N), s0 1109 | 5.7e16 (lift_wheel_1b, P_eq 0.382 N, 4.5e16 repetitions), s0 306 |
+| x_axis | 1.87e12 (x_wheel_1b, P_eq 11.94 N), s0 29.9 | 7.37e9 (x_wheel_2b, P_eq 75.7 N, 1.3e9 repetitions of G15), s0 10.2 (x_wheel_2b, P0 53.1 N) |
+| y_axis | 7.12e12 (y_wheel_3b, P_eq 7.65 N), s0 39.8 | 6.88e12 (y_wheel_3b, P_eq 7.74 N, 1.4e12 repetitions), s0 39.8 (y_wheel_1a, P0 13.7 N) |
+| lift_axis | 8.5e17 (lift_wheel_1b, P_eq 0.155 N), s0 1109 | 5.7e16 (lift_wheel_1b, P_eq 0.382 N, 4.5e16 repetitions), s0 1109 (lift_wheel_1a, P0 0.489 N) |
 
-The x axis's life falls by a factor of about 250 and its static factor to 4.4, still above the default minimum of 1.
+The x axis's life falls by a factor of about 250 and its static factor to 10.2, above the default minimum of 1.
 No repetition target is set (owed by the gantry team). The numbers rest on the placeholder layout, rolling diameter
 and f0 above.
 

@@ -92,6 +92,8 @@ REQUIRED_BY_CATEGORY: dict[str, tuple[str, ...]] = {
         "static_load_rating",
         "axial_factor",
         "static_factor",
+        "static_radial_factor",
+        "static_axial_factor",
         "roller",
         "rating_distance",
     ),

@@ -24,6 +24,7 @@ from mechsim.integrity.checks.bearing import (
     equivalent_load,
     equivalent_loads,
     shares,
+    static_loads,
 )
 from mechsim.integrity.checks.fastener import Fastener, FastenerGrade, FastenerParameters, rating
 from mechsim.integrity.config import parse_config
@@ -349,6 +350,47 @@ def test_the_factor_table_is_judged_at_e_inclusive_held_at_its_end_rows_and_coun
     assert _loads(part, 0.0, 0.0) == 0.0
 
 
+def _static(part: BearingPart, radial_load: float, axial_load: float) -> float:
+    (value,) = static_loads(np.array([[radial_load, 0.0, axial_load]]), np.array([0.0, 0.0, 1.0]), part)
+    return float(value)
+
+
+@pytest.mark.req("INT-013", "LIB-038")
+def test_the_static_equivalent_load_is_the_larger_of_fr_and_x0_fr_plus_y0_fa() -> None:
+    # ISO 76 for a radial ball bearing, Schaeffler TPI 165 page 8: P0 = max(Fr, 0.6 Fr + 0.5 Fa) (0.6 Fr + 0.5 Fa
+    # exceeds Fr exactly when Fa > 0.8 Fr).
+    part = _catalog_part(SCHAEFFLER)
+    assert (part.static_radial_factor, part.static_axial_factor) == (0.6, 0.5)
+    # Fa = 0: P0 = Fr.
+    assert _static(part, 50.0, 0.0) == 50.0
+    # Fr = 100, Fa = 40: 0.6 x 100 + 0.5 x 40 = 80 < 100, so P0 = Fr = 100.
+    assert _static(part, 100.0, 40.0) == 100.0
+    # Fr = 18, Fa = 85: 0.6 x 18 + 0.5 x 85 = 10.8 + 42.5 = 53.3 > 18, so P0 = 53.3.
+    assert _static(part, 18.0, 85.0) == pytest.approx(53.3, rel=1e-15)
+    # A part without X0, Y0: P0 = Fr + Y Fa with its scalar Y (here 0.5: 3 + 2 = 5; Y 0: 3).
+    assert _static(BearingPart("y", 1000.0, 600.0, axial_factor=0.5), 3.0, 4.0) == 5.0
+    assert _static(PART, 3.0, 4.0) == 3.0
+
+
+@pytest.mark.req("INT-013")
+def test_the_static_row_judges_c0_against_the_static_equivalent_load() -> None:
+    # Fr = 18 N, Fa = 85 N on the 625-2Z: P0 = 53.3 N, s0 = 671 / 53.3; the dynamic table counts the axial share
+    # too, so neither row is flagged as not counting it.
+    force = np.tile([18.0, 0.0, 85.0], (2, 1))
+    result = run(single(force, np.array([0.0, 1.0]), _catalog_part(SCHAEFFLER)))
+    static = row(result, "bearing_static_load")
+    assert static.value == pytest.approx(53.3, rel=1e-15)
+    assert static.margin.min == pytest.approx(671.0 / 53.3, rel=1e-15)
+    assert AXIAL_FLAG not in static.flags
+    # Static factors without a dynamic table: only the life row does not count the axial share.
+    statics_only = BearingPart("s", 1000.0, 600.0, static_radial_factor=0.6, static_axial_factor=0.5)
+    split = run(single(force, np.array([0.0, 1.0]), statics_only))
+    assert AXIAL_FLAG in row(split, "bearing_life").flags
+    assert AXIAL_FLAG not in row(split, "bearing_static_load").flags
+    assert any("not counted in the life" in note for note in split.notes)
+    assert not any("not counted in the static safety" in note for note in split.notes)
+
+
 @pytest.mark.req("INT-013")
 def test_an_axial_share_a_part_does_not_count_is_flagged_with_its_peak_and_a_note() -> None:
     # Radial 3 N, axial 4 N then 2 N on a part with no table and Y = 0: P = Fr = 3 N, the axial share is not counted;
@@ -593,6 +635,8 @@ def test_the_shipped_bearing_parts_carry_their_datasheet_ratings_and_sources() -
         assert [(row.ratio, row.e, row.x, row.y) for row in part.load_factor_table or ()] == schaeffler
         assert part.source is not None
         assert "https://docs.rs-online.com/fb28/A700000015028021.pdf" in part.source
+        assert part.values["static_radial_factor"] == 0.6
+        assert part.values["static_axial_factor"] == 0.5
     assert "static_factor" in registry.part("ooznest_vslot_wheel_625_2rs").placeholders
     assert registry.part("hiwin_mgn12h").load_factor_table is None
 
