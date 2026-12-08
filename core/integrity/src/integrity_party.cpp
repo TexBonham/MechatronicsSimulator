@@ -63,7 +63,13 @@ IntegrityParty::IntegrityParty(Limits limits, IntegrityPartyConfig config, std::
         }
     }
     consumed_ = {config_.physics_outputs};
-    if (limits_.yield_offset) {
+    bool breakable = false;
+    for (const FasteningLimits& fastening : limits_.fastenings) {
+        if (fastening.breaking_load.has_value()) {
+            breakable = true;
+        }
+    }
+    if (limits_.yield_offset || limits_.buckling_collapse.has_value() || breakable) {
         published_ = {config_.name + ".model_requests"};
     }
     members_.assign(limits_.members.size(), MemberState{});
@@ -153,12 +159,19 @@ void IntegrityParty::crossed(kernel::SimTime t, bool counts, bool not_valid, boo
     trace_->before_evaluation.push_back(std::move(crossing));
 }
 
-void IntegrityParty::apply_offset(const kernel::ModelChangeRequest& request) {
+// The party's own requests of the previous tick, applied by physics before this tick's step (INT-028, INT-029).
+void IntegrityParty::apply_own(const kernel::ModelChangeRequest& request) {
     for (std::size_t m = 0; m < limits_.members.size(); ++m) {
-        const MemberLimits& member = limits_.members[m];
-        if (request.kind != kernel::ModelChangeKind::SpringOffset || !member.nodes.has_value() ||
-            request.index < member.first_spring ||
+        MemberLimits& member = limits_.members[m];
+        if (!member.nodes.has_value() || request.index < member.first_spring ||
             request.index >= member.first_spring + member.segments) {
+            continue;
+        }
+        if (request.kind == kernel::ModelChangeKind::SpringStiffness) {
+            member.node_stiffness = request.value;
+            continue;
+        }
+        if (request.kind != kernel::ModelChangeKind::SpringOffset) {
             continue;
         }
         std::vector<double>& offsets = members_[m].offsets;
@@ -169,7 +182,28 @@ void IntegrityParty::apply_offset(const kernel::ModelChangeRequest& request) {
     }
 }
 
-void IntegrityParty::yield(const MemberLimits& member, const kernel::MemberEndLoads& loads, MemberState& state) {
+void IntegrityParty::request(kernel::SimTime t, kernel::ModelChangeKind kind, std::size_t index, double value) {
+    const kernel::ModelChangeRequest change{kind, index, value};
+    requests_.requests.push_back(change);
+    trace_->requests.push_back(change);
+    trace_->request_times.push_back(t);
+    new_requests_ = true;
+}
+
+// INT-029: every node spring of the member from k to r k, once.
+void IntegrityParty::collapse(kernel::SimTime t, const MemberLimits& member, MemberState& state) {
+    if (!limits_.buckling_collapse.has_value()) {
+        return;
+    }
+    state.collapsed = true;
+    const double stiffness = limits_.buckling_collapse.value() * member.node_stiffness;
+    for (std::size_t j = 0; j < member.segments; ++j) {
+        request(t, kernel::ModelChangeKind::SpringStiffness, member.first_spring + j, stiffness);
+    }
+}
+
+void IntegrityParty::yield(kernel::SimTime t, const MemberLimits& member, const kernel::MemberEndLoads& loads,
+                           MemberState& state) {
     const double l = member.segment_length;
     std::size_t spring = member.first_spring;
     double moment = start_node_moment(loads.start, l);
@@ -191,10 +225,7 @@ void IntegrityParty::yield(const MemberLimits& member, const kernel::MemberEndLo
     if (moment < 0.0) {
         offset = -offset;
     }
-    const kernel::ModelChangeRequest request{kernel::ModelChangeKind::SpringOffset, spring, offset};
-    requests_.requests.push_back(request);
-    trace_->requests.push_back(request);
-    new_requests_ = true;
+    request(t, kernel::ModelChangeKind::SpringOffset, spring, offset);
 }
 
 void IntegrityParty::step(kernel::SimTime t, kernel::Duration dt) {
@@ -203,8 +234,8 @@ void IntegrityParty::step(kernel::SimTime t, kernel::Duration dt) {
     }
     const kernel::SimTime stamp = t + dt;
     const bool counts = !(stamp < config_.evaluate_from);
-    for (const kernel::ModelChangeRequest& request : requests_.requests) {
-        apply_offset(request);
+    for (const kernel::ModelChangeRequest& change : requests_.requests) {
+        apply_own(change);
     }
     requests_.requests.clear();
     if (limits_.bodies.has_value() && outputs_.bodies.size() != limits_.bodies.value()) {
@@ -259,6 +290,10 @@ void IntegrityParty::step(kernel::SimTime t, kernel::Duration dt) {
                         limits_.minimum_safety_factor);
             }
         }
+        if (limits_.buckling_collapse.has_value() && counts && !flagged[m] && !state.collapsed &&
+            load > critical_load(member)) {
+            collapse(stamp, member, state);
+        }
         if (limits_.deflection && member.nodes.has_value()) {
             const double deflection = node_deflection(outputs_.bodies, member);
             if (counts) {
@@ -270,29 +305,61 @@ void IntegrityParty::step(kernel::SimTime t, kernel::Duration dt) {
             }
         }
         if (limits_.yield_offset && counts) {
-            yield(member, loads, state);
+            yield(stamp, member, loads, state);
         }
     }
     for (std::size_t f = 0; f < limits_.fastenings.size(); ++f) {
-        const FasteningLimits& fastening = limits_.fastenings[f];
+        fastening(stamp, counts, flagged, f);
+    }
+}
+
+// A breakable fastening's load is its weld's force (INT-030); any other the reaction of the joint it holds.
+void IntegrityParty::fastening(kernel::SimTime t, bool counts, const std::vector<bool>& flagged, std::size_t f) {
+    const FasteningLimits& fastening = limits_.fastenings[f];
+    kernel::Vec3 force{};
+    if (fastening.weld.has_value()) {
+        const auto found = std::ranges::find_if(outputs_.payloads, [&](const kernel::PayloadState& payload) {
+            return payload.body == fastening.weld.value();
+        });
+        if (found == outputs_.payloads.end()) {
+            throw LimitsError("fastening '" + fastening.name + "': physics publishes no weld of body " +
+                              std::to_string(fastening.weld.value()));
+        }
+        force = found->force;
+    } else {
         if (fastening.joint >= outputs_.joints.size()) {
             throw LimitsError("fastening '" + fastening.name + "': physics publishes " +
                               std::to_string(outputs_.joints.size()) + " joints");
         }
-        const kernel::Vec3& force = outputs_.joints[fastening.joint].reaction.force;
-        const double magnitude = std::sqrt(force[0] * force[0] + force[1] * force[1] + force[2] * force[2]);
-        if (counts) {
-            trace_->peak_fastener_load[f] = std::max(trace_->peak_fastener_load[f], magnitude);
-        }
-        if (limits_.fastener && magnitude > fastening.load_limit) {
-            bool held = false;
-            if (fastening.member.has_value()) {
-                held = flagged[fastening.member.value()];
-            }
-            crossed(stamp, counts, held, fastenings_[f].counted, fastenings_[f].early, fastening.name, fastener_quantity,
-                    magnitude, fastening.load_limit);
-        }
+        force = outputs_.joints[fastening.joint].reaction.force;
     }
+    const double magnitude = std::sqrt(force[0] * force[0] + force[1] * force[1] + force[2] * force[2]);
+    if (counts) {
+        trace_->peak_fastener_load[f] = std::max(trace_->peak_fastener_load[f], magnitude);
+    }
+    bool held = false;
+    if (fastening.member.has_value()) {
+        held = flagged[fastening.member.value()];
+    }
+    if (limits_.fastener && magnitude > fastening.load_limit) {
+        crossed(t, counts, held, fastenings_[f].counted, fastenings_[f].early, fastening.name, fastener_quantity,
+                magnitude, fastening.load_limit);
+    }
+    FasteningState& state = fastenings_[f];
+    if (!fastening.breaking_load.has_value() || !counts || held || state.broken ||
+        !(magnitude > fastening.breaking_load.value())) {
+        return;
+    }
+    if (!fastening.weld.has_value()) {
+        return;
+    }
+    state.broken = true;
+    const std::size_t weld = fastening.weld.value();
+    if (std::ranges::find(released_, weld) != released_.end()) {
+        return;
+    }
+    released_.push_back(weld);
+    request(t, kernel::ModelChangeKind::LoadReleased, weld, 0.0);
 }
 
 void IntegrityParty::write_outputs(kernel::CouplingWriter& outputs) {

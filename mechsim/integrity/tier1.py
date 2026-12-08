@@ -3,8 +3,9 @@ party evaluates, from the build, the run's physics model and `integrity.yaml` be
 design-specific reaches C++: every limit arrives as data (invariant 2).
 
 Tier 1 is on when `integrity.yaml` lists any of the checks `strength` (stress), `buckling` (buckling margin),
-`deflection` or `fastener` (fastener load); listing `strength` at tier 2 adds the yield offset (ruling 35). A design
-without the file, or a file listing none of them, registers no party and runs as before."""
+`deflection` or `fastener` (fastener load); listing `strength` at tier 2 adds the yield offset (ruling 35). The tier 2
+entries `buckling_collapse` (INT-029) and `fastener_break` (INT-030) register the party too, for their requests. A
+design without the file, or a file listing none of them, registers no party and runs as before."""
 
 from __future__ import annotations
 
@@ -19,9 +20,10 @@ import numpy as np
 from mechsim.integrity.beam import effective_length_factor, hogging_intervals, own_weight_bound
 from mechsim.integrity.checks.fastener import rating
 from mechsim.integrity.checks.strength import hogging_note
-from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
+from mechsim.integrity.config import FILE_NAME, BreakingRating, IntegrityConfig, load_config
 from mechsim.integrity.inputs import SPRINGS_PER_JOINT, member_axes, node_chains, section_properties
 from mechsim.integrity.plugin import IntegrityError, MaterialView, MemberInputs, NodeChain, Spread, Wrenches
+from mechsim.library.registry import RegistryError, default_registry
 from mechsim.materials.database import MaterialSet
 from mechsim.testing.schema import DESIGNS_ROOT
 
@@ -40,10 +42,45 @@ NOT_EVALUATED = (
 )
 
 
+BUCKLING_COLLAPSE_RULE = (
+    "integrity tier 2 buckling collapse (INT-029): at the first tick, from the evaluation start, at which a member's "
+    "axial compression exceeds P_cr = pi^2 E I_min / (K L)^2, every node spring of the member goes from k to "
+    "r k = {r:.6g} k for the rest of the run, once; r is the design's modelling choice (elastic post-buckling: a "
+    "buckled column carries little more than P_cr), not a computed post-buckling stiffness"
+)
+WELD_FREQUENCY = 1000.0
+FASTENER_BREAK_LINE = (
+    "integrity tier 2 fastener break (INT-030): fastening '{name}' built breakable: '{body}' welded to '{carrier}' by "
+    "the implicit 6-DOF spring-damper critically damped at {frequency:.0f} Hz in place of the rigid joint '{joint}' "
+    "(k = m w^2 = {stiffness:.6g} N/m, m = {mass:.6g} kg the held body's own mass, w = 2 pi {frequency:.0f} Hz); "
+    "static deflection added under the design load {design:.6g} N: {design_sag:.3g} m, under the breaking load "
+    "{breaking:.6g} N: {breaking_sag:.3g} m; released when its weld force exceeds the breaking load, after which "
+    "the pair stays out of contact"
+)
+
+
+def breaking_load(name: str, entry: BreakingRating) -> float:
+    """A breakable fastening's breaking load (N): as given, else the catalog ultimate load of its class and size times
+    the fastener count (LIB-039); an unknown class or size is an error."""
+    if entry.breaking_load is not None:
+        return float(entry.breaking_load)
+    assert entry.grade is not None
+    assert entry.size is not None
+    assert entry.count is not None
+    try:
+        part = default_registry().fastener_grade(entry.grade, entry.size)
+    except RegistryError as error:
+        raise IntegrityError(f"fastener break {name!r}: {error}") from error
+    value = part.values["ultimate_load"]
+    assert isinstance(value, float)
+    return value * entry.count
+
+
 @dataclass(frozen=True)
 class Tier1Setup:
-    """What the driver registers: the limits table (JSON), whether the party publishes yield requests and the run's
-    approximation lines. Halting is the test case's field (rulings 4, 50), never this file's."""
+    """What the driver registers: the limits table (JSON), whether the party publishes model change requests
+    (`yield_offset`, the driver's wiring flag: yield, buckling collapse or fastener break) and the run's approximation
+    lines. Halting is the test case's field (rulings 4, 50), never this file's."""
 
     limits: str
     yield_offset: bool
@@ -68,6 +105,11 @@ def enabled(config: IntegrityConfig) -> dict[str, bool]:
 def tier1_enabled(config: IntegrityConfig) -> bool:
     flags = enabled(config)
     return any(flags[quantity] for _, quantity in QUANTITIES)
+
+
+def requests_enabled(config: IntegrityConfig) -> bool:
+    """Whether the party publishes model change requests: yield, buckling collapse or fastener break."""
+    return enabled(config)["yield_offset"] or config.buckling_collapse() is not None or len(config.fastener_break()) > 0
 
 
 def first_springs(native: Mapping[str, Any]) -> list[int]:
@@ -257,33 +299,7 @@ def limits_table(
                 ),
             }
         )
-    fastenings: list[dict[str, Any]] = []
-    if flags["fastener"]:
-        ratings = _parameters(config, "fastener").ratings
-        order = [str(body.joint.name) for body in model.bodies if body.joint is not None]
-        places = {str(entry["name"]): place for place, entry in enumerate(members)}
-        holders: dict[str, int] = {}
-        for structural in build.members:
-            for mount in getattr(structural, "mounts", ()):
-                if str(structural.name) in places:
-                    holders[str(mount)] = places[str(structural.name)]
-        for fastening in model.fastenings:
-            limit = rating(str(fastening.name), str(fastening.kind), ratings)
-            if limit is None:
-                continue
-            if str(fastening.joint) not in order:
-                raise IntegrityError(f"fastening {fastening.name!r}: joint {fastening.joint!r} is not in the model")
-            held: int | None = None
-            if str(fastening.kind) == "mount" and str(fastening.joint) in holders:
-                held = holders[str(fastening.joint)]
-            fastenings.append(
-                {
-                    "name": str(fastening.name),
-                    "joint": order.index(str(fastening.joint)),
-                    "load_limit": limit / minimum,
-                    "member": held,
-                }
-            )
+    fastenings = _fastenings(build, model, config, native, members, minimum, flags["fastener"])
     return {
         "format": FORMAT,
         "minimum_safety_factor": minimum,
@@ -294,10 +310,138 @@ def limits_table(
             "deflection": flags["deflection"] and deflection_limit is not None,
             "fastener": flags["fastener"],
             "yield_offset": flags["yield_offset"],
+            **_collapse(config),
         },
         "members": members,
         "fastenings": fastenings,
     }
+
+
+def _collapse(config: IntegrityConfig) -> dict[str, float]:
+    residual = config.buckling_collapse()
+    if residual is None:
+        return {}
+    return {"buckling_collapse": residual}
+
+
+def welds(native: Mapping[str, Any]) -> dict[int, int]:
+    """The prepared native document's payload welds, {held body: carrier} by neutral body index."""
+    return {int(entry["body"]): int(entry["carrier"]) for entry in native.get("payloads", [])}
+
+
+def _fastenings(
+    build: Any,
+    model: Any,
+    config: IntegrityConfig,
+    native: Mapping[str, Any],
+    members: list[dict[str, Any]],
+    minimum: float,
+    rated: bool,
+) -> list[dict[str, Any]]:
+    """One record per rated fastening (with `fastener` listed) and per breakable one (`fastener_break`). A fastening
+    whose held body is welded to its carrier in the native document reads the weld (`weld`, INT-030); a breakable one
+    must be welded (`mechsim.builder.breakable.breakable_fastenings`)."""
+    breakable = config.fastener_break()
+    known = {str(fastening.name) for fastening in model.fastenings}
+    for name in sorted(breakable):
+        if name not in known:
+            raise IntegrityError(f"fastener break: no fastening {name!r} in the model")
+    if not rated and len(breakable) == 0:
+        return []
+    ratings: Mapping[str, float] = {}
+    if rated:
+        ratings = _parameters(config, "fastener").ratings
+    order = [str(body.joint.name) for body in model.bodies if body.joint is not None]
+    index = {str(body["name"]): place for place, body in enumerate(native["bodies"][: int(native["neutral_bodies"])])}
+    welded = welds(native)
+    places = {str(entry["name"]): place for place, entry in enumerate(members)}
+    holders: dict[str, int] = {}
+    for structural in build.members:
+        for mount in getattr(structural, "mounts", ()):
+            if str(structural.name) in places:
+                holders[str(mount)] = places[str(structural.name)]
+    out: list[dict[str, Any]] = []
+    for fastening in model.fastenings:
+        name = str(fastening.name)
+        limit: float | None = None
+        if rated:
+            limit = rating(name, str(fastening.kind), ratings)
+        if limit is None and name not in breakable:
+            continue
+        if str(fastening.joint) not in order:
+            raise IntegrityError(f"fastening {name!r}: joint {fastening.joint!r} is not in the model")
+        held: int | None = None
+        if str(fastening.kind) == "mount" and str(fastening.joint) in holders:
+            held = holders[str(fastening.joint)]
+        record: dict[str, Any] = {
+            "name": name,
+            "joint": order.index(str(fastening.joint)),
+            "load_limit": None,
+            "member": held,
+        }
+        if limit is not None:
+            record["load_limit"] = limit / minimum
+        body = index.get(str(fastening.body_b))
+        carrier = index.get(str(fastening.body_a))
+        if body is not None and carrier is not None and welded.get(body) == carrier:
+            record["weld"] = body
+        if name in breakable:
+            if "weld" not in record:
+                raise IntegrityError(
+                    f"fastener break: fastening {name!r} is not built breakable: its held body "
+                    f"{fastening.body_b!r} is not welded to {fastening.body_a!r} in the run's model"
+                )
+            record["breaking_load"] = breaking_load(name, breakable[name])
+        out.append(record)
+    return out
+
+
+def break_lines(
+    model: Any, config: IntegrityConfig, table: Mapping[str, Any], design_load: float | None
+) -> tuple[str, ...]:
+    """One approximation line per breakable fastening: the weld's compliance against the rigid joint it replaces and
+    the static deflection it adds under the design load (the design's rated load times 1 + allowance times g, else
+    the held body's weight) and under the breaking load."""
+    bodies = {str(body.name): body for body in model.bodies}
+    fastenings = {str(fastening.name): fastening for fastening in model.fastenings}
+    gravity = float(np.linalg.norm(np.asarray(model.gravity, dtype=np.float64)))
+    w = 2.0 * np.pi * WELD_FREQUENCY
+    lines: list[str] = []
+    for record in table["fastenings"]:
+        if record.get("breaking_load") is None:
+            continue
+        fastening = fastenings[str(record["name"])]
+        body = bodies[str(fastening.body_b)]
+        mass = float(body.mass)
+        stiffness = mass * w * w
+        design = mass * gravity
+        if design_load is not None:
+            design = design_load
+        lines.append(
+            FASTENER_BREAK_LINE.format(
+                name=record["name"],
+                body=fastening.body_b,
+                carrier=fastening.body_a,
+                frequency=WELD_FREQUENCY,
+                joint=fastening.joint,
+                stiffness=stiffness,
+                mass=mass,
+                design=design,
+                design_sag=design / stiffness,
+                breaking=float(record["breaking_load"]),
+                breaking_sag=float(record["breaking_load"]) / stiffness,
+            )
+        )
+    return tuple(lines)
+
+
+def design_load(design: Any) -> float | None:
+    """The design load (N): rated load times 1 + allowance times g when the design states the rule (INT-019)."""
+    structural = design.structural
+    if structural is None:
+        return None
+    gravity = float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64)))
+    return float(structural.design_load.rated_load) * (1.0 + float(structural.design_load.allowance)) * gravity
 
 
 class Tier1Service:
@@ -332,7 +476,7 @@ class Tier1Service:
         design = build.design
         folder = self._folder(design)
         config = self.configuration(build)
-        if config is None or not tier1_enabled(config):
+        if config is None or not (tier1_enabled(config) or requests_enabled(config)):
             return None
         overrides: Path | None = None
         if design.materials is not None and design.materials.overrides is not None:
@@ -345,8 +489,12 @@ class Tier1Service:
         approximations: tuple[str, ...] = ()
         if table["checks"]["yield_offset"]:
             approximations = (YIELD_RULE,)
+        residual = config.buckling_collapse()
+        if residual is not None:
+            approximations = (*approximations, BUCKLING_COLLAPSE_RULE.format(r=residual))
+        approximations = (*approximations, *break_lines(model, config, table, design_load(design)))
         return Tier1Setup(
             json.dumps(table, sort_keys=True),
-            bool(table["checks"]["yield_offset"]),
+            requests_enabled(config),
             approximations,
         )
