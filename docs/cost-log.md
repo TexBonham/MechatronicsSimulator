@@ -18,3 +18,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | Invariant audit: C1 | invariant-auditor (sonnet) | 39K | 6 calls; clean |
 | 2026-12-08 | M4 review: A2 (ADR 0017, ADR 0018) | Fable review (general-purpose) | 198K | 15 calls; both accept with fixes; 0017: 1 blocker (limit rebound), 5 major; 0018: 3 major |
 | 2026-12-08 | M4 review: C1 | Fable review (general-purpose) | 140K | 12 calls; accept with fixes; 1 major (TST-027 row wording), minors |
+| 2026-12-08 | M4-C1 fix round (wip/06-c1 cb103b8) | module-writer (opus), resumed | ~14K | 10 calls |
