@@ -8,3 +8,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 |------|------|------|:-------------:|-------|
 | 2026-12-08 | State check; root `CLAUDE.md` and queue corrected; round 6 plan draft (`docs/briefs/round-06/plan.md`) | inline | ~170K | coordinator; queue, milestones, rulings, M4 spec rows, round 5 cost archive |
 | 2026-12-08 | M4-A1: milestone 4 spec rows (19), stubs, milestones (wip/06-a1) | general-purpose (opus), worktree | 139K | 22 calls |
+| 2026-12-08 | M4-T: STEP dependency spike, read-only (`docs/briefs/round-06/report-t.md`) | general-purpose (opus) | 121K | 31 calls |
