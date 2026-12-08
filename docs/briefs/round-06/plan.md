@@ -53,7 +53,8 @@ and R1 to R3 are round 7 (worktrees and branches `07-<letter>`); every other bri
 | U URDF import | module-writer, Opus | `mechsim/design/cad.py`, new `mechsim/design/urdf.py`, the CLI import command, fixtures | DES-021, 022, 024, 027, 037, ACC-035 | 120 | 230K-320K |
 | F FEA handoff | module-writer, Opus | `mechsim/integrity/export.py`, new `mechsim/integrity/fea_import.py`, design write-back | INT-032 to 035, DES-035 | 120 | 230K-320K |
 | B1 bearing life and stand-in data | module-writer, Opus | `mechsim/integrity/checks/bearing.py`, registry and configuration entries, catalog YAML | INT-013, M4-5 | 100 | 200K-280K |
-| B2 build-time rules (after B1) | module-writer, Opus | new `mechsim/integrity/rules/`, the pre-run hook | INT-014 to 018, 038 | 150 | 250K-320K |
+| B2 build-time rules (after B1) | module-writer, Opus | new `mechsim/integrity/rules/`, the pre-run hook | INT-014, 015, 017, 018, 038 | 150 | 250K-320K |
+| B3 clearance rule (after B2) | module-writer, Opus | `mechsim/integrity/rules/clearance.py`, a distance query if the bindings lack one | INT-016 | 120 | 230K-320K |
 | V verification infrastructure | module-writer, Opus | `tests/conftest.py`, `tests/acceptance/conftest.py`, `.github/workflows/python.yml`, `pyproject.toml`, `uv.lock` | W-08 (d) | 100 | 200K-300K |
 | W browser client test | module-writer, Opus | new `tests/acceptance/test_web_client.py`, CI job | round 4 ruling 21, VIE rows | 80 | 150K-220K |
 | Y Python slow path | module-writer, Opus | `core/bindings/` slow-path party, `mechsim/library/` user type loading | LIB-009, KER-019, SIG-030, SIG-031 | 150 | 250K-320K |
