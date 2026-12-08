@@ -107,13 +107,26 @@ criteria:
 """
 
 
+def _write(path: Path, text: str, newline: bytes = b"\n") -> None:
+    """A fixture file with the stated line ending on every platform (bytes, no newline translation); the check fails
+    at the fixture if anything else came out."""
+    assert "\r" not in text
+    path.write_bytes(text.encode("utf-8").replace(b"\n", newline))
+    written = path.read_bytes()
+    assert written.count(b"\n") == text.count("\n")
+    if newline == b"\n":
+        assert b"\r" not in written
+    else:
+        assert written.count(b"\r\n") == written.count(b"\n")
+
+
 def _tip_run(tmp_path: Path) -> tuple[Any, Any, Path, Path]:
     folder = tmp_path / "designs" / "tip_cantilever"
     folder.mkdir(parents=True)
     design = folder / "design.yaml"
-    design.write_text(TIP_DESIGN, encoding="utf-8")
+    _write(design, TIP_DESIGN)
     case = tmp_path / "T1.yaml"
-    case.write_text(TIP_CASE, encoding="utf-8")
+    _write(case, TIP_CASE)
     designs = tmp_path / "designs"
     driver = CoreDriver(designs_root=designs)
     services = Services(lambda: driver, core_builder, RecordArchiver(designs), designs)
@@ -421,13 +434,13 @@ def _chain_omega(segments: int) -> float:
 def _cantilever(tmp_path: Path) -> Path:
     text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
     path = tmp_path / "design.yaml"
-    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    _write(path, text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"))
     return path
 
 
 def _result(tmp_path: Path, body: str, version: str = "1.0.0") -> Path:
     path = tmp_path / "result.yaml"
-    path.write_text(f"schema_version: 1\ndesign_version: {version}\nmembers:\n{body}", encoding="utf-8")
+    _write(path, f"schema_version: 1\ndesign_version: {version}\nmembers:\n{body}")
     return path
 
 
@@ -466,15 +479,16 @@ def test_imported_closed_forms_calibrate_the_built_chain_at_its_known_discretisa
 @pytest.mark.req("INT-034")
 def test_the_import_keeps_the_rest_of_the_file_and_is_idempotent(tmp_path: Path) -> None:
     design = _cantilever(tmp_path)
-    original = design.read_text(encoding="utf-8")
+    original = design.read_bytes()
+    assert b"\r" not in original
     result = _result(tmp_path, _closed_form_member())
     import_results(result, design)
     once = design.read_bytes()
     import_results(result, design)
     assert design.read_bytes() == once
+    assert once.replace(once[once.index(b"      calibration:\n") : once.index(b"joints:\n")], b"") == original
     text = once.decode("utf-8")
     block = text[text.index("      calibration:\n") :].split("joints:\n")[0]
-    assert text.replace(block, "") == original
     assert block.splitlines()[1:] == [
         "        source: fea",
         f"        load: {TIP_LOAD!r} N",
@@ -493,7 +507,7 @@ def test_an_existing_calibration_is_replaced_in_place(tmp_path: Path) -> None:
         "        first_natural_frequency: 9 Hz\n"
     )
     text = design.read_text(encoding="utf-8").replace("      supports:", hand + "      supports:")
-    design.write_text(text, encoding="utf-8")
+    _write(design, text)
     import_results(_result(tmp_path, _closed_form_member()), design)
     after = design.read_text(encoding="utf-8")
     assert after.index("calibration:") < after.index("supports:")
@@ -541,7 +555,7 @@ def test_members_the_design_cannot_take_are_errors_naming_them(
 ) -> None:
     design = _cantilever(tmp_path)
     if edit is not None:
-        design.write_text(edit(design.read_text(encoding="utf-8")), encoding="utf-8")
+        _write(design, edit(design.read_text(encoding="utf-8")))
     before = design.read_bytes()
     body = _closed_form_member().replace("member: bar", f"member: {member}")
     with pytest.raises(FeaImportError, match=message):
@@ -594,7 +608,7 @@ def test_a_stiffness_within_the_cross_check_is_accepted_and_the_version_is_requi
     good = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"
     import_results(_result(tmp_path, good + "    stiffness: 2000.001 N/m\n"), design)
     missing = tmp_path / "missing.yaml"
-    missing.write_text("schema_version: 1\nmembers:\n" + good, encoding="utf-8")
+    _write(missing, "schema_version: 1\nmembers:\n" + good)
     with pytest.raises(FeaImportError, match="design_version"):
         import_results(missing, design)
 
@@ -677,7 +691,7 @@ def test_a_view_without_kinematics_says_its_joints_were_not_exported() -> None:
 @pytest.mark.req("INT-032")
 def test_a_file_another_archiver_wrote_names_no_design_joints(tmp_path: Path) -> None:
     stand_in = tmp_path / "run.h5"
-    stand_in.write_text("{}", encoding="utf-8")
+    _write(stand_in, "{}")
     assert design_joints(stand_in) is None
     assert design_joints(tmp_path / "absent.h5") is None
 
@@ -690,12 +704,10 @@ def test_the_reference_cantilever_root_mount_gives_its_combined_instant(tmp_path
     # recorded reactions; the release overshoot makes it a real peak, not the first row.
     folder = tmp_path / "designs" / "cantilever_beam"
     folder.mkdir(parents=True)
-    (folder / "design.yaml").write_text(
-        (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8"), encoding="utf-8"
-    )
+    _write(folder / "design.yaml", (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8"))
     case = tmp_path / "B1.yaml"
     text = (ROOT / "test_cases" / "cantilever_beam" / "B1_cantilever.yaml").read_text(encoding="utf-8")
-    case.write_text(text.replace("  at: 6 s", "  at: 0.3 s"), encoding="utf-8")
+    _write(case, text.replace("  at: 6 s", "  at: 0.3 s"))
     designs = tmp_path / "designs"
     driver = CoreDriver(designs_root=designs)
     services = Services(lambda: driver, core_builder, RecordArchiver(designs), designs)
@@ -727,8 +739,9 @@ def test_the_write_back_keeps_the_design_files_line_endings(tmp_path: Path, newl
     design = _cantilever(tmp_path)
     lf = design.read_bytes()
     assert b"\r" not in lf
-    original = lf.replace(b"\n", newline)
-    design.write_bytes(original)
+    _write(design, lf.decode("utf-8"), newline)
+    original = design.read_bytes()
+    assert original == lf.replace(b"\n", newline)
     result = _result(tmp_path, _closed_form_member())
     import_results(result, design)
     once = design.read_bytes()
