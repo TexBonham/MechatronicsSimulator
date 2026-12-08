@@ -412,7 +412,7 @@ def test_mesh_references_resolve_relative_to_the_urdf_and_are_not_read(tmp_path:
     out_folder.mkdir(parents=True)
     out = out_folder / "design.yaml"
     import_urdf(urdf, out, MATERIAL, "machined")
-    text = out.read_text(encoding="utf-8")
+    text = out.read_bytes().decode("utf-8")
     assert "#   arm visual: ../../robot/meshes/arm.stl (URDF: meshes/arm.stl)" in text
     assert "#   arm collision: ../../robot/meshes/arm_hull.stl (URDF: file://meshes/arm_hull.stl)" in text
     data = _load_yaml(out)
@@ -630,7 +630,7 @@ def test_world_root_link_meshes_are_kept_and_checked(tmp_path: Path) -> None:
     ]
     out = tmp_path / "design.yaml"
     import_urdf(tmp_path / "robot.urdf", out, MATERIAL, "machined")
-    assert "#   world visual: base.stl (URDF: base.stl)" in out.read_text(encoding="utf-8")
+    assert "#   world visual: base.stl (URDF: base.stl)" in out.read_bytes().decode("utf-8")
 
 
 @pytest.mark.req("DES-051")
@@ -654,3 +654,17 @@ def test_status_follows_open_geometry(tmp_path: Path) -> None:
     data = _load_yaml(out)
     assert data["status"] == "draft"
     assert [item["name"] for item in data["open_parameters"]] == ["arm_geometry"]  # type: ignore[union-attr]
+
+
+@pytest.mark.req("DES-021")
+def test_written_design_uses_lf_on_every_platform_even_from_a_crlf_urdf(tmp_path: Path) -> None:
+    crlf = tmp_path / "crlf.urdf"
+    crlf.write_bytes(PENDULUM_URDF.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert b"\r\n" in crlf.read_bytes()
+    from_lf = tmp_path / "lf.yaml"
+    from_crlf = tmp_path / "crlf.yaml"
+    import_urdf(PENDULUM_URDF, from_lf, MATERIAL, "extrusion")
+    import_urdf(crlf, from_crlf, MATERIAL, "extrusion")
+    assert b"\r" not in from_lf.read_bytes()
+    assert b"\r" not in from_crlf.read_bytes()
+    assert from_crlf.read_bytes() == from_lf.read_bytes().replace(b"URDF pendulum.urdf", b"URDF crlf.urdf")
