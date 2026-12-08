@@ -556,7 +556,8 @@ class _StepperView:
 
     def _rest(self, motor: str, reference: str) -> list[bool]:
         """Rest at each sample (ruling 93): the step pin idle over the tick ending there (no microstep applied) and
-        the shaft speed below a tenth of a microstep per sample interval."""
+        the shaft speed below a tenth of a microstep per sample interval; a lone sample, with no interval, rests at
+        speed 0."""
         stepper = self._steppers[motor]
         if stepper.driver is None:
             raise _UnevaluableError(f"{reference}: motor {motor!r} has no step and direction driver")
@@ -572,19 +573,23 @@ class _StepperView:
             elif len(times) > 1:
                 interval = times[1] - times[0]
             slow = interval > 0.0 and abs(omega) * interval < 0.1 * microstep
+            if len(times) == 1:
+                slow = omega == 0.0
             flags.append(count == 0.0 and slow)
         return flags
 
     def _span_start(self, times: Sequence[float], rest: Sequence[bool], reference: str) -> int:
         """The last rest sample at or before the evaluation start (ruling 93); with no sample at or before the start
         (a start of 0 s, the first sample at one step) the first sample when it rests (ruling 97)."""
+        if len(times) == 0:
+            raise _UnevaluableError(f"{reference}: the record holds no samples")
         found = -1
         for index, (time, still) in enumerate(zip(times, rest, strict=True)):
             if time > self._start:
                 break
             if still:
                 found = index
-        if found < 0 and len(times) > 0 and times[0] > self._start and rest[0]:
+        if found < 0 and times[0] > self._start and rest[0]:
             found = 0
         if found < 0:
             raise _UnevaluableError(

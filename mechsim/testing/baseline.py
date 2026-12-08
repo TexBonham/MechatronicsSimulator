@@ -225,14 +225,20 @@ def load_baseline(path: Path) -> Baseline:
     return baseline
 
 
+def baseline_target_note(path: Path) -> str | None:
+    """The note a baseline written to `path` keeps (TST-027): the existing file's note text, None when the file is
+    absent or has none. A file that exists but is not a valid baseline is a `BaselineError` naming it (invariant 7);
+    the suite checks its target with this before it runs any case."""
+    if not path.exists():
+        return None
+    return load_baseline(path).note
+
+
 def write_baseline(path: Path, baseline: Baseline) -> None:
-    """Write `baseline` to `path` (the suite's `--write-baseline`, TST-027), keeping the note of the baseline already
-    there: the existing file's note when it has one, none when it has none or the file is absent; never a note of
-    the writer's own. A file that exists but is not a valid baseline is a `BaselineError` naming it, never
-    overwritten (invariant 7)."""
-    note: str | None = None
-    if path.exists():
-        note = load_baseline(path).note
+    """Write `baseline` to `path` (the suite's `--write-baseline`, TST-027), keeping the text of the note of the
+    baseline already there (`baseline_target_note`), in the writer's own YAML style; never a note of the writer's
+    own. A file that exists but is not a valid baseline is a `BaselineError` naming it, never overwritten."""
+    note = baseline_target_note(path)
     path.write_text(baseline_text(baseline.model_copy(update={"note": note})), encoding="utf-8")
 
 

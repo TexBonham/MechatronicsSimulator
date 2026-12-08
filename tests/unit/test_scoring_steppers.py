@@ -447,11 +447,44 @@ class _Empty(_WithColumns):
 
 @pytest.mark.req("SCO-031")
 @pytest.mark.req("SCO-032")
-def test_an_empty_series_is_unevaluable() -> None:
-    for case, start in ((_no_block_case(), "0"), (_windowed_case("2 s"), "2")):
+def test_an_empty_record_is_unevaluable_naming_it() -> None:
+    for case in (_no_block_case(), _windowed_case("2 s")):
         score = score_run(case, _Empty(), ENDED, stepper_drives=(MOTOR,))
-        for result in score.criteria:
-            assert result.status == "error"
-            assert result.note is not None
-            assert result.note.endswith(f"no rest sample at or before the evaluation start {start} s")
+        notes = [result.note for result in score.criteria]
+        assert [result.status for result in score.criteria] == ["error", "error"]
+        assert notes == [
+            "missed_steps:m: the record holds no samples",
+            "torque_margin:m: the record holds no samples",
+        ]
         assert score.notes == ()
+
+
+def _single(speed: float) -> _WithColumns:
+    base = recording_from(
+        [0.001],
+        {
+            "signal:drv.step": [0.0],
+            "signal:drv.dir": [1.0],
+            "joint:spin.position": [0.3],
+            "joint:spin.velocity": [speed],
+            "signal:m.torque": [0.0],
+        },
+    )
+    return _WithColumns(base, [0.1])
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_single_sample_record_starts_its_span_there_when_at_rest() -> None:
+    # One sample at 1 ms (no interval): at rest at speed 0, so a start of 0 takes it: missed 0 (relative to itself),
+    # margin 0.40 - 0.1 = 0.30 at 1 ms. Moving (any speed above 0) it is not at rest: both unevaluable.
+    still = score_run(_no_block_case(), _single(0.0), ENDED, stepper_drives=(MOTOR,))
+    missed, margin = still.criteria
+    assert missed.measured == pytest.approx(0.0, abs=1e-12)
+    assert margin.measured == pytest.approx(0.30, abs=1e-12)
+    assert margin.worst_time == 0.001
+    moving = score_run(_no_block_case(), _single(1e-6), ENDED, stepper_drives=(MOTOR,))
+    for result in moving.criteria:
+        assert result.status == "error"
+        assert result.note is not None
+        assert result.note.endswith("no rest sample at or before the evaluation start 0 s")
