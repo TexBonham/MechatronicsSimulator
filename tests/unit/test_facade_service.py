@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -902,11 +903,23 @@ def test_a_refused_import_makes_no_folder_and_writes_no_file(tmp_path: Path) -> 
 
 
 @pytest.mark.req("FAC-021", "DES-051", "FAC-017")
-@pytest.mark.parametrize("reference", ["../outside/arm.stl", "file://../outside/arm.stl", "../outside/missing.stl"])
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "../outside/arm.stl",
+        "file://../outside/arm.stl",
+        "../outside/missing.stl",
+        "a://../../outside/arm.stl",
+        "file://{outside}/arm.stl",
+    ],
+)
 def test_a_mesh_outside_the_files_root_is_refused_before_it_is_looked_for(tmp_path: Path, reference: str) -> None:
     root = tmp_path / "root"
     root.mkdir()
+    # A folder named like a scheme: `a://../..` is a path through it to the root's parent, not a scheme to skip.
+    (root / "a:").mkdir()
     (tmp_path / "outside").mkdir()
+    reference = reference.format(outside=tmp_path / "outside")
     (tmp_path / "outside" / "arm.stl").write_bytes(b"")
     mesh = f'<visual><geometry><mesh filename="{reference}"/></geometry></visual>'
     (root / "two.urdf").write_text(DRAFT_URDF.replace("</inertial>", "</inertial>" + mesh), encoding="utf-8")
@@ -918,6 +931,29 @@ def test_a_mesh_outside_the_files_root_is_refused_before_it_is_looked_for(tmp_pa
         "urdf",
     )
     assert not (root / "two.yaml").exists()
+
+
+@pytest.mark.req("FAC-021", "DES-021")
+def test_a_package_mesh_is_left_to_the_importer_which_refuses_it(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    mesh = '<visual><geometry><mesh filename="package://../../outside/arm.stl"/></geometry></visual>'
+    (root / "two.urdf").write_text(DRAFT_URDF.replace("</inertial>", "</inertial>" + mesh), encoding="utf-8")
+    with pytest.raises(FacadeError, match="package://") as raised:
+        _files_facade(root).import_urdf(Path("two.urdf"), Path("two.yaml"), URDF_MATERIAL, "machined")
+    assert (raised.value.code, raised.value.requirement_id) == ("validation_failed", "DES-021")
+    assert not (root / "two.yaml").exists()
+
+
+@pytest.mark.req("FAC-021", "DES-051", "FAC-017")
+def test_a_file_mesh_inside_the_files_root_is_accepted(tmp_path: Path) -> None:
+    (tmp_path / "meshes").mkdir()
+    (tmp_path / "meshes" / "arm.stl").write_bytes(b"")
+    mesh = '<visual><geometry><mesh filename="file://meshes/arm.stl"/></geometry></visual>'
+    (tmp_path / "two.urdf").write_text(DRAFT_URDF.replace("</inertial>", "</inertial>" + mesh), encoding="utf-8")
+    result = _files_facade(tmp_path).import_urdf(Path("two.urdf"), Path("two.yaml"), URDF_MATERIAL, "machined")
+    assert result.notes == [f"arm visual mesh: {tmp_path / 'meshes' / 'arm.stl'}"]
+    assert (tmp_path / "two.yaml").is_file()
 
 
 @pytest.mark.req("FAC-010", "INT-034", "DES-035")
@@ -932,3 +968,39 @@ def test_validate_knows_the_fea_result_kind(tmp_path: Path) -> None:
     assert refused.kind == "fea_result"
     assert len(refused.errors) == 1
     assert "design_version" in refused.errors[0]
+
+
+def _case_elsewhere(folder: Path) -> Path:
+    """The cantilever reference case kept outside `test_cases/`, cut to 0.6 s, counting integrity from 0.5137 s."""
+    folder.mkdir(parents=True)
+    text = (ROOT / "test_cases" / "cantilever_beam" / "B1_cantilever.yaml").read_text(encoding="utf-8")
+    case = folder / "B1_cantilever.yaml"
+    case.write_text(text.replace("at: 6 s", "at: 0.6 s") + "integrity:\n  evaluate_from: 0.5137 s\n", encoding="utf-8")
+    return case
+
+
+def _served_load_case(facade: Facade, archive: Path) -> None:
+    run_id = facade.replay_open(archive).run_id
+    for file_format in ("json", "csv"):
+        served = facade.load_case(run_id, file_format).text
+        assert served == archive.with_name(f"{archive.stem}.load_case.{file_format}").read_text(encoding="utf-8")
+    data = json.loads(archive.with_name(f"{archive.stem}.load_case.json").read_text(encoding="utf-8"))
+    # TST-044: the first 1 ms sample at or after 0.5137 s is 0.514 s.
+    print(f"evaluate_from: expected the 0.514 s sample, exported {data['evaluate_from']!r} s")
+    assert data["evaluate_from"] == pytest.approx(0.514, abs=1e-12)
+
+
+@pytest.mark.req("FAC-013", "TST-044", "INT-032")
+def test_a_case_outside_the_repository_cases_serves_its_load_case(tmp_path: Path) -> None:
+    from mechsim.facade.service import default_services
+
+    facade = Facade(default_services(), tmp_path / "runs")
+    case = _case_elsewhere(tmp_path / "elsewhere")
+    archive = facade.run_case(case).archive
+    assert archive is not None
+    _served_load_case(facade, Path(archive))
+    suite_case = _case_elsewhere(tmp_path / "suite")
+    suite = facade.run_suite(suite_case.parent, out_dir=tmp_path / "suite_runs")
+    (run,) = suite.runs
+    assert run.archive is not None
+    _served_load_case(Facade(default_services(), tmp_path / "other"), Path(run.archive))

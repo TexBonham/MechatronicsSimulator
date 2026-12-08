@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ElementTree
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol, runtime_checkable
 
 import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, ValidationError
@@ -39,8 +39,8 @@ from mechsim.scoring.score import (
     suite_baseline,
 )
 from mechsim.testing.baseline import BaselineDiff, BaselineError, baseline_target_note, write_baseline
-from mechsim.testing.driver import ArchiveReader, RecordView, RunMetadata
-from mechsim.testing.runner import RunResult, Services, run_case, run_id, run_suite
+from mechsim.testing.driver import Archiver, ArchiveReader, RecordView, RunMetadata
+from mechsim.testing.runner import RunnerError, RunResult, Services, run_case, run_id, run_suite, suite_cases
 from mechsim.testing.schema import (
     ADAPTER_SETTING,
     DESIGNS_ROOT,
@@ -94,6 +94,28 @@ class FacadeServices:
     designs_root: Path = DESIGNS_ROOT
     live: LiveWiring | None = None
     files_root: Path = ROOT
+
+
+@runtime_checkable
+class RunFilesArchiver(Protocol):
+    """An archiver that records the files a run named (FAC-013, FAC-021): the design file under the run's designs root
+    and the case file the runner ran among the run's case files, never a root of its own."""
+
+    def for_run(self, designs_root: Path, case_files: Sequence[Path]) -> Archiver: ...
+
+
+def _for_run(runner: Services, case_files: Sequence[Path]) -> Services:
+    archiver: object = runner.archiver
+    if isinstance(archiver, RunFilesArchiver):
+        return replace(runner, archiver=archiver.for_run(runner.designs_root, case_files))
+    return runner
+
+
+def _suite_case_files(suite: Path) -> list[Path]:
+    try:
+        return suite_cases(suite)[1]
+    except (RunnerError, OSError):
+        return []
 
 
 def default_services() -> FacadeServices:
@@ -432,9 +454,13 @@ class _Replay:
     criteria: tuple[CriterionResult, ...]
 
 
+PACKAGE_SCHEME = "package://"
+
+
 def _mesh_files(urdf: Path) -> list[Path]:
     """Every mesh file a URDF references, resolved as the importer resolves it (relative to the URDF's folder,
-    `file://` stripped), read before the import so a mesh outside the files root is refused before it is looked for.
+    `file://` stripped; `package://`, the one scheme the importer knows and refuses, skipped, any other text a path
+    to confine, FAC-021), read before the import so a mesh outside the files root is refused before it is looked for.
     Malformed XML gives none: the importer reports it."""
     try:
         root = ElementTree.parse(urdf).getroot()
@@ -443,9 +469,11 @@ def _mesh_files(urdf: Path) -> list[Path]:
     found: list[Path] = []
     for mesh in root.iter("mesh"):
         reference = mesh.get("filename", "")
+        if reference.startswith(PACKAGE_SCHEME):
+            continue
         if reference.startswith("file://"):
             reference = reference[len("file://") :]
-        if reference != "" and "://" not in reference:
+        if reference != "":
             found.append(urdf.parent / reference)
     return found
 
@@ -806,7 +834,7 @@ class Facade:
         """One run through the runner, scored and archived under `out_dir` (the facade's runs folder by default).
         A run error is the summary's `error`, never an exception (FAC-014). With a listener and live wiring, rows
         stream as progress and decimated batches while the run goes (FAC-006, FAC-007)."""
-        runner = self._runner(design)
+        runner = _for_run(self._runner(design), [case])
         self._check_identity(case, runner.designs_root, seed, mode)
         live = self._services.live
         if listener is not None and live is not None:
@@ -834,7 +862,7 @@ class Facade:
             except BaselineError as error:
                 raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
         target = out_dir or self.runs_dir
-        run = run_suite(suite, self._runner(design), sets, target)
+        run = run_suite(suite, _for_run(self._runner(design), _suite_case_files(suite)), sets, target)
         text = report_text(run.score)
         entries = _diff_entries(run.diff)
         diff_text: str | None = None

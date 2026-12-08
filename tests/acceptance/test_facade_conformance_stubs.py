@@ -14,7 +14,7 @@ import shutil
 import threading
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -96,13 +96,10 @@ class Service:
         from mechsim.facade.core_wiring import CoreLiveWiring
         from mechsim.facade.server import serve
         from mechsim.facade.service import Facade, FacadeServices
-        from mechsim.testing.core_driver import RecordArchiver, RecordArchiveReader, core_services
+        from mechsim.testing.core_driver import RecordArchiveReader, core_services
 
-        # The archive records the case file it finds under the cases root (REC-013); a service over its own files
-        # root records its own cases, so the load case can read the case's evaluation start (FAC-013).
-        archiver = RecordArchiver(files_root / "designs", files_root / "test_cases")
         services = FacadeServices(
-            replace(core_services(files_root / "designs"), archiver=archiver),
+            core_services(files_root / "designs"),
             RecordArchiveReader(),
             files_root / "designs",
             CoreLiveWiring(),

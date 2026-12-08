@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import socket
@@ -482,3 +483,66 @@ def test_fea_import_usage_and_path_errors_exit_2(tmp_path: Path) -> None:
     code, _out, err = call(["fea-import", str(result), "--design", str(design), "--files-root", str(tmp_path / "x")])
     assert code == EXIT_ERROR
     assert "outside the files root" in err
+
+
+def _beam_elsewhere(root: Path, name: str, integrity: str | None) -> tuple[Path, Path]:
+    """The reference cantilever copied under `root`, outside every default root, as design `name`, with its case cut
+    to 0.2 s (the integrity table needs a recording, not the settled window) beside it."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    design = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    (folder / "design.yaml").write_text(design.replace("name: cantilever_beam", f"name: {name}"), encoding="utf-8")
+    if integrity is not None:
+        (folder / "integrity.yaml").write_text(integrity, encoding="utf-8")
+    case = (ROOT / "test_cases" / "cantilever_beam" / "B1_cantilever.yaml").read_text(encoding="utf-8")
+    case = case.replace("name: cantilever_beam", f"name: {name}").replace("at: 6 s", "at: 0.2 s")
+    (root / "B1_cantilever.yaml").write_text(case, encoding="utf-8")
+    return folder / "design.yaml", root / "B1_cantilever.yaml"
+
+
+RATED_MOUNT = (
+    "schema_version: 1\nchecks:\n  - check: fastener\n    parameters:\n      ratings:\n        bar_mount: 1 N\n"
+)
+
+
+@pytest.mark.req("INT-002", "INT-022", "INT-023", "FAC-013")
+def test_a_run_reads_the_integrity_file_beside_its_own_design_file(tmp_path: Path) -> None:
+    # The copy rates the mount at 1 N. The mount carries the bar's weight, w L = 7.70085 N/m x 1 m = 7.70 N (the case's
+    # own derivation: w L^4 / (8 E I) = 5.634768e-3 m with E I = 170.8333 N m^2 gives L = 1 m), as the mean reaction of
+    # the run, so its peak is at least 7.70 N > 1 N: the post-run row is flagged at the copy's limit 1 N and tier 1
+    # (on because the copy lists `fastener`) crosses. The shipped `integrity.yaml` lists no fastener check: a run that
+    # read it would carry no fastener row and no crossing.
+    design, case = _beam_elsewhere(tmp_path / "elsewhere", "cantilever_beam", RATED_MOUNT)
+    out = tmp_path / "out"
+    _code, text, err = call(["run", str(case), "--design", str(design), "--out", str(out)])
+    assert err == ""
+    assert "bar_mount fastener_load" in text
+    report = json.loads((out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    (fastener,) = [check for check in report["checks"] if check["check"] == "fastener"]
+    (row,) = fastener["rows"]
+    print(f"mount rating 1 N (the copy's), peak {row['value']} N against the weight 7.70 N")
+    assert (row["subject"], row["limit"], row["flags"]) == ("bar_mount", 1.0, ["fastener_margin_below_minimum"])
+    assert row["value"] >= 7.70085 * (1 - 1e-3)
+    shipped_out = tmp_path / "shipped"
+    shipped_case = tmp_path / "B1_cantilever.yaml"
+    shipped_case.write_bytes(case.read_bytes())
+    _code, text, err = call(["run", str(shipped_case), "--out", str(shipped_out)])
+    assert err == ""
+    assert "fastener_load" not in text
+    shipped = json.loads((shipped_out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    assert "fastener" not in [check["check"] for check in shipped["checks"]]
+
+
+@pytest.mark.req("INT-002", "INT-022")
+def test_a_design_of_a_new_name_gets_its_own_table_and_one_without_the_file_none(tmp_path: Path) -> None:
+    # Ruling 27: the table comes from `integrity.yaml` beside the design file, wherever that lies; no file, no table.
+    design, case = _beam_elsewhere(tmp_path / "named", "beam_copy", "schema_version: 1\n")
+    out = tmp_path / "out"
+    call(["run", str(case), "--design", str(design), "--out", str(out)])
+    report = json.loads((out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    assert [check["check"] for check in report["checks"]] == ["strength", "deflection"]
+    bare, bare_case = _beam_elsewhere(tmp_path / "bare", "beam_bare", None)
+    bare_out = tmp_path / "bare_out"
+    call(["run", str(bare_case), "--design", str(bare), "--out", str(bare_out)])
+    assert (bare_out / "B1-seed0.h5").is_file()
+    assert not (bare_out / "B1-seed0.integrity.json").exists()
