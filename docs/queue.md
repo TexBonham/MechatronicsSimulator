@@ -12,7 +12,9 @@ through the GitHub workflows, W-09). The hands-on test (`wip/06-human-test`) is 
 nothing. Briefs of record in `docs/briefs/round-06/`; worktrees `../MechatronicsSimulator-06-<letter>`.
 
 Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows ENG-053 to 056, PHY-038, DES-048 to 053, BLD-042,
-SIG-040, 041, LIB-036, 037, CTL-024, FW-032, 033 with strict stubs; milestones updated; reviewed, one fix round).
+SIG-040, 041, LIB-036, 037, CTL-024, FW-032, 033 with strict stubs; milestones updated; reviewed, one fix round);
+C1 (close-out, Python: SCO-031 span start, TST-027 baseline note, PHY-026 wording, two docstrings; reviewed, audit
+clean, one fix round; verified on the pushed head by CI).
 Reports filed: S (`report-s.md`: Renode runs the H7 reference platform with GPIO, encoder timer, PWM, ADC, USART and
 I2C exercised; the NUCLEO-G474RE has no Renode platform; a 1 ms lockstep step cost 31 to 37 ms of wall time, cause
 open), T (`report-t.md`: STEP import works on OCP with CoACD; recommended as an optional extra). Written, in review:
@@ -67,6 +69,21 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
+
+| # | Question | Ruling | Status |
+|---|---|---|---|
+| 1 | A1 review: ENG-053's implicit drag form and what the pendulum oracle measures. | The frozen-magnitude form F = -c abs(v_start) v_end (dissipative for any end velocity, exact for drag alone); the oracle is a point bob on a rigid drag-free link, amplitude the swing angle at the turning points, asserted with the scheme's own loss accounted for or on the second-order tier. | planned default |
+| 2 | A1 review: BLD-042's box area was the largest face, which overstates drag and favours G12. | Drag data is a coefficient with a scalar area or a shape whose projected area follows the motion (sphere, box by face areas, cylinder by angle to its axis); default coefficients proposed with their caveats in the row; the case payload gets drag from its shape the same way. | planned default; coefficients proposed for the gate |
+| 3 | C1: a record with one sample has no interval, so ruling 95's rest test could not be formed. | A lone sample is at rest when its step pin is idle and its speed is exactly 0 (the strictest reading of ruling 95); in the SCO-031 row. No shipped case records one sample. | planned default |
+| 4 | C1 review: the MuJoCo include check is a prefix match (`mujocolike.h` fires; bare `mj*.h` and path-prefixed includes do not). | The PHY-026 row says so, on purpose; widening the regex is the owner's call. | planned default; owner's call recorded |
+| 5 | C1 review: `--write-baseline` keeps a note's text, not its bytes (a block scalar is rewritten in the writer's style); an invalid existing target is refused before any case runs. | As the TST-027 row now states. | planned default |
+| 6 | Plan: the clearance rule INT-016 needs a distance query the other build-time rules do not. | Split from B2 into its own brief B3. | coordinator |
+| 7 | U: the CLI may import only facade modules (FAC-001, TST-034), so `import-urdf` could not be wired as a subcommand; brief F's `fea-import` has the same constraint. | One follow-up brief after U and F land adds both as facade methods with their CLI subcommands; a protocol addition, so it comes back to the owner as a contract change. Until then `python -m mechsim.design.urdf`. | planned default |
+| 8 | U: the design model has no mesh geometry kind. | Mesh references are kept in the import result and a header comment (DES-051); a link without collision primitives gets an open geometry, so the imported design is a draft until its geometry is stated. Mesh geometry stays out of milestone 4 (ADR 0002's later tier). | planned default |
+| 9 | A2 review of ADR 0017 (blocker and majors): the limit rule rebounds on the tier; contact read at the step's start gains energy; the Newton step's evaluation point; E10's re-solve; the constraint solve with a non-symmetric matrix; the start rule. | Fix round with these constraints: impulsive reactions are end-of-step velocity corrections that never enter the carried acceleration (ruling 43's inelastic landing on both tiers); unilateral elements are first order and L-stable at the step's end; ruling 66's energy oracle holds on the tier with no allowance; the residual at the predictor with the evaluation count stated; a symmetric system matrix preferred if it meets every oracle; a bounded start, the static start not required. | planned default; the owner reviews the ADR |
+| 10 | A2 review of ADR 0018 (majors): zero-fill against held values; eight reply slots against 32 outstanding; behaviour that differs from a real bus. | Fix round: the runtime holds what must persist and the firmware marks a write; one capacity invariant with a refused status, never silence; an unbound address is a no-acknowledge, read-only writes follow the part, and the sensor honours the control registers that gate its output from reset (so firmware that never configures the part reads no data in both modes). | planned default; the owner reviews the ADR |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 
