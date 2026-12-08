@@ -26,3 +26,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-V: CI short path, xdist, host build lock, content-hashed run cache (wip/06-v 7fe573e) | module-writer (opus), worktree | 204K | 76 calls |
 | 2026-12-08 | Invariant audit: V | invariant-auditor (sonnet) | 32K | 3 calls; clean, 3 minor |
 | 2026-12-08 | M4 review: V | Fable review (general-purpose) | 148K | 16 calls; accept with fixes; 2 major (PYTEST_ADDOPTS, dead store) |
+| 2026-12-08 | M4-B1: bearing life check, bearing and fastener grade data, gantry bearings (wip/06-b1 6d99f8e) | module-writer (opus), worktree | 343K | 162 calls (cap 150 overrun) |
