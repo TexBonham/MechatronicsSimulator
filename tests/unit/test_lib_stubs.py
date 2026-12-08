@@ -226,3 +226,17 @@ def test_lib_031() -> None:
     del data["parts"][0]["values"]["capacity"]
     data["parts"][0]["placeholders"] = []
     _refused(data, "must carry parameter 'capacity'")
+
+
+@pytest.mark.req("LIB-036")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_lib_036() -> None:
+    """The library ships a datasheet-backed serial IMU part; the analog stand-in is withdrawn."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("LIB-037")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_lib_037() -> None:
+    """The load-cell amplifier declares its digital output as schema fields."""
+    raise NotImplementedError

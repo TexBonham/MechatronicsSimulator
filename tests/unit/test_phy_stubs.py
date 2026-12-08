@@ -346,3 +346,10 @@ def test_phy_034_native_joint_drive_on_a_belt_shaft_moves_the_driven_joint() -> 
         physics.set_inputs(inputs)
         physics.step()
     assert physics.outputs().bodies[1].position[0] == pytest.approx(0.5 * 0.02, abs=1e-6)
+
+
+@pytest.mark.req("PHY-038")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_phy_038() -> None:
+    """The native adapter passes the integrator tier and static start to the engine and records both."""
+    raise NotImplementedError

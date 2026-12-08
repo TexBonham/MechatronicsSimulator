@@ -6,13 +6,13 @@ Sources: requirements doc "Instructions for the planning session" (milestone pla
 
 | | M1 | M2 | M3 | M4 | M5 |
 |---|---|---|---|---|---|
-| Goal | Rigid gantry model, controller runtime, tests G1-G4 | Sensors, fault injection, safety hardware | Rope swing, flexible members, structural checks | CAD import, FEA load export, Simscape and Fusion cross-checks | A second, different design proves the app is general |
-| Test cases | G1-G4; pendulum references (R-03) | G5-G11, G13, G14 | G12, G15, G16 (torque margin and missed steps per motor and part carried by the report, SCO-031, SCO-032, judged from the last rest at or before the evaluation start, 1 s since brief M3-GV (9 s before), with a before-span note per motor, rulings 91, 93) | Acceptance criteria 3 and 4 (G3, G12, G15 cross-checks) | Acceptance criterion 5 (two-joint arm, R-03) |
+| Goal | Rigid gantry model, controller runtime, tests G1-G4 | Sensors, fault injection, safety hardware | Rope swing, flexible members, structural checks | CAD import, FEA load export, Simscape and Fusion cross-checks by feature equalisation (M4-1). Runs over rounds 6 and 7 (owner 2026-12-08): round 6 physics, CAD, FEA and integrity; round 7 serial buses, the IMU with an anti-sway policy, emulated mode | A second, different design proves the app is general |
+| Test cases | G1-G4; pendulum references (R-03) | G5-G11, G13, G14 | G12, G15, G16 (torque margin and missed steps per motor and part carried by the report, SCO-031, SCO-032, judged from the last rest at or before the evaluation start, 1 s since brief M3-GV (9 s before), with a before-span note per motor, rulings 91, 93) | Acceptance criteria 3 and 4 (G3, G12, G15) shown by the import and export seams (URDF import, FEA load-case export and import, the MAT export of REC-017) and the analytical checks, with no direct Simscape or Fusion comparison (M4-1); G12 settle through air drag (round 6) and the anti-sway firmware policy on the IMU (round 7, ruling 4 of 2026-12-08) | Acceptance criterion 5 (two-joint arm, R-03) |
 | Engine | MuJoCo adapter (ADR 0004) | MuJoCo adapter (ADR 0004) | Own engine (native adapter); MuJoCo retired at the gate, 2026-11-15 (ADR 0004) | Own engine | Own engine |
 | Library components | Limit switches, encoders, step/dir drivers, UART operator link, power rail with E-stop relay | not set | not set | not set | Library as shipped, no new code (acceptance criterion 5) |
 | Integrity checks | None | None | Strength, deflection, buckling, fatigue, fastener, impact, resonance screening (ADR 0009); in-loop tier 1 and multi-segment beams; part of tier 2 (ADR 0010) | Bearing life; build-time rules: support spacing, cantilever ratio, clearance, misalignment binding, tip-over (ADR 0009); rest of tier 2 (ADR 0010) | None |
-| Other scope | Native controller runtime; designs/gantry and designs/pendulum; record, score, replay from archive; recorder streaming seam (invariant 9) | Fault fan-out, facade service and browser client, Windows CI (R1): done | Rope model ADR 0016 (P4, round 5 ruling 2); transmission (belt) compliance in the physics model (round 4 ruling 35), G6 re-derived | Emulated mode on Renode; Renode transport ADR (C6); I2C and SPI peripheral modes in the chip vocabulary and signal layer (round 4 ruling 2), serial sensors drop their analog stand-in | designs/<name>/ and test_cases/<name>/, data only |
-| Gate | G1-G4 and pendulum references pass on the MuJoCo adapter; Windows joins CI (R1) | Listed G cases pass | Listed G cases pass; G12 limits and minimum safety factor not set (owed by gantry team). On the sourced parts (brief M3-GV, 2026-11-15): G15 safety factors pass (rail_x 37.96, rail_y 24.04, neither rail flagged) and both settled-deflection criteria pass against targets re-derived for the 2040 section (brief M3-GV2: 1.4541401e-5 and 5.2288134e-5 m, measured 1.45415e-5 and 5.22721e-5 m; ACC-029 and ACC-030 converted on the 10-substep record, ruling 103); G12 settle still fails (no swing damping); G16 passes nominally, and its NEMA 17 lift run stalls at 7.43 s (margin -0.308 N m) on the published curve's 60 rpm point (0.30 N m); design finding (ruling 99 (e)): the lift belt carries 55.5 N in G15 (63.5 N on the sizing rule) against the GT2 6 mm working tension 26.2 N, no GT2 width up to 12 mm covers it, the 6 mm belt stays flagged (`docs/gantry-team-inputs.md`) | Criteria 3 and 4 as analytical checks (architecture doc, Validation); tolerances not set | Second design builds and tests with library and data files only |
+| Other scope | Native controller runtime; designs/gantry and designs/pendulum; record, score, replay from archive; recorder streaming seam (invariant 9) | Fault fan-out, facade service and browser client, Windows CI (R1): done | Rope model ADR 0016 (P4, round 5 ruling 2); transmission (belt) compliance in the physics model (round 4 ruling 35), G6 re-derived | URDF import now (bodies, joints, mass properties, mesh references), STEP after the dependency spike's decision (M4-2); air drag on the payload and rope, air density as environment data (M4-7); the engine carry items of M4-6: E9 proper (efficiency at the step's end rate), the static start (round 5 ruling 87), engine step performance, the second-order integrator tier (round 5 ruling 21); round 7: emulated mode on Renode; Renode transport ADR (C6); I2C and SPI peripheral modes in the chip vocabulary and signal layer (round 4 ruling 2), serial sensors drop their analog stand-in | designs/<name>/ and test_cases/<name>/, data only |
+| Gate | G1-G4 and pendulum references pass on the MuJoCo adapter; Windows joins CI (R1) | Listed G cases pass | Listed G cases pass; G12 limits and minimum safety factor not set (owed by gantry team). On the sourced parts (brief M3-GV, 2026-11-15): G15 safety factors pass (rail_x 37.96, rail_y 24.04, neither rail flagged) and both settled-deflection criteria pass against targets re-derived for the 2040 section (brief M3-GV2: 1.4541401e-5 and 5.2288134e-5 m, measured 1.45415e-5 and 5.22721e-5 m; ACC-029 and ACC-030 converted on the 10-substep record, ruling 103); G12 settle still fails (no swing damping); G16 passes nominally, and its NEMA 17 lift run stalls at 7.43 s (margin -0.308 N m) on the published curve's 60 rpm point (0.30 N m); design finding (ruling 99 (e)): the lift belt carries 55.5 N in G15 (63.5 N on the sizing rule) against the GT2 6 mm working tension 26.2 N, no GT2 width up to 12 mm covers it, the 6 mm belt stays flagged (`docs/gantry-team-inputs.md`) | Criteria 3 and 4 by the import and export seams and the analytical checks (M4-1; architecture doc, Validation); no direct Simscape or Fusion comparison; the matching tolerances not set (owed by gantry team) | Second design builds and tests with library and data files only |
 
 Tier 2 split between M3 and M4: M3 yield offset and rope snap, M4 buckling collapse and fastener break (ADR 0010
 amendment 2026-11-11, round 5 ruling 3; owner confirms at the gate).
@@ -45,15 +45,29 @@ are the record as it stood at the gate.
 
 Gated on the criteria, not a date.
 
+## After milestone 5: fidelity items
+
+Assigned here by ruling 8 of 2026-12-08 (`docs/briefs/round-06/plan.md`) under M4-6: kept, not dropped, and taken up
+by the next milestone that needs them.
+
+| Item | Source | Reason it waits |
+|---|---|---|
+| Full two-way coupling of a carried load (the carried body riding the deflected member, its back-reaction on the member) | Round 5 rulings 69, 70; ENG-052, PHY-035 | Assigned past milestone 4 by M4-6; the one-way load path and its validity flag (ENG-052) stand meanwhile |
+| True stick friction | Round 5 ruling 38 | Assigned past milestone 4 by M4-6 |
+| INT-005 plate theory | M4-6; INT-005 | Assigned past milestone 4 by M4-6 |
+| Two-axis bending with the torsion lock | Round 5 rulings 65, 33; M4-6 | In milestone 4 only if a milestone 4 case needs it (M4-6); none does (plan assumption 9) |
+| STEP import, if the owner declines it for milestone 4 | M4-2; DES-017 to DES-020, DES-023, LIB-028 | Decided after the dependency spike (brief T); URDF import carries criterion 3's CAD seam meanwhile |
+
 ## Open values owed by the gantry team
 
-From `docs/rulings/2026-11-02-planning-rulings.md`, "Still open":
+From `docs/rulings/2026-11-02-planning-rulings.md`, "Still open". Answers from `docs/gantry-team-inputs.md` (gantry
+team 2026-11-11).
 
-| Value | Where it bites (source) |
-|---|---|
-| STM32 part, after the peripheral smoke test | M4 emulated mode (architecture doc Risks) |
-| Encoder placement | Design parameter, both supported (Decisions log row 14) |
-| Flexible members, sections, static or dynamic 1 cm target | M3; planning default: rails flexible, static target, dynamic reported (Decisions log row 17) |
-| Workspace dimensions and rated load | G15, G16 use rated load; design-load rule |
-| Swing angle and settle time limits for G12; minimum safety factor | G12 and G15 pass criteria |
-| New-target-during-move and lift-while-moving policies | G13 "defined policy" |
+| Value | Where it bites (source) | Status |
+|---|---|---|
+| STM32 part, after the peripheral smoke test | M4 emulated mode (architecture doc Risks) | Answered 2026-11-11: NUCLEO-G474RE (STM32G474RE), pending the milestone 4 smoke test; target flags open |
+| Encoder placement | Design parameter, both supported (Decisions log row 14) | See `docs/gantry-team-inputs.md` |
+| Flexible members, sections, static or dynamic 1 cm target | M3; planning default: rails flexible, static target, dynamic reported (Decisions log row 17) | See `docs/gantry-team-inputs.md` |
+| Workspace dimensions and rated load | G15, G16 use rated load; design-load rule | Answered 2026-11-11: rated load 10 lb = 4.536 kg (overload 5.216 kg); workspace 0.5 m, 0.5 m, lift 0.5 m |
+| Swing angle and settle time limits for G12; minimum safety factor | G12 and G15 pass criteria | Minimum safety factor answered 2026-11-11: 1.5, in the design; G12 limits still open (0.1 rad, 5 s placeholders) |
+| New-target-during-move and lift-while-moving policies | G13 "defined policy" | See `docs/gantry-team-inputs.md` |

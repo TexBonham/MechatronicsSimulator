@@ -61,6 +61,8 @@ proposed <value>)".
 | LIB-033 | No pint quantity or unit string shall be reachable from a loaded component type's parameter values. | Ruling L5; ADR 0012, Consequences | phase 1 | unit | n/a |
 | LIB-034 | A part of a type whose ratings require a torque-speed curve shall carry one that starts at speed 0 with the part's holding torque, speeds strictly increasing; above the last speed no torque is available. | Queue, rulings during milestone 1 wave 1 (catalog alignment: holding torque alone stalls any motion above zero speed) | M1 | unit | n/a |
 | LIB-035 | A compliant transmission type (belt_pulley, lead_screw) shall take `damping_ratio`, the damping ratio of its driven mode on its own stiffness at the driven subtree's build-time mass (ruling 80; dimensionless in [0, 1), tier compliant, default 0: undamped), overridable per instance like its other parameters; a value given as an open parameter is range-checked when resolved, and the build refuses one outside [0, 1) (BLD-041). | Rulings 78, 80 (round 5); briefs M3-D2 item 2, M3-D2b | M3 | unit | n/a |
+| LIB-036 | The library shall ship a serial IMU part, a real datasheet-backed part, whose register map, resolution, noise, delay and sample rate are catalog data; the IMU's analog stand-in is withdrawn. | Round 4 ruling 2; M4-4, M4-5 (`docs/queue.md`); Requirements doc, Component library requirements (Sensors row) | M4 | unit | n/a |
+| LIB-037 | The load-cell amplifier type shall declare its digital output (data rate, resolution, clocked serial interface) as schema fields. | Round 5 ruling 102 (open item); Requirements doc, Component library requirements (Sensors row) | M4 | unit | n/a |
 
 ## Open parameters
 
