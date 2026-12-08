@@ -13,5 +13,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-S: Renode peripheral smoke test, read-only (`docs/briefs/round-06/report-s.md`) | firmware-builder (sonnet) | 140K | 45 calls |
 | 2026-12-08 | M4-A2: ADR 0017 second-order tier, ADR 0018 serial buses (wip/06-a2 a396d09) | general-purpose (opus), worktree | 210K | 43 calls |
 | 2026-12-08 | M4-A1 fix round (review findings), landed on the round branch | general-purpose (opus), resumed | ~7K | 5 calls |
-| 2026-12-08 | M4-P1: engine step profile, read-only (`docs/briefs/round-06/report-p1.md`) | general-purpose (opus) | pending usage | cap 40 |
+| 2026-12-08 | M4-P1: engine step profile, read-only (`docs/briefs/round-06/report-p1.md`) | general-purpose (opus) | 178K | 48 calls (cap 40 overrun) |
 | 2026-12-08 | M4-C1: close-out, Python (wip/06-c1 4117999) | module-writer (opus), worktree | 162K | 45 calls |
