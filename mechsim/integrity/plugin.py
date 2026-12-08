@@ -246,7 +246,8 @@ class JointLoads:
 class BearingPart:
     """A catalog bearing part's ratings (LIB-038), SI: C and C0 (N), the axial factor Y, roller (life exponent 10/3)
     or ball (3), `rating_distance` 0 for a bearing rated per million revolutions else the travel (m) a linear guide's
-    C is rated for, and the rolling diameter (m) a wheel or roller rolls on a rail with (None: not given)."""
+    C is rated for, and the rolling diameter (m) a wheel or roller rolls on a rail with (None: not given). A radial
+    ball bearing's factor table: `static_factor` f0 and `load_factors` rows (f0 Fa / C0r, e, X, Y), empty without."""
 
     name: str
     dynamic_rating: float
@@ -255,10 +256,18 @@ class BearingPart:
     roller: bool = False
     rating_distance: float = 0.0
     rolling_diameter: float | None = None
+    static_factor: float = 0.0
+    load_factors: tuple[tuple[float, float, float, float], ...] = ()
 
     @classmethod
-    def from_values(cls, name: str, values: Mapping[str, float | bool]) -> BearingPart:
-        """From a resolved catalog part's values; a missing or non-positive C or C0 is an `IntegrityError`."""
+    def from_values(
+        cls,
+        name: str,
+        values: Mapping[str, float | bool],
+        load_factors: tuple[tuple[float, float, float, float], ...] = (),
+    ) -> BearingPart:
+        """From a resolved catalog part's values and its factor table rows (f0 Fa / C0r, e, X, Y); a missing or
+        non-positive C or C0 is an `IntegrityError`, and so is a table without a positive f0."""
         ratings: list[float] = []
         for key in ("dynamic_load_rating", "static_load_rating"):
             value = values.get(key)
@@ -271,6 +280,9 @@ class BearingPart:
         rolling: float | None = None
         if isinstance(diameter, float):
             rolling = diameter
+        factor = float(values.get("static_factor", 0.0))
+        if len(load_factors) > 0 and not factor > 0.0:
+            raise IntegrityError(f"bearing part {name!r}: a factor table needs a positive static_factor (INT-013)")
         return cls(
             name,
             ratings[0],
@@ -279,6 +291,8 @@ class BearingPart:
             values.get("roller", False) is True,
             float(distance),
             rolling,
+            factor,
+            tuple(load_factors),
         )
 
     def exponent(self) -> float:

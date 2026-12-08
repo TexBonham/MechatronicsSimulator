@@ -211,6 +211,44 @@
       "title": "FlagParameter",
       "type": "object"
     },
+    "LoadFactorPoint": {
+      "additionalProperties": false,
+      "description": "One row of a radial ball bearing's factor table (LIB-038, INT-013): at `ratio` = f0 Fa / C0r the limit e of\nFa / Fr, and the factors X, Y of P = X Fr + Y Fa used above it (dimensionless).",
+      "properties": {
+        "e": {
+          "description": "Limit of Fa / Fr at or below which P = Fr",
+          "exclusiveMinimum": 0.0,
+          "title": "E",
+          "type": "number"
+        },
+        "ratio": {
+          "description": "f0 Fa / C0r of this row",
+          "minimum": 0.0,
+          "title": "Ratio",
+          "type": "number"
+        },
+        "x": {
+          "description": "Radial factor X above e",
+          "minimum": 0.0,
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "description": "Axial factor Y above e",
+          "minimum": 0.0,
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ratio",
+        "e",
+        "x",
+        "y"
+      ],
+      "title": "LoadFactorPoint",
+      "type": "object"
+    },
     "MassFromGeometry": {
       "additionalProperties": false,
       "properties": {
@@ -353,6 +391,23 @@
           ],
           "default": null,
           "title": "Description"
+        },
+        "load_factor_table": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/LoadFactorPoint"
+              },
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A bearing part's e, X, Y by f0 Fa / C0r, ratios strictly increasing (LIB-038, INT-013)",
+          "title": "Load Factor Table"
         },
         "name": {
           "pattern": "^[a-z][a-z0-9_]*$",

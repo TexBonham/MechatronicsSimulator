@@ -87,7 +87,14 @@ REQUIRED_BY_CATEGORY: dict[str, tuple[str, ...]] = {
     "payload": ("mass",),
     "end_effector": ("capacity",),
     "rope": ("axial_stiffness", "damping", "mass_per_length", "rest_length"),
-    "bearing": ("dynamic_load_rating", "static_load_rating", "axial_factor", "roller", "rating_distance"),
+    "bearing": (
+        "dynamic_load_rating",
+        "static_load_rating",
+        "axial_factor",
+        "static_factor",
+        "roller",
+        "rating_distance",
+    ),
     "fastener": ("proof_load", "ultimate_load", "stress_area"),
 }
 # A catalog part carrying all of these is a member section a flexible body may take (LIB-030).
@@ -403,6 +410,16 @@ class TorqueSpeedPoint(StrictModel):
         return value
 
 
+class LoadFactorPoint(StrictModel):
+    """One row of a radial ball bearing's factor table (LIB-038, INT-013): at `ratio` = f0 Fa / C0r the limit e of
+    Fa / Fr, and the factors X, Y of P = X Fr + Y Fa used above it (dimensionless)."""
+
+    ratio: float = Field(ge=0.0, description="f0 Fa / C0r of this row")
+    e: float = Field(gt=0.0, description="Limit of Fa / Fr at or below which P = Fr")
+    x: float = Field(ge=0.0, description="Radial factor X above e")
+    y: float = Field(ge=0.0, description="Axial factor Y above e")
+
+
 class PartEntry(StrictModel):
     """A catalog part as written in the file: values are unit strings or flags, resolved by `CatalogPart.resolve`."""
 
@@ -414,6 +431,21 @@ class PartEntry(StrictModel):
     values: dict[str, Annotated[str, WithJsonSchema(_QUANTITY_SCHEMA)] | bool]
     placeholders: list[Name] = Field(default_factory=list)
     torque_speed_curve: list[TorqueSpeedPoint] | None = Field(default=None, min_length=2)
+    load_factor_table: list[LoadFactorPoint] | None = Field(
+        default=None,
+        min_length=2,
+        description="A bearing part's e, X, Y by f0 Fa / C0r, ratios strictly increasing (LIB-038, INT-013)",
+    )
+
+    @field_validator("load_factor_table")
+    @classmethod
+    def _increasing_ratio(cls, value: list[LoadFactorPoint] | None) -> list[LoadFactorPoint] | None:
+        if value is None:
+            return None
+        for earlier, later in itertools.pairwise(value):
+            if later.ratio <= earlier.ratio:
+                raise ValueError("load_factor_table ratios must be strictly increasing")
+        return value
 
     @field_validator("torque_speed_curve")
     @classmethod
@@ -440,6 +472,7 @@ class CatalogPart(StrictModel):
     values: dict[str, float | bool]
     placeholders: list[Name]
     torque_speed_curve: list[TorqueSpeedPoint] | None
+    load_factor_table: list[LoadFactorPoint] | None = None
 
     @classmethod
     def resolve(
@@ -476,6 +509,7 @@ class CatalogPart(StrictModel):
             "values": _resolve_values(entry, component, raw_values),
             "placeholders": list(entry.placeholders),
             "torque_speed_curve": entry.torque_speed_curve,
+            "load_factor_table": entry.load_factor_table,
         }
 
     def parameter_values(self) -> dict[str, float | bool]:
@@ -513,6 +547,12 @@ def _resolve_values(
     if component.ratings.torque_speed_curve == "none" and entry.torque_speed_curve is not None:
         raise ValueError(f"part {entry.name!r}: type {component.name!r} takes no torque_speed_curve")
     _check_curve_start(entry, component, resolved)
+    if entry.load_factor_table is not None:
+        if component.category != "bearing":
+            raise ValueError(f"part {entry.name!r}: type {component.name!r} takes no load_factor_table (LIB-038)")
+        factor = resolved.get("static_factor")
+        if not isinstance(factor, float) or factor <= 0.0:
+            raise ValueError(f"part {entry.name!r}: a load_factor_table needs a positive static_factor f0 (LIB-038)")
     return resolved
 
 

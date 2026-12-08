@@ -1,7 +1,9 @@
 # Rolling bearing (LIB-038): the ISO 281 ratings the bearing life check reads (INT-013). A design declares bearings on
 # its joints (`joints[].bearings`, DES-054) by naming a part here. `dynamic_load_rating` C and `static_load_rating` C0;
-# `axial_factor` Y of P = X Fr + Y Fa with X = 1 (0 when the datasheet gives none: the axial share is then left out
-# of P); `roller` true for a roller bearing (life exponent 10/3), false for a ball bearing (3); `rating_distance` 0
+# `axial_factor` Y of P = X Fr + Y Fa with X = 1 for a part without a factor table (0 when the datasheet gives none:
+# the axial share is then left out of P and the check flags `axial_load_not_counted`); `static_factor` f0 and
+# `load_factor_table` (rows of f0 Fa / C0r with e, X, Y, linear between rows, held at the end rows outside them) for a
+# radial ball bearing: P = Fr at Fa / Fr <= e, else X Fr + Y Fa (ISO 281 dynamic equivalent load); `roller` true for a roller bearing (life exponent 10/3), false for a ball bearing (3); `rating_distance` 0
 # for a rotary bearing rated per million revolutions, else the travel a linear guide's C is rated for (50 km for a
 # ball guide); `rolling_diameter` (tier `rolling`) the diameter a wheel or roller rolls on a rail with, so a prismatic
 # joint's travel gives its revolutions. Every part cites its datasheet in `source`; values not on the datasheet are
@@ -27,6 +29,11 @@ types:
         minimum: "0"
         default: "0"
         sweepable: false
+      - name: static_factor
+        dimension: dimensionless
+        minimum: "0"
+        default: "0"
+        sweepable: false
       - name: roller
         kind: flag
         default: false
@@ -43,7 +50,7 @@ types:
         sweepable: false
     tiers:
       - name: rated
-        parameters: [dynamic_load_rating, static_load_rating, axial_factor, roller, rating_distance]
+        parameters: [dynamic_load_rating, static_load_rating, axial_factor, static_factor, roller, rating_distance]
       - name: rolling
         parameters: [rolling_diameter]
     mechanical:
@@ -79,14 +86,26 @@ parts:
       https://plytix-files.com/api/v1.1/file/public_files/pim/assets/8f/b1/02/66/6602b18f974b5800018ecc4d/texts/a1/dd/35/68/6835dda1689258bfa46eca47/V-Slot%20Wheel%20-%20Drawing.pdf:
       crest diameter 23.9 mm, chamfer root diameter 19.6 mm; the wheel runs on the slot's flanks along its chamfers, and
       no contact diameter is stated, so the chamfers' mid diameter (19.6 + 23.9) / 2 = 21.75 mm is taken (placeholder).
+      Factors e, X, Y (radial internal clearance CN, normal fits) from Schaeffler TPI 165 "Deep Groove Ball Bearings,
+      FAG Generation C", https://docs.rs-online.com/fb28/A700000015028021.pdf, page 7, table "Factors e, X and Y" by
+      f0 Fa / C0r 0.3 to 6; Ooznest gives no f0, so the Schaeffler 625-2Z's
+      f0 12.4 (same 5 x 16 x 5 mm deep groove ball bearing, datasheet below) is taken (placeholder).
     values:
       dynamic_load_rating: "1472.36 N"
       static_load_rating: "542.68 N"
       axial_factor: "0"
+      static_factor: "12.4"
       roller: false
       rating_distance: "0 m"
       rolling_diameter: "21.75 mm"
-    placeholders: [axial_factor, rolling_diameter]
+    placeholders: [static_factor, rolling_diameter]
+    load_factor_table:
+      - {ratio: 0.3, e: 0.22, x: 0.56, y: 2.0}
+      - {ratio: 0.5, e: 0.24, x: 0.56, y: 1.8}
+      - {ratio: 0.9, e: 0.28, x: 0.56, y: 1.58}
+      - {ratio: 1.6, e: 0.32, x: 0.56, y: 1.4}
+      - {ratio: 3.0, e: 0.36, x: 0.56, y: 1.2}
+      - {ratio: 6.0, e: 0.43, x: 0.56, y: 1.0}
   - name: schaeffler_625_2z
     type: bearing
     tier: rated
@@ -95,14 +114,25 @@ parts:
     source: >-
       Schaeffler datasheet 625-2Z (Schaeffler ID 0383909140000), https://docs.rs-online.com/adf5/A700000009422811.pdf:
       d 5 mm, D 16 mm, B 5 mm, "Cr 1.735 N Basic dynamic load rating, radial" (German thousands separator: 1735 N),
-      "C0r 671 N Basic static load rating, radial"; no axial factor given.
+      "C0r 671 N Basic static load rating, radial", "f0 12,4 Calculation factor". Factors e, X, Y (radial internal clearance
+      CN, normal fits) from Schaeffler TPI 165 "Deep Groove Ball Bearings,
+      FAG Generation C", https://docs.rs-online.com/fb28/A700000015028021.pdf, page 7, table "Factors e, X and Y" by
+      f0 Fa / C0r 0.3 to 6.
     values:
       dynamic_load_rating: "1735 N"
       static_load_rating: "671 N"
       axial_factor: "0"
+      static_factor: "12.4"
       roller: false
       rating_distance: "0 m"
-    placeholders: [axial_factor]
+    placeholders: []
+    load_factor_table:
+      - {ratio: 0.3, e: 0.22, x: 0.56, y: 2.0}
+      - {ratio: 0.5, e: 0.24, x: 0.56, y: 1.8}
+      - {ratio: 0.9, e: 0.28, x: 0.56, y: 1.58}
+      - {ratio: 1.6, e: 0.32, x: 0.56, y: 1.4}
+      - {ratio: 3.0, e: 0.36, x: 0.56, y: 1.2}
+      - {ratio: 6.0, e: 0.43, x: 0.56, y: 1.0}
   - name: hiwin_mgn12h
     type: bearing
     tier: rated

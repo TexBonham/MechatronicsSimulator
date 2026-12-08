@@ -49,7 +49,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   damping (strain-rate, N s), mass_per_length, breaking_tension, rest_length are required; breaking_tension in tier
   `breaking`). Plugins point at `mechsim.builder.structure`.
 - Milestone 4 integrity data (LIB-038, LIB-039, brief M4-B1): `bearing` (category bearing, `BEARING_PARAMETERS`; tier
-  `rated` C, C0, axial_factor, roller flag, rating_distance (0: per million revolutions); tier `rolling` adds
+  `rated` C, C0, axial_factor, static_factor f0 (0: not given), roller flag, rating_distance (0: per million revolutions); part-level `load_factor_table` (`LoadFactorPoint` ratio f0 Fa / C0r, e, x, y; bearing category only, ratios increasing, needs f0 > 0); tier `rolling` adds
   rolling_diameter; parts cite datasheet URLs in `source`), `fastener_grade` (category fastener,
   `FASTENER_GRADE_PARAMETERS`: proof_load, ultimate_load, stress_area, pitch; ISO 898-1 classes 4.6 to 12.9, M3 to
   M10). Plugins point at the integrity checks that read them.
@@ -62,4 +62,4 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 | Facets | schema.py | 210 |
 | ComponentType | schema.py | 283 |
 | CatalogPart | schema.py | 391 |
-| CatalogFile | schema.py | 561 |
+| CatalogFile | schema.py | 601 |

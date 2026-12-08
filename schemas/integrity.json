@@ -43,11 +43,18 @@
           "title": "Minimum Repetitions"
         },
         "minimum_static_safety": {
-          "default": 1.0,
-          "description": "Least static safety factor s0 = C0 / max P (ISO 76; default 1, ball bearings, normal operation).",
-          "exclusiveMinimum": 0.0,
-          "title": "Minimum Static Safety",
-          "type": "number"
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least static safety factor s0 = C0 / max P (ISO 76); absent: 1 for ball parts, 1.5 for roller parts (normal operation).",
+          "title": "Minimum Static Safety"
         }
       },
       "title": "BearingParameters",

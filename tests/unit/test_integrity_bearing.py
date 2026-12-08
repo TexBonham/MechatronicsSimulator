@@ -14,12 +14,15 @@ from ruamel.yaml import YAML
 
 from mechsim.design.schema import DesignError, load_design
 from mechsim.integrity.checks.bearing import (
+    AXIAL_FLAG,
     LIFE_FLAG,
     NOT_EVALUATED,
     STATIC_FLAG,
+    STATIC_NOT_EVALUATED,
     Bearing,
     BearingParameters,
     equivalent_load,
+    equivalent_loads,
     shares,
 )
 from mechsim.integrity.checks.fastener import Fastener, FastenerGrade, FastenerParameters, rating
@@ -27,6 +30,7 @@ from mechsim.integrity.config import parse_config
 from mechsim.integrity.inputs import JOINT_POSITIONS, REACTION_FORCE, REACTION_MOMENT, bearing_sets
 from mechsim.integrity.plugin import BearingPart, BearingSet, CheckResult, IntegrityError, JointLoads, RunInputs
 from mechsim.library.registry import RegistryError, default_registry, fastener_grade_name
+from mechsim.library.schema import CatalogPart, ComponentType, PartEntry
 from mechsim.testing.schema import ROOT
 
 PART = BearingPart("part", 1000.0, 600.0)
@@ -242,6 +246,163 @@ def test_the_moment_is_taken_about_the_bearings_centroid() -> None:
     assert residual[0, 3:] == pytest.approx([5.0, 0.0, 0.0], abs=1e-12)
 
 
+@pytest.mark.req("INT-013")
+def test_a_prismatic_joint_drops_its_axial_force_at_the_joint_origin_before_moving_to_the_centroid() -> None:
+    # Prismatic joint along x, bearings at (+-0.05, 0.2, 0): centroid c = (0, 0.2, 0). A purely axial reaction
+    # F = (100, 0, 0) at the joint origin with no moment is travel: removed at the origin it leaves no force and no
+    # moment, so every bearing carries 0. Moving it to c first would make M_c = -c x F = (0, 0, 20) N m, shared as
+    # +-20 / (2 x 0.05) = +-200 N along y: the drive force wrongly loading the bearings.
+    bearings = BearingSet(
+        joint="slide",
+        joint_type="prismatic",
+        axis=(1.0, 0.0, 0.0),
+        names=("left", "right"),
+        parts=(PART, PART),
+        positions=np.array([[-0.05, 0.2, 0.0], [0.05, 0.2, 0.0]]),
+        axes=np.tile([0.0, 0.0, 1.0], (2, 1)),
+        turns=(1.0, 1.0),
+        force=np.array([[100.0, 0.0, 0.0]]),
+        moment=np.zeros((1, 3)),
+        coordinate=np.zeros(1),
+    )
+    forces, residual = shares(bearings)
+    for share in forces:
+        assert share[0] == pytest.approx([0.0, 0.0, 0.0], abs=1e-12)
+    assert residual[0] == pytest.approx(np.zeros(6), abs=1e-12)
+
+
+@pytest.mark.req("INT-013")
+def test_a_revolute_joint_drops_its_axial_moment_at_the_joint_origin_and_shares_the_rest_by_statics() -> None:
+    # Revolute joint about z, bearings at (0.1, 0, 0) and (0.3, 0, 0), F_y = 10 N at the origin, no moment. Statics of
+    # the two supports: f_1 + f_2 = 10 and the moment about z at the origin 0.1 f_1 + 0.3 f_2 = 0, so f_2 = -5 N and
+    # f_1 = 15 N. The free moment about z is removed at the origin (here 0); about the centroid c = (0.2, 0, 0) the
+    # load has M_c = -c x F = (0, 0, -2) N m, which the off-axis bearings must carry. Dropping the axial component of
+    # M_c instead would give 5 and 5.
+    bearings = BearingSet(
+        joint="turntable",
+        joint_type="revolute",
+        axis=(0.0, 0.0, 1.0),
+        names=("inner", "outer"),
+        parts=(PART, PART),
+        positions=np.array([[0.1, 0.0, 0.0], [0.3, 0.0, 0.0]]),
+        axes=np.tile([0.0, 0.0, 1.0], (2, 1)),
+        turns=(1.0, 1.0),
+        force=np.array([[0.0, 10.0, 0.0]]),
+        moment=np.zeros((1, 3)),
+        coordinate=np.zeros(1),
+    )
+    forces, residual = shares(bearings)
+    assert forces[0][0] == pytest.approx([0.0, 15.0, 0.0], abs=1e-12)
+    assert forces[1][0] == pytest.approx([0.0, -5.0, 0.0], abs=1e-12)
+    assert residual[0] == pytest.approx(np.zeros(6), abs=1e-12)
+
+
+SCHAEFFLER = "schaeffler_625_2z"
+
+
+def _catalog_part(name: str) -> BearingPart:
+    found = default_registry().part(name)
+    table = tuple((point.ratio, point.e, point.x, point.y) for point in found.load_factor_table or ())
+    return BearingPart.from_values(name, found.values, table)
+
+
+def _loads(part: BearingPart, radial_load: float, axial_load: float) -> float:
+    (value,) = equivalent_loads(np.array([[radial_load, 0.0, axial_load]]), np.array([0.0, 0.0, 1.0]), part)
+    return float(value)
+
+
+@pytest.mark.req("INT-013", "LIB-038")
+def test_the_factor_table_gives_the_iso_281_equivalent_load_of_the_shipped_ball_bearing() -> None:
+    # Schaeffler 625-2Z: C0r = 671 N, f0 = 12.4; table (CN) rows f0 Fa / C0r -> (e, X, Y): 0.9 -> (0.28, 0.56, 1.58),
+    # 1.6 -> (0.32, 0.56, 1.4). P = Fr at Fa / Fr <= e, else X Fr + Y Fa.
+    part = _catalog_part(SCHAEFFLER)
+    # F_a = 0: P = F_r, as without a table.
+    assert _loads(part, 80.0, 0.0) == 80.0
+    # Tabulated row 0.9: F_a = 0.9 x 671 / 12.4 = 48.70 N. With F_r = 200 N, F_a / F_r = 0.2435 <= 0.28: P = F_r.
+    tabulated = 0.9 * 671.0 / 12.4
+    assert _loads(part, 200.0, tabulated) == 200.0
+    # With F_r = 100 N, F_a / F_r = 0.487 > 0.28: P = 0.56 x 100 + 1.58 x 48.70 = 132.95 N (the row's own numbers).
+    assert _loads(part, 100.0, tabulated) == pytest.approx(0.56 * 100.0 + 1.58 * tabulated, rel=1e-15)
+    # Interpolated, f0 Fa / C0r = 1.25 (half way between 0.9 and 1.6): e = 0.30, X = 0.56, Y = 1.58 - 0.18 / 2 = 1.49;
+    # F_a = 1.25 x 671 / 12.4 = 67.64 N, F_r = 100 N: F_a / F_r = 0.676 > 0.30, P = 56 + 1.49 x 67.64 = 156.785 N.
+    between = 1.25 * 671.0 / 12.4
+    assert _loads(part, 100.0, between) == pytest.approx(56.0 + 1.49 * between, rel=1e-14)
+    assert 56.0 + 1.49 * between == pytest.approx(156.785, rel=1e-5)
+
+
+@pytest.mark.req("INT-013")
+def test_the_factor_table_is_judged_at_e_inclusive_held_at_its_end_rows_and_counts_a_pure_axial_load() -> None:
+    # A made-up table with exact binary numbers: f0 = 1, C0 = 100, so f0 Fa / C0 = Fa / 100. Rows 0.25 -> (e 0.5, X
+    # 0.5, Y 1) and 2 -> (e 0.25, X 0.25, Y 2).
+    part = BearingPart(
+        "made_up", 1000.0, 100.0, static_factor=1.0, load_factors=((0.25, 0.5, 0.5, 1.0), (2.0, 0.25, 0.25, 2.0))
+    )
+    # Fa = 4 N: ratio 0.04, below the first row: held at (0.5, 0.5, 1). Fa / Fr = 0.5 at Fr = 8: at e, P = Fr.
+    assert _loads(part, 8.0, 4.0) == 8.0
+    # Fr = 7: above e: P = 0.5 x 7 + 1 x 4 = 7.5.
+    assert _loads(part, 7.0, 4.0) == 7.5
+    # Fa = 400 N: ratio 4, above the last row: held at (0.25, 0.25, 2): Fr = 100: Fa / Fr = 4 > 0.25:
+    # P = 25 + 800 = 825.
+    assert _loads(part, 100.0, 400.0) == 825.0
+    # Pure axial (Fr = 0, Fa = 4): above any e, P = Y Fa = 4. No load: 0.
+    assert _loads(part, 0.0, 4.0) == 4.0
+    assert _loads(part, 0.0, 0.0) == 0.0
+
+
+@pytest.mark.req("INT-013")
+def test_an_axial_share_a_part_does_not_count_is_flagged_with_its_peak_and_a_note() -> None:
+    # Radial 3 N, axial 4 N then 2 N on a part with no table and Y = 0: P = Fr = 3 N, the axial share is not counted;
+    # both rows carry the flag and the peak axial share 4 N.
+    force = np.array([[3.0, 0.0, 4.0], [3.0, 0.0, 2.0]])
+    result = run(single(force, np.array([0.0, 1.0])))
+    for quantity in ("bearing_life", "bearing_static_load"):
+        found = row(result, quantity)
+        assert AXIAL_FLAG in found.flags
+        assert dict(found.detail)["peak_axial_load"] == 4.0
+    assert any("axial load is not counted" in note and "not conservative" in note for note in result.notes)
+    # With a scalar Y, with a table, or without an axial share: no flag.
+    counted = run(single(force, np.array([0.0, 1.0]), BearingPart("y", 1000.0, 600.0, axial_factor=0.5)))
+    assert AXIAL_FLAG not in row(counted, "bearing_life").flags
+    tabled = run(single(force, np.array([0.0, 1.0]), _catalog_part(SCHAEFFLER)))
+    assert AXIAL_FLAG not in row(tabled, "bearing_life").flags
+    plain = run(single(radial(3.0, 2), np.array([0.0, 1.0])))
+    assert row(plain, "bearing_life").flags == ()
+    assert row(plain, "bearing_static_load").flags == ()
+    assert result.notes != plain.notes
+
+
+@pytest.mark.req("INT-013")
+def test_the_default_static_safety_is_one_for_ball_and_one_and_a_half_for_roller_parts() -> None:
+    # Coolen Bearings' guideline s0 (continuous motion, high certainty, some deformation): ball 1, roller 1.5.
+    # P = 500 N on C0 = 600 N: s0 = 1.2, above the ball default and below the roller's.
+    coordinate = np.array([0.0, 1.0])
+    ball = row(run(single(radial(500.0, 2), coordinate)), "bearing_static_load")
+    assert ball.flags == ()
+    assert dict(ball.detail)["minimum_static_safety"] == 1.0
+    roller = row(
+        run(single(radial(500.0, 2), coordinate, BearingPart("r", 1000.0, 600.0, roller=True))), "bearing_static_load"
+    )
+    assert roller.flags == (STATIC_FLAG,)
+    assert dict(roller.detail)["minimum_static_safety"] == 1.5
+    given = run(
+        single(radial(500.0, 2), coordinate, BearingPart("r", 1000.0, 600.0, roller=True)),
+        BearingParameters(minimum_static_safety=1.2),
+    )
+    assert row(given, "bearing_static_load").flags == ()
+
+
+@pytest.mark.req("INT-013")
+def test_a_run_without_samples_has_not_evaluated_rows_and_notes() -> None:
+    result = run(single(np.zeros((0, 3)), np.zeros(0)))
+    life = row(result, "bearing_life")
+    static = row(result, "bearing_static_load")
+    assert math.isnan(life.value)
+    assert life.flags == (NOT_EVALUATED,)
+    assert math.isnan(static.value)
+    assert static.flags == (STATIC_NOT_EVALUATED,)
+    assert any("static load not evaluated" in note for note in result.notes)
+
+
 @pytest.mark.req("INT-013", "TST-044")
 def test_a_window_cuts_the_bearing_series() -> None:
     bearings = single(radial(10.0, 4), np.array([0.0, 1.0, 2.0, 3.0]))
@@ -276,6 +437,20 @@ def test_a_non_finite_coordinate_is_an_error() -> None:
 def test_a_prismatic_rolling_bearing_without_a_rolling_diameter_is_an_error() -> None:
     with pytest.raises(IntegrityError, match="bearing 'b' on prismatic joint 'j': part 'part' gives no rolling"):
         run(single(radial(1.0, 2), np.array([0.0, 1.0]), joint_type="prismatic", axis=(0.0, 1.0, 0.0)))
+
+
+@pytest.mark.req("INT-013")
+def test_a_part_rated_in_distance_on_a_revolute_joint_is_an_error_naming_it() -> None:
+    guide = BearingPart("guide", 1000.0, 600.0, rating_distance=50_000.0)
+    with pytest.raises(IntegrityError, match="bearing 'b' on revolute joint 'j': part 'guide' is rated in distance"):
+        run(single(radial(1.0, 2), np.array([0.0, 1.0]), guide))
+
+
+@pytest.mark.req("INT-013", "LIB-038")
+def test_a_factor_table_without_a_static_factor_is_an_error() -> None:
+    values = {"dynamic_load_rating": 500.0, "static_load_rating": 400.0}
+    with pytest.raises(IntegrityError, match="bearing part 'odd': a factor table needs a positive static_factor"):
+        BearingPart.from_values("odd", values, ((0.3, 0.22, 0.56, 2.0), (6.0, 0.43, 0.56, 1.0)))
 
 
 @pytest.mark.req("INT-013")
@@ -352,6 +527,24 @@ def test_the_reaction_is_turned_into_the_child_frame() -> None:
     assert found.parts[0].dynamic_rating == 1735.0
 
 
+@pytest.mark.req("INT-013", "DES-054")
+def test_a_rolling_bearing_on_a_prismatic_joint_without_an_axis_is_an_error_and_a_guide_takes_the_joint_axis() -> None:
+    joint = _joint("slide")
+    joint.type = "prismatic"
+    build, series = _build([joint], ["slide"], _series(2, ("slide",)))
+    with pytest.raises(IntegrityError, match="bearing 'b1' on prismatic joint 'slide': a rolling bearing must declare"):
+        bearing_sets(build, series, 2)
+    guide = _joint("slide", "hiwin_mgn12h")
+    guide.type = "prismatic"
+    build, series = _build([guide], ["slide"], _series(2, ("slide",)))
+    (found,) = bearing_sets(build, series, 2)
+    assert found.axes[0].tolist() == [0.0, 0.0, 1.0]
+    (revolute,) = bearing_sets(*_build([_joint("shaft")], ["shaft"], _series(2, ("shaft",))), 2)
+    assert revolute.axes[0].tolist() == [0.0, 0.0, 1.0]
+    assert revolute.parts[0].static_factor == 12.4
+    assert len(revolute.parts[0].load_factors) == 6
+
+
 # ===== Configuration and catalog ============================================
 
 
@@ -364,7 +557,7 @@ def test_the_bearing_entry_parses_with_its_parameters_and_defaults() -> None:
     assert check.name == "bearing"
     assert tier == 1
     assert isinstance(parameters, BearingParameters)
-    assert parameters.minimum_static_safety == 1.0
+    assert parameters.minimum_static_safety is None
     assert parameters.minimum_repetitions == 1000.0
     with pytest.raises(IntegrityError, match="minimum_static_safety"):
         parse_config(
@@ -390,6 +583,56 @@ def test_the_shipped_bearing_parts_carry_their_datasheet_ratings_and_sources() -
         assert "https://" in part.source
     assert registry.part("ooznest_vslot_wheel_625_2rs").values["rolling_diameter"] == pytest.approx(0.02175)
     assert "rolling_diameter" in registry.part("ooznest_vslot_wheel_625_2rs").placeholders
+    # Schaeffler TPI 165, page 7, "Factors e, X and Y", clearance CN; f0 12.4 from the 625-2Z datasheet (borrowed,
+    # flagged placeholder, for the Ooznest bearing of the same size).
+    schaeffler = [(0.3, 0.22, 0.56, 2.0), (0.5, 0.24, 0.56, 1.8), (0.9, 0.28, 0.56, 1.58), (1.6, 0.32, 0.56, 1.4)]
+    schaeffler += [(3.0, 0.36, 0.56, 1.2), (6.0, 0.43, 0.56, 1.0)]
+    for name in ("ooznest_vslot_wheel_625_2rs", SCHAEFFLER):
+        part = registry.part(name)
+        assert part.values["static_factor"] == 12.4
+        assert [(row.ratio, row.e, row.x, row.y) for row in part.load_factor_table or ()] == schaeffler
+        assert part.source is not None
+        assert "https://docs.rs-online.com/fb28/A700000015028021.pdf" in part.source
+    assert "static_factor" in registry.part("ooznest_vslot_wheel_625_2rs").placeholders
+    assert registry.part("hiwin_mgn12h").load_factor_table is None
+
+
+@pytest.mark.req("LIB-038")
+def test_a_factor_table_belongs_to_a_bearing_part_with_f0_and_increasing_rows() -> None:
+    registry = default_registry()
+    bearing = registry.component_type("bearing")
+    entry = {
+        "name": "t",
+        "type": "bearing",
+        "tier": "rated",
+        "values": {"dynamic_load_rating": "1 kN", "static_load_rating": "1 kN", "static_factor": "12"},
+        "load_factor_table": [
+            {"ratio": 0.3, "e": 0.22, "x": 0.56, "y": 2.0},
+            {"ratio": 6, "e": 0.43, "x": 0.56, "y": 1},
+        ],
+    }
+    assert CatalogPart.resolve(entry, bearing).load_factor_table is not None
+    without = {**entry, "values": {"dynamic_load_rating": "1 kN", "static_load_rating": "1 kN"}}
+    with pytest.raises(ValueError, match="needs a positive static_factor"):
+        CatalogPart.resolve(without, bearing)
+    backwards = {**entry, "load_factor_table": list(reversed(entry["load_factor_table"]))}
+    with pytest.raises(ValueError, match="strictly increasing"):
+        PartEntry.model_validate(backwards)
+    grade = registry.component_type(registry.part("iso898_8_8_m5").type)
+    assert isinstance(grade, ComponentType)
+    other = {
+        "name": "g",
+        "type": grade.name,
+        "tier": registry.part("iso898_8_8_m5").tier,
+        "values": _grade_values(),
+        "load_factor_table": entry["load_factor_table"],
+    }
+    with pytest.raises(ValueError, match="takes no load_factor_table"):
+        CatalogPart.resolve(other, grade)
+
+
+def _grade_values() -> dict[str, str]:
+    return {"proof_load": "8230 N", "ultimate_load": "11350 N", "stress_area": "14.2 mm**2", "pitch": "0.8 mm"}
 
 
 @pytest.mark.req("LIB-039")
@@ -533,6 +776,25 @@ def test_a_bearing_names_a_catalog_bearing_part(tmp_path: Path, part: str, messa
     _joint_named(data, "x_axis")["bearings"][0]["part"] = part
     with pytest.raises(DesignError, match=message):
         load_design(_write(tmp_path, data))
+
+
+@pytest.mark.req("DES-054")
+def test_a_rolling_bearing_on_a_prismatic_joint_must_declare_its_axis(tmp_path: Path) -> None:
+    data = _gantry()
+    del _joint_named(data, "x_axis")["bearings"][0]["axis"]
+    with pytest.raises(DesignError, match="rolling bearing 'x_wheel_1a' on prismatic joint 'x_axis' must declare"):
+        load_design(_write(tmp_path, data))
+
+
+@pytest.mark.req("DES-054")
+def test_the_gantry_wheels_turn_about_the_child_x_axis_normal_to_travel() -> None:
+    # The wheels' axles are child x (each wheel's two bearings sit 2.5 mm either side of its mid-plane along x); every
+    # axis is normal to its joint's travel axis, so a wheel's axial share is the load along the axle.
+    design = load_design(GANTRY)
+    for joint in design.joints:
+        for bearing in joint.bearings:
+            assert bearing.axis == [1.0, 0.0, 0.0]
+            assert abs(sum(a * b for a, b in zip(bearing.axis, joint.axis, strict=True))) == 0.0
 
 
 @pytest.mark.req("DES-054")

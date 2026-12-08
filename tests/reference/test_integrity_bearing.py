@@ -157,13 +157,17 @@ STEP = 1.0e-3
 DURATION = 1.0
 PART = "ooznest_vslot_wheel_625_2rs"
 
-DESIGN = f"""name: bearing_carriage
+HALF = math.sqrt(0.5)
+
+
+def design_text(gravity_x: float, gravity_y: float, orientation: str, com_x: float, bearings: str) -> str:
+    return f"""name: bearing_carriage
 version: 1.0.0
 source_hash: unset
 status: draft
-description: A carriage on a horizontal frictionless slide with one wheel bearing (INT-013 reference).
+description: A carriage on a horizontal frictionless slide on wheel bearings (INT-013 reference).
 environment:
-  gravity: [{ALONG} m/s**2, 0 m/s**2, -{GRAVITY} m/s**2]
+  gravity: [{gravity_x} m/s**2, {gravity_y} m/s**2, -{GRAVITY} m/s**2]
   ambient_temperature: 298.15 K
 bodies:
   - name: carriage
@@ -178,7 +182,7 @@ bodies:
           size: [0.05 m, 0.05 m, 0.02 m]
     mass_properties:
       mass: {MASS} kg
-      com: [0 m, 0 m, 0 m]
+      com: [{com_x} m, 0 m, 0 m]
       inertia:
         ixx: 1e-4 kg*m**2
         iyy: 1e-4 kg*m**2
@@ -190,18 +194,22 @@ joints:
     child: carriage
     placement:
       position: [0 m, 0 m, 0 m]
+      orientation: {orientation}
     axis: [1.0, 0.0, 0.0]
     linear:
       - friction: 0 N
         damping: 0 N*s/m
         backlash: 0 m
     bearings:
-      - name: wheel
+{bearings}"""
+
+
+ONE_WHEEL = f"""      - name: wheel
         part: {PART}
         position: [0 m, 0 m, 0 m]
         axis: [0.0, 1.0, 0.0]
 """
-
+DESIGN = design_text(ALONG, 0.0, "[1.0, 0.0, 0.0, 0.0]", 0.0, ONE_WHEEL)
 CASE = f"""id: BR1
 title: Carriage running down a frictionless slide
 design:
@@ -228,30 +236,12 @@ criteria:
 """
 
 
-def _rows(report_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    for check in report_data["checks"]:
-        if check["check"] == "bearing":
-            return {str(row["quantity"]): row for row in check["rows"]}
-    raise AssertionError("no bearing check in the report")
-
-
-@pytest.mark.req("INT-013")
-def test_a_carriage_on_one_wheel_bearing_down_a_frictionless_slide_has_the_closed_form_life(tmp_path: Path) -> None:
-    # The case has no start velocity input, so gravity gets a component g_x along the frictionless slide (x): the
-    # carriage accelerates at g_x from rest, and normal to the slide the only force is the weight's -g_z part, so the
-    # slide's reaction normal to x is F = m g_z up (parent on child; along x it is zero), its com at the child origin
-    # so no moment. One bearing takes the whole reaction: P = m g_z, radial (the wheel axis is y), and the design
-    # states no structural section, so the load factor is 1. L10 = (C / P)^3 1e6 revolutions. The engine's joint
-    # reaction is the Newton-Euler load to round-off (ENG-013 limit rows: m g at 1e-9 relative, eng.md), so 1e-6
-    # relative is the bound stated in INT-013's row, and P enters L10 cubed: 3e-6 on the life. Travel s = g_x T^2 / 2,
-    # revolutions s / (pi d) with the part's rolling diameter d; the scheme is first order in time: each step's
-    # position error is at most g_x h t, so the recorded coordinate at the last sample t_n is within g_x h t_n of the
-    # closed form there, and t_n is within one step h of T: relative 3 h / T in all. Repetitions are L10 over the
-    # check's own revolutions (one division, 1e-12).
+def run_case(tmp_path: Path, design_yaml: str) -> dict[str, dict[str, dict[str, Any]]]:
+    """Run the case on the design through the real stack; the bearing rows by subject and quantity."""
     design_dir = tmp_path / "designs" / "bearing_carriage"
     design_dir.mkdir(parents=True)
     design = design_dir / "design.yaml"
-    design.write_text(DESIGN, encoding="utf-8")
+    design.write_text(design_yaml, encoding="utf-8")
     (design_dir / "integrity.yaml").write_text("schema_version: 1\nchecks:\n  - check: bearing\n", encoding="utf-8")
     case = tmp_path / "BR1.yaml"
     case.write_text(CASE, encoding="utf-8")
@@ -262,20 +252,59 @@ def test_a_carriage_on_one_wheel_bearing_down_a_frictionless_slide_has_the_close
     code = main(["run", str(case), "--design", str(design), "--out", str(out)], services, stdout, stderr)
     assert code == 0, stdout.getvalue() + stderr.getvalue()
     (path,) = out.glob("*.integrity.json")
-    rows = _rows(json.loads(path.read_text(encoding="utf-8")))
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows: dict[str, dict[str, dict[str, Any]]] = {}
+    for check in data["checks"]:
+        if check["check"] == "bearing":
+            for item in check["rows"]:
+                rows.setdefault(str(item["subject"]), {})[str(item["quantity"])] = item
+            rows["__notes__"] = {"notes": {"lines": list(data["notes"])}}
+    assert len(rows) > 0, "no bearing check in the report"
+    return rows
+
+
+def part_values() -> tuple[float, float]:
     values = default_registry().part(PART).values
     capacity = values["dynamic_load_rating"]
     diameter = values["rolling_diameter"]
     assert isinstance(capacity, float)
     assert isinstance(diameter, float)
+    return capacity, diameter
+
+
+@pytest.mark.req("INT-013")
+def test_a_carriage_on_one_wheel_bearing_down_a_frictionless_slide_has_the_closed_form_life(tmp_path: Path) -> None:
+    # The case has no start velocity input, so gravity gets a component g_x along the frictionless slide (x): the
+    # carriage accelerates at g_x from rest, and normal to the slide the only force is the weight's -g_z part, so the
+    # slide's reaction normal to x is F = m g_z up (parent on child; along x it is zero), its com at the child origin
+    # so no moment. One bearing takes the whole reaction: P = m g_z, radial (the wheel axis is y, so no axial share
+    # and the factor table gives P = Fr), and the design states no structural section, so the load factor is 1.
+    # L10 = (C / P)^3 1e6 revolutions. The engine's joint reaction is the Newton-Euler load to round-off (ENG-013 limit
+    # rows: m g at 1e-9 relative, eng.md), so 1e-6 relative is the bound stated in INT-013's row, and P enters L10
+    # cubed: 3e-6 on the life.
+    #
+    # Revolutions. The engine steps velocity first, then position with the new velocity: v_n = n h g_x,
+    # x_n = x_(n-1) + h v_n = g_x h^2 n (n + 1) / 2, and the recording's first sample is after step 1 (n = 1), its last
+    # after step N = T / h. The check sums abs(dx) between samples, so the run's travel is
+    # x_N - x_1 = g_x h^2 (N (N + 1) / 2 - 1), in revolutions over pi d: that is the scheme's closed form, asserted to
+    # 1e-9 relative (the row's: a sum of N positive steps in double precision, N = 1000). The continuous travel
+    # g_x T^2 / 2 = g_x h^2 N^2 / 2 differs from it by g_x h^2 (N / 2 - 1), relative (N - 2) / N^2 = 0.998e-3 at
+    # N = 1000: below h / T, asserted as the raw spec quantity against the continuous form within that bound.
+    capacity, diameter = part_values()
+    rows = run_case(tmp_path, DESIGN)["wheel"]
     load = MASS * GRAVITY
     life = rows["bearing_life"]
     detail = life["detail"]
-    revolutions = 0.5 * ALONG * DURATION**2 / (math.pi * diameter)
     report("P (N)", load, float(detail["equivalent_load"]))
     assert float(detail["equivalent_load"]) == pytest.approx(load, rel=1e-6, abs=0.0)
-    report("run revolutions", revolutions, float(detail["run_motion"]))
-    assert float(detail["run_motion"]) == pytest.approx(revolutions, rel=3.0 * STEP / DURATION, abs=0.0)
+    steps = round(DURATION / STEP)
+    scheme = ALONG * STEP**2 * (steps * (steps + 1) / 2.0 - 1.0) / (math.pi * diameter)
+    report("run revolutions (scheme)", scheme, float(detail["run_motion"]))
+    assert float(detail["run_motion"]) == pytest.approx(scheme, rel=1e-9, abs=0.0)
+    continuous = 0.5 * ALONG * DURATION**2 / (math.pi * diameter)
+    bound = (steps - 2) / steps**2
+    report("run revolutions (continuous)", continuous, float(detail["run_motion"]))
+    assert abs(float(detail["run_motion"]) - continuous) <= (bound + 1e-9) * continuous
     target = (capacity / load) ** 3 * 1.0e6
     report("L10 (revolutions)", target, float(life["value"]))
     assert float(life["value"]) == pytest.approx(target, rel=3e-6, abs=0.0)
@@ -283,3 +312,46 @@ def test_a_carriage_on_one_wheel_bearing_down_a_frictionless_slide_has_the_close
     assert float(detail["repetitions"]) == pytest.approx(measured, rel=1e-12, abs=0.0)
     static = rows["bearing_static_load"]
     assert float(static["value"]) == pytest.approx(load, rel=1e-6, abs=0.0)
+
+
+COM = 0.03
+SPAN = 0.08
+TWO_WHEELS = f"""      - name: rear
+        part: {PART}
+        position: [0 m, 0 m, 0 m]
+        axis: [0.0, 1.0, 0.0]
+      - name: front
+        part: {PART}
+        position: [{SPAN} m, 0 m, 0 m]
+        axis: [0.0, 1.0, 0.0]
+"""
+
+
+@pytest.mark.req("INT-013")
+def test_two_offset_wheels_on_a_rotated_slide_share_an_offset_weight_by_statics(tmp_path: Path) -> None:
+    # The slide's joint frame is turned 90 degrees about world z (q = (cos 45, 0, 0, sin 45)): child x (the travel
+    # axis) is world y, child y is world -x, child z is world z; gravity's along-slide part g_y moves the carriage. The
+    # com sits at child (0.03, 0, 0), off the child origin, and two wheels (axles along child y) at child x = 0 and
+    # x = 0.08, so their centroid c = (0.04, 0, 0) is off the origin too. The carriage only translates, so the moments
+    # about its com balance: the reaction at the child origin is F = m g_z up (along the slide it is zero) and
+    # M = r_com x F, in the child frame (0, -0.03 W, 0) with W = m g_z. About c: M_c = M - c x F = (0, 0.01 W, 0).
+    # Statics of two supports at x = 0 and x = 0.08 under W at x = 0.03: front 0.03 / 0.08 W = 0.375 W,
+    # rear 0.625 W, both along z, radial to the y axles (no axial share: P = Fr). The rigid-plate rule gives the same
+    # (collinear bearings: F / 2 + M s_i / sum s_j^2 normal to the line, s = -+0.04), and nothing is unshared. The
+    # reaction's accuracy is the single-wheel case's (1e-6 relative); both wheels roll the same revolutions.
+    capacity, _ = part_values()
+    orientation = f"[{HALF}, 0.0, 0.0, {HALF}]"
+    rows = run_case(tmp_path, design_text(0.0, ALONG, orientation, COM, TWO_WHEELS))
+    weight = MASS * GRAVITY
+    for name, fraction in (("rear", 1.0 - COM / SPAN), ("front", COM / SPAN)):
+        load = fraction * weight
+        static = rows[name]["bearing_static_load"]
+        report(f"{name} P (N)", load, float(static["value"]))
+        assert float(static["value"]) == pytest.approx(load, rel=1e-6, abs=0.0)
+        life = rows[name]["bearing_life"]
+        assert float(life["detail"]["equivalent_load"]) == pytest.approx(load, rel=1e-6, abs=0.0)
+        target = (capacity / load) ** 3 * 1.0e6
+        report(f"{name} L10 (revolutions)", target, float(life["value"]))
+        assert float(life["value"]) == pytest.approx(target, rel=3e-6, abs=0.0)
+    assert rows["rear"]["bearing_life"]["detail"]["run_motion"] == rows["front"]["bearing_life"]["detail"]["run_motion"]
+    assert not any("not shared" in line for line in rows["__notes__"]["notes"]["lines"])

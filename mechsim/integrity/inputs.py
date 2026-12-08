@@ -580,13 +580,19 @@ def bearing_sets(
                 found = registry.part(str(item.part))
             except RegistryError as error:
                 raise IntegrityError(f"bearing {item.name!r}: {error}") from error
-            parts.append(BearingPart.from_values(str(item.part), found.values))
+            table = tuple((row.ratio, row.e, row.x, row.y) for row in found.load_factor_table or ())
+            parts.append(BearingPart.from_values(str(item.part), found.values, table))
         axes: list[tuple[float, ...]] = []
         turns: list[float] = []
-        for item in joint.bearings:
+        for item, part in zip(joint.bearings, parts, strict=True):
             chosen = axis
             if item.axis is not None:
                 chosen = tuple(float(value) for value in item.axis)
+            elif joint.type == "prismatic" and part.rating_distance == 0.0:
+                raise IntegrityError(
+                    f"bearing {item.name!r} on prismatic joint {joint.name!r}: a rolling bearing must declare its "
+                    "axis (DES-054, INT-013)"
+                )
             axes.append(chosen)
             ratio = 1.0
             if item.turns_per_joint_turn is not None:

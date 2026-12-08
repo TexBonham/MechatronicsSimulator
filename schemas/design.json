@@ -125,7 +125,7 @@
     },
     "BearingDeclaration": {
       "additionalProperties": false,
-      "description": "A rolling bearing or linear guide block on a joint (DES-054, INT-013): a catalog part of a `bearing` type\n(LIB-038), its position in the child body's frame (the joint frame carried with the child), its rotation axis there\n(default: the joint's axis) and, on a revolute joint, the bearing's turns per joint turn (default 1).",
+      "description": "A rolling bearing or linear guide block on a joint (DES-054, INT-013): a catalog part of a `bearing` type\n(LIB-038), its position in the child body's frame (the joint frame carried with the child), its rotation axis there\n(default: the joint's axis on a revolute joint and for a guide; a rolling bearing on a prismatic joint must declare\nit) and, on a revolute joint, the bearing's turns per joint turn (default 1).",
       "properties": {
         "axis": {
           "anyOf": [
