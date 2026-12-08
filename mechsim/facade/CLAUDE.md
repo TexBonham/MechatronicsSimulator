@@ -8,7 +8,7 @@ runner, recorder, scoring and viewer.
 |---|---|
 | `protocol.py` | Message models (below) |
 | `service.py` | `Facade(services, runs_dir)`, `FacadeServices(runner, reader, designs_root, live, files_root)` (= the CLI's `CliServices`), `default_services()` (archive reader always; runner and live wiring when the core extension imports), `FacadeError(code, message, requirement_id, field)`, result models |
-| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI), `WRITABLE_KINDS` = design, case |
+| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case |
 | `decimate.py` | `decimate(times, t_start, t_end, points) -> indices`, `bucket_select`, `bucket_of`, `window` |
 | `live.py` | `LiveWiring` protocol (`driver(on_row)`, `view(recording, build)`), `LiveDriver` (wraps the run's driver, mirrors rows into its own `Recorder`, subscription emits progress and batches every `CHUNK_ROWS` = 2048 rows and at the end), `Subscription`, `Batch`, `RunListener` |
 | `core_wiring.py` | `CoreLiveWiring`: `CoreDriver(subscribers=...)` rows as `TickRecord`, `record.reader.RecordingView` + `Kinematics.of` for partial recordings; imported only when the core is built |
@@ -28,7 +28,7 @@ runner, recorder, scoring and viewer.
 | `events`, `timeline`, `probe(run_id, kind, name)`, `geometry` | viewer results (VIE-002 to VIE-006, VIE-015) |
 | `member_stress(run_id)`, `swing_angle(run_id, load, attachment)` | `MemberStressResult` (unit Pa, times, members with area, second moments y and z, fibres y and z, start, end), `SwingAngleResult` (unit rad, times, values; down from the archived design's gravity, an unreadable archive `not_found`); VIE-010, VIE-011 |
 | `integrity_results(run_id)`, `load_case(run_id, format)` | FAC-013: `IntegrityResultsResult` (the archived per-member table; `not_found` without one; `peak_stress`, `deflection`, `safety_factor` are `None` with `<quantity>_evaluated` false when integrity did not evaluate them, never NaN), `LoadCaseResult` (`csv` or `json` text, design version): byte for byte the `<run>.load_case.*` file beside the archive (blob from `design_hash`, start = first sample at or after the archived case's `integrity.evaluate_from` (`_evaluation_start`; non-HDF5 archive: first sample), joints `export.design_joints(archive)`, members less `end_loads_not_evaluated`, newline ended); requests `integrity_results`, `load_case`; `files.py` kind `integrity` (`integrity.yaml`) |
-| `import_urdf(urdf_path, out_path, material, process)`, `fea_import(result_path, design_path)` | FAC-021, FAC-022: `UrdfImportSummary` (path, design name, version, `status` draft/release, `status_reason`, `notes` meshes and missing material/process), `FeaImportSummary` (path, design name, version, `members`, `notes` = the module's lines); paths through `_inside(path, requirement, field)` (files root, links resolved); URDF output `.yaml`, folder made; errors `validation_failed` (DES-021; INT-035 mismatch else INT-034) or `not_found`, under `_write_lock`; `URDF_PROCESSES` for the CLI |
+| `import_urdf(urdf_path, out_path, material, process)`, `fea_import(result_path, design_path)` | FAC-021, FAC-022: `UrdfImportSummary` (path, design name, version, `status` draft/release, `status_reason`, `notes` meshes and missing material/process), `FeaImportSummary` (path, design name, version, `members`, `notes` = the module's lines); paths through `_inside(path, requirement, field)` (files root, links resolved), URDF meshes too (`_mesh_files`, before the import); URDF parsed before any write or folder; output `.yaml`, an existing one only if a design file (`_previous_design`), restored when the written file does not validate; status from `design_document`; errors `validation_failed` (DES-021, DES-037 process, FEA `FeaImportError.requirement`) or `not_found`, under `_write_lock`; `URDF_PROCESSES` for the CLI |
 | `series(run_id, names, t_start, t_end, points)` | `SeriesWindow`, decimated; archive untouched (FAC-007) |
 | `value_at(run_id, ref, t)` | latest sample at or before t; refs `pose:`, `joint:`, `signal:`, `actuator:` |
 | `scrub`, `pause`, `step`, `advance` | `CursorResult` (index, t, paused, samples) |
@@ -124,6 +124,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 232 |
 | Static files | server.py | 480 |
 | Serve entry point | server.py | 529 |
-| Result models | service.py | 114 |
-| Helpers | service.py | 422 |
-| Facade | service.py | 512 |
+| Result models | service.py | 115 |
+| Helpers | service.py | 423 |
+| Facade | service.py | 531 |

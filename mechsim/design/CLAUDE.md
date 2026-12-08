@@ -10,7 +10,7 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 | `schema.py` | models, `cross_check`, `validate_design_file`, `load_design`, `design_identity`, `blob_hash`, CLI |
 | `chip.py` | `Chip` (`chips/<name>/chip.yaml`), `PeripheralMode`, `load_chip`, `validate_chip_file`, `load_chips`, `shipped_chips`, CLI |
 | `cad.py` | abstract `StepImporter`, `UrdfImporter`, result models (`UrdfShape`, `UrdfMesh`, `UrdfBody`, `UrdfJoint` with placement, axis, limits, damping, friction; `UrdfImportResult.world_meshes`), `cross_check_mass` |
-| `urdf.py` | `XmlUrdfImporter` (stdlib XML; `UrdfError` names file and element), `design_name`, `rpy_matrix`, `rpy_quaternion`, `design_document(result, material, process)`, `design_text`, `import_urdf(path, out, material, process)`, `main` (`python -m mechsim.design.urdf`); conventions in the DES-021 row |
+| `urdf.py` | `XmlUrdfImporter` (stdlib XML; `UrdfError` names file and element), `design_name`, `rpy_matrix`, `rpy_quaternion`, `design_document(result, material, process)`, `design_text`, `import_urdf(path, out, material, process)`, `main` (`python -m mechsim.design.urdf`; `mechsim import-urdf` through `Facade.import_urdf`, FAC-021); conventions in the DES-021 row |
 
 ## Model (`Design`, `extra="forbid"`, strict)
 
@@ -52,7 +52,7 @@ adc_input, pulse_output, uart_rx, uart_tx; READ_MODES and WRITE_MODES in `schema
 
 ## Open
 
-STEP importer (M4, waits on the STEP decision); `mechsim import-urdf` needs a facade method (FAC-001); physical wire properties (a later component type).
+STEP importer (M4, waits on the STEP decision); physical wire properties (a later component type).
 
 ## Section index
 

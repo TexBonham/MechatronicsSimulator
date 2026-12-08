@@ -14,7 +14,7 @@ import shutil
 import threading
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -96,10 +96,13 @@ class Service:
         from mechsim.facade.core_wiring import CoreLiveWiring
         from mechsim.facade.server import serve
         from mechsim.facade.service import Facade, FacadeServices
-        from mechsim.testing.core_driver import RecordArchiveReader, core_services
+        from mechsim.testing.core_driver import RecordArchiver, RecordArchiveReader, core_services
 
+        # The archive records the case file it finds under the cases root (REC-013); a service over its own files
+        # root records its own cases, so the load case can read the case's evaluation start (FAC-013).
+        archiver = RecordArchiver(files_root / "designs", files_root / "test_cases")
         services = FacadeServices(
-            core_services(files_root / "designs"),
+            replace(core_services(files_root / "designs"), archiver=archiver),
             RecordArchiveReader(),
             files_root / "designs",
             CoreLiveWiring(),
@@ -565,6 +568,29 @@ def _integrity_through_the_protocol(ws: ClientConnection, session: Session) -> N
     assert data["design_blob"] == metadata.design_hash
     assert [joint["joint"] for joint in data["joints"]] == ["bar_mount"]
     assert data["notes"] == []
+    _load_case_from_an_evaluation_start(ws, session)
+
+
+def _load_case_from_an_evaluation_start(ws: ClientConnection, session: Session) -> None:
+    """B1 again as B2 with `integrity.evaluate_from: 0.5137 s`: the report's first sample, and so the export's
+    `evaluate_from`, is the first 1 ms sample at or after the start, 0.514 s (TST-044); the facade's text equals the
+    files beside the archive byte for byte with that non-zero start."""
+    folder = session.root / "test_cases" / "cantilever_beam"
+    text = (folder / "B1_cantilever.yaml").read_text(encoding="utf-8").replace("id: B1", "id: B2", 1)
+    (folder / "B2_cantilever.yaml").write_text(text + "integrity:\n  evaluate_from: 0.5137 s\n", encoding="utf-8")
+    case = "test_cases/cantilever_beam/B2_cantilever.yaml"
+    payload = {"design": "designs/cantilever_beam/design.yaml", "test_case": case, "seed": 0, "mode": "none"}
+    ran = request(ws, "run_case", payload).answer["payload"]["result"]
+    assert request(ws, "replay_open", {"archive": ran["archive"]}).answer["kind"] == "ok"
+    archived = Path(ran["archive"])
+    for file_format in ("json", "csv"):
+        answer = request(ws, "load_case", {"run_id": ran["run_id"], "format": file_format}).answer
+        beside = archived.with_name(f"{archived.stem}.load_case.{file_format}")
+        assert answer["payload"]["result"]["text"].encode("utf-8") == beside.read_bytes()
+    data = json.loads(archived.with_name(f"{archived.stem}.load_case.json").read_text(encoding="utf-8"))
+    print(f"evaluate_from: expected the 0.514 s sample, exported {data['evaluate_from']!r} s")
+    assert data["evaluate_from"] == pytest.approx(0.514, abs=1e-12)
+    assert all(joint["force"]["time"] >= data["evaluate_from"] for joint in data["joints"])
 
 
 # ===== Imports (FAC-021, FAC-022) ========================================

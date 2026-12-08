@@ -4,8 +4,8 @@ calibration of DES-034), the first natural frequency and optionally the stiffnes
 writes each member's `calibration` block into the design file with `source: fea` and that version, through the
 round-trip YAML writer (L6), so the builder calibrates the lumped chain to it (BLD-019). Regenerate the schema with
 `uv run python -m mechsim.integrity.fea_import --write-schema`; import with
-`python -m mechsim.integrity.fea_import <result.yaml> --design <design.yaml>` (the `mechsim fea-import` subcommand
-arrives with the facade method, FAC-001)."""
+`mechsim fea-import <result.yaml> --design <design.yaml>` (through the facade, FAC-022) or
+`python -m mechsim.integrity.fea_import <result.yaml> --design <design.yaml>`."""
 
 from __future__ import annotations
 
@@ -70,7 +70,12 @@ Stiffness = Annotated[float, BeforeValidator(_stiffness), _QUANTITY]
 
 
 class FeaImportError(ValueError):
-    """A result file that cannot be imported into the design; nothing is written."""
+    """A result file that cannot be imported into the design; nothing is written. `requirement` is the violated
+    requirement: INT-035 for a version mismatch, INT-034 otherwise."""
+
+    def __init__(self, message: str, requirement: str = "INT-034") -> None:
+        super().__init__(message)
+        self.requirement = requirement
 
 
 class FeaMemberResult(StrictModel):
@@ -133,7 +138,8 @@ def _check(result: FeaResult, design: Design, result_path: Path, design_path: Pa
     if result.design_version != design.version:
         raise FeaImportError(
             f"{result_path}: FEA results for design version {result.design_version}, but {design_path} is version "
-            f"{design.version} (INT-035); nothing written"
+            f"{design.version} (INT-035); nothing written",
+            "INT-035",
         )
     bodies = {body.name: body for body in design.bodies}
     for entry in result.members:

@@ -23,6 +23,7 @@ from ruamel.yaml import YAML
 from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, FloatArray, IntegrityError
 from mechsim.integrity.table import IntegrityReport
 from mechsim.record.archive import RunArchive
+from mechsim.record.tick import RecordError
 from mechsim.testing.driver import IntegrityResults, MemberSection, RecordView
 
 _SERIES = (
@@ -416,14 +417,14 @@ def load_case(
 
 def design_joints(archive: Path) -> tuple[str, ...] | None:
     """The joint names of the design file the archive records (D3), in file order; None when there is no archive, it
-    is not an HDF5 run archive (the `Archiver` protocol does not fix the format: another archiver's file records no
-    design for the export to read), or it records no design file. An HDF5 archive that cannot be read is an error."""
+    is not an HDF5 file (the `Archiver` protocol does not fix the format: another archiver's file records no design for
+    the export to read), or it records no design file. An HDF5 file that is not a readable run archive is an error."""
     if not archive.is_file() or not h5py.is_hdf5(archive):
         return None
     try:
         with RunArchive(archive) as stored:
             text = stored.identity.design_file
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, RecordError) as error:
         raise IntegrityError(f"{archive}: cannot read the design file the archive records: {error}") from error
     if len(text) == 0:
         return None

@@ -262,6 +262,7 @@ def test_the_load_case_lists_the_archived_design_joints_and_leaves_rigid_members
 
 
 @pytest.mark.req("FAC-013", "TST-044")
-def test_an_archive_recording_no_test_case_counts_from_the_first_sample(tmp_path: Path) -> None:
-    data = json.loads(_archived(tmp_path, "").load_case("S1-seed0", "json").text)
-    assert data["evaluate_from"] == 0.0
+def test_an_archive_recording_no_test_case_is_not_found_never_a_guessed_start(tmp_path: Path) -> None:
+    with pytest.raises(FacadeError, match="records no test case file") as raised:
+        _archived(tmp_path, "").load_case("S1-seed0", "json")
+    assert (raised.value.code, raised.value.requirement_id) == ("not_found", "FAC-013")

@@ -8,6 +8,7 @@ from __future__ import annotations
 import bisect
 import math
 import threading
+import xml.etree.ElementTree as ElementTree
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -17,7 +18,7 @@ import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, ValidationError
 
 from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
-from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, design_document, import_urdf
+from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
 from mechsim.facade.files import WRITABLE_KINDS, kind_of_text, validate_file
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
@@ -431,6 +432,24 @@ class _Replay:
     criteria: tuple[CriterionResult, ...]
 
 
+def _mesh_files(urdf: Path) -> list[Path]:
+    """Every mesh file a URDF references, resolved as the importer resolves it (relative to the URDF's folder,
+    `file://` stripped), read before the import so a mesh outside the files root is refused before it is looked for.
+    Malformed XML gives none: the importer reports it."""
+    try:
+        root = ElementTree.parse(urdf).getroot()
+    except (ElementTree.ParseError, OSError):
+        return []
+    found: list[Path] = []
+    for mesh in root.iter("mesh"):
+        reference = mesh.get("filename", "")
+        if reference.startswith("file://"):
+            reference = reference[len("file://") :]
+        if reference != "" and "://" not in reference:
+            found.append(urdf.parent / reference)
+    return found
+
+
 def _error_report(result: RunResult) -> RunErrorReport | None:
     score = result.score
     if score.status != "error":
@@ -626,45 +645,77 @@ class Facade:
     def import_urdf(
         self, urdf_path: Path, out_path: Path, material: str | None = None, process: str | None = None
     ) -> UrdfImportSummary:
-        """FAC-021: `mechsim.design.urdf.import_urdf` writes the design file (DES-021). Both paths are confined to the
-        files root as `write_file` confines them, and as there the output's folder is made; the output must be a `.yaml`
-        file. A refused import writes nothing
-        and is `validation_failed` naming the file and element (DES-021), a missing input `not_found`."""
+        """FAC-021: the design file `mechsim.design.urdf` writes for the same arguments (DES-021). Both paths, and every
+        mesh the URDF references, are confined to the files root as `write_file` confines paths; the output is a
+        `.yaml` file. An existing output is overwritten only when it is a design file, and its previous bytes come back
+        when the written file does not validate. Nothing is written, no folder made, before the URDF has parsed."""
         source = self._inside(urdf_path, "FAC-021", "urdf")
         target = self._inside(out_path, "FAC-021", "out")
         if not source.is_file():
             raise FacadeError("not_found", f"{urdf_path}: no such URDF file", "FAC-021", "urdf")
         if target.suffix != ".yaml":
             raise FacadeError("validation_failed", f"{out_path}: the design must be a .yaml file", "FAC-021", "out")
+        if process is not None and process not in SIMPLE_PROCESSES:
+            message = f"process {process!r} must be one of {', '.join(SIMPLE_PROCESSES)}"
+            raise FacadeError("validation_failed", message, "DES-037", "process")
+        for reference in _mesh_files(source):
+            self._inside(reference, "FAC-021", "urdf")
+        try:
+            result = XmlUrdfImporter().import_file(source)
+        except UrdfError as error:
+            raise FacadeError("validation_failed", str(error), "DES-021", "urdf") from error
+        text = design_text(result, target, material, process)
         with self._write_lock:
+            previous = self._previous_design(target, out_path)
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                result = import_urdf(source, target, material, process)
-            except UrdfError as error:
-                raise FacadeError("validation_failed", str(error), "DES-021", "urdf") from error
+                target.write_text(text, encoding="utf-8")
             except OSError as error:
                 raise FacadeError("not_found", f"{out_path}: {error}", "FAC-021", "out") from error
+            if previous is not None:
+                errors = validate_design_file(target)
+                if len(errors) > 0:
+                    target.write_bytes(previous)
+                    raise FacadeError("validation_failed", "\n".join(errors), "FAC-021", "out")
         document = design_document(result, material, process)
-        opened = [str(item["name"]) for item in document.get("open_parameters", ())]
         status: Literal["draft", "release"] = "release"
         reason = "no value is open"
-        if len(opened) > 0:
+        if document["status"] == "draft":
             status = "draft"
-            reason = f"open geometry of links without a collision primitive: {', '.join(opened)}"
-        notes = [f"{body.name} {mesh.role} mesh: {mesh.path}" for body in result.bodies for mesh in body.meshes]
-        notes[:0] = [f"world {mesh.role} mesh: {mesh.path}" for mesh in result.world_meshes]
+            opened = ", ".join(str(item["name"]) for item in document["open_parameters"])
+            reason = f"open geometry of links without a collision primitive: {opened}"
+        notes = [f"world {mesh.role} mesh: {mesh.path}" for mesh in result.world_meshes]
+        notes.extend(f"{body.name} {mesh.role} mesh: {mesh.path}" for body in result.bodies for mesh in body.meshes)
         if material is None:
             notes.append("no material given: the loader rejects the bodies until each states one (DES-037)")
         if process is None:
             notes.append("no process given: the loader rejects the bodies until each states one (DES-037)")
         return UrdfImportSummary(
             path=out_path.as_posix(),
-            design_name=str(document["name"]),
+            design_name=result.name,
             design_version=str(document["version"]),
             status=status,
             status_reason=reason,
             notes=notes,
         )
+
+    def _previous_design(self, target: Path, shown: Path) -> bytes | None:
+        """The bytes of an existing design file at `target`, None when there is no file; any other file is refused."""
+        if not target.exists():
+            return None
+        previous = b""
+        kind: str | None = None
+        if target.is_file():
+            previous = target.read_bytes()
+            try:
+                kind = kind_of_text(target, previous.decode("utf-8"))
+            except Exception:
+                kind = None
+        if kind != "design":
+            raise FacadeError(
+                "validation_failed", f"{shown}: exists and is not a design file; not overwritten", "FAC-021", "out"
+            )
+        return previous
 
     def fea_import(self, result_path: Path, design_path: Path) -> FeaImportSummary:
         """FAC-022: `mechsim.integrity.fea_import.import_results` writes each member's calibration into the design file
@@ -680,10 +731,7 @@ class Facade:
             try:
                 members = import_results(result_file, design_file)
             except FeaImportError as error:
-                requirement = "INT-034"
-                if "(INT-035)" in str(error):
-                    requirement = "INT-035"
-                raise FacadeError("validation_failed", str(error), requirement, "result") from error
+                raise FacadeError("validation_failed", str(error), error.requirement, "result") from error
             except OSError as error:
                 raise FacadeError("not_found", f"{design_path}: {error}", "FAC-022", "design") from error
             design = load_design(design_file)
@@ -1040,7 +1088,7 @@ class Facade:
                 evaluate_from=self._evaluation_start(replay),
                 joints=joints,
             )
-        except (IntegrityError, RecordError) as error:
+        except IntegrityError as error:
             raise FacadeError("not_found", f"run {run_id}: {error.args[0]}", "FAC-013", "run_id") from error
         text = found.to_json()
         if file_format == "csv":
@@ -1050,8 +1098,9 @@ class Facade:
         return LoadCaseResult(run_id=run_id, format=file_format, design_version=metadata.design_version, text=text)
 
     def _evaluation_start(self, replay: _Replay) -> float | None:
-        """The first recorded sample at or after the archived case's `integrity.evaluate_from` (0 without one, and for
-        an archive that is not HDF5, which records no case); a start past the last sample is passed on as it is, for
+        """The first recorded sample at or after the archived case's `integrity.evaluate_from` (0 when the case has no
+        integrity section, and for an archive that is not HDF5, which records no case; an HDF5 archive recording no
+        case file is `not_found`, never a guessed start); a start past the last sample is passed on as it is, for
         the export to refuse; None for an empty recording."""
         times = list(replay.view.times())
         if len(times) == 0:
@@ -1072,7 +1121,12 @@ class Facade:
         except (OSError, ValueError, KeyError, RecordError) as error:
             raise FacadeError("not_found", f"run {run_id}: {replay.archive}: {error}", "FAC-013", "run_id") from error
         if len(text) == 0:
-            return 0.0
+            raise FacadeError(
+                "not_found",
+                f"run {run_id}: {replay.archive} records no test case file, so its evaluation start is unknown",
+                "FAC-013",
+                "run_id",
+            )
         try:
             case = Case.model_validate(yaml_loader().load(text.decode("utf-8")))
             if case.integrity is None:

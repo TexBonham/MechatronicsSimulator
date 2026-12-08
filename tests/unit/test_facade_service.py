@@ -763,7 +763,7 @@ def test_import_urdf_refusals_carry_code_requirement_and_field_and_write_nothing
     facade = _files_facade(tmp_path)
     cases: list[tuple[str, str, str | None, str, str, str]] = [
         ("loop.urdf", "loop.yaml", None, "validation_failed", "DES-021", "urdf"),
-        ("two.urdf", "two.yaml", "cast", "validation_failed", "DES-021", "urdf"),
+        ("two.urdf", "two.yaml", "cast", "validation_failed", "DES-037", "process"),
         ("none.urdf", "none.yaml", None, "not_found", "FAC-021", "urdf"),
         ("two.urdf", "two.txt", None, "validation_failed", "FAC-021", "out"),
         ("two.urdf", "blocker/inner.yaml", None, "not_found", "FAC-021", "out"),
@@ -853,3 +853,82 @@ def test_fea_import_refusals_carry_code_requirement_and_field_and_leave_the_desi
         assert design.read_bytes() == before
     with pytest.raises(FacadeError, match=r"design version 2\.0\.0, but .* is version 1\.0\.0"):
         facade.fea_import(Path("other.yaml"), Path("design.yaml"))
+
+
+@pytest.mark.req("FAC-021", "FAC-017")
+def test_import_urdf_overwrites_only_a_design_file_and_restores_it_when_the_result_does_not_validate(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    baseline = tmp_path / "baseline.yaml"
+    baseline.write_bytes((ROOT / "test_cases" / "gantry" / "baseline.yaml").read_bytes())
+    notes = tmp_path / "notes.yaml"
+    notes.write_text("just: a mapping\n", encoding="utf-8")
+    (tmp_path / "folder.yaml").mkdir()
+    facade = _files_facade(tmp_path)
+    for target in ("baseline.yaml", "notes.yaml", "folder.yaml"):
+        before = b""
+        if (tmp_path / target).is_file():
+            before = (tmp_path / target).read_bytes()
+        with pytest.raises(FacadeError, match="exists and is not a design file") as raised:
+            facade.import_urdf(Path("two.urdf"), Path(target), URDF_MATERIAL, "machined")
+        assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (
+            "validation_failed",
+            "FAC-021",
+            "out",
+        )
+        if (tmp_path / target).is_file():
+            assert (tmp_path / target).read_bytes() == before
+    design = tmp_path / "design.yaml"
+    design.write_bytes((ROOT / "designs" / "pendulum" / "design.yaml").read_bytes())
+    previous = design.read_bytes()
+    # Without a material the written design does not load (DES-037): the previous design comes back.
+    with pytest.raises(FacadeError, match="material") as raised:
+        facade.import_urdf(Path("pendulum.urdf"), Path("design.yaml"), None, "extrusion")
+    assert (raised.value.code, raised.value.requirement_id) == ("validation_failed", "FAC-021")
+    assert design.read_bytes() == previous
+    replaced = facade.import_urdf(Path("pendulum.urdf"), Path("design.yaml"), URDF_MATERIAL, "extrusion")
+    assert replaced.status == "release"
+    assert design.read_bytes() != previous
+
+
+@pytest.mark.req("FAC-021", "DES-021")
+def test_a_refused_import_makes_no_folder_and_writes_no_file(tmp_path: Path) -> None:
+    (tmp_path / "loop.urdf").write_text('<robot name="r"><link name="a"/><link name="b"/></robot>', encoding="utf-8")
+    with pytest.raises(FacadeError):
+        _files_facade(tmp_path).import_urdf(Path("loop.urdf"), Path("new/folder/loop.yaml"), URDF_MATERIAL)
+    assert not (tmp_path / "new").exists()
+
+
+@pytest.mark.req("FAC-021", "DES-051", "FAC-017")
+@pytest.mark.parametrize("reference", ["../outside/arm.stl", "file://../outside/arm.stl", "../outside/missing.stl"])
+def test_a_mesh_outside_the_files_root_is_refused_before_it_is_looked_for(tmp_path: Path, reference: str) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "outside").mkdir()
+    (tmp_path / "outside" / "arm.stl").write_bytes(b"")
+    mesh = f'<visual><geometry><mesh filename="{reference}"/></geometry></visual>'
+    (root / "two.urdf").write_text(DRAFT_URDF.replace("</inertial>", "</inertial>" + mesh), encoding="utf-8")
+    with pytest.raises(FacadeError, match="outside the files root") as raised:
+        _files_facade(root).import_urdf(Path("two.urdf"), Path("two.yaml"), URDF_MATERIAL, "machined")
+    assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (
+        "validation_failed",
+        "FAC-021",
+        "urdf",
+    )
+    assert not (root / "two.yaml").exists()
+
+
+@pytest.mark.req("FAC-010", "INT-034", "DES-035")
+def test_validate_knows_the_fea_result_kind(tmp_path: Path) -> None:
+    good = _fea_result(tmp_path, name="good.yaml")
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(f"schema_version: 1\ndesign_version: 1.0\nmembers:\n{FEA_MEMBER}", encoding="utf-8")
+    facade = _files_facade(tmp_path)
+    (checked,) = facade.validate(good).files
+    assert (checked.kind, checked.errors) == ("fea_result", [])
+    (refused,) = facade.validate(bad).files
+    assert refused.kind == "fea_result"
+    assert len(refused.errors) == 1
+    assert "design_version" in refused.errors[0]

@@ -715,6 +715,12 @@ def test_an_hdf5_file_that_is_no_run_archive_is_an_error_naming_it(tmp_path: Pat
     assert h5py.is_hdf5(other)
     with pytest.raises(IntegrityError, match=r"other\.h5: cannot read the design file the archive records: "):
         design_joints(other)
+    # An HDF5 file of another kind (no run-archive format tag) is the same error, not a record-module exception.
+    foreign = tmp_path / "foreign.h5"
+    with h5py.File(foreign, "w") as handle:
+        handle.create_dataset("unrelated", data=np.zeros(3))
+    with pytest.raises(IntegrityError, match=r"foreign\.h5: cannot read the design file the archive records: .*not a"):
+        design_joints(foreign)
 
 
 @pytest.mark.req("INT-032")
