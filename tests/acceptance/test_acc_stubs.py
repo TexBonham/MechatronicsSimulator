@@ -1503,10 +1503,15 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
                 # steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events after the rest.
                 # The drive is disabled at the fault, so the count at the end is not a whole number of steps and is
                 # printed, not rounded.
-                # The record holds the stall output's rising edges as events, not the output itself, so the count
-                # is bounded instead: each event starts at least one stall tick and each stall tick loses at least one
-                # whole step, so the events after the rest are at most the steps lost there, whose record count reads
-                # whole to within the drive's lead, (2 / pi) asin(tau / T_hold), at most one step.
+                # What the record can show (SIG-033): the stall output only as `<motor>.stalled` events on its rising
+                # edges, not its level per tick and not the stepper's missed-step output, so the same-tick rule is
+                # checked in the unit tier (test_stepper.cpp) and bounded here. An event starts a run of one or more
+                # consecutive stall ticks, and each stall tick loses at least one whole step (a pull-out past two
+                # steps of lead, or a tick out of synchronism, loses several), so events <= stall ticks <= whole
+                # steps lost. The record's count is the whole steps lost plus the drive's lead (2 / pi) asin(tau /
+                # T_hold), at most one step, so whole steps lost <= abs(count) + 1. The undersized lift shows 58
+                # events from 6.648 s against 91.6 steps: fewer events than steps because adjacent stall ticks give
+                # one edge and some ticks lose more than one step.
                 moving = [time for time in stalls if time > rest_time]
                 assert len(moving) >= 1
                 assert len(moving) <= abs(after - at_rest) + 1.0
@@ -1639,7 +1644,8 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     `stalled` output, commanded steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events
     while the driver is stepping (printed; at least one, at most the steps lost plus one); the report's missed steps
     over the span from the first sample at least one whole step (a count within 0.25 of a whole one is the report's
-    own criterion; at least one means abs(count) above 0.75) and failing, its least margin negative at a time the driver is stepping and failing, both naming the part."""
+    own criterion; at least one means abs(count) above 0.75) and failing, its least margin negative at a time the
+    driver is stepping and failing, both naming the part."""
     case = _start_at_zero(G16_CASE, tmp_path)
     registry = _g16_weak_registry(tmp_path)
     drivers: list[CoreDriver] = []
@@ -1685,9 +1691,10 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
         assert _stepping(drivers[0], "x_motor", loss), loss
     for stall in stalls:
         assert _stepping(drivers[0], "x_motor", stall), stall
-    # The record holds the stall output's rising edges, not the output: each event starts at least one stall tick and
-    # each loses at least one whole step, so the events are at least one (the losses are in motion) and at most the
-    # steps lost over the span plus the drive's lead, at most one step.
+    # The record holds the stall output only as rising-edge events, not its level per tick nor the missed-step output
+    # (SIG-033): each event starts a run of stall ticks and each stall tick loses at least one whole step, so
+    # 1 <= events <= whole steps lost <= abs(count) + 1, the last term the drive's lead (2 / pi) asin(tau / T_hold),
+    # at most one step.
     assert len(stalls) >= 1
     assert len(stalls) <= abs(missed_value) + 1.0
     assert abs(missed_value) > 0.75

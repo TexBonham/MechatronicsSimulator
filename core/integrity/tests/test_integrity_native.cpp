@@ -60,7 +60,8 @@ std::string doc() {
            R"("projection_iterations": 3, "drift_threshold_m": 1e-6, "drift_threshold_rad": 1e-6, )"
            R"("unit_tolerance": 1e-12, "symmetry_tolerance": 1e-12}, "bodies": [)" +
            base + R"(], "neutral_bodies": 1, "constraints": [], "members": [)" + member +
-           R"(], "transmissions": [], "ropes": [], "contact": null, "payloads": [], "starts": []})";
+           R"(], "transmissions": [], "ropes": [], "contact": null, "payloads": [], "rope_payloads": [], )"
+           R"("starts": []})";
 }
 
 // The tip load (0, -P, 0) at x = L, applied at the tip segment's centre of mass (x = L - l / 4, it spans
