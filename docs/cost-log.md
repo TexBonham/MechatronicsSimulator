@@ -16,3 +16,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4-P1: engine step profile, read-only (`docs/briefs/round-06/report-p1.md`) | general-purpose (opus) | 178K | 48 calls (cap 40 overrun) |
 | 2026-12-08 | M4-C1: close-out, Python (wip/06-c1 4117999) | module-writer (opus), worktree | 162K | 45 calls |
 | 2026-12-08 | Invariant audit: C1 | invariant-auditor (sonnet) | 39K | 6 calls; clean |
+| 2026-12-08 | M4 review: A2 (ADR 0017, ADR 0018) | Fable review (general-purpose) | 198K | 15 calls; both accept with fixes; 0017: 1 blocker (limit rebound), 5 major; 0018: 3 major |
