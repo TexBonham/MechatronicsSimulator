@@ -2,11 +2,27 @@ name: python
 
 on:
   push:
+    # The coordinator's bookkeeping starts no run; a push touching anything else runs everything, and pull requests
+    # always run everything.
+    paths-ignore:
+      - "docs/briefs/**"
+      - "docs/queue.md"
+      - "docs/cost-log.md"
+      - "docs/cost-log-archive.md"
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   python:
     runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      # pytest-xdist, one worker per runner core (brief M4-V); --dist loadgroup (pyproject.toml) keeps the tests that
+      # share a whole-case run on one worker, and the workers build the firmware host library once, under a file lock.
+      PYTEST_ADDOPTS: -n 4
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -38,6 +54,10 @@ jobs:
     # batch (ACC-036) 1289 s of it; PHY-023 (191 s) joined it in brief M3-X2e, about 3900 s.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      # pytest-xdist, one worker per runner core (brief M4-V); --dist loadgroup (pyproject.toml) keeps the tests that
+      # share a whole-case run on one worker, and the workers build the firmware host library once, under a file lock.
+      PYTEST_ADDOPTS: -n 4
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -54,7 +74,9 @@ jobs:
 
   python-windows:
     runs-on: windows-2022
+    timeout-minutes: 120
     env:
+      PYTEST_ADDOPTS: -n 4
       # scikit-build-core and the per-process firmware host build (CTL-007) both use cl and Ninja from the
       # developer environment below.
       CMAKE_GENERATOR: Ninja

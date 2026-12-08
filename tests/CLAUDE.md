@@ -21,6 +21,18 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 - Python: `req` plus strict xfail; body `raise NotImplementedError`.
 - C++: `[<ID>][!shouldfail][stub]` tags with `FAIL("stub");`.
 
+## Session fixtures and xdist (`conftest.py`, brief M4-V)
+
+- `case_runs` (`CaseRuns(store)`): `get(case, bindings)` -> `(RunResult, CoreDriver)`, one live run per process and
+  key; `result(case, bindings)` -> `RunResult` alone, read from the on-disk store (`<shared base temp>/case-runs`,
+  one pickle per key, written once under a file lock) when any worker ran it. Key: `content_key` (TST-046).
+- Every test taking `case_runs` is in run group `case_runs`, every one taking `native_gantry` in `native_gantry`
+  (`run_group`); `addopts` carries `--dist loadgroup`, served by the conftest's own scheduler
+  (`pytest_xdist_make_scheduler`: xdist 3.8's group suffix is lost under pytest 9.2), so `-n 4` runs each group on one
+  worker and each case once per session. CI sets `PYTEST_ADDOPTS: -n 4` on the three python jobs.
+- Workers share one firmware host build session (`set_build_session(testrunuid)`, TST-045).
+- The terminal summary prints the session's whole-case runs through `case_runs`.
+
 ## Section index, `unit/test_traceability_tool.py`
 
 | Section | File | Line |

@@ -2,11 +2,23 @@ name: cpp
 
 on:
   push:
+    # The coordinator's bookkeeping starts no run; a push touching anything else runs everything, and pull requests
+    # always run everything.
+    paths-ignore:
+      - "docs/briefs/**"
+      - "docs/queue.md"
+      - "docs/cost-log.md"
+      - "docs/cost-log-archive.md"
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   cpp:
     runs-on: ubuntu-24.04
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -34,18 +46,19 @@ jobs:
       - name: Build debug-sanitize
         run: cmake --build --preset debug-sanitize
       - name: Test debug-sanitize
-        run: ctest --preset debug-sanitize
+        run: ctest --preset debug-sanitize --parallel 4
       - name: Configure release
         run: cmake --preset release
       - name: Build release
         run: cmake --build --preset release
       - name: Test release
-        run: ctest --preset release
+        run: ctest --preset release --parallel 4
 
   cpp-windows:
     # MSVC through the VS developer environment (cl, Ninja and CMake on PATH); clang-tidy and the include-boundary
     # grep stay on the Linux job, which already covers every source file.
     runs-on: windows-2022
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
@@ -59,11 +72,15 @@ jobs:
         run: cmake --preset windows-debug
       - name: Build windows-debug
         run: cmake --build --preset windows-debug -- -k 0
+      # Short path (brief M4-V): a push to a writer's branch (refs/heads/wip/**) builds windows-debug but skips this
+      # step, which took 2 h 18 min in round 5's last run; windows-release still runs every test. Pushes to round/**,
+      # main and claude/** and every pull request run it.
       - name: Test windows-debug (reference tier runs on windows-release; unoptimised MSVC took 57 min on it)
-        run: ctest --preset windows-debug -LE reference
+        if: ${{ !(github.event_name == 'push' && startsWith(github.ref, 'refs/heads/wip/')) }}
+        run: ctest --preset windows-debug -LE reference --parallel 4
       - name: Configure windows-release
         run: cmake --preset windows-release
       - name: Build windows-release
         run: cmake --build --preset windows-release -- -k 0
       - name: Test windows-release
-        run: ctest --preset windows-release
+        run: ctest --preset windows-release --parallel 4
