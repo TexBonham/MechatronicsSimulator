@@ -576,13 +576,16 @@ class _StepperView:
         return flags
 
     def _span_start(self, times: Sequence[float], rest: Sequence[bool], reference: str) -> int:
-        """The last rest sample at or before the evaluation start (ruling 93)."""
+        """The last rest sample at or before the evaluation start (ruling 93); with no sample at or before the start
+        (a start of 0 s, the first sample at one step) the first sample when it rests (ruling 97)."""
         found = -1
         for index, (time, still) in enumerate(zip(times, rest, strict=True)):
             if time > self._start:
                 break
             if still:
                 found = index
+        if found < 0 and len(times) > 0 and times[0] > self._start and rest[0]:
+            found = 0
         if found < 0:
             raise _UnevaluableError(
                 f"{reference}: no rest sample at or before the evaluation start {self._start:.6g} s"
@@ -603,6 +606,8 @@ class _StepperView:
         senses = self._read(reference, f"signal:{stepper.driver}.dir", "dir pin").values
         torque = self._read(reference, f"signal:{stepper.motor}.torque", "drive torque").values
         microstep = stepper.step_angle / stepper.microsteps
+        if len(rotor.values) == 0:
+            return Series((), (), "")
         commanded = 0.0
         start = rotor.values[0]
         values: list[float] = []

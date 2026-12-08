@@ -1,8 +1,9 @@
 """Deflection (INT-006, INT-021): each member's peak deflection over the run from the recorded node poses of its lumped
 chain (`beam.node_deflection`, round 5 ruling 28), times the design-load factor (linear elasticity, INT-019), against
-the design's accuracy target (DES-032). A member built rigid (the bridge) has no node poses: its row is not evaluated
-(value NaN, never zero) with a note line saying so; a member with nodes in a run that recorded no body poses is an
-error, never "built rigid". The deflection at every sample rides in the result's `series` (SCO-027)."""
+the design's accuracy target (DES-032). A member built rigid (the builder's rigid build option, BLD-033, which no run
+selects since ADR 0004) has no node poses: its row is not evaluated (value NaN, never zero) with a note line saying
+so; a member with nodes in a run that recorded no body poses is an error, never "built rigid". The deflection
+at every sample rides in the result's `series` (SCO-027)."""
 
 from __future__ import annotations
 

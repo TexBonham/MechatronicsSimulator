@@ -327,3 +327,131 @@ def test_missed_steps_count_from_the_first_sample_of_a_motor_holding_a_load() ->
         print(f"held start missed steps {statistic}: expected {measured}, measured {result.measured}")
         assert result.measured == pytest.approx(measured, abs=1e-12)
         assert result.worst_time == worst
+
+
+# Ruling 97: the window recording shifted half a second later (samples at 0.5, 1.5, 2.5, 3.5 s; a record's first
+# sample is one step after 0), so a start of 0 s, or any start below 0.5 s, has no sample at or before it. Missed
+# steps relative to the first sample 0, -1, 0, 1; margins 0.30, 0.05, 0.35, 0.40 (as above, times shifted).
+SHIFTED = [0.5, 1.5, 2.5, 3.5]
+
+
+def _shifted_recording(first_speed: float = 0.0) -> _WithColumns:
+    base = recording_from(
+        SHIFTED,
+        {
+            "signal:drv.step": [0.0, 4.0, 0.0, 0.0],
+            "signal:drv.dir": [1.0] * 4,
+            "joint:spin.position": [0.0, STEP, STEP, 0.0],
+            "joint:spin.velocity": [first_speed, 5.0, 0.0, 0.0],
+            "signal:m.torque": [0.0, HOLD, 0.0, 0.0],
+        },
+    )
+    return _WithColumns(base, [0.1, -0.3, 0.05, 0.0])
+
+
+def _no_block_case() -> Any:
+    return case_with(
+        value("final", "within", "0.25", quantity="missed_steps:m", target="0"),
+        value("minimum", "above", "0 N*m", name="d", quantity="torque_margin:m"),
+    )
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_start_before_the_first_sample_takes_the_first_sample_when_it_rests() -> None:
+    # No sample at or before 0 s, 0.2 s, or a case without an integrity block (start 0): the span starts at the first
+    # sample, at rest, so the whole run is judged: missed final 1 at 3.5 s, least margin 0.05 at 1.5 s; no before
+    # line (nothing precedes the span).
+    cases = (("0 s", _windowed_case("0 s")), ("0.2 s", _windowed_case("0.2 s")), ("none", _no_block_case()))
+    for label, case in cases:
+        score = score_run(case, _shifted_recording(), ENDED, stepper_drives=(MOTOR,))
+        missed, margin = score.criteria
+        print(f"start {label} before the first sample: missed {missed.measured} (expected 1), margin {margin.measured}")
+        assert missed.measured == pytest.approx(1.0, abs=1e-12)
+        assert (missed.worst_time, missed.status) == (3.5, "fail")
+        assert margin.measured == pytest.approx(0.05, abs=1e-12)
+        assert (margin.worst_time, margin.status) == (1.5, "pass")
+        assert score.notes == ()
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_start_before_a_moving_first_sample_stays_unevaluable() -> None:
+    # First sample at 5 rad/s (above a tenth of a microstep per 1 s): not at rest, no sample at or before the start.
+    for label, case, start in (("0.2 s", _windowed_case("0.2 s"), "0.2"), ("none", _no_block_case(), "0")):
+        score = score_run(case, _shifted_recording(first_speed=5.0), ENDED, stepper_drives=(MOTOR,))
+        for result in score.criteria:
+            print(f"start {label}, moving first sample: {result.status} {result.note}")
+            assert result.status == "error"
+            assert result.note is not None
+            assert result.note.endswith(f": no rest sample at or before the evaluation start {start} s")
+        assert score.notes == ()
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_start_exactly_at_the_first_sample_reads_that_sample() -> None:
+    # Start 0.5 s is the first sample's time: it is at or before the start, the existing rule takes it when at rest
+    # and is unevaluable when it moves (the first-sample rule does not apply).
+    resting = score_run(_windowed_case("0.5 s"), _shifted_recording(), ENDED, stepper_drives=(MOTOR,))
+    assert resting.criteria[0].measured == pytest.approx(1.0, abs=1e-12)
+    assert resting.criteria[1].measured == pytest.approx(0.05, abs=1e-12)
+    assert resting.notes == ()
+    moving = score_run(_windowed_case("0.5 s"), _shifted_recording(first_speed=5.0), ENDED, stepper_drives=(MOTOR,))
+    for result in moving.criteria:
+        assert result.status == "error"
+        assert result.note is not None
+        assert result.note.endswith("no rest sample at or before the evaluation start 0.5 s")
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_start_between_two_samples_takes_the_last_rest_before_it() -> None:
+    # Start 1 s lies between 0.5 s (rest) and 1.5 s: the span starts at 0.5 s; with 0.5 s moving no rest precedes
+    # the start and the later samples do not count.
+    resting = score_run(_windowed_case("1 s"), _shifted_recording(), ENDED, stepper_drives=(MOTOR,))
+    assert resting.criteria[0].measured == pytest.approx(1.0, abs=1e-12)
+    assert resting.criteria[1].measured == pytest.approx(0.05, abs=1e-12)
+    moving = score_run(_windowed_case("1 s"), _shifted_recording(first_speed=5.0), ENDED, stepper_drives=(MOTOR,))
+    for result in moving.criteria:
+        assert result.status == "error"
+        assert result.note is not None
+        assert result.note.endswith("no rest sample at or before the evaluation start 1 s")
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_a_start_after_the_last_sample_takes_the_last_rest_unchanged() -> None:
+    # Start 5 s after the last sample (3 s, at rest): the span is that one sample, missed 0 and margin 0.40 there.
+    # Before it: count 1 at 3 s, first beyond half a step at 1 s (-1), least margin 0.05 at 1 s.
+    score = score_run(_windowed_case("5 s"), _windowed_recording(), ENDED, stepper_drives=(MOTOR,))
+    missed, margin = score.criteria
+    assert missed.measured == pytest.approx(0.0, abs=1e-12)
+    assert missed.worst_time == 3.0
+    assert margin.measured == pytest.approx(0.40, abs=1e-12)
+    assert margin.worst_time == 3.0
+    assert score.notes == (
+        "motor 'm' (part small_part): before the rest at 3 s (evaluation start 5 s), missed steps 1 "
+        "(first beyond half a step at 1 s), least torque margin 0.05 N m at 1 s; the sizing criteria judge from "
+        "that rest (SCO-031, SCO-032, rulings 91, 93)",
+    )
+
+
+class _Empty(_WithColumns):
+    def __init__(self) -> None:
+        super().__init__(recording_from([], {}), [])
+
+    def series(self, reference: str) -> Series:
+        return Series((), (), "")
+
+
+@pytest.mark.req("SCO-031")
+@pytest.mark.req("SCO-032")
+def test_an_empty_series_is_unevaluable() -> None:
+    for case, start in ((_no_block_case(), "0"), (_windowed_case("2 s"), "2")):
+        score = score_run(case, _Empty(), ENDED, stepper_drives=(MOTOR,))
+        for result in score.criteria:
+            assert result.status == "error"
+            assert result.note is not None
+            assert result.note.endswith(f"no rest sample at or before the evaluation start {start} s")
+        assert score.notes == ()

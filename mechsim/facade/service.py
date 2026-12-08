@@ -33,7 +33,7 @@ from mechsim.scoring.score import (
     report_text,
     suite_baseline,
 )
-from mechsim.testing.baseline import BaselineDiff, baseline_text
+from mechsim.testing.baseline import BaselineDiff, BaselineError, write_baseline
 from mechsim.testing.driver import ArchiveReader, RecordView, RunMetadata
 from mechsim.testing.runner import RunResult, Services, run_case, run_id, run_suite
 from mechsim.testing.schema import ADAPTER_SETTING, DESIGNS_ROOT, ROOT, CaseError, adapter_refusal, load_test_case
@@ -686,7 +686,10 @@ class Facade:
             markdown_path = str(report_path)
         written_baseline: str | None = None
         if baseline_path is not None:
-            baseline_path.write_text(baseline_text(suite_baseline(run.score)), encoding="utf-8")
+            try:
+                write_baseline(baseline_path, suite_baseline(run.score))
+            except BaselineError as error:
+                raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
             written_baseline = str(baseline_path)
         for case_run in run.runs:
             if case_run.archive is not None:

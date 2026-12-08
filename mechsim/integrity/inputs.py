@@ -134,7 +134,8 @@ def node_chains(model: Any, names: tuple[str, ...] = ()) -> dict[str, NodeChain]
     (the recorder's, or the prepared native model's) the chain and its parent are found by name, so bodies a case adds
     at run time (a payload and its shackle) shift nothing; without them by the build's layout. A parent that is neither
     the world nor a body, or that names another member's node, is an `IntegrityError` (INT-006), never the world. A
-    model without lumped members (the bridge builds members rigid) gives none."""
+    model without lumped members (one built with the rigid build option, BLD-033, which no run selects since ADR 0004)
+    gives none."""
     out: dict[str, NodeChain] = {}
     if model is None:
         return out

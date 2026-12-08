@@ -225,6 +225,17 @@ def load_baseline(path: Path) -> Baseline:
     return baseline
 
 
+def write_baseline(path: Path, baseline: Baseline) -> None:
+    """Write `baseline` to `path` (the suite's `--write-baseline`, TST-027), keeping the note of the baseline already
+    there: the existing file's note when it has one, none when it has none or the file is absent; never a note of
+    the writer's own. A file that exists but is not a valid baseline is a `BaselineError` naming it, never
+    overwritten (invariant 7)."""
+    note: str | None = None
+    if path.exists():
+        note = load_baseline(path).note
+    path.write_text(baseline_text(baseline.model_copy(update={"note": note})), encoding="utf-8")
+
+
 def baseline_json_schema() -> dict[str, Any]:
     schema = Baseline.model_json_schema()
     schema["$schema"] = "https://json-schema.org/draft/2020-12/schema"
