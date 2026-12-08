@@ -32,3 +32,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | Invariant audit: B1 | invariant-auditor (sonnet) | 45K | 9 calls; 1 minor (silent NaN static row) |
 | 2026-12-08 | M4-F: FEA load-case export and result import (wip/06-f f2678d3) | module-writer (opus), worktree | 225K | 78 calls |
 | 2026-12-08 | Invariant audit: U and F | invariant-auditor (sonnet) | 44K | 6 calls; U clean; F blocker (CLI imports integrity, FAC-001) |
+| 2026-12-08 | M4 review: U with F | Fable review (general-purpose) | 210K | 20 calls; both accept with fixes; F 2 blockers (CLI import, design_joints on the fake archive) |
+| 2026-12-08 | M4-A2 fix round 2 (wip/06-a2 8bcd290) | general-purpose (opus), resumed | ~84K | 27 calls |
+| 2026-12-08 | M4 review: B1 | Fable review (general-purpose) | pending usage | accept with fixes; 3 major (sharing rule, T4 mismatch, axial load not counted) |
