@@ -439,7 +439,8 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
     """`<run>.integrity.json` (the report when `results` is one, else the table) and `<run>.load_case.json/.csv` next
     to the archive (members built rigid, flagged not evaluated, are left out of the member ends; the joints are all
     there: the design file's joints the archive records, else every recorded joint); the load case counts from the
-    report's first sample (the case's evaluation start, TST-044); returns the paths written."""
+    report's first sample (the case's evaluation start, TST-044); LF line endings on every platform; returns the paths
+    written."""
     text = results.to_json()
     start: float | None = None
     if isinstance(results, IntegrityReport):
@@ -447,7 +448,7 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
         if len(results.times) > 0:
             start = float(results.times[0])
     table = beside(archive, ".integrity.json")
-    table.write_text(text + "\n", encoding="utf-8")
+    table.write_bytes((text + "\n").encode("utf-8"))
     written = [table]
     rigid = {row.member for row in results.members if LOADS_NOT_EVALUATED in row.flags}
     members = tuple(member for member in metadata.members if member.name not in rigid)
@@ -471,6 +472,6 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
             path = beside(archive, suffix)
             if not body.endswith("\n"):
                 body += "\n"
-            path.write_text(body, encoding="utf-8")
+            path.write_bytes(body.encode("utf-8"))
             written.append(path)
     return tuple(written)

@@ -156,6 +156,15 @@ def _block(entry: FeaMemberResult, version: str) -> CommentedMap:
     return block
 
 
+def newline_style(content: bytes) -> str:
+    """The design file's line ending, kept on write-back (INT-034): CRLF when its first line ends so, else LF; a file
+    with mixed endings is written back in its first line's style."""
+    first = content.find(b"\n")
+    if first > 0 and content[first - 1 : first] == b"\r":
+        return "\r\n"
+    return "\n"
+
+
 def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
     """Write each result member's calibration into the design file (INT-034); returns the members written. A
     version mismatch, a member the design lacks or holds rigid, or an open calibration is a `FeaImportError` and
@@ -166,10 +175,11 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
     except DesignError as error:
         raise FeaImportError(str(error)) from error
     _check(result, design, result_path, design_path)
-    original = design_path.read_text(encoding="utf-8")
+    original = design_path.read_bytes()
+    newline = newline_style(original)
     loader = yaml_loader()
     loader.width = UNWRAPPED
-    data = loader.load(original)
+    data = loader.load(original.decode("utf-8").replace("\r\n", "\n"))
     bodies = {str(body["name"]): body for body in data["bodies"]}
     for entry in result.members:
         flexible = bodies[entry.member]["flexible"]
@@ -184,11 +194,11 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
             flexible["calibration"] = block
     buffer = _Text()
     loader.dump(data, buffer)
-    design_path.write_text(buffer.text, encoding="utf-8")
+    design_path.write_bytes(buffer.text.replace("\n", newline).encode("utf-8"))
     try:
         load_design(design_path)
     except DesignError as error:
-        design_path.write_text(original, encoding="utf-8")
+        design_path.write_bytes(original)
         raise FeaImportError(f"{design_path}: the calibrated design does not validate: {error}") from error
     return tuple(entry.member for entry in result.members)
 
@@ -235,7 +245,7 @@ def main(argv: list[str] | None = None, out: TextIO | None = None, err: TextIO |
             return 0
         return 2
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        SCHEMA_PATH.write_bytes(schema_text().encode("utf-8"))
         return 0
     if arguments.result is None and arguments.design is None:
         stdout.write(schema_text())

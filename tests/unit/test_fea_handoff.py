@@ -719,3 +719,42 @@ def test_the_reference_cantilever_root_mount_gives_its_combined_instant(tmp_path
     assert combined_force.magnitude == float(np.linalg.norm(force[row]))
     assert combined_torque.magnitude == float(np.linalg.norm(moment[row]))
     assert mount.torque.magnitude >= combined_torque.magnitude
+
+
+@pytest.mark.req("INT-034")
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_the_write_back_keeps_the_design_files_line_endings(tmp_path: Path, newline: bytes) -> None:
+    design = _cantilever(tmp_path)
+    lf = design.read_bytes()
+    assert b"\r" not in lf
+    original = lf.replace(b"\n", newline)
+    design.write_bytes(original)
+    result = _result(tmp_path, _closed_form_member())
+    import_results(result, design)
+    once = design.read_bytes()
+    import_results(result, design)
+    assert design.read_bytes() == once
+    assert once.count(b"\r\n") == once.count(b"\n") * (newline == b"\r\n")
+    start = once.index(b"      calibration:" + newline)
+    end = once.index(b"joints:" + newline, start)
+    assert once[:start] + once[end:] == original
+    assert once[start:end].count(newline) == 6
+
+
+@pytest.mark.req("INT-034")
+def test_a_mixed_ending_file_is_written_back_in_its_first_lines_style(tmp_path: Path) -> None:
+    design = _cantilever(tmp_path)
+    lf = design.read_bytes()
+    first = lf.index(b"\n")
+    design.write_bytes(lf[:first] + b"\r\n" + lf[first + 1 :])
+    import_results(_result(tmp_path, _closed_form_member()), design)
+    written = design.read_bytes()
+    assert written.count(b"\r\n") == written.count(b"\n")
+
+
+@pytest.mark.req("INT-033")
+def test_the_files_beside_the_archive_use_lf(tip_run: Any) -> None:
+    view, _build, archive, _design = tip_run
+    metadata, _stored = RecordArchiveReader().open(archive)
+    for path in write_beside(archive, IntegrityReport(members=()), view, metadata):
+        assert b"\r" not in path.read_bytes()
