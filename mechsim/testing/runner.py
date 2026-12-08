@@ -35,6 +35,7 @@ from mechsim.design.schema import (
 )
 from mechsim.integrity.export import write_beside
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import dimensions_equal
@@ -555,6 +556,7 @@ class Services:
     designs_root: Path = DESIGNS_ROOT
     registry: Registry | None = None
     integrity: IntegrityCheck | None = None
+    rules: Callable[[Any, Path], RulesReport | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -677,6 +679,7 @@ def run_case(
         case = case.model_copy(update={"seed": variant.seed})
     try:
         build = services.builder(prepared.design, case.physics.adapter)
+        rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)
         faults = fault_timeline(case, config.base_rate)
@@ -709,6 +712,8 @@ def run_case(
             commands=tuple(commands),
             faults=tuple(faults),
         )
+    if rules is not None:
+        report = replace(report, notes=(*rules.lines(), *report.notes))
     if isinstance(integrity, IntegrityReport) and len(integrity.notes) > 0:
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
     adapter = case.physics.adapter
@@ -760,6 +765,20 @@ def run_case(
         stepper_drives(build),
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def design_rules(services: Services, build: Any) -> RulesReport | None:
+    """The build-time design rules (INT-038) after the build and before the driver: a flagged `fail` row, or a rule
+    that cannot be evaluated, ends the case before any simulation (invariant 7)."""
+    if services.rules is None:
+        return None
+    try:
+        report = services.rules(build, services.designs_root)
+    except IntegrityError as error:
+        raise RunnerError(str(error)) from error
+    if report is not None and len(report.failures()) > 0:
+        raise RunnerError("\n".join(report.failures()))
+    return report
 
 
 def design_gravity(design: Design) -> tuple[float, float, float] | None:

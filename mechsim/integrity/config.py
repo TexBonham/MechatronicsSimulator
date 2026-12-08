@@ -18,6 +18,8 @@ from pydantic import Field, JsonValue, ValidationError, create_model, model_vali
 
 from mechsim.integrity.plugin import IntegrityCheck, IntegrityError
 from mechsim.integrity.registry import discover
+from mechsim.integrity.rules.plugin import DesignRule
+from mechsim.integrity.rules.registry import discover as discover_rules
 from mechsim.materials.schema import yaml_loader
 from mechsim.schema_base import StrictModel, format_errors
 
@@ -26,6 +28,7 @@ FILE_NAME = "integrity.yaml"
 TABLE_CHECKS = ("strength", "deflection")
 ROPE_SNAP = "rope_snap"
 REGISTRY = discover()
+RULES = discover_rules()
 if ROPE_SNAP in REGISTRY:
     raise IntegrityError(f"check name {ROPE_SNAP!r} is the tier 2 rope snap entry of integrity.yaml")
 
@@ -62,6 +65,37 @@ ENTRY_MODELS = (*(_entry_model(check) for check in REGISTRY.values()), RopeSnapE
 CheckEntry: Any = Annotated[Union[ENTRY_MODELS], Field(discriminator="check")]  # noqa: UP007
 
 
+def _rule_entry_model(rule: DesignRule) -> type[StrictModel]:
+    literal = cast(Any, Literal)
+    parameters: Any
+    try:
+        rule.parameters()
+        parameters = (rule.parameters, Field(default_factory=rule.parameters))
+    except ValidationError:
+        parameters = (rule.parameters, ...)
+    severity_type: Any = Literal["fail", "warn"]
+    title = "".join(part.capitalize() for part in rule.name.split("_"))
+    model: type[StrictModel] = create_model(
+        f"{title}RuleEntry",
+        __base__=StrictModel,
+        rule=(literal[rule.name], ...),
+        severity=(
+            severity_type,
+            Field(
+                default="fail",
+                description="fail: a flagged row ends the command before any simulation; warn: a "
+                "report line (INT-038).",
+            ),
+        ),
+        parameters=parameters,
+    )
+    return model
+
+
+RULE_ENTRY_MODELS = tuple(_rule_entry_model(rule) for rule in RULES.values())
+RuleEntry: Any = Annotated[Union[RULE_ENTRY_MODELS], Field(discriminator="rule")]  # noqa: UP007
+
+
 class ThermalSlot(StrictModel):
     """Thermal check slot (INT-036): accepted and recorded, not evaluated in v1."""
 
@@ -74,6 +108,11 @@ class IntegrityConfig(StrictModel):
     schema_version: Literal[1]
     checks: list[CheckEntry] = Field(default_factory=list)
     thermal: ThermalSlot | None = None
+    rules: list[RuleEntry] = Field(
+        default_factory=list,
+        description="Build-time design rules (INT-038), evaluated after the build and before the first step; absent: "
+        "none.",
+    )
 
     @model_validator(mode="after")
     def _unique(self) -> IntegrityConfig:
@@ -81,7 +120,15 @@ class IntegrityConfig(StrictModel):
         repeated = sorted({name for name in names if names.count(name) > 1})
         if repeated:
             raise ValueError(f"check listed more than once: {', '.join(repeated)}")
+        rule_names = [str(entry.rule) for entry in self.rules]
+        repeated = sorted({name for name in rule_names if rule_names.count(name) > 1})
+        if repeated:
+            raise ValueError(f"design rule listed more than once: {', '.join(repeated)}")
         return self
+
+    def rule_entries(self) -> list[tuple[DesignRule, str, StrictModel]]:
+        """(rule, severity, parameters) of each listed design rule, in file order (INT-038)."""
+        return [(RULES[str(entry.rule)], str(entry.severity), entry.parameters) for entry in self.rules]
 
     def entries(self) -> list[tuple[IntegrityCheck, int, StrictModel]]:
         """(check, tier, parameters) to evaluate: the listed checks, and the table checks (strength, deflection) at

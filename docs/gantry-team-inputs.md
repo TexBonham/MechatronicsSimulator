@@ -136,6 +136,27 @@ The x axis's life falls by a factor of about 250 and its static factor to 10.2, 
 No repetition target is set (owed by the gantry team). The numbers rest on the placeholder layout, rolling diameter
 and f0 above.
 
+## Design rules (brief M4-B2, INT-014 to INT-018, INT-038)
+
+Build-time design rules in `designs/gantry/integrity.yaml` `rules:`, evaluated on every run's build before the first
+step and by `mechsim validate` on a case. Each limit is a REPLACEABLE sourced stand-in (ruling M4-5) until the gantry
+team gives its own; the defaults live in the rule's parameters model (`mechsim/integrity/rules/`).
+
+| Rule | Limit (default) | Source | Gantry value | Flag |
+|---|---|---|---|---|
+| support_spacing | span / depth 20 | Usual initial-sizing span-to-depth ratio of a simply supported steel beam (about 20; SteelConstruction.info, "Initial sizing" guidance); a stiffness rule of thumb, not a code limit | rail_x 12.5, rail_y 12.5 (0.5 m over the 2040's 40 mm depth) | within, severity fail |
+| cantilever_ratio | overhang / depth 8 | 20 times 0.4: EN 1992-1-1 Table 7.4N gives a cantilever the factor K 0.4 against the simply supported 1.0 in its span/depth limits | no row: neither rail has a free end | none, severity fail |
+| misalignment | 2 arcmin (5.818e-4 rad) | Low end of the 2 to 10 arcmin a deep groove ball bearing permits (SKF rolling bearings catalogue, "Misalignment", deep groove ball bearings) | not listed: the design declares no guide pair (one prismatic joint per axis) | none |
+| tip_over | margin 0 m | The static stability condition itself: the centre of mass over the support polygon | -0.0520 m at x_axis 0, y_axis 0.5 m, lift_axis 0 (design load 5.2164 kg at the hook's rope point) | FLAGGED, shipped at warn |
+
+Tip-over footprint: the design states no base, so the footprint is the frame posts' base corners (two 0.1 m square
+posts at x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame's frame), the posts' positions being
+the only support the design gives. FINDING (brief M4-B2): at the sourced margin 0 m the rule fails: the trolley's
+0.5 m of y travel has no base under it, so with y_axis at its upper limit the combined centre of mass (32.17 kg of
+bodies plus the 5.2164 kg design load) projects 0.052 m outside the 0.1 m wide post footprint. The frame is bolted
+to the world through `frame_mount`, so no run can tip; the rule ships at `warn` with the limit unchanged. Owed by the
+gantry team: the real base footprint (feet or base plate) and, if any, a required tip-over margin.
+
 ## Round 5 (milestone 3): placeholders added, with their files
 
 | Placeholder | Value | File |

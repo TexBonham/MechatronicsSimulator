@@ -1,0 +1,483 @@
+"""Build-time design rules (INT-014, INT-015, INT-017, INT-018, INT-038; brief M4-B2)."""
+
+from __future__ import annotations
+
+import io
+import math
+import shutil
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mechsim.cli import EXIT_ERROR, EXIT_PASS, default_services, main
+from mechsim.facade.files import validate_file
+from mechsim.integrity.config import RULES, parse_config
+from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.cantilever_ratio import CantileverRatio, CantileverRatioParameters
+from mechsim.integrity.rules.misalignment import Misalignment, MisalignmentParameters
+from mechsim.integrity.rules.plugin import RuleInputs, RuleRow
+from mechsim.integrity.rules.service import evaluate_rules, rules_for_build, validate_case
+from mechsim.integrity.rules.support_spacing import SupportSpacing, SupportSpacingParameters
+from mechsim.integrity.rules.tip_over import TipOver, TipOverParameters
+from mechsim.physics.neutral import Body, StructuralMember
+from mechsim.testing.core_driver import RecordArchiveReader, core_builder
+from mechsim.testing.runner import prepare
+from mechsim.testing.schema import ROOT
+
+P1 = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
+G3 = ROOT / "test_cases" / "gantry" / "G3.yaml"
+
+
+def _q(value: float, unit: str) -> str:
+    return f"{value!r} {unit}"
+
+
+def _v(values: Sequence[float], unit: str) -> list[str]:
+    return [_q(float(value), unit) for value in values]
+
+
+def _joint(
+    name: str,
+    kind: str,
+    position: Sequence[float] = (0.0, 0.0, 0.0),
+    orientation: Sequence[float] = (1.0, 0.0, 0.0, 0.0),
+    axis: Sequence[float] = (1.0, 0.0, 0.0),
+    limits: tuple[float, float] | None = None,
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "name": name,
+        "type": kind,
+        "position": _v(position, "m"),
+        "orientation": list(orientation),
+    }
+    if kind in ("prismatic", "revolute"):
+        entry["axis"] = list(axis)
+    if kind == "prismatic":
+        dof: dict[str, Any] = {}
+        if limits is not None:
+            dof = {"lower": _q(limits[0], "m"), "upper": _q(limits[1], "m")}
+        entry["linear"] = [dof]
+    if kind == "revolute":
+        entry["angular"] = [{}]
+    return entry
+
+
+def _body(
+    name: str, mass: float, joint: dict[str, Any], parent: str = "world", com: Sequence[float] = (0.0, 0.0, 0.0)
+) -> Body:
+    return Body.model_validate(
+        {
+            "name": name,
+            "mass": _q(mass, "kg"),
+            "com": _v(com, "m"),
+            "inertia": {"ixx": "1e-3 kg*m**2", "iyy": "1e-3 kg*m**2", "izz": "1e-3 kg*m**2"},
+            "material": "aluminium_6063_t5_extrusion",
+            "parent": parent,
+            "joint": joint,
+        }
+    )
+
+
+def _member(name: str, length: float, fibre: float | None, supports: Sequence[tuple[float, str]]) -> StructuralMember:
+    section: dict[str, Any] = {
+        "elastic_modulus": "7e10 Pa",
+        "second_moment_of_area": "1e-8 m**4",
+        "density": "2700 kg/m**3",
+        "area": "1e-4 m**2",
+        "length": _q(length, "m"),
+    }
+    if fibre is not None:
+        section["fibre_y"] = _q(fibre, "m")
+    return StructuralMember.model_validate(
+        {
+            "name": name,
+            "section": section,
+            "material": "aluminium_6063_t5_extrusion",
+            "supports": [{"at": _q(at, "m"), "condition": condition} for at, condition in supports],
+            "fasteners": [],
+        }
+    )
+
+
+def _inputs(
+    bodies: Sequence[Body] = (),
+    members: Sequence[StructuralMember] = (),
+    gravity: tuple[float, float, float] = (0.0, 0.0, -9.81),
+    load: float | None = None,
+) -> RuleInputs:
+    return RuleInputs(gravity, tuple(bodies), tuple(members), load)
+
+
+# ===== Ratios (INT-014, INT-015) ========================================
+# Oracle: L / h with h = 2 fibre_y. Dyadic values keep every quotient exact: fibre 0.03125 m gives h = 0.0625 m = 1/16,
+# so L = 1.25 m reads exactly 20 and L = 0.5 m exactly 8; nextafter(L, 2) reads L * 16 exactly, 16 ulp(L) above the
+# limit (scaling by a power of two is exact), the smallest representable step past it. Equal to the limit passes.
+
+FIBRE = 0.03125
+
+
+@pytest.mark.req("INT-014")
+def test_support_spacing_limit_is_inclusive_and_one_step_above_flags() -> None:
+    rule = SupportSpacing()
+    parameters = SupportSpacingParameters(max_span_to_depth=20.0)
+    at_limit = _member("at", 1.25, FIBRE, [(0.0, "pinned"), (1.25, "roller")])
+    above_length = math.nextafter(1.25, 2.0)
+    above = _member("above", above_length, FIBRE, [(0.0, "pinned"), (above_length, "roller")])
+    below = _member("below", 0.5, FIBRE, [(0.0, "clamped"), (0.5, "clamped")])
+    rows = rule.evaluate(_inputs(members=[at_limit, above, below]), parameters)
+    assert rows[0] == RuleRow("at", "span_to_depth", 20.0, 20.0, False, (("span", 1.25), ("depth", 0.0625)))
+    assert rows[1].value == above_length * 16.0
+    assert rows[1].value > 20.0
+    assert rows[1].flagged
+    assert rows[2].value == 8.0
+    assert not rows[2].flagged
+
+
+@pytest.mark.req("INT-014")
+@pytest.mark.req("INT-015")
+def test_a_cantilever_is_judged_by_the_cantilever_rule_only() -> None:
+    cantilever = _member("arm", 0.5, FIBRE, [(0.0, "clamped")])
+    inputs = _inputs(members=[cantilever])
+    assert SupportSpacing().evaluate(inputs, SupportSpacingParameters()) == ()
+    rows = CantileverRatio().evaluate(inputs, CantileverRatioParameters(max_cantilever_to_depth=8.0))
+    assert rows == (RuleRow("arm", "cantilever_to_depth", 8.0, 8.0, False, (("overhang", 0.5), ("depth", 0.0625))),)
+
+
+@pytest.mark.req("INT-014")
+@pytest.mark.req("INT-015")
+def test_a_pinned_roller_member_is_judged_by_the_support_spacing_rule_only() -> None:
+    beam = _member("beam", 0.5, FIBRE, [(0.0, "pinned"), (0.5, "roller")])
+    inputs = _inputs(members=[beam])
+    assert CantileverRatio().evaluate(inputs, CantileverRatioParameters()) == ()
+    assert len(SupportSpacing().evaluate(inputs, SupportSpacingParameters())) == 1
+
+
+@pytest.mark.req("INT-015")
+def test_cantilever_ratio_limit_is_inclusive_and_one_step_above_flags() -> None:
+    parameters = CantileverRatioParameters(max_cantilever_to_depth=8.0)
+    above_length = math.nextafter(0.5, 1.0)
+    rows = CantileverRatio().evaluate(
+        _inputs(
+            members=[
+                _member("at", 0.5, FIBRE, [(0.0, "clamped")]),
+                _member("above", above_length, FIBRE, [(0.0, "clamped")]),
+                _member("short", 0.125, FIBRE, [(0.0, "clamped")]),
+            ]
+        ),
+        parameters,
+    )
+    assert [row.flagged for row in rows] == [False, True, False]
+    assert rows[1].value == above_length * 16.0
+    assert rows[2].value == 2.0
+
+
+@pytest.mark.req("INT-014")
+@pytest.mark.req("INT-015")
+def test_a_member_without_a_fibre_distance_is_an_error_naming_it() -> None:
+    bare = _member("bare", 0.5, None, [(0.0, "clamped")])
+    with pytest.raises(IntegrityError, match="member 'bare' has no extreme fibre distance"):
+        CantileverRatio().evaluate(_inputs(members=[bare]), CantileverRatioParameters())
+    with pytest.raises(IntegrityError, match="member 'bare'"):
+        SupportSpacing().evaluate(
+            _inputs(members=[_member("bare", 0.5, None, [(0.0, "pinned"), (0.5, "roller")])]),
+            SupportSpacingParameters(),
+        )
+
+
+@pytest.mark.req("INT-014")
+def test_support_spacing_reads_the_largest_gap_between_supports() -> None:
+    member = _member("long", 1.0, FIBRE, [(0.0, "pinned"), (0.25, "roller"), (1.0, "roller")])
+    (row,) = SupportSpacing().evaluate(_inputs(members=[member]), SupportSpacingParameters())
+    assert row.value == 0.75 * 16.0
+
+
+# ===== Misalignment (INT-017) ===========================================
+# Oracle: the second guide's frame is turned 1 mrad about z (quaternion (cos 5e-4, 0, 0, sin 5e-4)), both axes along
+# frame x, so the world axes are 1 mrad apart; atan2(abs(a x b), abs(a . b)) reads the angle to a few ulp
+# (well conditioned, unlike acos near 1), so 1e-12 rad holds with margin. Antiparallel axes: cross 0, dot -1, reading 0.
+# Run-out over travel 0.5 m: 0.5 tan(1e-3) = 5.0000017e-4 m (5.000002e-4 to seven digits).
+
+TURN = (math.cos(5e-4), 0.0, 0.0, math.sin(5e-4))
+
+
+def _guides(second_kind: str = "prismatic", axis: Sequence[float] = (1.0, 0.0, 0.0)) -> list[Body]:
+    return [
+        _body("left", 1.0, _joint("left_guide", "prismatic")),
+        _body("right", 1.0, _joint("right_guide", second_kind, (0.0, 0.2, 0.0), TURN, axis)),
+    ]
+
+
+@pytest.mark.req("INT-017")
+def test_misalignment_reads_the_built_angle_and_the_run_out() -> None:
+    parameters = MisalignmentParameters.model_validate(
+        {
+            "max_misalignment": "2 mrad",
+            "pairs": [{"first": "left_guide", "second": "right_guide", "travel": "0.5 m", "clearance": "0.1 mm"}],
+        }
+    )
+    angle, runout = Misalignment().evaluate(_inputs(bodies=_guides()), parameters)
+    assert abs(angle.value - 1e-3) <= 1e-12
+    assert angle.limit == pytest.approx(2e-3, rel=1e-15)
+    assert not angle.flagged
+    assert abs(runout.value - 0.5 * math.tan(1e-3)) <= 1e-15
+    assert round(runout.value, 10) == 5.000002e-4
+    assert runout.flagged
+    tight = MisalignmentParameters.model_validate(
+        {"max_misalignment": "0.5 mrad", "pairs": [{"first": "left_guide", "second": "right_guide"}]}
+    )
+    (only,) = Misalignment().evaluate(_inputs(bodies=_guides()), tight)
+    assert only.flagged
+
+
+@pytest.mark.req("INT-017")
+def test_antiparallel_axes_read_zero() -> None:
+    bodies = [
+        _body("left", 1.0, _joint("left_guide", "prismatic")),
+        _body("right", 1.0, _joint("right_guide", "prismatic", axis=(-1.0, 0.0, 0.0))),
+    ]
+    parameters = MisalignmentParameters.model_validate({"pairs": [{"first": "left_guide", "second": "right_guide"}]})
+    (row,) = Misalignment().evaluate(_inputs(bodies=bodies), parameters)
+    assert row.value == 0.0
+    assert not row.flagged
+
+
+@pytest.mark.req("INT-017")
+def test_misalignment_errors_name_what_is_wrong() -> None:
+    pair = {"first": "left_guide", "second": "right_guide"}
+    mixed = MisalignmentParameters.model_validate({"pairs": [pair]})
+    with pytest.raises(IntegrityError, match="different kinds"):
+        Misalignment().evaluate(_inputs(bodies=_guides("revolute", (0.0, 0.0, 1.0))), mixed)
+    missing = MisalignmentParameters.model_validate({"pairs": [{"first": "left_guide", "second": "nowhere"}]})
+    with pytest.raises(IntegrityError, match="no joint 'nowhere'"):
+        Misalignment().evaluate(_inputs(bodies=_guides()), missing)
+    half = MisalignmentParameters.model_validate({"pairs": [{**pair, "travel": "0.5 m"}]})
+    with pytest.raises(IntegrityError, match="both travel and clearance"):
+        Misalignment().evaluate(_inputs(bodies=_guides()), half)
+    shafts = MisalignmentParameters.model_validate({"pairs": [{**pair, "travel": "0.5 m", "clearance": "1 mm"}]})
+    revolute = [
+        _body("left", 1.0, _joint("left_guide", "revolute")),
+        _body("right", 1.0, _joint("right_guide", "revolute")),
+    ]
+    with pytest.raises(IntegrityError, match="for a prismatic pair"):
+        Misalignment().evaluate(_inputs(bodies=revolute), shafts)
+    fixed = [_body("left", 1.0, _joint("left_guide", "fixed")), _body("right", 1.0, _joint("right_guide", "fixed"))]
+    with pytest.raises(IntegrityError, match="not a prismatic guide or a revolute shaft"):
+        Misalignment().evaluate(_inputs(bodies=fixed), mixed)
+
+
+# ===== Tip-over (INT-018) ===============================================
+# Oracle: a 1 m x 1 m footprint centred under a base of mass M = 3 kg (centre of mass at the origin), the design load
+# m = 1 kg on an arm at horizontal distance x along the a direction: the combined centre of mass is m x / (M + m) =
+# x / 4 from the centre and the margin a / 2 - m x / (M + m). At x = 1 m it is exactly 0.25 m (dyadic, no rounding),
+# so `margin` 0.25 m sits exactly on the limit and passes; x = 1 -+ 1e-6 m moves it 2.5e-7 m inside or outside.
+
+SQUARE = [[_q(x, "m"), _q(y, "m"), "0 m"] for x in (-0.5, 0.5) for y in (-0.5, 0.5)]
+
+
+def _tip(payload: Sequence[float], margin: str = "0.25 m", **extra: Any) -> TipOverParameters:
+    return TipOverParameters.model_validate(
+        {
+            "base": "base",
+            "footprint": SQUARE,
+            "payload_body": "base",
+            "payload_point": _v(payload, "m"),
+            "margin": margin,
+            **extra,
+        }
+    )
+
+
+def _base(mass: float = 3.0, com: Sequence[float] = (0.0, 0.0, 0.0)) -> Body:
+    return _body("base", mass, _joint("base_mount", "fixed"), com=com)
+
+
+@pytest.mark.req("INT-018")
+@pytest.mark.parametrize(("x", "flagged"), [(1.0 - 1e-6, False), (1.0, False), (1.0 + 1e-6, True)])
+def test_tip_over_margin_against_the_closed_form(x: float, flagged: bool) -> None:
+    (row,) = TipOver().evaluate(_inputs(bodies=[_base()], load=1.0), _tip((x, 0.0, 0.3)))
+    expected = 0.5 - 1.0 * x / (3.0 + 1.0)
+    print(f"tip-over x {x!r}: closed form {expected!r} m, measured {row.value!r} m")
+    assert abs(row.value - expected) <= 1e-15
+    assert row.flagged is flagged
+    if x == 1.0:
+        assert row.value == 0.25
+
+
+@pytest.mark.req("INT-018")
+def test_a_moving_carriage_flags_at_its_extreme_only() -> None:
+    # Base 2 kg at the centre, a 1 kg carriage on a slide along x carrying the 1 kg load: centre of mass (1 q + 1 q) / 4
+    # = q / 2, margin 0.5 - q / 2: at q = 1.2 m -0.1 m (outside), at the reference q = 0 0.5 m, at q = 0.8 m 0.1 m.
+    def bodies(upper: float) -> list[Body]:
+        return [_base(2.0), _body("carriage", 1.0, _joint("slide", "prismatic", limits=(0.0, upper)), "base")]
+
+    parameters = TipOverParameters.model_validate({"base": "base", "footprint": SQUARE, "payload_body": "carriage"})
+    (inside,) = TipOver().evaluate(_inputs(bodies=bodies(0.8), load=1.0), parameters)
+    assert inside.value == pytest.approx(0.1, abs=1e-15)
+    assert not inside.flagged
+    (outside,) = TipOver().evaluate(_inputs(bodies=bodies(1.2), load=1.0), parameters)
+    assert outside.value == pytest.approx(-0.1, abs=1e-15)
+    assert outside.flagged
+    assert outside.detail == (("slide", 1.2),)
+    at_reference = parameters.model_copy(update={"configurations": [{"slide": "0 m"}]})
+    (reference,) = TipOver().evaluate(_inputs(bodies=bodies(1.2), load=1.0), at_reference)
+    assert reference.value == 0.5
+    assert not reference.flagged
+
+
+@pytest.mark.req("INT-018")
+def test_tip_over_projects_along_gravity_not_along_z() -> None:
+    # Gravity at 45 degrees in the x-z plane, (-g, 0, -g): a centre of mass h = 0.2 m above the centre projects onto
+    # z = 0 at x = -h, so the margin is 0.5 - 0.2 = 0.3 m (along z it would read 0.5 m).
+    base = _base(1.0, (0.0, 0.0, 0.2))
+    tilted = _inputs(bodies=[base], gravity=(-9.81, 0.0, -9.81), load=1.0)
+    (row,) = TipOver().evaluate(tilted, _tip((0.0, 0.0, 0.2), "0 m"))
+    assert abs(row.value - 0.3) <= 1e-12
+
+
+@pytest.mark.req("INT-018")
+def test_tip_over_errors_name_what_is_missing() -> None:
+    with pytest.raises(IntegrityError, match="no design-load rule"):
+        TipOver().evaluate(_inputs(bodies=[_base()]), _tip((0.0, 0.0, 0.0)))
+    with pytest.raises(IntegrityError, match="base 'nowhere'"):
+        TipOver().evaluate(
+            _inputs(bodies=[_base()], load=1.0), _tip((0.0, 0.0, 0.0)).model_copy(update={"base": "nowhere"})
+        )
+    line = TipOverParameters.model_validate(
+        {
+            "base": "base",
+            "footprint": [["0 m", "0 m", "0 m"], ["1 m", "0 m", "0 m"], ["2 m", "0 m", "0 m"]],
+            "payload_body": "base",
+        }
+    )
+    with pytest.raises(IntegrityError, match="collinear"):
+        TipOver().evaluate(_inputs(bodies=[_base()], load=1.0), line)
+    with pytest.raises(IntegrityError, match="gravity lies in the support plane"):
+        TipOver().evaluate(_inputs(bodies=[_base()], gravity=(9.81, 0.0, 0.0), load=1.0), _tip((0.0, 0.0, 0.0)))
+    many = [_base()] + [
+        _body(f"slider_{index}", 1.0, _joint(f"slide_{index}", "prismatic", limits=(0.0, 0.1)), "base")
+        for index in range(9)
+    ]
+    with pytest.raises(IntegrityError, match="9 limited joints"):
+        TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0)))
+    explicit = _tip((0.0, 0.0, 0.0), "0 m", configurations=[{"slide_0": "0.05 m"}])
+    (row,) = TipOver().evaluate(_inputs(bodies=many, load=1.0), explicit)
+    assert row.detail == (("slide_0", 0.05),)
+    with pytest.raises(IntegrityError, match="'slide_0'"):
+        TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0), configurations=[{"slide_0": "1 rad"}]))
+
+
+# ===== Frame and hook (INT-038) =========================================
+
+
+@pytest.mark.req("INT-038")
+def test_rules_are_configured_with_a_severity_defaulting_to_fail() -> None:
+    assert sorted(RULES) == ["cantilever_ratio", "misalignment", "support_spacing", "tip_over"]
+    config = parse_config({"schema_version": 1, "rules": [{"rule": "support_spacing"}]}, "test")
+    ((rule, severity, parameters),) = config.rule_entries()
+    assert (rule.name, severity) == ("support_spacing", "fail")
+    assert isinstance(parameters, SupportSpacingParameters)
+    assert parse_config({"schema_version": 1}, "test").rules == []
+    with pytest.raises(IntegrityError, match="listed more than once"):
+        parse_config({"schema_version": 1, "rules": [{"rule": "support_spacing"}, {"rule": "support_spacing"}]}, "test")
+    with pytest.raises(IntegrityError, match="severity"):
+        parse_config({"schema_version": 1, "rules": [{"rule": "support_spacing", "severity": "maybe"}]}, "test")
+
+
+def _pendulum(root: Path, severity: str | None, offset: float = 0.3) -> Path:
+    # The pendulum's link frame is turned -90 degrees about z: link x is world -y (down), link y world x. A footprint in
+    # the link's plane x = 0.5 m spans world x from offset - 0.1 to offset + 0.1 and z -0.1 to 0.1; the link's centre of
+    # mass (link x 0.25 m) and the load there project to world x 0, outside it by offset - 0.1 when offset > 0.1.
+    folder = root / "pendulum"
+    shutil.copytree(ROOT / "designs" / "pendulum", folder)
+    design = folder / "design.yaml"
+    design.write_text(
+        design.read_text(encoding="utf-8")
+        + "structural:\n  design_load:\n    rated_load: 1 kg\n    allowance: 0 percent\n"
+        + "  accuracy_target: 1 cm\n  deflection_target: static\n",
+        encoding="utf-8",
+    )
+    if severity is not None:
+        corners = "\n".join(
+            f"        - [0.5 m, {offset + side!r} m, {depth!r} m]" for side in (-0.1, 0.1) for depth in (-0.1, 0.1)
+        )
+        (folder / "integrity.yaml").write_text(
+            "schema_version: 1\nrules:\n  - rule: tip_over\n"
+            f"    severity: {severity}\n    parameters:\n      base: link\n      footprint:\n{corners}\n"
+            "      payload_body: link\n      payload_point: [0.25 m, 0 m, 0 m]\n",
+            encoding="utf-8",
+        )
+    return design
+
+
+def _run(design: Path, out: Path) -> tuple[int, str]:
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code = main(["run", str(P1), "--design", str(design), "--out", str(out)], default_services(), stdout, stderr)
+    return code, stdout.getvalue() + stderr.getvalue()
+
+
+@pytest.mark.req("INT-038")
+def test_a_failing_rule_ends_the_run_before_any_simulation(tmp_path: Path) -> None:
+    design = _pendulum(tmp_path / "designs", "fail")
+    code, text = _run(design, tmp_path / "runs")
+    assert code == EXIT_ERROR
+    assert "design rule tip_over (INT-018): design tip_over_margin -0.2" in text
+    assert "the design fails before any simulation (INT-038)" in text
+    assert not (tmp_path / "runs" / "P1-seed0.h5").exists()
+
+
+@pytest.mark.req("INT-038")
+def test_the_same_rule_at_warn_runs_and_reports(tmp_path: Path) -> None:
+    design = _pendulum(tmp_path / "designs", "warn")
+    code, _ = _run(design, tmp_path / "runs")
+    assert code == EXIT_PASS
+    assert (tmp_path / "runs" / "P1-seed0.h5").exists()
+    built = core_builder(prepare(P1, designs_root=tmp_path / "designs").design)
+    report = rules_for_build(built, tmp_path / "designs")
+    assert report is not None
+    (line,) = report.lines()
+    assert line.endswith("FLAGGED (warn)")
+    assert report.failures() == ()
+    metadata, _ = RecordArchiveReader().open(tmp_path / "runs" / "P1-seed0.h5")
+    assert metadata.report is not None
+    assert line in metadata.report.notes
+
+
+@pytest.mark.req("INT-038")
+def test_a_design_without_rules_is_untouched(tmp_path: Path) -> None:
+    root = tmp_path / "designs"
+    _pendulum(root, None)
+    built = core_builder(prepare(P1, designs_root=root).design)
+    assert rules_for_build(built, root) is None
+    (root / "pendulum" / "integrity.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    assert rules_for_build(built, root) is None
+    assert evaluate_rules(parse_config({"schema_version": 1}, "test"), built) is None
+
+
+@pytest.mark.req("INT-038")
+def test_validate_runs_the_rules_on_a_case(tmp_path: Path) -> None:
+    root = tmp_path / "designs"
+    _pendulum(root, "fail")
+    kind, errors = validate_file(P1, root)
+    assert kind == "case"
+    assert len(errors) == 1
+    assert "design rule tip_over (INT-018)" in errors[0]
+    passing = tmp_path / "passing"
+    _pendulum(passing, "fail", 0.0)
+    assert validate_case(P1, passing) == []
+
+
+@pytest.mark.req("INT-014")
+@pytest.mark.req("INT-018")
+@pytest.mark.req("INT-038")
+def test_the_gantry_passes_its_fail_rules() -> None:
+    assert validate_case(G3, ROOT / "designs") == []
+    built = core_builder(prepare(G3).design)
+    report = rules_for_build(built, ROOT / "designs")
+    assert report is not None
+    rows = {(result.rule, result.row.subject): result for result in report.results}
+    assert rows[("support_spacing", "rail_x")].row.value == 12.5
+    assert rows[("support_spacing", "rail_y")].row.value == 12.5
+    assert rows[("tip_over", "design")].severity == "warn"

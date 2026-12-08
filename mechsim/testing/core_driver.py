@@ -33,6 +33,7 @@ from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import rules_for_build
 from mechsim.integrity.service import IntegrityService
 from mechsim.integrity.table import window_note
 from mechsim.integrity.tier1 import (
@@ -1054,7 +1055,8 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
     """The runner's real services: a fresh `CoreDriver` per run, the builder, the record archiver, and integrity
-    over the recording when the design has an `integrity.yaml` beside its design file (INT-022). `registry` (default
+    over the recording when the design has an `integrity.yaml` beside its design file (INT-022), and its build-time
+    design rules before the run (INT-038). `registry` (default
     the shipped catalog) is the run's: overrides are checked and the design is built against it (LIB-016)."""
     builder: Builder = core_builder
     if registry is not None:
@@ -1066,4 +1068,5 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
         archiver=RecordArchiver(designs_root),
         designs_root=designs_root,
         integrity=IntegrityService(designs_root),
+        rules=rules_for_build,
     )

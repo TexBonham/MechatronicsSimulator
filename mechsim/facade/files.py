@@ -12,6 +12,7 @@ from mechsim.design.schema import validate_design_file, yaml_loader
 from mechsim.integrity.config import FILE_NAME as INTEGRITY_FILE_NAME
 from mechsim.integrity.config import load_config
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import validate_case
 from mechsim.library.schema import CatalogError, load_catalog_file
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError, load_material_file
@@ -67,7 +68,10 @@ def validate_file(path: Path, designs_root: Path) -> tuple[str | None, list[str]
     if kind == "chip":
         return kind, validate_chip_file(path)
     if kind == "case":
-        return kind, validate_test_case_file(path, designs_root)
+        errors = validate_test_case_file(path, designs_root)
+        if len(errors) == 0:
+            errors = validate_case(path, designs_root)
+        return kind, errors
     if kind == "baseline":
         return kind, validate_baseline_file(path)
     if kind == "suite":

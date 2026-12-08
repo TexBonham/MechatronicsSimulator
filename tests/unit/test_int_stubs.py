@@ -3,47 +3,11 @@
 import pytest
 
 
-@pytest.mark.req("INT-014")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_014() -> None:
-    """The support spacing design rule shall flag a member whose supports are farther apart than the rule's
-    limit.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-015")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_015() -> None:
-    """The cantilever ratio design rule shall flag a cantilevered member whose length-to-section ratio
-    exceeds the rule's limit.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("INT-016")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_int_016() -> None:
     """The clearance design rule shall flag two bodies whose clearance anywhere in their joint range is
     below the rule's limit.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-017")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_017() -> None:
-    """The misalignment binding design rule shall flag parallel guides or shafts whose misalignment exceeds
-    the rule's limit.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-018")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_018() -> None:
-    """The tip-over design rule shall flag a design whose combined center of mass can leave its support
-    footprint under the design load.
     """
     raise NotImplementedError
 
@@ -59,13 +23,4 @@ def test_int_029() -> None:
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_int_030() -> None:
     """A tier 2 fastener break shall disable that fastener's constraint for the rest of the run."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-038")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_038() -> None:
-    """Build-time design rules shall run on the design before a run and be able to fail a design without
-    simulating it.
-    """
     raise NotImplementedError
