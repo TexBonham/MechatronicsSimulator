@@ -1905,12 +1905,16 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
             direction[first] = 1.0 / travel.rate;
         } else {
             const Eigen::Vector3d origin = at(kin.world, c.body).translation;
-            Eigen::MatrixXd motion(6, size);
+            // Only the turn and the rate of s are prescribed: a joint that moves the foot at all does so by a
+            // translation of the origin with some component along the member, the transverse part left free (it
+            // is the minimum-norm solution's choice); none means no motion of the joint changes s without turning.
+            Eigen::MatrixXd motion(4, size);
             motion.topRows(3) = angular_jacobian(kin, c.body).middleCols(first, size);
-            motion.bottomRows(3) = point_jacobian(kin, c.body, origin).middleCols(first, size);
-            Eigen::VectorXd along = Eigen::VectorXd::Zero(6);
-            along.tail<3>() = pair.axis_y.cross(pair.axis_z);
-            const Eigen::VectorXd rate = motion.colPivHouseholderQr().solve(along);
+            motion.row(3) = pair.axis_y.cross(pair.axis_z).transpose() *
+                            point_jacobian(kin, c.body, origin).middleCols(first, size);
+            Eigen::VectorXd along = Eigen::VectorXd::Zero(4);
+            along[3] = 1.0;
+            const Eigen::VectorXd rate = motion.completeOrthogonalDecomposition().solve(along);
             if ((motion * rate - along).norm() > 1e-9) {
                 continue;
             }

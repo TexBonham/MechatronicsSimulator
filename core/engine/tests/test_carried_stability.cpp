@@ -542,7 +542,7 @@ namespace {
 // at x = s (mass m_c, inertia I_c about z, com at the foot): welded (Fixed), on a prismatic along the member, or on
 // a planar joint whose plane holds the member (axis y: it slides along x and z and turns about y only). Gravity off,
 // no node damping.
-enum class CarriedKind : std::uint8_t { Fixed, Prismatic, Planar };
+enum class CarriedKind : std::uint8_t { Fixed, Prismatic, Planar, Free, Translation };
 
 struct PivotLoad {
     double mass = 1.0;
@@ -607,6 +607,12 @@ PivotModel pivot_model(const PivotRig& rig) {
         if (load.kind == CarriedKind::Planar) {
             carried.joint.type = JointType::Planar;
             carried.joint.axis = Eigen::Vector3d::UnitY();
+        }
+        if (load.kind == CarriedKind::Free) {
+            carried.joint.type = JointType::Free;
+        }
+        if (load.kind == CarriedKind::Translation) {
+            carried.joint.type = JointType::Translation;
         }
         carried.mass = load.mass;
         carried.inertia = Eigen::Vector3d(1e-4, 1e-4, load.inertia + inertia_floor).asDiagonal();
@@ -689,10 +695,17 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::ve
             slope = 1.0;
         }
         const Eigen::RowVectorXd carried_y = row(1.0, s, 0.0);
-        out.mass += load.mass * carried_y.transpose() * carried_y;
+        // A Translation joint leaves the body free to translate: its mass rides neither the parent nor the force
+        // channel (its elastic-mode velocity is zero); its turn is the parent's, so I_c and the moment channel stay,
+        // and the carried mass B = m_c psi^2 counts the subtree's mass whatever the joint.
+        double riding = load.mass;
+        if (load.kind == CarriedKind::Translation) {
+            riding = 0.0;
+        }
+        out.mass += riding * carried_y.transpose() * carried_y;
         out.mass += inertia * turn.transpose() * turn;
         out.mass(phi, phi) += load.mass * psi * psi;
-        out.lag.row(phi) -= load.mass * psi * carried_y;
+        out.lag.row(phi) -= riding * psi * carried_y;
         out.lag(phi, theta) -= inertia * slope;
     }
     return out;
@@ -978,12 +991,13 @@ TEST_CASE("carried travel: a planar carried joint is searched over the whole spa
 
 TEST_CASE("carried travel: two carriages are searched one at a time, the other at its load position", "[ENG-052]") {
     // Item 6 of the review: the combination rule. Two prismatic carriages on the pivot, each limited to [0.5, 1.0],
-    // starting at 0.6 and 0.9. The load radius against the test's recurrence with both at their starts, and each
+    // starting at 0.6 and 0.9, the first with the between-nodes rig's mass and inertia, so its worst s is interior
+    // (away from the nodes 0.5 and 1.0 by more than 1e-3): the independent search is exercised between nodes. The load radius against the test's recurrence with both at their starts, and each
     // joint's worst radius against the recurrence at its own worst s with the other at its start: 1e-9.
     PivotRig rig;
-    rig.parent_inertia = 0.01;
-    rig.loads = {PivotLoad{0.2, 0.005, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
-                 PivotLoad{0.1, 0.004, 0.9, CarriedKind::Prismatic, 0.5, 1.0}};
+    rig.parent_inertia = 0.001573;
+    rig.loads = {PivotLoad{0.1294, 0.01492, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
+                 PivotLoad{0.02, 0.001, 0.9, CarriedKind::Prismatic, 0.5, 1.0}};
     const PivotModel model = pivot_model(rig);
     MultibodyProvider provider(model.model, unrefused());
     State state = pivot_start(provider, rig, model);
@@ -1001,6 +1015,41 @@ TEST_CASE("carried travel: two carriages are searched one at a time, the other a
     CHECK(std::abs(carried[0].lag_factor - load) <= 1e-9);
     CHECK(std::abs(carried[0].travel.radius - first) <= 1e-9);
     CHECK(std::abs(carried[1].travel.radius - second) <= 1e-9);
+    CHECK(carried[0].travel.position > 0.501);
+    CHECK(carried[0].travel.position < 0.999);
+}
+
+TEST_CASE("carried travel: free and translation carried joints are searched over the whole span", "[ENG-052]") {
+    // Item 3 of the re-review: a Free and a Translation carried joint move the foot by their own translation, so their
+    // range is the whole span [0, L], searched like the planar's: at least the ends, the hinge node and 16 samples in
+    // each of the two node intervals, at most search_bound. The Translation joint keeps the body's turn tied to the
+    // parent's, so its moment channel is live on the between-nodes rig: the worst s against the test's own grid
+    // maximum over [0, 1] (radius not below it by more than 1e-9, s within 2e-4), away from the load position 0.8. The
+    // Free joint transmits neither force nor moment (its body is free relative to the parent), so its lag is zero to
+    // round-off and the radius is backward Euler's at every s: its worst s is not asserted, only the search's range.
+    for (const CarriedKind kind : {CarriedKind::Free, CarriedKind::Translation}) {
+        PivotRig rig = between_nodes_rig(kind);
+        rig.loads.front().offset = 0.8;
+        const PivotModel model = pivot_model(rig);
+        MultibodyProvider provider(model.model, unrefused());
+        State state = pivot_start(provider, rig, model);
+        const CarriedLoadOutput c = first_step(provider, state);
+        CAPTURE(static_cast<int>(kind), c.travel.samples, c.travel.radius);
+        CHECK(c.travel.samples > 2 + (2 * 16));
+        CHECK(c.travel.samples <= search_bound({0.0, 0.5, 1.0}, 0.0, 1.0, 1.0));
+        CHECK(c.travel.position >= 0.0);
+        CHECK(c.travel.position <= 1.0);
+        if (kind == CarriedKind::Translation) {
+            const GridPeak peak = grid_peak(rig, model, 0.0, 1.0);
+            std::printf("carried translation: grid peak %.9f at s = %.6f; engine %.9f at s = %.6f\n", peak.radius,
+                        peak.position, c.travel.radius, c.travel.position);
+            CHECK(c.travel.radius >= peak.radius - 1e-9);
+            CHECK(std::abs(c.travel.position - peak.position) <= 2e-4);
+            CHECK(std::abs(c.travel.position - 0.8) > 1e-3);
+        } else {
+            CHECK(c.travel.radius < 1.0);
+        }
+    }
 }
 
 TEST_CASE("carried travel: a foot that cannot move along the member keeps the start's decision; a prismatic's limits "

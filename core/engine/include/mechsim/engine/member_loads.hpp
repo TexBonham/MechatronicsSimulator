@@ -400,8 +400,9 @@ inline constexpr double carried_window_periods_max = 100.0;
 // position alone; a Prismatic along the member with finite limits: the reached interval (the limits mapped at the
 // rate ds/dq = axis . x at load, clamped to [0, L]); every other joint that can move the foot (a Prismatic without
 // limits, Planar, Free, Translation): the whole span [0, L]. The foot is moved by the joint's own velocity that slides
-// the child origin along x without turning it (1 / rate on a prismatic coordinate; a least-squares solve on the
-// joint's columns otherwise, none: the joint cannot move the foot and the load position stands), every other
+// the child origin at unit rate along x without turning it (1 / rate on a prismatic coordinate; otherwise the
+// minimum-norm solve of the joint's columns for zero turn and unit ds/dt, the transverse part free; none: no motion of
+// the joint changes s without a turn, as a Planar normal to the member, and the load position stands), every other
 // coordinate at the load; each sample is a full re-linearisation (modes of K and H + B there, the lag of every
 // carried joint). The search, not a bound: every load node in the range and both ends, travel_grid = 16 uniform
 // samples per node interval, then a golden-section refinement about each interval's largest sample (its two grid
@@ -409,7 +410,8 @@ inline constexpr double carried_window_periods_max = 100.0;
 // undamped radius found, refused above 1. Why not a proof: the radius between samples has no cheap bound (the rigid
 // modes sit at z = 1 in a Jordan block, and on a turning parent the carriage's position moves M, J_c and L, so r_p
 // is a ratio of polynomials in s; the review's one-segment pivot is below 1 at both nodes and 1.0044 at s = 0.59).
-// What it can miss: a peak narrower than a sixteenth of a node interval. Exact cases: one-way on a translating parent
+// What it can miss: a peak narrower than a sixteenth of a node interval, and, since only each interval's largest
+// grid sample is refined, a second peak in the same interval that is lower on the grid and higher in truth. Exact cases: one-way on a translating parent
 // the modes do not change with s and r_p(s) = -m_c (J_P phi_p) delta_p(s), affine between nodes, so each mode's r is
 // extreme at the nodes; with the carried mass the force channel's single-mode bound holds at every s (above). Cost:
 // per joint 2 + sum over the node intervals of (16 + 2 + ceil(ln(w / tol) / ln(1 / g))) radius evaluations, w at most
