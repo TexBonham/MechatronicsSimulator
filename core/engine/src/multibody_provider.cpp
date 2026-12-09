@@ -3024,6 +3024,61 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         out.push_back("rope " + std::to_string(r) + " (taut-set transitions)");
     }
+    for (const CarriedJoint& joint : carried_) {
+        out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
+                      at(model_.bodies, joint.body).name + "; lag and momentum form not re-derived for the tier)");
+    }
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Eigen::Index ov = at(v_offset_, i);
+        const Eigen::Index dofs = at(model_.bodies, i).joint.friction.size();
+        if (dofs > 0 && (friction_.segment(ov, dofs).array() > 0.0).any()) {
+            out.push_back("joint friction of " + body_label(i) + at(model_.bodies, i).name +
+                          " (stick-slip transition at the slip speed)");
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// V(phi) = I + (1 - cos a) / a^2 phi^ + (a - sin a) / a^3 phi^2, a = |phi|, the left Jacobian of SO(3): the
+// translation of the SE(3) exponential is V(phi) rho. Below a = 1e-2 the coefficients are their series through a^4;
+// the first dropped terms, a^6 / 40320 and a^6 / 362880, are at most 2.5e-17, under double rounding, while the
+// closed forms there lose about eps / a^2 (2e-12 relative) to cancellation.
+Eigen::Matrix3d left_jacobian(const Eigen::Vector3d& phi) {
+    const double a = phi.norm();
+    const double a2 = a * a;
+    double first = 0.0;
+    double second = 0.0;
+    if (a < 1e-2) {
+        first = 0.5 - (a2 / 24.0) + (a2 * a2 / 720.0);
+        second = (1.0 / 6.0) - (a2 / 120.0) + (a2 * a2 / 5040.0);
+    } else {
+        first = (1.0 - std::cos(a)) / a2;
+        second = (a - std::sin(a)) / (a2 * a);
+    }
+    const Eigen::Matrix3d hat = spatial::skew(phi);
+    return Eigen::Matrix3d::Identity() + (first * hat) + (second * (hat * hat));
+}
+
+}  // namespace
+
+// The default tier's Free update moves the position with R(q_n) for the whole step, first order in the rotation
+// within the step; on the tier that error is h^2 omega x v / 2 per step, secular (brief M4-E12a2). The exponential
+// map of the body twist increment (omega, v) h is exact for a constant body twist.
+Eigen::VectorXd MultibodyProvider::integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                               double h) const {
+    Eigen::VectorXd out = integrate_positions(q, v, h);
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        if (at(model_.bodies, i).joint.type != JointType::Free) {
+            continue;
+        }
+        const Eigen::Index oq = at(q_offset_, i);
+        const Eigen::Index ov = at(v_offset_, i);
+        const Eigen::Matrix3d r = quaternion_at(q, oq + 3).toRotationMatrix();
+        out.segment<3>(oq) =
+            q.segment<3>(oq) + (r * (left_jacobian(h * v.segment<3>(ov)) * (h * v.segment<3>(ov + 3))));
+    }
     return out;
 }
 

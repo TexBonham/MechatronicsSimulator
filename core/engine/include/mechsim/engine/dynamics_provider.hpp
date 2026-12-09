@@ -76,6 +76,15 @@ public:
         rows.keys.clear();
     }
 
+    // The tier's configuration update: q advanced by the velocity increment v h, exact for a constant body velocity
+    // (the tier's predictor and its beta h^2 da correction). The default is integrate_positions, exact wherever that
+    // is; a provider whose integrate_positions is first order on a coordinate (the Free joint's translation)
+    // overrides it, so the default tier's integrate_positions stays untouched (invariant 6).
+    [[nodiscard]] virtual Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                                      double h) const {
+        return integrate_positions(q, v, h);
+    }
+
     // One name per unilateral element the model carries now; empty for a smooth model.
     [[nodiscard]] virtual std::vector<std::string> unilateral_elements() const { return {}; }
 

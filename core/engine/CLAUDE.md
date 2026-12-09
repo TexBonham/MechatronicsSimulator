@@ -9,8 +9,8 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `step_config.hpp` | `StepConfig { h = 1e-3 s; symmetry_tolerance = 1e-12; scheme = BackwardEuler; rho_inf (optional) }` (ENG-002, ENG-049, ENG-055); `IntegratorScheme { BackwardEuler, GeneralizedAlpha }` |
 | `state.hpp` | `State { q; v; t }` |
 | `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
-| `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `require_smooth_tier(provider, t)` |
-| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step }` (ENG-026) |
+| `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
+| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts }` (ENG-026; restarts ENG-055) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
@@ -30,7 +30,8 @@ defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
-`static_start_applied(state)` (false).
+`static_start_applied(state)` (false), `integrate_positions_on_tier(q, v, h)` (`integrate_positions`; the provider
+overrides it with the SE(3) exponential map for Free joints).
 
 ## Step order
 
@@ -43,14 +44,15 @@ Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t
 
 Selected by `StepConfig::scheme`; `make_integrator` validates (rho_inf only 0.5 on the tier, refused on the default)
 and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step: full `evaluate` at
-(q_n, v_n); predictor q_p = integrate(q_n, v_n + h a_n / 2, h), v_p = v_n + h a_n; `evaluate_forces` at the predictor;
+(q_n, v_n); predictor q_p = integrate_on_tier(q_n, v_n + h a_n / 2, h), v_p = v_n + h a_n; `evaluate_forces` at the predictor;
 residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) by the Schur
-complement (COD, minimum norm); q = integrate(q_p, beta h da, h), v = v_p + gamma h da, a += da; `project_positions`;
+complement (COD, minimum norm); q = integrate_on_tier(q_p, beta h da, h) (SE(3) exponential for Free joints), v = v_p + gamma h da, a += da; `project_positions`;
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
-start state reuses it (rope passes, re-solve); any other state starts afresh (filtered a_0 = A^-1 (f - c - h K v_0),
+start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. A unilateral element on the model (contact pair, joint limit, lock row, rope, efficiency below one)
-is `InvalidConfigError` each step until E12b; E12b hooks its coupled solve after the smooth saddle point, before the
+row's lambda drops. An element the tier does not carry (contact pair, joint limit, lock row, rope, efficiency below one,
+carried joint, joint friction) is `InvalidConfigError` at configuration (`make_integrator(config, provider)`) and each
+step until E12b; E12b hooks its coupled solve after the smooth saddle point, before the
 position update (`generalized_alpha.cpp`, the `solve_saddle` call on rows_p). Cost: two evaluations, rows at three
 configurations, one LU of S per step.
 

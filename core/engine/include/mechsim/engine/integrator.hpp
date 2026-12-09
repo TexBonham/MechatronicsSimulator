@@ -55,14 +55,15 @@ struct GeneralizedAlphaParameters {
 
 // ADR 0017 option (b), the second-order tier (ENG-055), smooth part (brief M4-E12a). One step, from (q_n, v_n) and
 // the carried algorithmic acceleration a_n and bilateral multipliers lambda_n:
-//   predictor  q_p = q_n + h v_n + (h^2 / 2) a_n (integrate_positions(q_n, v_n + (h / 2) a_n, h) on a manifold),
+//   predictor  q_p = q_n + h v_n + (h^2 / 2) a_n (integrate_positions_on_tier(q_n, v_n + (h / 2) a_n, h) on a
+//              manifold: the exponential map, on SE(3) for a Free joint),
 //              v_p = v_n + h a_n;
 //   residual   r = (1 - alpha_f)[M(q_p) a_n - (f - c)(q_p, v_p)] + alpha_f [M(q_n) a_n - (f - c)(q_n, v_n)
 //              + J(q_n)^T lambda_n];
 //   matrix     S = (1 - alpha_m) M(q_n) + (1 - alpha_f)(gamma h D_n + beta h^2 K_n);
 //   saddle     S da + (1 - alpha_f) J(q_p)^T lambda = -r, J(q_p) beta h^2 da = -phi(q_p), by the Schur complement
 //              J S^-1 J^T (minimum-norm on dependent rows);
-//   update     q_{n+1} = integrate_positions(q_p, beta h da, h) (= q_p + beta h^2 da on Euclidean coordinates),
+//   update     q_{n+1} = integrate_positions_on_tier(q_p, beta h da, h) (= q_p + beta h^2 da on Euclidean coordinates),
 //              v_{n+1} = v_p + gamma h da, a_{n+1} = a_n + da, lambda_{n+1} = lambda;
 //   then the provider's position projection and the velocity projection onto J(q_{n+1}) v = 0 in the metric of
 //   M(q_n). The carried a and lambda belong to the state the last step ended on: a step from any other state
@@ -70,7 +71,8 @@ struct GeneralizedAlphaParameters {
 //   A = M + h D + h^2 K, with J a_0 = -Jdot v_0 (central difference of J along v_0 over +-h) and lambda_0 from the
 //   same saddle point; after a static start (DynamicsProvider::static_start_applied) A = M and the h K v_0 term goes.
 //   A step repeated from the state the last step started from (rope passes, a re-solve) reuses that start's a and
-//   lambda. A unilateral element on the model is InvalidConfigError (until E12b, invariant 7).
+//   lambda; any other restart is counted (StepHealth::scheme_restarts). A unilateral element, a carried joint or joint
+//   friction on the model is InvalidConfigError (until E12b, invariant 7).
 class GeneralizedAlpha final : public Integrator {
 public:
     explicit GeneralizedAlpha(StepConfig config);
@@ -83,8 +85,10 @@ public:
     [[nodiscard]] const Eigen::VectorXd& acceleration() const noexcept;
     [[nodiscard]] const Eigen::VectorXd& multipliers() const noexcept;
     [[nodiscard]] const std::vector<std::int64_t>& multiplier_keys() const noexcept;
-    // Fresh starts taken so far (the start rule above).
+    // Fresh starts taken so far (the start rule above), and of those the restarts: starts from a state that is
+    // neither the last step's end nor its start after a step was taken (StepHealth::scheme_restarts per step).
     [[nodiscard]] int starts() const noexcept;
+    [[nodiscard]] int restarts() const noexcept;
 
     struct Carried {
         bool valid = false;
@@ -100,6 +104,7 @@ private:
     Carried start_;
     Carried end_;
     int starts_ = 0;
+    int restarts_ = 0;
     DynamicsTerms terms_;
     DynamicsTerms predictor_;
 };
@@ -111,6 +116,11 @@ void validate_scheme(const StepConfig& config);
 // The configuration path: validate_scheme, then SemiImplicitEuler for backward_euler (bit-identical to constructing
 // it directly, invariant 6) or GeneralizedAlpha.
 [[nodiscard]] std::unique_ptr<Integrator> make_integrator(const StepConfig& config);
+
+// The configuration path with the model: make_integrator(config), and on the tier require_smooth_tier(provider, 0)
+// first, so an element the model holds at configuration is refused there; the per-step check stays for elements that
+// appear mid-run.
+[[nodiscard]] std::unique_ptr<Integrator> make_integrator(const StepConfig& config, const DynamicsProvider& provider);
 
 // Throws InvalidConfigError at time t naming the first unilateral element of provider and the count of the rest
 // (the tier does not carry them until E12b); no-op for a smooth provider.

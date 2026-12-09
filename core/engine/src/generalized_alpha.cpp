@@ -154,12 +154,20 @@ std::unique_ptr<Integrator> make_integrator(const StepConfig& config) {
     return std::make_unique<SemiImplicitEuler>(config);
 }
 
+std::unique_ptr<Integrator> make_integrator(const StepConfig& config, const DynamicsProvider& provider) {
+    validate_scheme(config);
+    if (config.scheme == IntegratorScheme::GeneralizedAlpha) {
+        require_smooth_tier(provider, 0.0);
+    }
+    return make_integrator(config);
+}
+
 void require_smooth_tier(const DynamicsProvider& provider, double t) {
     const std::vector<std::string> elements = provider.unilateral_elements();
     if (elements.empty()) {
         return;
     }
-    std::string message = "generalized_alpha does not carry unilateral elements yet (E12b): " + elements.front();
+    std::string message = "generalized_alpha does not carry this element yet (E12b): " + elements.front();
     if (elements.size() > 1) {
         message += " and " + std::to_string(elements.size() - 1) + " more";
     }
@@ -194,6 +202,8 @@ const std::vector<std::int64_t>& GeneralizedAlpha::multiplier_keys() const noexc
 
 int GeneralizedAlpha::starts() const noexcept { return starts_; }
 
+int GeneralizedAlpha::restarts() const noexcept { return restarts_; }
+
 StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state) {
     const double t = state.t;
     const double h = config_.h;
@@ -213,6 +223,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     Eigen::VectorXd lambda_new = Eigen::VectorXd::Zero(0);
     std::vector<std::int64_t> keys_new;
     Carried start;
+    int restarted = 0;
     Eigen::LLT<Eigen::MatrixXd> mass_llt;
     if (nv == 0) {
         q_new = provider.integrate_positions(state.q, v_new, h);
@@ -266,12 +277,16 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             require_finite(start.acceleration, t, "start acceleration a_0");
             require_finite(start.multipliers, t, "start multipliers lambda_0");
             ++starts_;
+            if (end_.valid) {
+                restarted = 1;
+                ++restarts_;
+            }
         }
         start_ = start;
         const Eigen::VectorXd& a_n = start.acceleration;
         const Eigen::VectorXd lambda_n = align(start.multipliers, start.keys, rows_n.keys);
 
-        const Eigen::VectorXd q_p = provider.integrate_positions(state.q, state.v + (0.5 * h) * a_n, h);
+        const Eigen::VectorXd q_p = provider.integrate_positions_on_tier(state.q, state.v + (0.5 * h) * a_n, h);
         require_size(q_p, nq, t, "predicted q");
         const Eigen::VectorXd v_p = state.v + h * a_n;
         provider.evaluate_forces(t, q_p, v_p, predictor_);
@@ -294,7 +309,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         require_finite(da, t, "acceleration increment da");
         require_finite(solved.multipliers, t, "multipliers lambda");
 
-        q_new = provider.integrate_positions(q_p, (p.beta * h) * da, h);
+        q_new = provider.integrate_positions_on_tier(q_p, (p.beta * h) * da, h);
         require_size(q_new, nq, t, "integrated q");
         v_new = v_p + (p.gamma * h) * da;
         a_new = a_n + da;
@@ -336,6 +351,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     health.iterations = 0;
     health.time = state.t;
     health.step = h;
+    health.scheme_restarts = restarted;
     return health;
 }
 

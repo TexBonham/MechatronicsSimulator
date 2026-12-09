@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "beam_helpers.hpp"
+#include "carried_helpers.hpp"
 #include "contact_helpers.hpp"
 #include "energy_helpers.hpp"
 #include "mechsim/engine/engine_error.hpp"
@@ -112,6 +113,18 @@ MultibodyModel point_pendulum(JointType type, double length, double mass) {
     bob.inertia = 1e-4 * Eigen::Matrix3d::Identity();
     model.bodies.push_back(bob);
     return model;
+}
+
+void expect_configuration_refusal(const MultibodyProvider& provider, const std::string& element) {
+    try {
+        static_cast<void>(make_integrator(tier_config(), provider));
+        FAIL("no InvalidConfigError at configuration for " << element);
+    } catch (const InvalidConfigError& error) {
+        CAPTURE(error.cause());
+        CHECK(error.cause().find(element) != std::string::npos);
+        CHECK(error.cause().find("E12b") != std::string::npos);
+        CHECK(error.time() == 0.0);
+    }
 }
 
 void expect_refusal(MultibodyProvider& provider, const std::string& element) {
@@ -313,6 +326,46 @@ TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by 
         MultibodyProvider provider(rope.model);
         expect_refusal(provider, "rope 0");
     }
+    SECTION("carried joint (ENG-052: lag and momentum form not re-derived for the tier)") {
+        const mechsim::engine::test::CarriedRig rig =
+            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, true);
+        const MultibodyProvider provider(rig.model);
+        const std::string name = "carried joint of member 0 (body " + std::to_string(rig.carriage) + ": ";
+        expect_configuration_refusal(provider, name);
+        const mechsim::engine::test::CarriedRig plain =
+            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, false);
+        const MultibodyProvider uncarried(plain.model);
+        CHECK(uncarried.unilateral_elements().empty());
+    }
+    SECTION("joint friction (stick-slip at the slip speed)") {
+        MultibodyModel model = oscillator(1.0, 100.0, 0.0);
+        model.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, 0.5);
+        MultibodyProvider provider(model);
+        expect_refusal(provider, "joint friction of body 0: mass");
+        expect_configuration_refusal(provider, "joint friction of body 0: mass");
+        model.bodies[0].joint.friction = Eigen::VectorXd::Zero(1);
+        const MultibodyProvider frictionless(model);
+        CHECK(frictionless.unilateral_elements().empty());
+    }
+}
+
+TEST_CASE("generalized_alpha: the configuration path with the model refuses an element there; the default tier takes it",
+          "[ENG-055]") {
+    // Finding 4b of brief M4-E12a2: an element the model holds at configuration is refused by
+    // make_integrator(config, provider) before any step; one that appears mid-run (a rope's model change) is
+    // refused by the step's own check, as before (the section "rope" above).
+    MultibodyModel model = oscillator(1.0, 100.0, 0.0);
+    model.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
+    const MultibodyProvider limited(model);
+    expect_configuration_refusal(limited, "joint limit (lower) of body 0: mass");
+    const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, limited);
+    CHECK(dynamic_cast<SemiImplicitEuler*>(euler.get()) != nullptr);
+    const MultibodyProvider smooth(oscillator(1.0, 100.0, 0.0));
+    const std::unique_ptr<Integrator> tier = make_integrator(tier_config(), smooth);
+    CHECK(dynamic_cast<GeneralizedAlpha*>(tier.get()) != nullptr);
+    StepConfig wrong = tier_config();
+    wrong.rho_inf = 0.4;
+    CHECK_THROWS_AS(make_integrator(wrong, smooth), InvalidConfigError);
 }
 
 TEST_CASE("generalized_alpha: one step follows the update equations from both start rules", "[ENG-055]") {
@@ -376,6 +429,38 @@ TEST_CASE("generalized_alpha: a repeated step from the same start reuses the car
     State replaced{Eigen::VectorXd::Constant(1, 0.05), Eigen::VectorXd::Zero(1), second.t};
     provider.step(integrator, replaced);
     CHECK(integrator.starts() == 2);
+}
+
+TEST_CASE("generalized_alpha: StepHealth tells a repeated step from a restart on a foreign state", "[ENG-055]") {
+    // Finding 4a of brief M4-E12a2: the carried a and lambda belong to the state the last step ended on (or
+    // started from, for a repeat); any other state restarts the scheme, and the step reports it in
+    // StepHealth::scheme_restarts (1, else 0). The first step's start is not a restart. A state equal to the end
+    // state but for the last bit of t is foreign.
+    const MultibodyProvider provider(oscillator(1.0, 400.0, 0.0));
+    GeneralizedAlpha integrator(tier_config());
+    State state{Eigen::VectorXd::Constant(1, 0.1), Eigen::VectorXd::Zero(1), 0.0};
+    CHECK(integrator.step(provider, state).scheme_restarts == 0);
+    for (int n = 0; n < 5; ++n) {
+        CHECK(integrator.step(provider, state).scheme_restarts == 0);
+    }
+    const State start = state;
+    State again = start;
+    CHECK(integrator.step(provider, again).scheme_restarts == 0);
+    again = start;
+    CHECK(integrator.step(provider, again).scheme_restarts == 0);
+    CHECK(integrator.restarts() == 0);
+    State shifted = again;
+    shifted.t = std::nextafter(again.t, 1.0);
+    CHECK(integrator.step(provider, shifted).scheme_restarts == 1);
+    CHECK(integrator.restarts() == 1);
+    CHECK(integrator.step(provider, shifted).scheme_restarts == 0);
+    State moved = shifted;
+    moved.v[0] += 1e-12;
+    CHECK(integrator.step(provider, moved).scheme_restarts == 1);
+    CHECK(integrator.restarts() == 2);
+    CHECK(integrator.starts() == 3);
+    SemiImplicitEuler euler(StepConfig{});
+    CHECK(euler.step(provider, moved).scheme_restarts == 0);
 }
 
 TEST_CASE("generalized_alpha: the start never raises a linear oscillator's energy, every phase, x from 1e-3 to 1e4", "[ENG-055]") {
@@ -454,6 +539,38 @@ TEST_CASE("generalized_alpha: a spherical joint integrates the increment on the 
     }
     CAPTURE(rise, swing, omega * h);
     CHECK(rise <= (omega * h) * (omega * h) * swing);
+}
+
+TEST_CASE("generalized_alpha: a spherical pendulum in 3D is second order on the tier", "[ENG-055]") {
+    // Finding 1c of brief M4-E12a2: a tri-axial bob (I = diag(1, 2, 3) 1e-2 kg m^2, com 1 m below the joint) from a
+    // turned pose with all three rates, 2 s at h = 1, 0.5, 0.25, 0.125 ms. Second order: the self-convergence
+    // differences abs(q_h - q_h/2) fall by 4 per halving, asserted within 5 percent (the reviewer saw 3.995, 3.998).
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -standard_gravity, 0.0);
+    Body bob;
+    bob.name = "bob";
+    bob.joint.type = JointType::Spherical;
+    bob.mass = 1.0;
+    bob.com = Eigen::Vector3d(0.0, -1.0, 0.0);
+    bob.inertia = Eigen::Vector3d(1e-2, 2e-2, 3e-2).asDiagonal();
+    model.bodies.push_back(bob);
+    const Eigen::Quaterniond turn(Eigen::AngleAxisd(0.5, Eigen::Vector3d(0.3, 0.2, 1.0).normalized()));
+    std::vector<Eigen::VectorXd> ends;
+    for (const double step : {1e-3, 5e-4, 2.5e-4, 1.25e-4}) {
+        MultibodyProvider provider(model);
+        GeneralizedAlpha integrator(tier_config(step));
+        State state{Eigen::Vector4d(turn.w(), turn.x(), turn.y(), turn.z()), Eigen::Vector3d(0.7, 1.5, -0.4), 0.0};
+        const long steps = std::lround(2.0 / step);
+        for (long n = 0; n < steps; ++n) {
+            provider.step(integrator, state);
+        }
+        ends.push_back(state.q);
+    }
+    const double r1 = (ends[0] - ends[1]).norm() / (ends[1] - ends[2]).norm();
+    const double r2 = (ends[1] - ends[2]).norm() / (ends[2] - ends[3]).norm();
+    WARN("ENG-055 spherical pendulum, self-convergence ratios " << r1 << ", " << r2 << " (second order: 4)");
+    CHECK(std::abs(r1 / 4.0 - 1.0) <= 0.05);
+    CHECK(std::abs(r2 / 4.0 - 1.0) <= 0.05);
 }
 
 TEST_CASE("generalized_alpha: a released row's multiplier is dropped and a is carried through the change", "[ENG-055][ENG-033]") {

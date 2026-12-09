@@ -123,12 +123,16 @@ public:
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override;
     // Second-order tier (ENG-055, ADR 0017): evaluate at (q, v) with the step's records restored afterwards; the
     // enabled loop constraints' non-zero rows (key 16 c + row); contact pairs, joint limits, the screw lock row,
-    // ropes and transmissions with efficiency below one as unilateral elements; multipliers as constraint impulses
+    // ropes, transmissions with efficiency below one, carried joints and joint friction as the elements the tier
+    // refuses until E12b; multipliers as constraint impulses
     // -lambda h on body_a.
     void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                          DynamicsTerms& terms) const override;
     void bilateral_rows(double t, const Eigen::VectorXd& q, BilateralRows& rows) const override;
     [[nodiscard]] std::vector<std::string> unilateral_elements() const override;
+    // integrate_positions with each Free joint moved by the exponential map on SE(3) of its body twist increment.
+    [[nodiscard]] Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                              double h) const override;
     void record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override;
     [[nodiscard]] bool static_start_applied(const State& state) const override;
     // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds

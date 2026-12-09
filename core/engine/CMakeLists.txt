@@ -98,12 +98,14 @@ add_executable(mechsim_engine_reference
 )
 target_link_libraries(mechsim_engine_reference PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_engine_reference PROPERTIES LABELS reference)
-# Reference tests over 20 s in debug carry `long` as well (TST-047's rule for Windows debug). Catch's discovery
+# Reference tests over 20 s in debug carry `long` as well (the windows-debug rule of `.github/workflows/cpp.yml`,
+# step "Test windows-debug", and the label comment above, brief M4-P2a; no TST row states it). Catch's discovery
 # flattens a label list, so an include file read after the discovered tests sets both labels on these.
 set(MECHSIM_ENGINE_REFERENCE_LONG_TESTS
     "second_order: distance-row pendulum on the tier: period, amplitude, energy and drift over 20 periods"
     "second_order: four-bar on the tier: second-order energy error within the bias bound, no secular growth"
     "second_order: tree double pendulum on the tier: rise within the bias bound, no secular growth over 100 periods"
+    "second_order: distance-row pendulum with the bob on a free joint: period, amplitude, energy over 100 periods"
 )
 set(mechsim_engine_reference_long_file "${CMAKE_CURRENT_BINARY_DIR}/mechsim_engine_reference_long.cmake")
 file(WRITE "${mechsim_engine_reference_long_file}" "")

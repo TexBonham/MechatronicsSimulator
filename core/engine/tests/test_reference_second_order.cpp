@@ -506,15 +506,21 @@ TEST_CASE("second_order: tree double pendulum on the tier: rise within the bias 
     const MultibodyModel model = double_pendulum(length, 1.0);
     const double fast = std::sqrt((2.0 + std::numbers::sqrt2) * standard_gravity / length);
     const double slow_period = 2.0 * std::numbers::pi / std::sqrt((2.0 - std::numbers::sqrt2) * standard_gravity / length);
+    // The starts are the ADR's in absolute link angles at the (0.3, 0.9) rad pose (its potential range,
+    // m g L (2 (1 - cos 0.3) + 1 - cos 0.9) = 4.587 J at m = L = 1): at rest, and moving at (1, -2) rad/s, whose
+    // kinetic energy m L^2 (2 w1^2 + w2^2 + 2 w1 w2 cos 0.6) / 2 = 1.349 J makes the 5.936 J range. The
+    // engine's second coordinate is relative: q = (0.3, 0.6), v = (1, -3). Expected rises (reviewer's independent
+    // script of the ADR's equations in the review of 9ac9e0d, relative coordinates, 1 ms): 9.168e-7 J
+    // from rest, 1.690e-5 J moving, each the same over 100 periods as over 10; asserted within 5 percent.
     struct Start {
         Eigen::Vector2d q;
         Eigen::Vector2d v;
+        double expected;
         const char* name;
     };
-    // The starts are the ADR's in absolute link angles (its potential range, 9.2e-7 J / 2.0e-7 = 4.6 J, is
-    // m g L (2 (1 - cos 0.3) + 1 - cos 0.9) = 4.59 J at m = L = 1); the second joint coordinate is relative.
-    for (const Start& start : {Start{Eigen::Vector2d(0.3, 0.6), Eigen::Vector2d::Zero(), "rest at (0.3, 0.9) rad"},
-                               Start{Eigen::Vector2d::Zero(), Eigen::Vector2d(1.0, -3.0), "moving (1, -2) rad/s"}}) {
+    for (const Start& start : {Start{Eigen::Vector2d(0.3, 0.6), Eigen::Vector2d::Zero(), 9.168e-7, "rest at (0.3, 0.9) rad"},
+                               Start{Eigen::Vector2d(0.3, 0.6), Eigen::Vector2d(1.0, -3.0), 1.690e-5,
+                                     "moving (1, -2) rad/s at (0.3, 0.9) rad"}}) {
         MultibodyProvider provider(model);
         GeneralizedAlpha integrator(tier_config());
         State state{start.q, start.v, 0.0};
@@ -533,9 +539,11 @@ TEST_CASE("second_order: tree double pendulum on the tier: rise within the bias 
         const double bound = fast * h * fast * h;
         WARN("ENG-055 double pendulum " << start.name << ": rise " << rise << " J = " << rise / swing
                                         << " of the swing energy " << swing << " J (bound " << bound
-                                        << "), first 10 periods " << first << " J (ADR: 9.2e-7 J from rest, 1.7e-5 J moving, 10 s)");
+                                        << "), first 10 periods " << first << " J (expected " << start.expected
+                                        << " J; ADR: 9.2e-7 J from rest, 1.7e-5 J moving, 10 s)");
         CHECK(rise <= bound * swing);
         CHECK(rise <= 2.0 * first);
+        CHECK(std::abs(rise / start.expected - 1.0) <= 0.05);
     }
 }
 
@@ -595,10 +603,61 @@ TEST_CASE("second_order: cantilever first mode on the tier: frequency and amplit
     CHECK(std::abs(kept / closed - 1.0) <= 1e-3);
 }
 
+namespace {
+
+// Delegates to a MultibodyProvider of a smooth model and counts the evaluations the integrator asks for (the tier's
+// force-only evaluation is the default hook, one evaluate).
+class CountingProvider final : public mechsim::engine::DynamicsProvider {
+public:
+    explicit CountingProvider(const MultibodyModel& model) : inner_(model) {}
+    [[nodiscard]] Eigen::Index position_size() const override { return inner_.position_size(); }
+    [[nodiscard]] Eigen::Index velocity_size() const override { return inner_.velocity_size(); }
+    void evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const override {
+        ++evaluations;
+        inner_.evaluate(t, q, v, terms);
+    }
+    [[nodiscard]] Eigen::VectorXd integrate_positions(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                      double step) const override {
+        return inner_.integrate_positions(q, v, step);
+    }
+    mutable long evaluations = 0;
+
+private:
+    MultibodyProvider inner_;
+};
+
+}  // namespace
+
 TEST_CASE("second_order: cost per step of the tier against the default tier", "[ENG-055][reference]") {
-    // Information for the brief's report and P2 (wall time per step, this build). Evaluations per step: the default
-    // tier one evaluate; the tier one evaluate, one force-only evaluate at the predictor and the bilateral rows at
-    // q_n, q_p and q_{n+1}.
+    // Asserted: evaluations per step, deterministic: the default tier one evaluate, the tier two (the full evaluate
+    // at the start and the force-only evaluation at the predictor), the start step included (its a_0 reuses the
+    // start's evaluation). Wall time per step is printed for the report and P2 only, never asserted (it is the
+    // build's and the machine's, not the scheme's).
+    {
+        MultibodyModel spring;
+        spring.gravity = Eigen::Vector3d::Zero();
+        Body mass;
+        mass.name = "mass";
+        mass.joint.type = JointType::Prismatic;
+        mass.joint.axis = Eigen::Vector3d::UnitX();
+        mass.mass = 1.0;
+        mass.joint.stiffness = Eigen::VectorXd::Constant(1, 100.0);
+        spring.bodies.push_back(mass);
+        const CountingProvider euler_counted(spring);
+        const CountingProvider tier_counted(spring);
+        SemiImplicitEuler euler(StepConfig{});
+        GeneralizedAlpha tier(tier_config());
+        State a{Eigen::VectorXd::Constant(1, 0.1), Eigen::VectorXd::Zero(1), 0.0};
+        State b = a;
+        for (int n = 0; n < 100; ++n) {
+            static_cast<void>(euler.step(euler_counted, a));
+            static_cast<void>(tier.step(tier_counted, b));
+        }
+        WARN("ENG-055 cost: evaluations over 100 steps, backward Euler " << euler_counted.evaluations
+                                                                         << ", generalized-alpha " << tier_counted.evaluations);
+        CHECK(euler_counted.evaluations == 100);
+        CHECK(tier_counted.evaluations == 200);
+    }
     const auto time_run = [](MultibodyProvider& provider, Integrator& integrator, State state, int steps) {
         const auto begin = std::chrono::steady_clock::now();
         for (int n = 0; n < steps; ++n) {
@@ -625,8 +684,175 @@ TEST_CASE("second_order: cost per step of the tier against the default tier", "[
         const double tier_step = time_run(b, tier, start, 2000);
         WARN("ENG-055 cost, " << name << ": backward Euler " << default_step * 1e6 << " us/step, generalized-alpha "
                               << tier_step * 1e6 << " us/step, ratio " << tier_step / default_step);
-        CHECK(tier_step > 0.0);
     };
     compare("four-bar", bar, bar_start);
     compare("cantilever N = 8", beam, beam_start);
+}
+
+namespace {
+
+// A free sphere (1 kg, 5 cm, isotropic inertia: omega stays constant) without gravity, spinning at omega about z
+// and moving at speed u along body x: body-frame velocities (0, 0, omega, u, 0, 0).
+MultibodyModel spinning_body() {
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    Body body;
+    body.name = "free";
+    body.joint.type = JointType::Free;
+    body.mass = 1.0;
+    body.inertia = 0.4 * 0.05 * 0.05 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(body);
+    return model;
+}
+
+constexpr double spin = 10.0;
+constexpr double drift_speed = 1.0;
+
+State spinning_start(const MultibodyProvider& provider) {
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+    state.v << 0.0, 0.0, spin, drift_speed, 0.0, 0.0;
+    return state;
+}
+
+State run_steps(const MultibodyModel& model, State state, Integrator& integrator, double duration) {
+    MultibodyProvider provider(model);
+    const long steps = std::lround(duration / integrator.config().h);
+    for (long n = 0; n < steps; ++n) {
+        provider.step(integrator, state);
+    }
+    return state;
+}
+
+}  // namespace
+
+TEST_CASE("second_order: a free body's configuration is second order on the tier: SE(3) exponential map",
+          "[ENG-055][reference]") {
+    // Brief M4-E12a2, finding 1. Closed form: no force, so the world velocity R(t) v_b(t) stays R_0 v_b0 and
+    // p(T) = p_0 + T (u, 0, 0); omega is constant (isotropic inertia), R(T) = exp(omega T). The body-frame velocity
+    // obeys v_b' = -omega x v_b = lambda v_b (lambda = -i omega in the complex plane normal to omega).
+    // Error of the tier, derived from the scheme's maps (alpha_m 0, alpha_f 1/3, gamma 5/6, beta 4/9, z = lambda h,
+    // x = omega h): (v_b, a / lambda) steps by [[1 + gamma z, z (1 - gamma + gamma (1 - alpha_f) z)], [1, (1 -
+    // alpha_f) z]], trace 1 + 3 z / 2, determinant z / 2; its principal root mu = e^z (1 - (5 / 12) z^3 + z^4 / 4
+    // + ...) with a / lambda = v_b / (1 + z / 3 + ...). (i) Phase: the world velocity turns by (5 / 12) x^3 per step,
+    // (5 / 12) omega^3 h^2 t by time t; integrated, a position error normal to the track of
+    // (5 / 24) u omega^3 h^2 T^2. (ii) Per step, the increment R_n V(omega h) (h v_b + (h^2 / 2) a) composed with
+    // beta h^2 da (da = lambda^2 h v_b + ...) is h W (1 + (-1 / 4 + 4 / 9) lambda^2 h^2) = h W (1 - (7 / 36) x^2):
+    // along the track, (7 / 36) u omega^2 h^2 T over the run. Both are h^2: the error is
+    // u omega^2 h^2 T sqrt((5 omega T / 24)^2 + (7 / 36)^2) (2.092e-4 m at 1 ms), with terms of relative order x
+    // and the start's spurious root (z / 2, gone in a few steps) dropped: asserted at 1 ms within 5 percent above it.
+    // Order: the error falls by 4 per halving within 10 percent over 1, 0.5, 0.25, 0.125 ms. The default tier's
+    // first-order R(q_n) update gave h T u omega / 2 here (5.21e-3 m at 1 ms, reviewer's probe).
+    const MultibodyModel model = spinning_body();
+    const MultibodyProvider shape(model);
+    const double duration = 1.0;
+    const Eigen::Vector3d exact(drift_speed * duration, 0.0, 0.0);
+    std::vector<double> errors;
+    for (const double step : {1e-3, 5e-4, 2.5e-4, 1.25e-4}) {
+        GeneralizedAlpha integrator(tier_config(step));
+        const State end = run_steps(model, spinning_start(shape), integrator, duration);
+        errors.push_back((end.q.head<3>() - exact).norm());
+        const Eigen::Quaterniond turn(end.q[3], end.q[4], end.q[5], end.q[6]);
+        const Eigen::Quaterniond expected(Eigen::AngleAxisd(spin * duration, Eigen::Vector3d::UnitZ()));
+        CHECK(turn.angularDistance(expected) <= 1e-9);
+    }
+    const double lead = drift_speed * spin * spin * h * h * duration *
+                        std::hypot(5.0 * spin * duration / 24.0, 7.0 / 36.0);
+    WARN("ENG-055 free body (omega " << spin << " rad/s, u " << drift_speed << " m/s, 1 s): position error at 1, 0.5, "
+                                     << "0.25, 0.125 ms " << errors[0] << ", " << errors[1] << ", " << errors[2] << ", "
+                                     << errors[3] << " m; ratios " << errors[0] / errors[1] << ", " << errors[1] / errors[2]
+                                     << ", " << errors[2] / errors[3] << "; closed-form leading error at 1 ms " << lead << " m");
+    for (std::size_t k = 0; k + 1 < errors.size(); ++k) {
+        CHECK(std::abs(errors[k] / errors[k + 1] / 4.0 - 1.0) <= 0.1);
+    }
+    CHECK(errors[0] <= 1.05 * lead);
+}
+
+TEST_CASE("second_order: a free spinning body's speed on the tier and on the default tier", "[ENG-055][ENG-003][reference]") {
+    // Brief M4-E12a2, finding 1, for the record. The default tier advances the body-frame velocity with the explicit
+    // bias: v_{n+1} = v_n - h omega x v_n, normal to v_n, so |v_{n+1}| = sqrt(1 + x^2) |v_n| exactly: after N steps
+    // (1 + x^2)^(N / 2) (x = omega h; 1.0513 at 10 rad/s, 1 ms, 1 s), asserted within 1 percent of the growth. The
+    // tier (the maps of the test above): |mu| = 1 + x^4 / 4 + O(x^6) per step, and the start (a_0 = lambda v_0
+    // exactly) puts v_0 (1 + z^2 / 18 + O(z^3)) on the principal root, so |v_N| / |v_0| = 1 - x^2 / 18 + N x^4 / 4
+    // (-3.06e-6 at 1 ms over 1 s), asserted within 5 percent of its departure from 1 (dropped terms O(x^4)).
+    const MultibodyModel model = spinning_body();
+    const MultibodyProvider shape(model);
+    const double duration = 1.0;
+    const double x = spin * h;
+    const double steps = std::round(duration / h);
+    GeneralizedAlpha tier(tier_config());
+    const State tier_end = run_steps(model, spinning_start(shape), tier, duration);
+    SemiImplicitEuler euler(StepConfig{});
+    const State euler_end = run_steps(model, spinning_start(shape), euler, duration);
+    const double tier_ratio = tier_end.v.tail<3>().norm() / drift_speed;
+    const double euler_ratio = euler_end.v.tail<3>().norm() / drift_speed;
+    const double tier_expected = 1.0 - (x * x / 18.0) + (steps * x * x * x * x / 4.0);
+    const double euler_expected = std::pow(1.0 + (x * x), steps / 2.0);
+    WARN("ENG-055 free spinning body, 1 s at 1 ms: tier speed ratio less one " << tier_ratio - 1.0 << " (closed form "
+                                                                                 << tier_expected - 1.0 << "), default tier "
+                                                                                 << euler_ratio - 1.0
+                                                                                 << " (closed form (1 + x^2)^(N / 2) - 1 = "
+                                                                                 << euler_expected - 1.0 << ")");
+    CHECK(std::abs((tier_ratio - 1.0) / (tier_expected - 1.0) - 1.0) <= 0.05);
+    CHECK(std::abs((euler_ratio - 1.0) / (euler_expected - 1.0) - 1.0) <= 0.01);
+}
+
+TEST_CASE("second_order: distance-row pendulum with the bob on a free joint: period, amplitude, energy over 100 periods",
+          "[ENG-055][reference]") {
+    // Oracle 4 with the bob on a Free joint (body-frame velocities; payloads on ropes are Free bodies), held by the
+    // same point row (three active rows). Same period and amplitude tolerances as the planar bob (1e-4). Energy:
+    // the ADR's bias-driven bound, the rise at most (omega h)^2 of the swing energy, omega^2 = m g L / (I_c + m L^2)
+    // ((omega h)^2 = 9.80e-6), and no secular growth: the largest rise over 100 periods at most twice that over the
+    // first 10. Drift below 1e-6 m.
+    const double length = 1.0;
+    const double theta0 = 0.1;
+    const double inertia = 1e-3;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -standard_gravity, 0.0);
+    Body anchor;
+    anchor.name = "anchor";
+    anchor.joint.type = JointType::Fixed;
+    model.bodies.push_back(anchor);
+    Body bob;
+    bob.name = "bob";
+    bob.joint.type = JointType::Free;
+    bob.mass = 1.0;
+    bob.inertia = inertia * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(bob);
+    LoopConstraint row;
+    row.type = ConstraintType::Point;
+    row.body_a = 1;
+    row.body_b = 0;
+    row.point_a = Eigen::Vector3d(0.0, length, 0.0);
+    model.constraints.push_back(row);
+    MultibodyProvider provider(model);
+    GeneralizedAlpha integrator(tier_config());
+    const Eigen::Quaterniond turn(Eigen::AngleAxisd(theta0, Eigen::Vector3d::UnitZ()));
+    Eigen::VectorXd q0(7);
+    q0 << length * std::sin(theta0), -length * std::cos(theta0), 0.0, turn.w(), turn.x(), turn.y(), turn.z();
+    State state{q0, Eigen::VectorXd::Zero(6), 0.0};
+    REQUIRE(provider.constraint_errors(state.q)[0].translational <= 1e-15);
+    const double period = pendulum_period((inertia + length * length) / (standard_gravity * length), theta0);
+    const double omega = std::sqrt(standard_gravity * length / (inertia + length * length));
+    const double e0 = mechanical_energy(provider, state);
+    const double swing = standard_gravity * length * (1.0 - std::cos(theta0));
+    double rise = 0.0;
+    double first = 0.0;
+    double drift = 0.0;
+    const Crossings run = record(provider, integrator, state, static_cast<int>(std::ceil(100.0 * period / h)),
+                                 [&](const State& s) {
+                                     rise = std::max(rise, mechanical_energy(provider, s) - e0);
+                                     if (s.t <= 10.0 * period) {
+                                         first = rise;
+                                     }
+                                     drift = std::max(drift, provider.constraint_errors(s.q)[0].translational);
+                                     return std::atan2(s.q[0], -s.q[1]);
+                                 });
+    check_pendulum(run, period, theta0, h, 1.24e-6, -6.5e-7, "ENG-055 distance-row pendulum, free bob");
+    const double bound = omega * h * omega * h;
+    WARN("ENG-055 distance-row pendulum, free bob: energy rise " << rise / swing << " of the swing energy over 100 "
+                                                                 << "periods, " << first / swing << " over the first 10 (bound "
+                                                                 << bound << "); drift " << drift << " m");
+    CHECK(rise <= bound * swing);
+    CHECK(rise <= 2.0 * first);
+    CHECK(drift < provider.config().drift_threshold_m);
 }
