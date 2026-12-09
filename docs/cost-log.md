@@ -120,3 +120,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: E11f (accept with minor fixes; fit for X1) | Fable review, resumed (the E11 reviewer) | ~54K | 10 calls |
 | 2026-12-09 | M4-E12b-fix: the step frame for Free joints; positions over every active row (wip/06-e12b ee9f14e; oracle 10 open for the owner) | module-writer (opus), fresh | 277K | 77 calls and a short resume |
 | 2026-12-09 | M4-E11g: static start minors (wip/06-e11f 16094e9); E11f accepted | module-writer (opus), fresh | 176K | 54 calls (cap 35 exceeded) |
+| 2026-12-09 | M4 re-review: E12b-fix (accept with fixes apart from oracle 10; one major: the bias at the predictor rate; a statement on oracle 10 for the owner) | Fable review, resumed | ~52K | 9 calls |
