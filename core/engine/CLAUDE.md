@@ -65,12 +65,22 @@ Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offs
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
 Transmissions: Revolute shaft to Prismatic or (gear) Revolute output; K, D += k, c a b^T in contact, a = [g_k, -1].
 Efficiency (ruling 47): gain n (1 + s_w alpha), s_w = min(|omega| / omega_s, 1), omega_s = `friction_slip_threshold`;
-explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and the shaft gets implicit damping
-c = |alpha| n |F| / max(|omega|, omega_s) (larger loss at omega = 0), so the loss never adds energy (M3-E6). Static sag n F / K exact; creep tau_f = (n F (1 / eta_f - 1) /
-omega_s + D_d) / K, tau_b = (n F (1 - eta_b) / omega_s + D_d) / K. `Static` = shaft at exactly zero speed (or F = 0).
-E9 (header (iv), brief M3-X2i): `TransmissionOutput::efficiency_damping_ratio` = abs(omega_end) / max(abs(omega_start),
-omega_s) per step (0 without efficiency damping at the step start); above 2 only for a shaft leaving rest; lag bound
-in the header; the end-rate re-solve is milestone 4.
+explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and, in the step's first solve, the shaft
+gets implicit damping c = |alpha| n |F| / max(|omega|, omega_s) (larger loss at omega = 0) (M3-E6). Static sag n F / K
+exact; creep tau_f = (n F (1 / eta_f - 1) / omega_s + D_d) / K, tau_b = (n F (1 - eta_b) / omega_s + D_d) / K.
+`Static` = shaft at exactly zero speed (or F = 0).
+End-rate form (ENG-056, header (iv), brief M4-E10): `step()` re-solves once (after its rope passes, with their own)
+when any transmission damped at the start ends pass 1 with |omega| >= omega_s and ratio not within
+`efficiency_ratio_band` (1e-9) of 1: each such shaft gets -n F - s L (`efficiency_loss`, s = pass-1 sign, F at the
+start), no c, and a stop row s omega >= 0 with 0 <= lambda <= L h after the lock rows (`loss_rows_`, `loss_torque_`
+active only in step()); otherwise pass 1 bit for bit. `TransmissionOutput::efficiency_damping_ratio` = 1 - lambda /
+(L h) when re-solved, abs(omega_end) / max(abs(omega_start), omega_s) when it stands (0 without damping at the start).
+`efficiency_loss_energy` = (h L - lambda) abs(omega_end) and `efficiency_loss_error` = beta n abs(F_end - F_start)
+abs(omega_end) h (J) on re-solved steps: the loss energy applied and its bound from L frozen at F_start (header (iv));
+beta_w = max of both losses for beta when F changes sign in the step, beta_w n (abs(F_start) + abs(dF)) abs(omega_end) h
+when the stop row is capped (ratio 0).
+`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step;
+G3 re-solves 51.7 % of its steps (12 922 of 25 000).
 Self-locking screw (ruling 48): `lock_rows_` from `evaluate` (transmission order), scalar row s omega >= 0 after the
 limit rows in `solve_constraints`, absent when the shaft's own torque T (tau, body wrenches, drive and model joint
 spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with F = 0 and T = 0 (ruling 55); `TransmissionOutput::lock_torque` = s lambda / h; Locked when P >= 0 and T L >= 0
@@ -152,7 +162,7 @@ Provider: `set_contact_model(ContactModel)` validates (planes only on the world)
 G^T F, G^T K_s G, G^T D_s G (G = J_b(p) - J_a(p)); same-body and excluded pairs skipped; `contacts(q, v)`;
 `outputs().contacts` at the step's start state, force on body a; joint outputs include contact and weld loads.
 Payload (ENG-035): `set_body_mass(b, m)` (inertia scaled), `set_attachment(body, carrier, attached, q, f = 1 kHz)`
-weld as implicit 6-DOF spring-damper at the payload com captured from q; `attachments()`, `outputs().payloads`.
+weld as implicit 6-DOF spring-damper at the payload com captured from q; `set_weld_gains(body, WeldGains{stiffness, damping, rotational_stiffness, rotational_damping})` gives the held weld explicit gains (rotational tensors in the body frame, R K R^T; finite, k > 0, c >= 0, symmetric, K positive definite, C positive semidefinite, else InvalidModelError; no held weld throws; an attach resets them; INT-030's composite weld: block-diagonal, coupled modes damped down to ratio 1 / sqrt(2), a step peaks at most 1.208 times static); `attachments()`, `outputs().payloads`.
 Attach and mass
 change push `PayloadAttached` / `PayloadMass` into the next step's `outputs().events`; release (attached false) goes
 through `release_load(Payload, body)`: `LoadReleased`, index the carrier left; no held weld throws.

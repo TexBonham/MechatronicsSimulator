@@ -15,6 +15,7 @@ from mechsim.record.archive import RunEnd, RunIdentity, write_archive
 from mechsim.record.layout import (
     BODY_SERIES,
     CONSTRAINT_FORCE,
+    CONTACT_ROW,
     CONTROLLER_STATE,
     COUPLING_DIGEST,
     COUPLING_VALUE,
@@ -61,12 +62,25 @@ class _Buffer:
             self._data[self._rows] = value
         self._rows += 1
 
+    def extend(self, values: NDArray[Any]) -> None:
+        count = values.shape[0]
+        capacity = self._data.shape[0]
+        while capacity < self._rows + count:
+            capacity *= 2
+        if capacity != self._data.shape[0]:
+            grown = np.zeros((capacity, *self._data.shape[1:]), dtype=self._data.dtype)
+            grown[: self._rows] = self._data[: self._rows]
+            self._data = grown
+        if not self._empty_rows:
+            self._data[self._rows : self._rows + count] = values
+        self._rows += count
+
     def array(self) -> NDArray[Any]:
         return self._data[: self._rows].copy()
 
 
 @dataclass(frozen=True)
-class _Layout:
+class RowLayout:
     """Entity counts and named series fixed by the first row; every later row must match (array shapes)."""
 
     bodies: int = 0
@@ -88,9 +102,27 @@ class _Layout:
         return units
 
 
-def _layout(row: TickRecord) -> _Layout:
+@dataclass(frozen=True)
+class RowBlock:
+    """Consecutive rows with one layout as columns, the bulk intake (`Recorder.write_block`). `columns` holds every
+    tick-axis series of the rows by its record path (first axis the rows) and the contact-axis series, whose
+    `physics/contacts/row` counts rows from the block's first; `coupling_kinds` the per-row kind index into
+    `COUPLING_KINDS` per coupling name; `states` the block's controller states in order of first appearance and
+    `state_index` each row's; `events` (row in the block, event); `drive_error` (row, joint, "outside" or "twice")
+    for the first drive torque a row cannot take, else None."""
+
+    layout: RowLayout
+    columns: Mapping[str, NDArray[Any]]
+    coupling_kinds: Mapping[str, NDArray[np.int8]]
+    states: tuple[str, ...]
+    state_index: NDArray[np.int64]
+    events: tuple[tuple[int, RecordedEvent], ...] = ()
+    drive_error: tuple[int, int, str] | None = None
+
+
+def _layout(row: TickRecord) -> RowLayout:
     physics = row.physics
-    return _Layout(
+    return RowLayout(
         bodies=len(physics.bodies),
         joint_dofs=tuple(len(joint.generalized_force) for joint in physics.joints),
         constraint_rows=tuple(len(constraint.force) for constraint in physics.constraints),
@@ -122,7 +154,7 @@ def _drive_columns(row: TickRecord) -> tuple[list[float], list[bool]]:
     return torques, driven
 
 
-def _check_widths(layout: _Layout, columns: Mapping[str, Columns], time: int) -> None:
+def _check_widths(layout: RowLayout, columns: Mapping[str, Columns], time: int) -> None:
     for path, labels in columns.items():
         width = layout.payloads
         if path.startswith("physics/members/"):
@@ -141,7 +173,7 @@ def _named(row: TickRecord) -> tuple[tuple[SeriesSample, ...], ...]:
     return (row.pin_signals, row.rails, row.actuator_efforts)
 
 
-def _check_named(layout: _Layout) -> None:
+def _check_named(layout: RowLayout) -> None:
     for group, entries in zip(NAMED_GROUPS, layout.named, strict=True):
         names = [entry[0] for entry in entries]
         for name, unit in entries:
@@ -174,7 +206,7 @@ class Recorder:
         if len(set(self._bodies)) != len(self._bodies):
             raise RecordError(f"physics/bodies: duplicate body names in {list(self._bodies)}")
         self._base_rate = base_rate
-        self._layout: _Layout | None = None
+        self._layout: RowLayout | None = None
         self._buffers: dict[str, _Buffer] = {}
         self._states: dict[str, int] = {}
         self._events: list[tuple[int, RecordedEvent]] = []
@@ -213,7 +245,7 @@ class Recorder:
             self._layout = layout
             self._buffers = _make_buffers(layout)
         else:
-            for item in fields(_Layout):
+            for item in fields(RowLayout):
                 expected = getattr(self._layout, item.name)
                 found = getattr(layout, item.name)
                 if found != expected:
@@ -223,6 +255,102 @@ class Recorder:
         self._rows += 1
         for callback in list(self._subscribers.values()):
             callback(row)
+
+    def write_block(self, block: RowBlock) -> None:
+        """The rows of `block`, stored as `write_row` would store them one by one (same series, same checks and
+        messages); a block that fails a check stores nothing. Subscribers take rows through `write_row` only (REC-019):
+        a recorder with a subscriber refuses a block."""
+        if self._subscribers:
+            raise RecordError("a recorder with subscribers takes rows one at a time (write_row), not as a block")
+        ticks = block.columns["time/tick"]
+        count = int(ticks.shape[0])
+        if count == 0:
+            return
+        previous = np.concatenate(([self._last_time], ticks[:-1]))
+        behind = np.flatnonzero(ticks <= previous)
+        if behind.size > 0:
+            at = int(behind[0])
+            raise RecordError(
+                f"tick {int(ticks[at])}: rows must advance in simulated time, previous {int(previous[at])}"
+            )
+        first = int(ticks[0])
+        layout = block.layout
+        fresh = self._layout is None
+        if self._layout is None:
+            _check_named(layout)
+            _check_widths(layout, self._columns, first)
+            if len(self._bodies) > 0 and len(self._bodies) != layout.bodies:
+                raise RecordError(
+                    f"tick {first}: physics/bodies has {layout.bodies} columns, {len(self._bodies)} names given"
+                )
+        else:
+            for item in fields(RowLayout):
+                expected = getattr(self._layout, item.name)
+                found = getattr(layout, item.name)
+                if found != expected:
+                    raise RecordError(f"tick {first}: {item.name} changed from {expected} to {found}")
+        for state in block.states:
+            check_text(state, "controller state")
+        kinds = {name: self._block_kind(ticks, name, block) for name in layout.coupling}
+        for _, event in block.events:
+            check_text(event.source, "event source")
+            check_text(event.kind, "event kind")
+            check_text(event.detail, "event detail")
+        if block.drive_error is not None:
+            row, joint, reason = block.drive_error
+            if reason == "twice":
+                raise RecordError(f"tick {int(ticks[row])}: two drive torques on joint {joint}")
+            raise RecordError(
+                f"tick {int(ticks[row])}: drive torque on joint {joint} outside the {layout.joint_coordinates} joint"
+                " positions"
+            )
+        if fresh:
+            self._layout = layout
+            self._buffers = _make_buffers(layout)
+        for name, kind in kinds.items():
+            if kind == "none":
+                self._coupling_kinds.setdefault(name, "none")
+            else:
+                self._coupling_kinds[name] = kind
+        buffers = self._buffers
+        for path, values in block.columns.items():
+            if path == CONTACT_ROW:
+                buffers[path].extend(values + self._rows)
+            else:
+                buffers[path].extend(values)
+        codes = []
+        for state in block.states:
+            if state not in self._states:
+                self._states[state] = len(self._states)
+            codes.append(self._states[state])
+        buffers[CONTROLLER_STATE].extend(np.asarray(codes, dtype=np.int64)[block.state_index])
+        for row, event in block.events:
+            self._events.append((self._rows + row, event))
+        self._last_time = int(ticks[-1])
+        self._rows += count
+
+    def _block_kind(self, ticks: NDArray[np.int64], name: str, block: RowBlock) -> str:
+        """The kind a coupling keeps after the block (`_check_coupling` over its rows): the first kind other than
+        `none`, which every later one must equal; payload rows carry a digest, others none."""
+        codes = block.coupling_kinds[name]
+        digests = block.columns[f"{COUPLING_DIGEST}/{name}"]
+        payload = COUPLING_KINDS.index("payload")
+        bad_digest = np.flatnonzero((codes == payload) != (digests != b""))
+        if bad_digest.size > 0:
+            at = int(bad_digest[0])
+            self._check_coupling(int(ticks[at]), name, COUPLING_KINDS[int(codes[at])], _text(digests[at]))
+        known = self._coupling_kinds.get(name, "none")
+        published = np.flatnonzero(codes != COUPLING_KINDS.index("none"))
+        if published.size == 0:
+            return known
+        if known == "none":
+            known = COUPLING_KINDS[int(codes[published[0]])]
+        changed = published[codes[published] != COUPLING_KINDS.index(known)]
+        if changed.size > 0:
+            at = int(changed[0])
+            found = COUPLING_KINDS[int(codes[at])]
+            raise RecordError(f"tick {int(ticks[at])}: coupling {name!r} changed kind from {known} to {found}")
+        return known
 
     def _store(self, row: TickRecord) -> None:
         check_text(row.controller_state, "controller state")
@@ -311,7 +439,7 @@ class Recorder:
         layout = self._layout
         buffers = self._buffers
         if layout is None:
-            layout = _Layout()
+            layout = RowLayout()
             buffers = _make_buffers(layout)
         series: dict[str, Series] = {}
         for path, unit, axis, _ in FIXED_SERIES:
@@ -350,7 +478,11 @@ class Recorder:
         write_archive(path, identity, end, self.recording())
 
 
-def _make_buffers(layout: _Layout) -> dict[str, _Buffer]:
+def _text(value: bytes) -> str:
+    return value.decode("ascii", errors="replace")
+
+
+def _make_buffers(layout: RowLayout) -> dict[str, _Buffer]:
     joints = len(layout.joint_dofs)
     constraints = len(layout.constraint_rows)
     tails: dict[str, tuple[int, ...]] = {

@@ -10,6 +10,7 @@
 #include <exception>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -151,6 +152,43 @@ eng::BeamEnds beam_ends(const std::string& name) {
         return eng::BeamEnds::Clamped;
     }
     throw json::ParseError("member ends '" + name + "': unknown");
+}
+
+Eigen::Matrix3d matrix3(const json::Value& value, const std::string& what) {
+    const Eigen::VectorXd numbers = vecx(value, what);
+    if (numbers.size() != 9) {
+        throw json::ParseError(what + " takes 9 numbers, row major");
+    }
+    Eigen::Matrix3d m;
+    for (Eigen::Index r = 0; r < 3; ++r) {
+        for (Eigen::Index c = 0; c < 3; ++c) {
+            m(r, c) = numbers[(r * 3) + c];
+        }
+    }
+    return m;
+}
+
+// A breakable fastening's weld (INT-030): explicit gains written by the build, rotational tensors in the held body's
+// frame; frequency is the one the gains were computed with (the weld's own frequency is then unused by the engine).
+struct WeldEntry {
+    double frequency = eng::WeldAttachment::default_frequency;
+    std::optional<eng::WeldGains> gains;
+};
+
+WeldEntry weld_entry(const json::Value& payload) {
+    WeldEntry entry;
+    if (!payload.has("weld")) {
+        return entry;
+    }
+    const json::Value& w = payload.at("weld");
+    entry.frequency = w.at("frequency").number("payload weld frequency");
+    eng::WeldGains gains;
+    gains.stiffness = w.at("stiffness").number("payload weld stiffness");
+    gains.damping = w.at("damping").number("payload weld damping");
+    gains.rotational_stiffness = matrix3(w.at("rotational_stiffness"), "payload weld rotational_stiffness");
+    gains.rotational_damping = matrix3(w.at("rotational_damping"), "payload weld rotational_damping");
+    entry.gains = gains;
+    return entry;
 }
 
 eng::ContactParameters contact_parameters(const json::Value& value) {
@@ -354,7 +392,7 @@ struct NativeAdapter::Engine {
     std::vector<Eigen::Index> node_bodies;  // member chain bodies, published after the neutral bodies, in order
     std::vector<kernel::JointDrive> previous_drives;  // last tick's enabled drives: joint, end rest, K, D
     std::shared_ptr<DrivenSchemeDecayRecord> scheme_decay;       // joint order, largest over the run
-    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, above the factor (E9)
+    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, sums (E9)
     std::shared_ptr<CarriedRecord> carried;                      // per member, deflection and lag (ENG-052)
 };
 
@@ -734,7 +772,11 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         for (const json::Value& p : payloads) {
             const Eigen::Index body = body_index(p.at("body"), "payload body", e->neutral_bodies, false);
             const Eigen::Index carrier = body_index(p.at("carrier"), "payload carrier", e->neutral_bodies, false);
-            provider.set_attachment(body, carrier, true, q);
+            const WeldEntry weld = weld_entry(p);
+            provider.set_attachment(body, carrier, true, q, weld.frequency);
+            if (weld.gains.has_value()) {
+                provider.set_weld_gains(body, *weld.gains);
+            }
             e->payload_bodies.push_back(body);
         }
         if (!doc.has("rope_payloads")) {
@@ -1040,10 +1082,12 @@ void NativeAdapter::keep_scheme_decay(Engine& e) {
 }
 
 void NativeAdapter::keep_efficiency_damping(Engine& e) {
+    if (e.state.t < e.provider->config().carried_evaluation_start) {
+        return;
+    }
     const std::vector<eng::TransmissionOutput>& out = e.provider->outputs().transmissions;
     for (std::size_t t = 0; t < out.size(); ++t) {
-        const double ratio = out[t].efficiency_damping_ratio;
-        if (!(ratio > kEfficiencyDampingFactor)) {
+        if (out[t].efficiency_loss_energy == 0.0 && out[t].efficiency_loss_error == 0.0) {
             continue;
         }
         std::vector<EfficiencyDamping>& kept = e.efficiency_damping->values;
@@ -1051,10 +1095,8 @@ void NativeAdapter::keep_efficiency_damping(Engine& e) {
         if (at == kept.end() || at->transmission != t) {
             at = kept.insert(at, EfficiencyDamping{t, 0.0, 0.0});
         }
-        if (ratio > at->ratio) {
-            at->ratio = ratio;
-            at->time = e.state.t;
-        }
+        at->error += out[t].efficiency_loss_error;
+        at->energy += out[t].efficiency_loss_energy;
     }
 }
 

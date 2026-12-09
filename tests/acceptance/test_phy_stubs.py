@@ -12,6 +12,7 @@ import pytest
 
 from mechsim.library.registry import default_registry
 from mechsim.physics.driven import driven_mass
+from mechsim.physics.native.translate import EFFICIENCY_LOSS_ERROR_LIMIT
 from mechsim.testing.baseline import load_baseline
 from mechsim.testing.core_driver import core_builder
 from mechsim.testing.runner import prepare
@@ -409,23 +410,43 @@ def test_differential_rules_per_dimension() -> None:
 # ===== E9 approximation line on G7 (PHY-031, ruling 94, brief M3-X2i) =========================================
 
 
-@pytest.mark.req("PHY-031")
+_EFFICIENCY_LINE = re.compile(
+    r"^transmission '(?P<name>[^']+)': efficiency loss taken at each step's start coupling force: loss energy "
+    r"(?P<energy>\S+) J from the evaluation start, wrong by at most (?P<error>\S+) J \((?P<share>[^;]+); "
+    r"stated above (?P<limit>\S+); ENG-056, PHY-031\)$"
+)
+
+
+@pytest.mark.req("PHY-031", "ENG-056")
 @pytest.mark.long_run
-def test_g7_on_native_states_the_lift_belt_efficiency_damping(case_runs: CaseRuns) -> None:
-    """G7 on native releases the lift rotor from rest (the drive cleared at 12.022 s, and again around the home): the
-    frozen efficiency damping (engine transmission.hpp (iv)) then removes far more than the loss it stands for, and
-    the run states it, one line per transmission at most, with the run's largest ratio above the factor 2 and its
-    time. The ratio's value against its derivation is the engine adapter's test; the hold itself is unchanged by the
-    line (hook_held 1.821 mm, the native baseline)."""
+def test_g7_on_native_states_its_efficiency_lines_by_the_rule(case_runs: CaseRuns) -> None:
+    """G7 on native: every efficiency line the run states follows PHY-031's rule. Each parses to a transmission name
+    and the sums E and B in joules from the case's evaluation start (the line's only time: steps before it are not
+    summed), with B > 0.05 E; at most one line per transmission. The y belt states one; the lift belt none.
+
+    The y belt's B / E is recorded, not derived: 0.05195 at fix round 2 (E 0.0391536 J, B 0.00203412 J; coordinator
+    ruling, brief M4-E10c: the 0.05 limit, set before the gantry's number was known, stays and the line is accepted).
+    It is a lightly loaded belt that starts and stops, so its coupling force changes by a large share of itself within
+    steps where the loss is small. The check is within 0.01 of 0.052, wide enough for the round-3 widening of B where
+    the force changes sign within a step or the stop row is capped (engine transmission.hpp (iv))."""
     result, driver = case_runs.get(ROOT / "test_cases" / "gantry" / "G7.yaml")
     assert result.report is not None
     assert not result.report.errored, result.report.error
-    lines = [line for line in driver.approximations if "efficiency loss applied as shaft damping" in line]
-    for name in ("x_belt", "y_belt", "lift_belt"):
-        assert len([line for line in lines if line.startswith(f"transmission '{name}':")]) <= 1
-    (lift,) = [line for line in lines if line.startswith("transmission 'lift_belt':")]
-    pattern = r"removed up to ([0-9.e+-]+) times the loss it stands for in one step, at t = ([0-9.e+-]+) s"
-    found = re.search(pattern, lift)
-    assert found is not None
-    print(f"G7 lift_belt efficiency damping: ratio {found.group(1)} at {found.group(2)} s")
-    assert float(found.group(1)) > 2.0
+    lines = [line for line in driver.approximations if "efficiency loss taken" in line]
+    parsed: dict[str, tuple[float, float]] = {}
+    for line in lines:
+        match = _EFFICIENCY_LINE.match(line)
+        assert match is not None, line
+        assert match["name"] not in parsed, line
+        energy = float(match["energy"])
+        error = float(match["error"])
+        assert float(match["limit"]) == EFFICIENCY_LOSS_ERROR_LIMIT
+        assert energy > 0.0
+        assert error > EFFICIENCY_LOSS_ERROR_LIMIT * energy
+        assert match["share"] == f"{error / energy:.4g} of it"
+        parsed[match["name"]] = (energy, error)
+    assert "y_belt" in parsed
+    assert "lift_belt" not in parsed
+    energy, error = parsed["y_belt"]
+    print(f"G7 y_belt: loss energy {energy:.6g} J, bound {error:.6g} J, B / E {error / energy:.5g} (recorded 0.05195)")
+    assert abs(error / energy - 0.052) <= 0.01

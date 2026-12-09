@@ -73,12 +73,15 @@ struct MemberLimits {
     std::optional<NodeChain> nodes;  // none: built rigid, deflection not evaluated
 };
 
-// A rated fastening (fastener set or mount): the neutral joint whose reaction it carries.
+// A rated or breakable fastening (fastener set or mount): the neutral joint whose reaction it carries, or, when its
+// held body is welded to its carrier (a breakable fastening, INT-030), that weld's force.
 struct FasteningLimits {
     std::string name;
     std::size_t joint = 0;    // in PhysicsOutputs::joints
-    double load_limit = 0.0;  // N: the rating over the minimum safety factor
+    double load_limit = 0.0;  // N: the rating over the minimum safety factor; infinite (key null): not rated
     std::optional<std::size_t> member;  // a mount: the held member's place in Limits::members (ruling 75)
+    std::optional<std::size_t> weld;    // the held body (PhysicsOutputs::payloads body): its weld force is the load
+    std::optional<double> breaking_load;  // N, tier 2 fastener break: the weld is released past it (needs weld)
 };
 
 struct Limits {
@@ -93,6 +96,8 @@ struct Limits {
     bool deflection = false;
     bool fastener = false;
     bool yield_offset = false;
+    // Tier 2 buckling collapse (INT-029): the residual stiffness fraction r, 0 < r < 1; absent or null: off.
+    std::optional<double> buckling_collapse;
 };
 
 inline constexpr std::string_view limits_format = "mechsim-integrity-limits-1";

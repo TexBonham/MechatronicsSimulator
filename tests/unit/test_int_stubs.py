@@ -10,17 +10,3 @@ def test_int_016() -> None:
     below the rule's limit.
     """
     raise NotImplementedError
-
-
-@pytest.mark.req("INT-029")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_029() -> None:
-    """A tier 2 buckling failure shall collapse the member's stiffness for the rest of the run."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INT-030")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_int_030() -> None:
-    """A tier 2 fastener break shall disable that fastener's constraint for the rest of the run."""
-    raise NotImplementedError

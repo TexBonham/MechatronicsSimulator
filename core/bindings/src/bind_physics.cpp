@@ -276,11 +276,11 @@ void bind_adapter(py::module_& m) {
                 std::vector<std::tuple<std::size_t, double, double>> out;
                 out.reserve(record.values.size());
                 for (const physics::native::EfficiencyDamping& d : record.values) {
-                    out.emplace_back(d.transmission, d.ratio, d.time);
+                    out.emplace_back(d.transmission, d.error, d.energy);
                 }
                 return out;
             },
-            "A copy: [(transmission, largest ratio, time s)] in transmission order.");
+            "A copy: [(transmission, loss error bound J, loss energy J)] in transmission order.");
 
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",

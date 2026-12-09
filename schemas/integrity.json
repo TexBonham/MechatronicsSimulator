@@ -60,6 +60,70 @@
       "title": "BearingParameters",
       "type": "object"
     },
+    "BreakingRating": {
+      "additionalProperties": false,
+      "description": "A fastening's breaking load: given (`breaking_load`), or the catalog ultimate load of its ISO 898-1 class\nand size times the fastener count (LIB-039).",
+      "properties": {
+        "breaking_load": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Breaking load of the fastening.",
+          "title": "Breaking Load"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fasteners sharing the load.",
+          "title": "Count"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "pattern": "^\\d+\\.\\d$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 898-1 property class.",
+          "title": "Grade"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "pattern": "^M\\d+(\\.\\d+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Metric coarse thread size.",
+          "title": "Size"
+        }
+      },
+      "title": "BreakingRating",
+      "type": "object"
+    },
     "BucklingCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -83,6 +147,37 @@
         "check"
       ],
       "title": "BucklingCheckEntry",
+      "type": "object"
+    },
+    "BucklingCollapseEntry": {
+      "additionalProperties": false,
+      "description": "Tier 2 buckling collapse (INT-029): at the first tick, from the evaluation start, at which a member's axial\ncompression exceeds its critical load pi^2 E I / (K L)^2, every node spring of the member goes from k to r k for\nthe rest of the run. r is a modelling choice the design states (no default): the elastic post-buckling picture,\na buckled column carrying little more than its critical load, stands behind a residual fraction of the stiffness.",
+      "properties": {
+        "check": {
+          "const": "buckling_collapse",
+          "title": "Check",
+          "type": "string"
+        },
+        "residual_stiffness_fraction": {
+          "description": "r: each node spring's stiffness after the collapse over its stiffness before.",
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Residual Stiffness Fraction",
+          "type": "number"
+        },
+        "tier": {
+          "const": 2,
+          "default": 2,
+          "description": "Fidelity tier (INT-003); buckling collapse is tier 2 only.",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "residual_stiffness_fraction"
+      ],
+      "title": "BucklingCollapseEntry",
       "type": "object"
     },
     "BucklingParameters": {
@@ -188,6 +283,39 @@
         "hz_per_unit"
       ],
       "title": "ExcitationSource",
+      "type": "object"
+    },
+    "FastenerBreakEntry": {
+      "additionalProperties": false,
+      "description": "Tier 2 fastener break (INT-030): each listed fastening is built breakable (its held body welded to its\ncarrier) and its weld is released at the first tick, from the evaluation start, at which its load exceeds the\nbreaking load. Fastenings not listed are built as before.",
+      "properties": {
+        "check": {
+          "const": "fastener_break",
+          "title": "Check",
+          "type": "string"
+        },
+        "fastenings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/BreakingRating"
+          },
+          "description": "Breaking load per fastening name.",
+          "minProperties": 1,
+          "title": "Fastenings",
+          "type": "object"
+        },
+        "tier": {
+          "const": 2,
+          "default": 2,
+          "description": "Fidelity tier (INT-003); fastener break is tier 2 only.",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "fastenings"
+      ],
+      "title": "FastenerBreakEntry",
       "type": "object"
     },
     "FastenerCheckEntry": {
@@ -745,8 +873,10 @@
           "mapping": {
             "bearing": "#/$defs/BearingCheckEntry",
             "buckling": "#/$defs/BucklingCheckEntry",
+            "buckling_collapse": "#/$defs/BucklingCollapseEntry",
             "deflection": "#/$defs/DeflectionCheckEntry",
             "fastener": "#/$defs/FastenerCheckEntry",
+            "fastener_break": "#/$defs/FastenerBreakEntry",
             "fatigue": "#/$defs/FatigueCheckEntry",
             "impact": "#/$defs/ImpactCheckEntry",
             "resonance": "#/$defs/ResonanceCheckEntry",
@@ -782,6 +912,12 @@
           },
           {
             "$ref": "#/$defs/RopeSnapEntry"
+          },
+          {
+            "$ref": "#/$defs/BucklingCollapseEntry"
+          },
+          {
+            "$ref": "#/$defs/FastenerBreakEntry"
           }
         ]
       },

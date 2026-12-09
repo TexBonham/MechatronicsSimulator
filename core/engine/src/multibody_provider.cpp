@@ -690,10 +690,18 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
         const Eigen::Matrix3d inertia = rp * payload.inertia * rp.transpose();
         Matrix6d k = Matrix6d::Zero();
         Matrix6d d = Matrix6d::Zero();
-        k.topLeftCorner<3, 3>() = w * w * inertia;
-        k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
-        d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
-        d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        if (a.gains.has_value()) {
+            const WeldGains& gains = *a.gains;
+            k.topLeftCorner<3, 3>() = rp * gains.rotational_stiffness * rp.transpose();
+            k.bottomRightCorner<3, 3>() = gains.stiffness * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = rp * gains.rotational_damping * rp.transpose();
+            d.bottomRightCorner<3, 3>() = gains.damping * Eigen::Matrix3d::Identity();
+        } else {
+            k.topLeftCorner<3, 3>() = w * w * inertia;
+            k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
+            d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        }
         Vector6d error;
         error << angle, offset;
         const Vector6d wrench = -k * error - d * rate;
@@ -713,8 +721,9 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
 
 // Transmissions (ENG-043 to ENG-048): f gets the shaft torque input, F on the output and -g F on the shaft; in
 // contact K += k a b^T and D += c a b^T, a = [g_k, -1], b = [n_eff, -1] over (shaft, output), and the shaft gets the
-// efficiency loss as implicit damping at every speed (ruling 47, brief M3-E6); self-locking rows recorded for solve_constraints in
-// transmission order (ruling 48); derivation in transmission.hpp.
+// efficiency loss as implicit damping at every speed (ruling 47, brief M3-E6), or, in step()'s re-solve for a
+// transmission outside the band, as the torque -s L with its capped stop row (ENG-056); self-locking rows recorded for
+// solve_constraints in transmission order (ruling 48); derivation in transmission.hpp.
 TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, const Eigen::VectorXd& q,
                                                  const Eigen::VectorXd& v) const {
     const Transmission& t = at(model_.transmissions, transmission);
@@ -745,12 +754,23 @@ TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, cons
 void MultibodyProvider::add_transmission_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                                DynamicsTerms& terms) const {
     lock_rows_.clear();
+    loss_rows_.clear();
     for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
         const Transmission& t = at(model_.transmissions, i);
         const Eigen::Index in = at(v_offset_, t.input_body);
         const Eigen::Index out = at(v_offset_, t.output_body);
         const TransmissionCoupling c = coupling(i, q, v);
-        terms.force[in] += at(shaft_torque_, i) + c.shaft_torque;
+        bool torque_form = false;
+        if (i < count(loss_torque_.size())) {
+            torque_form = at(loss_torque_, i).active;
+        }
+        if (torque_form) {
+            const LossTorque& loss = at(loss_torque_, i);
+            terms.force[in] += at(shaft_torque_, i) - c.stiffness_gain * c.output.force - loss.sign * loss.loss;
+            loss_rows_.push_back(LossRow{i, in, loss.sign, loss.loss});
+        } else {
+            terms.force[in] += at(shaft_torque_, i) + c.shaft_torque;
+        }
         terms.force[out] += c.output.force;
         if (c.lock) {
             lock_rows_.push_back(LockRow{i, in, c.lock_sign, c.lock_bilateral});
@@ -758,7 +778,9 @@ void MultibodyProvider::add_transmission_terms(const Eigen::VectorXd& q, const E
         if (!c.output.in_contact) {
             continue;
         }
-        terms.damping(in, in) += c.shaft_damping;
+        if (!torque_form) {
+            terms.damping(in, in) += c.shaft_damping;
+        }
         const Eigen::Vector2d a(c.stiffness_gain, -1.0);
         const Eigen::Vector2d b(c.n_eff, -1.0);
         const Eigen::Matrix2d ab = a * b.transpose();
@@ -942,7 +964,8 @@ std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::V
 // s v >= -max(gap, 0) / h with gap = s (q - bound) at the step start, so a step that would pass the bound lands on
 // it and a coordinate on or (within the drift threshold) past the bound gets s v >= 0 (push only, zero
 // restitution), then every self-locking screw row (ruling 48) in transmission order: J = s e_shaft, lambda >= 0,
-// s omega >= 0. A binding scalar row sets its velocity to its target exactly.
+// s omega >= 0, then, in step()'s efficiency re-solve, every stop row (ENG-056) in transmission order: J = s e_shaft,
+// s omega >= 0, 0 <= lambda <= L h. A binding scalar row below its cap sets its velocity to its target exactly.
 // A start coordinate past its bound by more than the drift threshold is an invalid state, never moved silently.
 int MultibodyProvider::solve_constraints(double t, double h, const Eigen::VectorXd& q,
                                          const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
@@ -950,11 +973,13 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
     impulse_.clear();
     limit_impulse_.assign(limits_.size(), 0.0);
     lock_impulse_.assign(lock_rows_.size(), 0.0);
+    loss_impulse_.assign(loss_rows_.size(), 0.0);
     struct ScalarRow {
         Eigen::Index dof = 0;
         double sign = 1.0;
         double target = 0.0;
         bool bilateral = false;
+        double cap = std::numeric_limits<double>::infinity();
     };
     std::vector<ScalarRow> scalar;
     for (const LimitRow& row : limits_) {
@@ -970,6 +995,9 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
     }
     for (const LockRow& row : lock_rows_) {
         scalar.push_back(ScalarRow{row.dof, row.sign, 0.0, row.bilateral});
+    }
+    for (const LossRow& row : loss_rows_) {
+        scalar.push_back(ScalarRow{row.dof, row.sign, 0.0, false, row.loss * h});
     }
     if (constraints == 0 && scalar.empty()) {
         return 0;
@@ -995,6 +1023,7 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         scalar_response.push_back(m);
     }
     const Eigen::Index limit_rows = count(limits_.size());
+    const Eigen::Index lock_end = limit_rows + count(lock_rows_.size());
     const Eigen::Index scalar_rows = count(scalar.size());
     std::vector<double> lambda_of(scalar.size(), 0.0);
     for (int iteration = 1; iteration <= config_.iteration_cap; ++iteration) {
@@ -1009,13 +1038,13 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
             const double rate = row.sign * v[row.dof] - row.target;
             double updated = lambda - rate / at(scalar_compliance, r);
             if (!row.bilateral) {
-                updated = std::max(0.0, updated);
+                updated = std::clamp(updated, 0.0, row.cap);
             }
             if (updated != lambda) {
                 v += at(scalar_response, r) * (updated - lambda);
                 lambda = updated;
             }
-            if (lambda > 0.0 || row.bilateral) {
+            if ((lambda > 0.0 && lambda < row.cap) || row.bilateral) {
                 v[row.dof] = row.sign * row.target;
             }
         }
@@ -1026,7 +1055,9 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         for (Eigen::Index r = 0; r < scalar_rows; ++r) {
             const ScalarRow& row = at(scalar, r);
             const double rate = row.sign * v[row.dof] - row.target;
-            if (at(lambda_of, r) > 0.0 || row.bilateral) {
+            if (at(lambda_of, r) >= row.cap) {
+                residual = std::max(residual, rate);
+            } else if (at(lambda_of, r) > 0.0 || row.bilateral) {
                 residual = std::max(residual, std::abs(rate));
             } else {
                 residual = std::max(residual, -rate);
@@ -1034,13 +1065,16 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         }
         if (residual <= config_.velocity_tolerance) {
             for (Eigen::Index r = 0; r < scalar_rows; ++r) {
-                if (at(lambda_of, r) > 0.0 || at(scalar, r).bilateral) {
+                const bool capped = at(lambda_of, r) >= at(scalar, r).cap;
+                if ((at(lambda_of, r) > 0.0 && !capped) || at(scalar, r).bilateral) {
                     v[at(scalar, r).dof] = at(scalar, r).sign * at(scalar, r).target;
                 }
                 if (r < limit_rows) {
                     at(limit_impulse_, r) = at(lambda_of, r);
-                } else {
+                } else if (r < lock_end) {
                     at(lock_impulse_, r - limit_rows) = at(lambda_of, r);
+                } else {
+                    at(loss_impulse_, r - lock_end) = at(lambda_of, r);
                 }
             }
             return iteration;
@@ -2507,47 +2541,112 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     const State before = state;
     StepHealth health;
     int passes = 0;
-    try {
-        prepare_carried(before, integrator.config().h);
-        carried_momentum_active_ = config_.carried_momentum && config_.carried_added_mass && carried_has_previous_;
-        carried_step_ = integrator.config().h;
-        rope_set_ = rope_length_set(before.q, before.v);
-        rope_set_active_ = true;
+    const Eigen::Index transmissions = count(model_.transmissions.size());
+    const double h = integrator.config().h;
+    loss_torque_.assign(model_.transmissions.size(), LossTorque{});
+    std::vector<std::uint8_t> efficiency_damped(model_.transmissions.size(), 0);
+    std::vector<double> start_lossless(model_.transmissions.size(), 0.0);
+    // The rope's taut set settles within each solve of the step (rope.hpp); the efficiency re-solve (ENG-056,
+    // transmission.hpp (iv)) is one more such solve, from the same start, with the set the first one settled on.
+    const auto settle = [&]() {
+        int count_passes = 0;
         bool settled = false;
         while (!settled) {
             state = before;
             health = integrator.step(*this, state);
-            ++passes;
+            ++count_passes;
             std::vector<std::vector<std::uint8_t>> end = rope_length_set(state.q, state.v);
             settled = end == rope_set_;
-            if (!settled && passes >= config_.iteration_cap) {
+            if (!settled && count_passes >= config_.iteration_cap) {
                 throw SolverNonConvergenceError(before.t, "rope segments' taut set did not settle within " +
                                                               std::to_string(config_.iteration_cap) + " passes");
             }
             rope_set_ = std::move(end);
         }
+        return count_passes;
+    };
+    try {
+        prepare_carried(before, h);
+        carried_momentum_active_ = config_.carried_momentum && config_.carried_added_mass && carried_has_previous_;
+        carried_step_ = h;
+        for (Eigen::Index i = 0; i < transmissions; ++i) {
+            const TransmissionCoupling start = coupling(i, before.q, before.v);
+            if (start.output.in_contact && start.shaft_damping > 0.0) {
+                at(efficiency_damped, i) = 1;
+            }
+            at(start_lossless, i) = -start.n * start.output.force;
+        }
+        rope_set_ = rope_length_set(before.q, before.v);
+        rope_set_active_ = true;
+        passes = settle();
+        bool resolve = false;
+        for (Eigen::Index i = 0; i < transmissions; ++i) {
+            if (at(efficiency_damped, i) == 0) {
+                continue;
+            }
+            const Transmission& t = at(model_.transmissions, i);
+            const Eigen::Index in_v = at(v_offset_, t.input_body);
+            const double end_rate = state.v[in_v];
+            const double ratio =
+                std::abs(end_rate) / std::max(std::abs(before.v[in_v]), config_.friction_slip_threshold);
+            if (std::abs(end_rate) < config_.friction_slip_threshold ||
+                std::abs(ratio - 1.0) <= efficiency_ratio_band) {
+                continue;
+            }
+            double sign = 1.0;
+            if (end_rate < 0.0) {
+                sign = -1.0;
+            }
+            const double loss = efficiency_loss(t, at(start_lossless, i), sign);
+            if (loss > 0.0) {
+                at(loss_torque_, i) = LossTorque{true, sign, loss};
+                resolve = true;
+            }
+        }
+        if (resolve) {
+            passes += settle();
+        }
     } catch (...) {
         state = before;
         carried_momentum_active_ = false;
         rope_set_active_ = false;
+        loss_torque_.assign(model_.transmissions.size(), LossTorque{});
         clear_inputs();
         throw;
     }
-    std::vector<std::uint8_t> efficiency_damped(model_.transmissions.size(), 0);
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
-        const TransmissionCoupling start = coupling(i, before.q, before.v);
-        if (start.output.in_contact && start.shaft_damping > 0.0) {
-            at(efficiency_damped, i) = 1;
-        }
+    std::vector<double> realised(model_.transmissions.size(), 1.0);
+    for (Eigen::Index r = 0; r < count(loss_impulse_.size()); ++r) {
+        const LossRow& row = at(loss_rows_, r);
+        at(realised, row.transmission) = 1.0 - at(loss_impulse_, r) / (row.loss * h);
     }
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+    for (Eigen::Index i = 0; i < transmissions; ++i) {
         const Transmission& t = at(model_.transmissions, i);
         const Eigen::Index in_q = at(q_offset_, t.input_body);
         at(slip_offset_, i) += at(slip_, i) * output_per_input(t) * (state.q[in_q] - before.q[in_q]);
     }
-    record_outputs(before, state, integrator.config().h);
+    record_outputs(before, state, h);
     outputs_.transmissions = transmission_states(state.q, state.v);
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+    for (Eigen::Index i = 0; i < transmissions; ++i) {
+        if (at(loss_torque_, i).active) {
+            TransmissionOutput& out = at(outputs_.transmissions, i);
+            out.efficiency_damping_ratio = at(realised, i);
+            const LossTorque& loss = at(loss_torque_, i);
+            const double start_force = at(start_lossless, i) / -output_per_input(at(model_.transmissions, i));
+            const double rate = std::abs(state.v[at(v_offset_, at(model_.transmissions, i).input_body)]);
+            out.efficiency_loss_energy = at(realised, i) * loss.loss * h * rate;
+            const Transmission& t = at(model_.transmissions, i);
+            const double change = std::abs(out.force - start_force);
+            const double widest = std::max(1.0 / t.efficiency - 1.0, 1.0 - t.back_efficiency);
+            const double n = std::abs(output_per_input(t));
+            if (at(realised, i) <= 0.0) {
+                out.efficiency_loss_error = widest * n * (std::abs(start_force) + change) * rate * h;
+            } else if (out.force * start_force < 0.0) {
+                out.efficiency_loss_error = widest * n * change * rate * h;
+            } else {
+                out.efficiency_loss_error = loss.loss * change / std::abs(start_force) * rate * h;
+            }
+            continue;
+        }
         if (at(efficiency_damped, i) == 0) {
             continue;
         }
@@ -2555,12 +2654,12 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         const double start_rate = std::max(std::abs(before.v[in_v]), config_.friction_slip_threshold);
         at(outputs_.transmissions, i).efficiency_damping_ratio = std::abs(state.v[in_v]) / start_rate;
     }
+    loss_torque_.assign(model_.transmissions.size(), LossTorque{});
     for (Eigen::Index r = 0; r < count(lock_impulse_.size()); ++r) {
         const LockRow& row = at(lock_rows_, r);
-        at(outputs_.transmissions, row.transmission).lock_torque =
-            row.sign * at(lock_impulse_, r) / integrator.config().h;
+        at(outputs_.transmissions, row.transmission).lock_torque = row.sign * at(lock_impulse_, r) / h;
     }
-    record_members_and_ropes(before, state, integrator.config().h);
+    record_members_and_ropes(before, state, h);
     rope_set_active_ = false;
     outputs_.rope_passes = passes;
     ++step_index_;
@@ -2707,6 +2806,31 @@ void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
     pending_events_.push_back({ModelChange::PayloadMass, body, -1, mass, 0.0, outputs_.time});
 }
 
+namespace {
+
+bool symmetric_tensor(const Eigen::Matrix3d& m) {
+    return m.allFinite() && (m - m.transpose()).cwiseAbs().maxCoeff() <= 1e-12 * std::max(1.0, m.cwiseAbs().maxCoeff());
+}
+
+void check_gains(const WeldGains& gains) {
+    if (!std::isfinite(gains.stiffness) || !(gains.stiffness > 0.0) || !std::isfinite(gains.damping) ||
+        !(gains.damping >= 0.0)) {
+        throw InvalidModelError(0.0, "weld gains need finite stiffness > 0 and damping >= 0");
+    }
+    if (!symmetric_tensor(gains.rotational_stiffness) || !symmetric_tensor(gains.rotational_damping)) {
+        throw InvalidModelError(0.0, "weld gains need finite symmetric rotational tensors");
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> k(gains.rotational_stiffness, Eigen::EigenvaluesOnly);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> c(gains.rotational_damping, Eigen::EigenvaluesOnly);
+    if (!(k.eigenvalues().minCoeff() > 0.0) || !(c.eigenvalues().minCoeff() >= 0.0)) {
+        throw InvalidModelError(0.0,
+                                "weld gains need a positive definite rotational stiffness and a positive "
+                                "semidefinite rotational damping");
+    }
+}
+
+}  // namespace
+
 void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, bool attached,
                                        const Eigen::VectorXd& q, double frequency) {
     const Eigen::Index n = count(model_.bodies.size());
@@ -2752,6 +2876,17 @@ void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, 
         }
     }
     attachments_.push_back(a);
+}
+
+void MultibodyProvider::set_weld_gains(Eigen::Index body, const WeldGains& gains) {
+    check_gains(gains);
+    for (WeldAttachment& existing : attachments_) {
+        if (existing.body == body && existing.attached) {
+            existing.gains = gains;
+            return;
+        }
+    }
+    throw InvalidModelError(0.0, body_label(body) + "has no held weld to give gains");
 }
 
 const std::vector<WeldAttachment>& MultibodyProvider::attachments() const noexcept { return attachments_; }
