@@ -246,38 +246,38 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Section | File | Line |
 |---|---|---|
 | Shapes | src/collision.cpp | 17 |
-| Broad phase | src/collision.cpp | 181 |
-| Closed forms | src/collision.cpp | 244 |
-| GJK | src/collision.cpp | 416 |
-| EPA | src/collision.cpp | 584 |
-| Face manifold | src/collision.cpp | 744 |
-| Narrow phase | src/collision.cpp | 1092 |
+| Broad phase | src/collision.cpp | 186 |
+| Closed forms | src/collision.cpp | 249 |
+| GJK | src/collision.cpp | 421 |
+| EPA | src/collision.cpp | 589 |
+| Face manifold | src/collision.cpp | 749 |
+| Narrow phase | src/collision.cpp | 1102 |
 | Helpers | src/multibody_provider.cpp | 43 |
 | Construction | src/multibody_provider.cpp | 304 |
 | Kinematics | src/multibody_provider.cpp | 399 |
 | Dynamics | src/multibody_provider.cpp | 471 |
-| Transmissions | src/multibody_provider.cpp | 720 |
-| Constraints | src/multibody_provider.cpp | 886 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1134 |
+| Transmissions | src/multibody_provider.cpp | 725 |
+| Constraints | src/multibody_provider.cpp | 891 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1139 |
 | Static start | src/static_start.cpp | 15 |
-| Inputs and outputs | src/multibody_provider.cpp | 2639 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3130 |
+| Inputs and outputs | src/multibody_provider.cpp | 2644 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3135 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
 | Loaded frequency and carried drive | tests/test_carried_validity.cpp | 465 |
 | Flag definition (rulings 74, 77) | tests/test_carried_validity.cpp | 522 |
 | ENG-016 detection | tests/test_contact.cpp | 31 |
-| ENG-017 unsupported geometry | tests/test_contact.cpp | 200 |
-| ENG-020 soft contact | tests/test_contact.cpp | 268 |
-| ENG-035 payload change | tests/test_contact.cpp | 396 |
+| ENG-017 unsupported geometry | tests/test_contact.cpp | 208 |
+| ENG-020 soft contact | tests/test_contact.cpp | 276 |
+| ENG-035 payload change | tests/test_contact.cpp | 429 |
 | Travel limits | tests/test_joint_limits.cpp | 74 |
 | Joint friction | tests/test_joint_limits.cpp | 508 |
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
 | Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 103 |
-| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 185 |
+| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 190 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |
 | Attachment damping and friction | tests/test_rope.cpp | 190 |
