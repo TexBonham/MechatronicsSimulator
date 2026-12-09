@@ -120,7 +120,11 @@ def test_eng_054() -> None:
 
 
 @pytest.mark.req("ENG-055")
-@pytest.mark.xfail(strict=True, reason="stub")
+@pytest.mark.xfail(strict=True, reason="stub: per-run selection lands with E12c (adapter and run configuration)")
 def test_eng_055() -> None:
-    """A second-order integrator tier is selectable per run; backward Euler stays the unchanged default."""
+    """A second-order integrator tier is selectable per run; backward Euler stays the unchanged default.
+
+    The engine part (brief M4-E12a: the scheme, its refusals and the reference oracles) is carried by the Catch2
+    tests tagged [ENG-055] in core/engine/tests/test_generalized_alpha.cpp and test_reference_second_order.cpp; this
+    end-to-end check through the run configuration and the native adapter is E12c's."""
     raise NotImplementedError

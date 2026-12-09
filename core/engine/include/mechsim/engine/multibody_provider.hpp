@@ -4,6 +4,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -120,6 +121,23 @@ public:
     int solve_constraints(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
                           Eigen::VectorXd& v) const override;
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override;
+    // Second-order tier (ENG-055, ADR 0017): evaluate at (q, v) with the step's records restored afterwards; the
+    // enabled loop constraints' non-zero rows (key 16 c + row); contact pairs, joint limits, the screw lock row,
+    // ropes, transmissions with efficiency below one, carried joints and joint friction as the elements the tier
+    // refuses until E12b; multipliers as constraint impulses
+    // -lambda h on body_a.
+    void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                         DynamicsTerms& terms) const override;
+    void bilateral_rows(double t, const Eigen::VectorXd& q, BilateralRows& rows) const override;
+    [[nodiscard]] std::vector<std::string> unilateral_elements() const override;
+    // integrate_positions with each Free joint moved by the exponential map on SE(3) of its body twist increment.
+    [[nodiscard]] Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                              double h) const override;
+    void record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override;
+    [[nodiscard]] bool static_start_applied(const State& state) const override;
+    // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
+    // while the state passed to the tier's first step equals it exactly (velocity zero).
+    void mark_static_start(const State& state);
 
     [[nodiscard]] const MultibodyModel& model() const noexcept;
     [[nodiscard]] const MultibodyConfig& config() const noexcept;
@@ -308,6 +326,7 @@ private:
 
     MultibodyModel model_;
     MultibodyConfig config_;
+    std::optional<State> static_start_state_;  // the state static_start produced, when marked (ENG-055 start rule)
     std::vector<Eigen::Index> q_offset_;
     std::vector<Eigen::Index> v_offset_;
     std::vector<spatial::Transform> placement_;
