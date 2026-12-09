@@ -6,9 +6,11 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "mechsim/kernel/coupling.hpp"
 #include "mechsim/kernel/party.hpp"
+#include "mechsim/kernel/tick_record.hpp"
 
 namespace mechsim::bindings {
 
@@ -29,6 +31,10 @@ void bind_integrity(pybind11::module_& m);  // after bind_cosim (Party, PhysicsP
 // dict[str, float] for external inputs, OperatorCommands); unset as None.
 [[nodiscard]] pybind11::object coupling_to_python(const kernel::CouplingValue& value);
 [[nodiscard]] kernel::CouplingValue coupling_from_python(const pybind11::handle& value);
+
+// Drained rows as blocks of columns (`InMemoryRecorderSink.drain_blocks`, bind_recorder.cpp): consecutive rows with one
+// layout per block, the Python recorder's bulk intake.
+[[nodiscard]] pybind11::list row_blocks(const std::vector<kernel::TickRecord>& rows);
 
 // The Python PartyFault exception instance for a C++ fault (RunReport.fault, Party.on_fault).
 [[nodiscard]] pybind11::object party_fault_object(const kernel::PartyFault& fault);
