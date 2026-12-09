@@ -45,12 +45,15 @@ with E11g (the static start's neutrality in the constrained tangent, ENG-054: G1
 solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 18:40 UTC): the sixth integration head `wip/06-land6` (the round branch plus E13 with E13b
-and E13c, air drag, wip/06-e13 67a300f; M1 with M1b, line endings and minors, wip/06-m1 aa5df4c; A3 with A3b and
-A3c, ADR 0019 Proposed, wip/06-a3 986f889; each accepted; one collision fixed by the coordinator: brief E13c and
-brief M1 both added a TST-049 on their own branches, the drag field's row is TST-050; local verification
-running, then the workflows). Writer running: P2b (the default tier's step cost, wip/06-p2b, cut from E13's first
-commit 4e5553a; merges onto the sixth head when accepted). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+In flight (2026-12-09 19:10 UTC): landing 6 (`wip/06-land6` at 561432e = the round branch plus E13 with E13b and
+E13c, air drag, 67a300f; M1 with M1b, aa5df4c; A3 with A3b and A3c, ADR 0019 Proposed, 986f889; each accepted; two
+integration fixes: the drag field's row renumbered TST-050 against M1's TST-049, and the adapter's supported
+element count raised to 22 for drag; verified on the container: 628 fast C++ tests with only that stale count
+failing before its fix, unit and invariant tiers 5044 passed and 68 xfail, acceptance and reference fast tier 215
+passed and 11 xfail, lint, format, types, imports and traceability clean; the workflows on that head are pending
+and land it). P2b (wip/06-p2b dc3e995: accepted; G3's step 29 percent fewer instructions, recordings
+byte-identical, reproduced by the reviewer) with its follow-up P2c running (the adapter's forwarding of the
+factored solve, about 5.5 percent more; three minors); they land together in landing 7. E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
