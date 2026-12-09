@@ -641,9 +641,11 @@ State pivot_start(const MultibodyProvider& provider, const PivotRig& rig, const 
 // foot's deflection per unit phi relative to the parent: s - L / 2 beyond the hinge (the tip's L / 2 times the lever
 // weight (s - L / 2) / (L / 2)), 0 before it (the nodes x = 0, the parent, and x = L / 2, the hinge, do not deflect).
 // K = k on phi. The lag: each carried body's reaction one step late, F_y = -m_c a_c,y at the foot and M_p,z = -I_c
-// theta'' (com at the foot), by the lever rule onto the nodes and the opposite on the parent; the force's generalized
-// force on phi is psi F_y, the moment's is the segment's share of it, 1 beyond the hinge and s / (L / 2) before it
-// (the rest lands on the parent itself and cancels): Q_phi = -sum (m_c psi a_c,y + I_c slope theta'')_{n-1}.
+// theta'' (com at the foot), the force by the lever rule onto the nodes and the moment by the couple's share
+// (member_loads.hpp, brief M4-E16) onto the stations x = 0 (the parent) and x = L (the segment), with the opposite on
+// the parent; the force's generalized force on phi is psi F_y, the moment's is the segment's share of it, s / L at
+// every s (the rest lands on the parent itself and cancels; the E7 rule gave the segment 1 beyond the hinge and
+// s / (L / 2) before it): Q_phi = -sum (m_c psi a_c,y + I_c slope theta'')_{n-1}.
 // The scheme: (M + h^2 K) a_n = Q(a_{n-1}) - K q_n - h K v_n, v_{n+1} = v_n + h a_n, q_{n+1} = q_n + h v_{n+1} on
 // (q, v, a_{n-1}). The rigid motions (no stiffness, no lag on their rows: the pair is internal) keep eigenvalues 1
 // (and 0), excluded; the elastic mode's roots are the rest.
@@ -689,10 +691,9 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::ve
         const double s = positions[i];
         const double inertia = load.inertia + inertia_floor;
         double psi = 0.0;
-        double slope = s / (0.5 * length);
+        const double slope = s / length;
         if (s >= 0.5 * length) {
             psi = s - (0.5 * length);
-            slope = 1.0;
         }
         const Eigen::RowVectorXd carried_y = row(1.0, s, 0.0);
         // A Translation joint leaves the body free to translate: its mass rides neither the parent nor the force
@@ -891,14 +892,18 @@ TEST_CASE("carried moment channel: a parent free across the member and in rotati
 
 namespace {
 
-// The reviewer's case (M4-C4 review, item 2): on the revolute pivot, I_p 0.001573, m_c 0.1294, I_c 0.01492, the
-// radius is below 1 at the load nodes 0.5 and 1.0 and above it between them (1.0044 near s = 0.6).
+// The reviewer's case (M4-C4 review, item 2): on the revolute pivot, I_p 0.001573, m_c 0.1294, the radius below 1 at
+// the load nodes 0.5 and 1.0 and above it between them. The review's I_c 0.01492 did that under the E7 couple rule
+// (1.0044 near s = 0.6); under the couple's share (brief M4-E16) its radius rises monotonically to 0.99883 at the tip
+// node, so I_c is re-chosen on the test's own recurrence (pivot_step): at I_c 0.035 the radius is 0.99793 at 0.5 and
+// 0.99924 at 1.0, its peak 1.0069 near s = 0.632 (a scan of I_c in steps of 0.005: from 0.025 to 0.035 both nodes stay
+// below 1 with the peak above it, 0.040 puts the node 0.5 at 1.000001). The test asserts the same three facts.
 PivotRig between_nodes_rig(CarriedKind kind) {
     PivotRig rig;
     rig.parent_inertia = 0.001573;
     PivotLoad& load = rig.loads.front();
     load.mass = 0.1294;
-    load.inertia = 0.01492;
+    load.inertia = 0.035;
     load.offset = 0.5;
     load.kind = kind;
     if (kind == CarriedKind::Prismatic) {
@@ -996,7 +1001,7 @@ TEST_CASE("carried travel: two carriages are searched one at a time, the other a
     // joint's worst radius against the recurrence at its own worst s with the other at its start: 1e-9.
     PivotRig rig;
     rig.parent_inertia = 0.001573;
-    rig.loads = {PivotLoad{0.1294, 0.01492, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
+    rig.loads = {PivotLoad{0.1294, 0.035, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
                  PivotLoad{0.02, 0.001, 0.9, CarriedKind::Prismatic, 0.5, 1.0}};
     const PivotModel model = pivot_model(rig);
     MultibodyProvider provider(model.model, unrefused());
@@ -1130,7 +1135,10 @@ TEST_CASE("carried travel: accepted fixtures step as before (state-stream hashes
     // compute_travel_floor's interval now read through foot_travel, the same expressions in the same order, so the
     // floor reads the same bits); the three hashes printed here were recorded on Linux x86-64 (GCC, debug preset)
     // with the engine sources of a122a41 and of 96dd405: 158f75e68481a32c, 2a2a77e4f7e220e6, 1aa5a2f0e045536e on
-    // both; and the suite's baseline archives stay byte-identical on CI.
+    // both; and the suite's baseline archives stay byte-identical on CI. Brief M4-E16 (the couple's share) changes the
+    // step where a carried couple is not zero: (a) and (b) carry none (the carriage's com on its origin, no load along
+    // the member) and keep their hashes; (c)'s swinging pendulum loads the trolley along the member at its 0.05 m
+    // offset, a couple, so its stream changes (4a99b03585e81ab2 on the same platform from E16 on).
     // (a) A standing carriage on a sliding parent (coupled: the travel is sampled), shipped form, under gravity.
     // (b) The moving carriage of brief M3-E7e: world parent, 0.2 m/s from 0.3 m, momentum form, h = 1e-4.
     // (c) A G15-like rig: a clamped-clamped 16-segment rail on a fixed parent (feed-forward, unchecked), a trolley

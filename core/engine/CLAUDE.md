@@ -162,9 +162,14 @@ the end point, member root frame axes, from the step's start state like `joints`
 Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at
 construction: in range, not a member body or roller, one member each). Load = -(previous step's `reaction_wrench`), the
 first step's from Newton-Euler at the start state with zero accelerations (`static_carried_loads`). Rerouted: only F . y
-and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Lever rule onto `load_nodes`
-(x = 0: parent if clamped, pin segment if pinned; spring nodes; x = L: last segment tip), exact opposite on the parent
-at the same points, added in `applied_body_wrenches` (so `evaluate`, joint reactions and end loads see it). Explicit,
+and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Force by the lever rule onto
+`load_nodes` (x = 0: parent if clamped, pin segment if pinned; spring nodes; x = L: last segment tip); the couple by its
+share (brief M4-E16, header The couple's share): the lever rule between the stations X_m = m l (supports, segment
+midpoints) on load node m's body (`CarriedPair::couple_node`, `couple_weight`, `couple_body_lower/upper`), so each spring
+carries the tributary average of the continuum's moment (continuous, mirror-symmetric, second order; the moment's work,
+quasi-static compliance columns and the lag's moment rows use it, the force's records and the carried mass keep w);
+exact opposite on the parent at the same points and bodies, added in `applied_body_wrenches` (so `evaluate`, joint
+reactions and end loads see it). Explicit,
 one step lagged, not in K, D or H. `outputs().carried` per carried joint; `MemberOutput::carried_deflection` per member;
 `carried_generalized_forces(q)` for the energy oracle. Foot point off [0, L] by more than `drift_threshold_m`: InvalidModelError.
 Lag stability (brief M3-E7b, header Stability): at the first step, modes of K, M on the loop null space; per joint
@@ -294,9 +299,9 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Constraints | src/multibody_provider.cpp | 1060 |
 | Members, ropes and model changes | src/multibody_provider.cpp | 1336 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 2853 |
-| Inputs and outputs | src/multibody_provider.cpp | 2952 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3457 |
+| Air drag | src/multibody_provider.cpp | 2875 |
+| Inputs and outputs | src/multibody_provider.cpp | 2974 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3479 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
