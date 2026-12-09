@@ -33,14 +33,17 @@ design rule, INT-016; B2's five minors), W (the browser client driven by Chromiu
 tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 09:40 UTC): E11 with E11b to E11d (static start, wip/06-e11 2ecc44b: Newton on the full
-tangent converges on G16 from 1 to 20 kg in 14 to 32 solves; final re-review: accept with fixes, one major, a
-regression: the symmetrised tangent slides the undriven x and y axes by micrometres; fix round E11e running);
-accepted and waiting for the fourth integration head: Y with Yb and Yc (wip/06-y a9dab8e), E12a with E12a2
-(wip/06-e12 11e8af4), C4 with C4b and C4c (wip/06-c4 fbd1275); E14 with E14b (wip/06-e14 df9c2ba: the frozen-rate
-contact friction; G16 at 0.05 to 1 kg passes; re-review: accept with fixes; three small fixes running as E14c).
-Briefs written for the next wave, cut from the fourth integration head: E15 (the default tier's Free-joint
-update, ruling 33) and E12b (unilateral elements on the tier). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+In flight (2026-12-09 12:10 UTC): the fourth integration head `wip/06-land4` (e251951, pushed for an early CI
+signal: the round branch plus Y a9dab8e, E12a 11e8af4, C4 fbd1275, E14 9e088e7, each accepted, and two test
+expectations fixed on the merged head; on the container: 592 of 592 fast C++ tests, the fast acceptance and
+reference tier 214 passed and 12 xfail, lint, types, imports, traceability clean; the unit and invariant tier 4960
+passed before the two fixes, which then pass). E11 (static start, wip/06-e11 e948f3b after five fix rounds: Newton
+on the full tangent converges on G16 from 1 to 20 kg; a one-way pair is dropped from the symmetrised tangent and an
+undriven, unsprung coordinate is frozen, but not when its body is named by a loop constraint, so on G16 the y axis
+still moves 0.24 micrometres, the y belt reads 0.029 N and the solve takes 176 passes; the writer is at its call
+cap; the reviewer is asked whether this lands as an opt-in option with stated limits and what the follow-up brief
+must build). Writers running, cut from e251951: E15 (the default tier's Free-joint update, ruling 33, wip/06-e15)
+and E12b (unilateral elements on the tier, wip/06-e12b). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
