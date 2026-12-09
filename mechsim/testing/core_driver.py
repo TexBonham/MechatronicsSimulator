@@ -114,6 +114,7 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
+    tier_approximations,
     work_directory,
 )
 from mechsim.testing.driver import (
@@ -503,7 +504,7 @@ class CoreDriver:
         that lookup (a `Tier1Service` with its own configuration)."""
         self._subscribers = tuple(subscribers)
         self._registry = registry
-        self.slow_path: list[tuple[str, str]] = []
+        self.slow_path: list[tuple[str, str, int]] = []
         self._tier1: Tier1Service = Tier1Service(designs_root)
         if tier1 is not None:
             self._tier1 = tier1
@@ -803,7 +804,8 @@ class CoreDriver:
         if static_record is not None:
             notes = (*notes, *static_start_lines(static_record.values()))
         if len(self.slow_path) > 0:
-            notes = (*notes, slow_path_line(self.slow_path, int(report.ticks)))
+            period = int(config.base_rate / config.physics_rate)
+            notes = (*notes, slow_path_line(self.slow_path, -(-int(report.ticks) // period)))
         if tier1 is not None and self.integrity_trace is not None:
             notes = (*notes, *trace_notes(tier1.limits, self.integrity_trace))
         if report.end_reason == core.EndReason.party_state:
@@ -1009,6 +1011,7 @@ class CoreDriver:
                 self._registry,
                 config.signals_slow_path,
             )
+            self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
             firmware = build.design.firmware
             if firmware is not None and config.control_rate is not None:
@@ -1270,18 +1273,15 @@ def _rope_snap_gate(model: PhysicsModel, integrity: IntegrityConfig | None) -> t
 
 
 # ===== Services =========================================================
-SLOW_PATH_CALLS = 7
-
-
-def slow_path_line(instances: Sequence[tuple[str, str]], ticks: int) -> str:
-    """The report line of a run with slow-path components (LIB-009): each instance and its type, and the calls
-    into Python the layer makes per instance per layer step (begin_tick, set_inputs, sample, latch_outputs,
-    take_notes, output_values, joint_drives) over the run's ticks."""
-    names = ", ".join(f"{instance} ({kind})" for instance, kind in instances)
-    calls = SLOW_PATH_CALLS * len(instances) * ticks
+def slow_path_line(instances: Sequence[tuple[str, str, int]], layer_steps: int) -> str:
+    """The report line of a run with slow-path components (LIB-009): each instance, its type and the calls into
+    Python the layer makes on it per layer step (`python_calls`: the layer methods its class defines in Python), and
+    their total over the run's layer steps."""
+    names = ", ".join(f"{instance} ({kind}, {calls} per step)" for instance, kind, calls in instances)
+    total = sum(calls for _, _, calls in instances) * layer_steps
     return (
-        f"slow path: {len(instances)} component(s) on the Python tier: {names}; {SLOW_PATH_CALLS} calls per "
-        f"component per layer step, {calls} over {ticks} ticks"
+        f"slow path: {len(instances)} component(s) on the Python tier: {names}; {total} calls into Python over "
+        f"{layer_steps} layer steps"
     )
 
 

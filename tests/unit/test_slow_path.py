@@ -16,17 +16,21 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim import _core as core
+from mechsim.cli import main
 from mechsim.library.plugin import (
+    LAYER_CALLS,
     PluginError,
     check_slow_path,
     import_plugin,
+    python_calls,
     resolve_signal_plugin,
     signal_component_class,
 )
 from mechsim.library.registry import CATALOG_DIR, default_registry, load_registry
+from mechsim.library.slow_path import LoadCell
 from mechsim.testing.core_driver import CoreDriver, DriverError, core_builder, slow_path_line
 from mechsim.testing.driver import EndSpec, RunConfig
-from mechsim.testing.runner import prepare
+from mechsim.testing.runner import RunnerError, prepare
 from mechsim.testing.schema import ROOT
 
 # ===== LIB-009: a user type in its own package, no compilation ================
@@ -236,11 +240,14 @@ def test_a_python_only_type_runs_through_core_driver_with_closed_form_switching(
     fall = math.floor((1.0 - 0.2505) / h) + 1
     assert (rise, fall) == (351, 750)
     assert list(switch) == [1.0 if rise <= k < fall else 0.0 for k in range(len(switch))]
-    assert driver.slow_path == [("ramp", "test_ramp"), ("switch", "test_threshold")]
+    # Calls into Python per layer step: SlowPathComponent defines begin_tick, set_inputs, take_notes and
+    # output_values, Ramp and Threshold sample and latch_outputs: 6; joint_drives is left to the C++ interface. The
+    # layer runs at the physics rate, equal to the base rate here, so it steps once per tick: 2 x 6 x 1000 calls.
+    assert driver.slow_path == [("ramp", "test_ramp", 6), ("switch", "test_threshold", 6)]
     line = slow_path_line(driver.slow_path, TICKS)
     assert line in report.notes
-    assert "ramp (test_ramp), switch (test_threshold)" in line
-    assert f"{7 * 2 * TICKS} over {TICKS} ticks" in line
+    assert "ramp (test_ramp, 6 per step), switch (test_threshold, 6 per step)" in line
+    assert f"{6 * 2 * TICKS} calls into Python over {TICKS} layer steps" in line
 
 
 @pytest.mark.req("LIB-009")
@@ -276,11 +283,37 @@ def test_plugin_resolution_rule() -> None:
     assert slow.path == "mechsim.library.slow_path:LimitSwitch"
     with pytest.raises(PluginError, match="not of the form"):
         import_plugin("t", "no_colon")
+    used = [(name, registry.component_type(name).category) for name in ("limit_switch", "load_cell", "imu")]
     with pytest.raises(PluginError, match="'hydraulic_ram' is not a component type"):
-        check_slow_path(["hydraulic_ram"], registry)
+        check_slow_path(["hydraulic_ram"], registry, used)
     with pytest.raises(PluginError, match=r"type 'imu' has no plugin\.python"):
-        check_slow_path(["imu"], registry)
-    check_slow_path(["limit_switch", "linear_encoder", "incremental_encoder", "load_cell"], registry)
+        check_slow_path(["imu"], registry, used)
+    with pytest.raises(PluginError, match="type 'load_cell' is named more than once"):
+        check_slow_path(["load_cell", "load_cell"], registry, used)
+    with pytest.raises(PluginError, match="type 'linear_encoder' is the type of no signal-layer instance"):
+        check_slow_path(["linear_encoder"], registry, used)
+    with pytest.raises(PluginError, match="type 'load_cell' is the type of no signal-layer instance"):
+        check_slow_path(["load_cell"], registry, [("load_cell", "transmission")])
+    check_slow_path(["limit_switch", "load_cell"], registry, used)
+
+
+@pytest.mark.req("LIB-009")
+def test_python_calls_counts_the_layer_methods_a_class_defines_in_python() -> None:
+    # The layer calls seven methods per step (LAYER_CALLS); one a class leaves to the C++ interface is answered in
+    # C++. The shipped counterparts define six (no joint_drives); Probe below defines begin_tick, sample, set_inputs,
+    # latch_outputs and output_values; a subclass adding joint_drives and take_notes defines all seven.
+    assert len(LAYER_CALLS) == 7
+    assert python_calls(LoadCell, core.SignalComponent) == 6
+    assert python_calls(Probe, core.SignalComponent) == 5
+
+    class Driving(Probe):
+        def joint_drives(self) -> list[Any]:
+            return []
+
+        def take_notes(self) -> list[str]:
+            return []
+
+    assert python_calls(Driving, core.SignalComponent) == 7
 
 
 @pytest.mark.req("LIB-009")
@@ -301,6 +334,63 @@ def test_signals_slow_path_reaches_the_run_config_from_the_case_and_set() -> Non
     assert prepare(g1).case.signals.slow_path == []
     chosen = prepare(g1, {"signals.slow_path": "limit_switch, load_cell"})
     assert chosen.case.signals.slow_path == ["limit_switch", "load_cell"]
+    reordered = prepare(g1, {"signals.slow_path": "load_cell,limit_switch"})
+    assert reordered.case.signals.slow_path == ["limit_switch", "load_cell"]
+
+
+@pytest.mark.req("LIB-009")
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        ("hydraulic_ram", "signals.slow_path: 'hydraulic_ram' is not a component type"),
+        ("imu", r"signals.slow_path: type 'imu' has no plugin\.python"),
+        ("load_cell,load_cell", r"signals\.slow_path.*named more than once: load_cell"),
+    ],
+)
+def test_a_bad_slow_path_name_is_a_validation_error_naming_field_and_type(names: str, message: str) -> None:
+    g1 = ROOT / "test_cases" / "gantry" / "G1.yaml"
+    with pytest.raises(RunnerError, match=message):
+        prepare(g1, {"signals.slow_path": names})
+
+
+@pytest.mark.req("LIB-009")
+def test_a_slow_path_name_that_selects_no_instance_is_a_validation_error() -> None:
+    # P1's design has no load cell, so the name would select nothing.
+    p1 = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
+    with pytest.raises(RunnerError, match=r"signals\.slow_path: type 'load_cell' is the type of no signal-layer"):
+        prepare(p1, {"signals.slow_path": "load_cell"})
+
+
+@pytest.mark.req("LIB-009")
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["run", "--dry"], "'hydraulic_ram' is not a component type"),
+        (["validate"], "'hydraulic_ram' is not a component type"),
+    ],
+)
+def test_dry_run_and_validate_refuse_a_bad_slow_path_name(
+    argv: list[str], message: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    case = YAML(typ="safe").load((ROOT / "test_cases" / "gantry" / "G1.yaml").read_text(encoding="utf-8"))
+    case["signals"] = {"slow_path": ["hydraulic_ram"]}
+    case.pop("baseline", None)
+    path = tmp_path / "G1.yaml"
+    path.write_text(json.dumps(case), encoding="utf-8")
+    code = main([*argv, str(path)])
+    assert code != 0
+    captured = capsys.readouterr()
+    assert message in captured.out + captured.err
+    assert "signals.slow_path" in captured.out + captured.err
+
+
+@pytest.mark.req("LIB-009")
+def test_set_slow_path_with_a_bad_name_fails_a_dry_run(capsys: pytest.CaptureFixture[str]) -> None:
+    g1 = ROOT / "test_cases" / "gantry" / "G1.yaml"
+    code = main(["run", "--dry", "--set", "signals.slow_path=hydraulic_ram", str(g1)])
+    assert code != 0
+    captured = capsys.readouterr()
+    assert "signals.slow_path: 'hydraulic_ram' is not a component type" in captured.out + captured.err
 
 
 # ===== KER-019: a Python party steps as a C++ party ===========================
@@ -354,8 +444,12 @@ class Stepping(core.Party):  # type: ignore[misc]
         log: list[Any],
         fail_at: int | None = None,
         published: tuple[str, ...] = (),
+        error: Exception | None = None,
     ) -> None:
         super().__init__()
+        self._error: Exception = ValueError("boom")
+        if error is not None:
+            self._error = error
         self._name = name
         self._rate = rate
         self._role = role
@@ -383,7 +477,7 @@ class Stepping(core.Party):  # type: ignore[misc]
 
     def step(self, t: Any, dt: Any) -> None:
         if self._fail_at is not None and t.count() == self._fail_at:
-            raise ValueError("boom")
+            raise self._error
         self._log.append((self._name, t.count()))
 
     def on_fault(self, fault: Any) -> None:
@@ -457,6 +551,33 @@ def test_a_python_party_fault_and_a_late_registration_are_handled_as_a_cpp_party
             refusals.append(raised.value.cause)
         assert refusals[0] == refusals[1] == "party registered after the run started"
     assert faults[0] == faults[1] == ("layer", 6, "ValueError: boom", 6)
+
+
+@pytest.mark.req("KER-019")
+def test_a_python_party_fault_has_the_fields_of_a_fault_raised_in_cpp() -> None:
+    # A C++ load cell reading payload 3 of a state with none throws in C++ at its first step (t = 0); a Python
+    # party raising the same message at t = 0 ends the run with the same party, time and end. The cause of a C++
+    # exception is its message; a Python exception's is prefixed with its type name.
+    message = "load cell 'cell': payload index 3 is outside the published state"
+    cell = core.make_signal_component(
+        "load_cell",
+        "cell",
+        {"capacity": 49.05, "sensitivity": 2e-3, "excitation_voltage": 5.0, "overload_limit": 73.575, "payload": 3},
+    )
+    config = core.SignalLayerConfig()
+    config.name = "layer"
+    config.rate = core.Rate(1000)
+    layer = core.SignalLayer(config)
+    layer.add_component(cell, core.Stage.sensor)
+    faults = []
+    for party in (layer, Stepping("layer", core.Rate(1000), layer.role(), [], 0, error=RuntimeError(message))):
+        kernel = _kernel([])
+        kernel.register_party(party)
+        report = kernel.run(core.EndCondition(core.Seconds(20, 1000)), core.InMemoryRecorderSink())
+        assert report.outcome == core.RunOutcome.run_error
+        faults.append((report.fault.party, report.fault.time.count(), report.fault.cause, report.end_time.count()))
+    assert faults[0] == ("layer", 0, message, 0)
+    assert faults[1] == ("layer", 0, f"RuntimeError: {message}", 0)
 
 
 # ===== SIG-030: what the binding hands a Python component =====================

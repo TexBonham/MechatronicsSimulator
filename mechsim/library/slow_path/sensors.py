@@ -1,5 +1,5 @@
 """Python counterparts of three shipped sensors (SIG-030), written from their spec rows (SIG-001 to SIG-011,
-SIG-014, SIG-036) and the `sig.md` note "Slow-path counterparts", which fixes the order of each floating-point
+SIG-014, SIG-036) and the `sig.md` note "Operation order, both paths", which fixes the order of each floating-point
 operation so the two paths agree to the bit. They take the parameters `make_signal_component` takes, by the same
 names, and are the worked example a user copies for a type of their own."""
 

@@ -284,9 +284,19 @@ class PhysicsSettings(StrictModel):
 class SignalSettings(StrictModel):
     """The run configuration's signals section (LIB-009): `slow_path` names catalog types that have both a
     C++ built-in and a Python class and should run as the Python class; empty, the default, runs every type with a
-    `plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it."""
+    `plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it. A name given twice is
+    refused; the list is kept sorted, so two orders of one set are one run identity. That each name is the type of a
+    signal-layer instance with a `plugin.python` is checked against the design and catalog (`prepare`)."""
 
     slow_path: list[str] = Field(default_factory=list)
+
+    @field_validator("slow_path")
+    @classmethod
+    def _sorted_once(cls, value: list[str]) -> list[str]:
+        repeated = sorted({name for name in value if value.count(name) > 1})
+        if len(repeated) > 0:
+            raise ValueError(f"type(s) named more than once: {', '.join(repeated)}")
+        return sorted(value)
 
 
 class IntegritySettings(StrictModel):

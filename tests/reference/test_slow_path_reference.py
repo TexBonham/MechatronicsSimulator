@@ -253,6 +253,33 @@ def test_a_linear_encoder_counts_quadrature_edges_at_its_counts_per_metre(make: 
     assert (a, b) == (3000.0, 3000.0)
 
 
+@pytest.mark.req("SIG-030", "SIG-001")
+@pytest.mark.parametrize(
+    ("force", "held"),
+    [(0.25, 0.5), (-0.25, -0.5), (1.25, 1.5), (-1.25, -1.5), (0.75, 1.0), (-0.75, -1.0)],
+)
+def test_load_cell_rounds_exact_halves_away_from_zero(make: Any, force: float, held: float) -> None:
+    # Resolution 0.5 N: F / res is exactly k + 1/2 (0.5, 1.5, 2.5 and their negatives, all binary-exact), and the
+    # sig.md note "Operation order, both paths" rounds halves away from zero (C `round`): 0.5 -> 1, 2.5 -> 3,
+    # 1.5 -> 2, with the sign kept. Round-half-even would give 0, 2 and 2: the first two cases tell them apart.
+    run = Stepper(make("load_cell", "cell", cell(joint=0, resolution=0.5)))
+    full_scale = 2e-3 * 5.0
+    assert run.step(state_at(0.0, 0.0, load=force)) == [full_scale * (held / 49.05)]
+
+
+@pytest.mark.req("SIG-030", "SIG-002", "SIG-005")
+def test_part_noise_at_zero_force_is_the_draw_scaled_by_sigma_alone(make: Any) -> None:
+    # At 0 N the sample is 0 + sigma g_k exactly, so any change of sigma, even by one unit in the last place, shows.
+    sigma = 0.5
+    seed = 99
+    run = Stepper(make("load_cell", "cell", cell(joint=0, noise=sigma)), seed)
+    stream = core.SignalRng(seed)
+    for _ in range(50):
+        force = 0.0 + sigma * stream.gaussian()
+        ratio = force / 49.05
+        assert run.step(state_at(0.0, 0.0, load=0.0)) == [(2e-3 * 5.0) * ratio + 0.0 * ratio * ratio * (2e-3 * 5.0)]
+
+
 # ===== Sensor pipeline (SIG-002 to SIG-005) ==================================
 
 
@@ -457,7 +484,7 @@ def test_g1_on_the_slow_path_archives_the_same_data_sets_bit_for_bit(tmp_path: P
     services = core_services()
     default = run_case(G1, services, None, tmp_path / "default")
     slow = run_case(G1, services, {"signals.slow_path": SLOW_TYPES}, tmp_path / "slow")
-    again = run_case(G1, services, {"signals.slow_path": SLOW_TYPES}, tmp_path / "again")
+    again = run_case(G1, services, {"signals.slow_path": "load_cell,limit_switch,linear_encoder"}, tmp_path / "again")
     for result in (default, slow, again):
         assert result.report is not None
         assert not result.report.errored, result.report.error
@@ -484,10 +511,44 @@ def test_g1_on_the_slow_path_archives_the_same_data_sets_bit_for_bit(tmp_path: P
     assert slow.report is not None
     lines = [line for line in slow.report.notes if line.startswith("slow path:")]
     assert len(lines) == 1
-    assert "load_cell (load_cell)" in lines[0]
-    assert "x_encoder (linear_encoder)" in lines[0]
-    assert "x_min_switch (limit_switch)" in lines[0]
+    assert "load_cell (load_cell, 6 per step)" in lines[0]
+    assert "x_encoder (linear_encoder, 6 per step)" in lines[0]
+    assert "x_min_switch (limit_switch, 6 per step)" in lines[0]
     assert default.report is not None
     assert not any(line.startswith("slow path:") for line in default.report.notes)
-    # Oracle 5, invariant 4: the slow-path run twice gives identical archives.
+    # Oracle 5, invariant 4: the slow-path run twice gives identical archives; the second names the same set in
+    # another order, which is the same recorded (sorted) list and so the same identity.
     assert archives_identical(slow.archive, again.archive).content_identical
+
+
+NOISY = {
+    "instance:x_encoder.noise": "0.02 mm",
+    "instance:x_encoder.delay": "2 ms",
+    "instance:x_min_switch.noise": "0.05 mm",
+    "instance:x_min_switch.delay": "1 ms",
+    "instance:load_cell.noise": "0.05 N",
+    "instance:load_cell.delay": "3 ms",
+}
+
+
+@pytest.mark.req("SIG-030", "SIG-002", "SIG-003", "SIG-005", "LIB-009")
+def test_g1_with_sensor_noise_and_delay_archives_the_same_data_sets_on_both_paths(tmp_path: Path) -> None:
+    # G1's parts have noise 0 and delay 0, so the plain G1 comparison never draws from the seeded stream nor fills
+    # a delay line; here an encoder, a switch and the load cell get both through `--set` on their parameters.
+    services = core_services()
+    default = run_case(G1, services, NOISY, tmp_path / "default")
+    slow = run_case(G1, services, {**NOISY, "signals.slow_path": SLOW_TYPES}, tmp_path / "slow")
+    for result in (default, slow):
+        assert result.report is not None
+        assert not result.report.errored, result.report.error
+        assert result.archive is not None
+    assert default.archive is not None
+    assert slow.archive is not None
+    plain = _datasets(default.archive)
+    python = _datasets(slow.archive)
+    assert sorted(plain) == sorted(python)
+    assert [name for name in plain if plain[name] != python[name]] == []
+    quiet = run_case(G1, services, None, tmp_path / "quiet")
+    assert quiet.archive is not None
+    silent = _datasets(quiet.archive)
+    assert any(silent.get(name) != plain[name] for name in plain if name.startswith("signals"))

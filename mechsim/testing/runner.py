@@ -37,6 +37,7 @@ from mechsim.integrity.export import write_beside
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
+from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import format_errors
@@ -303,6 +304,14 @@ def apply_instance_overrides(
                 entries[name]["part"] = value
             else:
                 stored = registry.parameter_override(component.type, field_name, value)
+                part = str(entries[name].get("part", component.part))
+                if registry.has_part(part):
+                    problem = override_tier_problem(
+                        registry.component_type(component.type), part, registry.part(part).tier, field_name
+                    )
+                    if problem is not None:
+                        problems.append(f"{key}: instance {name!r}: {problem}")
+                        continue
                 overrides_data = entries[name].setdefault("overrides", {})
                 overrides_data[field_name] = stored
         except RegistryError as error:
@@ -420,6 +429,15 @@ def prepare(
     if len(unresolved) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in unresolved))
     errors = cross_check(case, design)
+    if len(case.signals.slow_path) > 0:
+        if registry is None:
+            registry = default_registry()
+        instances = [
+            (component.type, registry.component_type(component.type).category)
+            for component in design.components
+            if registry.has_type(component.type)
+        ]
+        errors.extend(slow_path_problems(case.signals.slow_path, registry, instances))
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
