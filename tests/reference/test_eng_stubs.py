@@ -89,9 +89,9 @@ def test_eng_053() -> None:
     raise NotImplementedError
 
 
-def _pendulum_after_one_step(static_start: bool) -> float:
-    """The shipped pendulum example (rod L = 0.5 m hanging along -y at joint coordinate 0), started at 0.4 rad, after
-    one step of the native adapter; the angle in rad."""
+def _pendulum_first_rows(static_start: bool) -> tuple[float, float]:
+    """The shipped pendulum example (rod L = 0.5 m hanging along -y at joint coordinate 0), started at 0.4 rad: the
+    angle in rad after the first and the second step of the native adapter."""
     model = from_yaml((_ROOT / "schemas" / "examples" / "physics_model.pendulum.yaml").read_text(encoding="utf-8"))
     joint = model.bodies[0].joint
     assert joint is not None
@@ -99,7 +99,9 @@ def _pendulum_after_one_step(static_start: bool) -> float:
     adapter = core.make_physics_adapter("native")
     adapter.load(core.PreparedModel(prepared.model_json, "", prepared.version), core.Rate(1000))
     adapter.step()
-    return float(adapter.outputs().joint_positions[0])
+    first = float(adapter.outputs().joint_positions[0])
+    adapter.step()
+    return first, float(adapter.outputs().joint_positions[0])
 
 
 @pytest.mark.req("ENG-054")
@@ -107,14 +109,16 @@ def test_eng_054() -> None:
     """On request the run starts from the static equilibrium of the start pose; non-convergence is an error.
 
     Oracle (the Catch2 reference tests in core/engine/tests/test_reference_static_start.cpp carry the brief's oracles
-    1 to 4; this is the end-to-end check through translation and the adapter): the pendulum's only static state in
-    the start angle's basin is hanging, theta = 0, where gravity's torque m g (L / 2) sin(theta) vanishes. The solve
+    1 to 4; this is the end-to-end check through translation and the adapter): the first step is held, so the first
+    row is the start angle exactly; the solve precedes the second step, and the pendulum's only static state in the
+    start angle's basin is hanging, theta = 0, where gravity's torque m g (L / 2) sin(theta) vanishes. The solve
     leaves a torque residual below 1e-9 of the largest applied force (ENG-054 row), m g (L / 2) sin(0.4) here, so the
-    angle is within 1e-9 sin(0.4) / cos(0) < 1e-9 rad of 0, and the step from rest at the static state stays there.
-    Without the request the rod starts at 0.4 rad and moves by g-scale h^2 only: within 1e-3 rad of 0.4."""
-    requested = _pendulum_after_one_step(True)
-    unrequested = _pendulum_after_one_step(False)
-    print(f"static start: theta target 0, measured {requested!r}; unrequested {unrequested!r}")
+    angle is within 1e-9 sin(0.4) < 1e-9 rad of 0, and the step from rest at the static state stays there. Without
+    the request the rod starts at 0.4 rad and moves by g-scale h^2 per step only: within 1e-3 rad of 0.4."""
+    held, requested = _pendulum_first_rows(True)
+    _, unrequested = _pendulum_first_rows(False)
+    print(f"static start: held {held!r}; theta target 0, measured {requested!r}; unrequested {unrequested!r}")
+    assert held == 0.4
     assert abs(requested) <= 1e-9
     assert abs(unrequested - 0.4) <= 1e-3
 

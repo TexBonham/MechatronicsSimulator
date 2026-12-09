@@ -1171,6 +1171,34 @@ void collect_events(const std::vector<eng::ModelChangeEvent>& events, std::vecto
 
 }  // namespace
 
+// ENG-054, PHY-038: the solve at the second step's start, with this tick's drives (set_substep_rests applied them).
+// Every transmission shaft without an enabled drive in the solve is listed: it was solved free.
+void NativeAdapter::apply_static_start(Engine& e) {
+    eng::MultibodyProvider& provider = *e.provider;
+    for (std::size_t b = 0; b < e.neutral_bodies; ++b) {
+        if (e.shaft_of[b] < 0) {
+            continue;
+        }
+        bool driven = false;
+        for (const kernel::JointDrive& drive : e.drives) {
+            if (drive.enabled && drive.joint == b) {
+                driven = true;
+            }
+        }
+        if (!driven) {
+            e.static_start->undriven.push_back(provider.model().bodies[b].name);
+        }
+    }
+    const eng::StaticStartResult start = provider.static_start(e.state);
+    e.static_start->applied = true;
+    e.static_start->iterations = start.iterations;
+    e.static_start->largest_change = start.largest_change;
+    e.static_start->residual = start.residual;
+    if (start.coordinate >= 0) {
+        e.static_start->coordinate = provider.coordinate_label(start.coordinate);
+    }
+}
+
 void NativeAdapter::step() {
     Engine& e = engine("step");
     eng::MultibodyProvider& provider = *e.provider;
@@ -1180,24 +1208,23 @@ void NativeAdapter::step() {
     double drift = 0.0;
     int iterations = 0;
     bool converged = true;
+    const bool held = e.static_start->requested && e.steps == 0;
     for (int sub = 0; sub < e.substeps; ++sub) {
         try {
             if (sub > 0) {
                 apply_inputs(e, e.inputs);
             }
-            set_substep_rests(e, sub);
-            if (e.static_start->requested && !e.static_start->applied) {
-                const eng::StaticStartResult start = provider.static_start(e.state);
-                e.static_start->applied = true;
-                e.static_start->iterations = start.iterations;
-                e.static_start->largest_change = start.largest_change;
-                e.static_start->residual = start.residual;
-                if (start.coordinate >= 0) {
-                    e.static_start->coordinate = provider.coordinate_label(start.coordinate);
+            if (held) {
+                e.last_health = provider.hold(e.state, e.h);
+            } else {
+                set_substep_rests(e, sub);
+                if (e.static_start->requested && !e.static_start->applied) {
+                    apply_static_start(e);
                 }
+                e.last_health = provider.step(*e.integrator, e.state);
             }
-            e.last_health = provider.step(*e.integrator, e.state);
         } catch (const eng::EngineError& error) {
+
             throw AdapterError(e.steps, "engine: " + error.cause());
         } catch (const std::exception& error) {
             throw AdapterError(e.steps, std::string("engine: ") + error.what());

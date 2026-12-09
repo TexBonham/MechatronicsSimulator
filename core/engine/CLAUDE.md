@@ -97,7 +97,9 @@ equilibrium of its pose with the model, pending inputs and drives as they stand 
 negative (s doubles), else s quarters; carried loads at each iterate's static value while `carried_ready_` is false;
 dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
 `SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
-Not called by `step()`: a run without it is bit-identical.
+Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
+to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the
+pose's at rest by inverse dynamics with zero accelerations, no impulses; counts as a step; inputs cleared).
 Members (ENG-030): `outputs().members` per `model.members`, support-on-member wrench at x = 0 and x = L, moments about
 the end point, member root frame axes, from the step's start state like `joints`.
 Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at

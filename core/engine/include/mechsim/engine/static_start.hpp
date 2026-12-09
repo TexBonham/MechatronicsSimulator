@@ -41,9 +41,12 @@ namespace mechsim::engine {
 // round-off floor, when an iterate is rejected with the residual already within `static_start_tolerance` times the
 // scale (the spec tolerance, ENG-054). Otherwise, at `static_start_iteration_cap` solves or when s falls below
 // `static_start_min_step`, SolverNonConvergenceError naming the coordinate with the largest residual, the state
-// unchanged (invariant 7). A coordinate whose force nothing holds (a free body under gravity) keeps lowering its
-// energy at a constant residual, so it reaches the cap: an error raised in a bounded number of solves, not a fall
-// (the state is restored) and not a hang.
+// unchanged (invariant 7). At the converged point a coordinate whose limit row is active is set to its bound exactly
+// (the iterate lands there within round-off; a criterion reading "at least the bound" must see the bound itself).
+// Timing: a run's first step is held (`MultibodyProvider::hold`) and the solve runs at the second step's start, when
+// the first control tick's drives exist. A coordinate whose force nothing holds (a free body under gravity) keeps
+// lowering its energy at a constant residual, so it reaches the cap: an error raised in a bounded number of solves, not
+// a fall (the state is restored) and not a hang.
 struct StaticStartResult {
     int iterations = 0;            // solves taken (0: nothing loaded, the start pose is the static state)
     double largest_change = 0.0;   // largest coordinate change, start pose to static state, m or rad

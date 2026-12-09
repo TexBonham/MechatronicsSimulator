@@ -2045,12 +2045,15 @@ TEST_CASE("native adapter: every body index in the document is range-checked wit
 }
 
 // ===== Static start (PHY-038; ENG-054) =====================================
+// The first adapter step of a static start is held: the start pose at rest, time advancing by the step. The solve runs
+// at the start of the second step with the drives published at tick 0 (set_inputs between the two steps here, as the
+// kernel's tick-0 exchange delivers them), then that step integrates from the solved state.
 
-TEST_CASE("native adapter: a requested static start moves the first step's start to the static state",
+TEST_CASE("native adapter: a static start holds the first step and starts the second from the static state",
           "[PHY-038][ENG-054]") {
-    // Slider m along +z on a joint spring k about 0 under gravity -z: the static state is q = -m g / k at v = 0, and
-    // the step from it is its own fixed point (f = c), so after the first step the coordinate is -m g / k to the
-    // spec's 1e-9 and the speed is the residual's, below 1e-9 sqrt(g m / k) (oracle 1 in the engine's reference).
+    // Slider m along +z on a joint spring k about 0 under gravity -z: the held first row is the start pose exactly
+    // with zero velocity; the static state is q = -m g / k at v = 0, the step from it its own fixed point (f = c), so
+    // the second row reads -m g / k to the spec's 1e-9 and the speed is the residual's, below 1e-9 sqrt(g m / k).
     const double m = 2.0;
     const double k = 100.0;
     NativeAdapter adapter;
@@ -2060,10 +2063,15 @@ TEST_CASE("native adapter: a requested static start moves the first step's start
     load(adapter, doc);
     const auto record = adapter.static_start_record();
     CHECK(record->requested);
+    adapter.step();
     CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
     adapter.step();
     CHECK(record->applied);
     CHECK(record->iterations > 0);
+    CHECK(record->undriven.empty());
     CHECK_THAT(record->largest_change, WithinRel(m * g / k, 1e-9));
     CHECK_THAT(record->coordinate, Catch::Matchers::ContainsSubstring("slider"));
     CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
@@ -2073,9 +2081,9 @@ TEST_CASE("native adapter: a requested static start moves the first step's start
     CHECK(record->iterations == solves);
 }
 
-TEST_CASE("native adapter: the static start holds the first tick's drive as a spring about its rest",
+TEST_CASE("native adapter: the static start holds the tick-0 drive as a spring about its rest",
           "[PHY-038][PHY-034][ENG-054][ENG-051]") {
-    // No model spring; the first tick's drive (rest r, K) is the only stiffness: K (r - q) = m g, q = r - m g / K.
+    // No model spring; the drive published at tick 0 (rest r, K) is the only stiffness: K (r - q) = m g.
     const double m = 1.5;
     const double stiffness = 300.0;
     const double rest = 0.02;
@@ -2083,9 +2091,91 @@ TEST_CASE("native adapter: the static start holds the first tick's drive as a sp
     Doc doc = slider(m);
     doc.static_start = "true";
     load(adapter, doc);
+    adapter.step();
     drive(adapter, rest, stiffness, 1.0);
     adapter.step();
     CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(rest - m * g / stiffness, 1e-9));
+}
+
+TEST_CASE("native adapter: a belt carriage held by its shaft's tick-0 drive sags by the series compliance",
+          "[PHY-038][ENG-054][ENG-051][PHY-033]") {
+    // Oracle 3 through the adapter. Belt E = n theta - x, F = k_b E on the carriage (+z), -n F on the shaft; at rest
+    // the efficiency gain is the lossless n (the loss is Coulomb-like and vanishes at zero speed). With the drive a
+    // spring K_d about 0: F = m g, theta = -n m g / K_d, x = -(m g / k_b + n^2 m g / K_d). Held first row: the start
+    // pose exactly at zero speed, the belt unstretched so its force and the shaft's load torque (what a sensor
+    // latches) are 0. After the solve, every step re-publishing the drive stays at the static state: the speed is
+    // the residual's, below 1e-9 sqrt(g m / k_b), over 200 steps.
+    const double m = 2.0;
+    const double n = 0.01;
+    const double belt_k = 1e5;
+    const double drive_k = 50.0;
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto& held = adapter.outputs();
+    CHECK(held.joint_positions[0] == 0.0);
+    CHECK(held.joint_positions[1] == 0.0);
+    CHECK(held.bodies[1].linear_velocity[2] == 0.0);
+    CHECK(held.bodies[0].angular_velocity[2] == 0.0);
+    CHECK(held.transmissions[0].force == 0.0);
+    CHECK(held.joints[0].generalized_force[0] == 0.0);
+    drive(adapter, 0.0, drive_k, 0.5);
+    adapter.step();
+    const double sag = m * g / belt_k + n * n * m * g / drive_k;
+    CHECK_THAT(adapter.outputs().joint_positions[1], WithinRel(-sag, 1e-9));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-n * m * g / drive_k, 1e-9));
+    CHECK(adapter.static_start_record()->undriven.empty());
+    double fastest = 0.0;
+    for (int step = 0; step < 200; ++step) {
+        drive(adapter, 0.0, drive_k, 0.5);
+        adapter.step();
+        fastest = std::max(fastest, std::abs(adapter.outputs().bodies[1].linear_velocity[2]));
+    }
+    std::printf("  belt carriage: fastest %.3g m/s after the static start\n", fastest);
+    CHECK(fastest < 1e-9 * std::sqrt(g * m / belt_k));
+}
+
+TEST_CASE("native adapter: a drive published one tick late leaves its shaft free in the solve and listed",
+          "[PHY-038][ENG-054][ENG-013]") {
+    // The same belt carriage with a lower travel bound at -0.05 m and no drive at tick 0: the shaft is free, so the
+    // carriage's only support is the bound; the solve puts it on the bound exactly (the active limit row's
+    // coordinate is set to the bound, asserted ==), the shaft follows with the belt unstretched, and the record lists
+    // the shaft as solved free. The limit row then keeps it there in the step (v = 0 against the bound, ENG-013).
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.bodies[1] = body("carriage", -1, "prismatic", "[0, 0, 1]", 2.0, "[]", "[]", DofSpec{"0.0", "-0.05", "null"},
+                         "[0.5, 0, 0]");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    REQUIRE(record->undriven.size() == 1);
+    CHECK(record->undriven[0] == "shaft");
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+    drive(adapter, adapter.outputs().joint_positions[0], 50.0, 0.5);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+}
+
+TEST_CASE("native adapter: two static starts are bit-identical", "[PHY-038][PHY-010][ENG-054]") {
+    std::vector<double> first;
+    std::vector<double> second;
+    for (std::vector<double>* out : {&first, &second}) {
+        NativeAdapter adapter;
+        Doc doc = belt("0.0", "0.9");
+        doc.static_start = "true";
+        load(adapter, doc);
+        for (int step = 0; step < 50; ++step) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().joint_positions[1]);
+            drive(adapter, 0.0, 50.0, 0.5);
+        }
+    }
+    CHECK(first == second);
 }
 
 TEST_CASE("native adapter: static_start false steps bit-identically to a document without the key",
@@ -2115,12 +2205,14 @@ TEST_CASE("native adapter: static_start false steps bit-identically to a documen
 
 TEST_CASE("native adapter: a static start with nothing holding a coordinate ends the run naming it",
           "[PHY-038][PHY-009][ENG-054]") {
-    // Oracle 6 through the adapter: a free slider under gravity has no static state; the first step throws
-    // AdapterError naming the body, at step 0 (invariant 7).
+    // Oracle 6 through the adapter: a free slider under gravity has no static state; the held first step passes and
+    // the second throws AdapterError naming the body (invariant 7).
     NativeAdapter adapter;
     Doc doc = slider(1.0);
     doc.static_start = "true";
     load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
     try {
         adapter.step();
         FAIL("the static start of a free slider must fail");
