@@ -82,9 +82,16 @@ namespace mechsim::engine {
 //       re-solve when transmissions disagree, and its coast ends in a tail omega' = omega^2 / (omega + h L / J) of
 //       several steps; the capped row does both in the one re-solve.
 //       Published per step as TransmissionOutput::efficiency_damping_ratio, the impulse the loss removed over L h: 1 -
-//       lambda / (h L) in [0, 1] for a re-solved transmission, r for one that stands (below 1 in the band, within 1e-9
-//       of 1 in steady motion), 0 without efficiency damping at the start. It never exceeds 1 + 1e-9; the native
-//       adapter keeps an approximation line for a ratio above that as a guard (PHY-031).
+//       lambda / (h L) in [0, 1] for a re-solved transmission, r for one that stands (r of the final solve: for a
+//       transmission standing while another one re-solves the coupling can move its end rate, so no bound is claimed
+//       there), 0 without efficiency damping at the start.
+//       Force change: L is frozen at the start force F_0; over the step the force moves to F_1, and the loss at the
+//       true force differs by at most beta n abs(F_1 - F_0) abs(omega') h per step (between the end values for a
+//       force monotone over the step). Published as TransmissionOutput::efficiency_force_change = abs(F_1 - F_0) /
+//       max(abs(F_0), k efficiency_force_floor) for a re-solved transmission (0 otherwise); the native adapter states
+//       the run's largest above 0.1 from the evaluation start (PHY-031).
+//       Cost: a re-solved step is two solves (each with its rope taut-set passes); on G3 51.7 percent of the steps
+//       re-solve (12 922 of 25 000), since any loaded shaft above omega_s whose rate changes by more than 1e-9 does.
 //
 // Self-locking lead screw (rulings 48, 55, ENG-044). The drive T is the shaft's whole own torque at the step start:
 // its generalized-force input (set_generalized_forces), every set_shaft_torque on the shaft, body wrenches reduced
@@ -156,8 +163,12 @@ struct TransmissionOutput {
     double scheme_decay = 0.0;
     // E9 (iv) above: the impulse the efficiency loss removed over the step against L h: 1 - lambda / (L h) when the
     // step re-solved it as a torque, abs(omega_end) / max(abs(omega_start), omega_s) when the frozen damping stood; 0
-    // when the step started with no efficiency damping; at most 1 + 1e-9; step() only.
+    // when the step started with no efficiency damping; step() only.
     double efficiency_damping_ratio = 0.0;
+    // E9 (iv): in a step that re-solved this transmission, abs(F_end - F_start) / max(abs(F_start), k
+    // efficiency_force_floor), the change of the coupling force the loss L = beta n abs(F_start) was frozen at; 0
+    // otherwise; step() only.
+    double efficiency_force_change = 0.0;
 };
 
 // Coupling at one state, with the linearization the provider adds to f, K and D.
@@ -183,6 +194,10 @@ void validate_transmission_parameters(const Transmission& transmission, Eigen::I
 // coupling's lossless shaft torque `lossless` = -n F: beta = 1 / eta_f - 1 when the shaft drives the load (lossless *
 // direction < 0), 1 - eta_b when the load drives the shaft (> 0), 0 when F = 0 (ENG-056, (iv) above).
 [[nodiscard]] double efficiency_loss(const Transmission& transmission, double lossless, double direction);
+
+// The floor of TransmissionOutput::efficiency_force_change, as a stretch: the coupling force k times the engine's 1e-6 m
+// position resolution (the drift threshold), below which a relative force change is not meaningful.
+inline constexpr double efficiency_force_floor = 1e-6;
 
 // The band of (iv): a pass-1 rate ratio abs(omega_end) / max(abs(omega_start), omega_s) within this of 1 stands.
 inline constexpr double efficiency_ratio_band = 1e-9;

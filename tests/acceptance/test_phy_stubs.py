@@ -409,12 +409,19 @@ def test_differential_rules_per_dimension() -> None:
 
 @pytest.mark.req("PHY-031", "ENG-056")
 @pytest.mark.long_run
-def test_g7_on_native_states_no_efficiency_line(case_runs: CaseRuns) -> None:
-    """G7 on native releases the lift rotor from rest (the drive cleared at 12.022 s, and again around the home). The
-    frozen efficiency damping removed up to 19.97 times the loss there (brief M3-X2i); the end-rate re-solve
-    (ENG-056, engine transmission.hpp (iv)) keeps every step's ratio at most 1 + 1e-9, so no transmission states the
-    guard line, the x and y belts' unloaded start at 0.024 s included."""
+def test_g7_on_native_states_the_efficiency_force_change_once(case_runs: CaseRuns) -> None:
+    """G7 on native: the engine re-solves the efficiency loss at the step's end rate (ENG-056) at the start-of-step
+    coupling force; the run states, at most once per transmission, the largest relative change of that force within
+    a re-solved step above 0.1 from the case's evaluation start, with its time (PHY-031)."""
     result, driver = case_runs.get(ROOT / "test_cases" / "gantry" / "G7.yaml")
     assert result.report is not None
     assert not result.report.errored, result.report.error
-    assert [line for line in driver.approximations if "efficiency loss removed up to" in line] == []
+    lines = [line for line in driver.approximations if "efficiency loss taken at the step's start" in line]
+    for name in ("x_belt", "y_belt", "lift_belt"):
+        assert len([line for line in lines if line.startswith(f"transmission '{name}':")]) <= 1
+    for line in lines:
+        print(line)
+        found = re.search(r"changed by up to ([0-9.e+-]+) of itself within one step, at t = ([0-9.e+-]+) s", line)
+        assert found is not None
+        assert float(found.group(1)) > 0.1
+        assert float(found.group(2)) >= 1.0

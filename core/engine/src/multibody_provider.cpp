@@ -2596,7 +2596,7 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
             }
         }
         if (resolve) {
-            passes = settle();
+            passes += settle();
         }
     } catch (...) {
         state = before;
@@ -2620,7 +2620,12 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     outputs_.transmissions = transmission_states(state.q, state.v);
     for (Eigen::Index i = 0; i < transmissions; ++i) {
         if (at(loss_torque_, i).active) {
-            at(outputs_.transmissions, i).efficiency_damping_ratio = at(realised, i);
+            TransmissionOutput& out = at(outputs_.transmissions, i);
+            out.efficiency_damping_ratio = at(realised, i);
+            const double floor = efficiency_force_floor * at(model_.transmissions, i).stiffness;
+            const double start_force = at(start_lossless, i) / -output_per_input(at(model_.transmissions, i));
+            out.efficiency_force_change =
+                std::abs(out.force - start_force) / std::max(std::abs(start_force), floor);
             continue;
         }
         if (at(efficiency_damped, i) == 0) {

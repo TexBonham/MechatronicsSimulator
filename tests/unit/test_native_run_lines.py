@@ -18,6 +18,7 @@ from mechsim import _core as core
 from mechsim.builder.structure import chain_layout
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import (
+    EFFICIENCY_FORCE_CHANGE_LIMIT,
     MODE_RESOLUTION,
     SLIP_VELOCITY,
     driven_mode_lines,
@@ -229,21 +230,20 @@ def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, fl
 
 
 @pytest.mark.req("ENG-056", "PHY-031")
-def test_a_belt_released_from_rest_states_no_efficiency_line() -> None:
-    # The end-rate form (ENG-056) keeps every step's ratio at most 1 + 1e-9, so a release from rest leaves the guard
-    # record empty and no line is stated.
+def test_a_belt_released_from_rest_states_its_largest_force_change_once() -> None:
+    # The release unloads the belt within a few steps, so a re-solved step sees its coupling force change by more than
+    # the limit: one line per transmission and run with the largest change and its time, inside the run. The value
+    # against its derivation is the engine adapter's test; here the record reaches the line through the binding.
     values = _efficiency_record(0.95)
-    assert values == []
-    assert efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values) == ()
-
-
-@pytest.mark.req("PHY-031")
-def test_the_guard_line_states_the_ratio_and_time_it_is_given() -> None:
-    model = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
-    (line,) = efficiency_damping_lines(model, [(0, 1.5, 0.25)])
-    assert line.startswith("transmission 'belt': efficiency loss removed up to 1.5 times the loss it states")
-    assert "at t = 0.25 s" in line
-    assert "flagged above 1.000000001" in line
+    assert len(values) == 1
+    index, change, time = values[0]
+    assert index == 0
+    assert change > EFFICIENCY_FORCE_CHANGE_LIMIT
+    assert 0.0 < time <= 30 * H
+    (line,) = efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values)
+    assert line.startswith("transmission 'belt': efficiency loss taken at the step's start coupling force")
+    assert f"changed by up to {change:.4g} of itself within one step, at t = {time:.6g} s" in line
+    assert "flagged above 0.1" in line
 
 
 @pytest.mark.req("PHY-031")

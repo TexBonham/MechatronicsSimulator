@@ -604,21 +604,22 @@ def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) 
     return tuple(lines)
 
 
-EFFICIENCY_DAMPING_FACTOR = 1.0 + 1e-9
+EFFICIENCY_FORCE_CHANGE_LIMIT = 0.1
 
 
 def efficiency_damping_lines(model: PhysicsModel, values: Sequence[tuple[int, float, float]]) -> tuple[str, ...]:
-    """One line per transmission whose efficiency loss removed, in some step, more than `EFFICIENCY_DAMPING_FACTOR`
-    times the loss it states (E9, ENG-056, briefs M3-X2i and M4-E10; engine transmission.hpp (iv)): the run's largest
-    ratio and its time. The engine evaluates the loss at the step's end rate by one re-solve, so its ratio is at most
-    1 + 1e-9 and the line is a guard that does not fire."""
+    """One line per transmission in `NativeAdapter.efficiency_damping_record()` (E9, ENG-056, brief M4-E10; engine
+    transmission.hpp (iv)): the engine evaluates the loss at the step's end rate but at the start-of-step coupling
+    force; the line states the run's largest relative change of that force within a re-solved step, above
+    `EFFICIENCY_FORCE_CHANGE_LIMIT`, at or after the case's evaluation start, and its time."""
     lines: list[str] = []
-    for index, ratio, time in values:
+    for index, change, time in values:
         name = model.transmissions[int(index)].name
         lines.append(
-            f"transmission '{name}': efficiency loss removed up to {float(ratio):.4g} times the loss it states in one "
-            f"step, at t = {float(time):.6g} s (the end-rate form bounds it by 1 + 1e-9; flagged above "
-            f"{EFFICIENCY_DAMPING_FACTOR:.10g}; ENG-056, PHY-031)"
+            f"transmission '{name}': efficiency loss taken at the step's start coupling force, which changed by up "
+            f"to {float(change):.4g} of itself within one step, at t = {float(time):.6g} s (the loss in that step is "
+            f"off by at most that fraction; flagged above {EFFICIENCY_FORCE_CHANGE_LIMIT:g}, from the evaluation "
+            f"start; ENG-056, PHY-031)"
         )
     return tuple(lines)
 
