@@ -124,7 +124,8 @@ def override_tier_problem(kind: ComponentType, part: str, tier: str, parameter: 
         if parameter in candidate.parameters:
             return (
                 f"parameter {parameter!r} belongs to tier {candidate.name!r} of type {kind.name!r}, above the "
-                f"instance's tier {tier!r} (part {part!r}); select a part at tier {candidate.name!r} to set it"
+                f"instance's tier {tier!r} (part {part!r}); set it through a part at tier {candidate.name!r} "
+                "(a user part if the catalog ships none)"
             )
     return None
 
