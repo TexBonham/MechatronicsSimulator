@@ -204,7 +204,9 @@ class MemberInputs:
     run recorded none (rulings 29, 34, 60: every check reading them reports the member not evaluated). `axis_body` is
     the member axis in its body frame (the direction for direction-dependent strengths); `natural_frequency` the
     calibrated first frequency (Hz) when the design records one (BLD-019); `spring_offsets` (rows, N) rad the permanent
-    rest offset of each node spring in effect at each sample (the tier 2 yield, INT-028; None: none requested)."""
+    rest offset of each node spring in effect at each sample (the tier 2 yield, INT-028; None: none requested);
+    `spring_stiffness` (rows, N) N m/rad each node spring's stiffness in effect at each sample, NaN where the built
+    k holds (the tier 2 buckling collapse, INT-029; None: none requested)."""
 
     name: str
     material: str
@@ -217,6 +219,7 @@ class MemberInputs:
     nodes: NodeChain | None = None
     spring_offsets: FloatArray | None = None
     carried: tuple[CarriedLoad, ...] = ()
+    spring_stiffness: FloatArray | None = None
 
 
 @dataclass(frozen=True)
@@ -390,8 +393,13 @@ class RunInputs:
             offsets = member.spring_offsets
             if offsets is not None:
                 offsets = cut(offsets)
+            stiffness = member.spring_stiffness
+            if stiffness is not None:
+                stiffness = cut(stiffness)
             carried = tuple(replace(item, force=cut(item.force), moment=cut(item.moment)) for item in member.carried)
-            members.append(replace(member, loads=loads, spring_offsets=offsets, carried=carried))
+            members.append(
+                replace(member, loads=loads, spring_offsets=offsets, carried=carried, spring_stiffness=stiffness)
+            )
         joints = tuple(replace(joint, force=cut(joint.force), moment=cut(joint.moment)) for joint in self.joints)
         ropes = tuple(replace(rope, tension=cut(rope.tension)) for rope in self.ropes)
         bodies = self.bodies

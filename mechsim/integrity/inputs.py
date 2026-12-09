@@ -205,6 +205,7 @@ def _carried_places(lumped: Any, bodies: tuple[Any, ...], index: Mapping[str, in
 
 # ===== Spring offsets =======================================================
 SPRING_OFFSET_EVENT = "spring_offset spring "
+SPRING_STIFFNESS_EVENT = "spring_stiffness spring "
 SPRINGS_PER_JOINT = {"revolute": 1, "prismatic": 1, "planar": 3, "fixed": 0, "spherical": 0, "free": 0}
 
 
@@ -220,13 +221,33 @@ def spring_offsets(
     spring, which the driver takes from the document: bodies a case adds at run time shift it, ruling 72); without it
     from the model's bodies, where a joint type the order does not name is an `IntegrityError`. Only members with an
     offset appear. A spring index outside the members' springs is an `IntegrityError`."""
+    return _spring_series(model, events, rows, first_springs, SPRING_OFFSET_EVENT, 0.0)
+
+
+def spring_stiffness(
+    model: Any, events: tuple[tuple[int, Any], ...], rows: int, first_springs: Sequence[int] | None = None
+) -> dict[str, FloatArray]:
+    """Each lumped member's node spring stiffness (rows, N) N m/rad in effect at each row, NaN where the built k
+    holds, from the recorded `model_change` events `spring_stiffness spring <i> value <v>` (the tier 2 buckling
+    collapse, INT-029; absolute, in effect from the row that lists it on), keyed and ordered as `spring_offsets`."""
+    return _spring_series(model, events, rows, first_springs, SPRING_STIFFNESS_EVENT, math.nan)
+
+
+def _spring_series(
+    model: Any,
+    events: tuple[tuple[int, Any], ...],
+    rows: int,
+    first_springs: Sequence[int] | None,
+    prefix: str,
+    fill: float,
+) -> dict[str, FloatArray]:
     out: dict[str, FloatArray] = {}
     if model is None:
         return out
     changes = [
         (int(row), str(event.detail))
         for row, event in events
-        if str(event.kind) == "model_change" and str(event.detail).startswith(SPRING_OFFSET_EVENT)
+        if str(event.kind) == "model_change" and str(event.detail).startswith(prefix)
     ]
     if len(changes) == 0:
         return out
@@ -253,7 +274,7 @@ def spring_offsets(
         blocks.append((name, first, int(lumped.segments)))
         first += int(lumped.segments)
     for row, detail in changes:
-        index_text, _, value_text = detail[len(SPRING_OFFSET_EVENT) :].partition(" value ")
+        index_text, _, value_text = detail[len(prefix) :].partition(" value ")
         index = int(index_text)
         owner = None
         for name, start, count in blocks:
@@ -263,7 +284,7 @@ def spring_offsets(
             raise IntegrityError(f"model change {detail!r}: spring {index} is no member node spring (INT-028)")
         name, node, count = owner
         if name not in out:
-            out[name] = np.zeros((rows, count), dtype=np.float64)
+            out[name] = np.full((rows, count), fill, dtype=np.float64)
         out[name][row:, node] = float(value_text)
     return out
 
@@ -355,6 +376,7 @@ def run_inputs(
     if raw is not None:
         events = tuple(getattr(raw, "events", ()))
     offsets = spring_offsets(model, events, rows, getattr(recording, "first_springs", None))
+    stiffnesses = spring_stiffness(model, events, rows, getattr(recording, "first_springs", None))
     carried = carried_loads(model, series, rows, names)
     members: list[MemberInputs] = []
     holder: dict[str, str] = {}
@@ -377,6 +399,7 @@ def run_inputs(
                 mounts=mounts,
                 nodes=chains.get(name),
                 spring_offsets=offsets.get(name),
+                spring_stiffness=stiffnesses.get(name),
                 carried=carried.get(name, ()),
             )
         )

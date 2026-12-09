@@ -209,7 +209,8 @@ def node_moments(
     rotation of each node body relative to the one before it (the root frame, the parent's pose times the member
     placement, before a clamped root's node 0; a pinned root's node 0 is the spring-free pin segment), k = E I / l the
     chain's node stiffness. `offsets` (rows, N), rad: each spring's permanent rest offset in effect at the row (the
-    tier 2 yield, INT-028, ruling 35); the spring carries k times its elastic rotation, the total minus the offset.
+    tier 2 yield, INT-028, ruling 35); the spring carries k times its elastic rotation, the total minus the offset,
+    k the member's `spring_stiffness` in effect at the row where it is set (the tier 2 buckling collapse, INT-029).
     Returns the moments (rows, N) in the spring's sense and the springs' positions along the member (N,),
     x_j = (j + 1/2) l."""
     chain = member.nodes
@@ -247,7 +248,16 @@ def node_moments(
                 f"member {member.name!r}: spring offsets {offsets.shape} against {rotation.shape} spring rotations"
             )
         rotation = rotation - offsets
-    result: FloatArray = chain.stiffness * rotation
+    stiffness = np.full(rotation.shape, float(chain.stiffness), dtype=np.float64)
+    if member.spring_stiffness is not None:
+        if member.spring_stiffness.shape != rotation.shape:
+            raise IntegrityError(
+                f"member {member.name!r}: spring stiffness {member.spring_stiffness.shape} against {rotation.shape} "
+                "spring rotations"
+            )
+        changed = ~np.isnan(member.spring_stiffness)
+        stiffness[changed] = member.spring_stiffness[changed]
+    result: FloatArray = stiffness * rotation
     return result, where
 
 

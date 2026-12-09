@@ -77,3 +77,28 @@ milestone 3 gate.
 
 The open items "Split of tier 2 failure modes", "Rope model" (ADR 0016) and "Where the optional halt is configured"
 are closed by this amendment.
+
+## Amendment 2026-12-08: how a fastener break is built and released (brief M4-I6, for the owner's review)
+
+The Decision table says a fastener break disables its constraint (ENG-033). A fastening holds its body across a fixed
+joint inside the kinematic tree, which has no constraint row to disable, and the six-row fixed loop constraint with
+disable (round 5 ruling 23) does not exist. Milestone 4 therefore builds a breakable fastening on the releasable payload
+weld (ENG-035) and breaks it with a load release:
+
+- Only fastenings listed under the tier 2 `fastener_break` entry of `integrity.yaml` are built this way; every other
+  fastening, and every run without the entry, is built as before (rigid joint; recordings unchanged).
+- Only a fastening held across a fixed joint, on a carrier body (not the world), and not at a rope end is supported;
+  anything else is a build error (`mechsim.builder.breakable.breakable_fastenings`).
+- Build: the held body becomes a free body under the world at its world pose with every joint at zero, its joint keeps
+  its name, its children are unchanged, the held pair stays out of contact, and the run welds it to its parent with the
+  adapter's payload weld: an implicit 6-DOF spring-damper critically damped at 1000 Hz, k = m w^2 with m the held
+  body's own mass and w = 2 pi 1000 rad/s. Stated compliance: the weld adds a static deflection F / (m w^2) under a load
+  F; the run carries one approximation line per breakable fastening with that deflection under the design load and under
+  the breaking load.
+- Release: the tier 1 party reads the weld force as the fastening's load and, at the first tick at or after the
+  evaluation start at which it strictly exceeds the breaking load (given, or catalog ultimate load times count), requests
+  `LoadReleased` of the weld, once per weld; physics releases it before its next step and records the `model_change`
+  event (INT-030; `docs/spec/int.md`, check rules row "Tier 2 fastener break").
+
+When the six-row fixed constraint with disable lands, a breakable fastening can move onto it and ENG-033 becomes its
+release path; this amendment's weld and its compliance line then retire.

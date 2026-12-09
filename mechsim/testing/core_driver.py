@@ -27,6 +27,7 @@ import numpy as np
 
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
+from mechsim.builder.breakable import breakable_fastenings
 from mechsim.builder.payload import with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
@@ -476,6 +477,12 @@ class CoreDriver:
                 raise DriverError(str(failure)) from failure
             if not fixed:
                 payloads[name] = carrier
+        if integrity is not None and len(integrity.fastener_break()) > 0:
+            try:
+                model, welds = breakable_fastenings(model, sorted(integrity.fastener_break()))
+            except BuildError as failure:
+                raise DriverError(str(failure)) from failure
+            payloads.update(welds)
         step = float(1 / config.physics_rate)
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
