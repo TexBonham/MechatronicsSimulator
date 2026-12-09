@@ -45,16 +45,12 @@ with E11g (the static start's neutrality in the constrained tangent, ENG-054: G1
 solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 17:05 UTC): E13 (air drag, wip/06-e13 4e5553a: in review; the writer's notes: terminal speed to 13 digits against the closed
-form, the pendulum's decay slope 0.320129 against kappa 0.320000 with the scheme's own loss measured by a
-no-drag control run, a static start refuses a rope in a wind, the rope diameter and the default coefficients are
-not sourced, G12 cannot pass on drag alone as the plan derived). Writer running: P2b (the default tier's step
-cost, wip/06-p2b, cut from 4e5553a). A3 with A3b and A3c (ADR 0019, the Renode
-transport, wip/06-a3 986f889: reviewed, ready for the owner; waits for the sixth integration head. For the owner
-first: the two Renode-side peripheral models the pin map needs, the HX711 frame source and the I2C target that
-forwards writes, are not verified to be possible, and brief R1 checks them first; the proposed 60 minute CI gate
-for G1 to G4 has 1.4 to 1.7 times headroom on estimates; emulated and native results differ by up to half a
-control period of latency, on CTL-015's unset tolerance). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+In flight (2026-12-09 18:40 UTC): the sixth integration head `wip/06-land6` (the round branch plus E13 with E13b
+and E13c, air drag, wip/06-e13 67a300f; M1 with M1b, line endings and minors, wip/06-m1 aa5df4c; A3 with A3b and
+A3c, ADR 0019 Proposed, wip/06-a3 986f889; each accepted; one collision fixed by the coordinator: brief E13c and
+brief M1 both added a TST-049 on their own branches, the drag field's row is TST-050; local verification
+running, then the workflows). Writer running: P2b (the default tier's step cost, wip/06-p2b, cut from E13's first
+commit 4e5553a; merges onto the sixth head when accepted). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case

@@ -136,3 +136,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E13: air drag (wip/06-e13 4e5553a) | module-writer (opus), worktree | 368K | 138 calls |
 | 2026-12-09 | M4 review: E13 (accept with fixes, three majors); invariant audit (two labelling minors) | Fable review (general-purpose); invariant-auditor (sonnet) | 208K; 37K | 22 calls; 8 calls |
 | 2026-12-09 | M4-E13b: air drag fix round (wip/06-e13 89b2f58) | module-writer (opus), fresh | 215K | 84 calls |
+| 2026-12-09 | M4-E13c: air drag minors (wip/06-e13 2f46ca8; TST-050 renumbered by the coordinator, 67a300f); re-review (accept) | module-writer (opus), resumed; Fable review, resumed | ~19K; ~53K | 16 calls; 13 calls |
+| 2026-12-09 | Landing 6 assembly on wip/06-land6: E13, M1, A3 | inline | ~20K | coordinator |
