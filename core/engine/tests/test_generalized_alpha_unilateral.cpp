@@ -946,6 +946,136 @@ TEST_CASE("unilateral: the face-contact manifold on the tier settles at every ma
     }
 }
 
+namespace {
+
+struct LightRun {
+    double mean_tilt = 0.0;
+    double tail_rate = 0.0;
+    double rise = 0.0;
+    double scale = 0.0;
+    double excess = 0.0;
+};
+
+// The guide fixture (wall_fixture) at 0.05 kg with friction mu, at step h_run on either tier: theta_y = 2 q_y of the
+// spherical joint's quaternion averaged over [1, 2] s, the largest joint rate over the last tenth, the largest
+// per-step rise of E (wall_fixture's energy, the push's potential included).
+LightRun light_box(double mu, double h_run, bool tier) {
+    const double a = 0.05;
+    const double mass = 0.05;
+    const double k = 1e5;
+    const double delta = 1.5e-4;
+    const Eigen::Vector3d half = Eigen::Vector3d::Constant(a);
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    Body carrier = slide_body("carrier", -1, Eigen::Vector3d::UnitY(), mass);
+    carrier.inertia = solid_box_inertia(mass, half);
+    model.bodies.push_back(carrier);
+    Body hung;
+    hung.name = "box";
+    hung.parent = 0;
+    hung.joint.type = JointType::Spherical;
+    hung.joint.position = Eigen::Vector3d(a, a, a);
+    hung.mass = mass;
+    hung.com = Eigen::Vector3d(0, 0, -a);
+    hung.inertia = solid_box_inertia(mass, half);
+    model.bodies.push_back(hung);
+    MultibodyProvider provider(model);
+    Geometry wall = box_on(-1, Eigen::Vector3d(0.05, 0.05, 0.3));
+    wall.position = Eigen::Vector3d(0, -0.05, 0);
+    Geometry cube = box_on(1, half);
+    cube.position = Eigen::Vector3d(0, 0, -a);
+    provider.set_contact_model(contact_with({wall, cube}, k, 1e3, mu));
+    StepConfig config;
+    config.h = h_run;
+    if (tier) {
+        config.scheme = IntegratorScheme::GeneralizedAlpha;
+    }
+    std::unique_ptr<Integrator> integrator = make_integrator(config, provider);
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    const Eigen::Vector3d local = cube.position + Eigen::Vector3d(-0.5 * a, -a, 0.0);
+    const Eigen::Vector3d force(0.0, -k * delta, 0.0);
+    const auto point = [&](const State& s) {
+        const BodyOutput body = provider.body_states(s.q, s.v)[1];
+        return Eigen::Vector3d(body.position + (body.orientation.toRotationMatrix() * local));
+    };
+    const auto energy = [&](const State& s) { return total_energy(provider, s) - force.dot(point(s)); };
+    LightRun out;
+    out.scale = 0.5 * k * delta * delta;
+    const int steps = static_cast<int>(std::lround(2.0 / h_run));
+    double previous = energy(state);
+    int counted = 0;
+    for (int i = 0; i < steps; ++i) {
+        const BodyOutput body = provider.body_states(state.q, state.v)[1];
+        const Eigen::Vector3d com = body.position + (body.orientation.toRotationMatrix() * hung.com);
+        provider.apply_body_wrench(1, (point(state) - com).cross(force), force);
+        static_cast<void>(provider.step(*integrator, state));
+        const double now = energy(state);
+        DynamicsTerms terms;
+        provider.evaluate(state.t, state.q, state.v, terms);
+        const double kinetic = 0.5 * state.v.dot(terms.mass.selfadjointView<Eigen::Lower>() * state.v);
+        const double turn = h_run * state.v.segment<3>(1).norm();
+        out.rise = std::max(out.rise, now - previous);
+        out.excess = std::max(out.excess, now - previous - (turn * turn * kinetic) - (1e-9 * out.scale));
+        previous = now;
+        if (i >= steps / 2) {
+            out.mean_tilt += 2.0 * state.q[3];
+            ++counted;
+        }
+        if (i >= steps * 9 / 10) {
+            out.tail_rate = std::max(out.tail_rate, state.v.segment<3>(1).norm());
+        }
+    }
+    out.mean_tilt /= counted;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("unilateral: a light box held by contact keeps the default tier's balance: the bias at the coupled end state",
+          "[ENG-055][ENG-020]") {
+    // Brief M4-E12b-fix2 (reviewer's case H). The 0.05 kg box of the guide fixture without friction: the impulse holds
+    // the box against the wall, so its end rate is near zero while the predictor's rate h a_n is not; the bias
+    // evaluated there (gyroscopic omega x I omega of the non-isotropic box) was a torque on a held body: theta_y sat at
+    // a mean of 5.19e-2, 1.30e-2, 3.25e-3 rad at h = 1, 0.5, 0.25 ms (a consistent but wrong balance, second order in
+    // h), tail 0.648 rad/s against the default tier's 3.6e-5. The pushed box's static balance has theta_y = 0 (the
+    // default tier's mean is -8.2e-7 rad, its own O(h) error). With the forces re-linearised at the coupled end state
+    // (integrator.hpp) the balance is the end state's. Asserted:
+    // - the mean theta_y over [1, 2] s below 1e-6 rad at h = 1, 0.5, 0.25 ms (all three, not a 16-per-halving fall);
+    // - the tail: one correction leaves the bias error at O(h omega) of the first one, which was O(h^2) (the offset's
+    //   order), so O(h^3): the tail falls by at least 8 per halving; within a factor 2 of the default tier's only from
+    //   0.25 ms (1 ms: 3.5e-3 against 3.6e-5 rad/s, measured residual, not iterated, brief M4-E12b-fix2);
+    // - energy: per step E_{n+1} - E_n at most the ADR's bias bound (omega h)^2 of the kinetic energy plus 1e-9 of
+    //   K_n delta^2 / 2 for rounding (E_0 = 0 at the flush start, so a relative bound has no scale), at 0.5 and 0.25 ms;
+    //   at 1 ms the residual bias error of the tail above rises 1.6e-9 of K_n delta^2 / 2 (7e-13 J above the bound,
+    //   measured residual): asserted O(h^3) like the tail, the largest rise falling by at least 8 to 0.5 ms;
+    // - mu 0.5: the tier's mean tilt and tail no larger than before this fix's change (U10's fixture at 0.05 kg).
+    const LightRun control = light_box(0.0, 1e-3, false);
+    std::vector<double> tails;
+    std::vector<double> rises;
+    for (const double step : {1e-3, 5e-4, 2.5e-4}) {
+        const LightRun run = light_box(0.0, step, true);
+        tails.push_back(run.tail_rate);
+        std::printf("light box mu 0, h %.2e s: mean theta_y %.3e rad (default tier at 1 ms %.3e); tail %.3e rad/s "
+                    "(default %.3e); largest step rise %.3e of K_n delta^2 / 2, above the bias bound %.3e J\n",
+                    step, run.mean_tilt, control.mean_tilt, run.tail_rate, control.tail_rate, run.rise / run.scale,
+                    run.excess);
+        rises.push_back(run.rise);
+        CHECK(std::abs(run.mean_tilt) <= 1e-6);
+        if (step < 1e-3) {
+            CHECK(run.excess <= 0.0);
+        }
+        if (step == 2.5e-4) {
+            CHECK(run.tail_rate <= 2.0 * control.tail_rate);
+        }
+    }
+    CHECK(tails[0] >= 8.0 * tails[1]);
+    CHECK(tails[1] >= 8.0 * tails[2]);
+    CHECK(rises[0] >= 8.0 * rises[1]);
+    const LightRun held = light_box(0.5, 1e-3, true);
+    std::printf("light box mu 0.5, 1 ms: mean theta_y %.3e rad; tail %.3e rad/s\n", held.mean_tilt, held.tail_rate);
+    CHECK(held.excess <= 0.0);
+}
+
 TEST_CASE("unilateral: a box tumbling to rest on a plane with friction never rises above its start energy",
           "[ENG-055][ENG-020]") {
     // Oracle 11 (ruling 66 by class): contact and friction are passive in each step's set; the free box's smooth

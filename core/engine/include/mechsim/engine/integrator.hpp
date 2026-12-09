@@ -93,6 +93,22 @@ struct GeneralizedAlphaParameters {
 // carry is exact: R_{n+1}^T (R v_b)' = E_e^T R_n^T (R v_b)', so the stored a of a Free joint is the body components of
 // the inertial acceleration, v_b' + omega_b x v_b, not dv_b / dt (GeneralizedAlpha::acceleration). Other joints, and a
 // model without a Free joint, step exactly as before (B empty).
+// Bias at the coupled end state (brief M4-E12b-fix2). The balance takes the smooth forces at the step's end,
+// linearised: F(q, v) = F* - K (q - q*) - D (v - v*), with (q*, v*) the predictor in the smooth step. K and D carry the
+// springs and dampers only; the bias c (Coriolis and gyroscopic terms, quadratic in v) has no Jacobian in D. Where a
+// unilateral row is active its impulse removes from v_p most of h a_n, so c(v_p) is the bias of a rate the body never
+// has: a held light box carried a gyroscopic torque from h alpha and settled 5.19e-2 rad off at 1 ms (reviewer's case
+// H; O(h^2), a consistent but wrong balance). Rule: on a step whose accepted set has an active row, evaluate_forces once
+// more at the accepted pass's end (q_1, v_1) and solve the coupled system once more with the same set and
+//   r* = (1 - af)[M_w(q_1) a_n - F_w(q_1, v_1) - K (Delta_1 - Delta_p) - D (v_1 - v_p)] + af [the start terms],
+// Delta_1 - Delta_p the step-frame tangent from q_p to q_1: the system's K and D terms keep acting on (q - q_p, v - v_p),
+// so the forces are now linearised about (q_1, v_1). Forces linear in v (joint, drive, weld and transmission dampers)
+// cancel exactly against the D term; what changes is c (and the step frame's M z). Order: the residual bias error is
+// dc/dv (v_2 - v_1); v_2 - v_1 is the response to the first error through the step, so one correction multiplies the
+// error by O(h omega): from O(h^2) to O(h^3) (the case's tail falls by 13.4 and 10.6 per halving; the mean tilt goes
+// from 5.19e-2 to 1.5e-7 rad). Two solves, fixed (determinism; no iteration to convergence). A step with no active
+// row takes no correction: the smooth step bit for bit. Cost: one evaluate_forces and one coupled solve more on a step
+// with an active row, none on a step without.
 class GeneralizedAlpha final : public Integrator {
 public:
     explicit GeneralizedAlpha(StepConfig config);
@@ -155,6 +171,7 @@ private:
     int restarts_ = 0;
     DynamicsTerms terms_;
     DynamicsTerms predictor_;
+    DynamicsTerms corrector_;
 };
 
 // Throws InvalidConfigError when config's scheme fields are inconsistent: rho_inf set with backward_euler, or any

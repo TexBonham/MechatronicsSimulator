@@ -635,6 +635,43 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             have_earlier = true;
             ++passes;
         }
+        // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): with an active row, the
+        // smooth forces are linearised once more about the accepted pass's end state and the set solved again.
+        if (current.size() > 0) {
+            Eigen::MatrixXd frame_k;
+            Eigen::VectorXd rate_k;
+            Eigen::VectorXd body_k = v_new;
+            if (framed) {
+                provider.step_frame(state.q, q_new, v_new, frame_k, rate_k);
+                body_k = frame_k.transpose() * v_new;
+            }
+            provider.evaluate_forces(t, q_new, body_k, corrector_);
+            check_terms(corrector_, nv, t, false);
+            Eigen::MatrixXd mass_k = corrector_.mass.selfadjointView<Eigen::Lower>();
+            Eigen::VectorXd net_k = corrector_.force - corrector_.bias;
+            if (framed) {
+                net_k = frame_k * (net_k + mass_k * rate_k);
+                mass_k = frame_k * mass_k * frame_k.transpose();
+            }
+            const Eigen::VectorXd shift_q = displacement - predicted;
+            const Eigen::VectorXd shift_v = v_new - v_p;
+            const Eigen::VectorXd residual_k =
+                (1.0 - p.alpha_f) *
+                    (mass_k * a_n - net_k - terms_.stiffness * shift_q - terms_.damping * shift_v) +
+                p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
+            const Coupling corrected{provider,       mass,   mass_llt, system,    system_lu, residual_k,
+                                     terms_.stiffness, terms_.damping, rows_p, a_n, state.v,  v_p,
+                                     predicted,      state.q, q_p};
+            const Solution pass = coupled(corrected, current);
+            require_size(pass.q, nq, t, "integrated q");
+            require_finite(pass.v, t, "v of the corrected pass");
+            require_finite(pass.impulse, t, "unilateral impulses");
+            q_new = pass.q;
+            v_new = pass.v;
+            a_new = pass.a;
+            lambda_new = pass.multipliers;
+            impulse = pass.impulse;
+        }
         provider.record_multipliers(rows_p, lambda_new, h);
         provider.record_unilateral(current, impulse, v_new, h);
         if (framed) {

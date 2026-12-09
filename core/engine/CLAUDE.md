@@ -71,7 +71,9 @@ points G B_e^T); a rigid row sets its coordinate and rate
 exactly; `record_unilateral` fills limit and lock impulses and `contacts` (end-state forces). Contact point identity
 within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`; a point moving farther in a step is two rows for that step). Cost:
 two evaluations, one LU of S per step, one collision of the start pose per step (`tier_start_points_`); per pass one
-collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage.
+collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. E12b-fix2: a
+step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
+solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
 
 ## MultibodyProvider
 
