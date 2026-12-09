@@ -5,12 +5,11 @@ moments after a buckling collapse (INT-029): r k times the recorded rotation fro
 
 from __future__ import annotations
 
+import json
 import math
-import shutil
 from pathlib import Path
 from typing import Any
 
-import h5py
 import numpy as np
 import pytest
 
@@ -18,13 +17,12 @@ from mechsim.integrity.beam import node_moments
 from mechsim.integrity.inputs import BODY_POSITION, node_chains, section_properties, spring_stiffness
 from mechsim.integrity.plugin import BodyPoses, IntegrityError, MemberInputs
 from mechsim.integrity.service import IntegrityService
-from mechsim.record.compare import archives_identical
+from mechsim.testing import core_driver
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder
 from mechsim.testing.runner import Services, run_case
 from tests.unit.test_integrity_tier1 import cantilever_model
 
 PAYLOAD_FORCE = "physics/payloads/force"
-REPOSITORY = Path(__file__).resolve().parents[2]
 
 # A 0.1 m steel cube (steel_8_8_fastener, 7850 kg/m^3: m = 7.85 kg) on the fixed joint `block_mount` of a post fixed
 # to the world, gravity -y; the case hangs a welded 1 kg crate on the block (released only at 0.19 s, so it is
@@ -247,42 +245,44 @@ def test_without_the_entry_the_mount_stays_a_rigid_joint_and_no_line(tmp_path: P
     assert result.report is not None
 
 
-@pytest.mark.req("INT-030", "INT-029", "REC-022")
-def test_the_pendulum_archive_is_bit_identical_with_an_integrity_file_and_no_tier_2_entry(tmp_path: Path) -> None:
-    # The driver reads the integrity file for its tier 2 entries (rope snap, collapse, fastener break) before every
-    # build; a file without entries must leave the run exactly as a design without the file.
-    archives = []
-    for label, integrity in (("absent", None), ("empty", "schema_version: 1\nchecks: []\n")):
-        designs = tmp_path / label / "designs"
-        shutil.copytree(REPOSITORY / "designs" / "pendulum", designs / "pendulum")
-        if integrity is not None:
-            (designs / "pendulum" / "integrity.yaml").write_text(integrity, encoding="utf-8")
-        driver = CoreDriver(designs_root=designs)
+@pytest.mark.req("INT-030", "INT-029")
+def test_an_integrity_file_without_tier_2_entries_leaves_the_prepared_document_as_translation_gives_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The driver's tier 2 path (breakable build, weld gains, request wiring) must leave a design whose file has no
+    # tier 2 entry exactly on translation's document: the model passed with the block's fixed joint, the case's own
+    # payload list, no weld entry, the loaded text that translation's plus the case's evaluation start, and no tier 1
+    # party (so no limits table and no tier 2 key in one).
+    prepared: list[tuple[Any, ...]] = []
+    loaded: list[str] = []
+    original_prepare = core_driver.prepare_native_model
+    original_model = core_driver.core.PreparedModel
 
-        def factory(driver: CoreDriver = driver) -> CoreDriver:
-            return driver
+    def prepare(*arguments: Any) -> Any:
+        prepared.append(arguments)
+        return original_prepare(*arguments)
 
-        services = Services(
-            factory,
-            core_builder,
-            RecordArchiver(designs),
-            designs,
-            integrity=IntegrityService(designs),
-        )
-        result: Any = run_case(
-            REPOSITORY / "test_cases" / "pendulum" / "P1_period.yaml", services, None, tmp_path / label / "runs"
-        )
-        assert result.report is not None
-        assert not result.report.errored
-        assert result.archive is not None
-        archives.append(result.archive)
-    # The file adds the post-run integrity report as the archive's `meta_integrity` attribute (ruling 27); every
-    # recorded series, event and other attribute must be the same.
-    with h5py.File(archives[1], "a") as archive:
-        assert "meta_integrity" in archive.attrs
-        del archive.attrs["meta_integrity"]
-    report = archives_identical(archives[0], archives[1])
-    assert report.content_identical, report.first_difference
+    def model(text: str, artifact: str, version: str) -> Any:
+        loaded.append(text)
+        return original_model(text, artifact, version)
+
+    monkeypatch.setattr(core_driver, "prepare_native_model", prepare)
+    monkeypatch.setattr(core_driver.core, "PreparedModel", model)
+    _, driver = _run(tmp_path, "schema_version: 1\nchecks: []\n")
+    assert len(prepared) == 1
+    built, _, _, payloads, _ = prepared[0]
+    block = next(body for body in built.bodies if body.name == "block")
+    assert block.joint is not None
+    assert block.joint.type == "fixed"
+    assert payloads == {"payload": "block"}
+    document = json.loads(loaded[-1])
+    assert all("weld" not in entry for entry in document["payloads"])
+    expected = json.loads(original_prepare(*prepared[0]).model_json)
+    expected["carried_evaluation_start"] = 0.1
+    expected["rope_snap_evaluation_start"] = 0.1
+    assert document == expected
+    assert driver.integrity_trace is None
+    assert not any("fastener break" in line for line in driver.approximations)
 
 
 # ===== A weld sized for what it holds (INT-030, review blocker) =========
@@ -391,10 +391,13 @@ def bracket_figures() -> tuple[float, float, float]:
 
 @pytest.mark.req("INT-030", "ENG-035")
 def test_a_light_bracket_holding_a_heavy_block_holds_it_within_the_static_figure(tmp_path: Path) -> None:
-    # B = 1.5 times the static load M g. The weld force is the recorded translational spring-damper force at the
-    # weld point. Critically damped, a load applied as a step (gravity at t = 0) gives x(t) = x_s (1 - (1 + w t)
-    # e^(-w t)) and a weld force k x + c x' = F (1 + (w t - 1) e^(-w t)), at most F (1 + e^-2) = 1.1353 F at w t = 2;
-    # backward Euler only damps it further. So the peak stays at or below (1 + e^-2) M g < 1.5 M g = B: no break.
+    # B = 1.5 times the static load M g. The weld is block-diagonal (translational M w^2, rotational I w^2, dampers
+    # 2 M w and 2 I w), not proportional to the composite's spatial inertia, so its coupled modes are not all
+    # critical: with s = M d^2 / I_c the damping ratios run down to 1 / sqrt(1 + s), at least 1 / sqrt(2) = 0.707
+    # (s <= 1 when the weld point is the held body's com inside the composite). A step load (gravity at t = 0) on a
+    # mode with ratio zeta peaks at 1 + exp(-pi zeta / sqrt(1 - zeta^2)) of its static value, so the weld force
+    # stays at or below (1 + e^(-pi / 2)) M g = 1.2079 M g (position overshoot at most 4.3 percent of the sag);
+    # backward Euler at w h = 6.3 only damps it further. B = 1.5 M g sits above that bound: no break.
     mass, sag, drop = bracket_figures()
     static = mass * G
     result, driver = _run(
@@ -415,7 +418,7 @@ def test_a_light_bracket_holding_a_heavy_block_holds_it_within_the_static_figure
     assert block[-1] == pytest.approx(drop, abs=1e-12)
     assert np.all(block <= drop + 1e-9)
     assert forces[-1] == pytest.approx(static, rel=1e-9)
-    assert forces.max() <= (1.0 + math.exp(-2.0)) * static
+    assert forces.max() <= (1.0 + math.exp(-math.pi / 2.0)) * static
     assert driver.integrity_trace.peak_fastener_load[0] == pytest.approx(forces.max(), rel=1e-12)
     assert len(driver.integrity_trace.requests) == 0
     assert [change for change in _changes(driver) if change[1].startswith("load_released")] == []

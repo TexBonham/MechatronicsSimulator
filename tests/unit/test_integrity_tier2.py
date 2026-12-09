@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from mechsim import _core as core
 from mechsim.builder.breakable import breakable_fastenings, held_composite, weld_gains
 from mechsim.builder.result import BuildError
 from mechsim.integrity.config import IntegrityConfig, parse_config
@@ -250,6 +251,106 @@ def test_a_payload_whose_mass_changes_sizes_the_weld_at_its_heaviest() -> None:
     _, inertia, _ = held_composite(broken, "block", carried, {"crate": 5.0})
     assert inertia == pytest.approx(expected, rel=1e-12, abs=1e-15)
     assert weld_gains(broken, "block", {**welds, "crate": "link"}, {"crate": 5.0})["mass"] == pytest.approx(2.0)
+
+
+def arm_on_post(damping: float = 0.0) -> PhysicsModel:
+    """The tier 1 bench's link (1 kg) carrying its clamped aluminium arm, bolted on `arm_mount` to a post fixed to
+    the world instead of to the world itself (the post takes the link's -90 deg turn, the link none on the post, so
+    the arm lies along world x from the link origin and the link's com hangs 0.25 m below it)."""
+    data = cantilever_model().model_dump(mode="json")
+    link = data["bodies"][0]
+    post = dict(link)
+    post["name"] = "post"
+    post["joint"] = {**link["joint"], "name": "post_fixed"}
+    link["parent"] = "post"
+    link["joint"] = {**link["joint"], "name": "arm_mount", "orientation": [1.0, 0.0, 0.0, 0.0]}
+    data["bodies"] = [post, link]
+    data["lumped_members"][0]["node_damping"] = f"{damping} N*m*s/rad"
+    data["fastenings"] = [
+        {"name": "arm_bolts", "kind": "fastener", "body_a": "post", "body_b": "link", "joint": "arm_mount"}
+    ]
+    return PhysicsModel.model_validate(data)
+
+
+def arm_figures(model: PhysicsModel) -> tuple[float, np.ndarray, np.ndarray]:
+    """Hand figures of the link and its arm about the link's com, in world: M, I, and the composite com's offset.
+    The arm as the engine builds it: clamped root, so its massed span is [l / 2, L] (the stub is the parent's), a
+    uniform bar m = rho A (L - l / 2) with m s^2 / 12 transverse and 2 rho I s axial (the segments' own terms), its
+    centroid at (L + l / 2) / 2 along world x (the arm lies along world x from the link origin)."""
+    link = next(body for body in model.bodies if body.name == "link")
+    member = model.lumped_members[0]
+    length, step = 0.8, 0.8 / 8
+    span = length - 0.5 * step
+    rho, area, second = 2700.0, 1e-4, float(member.section.second_moment_of_area)
+    arm = rho * area * span
+    turn = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    i = link.inertia
+    own = turn @ np.array([[i.ixx, i.ixy, i.ixz], [i.ixy, i.iyy, i.iyz], [i.ixz, i.iyz, i.izz]]) @ turn.T
+    com = turn @ np.array([float(v) for v in link.com])
+    centroid = np.array([0.5 * (length + 0.5 * step), 0.0, 0.0])
+    d = centroid - com
+    bar = np.diag([2.0 * rho * second * span, arm * span**2 / 12.0, arm * span**2 / 12.0])
+    tensor = own + bar + arm * (float(d @ d) * np.eye(3) - np.outer(d, d))
+    mass = float(link.mass) + arm
+    return mass, tensor, arm * d / mass
+
+
+@pytest.mark.req("INT-030", "BLD-031")
+def test_the_composite_holds_a_member_rooted_in_the_held_subtree() -> None:
+    # Review figure: the 1 kg link alone gave M = 1.0 and missed the arm's inertia; with the arm M = 1.0 + rho A (L -
+    # l / 2) = 1.2025 kg (the 1.216 kg of rho A L counts the clamped stub, which the engine gives no mass).
+    model = arm_on_post()
+    broken, welds = breakable_fastenings(model, ["arm_bolts"])
+    mass, tensor, _ = arm_figures(model)
+    composite, inertia, names = held_composite(broken, "link", welds)
+    turn = np.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    print(
+        f"link and arm: M {composite:.12g} kg (hand {mass:.12g}), I_zz {inertia[2, 2]:.12g} (hand {tensor[2, 2]:.12g})"
+    )
+    assert composite == pytest.approx(mass, rel=1e-12)
+    assert inertia == pytest.approx(turn.T @ tensor @ turn, rel=1e-12, abs=1e-15)
+    assert names == ("arm", "link")
+
+
+@pytest.mark.req("INT-030", "BLD-031", "ENG-035")
+def test_a_member_carried_by_a_breakable_fastening_sags_by_the_weld_static_figure() -> None:
+    # Statics of the weld (K x = F): the weld point (the link's com) sags g / w^2 (k = M w^2 against the composite's
+    # weight M g, the composite exact for the straight chain), and the moment M g d_x turns the link by theta = M g
+    # d_x / (I_zz w^2), so every point at horizontal distance x from the weld point drops g / w^2 + theta x more
+    # than on the rigid joint; the member's own elastic sag is the same in both runs (linear, theta ~ 1e-7). Node
+    # damping c = 2 k / omega_1 damps the arm's first mode critically (omega_1 = (1.875 / L)^2 sqrt(E I / (rho A)));
+    # after 3 s the slowest decay leaves below 1e-15 m of the transient, so the drops agree to 1e-12 m.
+    flexural = 6.9e10 * 2e-9
+    omega = (1.875 / 0.8) ** 2 * math.sqrt(flexural / (2700.0 * 1e-4))
+    damping = 2.0 * (flexural / 0.1) / omega
+    model = arm_on_post(damping)
+    mass, tensor, offset = arm_figures(model)
+    w = 2.0 * math.pi * 1000.0
+    theta = mass * 9.81 * offset[0] / (tensor[2, 2] * w * w)
+    tips = []
+    for breakable in (False, True):
+        payloads: dict[str, str] = {}
+        built = model
+        if breakable:
+            built, payloads = breakable_fastenings(model, ["arm_bolts"])
+        document = json.loads(prepare_model(built, None, 1e-3, payloads).model_json)
+        for entry in document["payloads"]:
+            entry["weld"] = weld_gains(built, "link", payloads, None, "arm_bolts")
+        adapter = core.make_physics_adapter("native")
+        adapter.load(core.PreparedModel(json.dumps(document), "", "1.0.0"), core.Rate(1000, 1))
+        for _ in range(3000):
+            adapter.step()
+        bodies = adapter.outputs().bodies
+        tips.append((np.asarray(bodies[1].position), np.asarray(bodies[2 + 7].position)))
+    weld = tips[1][0] - tips[0][0]
+    tip = tips[1][1] - tips[0][1]
+    link = next(body for body in model.bodies if body.name == "link")
+    point = np.array([0.0, -float(link.com[0]), 0.0])
+    sag = 9.81 / (w * w)
+    expected = sag + theta * (tips[0][1][0] - point[0])
+    print(f"link origin drop {-weld[1]:.6e} m (derived {sag:.6e}), last node {-tip[1]:.6e} m (derived {expected:.6e})")
+    assert -weld[1] == pytest.approx(sag, abs=1e-12)
+    assert -tip[1] == pytest.approx(expected, abs=1e-12)
 
 
 # ===== Limits table and lines ===========================================

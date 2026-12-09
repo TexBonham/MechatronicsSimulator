@@ -482,8 +482,10 @@ class CoreDriver:
             try:
                 model, welds = breakable_fastenings(model, sorted(integrity.fastener_break()))
                 payloads.update(welds)
+                listed = integrity.fastener_break()
+                named = {str(item.body_b): str(item.name) for item in model.fastenings if str(item.name) in listed}
                 for welded in sorted(welds):
-                    gains[welded] = weld_gains(model, welded, payloads, self._heaviest_payload())
+                    gains[welded] = weld_gains(model, welded, payloads, self._heaviest_payload(), named.get(welded))
             except BuildError as failure:
                 raise DriverError(str(failure)) from failure
         step = float(1 / config.physics_rate)

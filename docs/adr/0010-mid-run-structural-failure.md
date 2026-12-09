@@ -93,7 +93,9 @@ weld (ENG-035) and breaks it with a load release:
   its name, its children are unchanged, the held pair stays out of contact, and the run welds it to its parent with the
   adapter's payload weld given explicit gains (fix round M4-I6b, review blocker): the build computes the composite of
   everything the weld holds at the reference configuration (the held body, every body below it through any joint, every
-  body welded there, such as the case payload at its heaviest scheduled mass): mass M and inertia tensor I about the
+  body welded there, such as the case payload at its heaviest scheduled mass, every lumped member rooted there as the
+  engine builds it, every rope hung there with the body at its far end; a loop constraint or rope reaching outside the
+  subtree is a build error naming the fastening): mass M and inertia tensor I about the
   held body's centre of mass, where the weld acts. Translational k = M w^2, c = 2 M w; rotational K = I w^2, C = 2 I w
   (tensor-valued, in the held body's frame, turning with it); w = 2 pi 1000 rad/s from `WELD_FREQUENCY` in
   `mechsim/builder/breakable.py`, written into the native document's weld entry. Stated compliance: under the
@@ -102,8 +104,10 @@ weld (ENG-035) and breaks it with a load release:
   design load and under the breaking load. Approximate: the composite is taken at the reference configuration, so a
   subtree that moves far changes the true inertia (the weld is then not critically damped for it); a payload released
   mid-run leaves the weld overdamped; and the weld is a 1 kHz element at a 1 ms step (w h = 6.3): backward Euler damps
-  it, and its static deflection is the only resolved effect. The weld's own mass-and-frequency gains (the payload
-  default, ENG-035) stay for every other weld.
+  it, and its static deflection is the only resolved effect. The weld is block-diagonal (not proportional to the
+  composite's spatial inertia), so its coupled modes are damped at ratios down to 1 / sqrt(2): a step load overshoots
+  to at most 1 + e^(-pi / 2) = 1.208 times static in force, 4.3 % in position. The weld's own mass-and-frequency gains
+  (the payload default, ENG-035) stay for every other weld.
 - Fastener load: the tier 1 fastener load of a breakable fastening (and of any other fastening on the same held joint)
   now reads the weld's force, not a joint reaction: the fixed joint it held no longer exists.
 - Record: a held body is a free body welded as a payload, so it appears in the record's payload columns

@@ -99,19 +99,42 @@ def _rotation(q: Sequence[float]) -> np.ndarray:
     )
 
 
+def _point(model: PhysicsModel, body: str, local: Sequence[float]) -> np.ndarray:
+    origin, turn = _pose(model, body)
+    return np.asarray(origin, dtype=np.float64) + _rotation(turn) @ np.asarray([float(v) for v in local], np.float64)
+
+
+def _about(tensor: np.ndarray, mass: float, arm: np.ndarray) -> np.ndarray:
+    shifted: np.ndarray = tensor + mass * (float(arm @ arm) * np.eye(3) - np.outer(arm, arm))
+    return shifted
+
+
 def held_composite(
-    model: PhysicsModel, held: str, welds: Mapping[str, str], masses: Mapping[str, float] | None = None
+    model: PhysicsModel,
+    held: str,
+    welds: Mapping[str, str],
+    masses: Mapping[str, float] | None = None,
+    fastening: str | None = None,
 ) -> tuple[float, np.ndarray, tuple[str, ...]]:
     """The composite mass M (kg), inertia tensor (kg m^2, about the held body's centre of mass, in its body frame)
-    and body names of everything weld `held` carries at the reference configuration (every joint at zero): the held
-    body, every body below it through any joint, and every body welded (`welds`, welded body to carrier) to one of
-    those, with theirs, recursively. `masses` replaces a body's mass (its inertia scaled with it, as the engine's
-    mass change does)."""
+    and element names of everything weld `held` carries at the reference configuration (every joint at zero): the
+    held body; every body below it through any joint; every body welded (`welds`, welded body to carrier) to one of
+    those; every lumped member rooted on one of those, as the engine builds it (its massed span, [l / 2, L] for a
+    clamped root whose stub is the parent's, [0, L] for a pinned one, a uniform bar rho A s with m s^2 / 12 about the
+    two transverse axes and the segments' axial term 2 rho I s, exact for the straight chain; a roller end's mass at
+    x = L with its m l^2); every rope hung from one of those (mass mu L_rest uniform along the line between its end
+    points, m d d^T / 12 about its midpoint) and the body at its far end; recursively. `masses` replaces a body's
+    mass (its inertia scaled with it, as the engine's mass change does). Refused (`BuildError` naming `fastening` and
+    the element): a loop constraint or a rope joining the subtree to a body outside it, whose load the composite
+    cannot carry."""
+    label = fastening or held
     below: dict[str, list[str]] = {}
     for body in model.bodies:
         below.setdefault(str(body.parent), []).append(str(body.name))
     for child, carrier in welds.items():
         below.setdefault(str(carrier), []).append(str(child))
+    for rope in model.ropes:
+        below.setdefault(str(rope.from_body), []).append(str(rope.to_body))
     bodies = {str(body.name): body for body in model.bodies}
     given = dict(masses or {})
     position, orientation = _pose(model, held)
@@ -119,8 +142,6 @@ def held_composite(
     point = np.asarray(position, dtype=np.float64) + rotation @ np.asarray(
         [float(value) for value in bodies[held].com], dtype=np.float64
     )
-    mass = 0.0
-    tensor = np.zeros((3, 3), dtype=np.float64)
     seen: set[str] = set()
     pending = [held]
     while pending:
@@ -129,8 +150,27 @@ def held_composite(
             continue
         seen.add(name)
         pending.extend(below.get(name, []))
+    problems: list[str] = []
+    for constraint in model.constraints:
+        if (str(constraint.body_a) in seen) != (str(constraint.body_b) in seen):
+            problems.append(
+                f"fastener break: '{label}': the {constraint.type} constraint between '{constraint.body_a}' and "
+                f"'{constraint.body_b}' joins the held subtree to a body outside it"
+            )
+    for rope in model.ropes:
+        if str(rope.to_body) in seen and str(rope.from_body) not in seen:
+            problems.append(
+                f"fastener break: '{label}': rope '{rope.name}' pulls the held subtree from '{rope.from_body}', "
+                "outside it"
+            )
+    if problems:
+        raise BuildError(problems)
+    mass = 0.0
+    tensor = np.zeros((3, 3), dtype=np.float64)
+    names: list[str] = []
+    for name in sorted(seen):
         body = bodies[name]
-        origin, turn = _pose(model, name)
+        _, turn = _pose(model, name)
         r_body = _rotation(turn)
         i = body.inertia
         own = np.array(
@@ -141,16 +181,57 @@ def held_composite(
         if name in given:
             own = own * (given[name] / m)
             m = given[name]
-        com = np.asarray(origin, dtype=np.float64) + r_body @ np.asarray([float(v) for v in body.com], np.float64)
-        arm = com - point
         mass += m
-        tensor += r_body @ own @ r_body.T + m * (float(arm @ arm) * np.eye(3) - np.outer(arm, arm))
+        tensor += _about(r_body @ own @ r_body.T, m, _point(model, name, body.com) - point)
+        names.append(name)
+    for member in model.lumped_members:
+        if str(member.parent) not in seen:
+            continue
+        section = member.section
+        length = float(section.length)
+        step = length / int(member.segments)
+        start = 0.0
+        if member.root == "clamped":
+            start = 0.5 * step
+        span = length - start
+        rho = float(section.density)
+        m = rho * float(section.area) * span
+        _, turn = _pose(model, str(member.parent))
+        r_member = _rotation(turn) @ _rotation(member.orientation)
+        root = _point(model, str(member.parent), member.position)
+        own = np.diag([2.0 * rho * float(section.second_moment_of_area) * span, m * span**2 / 12.0, m * span**2 / 12.0])
+        centroid = root + r_member @ np.array([0.5 * (start + length), 0.0, 0.0])
+        mass += m
+        tensor += _about(r_member @ own @ r_member.T, m, centroid - point)
+        if member.end != "free":
+            roller = float(member.roller_mass_fraction) * rho * float(section.area) * length
+            mass += roller
+            tensor += _about(
+                roller * step * step * np.eye(3), roller, root + r_member @ np.array([length, 0.0, 0.0]) - point
+            )
+        names.append(str(member.name))
+    for rope in model.ropes:
+        if str(rope.from_body) not in seen:
+            continue
+        top = _point(model, str(rope.from_body), rope.from_point)
+        bottom = _point(model, str(rope.to_body), rope.to_point)
+        line = bottom - top
+        m = float(rope.mass_per_length) * float(rope.rest_length)
+        mass += m
+        tensor += _about(
+            m / 12.0 * (float(line @ line) * np.eye(3) - np.outer(line, line)), m, 0.5 * (top + bottom) - point
+        )
+        names.append(str(rope.name))
     local = rotation.T @ tensor @ rotation
-    return mass, 0.5 * (local + local.T), tuple(sorted(seen))
+    return mass, 0.5 * (local + local.T), tuple(sorted(names))
 
 
 def weld_gains(
-    model: PhysicsModel, held: str, welds: Mapping[str, str], masses: Mapping[str, float] | None = None
+    model: PhysicsModel,
+    held: str,
+    welds: Mapping[str, str],
+    masses: Mapping[str, float] | None = None,
+    fastening: str | None = None,
 ) -> dict[str, Any]:
     """The weld entry of a breakable fastening's held body (the native document's `payloads[].weld`): w = 2 pi
     `WELD_FREQUENCY`, translational k = M w^2 and c = 2 M w, rotational K = I w^2 and C = 2 I w with the composite
@@ -158,7 +239,7 @@ def weld_gains(
     `masses` gives a payload whose mass a fault changes mid-run its heaviest scheduled mass, so the weld is critical
     at the heaviest load it holds and overdamped (smaller sag, never less stable) below it; a payload released
     mid-run stays in the composite on the same rule."""
-    mass, inertia, _ = held_composite(model, held, welds, masses)
+    mass, inertia, _ = held_composite(model, held, welds, masses, fastening)
     w = 2.0 * math.pi * WELD_FREQUENCY
     return {
         "frequency": WELD_FREQUENCY,
