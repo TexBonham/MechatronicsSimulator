@@ -28,7 +28,8 @@ import numpy as np
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
 from mechsim.builder.breakable import breakable_fastenings, weld_gains
-from mechsim.builder.payload import with_payload
+from mechsim.builder.drag import payload_note
+from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
@@ -523,6 +524,7 @@ class CoreDriver:
         self._runner: RunnerState | None = None
         self.labels: dict[str, str] = {}
         self._payload: tuple[str, str, float, bool] | None = None
+        self._payload_drag = True
         self._physics_faults: list[ScheduledFault] = []
         self._freezes: list[ScheduledFault] = []
 
@@ -588,9 +590,11 @@ class CoreDriver:
         """The case payload becomes a neutral body (BLD-036) on `initial_state.payload.body`; a case that attaches
         none gets no body, and a load cell reading a payload then has no target and reads zero (A4)."""
         self._payload = None
+        self._payload_drag = True
         if state.payload is not None and state.payload.attached:
             name = self._payload_name()
             self._payload = (name, str(state.payload.body), _si(state.payload.mass, "payload"), True)
+            self._payload_drag = state.payload.drag is None
         starts: dict[str, float] = {}
         for joint in state.joints:
             if _si(joint.velocity, joint.joint) != 0.0:
@@ -656,9 +660,11 @@ class CoreDriver:
                 fitting, line = self._fitting(rope.name, name)
                 fitting_lines = (line,)
             try:
-                model = with_payload(model, name, carrier, mass, fixed, rope, self._starts, fitting)
+                model = with_payload(model, name, carrier, mass, fixed, rope, self._starts, fitting, self._payload_drag)
             except BuildError as failure:
                 raise DriverError(str(failure)) from failure
+            if self._payload_drag and model.air_density is not None:
+                fitting_lines = (*fitting_lines, payload_note(name, PAYLOAD_EDGE))
             if not fixed:
                 payloads[name] = carrier
         gains: dict[str, dict[str, Any]] = {}

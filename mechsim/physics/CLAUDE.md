@@ -9,9 +9,10 @@ Names `^[a-z][a-z0-9_]*$` (catalog pattern); "world" reserved.
 
 | Name | Does |
 |---|---|
-| `PhysicsModel` | schema_version 1, design (name, semver, blob), gravity, run, world_shapes, contacts, bodies (min 1), constraints, lumped_members, transmissions, signals, structural_members, ropes, fastenings; `fastening_index(name)` |
+| `PhysicsModel` | schema_version 1, design (name, semver, blob), gravity, run, world_shapes, contacts, bodies (min 1), constraints, lumped_members, transmissions, signals, structural_members, ropes, fastenings, `air_density` (optional, > 0; drag data without it is an error naming the owner), `wind` (m/s, default 0); `fastening_index(name)` |
 | `RunConfig` | step 1 ms, iteration_cap 50, projection 3, drift 1e-6 m/rad, symmetry and unit-quaternion 1e-12, velocity tolerance 1e-9 m/s and rad/s (engine takes one) |
-| `Body` | mass > 0, com, PSD `InertiaTensor` about com, material, parent, `Joint`, shapes (no plane), catalog_part |
+| `Body` | mass > 0, com, PSD `InertiaTensor` about com, material, parent, `Joint`, shapes (no plane), catalog_part, `drag` |
+| `Drag` | ENG-053: shape area/sphere/box/cylinder, coefficient > 0, exactly its shape's fields (`DRAG_SHAPE_FIELDS`: area; radius; face_areas; diameter, length), orientation (drag frame in the body); needs `PhysicsModel.air_density` |
 | `Joint` | six types; position, orientation (w-first), axis; `linear`/`angular` empty or exact per `DOF_COUNTS`; spherical, free: no stiffness, rest, limits |
 | Shapes (`shape`) | sphere, capsule, box, cylinder, convex_hull (spans a volume), plane (world only) |
 | `ContactModel` | default stiffness, damping, friction; material-pair overrides; body-pair exclusions |
@@ -20,7 +21,7 @@ Names `^[a-z][a-z0-9_]*$` (catalog pattern); "world" reserved.
 | Transmissions (`type`) | belt_pulley, lead_screw, gear_pair; shaft revolute, driven per `DRIVEN_JOINT_TYPES`; slip 0; `damping` at the output, default 0 (N s/m prismatic, N m s/rad revolute; PHY-037) |
 | `SignalInterface` | load_torque_joints, pose_bodies, drive_joints (revolute/prismatic joints the signal layer may drive besides shaft joints, PHY-034) |
 | `StructuralMember` | section, material, supports (min 1, within L), fasteners (opaque), `mounts` (fixed joints on the member, BLD-008) |
-| `Rope` | ADR 0016 lumped chain (BLD-032): name, from_body/from_point, to_body/to_point ("world" allowed, not the same body), segments >= 1, axial_stiffness EA (N), damping (strain-rate, N s), mass_per_length (kg/m), rest_length, optional breaking_tension (absent: never snaps, ruling 19), `payload` (default false: true when to_body is the case payload the design names, DES-050; never the world end); shares the element namespace; element kind `rope` |
+| `Rope` | ADR 0016 lumped chain (BLD-032): name, from_body/from_point, to_body/to_point ("world" allowed, not the same body), segments >= 1, axial_stiffness EA (N), damping (strain-rate, N s), mass_per_length (kg/m), rest_length, optional breaking_tension (absent: never snaps, ruling 19), `payload` (default false: true when to_body is the case payload the design names, DES-050; never the world end), optional `drag_coefficient` with `diameter` (both or neither, ENG-053); shares the element namespace; element kind `rope` |
 | `Fastening` | BLD-031: name, kind `mount` (a fixed joint, named after it) or `fastener` (a body's fastener entry), body_a, body_b, the held `joint`; own namespace; addressed by index (`fastening_index`), not an element kind |
 | `from_yaml`, `to_yaml`, `schema_text` | load, deterministic dump, JSON Schema with `$schema`/`$id` |
 
@@ -37,11 +38,11 @@ Regenerate after any model change: `uv run python -m mechsim.physics.neutral --w
 | Run configuration | neutral.py | 183 |
 | Joints | neutral.py | 213 |
 | Bodies and collision shapes | neutral.py | 301 |
-| Constraints | neutral.py | 428 |
-| Contacts | neutral.py | 458 |
-| Lumped members | neutral.py | 483 |
-| Transmissions | neutral.py | 550 |
-| Ropes and fastenings | neutral.py | 601 |
-| Signals and structural members | neutral.py | 635 |
-| Physics model | neutral.py | 679 |
-| Files and schema | neutral.py | 847 |
+| Constraints | neutral.py | 469 |
+| Contacts | neutral.py | 499 |
+| Lumped members | neutral.py | 524 |
+| Transmissions | neutral.py | 591 |
+| Ropes and fastenings | neutral.py | 642 |
+| Signals and structural members | neutral.py | 687 |
+| Physics model | neutral.py | 731 |
+| Files and schema | neutral.py | 910 |

@@ -15,6 +15,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Eigen.cmake)
 add_library(mechsim_engine
     src/collision.cpp
     src/contact.cpp
+    src/drag.cpp
     src/engine_error.cpp
     src/lumped_beam.cpp
     src/member_loads.cpp
@@ -37,6 +38,7 @@ add_executable(mechsim_engine_tests
     tests/test_constraints.cpp
     tests/test_contact.cpp
     tests/test_contact_manifold.cpp
+    tests/test_drag.cpp
     tests/test_energy.cpp
     tests/test_errors.cpp
     tests/test_free_joint.cpp
@@ -92,6 +94,7 @@ add_executable(mechsim_engine_reference
     tests/test_reference_belt.cpp
     tests/test_reference_buckling.cpp
     tests/test_reference_contact.cpp
+    tests/test_reference_drag.cpp
     tests/test_reference_free_joint.cpp
     tests/test_reference_members.cpp
     tests/test_reference_pendulum.cpp

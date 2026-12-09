@@ -398,8 +398,48 @@ class Plane(_Shape):
 Shape = Annotated[Sphere | Capsule | Box | Cylinder | ConvexHull | Plane, Field(discriminator="shape")]
 
 
+DRAG_SHAPE_FIELDS: dict[str, tuple[str, ...]] = {
+    "area": ("area",),
+    "sphere": ("radius",),
+    "box": ("face_areas",),
+    "cylinder": ("diameter", "length"),
+}
+
+
+class Drag(_Model):
+    """Quadratic air drag data (ENG-053, BLD-042): coefficient C_d and either a scalar reference `area` or a shape whose
+    projected area follows the direction of the relative velocity, evaluated in the drag frame (the body frame turned
+    by `orientation`): sphere `radius` (pi r^2); box `face_areas` normal to the frame's x, y and z axes (sum of
+    abs(u_i) A_i); cylinder `diameter`, `length` along the frame's z axis (d l sin theta + (pi d^2 / 4) abs(cos theta)).
+    Exactly the fields of its shape are given. Acts at the body's centre of mass."""
+
+    shape: Literal["area", "sphere", "box", "cylinder"]
+    coefficient: PositiveNumber
+    area: PositiveArea | None = None
+    radius: PositiveLength | None = None
+    face_areas: tuple[PositiveArea, PositiveArea, PositiveArea] | None = None
+    diameter: PositiveLength | None = None
+    length: PositiveLength | None = None
+    orientation: Quaternion = _IDENTITY
+
+    @model_validator(mode="after")
+    def _fields_of_shape(self) -> Drag:
+        wanted = DRAG_SHAPE_FIELDS[self.shape]
+        problems: list[str] = []
+        for field in ("area", "radius", "face_areas", "diameter", "length"):
+            given = getattr(self, field) is not None
+            if field in wanted and not given:
+                problems.append(f"a {self.shape} drag needs '{field}'")
+            if field not in wanted and given:
+                problems.append(f"a {self.shape} drag takes no '{field}'")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
+
 class Body(_Model):
-    """Rigid body. `parent` is "world" or a body listed earlier; a body without a joint is unconstrained."""
+    """Rigid body. `parent` is "world" or a body listed earlier; a body without a joint is unconstrained. `drag`
+    (ENG-053) needs the model's `air_density`."""
 
     name: Name
     mass: PositiveMass
@@ -410,6 +450,7 @@ class Body(_Model):
     joint: Joint | None = None
     shapes: tuple[Shape, ...] = ()
     catalog_part: Name | None = None
+    drag: Drag | None = None
 
     @model_validator(mode="after")
     def _complete(self) -> Body:
@@ -621,6 +662,14 @@ class Rope(_Model):
     rest_length: PositiveLength
     breaking_tension: PositiveForce | None = None
     payload: bool = False
+    drag_coefficient: PositiveNumber | None = None
+    diameter: PositiveLength | None = None
+
+    @model_validator(mode="after")
+    def _drag_pair(self) -> Rope:
+        if (self.drag_coefficient is None) != (self.diameter is None):
+            raise ValueError(f"rope '{self.name}': drag needs both drag_coefficient and diameter (ENG-053)")
+        return self
 
 
 class Fastening(_Model):
@@ -709,6 +758,8 @@ class PhysicsModel(_Model):
     structural_members: tuple[StructuralMember, ...] = ()
     ropes: tuple[Rope, ...] = ()
     fastenings: tuple[Fastening, ...] = ()
+    air_density: PositiveDensity | None = None
+    wind: tuple[Velocity, Velocity, Velocity] = (0.0, 0.0, 0.0)
 
     def fastening_index(self, name: str) -> int:
         """The index of the named mount or fastener set, the handle an adapter disables it by (BLD-031)."""
@@ -729,6 +780,13 @@ class PhysicsModel(_Model):
         element_names += [rope.name for rope in self.ropes]
         for name in _duplicates(element_names):
             problems.append(f"duplicate name '{name}'")
+        if self.air_density is None:
+            for body in self.bodies:
+                if body.drag is not None:
+                    problems.append(f"body '{body.name}' has drag data but the model states no air_density (ENG-053)")
+            for rope in self.ropes:
+                if rope.drag_coefficient is not None:
+                    problems.append(f"rope '{rope.name}' has drag data but the model states no air_density (ENG-053)")
         if WORLD in element_names:
             problems.append(f"name '{WORLD}' is reserved")
         for name in _duplicates(member.name for member in self.structural_members):

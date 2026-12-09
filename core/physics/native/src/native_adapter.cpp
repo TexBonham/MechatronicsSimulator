@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -19,6 +21,7 @@
 
 #include "json.hpp"
 #include "mechsim/engine/contact.hpp"
+#include "mechsim/engine/drag.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/integrator.hpp"
@@ -41,7 +44,7 @@ using kernel::AdapterError;
 // Mirrored by mechsim/physics/native/translate.py SUPPORTED_ELEMENTS (tests/unit/test_native_translation.py checks).
 namespace {
 
-constexpr std::array<std::string_view, 21> supported_kinds{
+constexpr std::array<std::string_view, 22> supported_kinds{
     "body",
     "joint.revolute",
     "joint.prismatic",
@@ -63,6 +66,7 @@ constexpr std::array<std::string_view, 21> supported_kinds{
     "transmission.lead_screw",
     "transmission.gear_pair",
     "rope",
+    "drag",
 };
 // ===== End supported elements ===========================================
 
@@ -400,6 +404,70 @@ struct NativeAdapter::Engine {
 
 namespace {
 
+// ENG-053: present only on a body with drag data, so a document without drag reads as before.
+eng::Drag parse_drag(const json::Value& d, const std::string& body) {
+    eng::Drag drag;
+    drag.shape = eng::drag_shape(d.at("shape").string("drag shape"));
+    drag.coefficient = d.at("coefficient").number("drag coefficient");
+    drag.orientation = quat(d.at("orientation"), "drag orientation");
+    switch (drag.shape) {
+        case eng::DragShape::Area:
+            drag.area = d.at("area").number("drag area");
+            break;
+        case eng::DragShape::Sphere:
+            drag.radius = d.at("radius").number("drag radius");
+            break;
+        case eng::DragShape::Box:
+            drag.face_areas = vec3(d.at("face_areas"), "drag face_areas");
+            break;
+        case eng::DragShape::Cylinder:
+            drag.diameter = d.at("diameter").number("drag diameter");
+            drag.length = d.at("length").number("drag length");
+            break;
+        case eng::DragShape::None:
+            throw json::ParseError("body '" + body + "': drag without a shape");
+    }
+    return drag;
+}
+
+// ENG-054 limit: the static start refuses a stiff rope under a side load (its geometric stiffness T / d reads within
+// the difference noise), so drag in a wind on a rope or a body it hangs is refused by name here rather than as "no
+// stiffness holds it".
+void refuse_static_start_rope_drag(const eng::MultibodyModel& model, const eng::Rope& rope, std::size_t index,
+                                   bool static_start) {
+    if (!static_start || model.wind.isZero(0.0)) {
+        return;
+    }
+    std::string what;
+    if (rope.drag_coefficient > 0.0) {
+        what = "air drag";
+    }
+    for (const Eigen::Index end : {rope.from_body, rope.to_body}) {
+        if (end >= 0 && model.bodies[static_cast<std::size_t>(end)].drag.shape != eng::DragShape::None) {
+            if (!what.empty()) {
+                what += " and ";
+            }
+            what += "a hung body with air drag ('" + model.bodies[static_cast<std::size_t>(end)].name + "')";
+        }
+    }
+    if (what.empty()) {
+        return;
+    }
+    const auto label = [&model](Eigen::Index body) {
+        if (body < 0) {
+            return std::string("world");
+        }
+        return "body '" + model.bodies[static_cast<std::size_t>(body)].name + "'";
+    };
+    std::ostringstream wind;
+    wind << std::setprecision(17) << "(" << model.wind.x() << ", " << model.wind.y() << ", " << model.wind.z()
+         << ") m/s";
+    throw AdapterError(0, "load: rope " + std::to_string(index) + " (from " + label(rope.from_body) + " to " +
+                              label(rope.to_body) + ") has " + what + " in the wind " + wind.str() +
+                              " and the run requests a static start: the static start does not hold a rope under a "
+                              "side load (ENG-054); drop the static start, the wind or the rope's drag (ENG-053)");
+}
+
 void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
     for (const json::Value& b : doc.at("bodies").array("bodies")) {
         eng::Body body;
@@ -451,6 +519,9 @@ void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
             if (!upper[k].is_null()) {
                 body.joint.upper = Eigen::VectorXd::Constant(1, upper[k].number("joint upper"));
             }
+        }
+        if (b.has("drag")) {
+            body.drag = parse_drag(b.at("drag"), body.name);
         }
         model.bodies.push_back(std::move(body));
     }
@@ -552,6 +623,10 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
 
         eng::MultibodyModel& model = e->model;
         model.gravity = vec3(doc.at("gravity"), "gravity");
+        if (doc.has("air_density")) {
+            model.air_density = doc.at("air_density").number("air_density");
+            model.wind = vec3(doc.at("wind"), "wind");
+        }
         parse_bodies(doc, model);
         const std::size_t doc_bodies = model.bodies.size();
         const int neutral = doc.at("neutral_bodies").integer("neutral_bodies");
@@ -682,6 +757,11 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                 }
                 rope.attachment_damping = r.at("attachment_damping").number("rope attachment_damping");
                 rope.attachment_friction = r.at("attachment_friction").number("rope attachment_friction");
+                if (r.has("drag_coefficient")) {
+                    rope.drag_coefficient = r.at("drag_coefficient").number("rope drag_coefficient");
+                    rope.diameter = r.at("diameter").number("rope diameter");
+                }
+                refuse_static_start_rope_drag(model, rope, model.ropes.size(), e->static_start->requested);
                 const Eigen::Vector3d from_world = world(rope.from_body, rope.from_point);
                 const Eigen::Vector3d to_world = world(rope.to_body, rope.to_point);
                 eng::add_rope(model, rope, from_world, to_world);

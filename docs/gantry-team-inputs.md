@@ -193,3 +193,17 @@ lift carriage, each shaft on its mount) are not judged, by the rule.
 
 The G1 to G4 runs at the gate used the placeholders above, so values can be replaced one at a time and re-run with
 `uv run mechsim suite test_cases/gantry --design designs/gantry/design.yaml`.
+
+## Air drag values (briefs M4-E13, M4-E13b; owner ruling M4-5)
+
+Proposed; the owner confirms at the gate. None of these values has been checked against a source in this repository:
+the sources named are candidates, not read.
+
+| Value | Where | Candidate sources (not read) |
+|---|---|---|
+| Sphere C_d 0.47, Reynolds number 1e3 to 2e5 | `mechsim/builder/drag.py` `DEFAULT_COEFFICIENTS`, `REYNOLDS_RANGES`; BLD-042 | Hoerner, Fluid-Dynamic Drag, chapter 3; White, Fluid Mechanics, table 7.3 |
+| Box C_d 1.05 (face-on cube, used for every direction), Reynolds number 1e4 to 1e6 | same; BLD-042; the case payload (BLD-036) | Hoerner, chapter 3; White, table 7.3 |
+| Cylinder C_d 1.2 (long cylinder in cross flow), Reynolds number 1e3 to 2e5 | same; BLD-042 | White, table 7.3; Schlichting |
+| Rope segment C_d 1.2 (default), Reynolds number 1e3 to 2e5; a thin rope at Reynolds number 20 to 200 reads 1.3 to above 2 | `ROPE_COEFFICIENT`; BLD-042 | Tritton 1959 (cylinders at Reynolds numbers 20 to 200); Schlichting |
+| Air kinematic viscosity nu 1.5e-5 m^2/s (near 20 C) | `AIR_KINEMATIC_VISCOSITY`; BLD-042 | White, Fluid Mechanics (property tables) |
+| Rope diameters 3 mm (`rope_3mm_steel_generic`), 1.5875 mm (`rope_1_16in_7x19_304`) | `mechsim/library/catalog/rope.yaml`; LIB-020 | the parts' nominal sizes |

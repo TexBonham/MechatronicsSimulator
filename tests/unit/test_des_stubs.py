@@ -46,20 +46,6 @@ def test_des_023() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-048")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_048() -> None:
-    """The environment states the air density for drag; absent, no drag is modelled."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("DES-049")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_049() -> None:
-    """A body or a rope may declare drag data or a shape to derive it from; absent, no drag acts on it."""
-    raise NotImplementedError
-
-
 @pytest.mark.req("DES-052")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_052() -> None:

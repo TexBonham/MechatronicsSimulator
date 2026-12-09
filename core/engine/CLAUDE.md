@@ -21,6 +21,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
+| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag` (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
 | `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054; neutrality in the constrained tangent, brief M4-E11f) |
 
 ## DynamicsProvider hooks
@@ -57,7 +58,7 @@ velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to 
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
 row's lambda drops. An element the tier does not carry (contact pair, joint limit, lock row, rope, efficiency below one,
-carried joint, joint friction) is `InvalidConfigError` at configuration (`make_integrator(config, provider)`) and each
+carried joint, joint friction, air drag) is `InvalidConfigError` at configuration (`make_integrator(config, provider)`) and each
 step until E12b; E12b hooks its coupled solve after the smooth saddle point, before the
 position update (`generalized_alpha.cpp`, the `solve_saddle` call on rows_p). Cost: two evaluations, rows at three
 configurations, one LU of S per step.
@@ -78,6 +79,12 @@ lower == upper locks; else InvalidModelError naming the body). Every row J = s e
 anticipatory s v >= -max(gap, 0) / h (gap at step start), after the loop rows in each sweep, joint order; a binding row sets
 v_k to its target exactly; no position projection for limits. Start coordinate past a bound by more than the drift
 threshold: InvalidModelError. `JointOutput.limit_force` = s lambda / h; `limit_overshoot` round-off pass.
+Air drag (ENG-053, section Air drag, `drag.hpp`): `MultibodyModel::air_density` (0: none; drag data without it, or
+negative or non-finite: InvalidModelError naming the owner), `wind`; `Body::drag`; `Rope::drag_coefficient`, `diameter`
+(both or neither). `add_drag_terms` after the ropes: k = c(A(u_s)) abs(u_s), f -= k J^T u_s, D += k J^T J at the com
+(J the point Jacobian: world com velocity, a Free body included); a rope segment's cross flow at its mid point, J_m =
+(J_a + J_b) / 2, D += k J_m^T P J_m. Recorded reactions take the start-of-step drag (`drag_cache_`). Static start reads
+it through `evaluate` (wind only). Tier: refused by name ("air drag of ...").
 Joint friction (ENG-014, ruling 38): `Joint.friction` per DOF (Revolute, Prismatic, Planar), `add_joint_friction`:
 c = F / max(|v_start|, `friction_slip_threshold`), f -= c v, D += c; creep v_s L / F published as `friction_creep`.
 Drive (ENG-051, ruling 42): `set_joint_drive(joint, dof, rest, stiffness, damping)` stores `drive_*_` per DOF, added
@@ -269,12 +276,13 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Construction | src/multibody_provider.cpp | 313 |
 | Kinematics | src/multibody_provider.cpp | 408 |
 | Dynamics | src/multibody_provider.cpp | 480 |
-| Transmissions | src/multibody_provider.cpp | 817 |
-| Constraints | src/multibody_provider.cpp | 996 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1251 |
+| Transmissions | src/multibody_provider.cpp | 819 |
+| Constraints | src/multibody_provider.cpp | 998 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1253 |
 | Static start | src/static_start.cpp | 168 |
-| Inputs and outputs | src/multibody_provider.cpp | 2756 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3255 |
+| Air drag | src/multibody_provider.cpp | 2758 |
+| Inputs and outputs | src/multibody_provider.cpp | 2857 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3359 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |

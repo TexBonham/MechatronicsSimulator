@@ -318,6 +318,7 @@ MultibodyProvider::MultibodyProvider(MultibodyModel model, MultibodyConfig confi
     if (!model_.gravity.allFinite()) {
         throw InvalidModelError(0.0, "gravity is not finite");
     }
+    validate_drag_model();
     const Eigen::Index n = count(model_.bodies.size());
     for (Eigen::Index i = 0; i < n; ++i) {
         const Body& body = at(model_.bodies, i);
@@ -590,6 +591,7 @@ void MultibodyProvider::evaluate(double t, const Eigen::VectorXd& q, const Eigen
     add_joint_friction(v, terms);
     add_transmission_terms(q, v, terms);
     add_rope_terms(kin, terms);
+    add_drag_terms(kin, v, terms);
     try {
         contact_cache_ = add_contact_terms(kin, v, terms);
     } catch (const SolverNonConvergenceError& error) {
@@ -2753,6 +2755,105 @@ void MultibodyProvider::set_rope_rest_length(Eigen::Index rope, double length) {
     at(rope_rest_, rope) = length;
 }
 
+// ===== Air drag ==========================================================
+
+// ENG-053; the law, the frozen-magnitude form and the rope lumping are derived in drag.hpp.
+void MultibodyProvider::validate_drag_model() const {
+    const double rho = model_.air_density;
+    if (!std::isfinite(rho) || rho < 0.0) {
+        throw InvalidModelError(0.0, "air density must be finite and not negative (ENG-053)");
+    }
+    if (!model_.wind.allFinite()) {
+        throw InvalidModelError(0.0, "wind is not finite");
+    }
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Body& body = at(model_.bodies, i);
+        validate_drag(body.drag, body_label(i) + body.name);
+    }
+    const std::vector<std::string> owners = drag_owners();
+    if (!owners.empty() && !(rho > 0.0)) {
+        throw InvalidModelError(0.0, owners.front() + " has drag data but the model states no air density (ENG-053)");
+    }
+}
+
+std::vector<std::string> MultibodyProvider::drag_owners() const {
+    std::vector<std::string> out;
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        if (at(model_.bodies, i).drag.shape != DragShape::None) {
+            out.push_back(body_label(i) + at(model_.bodies, i).name);
+        }
+    }
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        if (at(model_.ropes, r).drag_coefficient > 0.0) {
+            out.push_back("rope " + std::to_string(r));
+        }
+    }
+    return out;
+}
+
+void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const {
+    drag_cache_.clear();
+    const double rho = model_.air_density;
+    if (!(rho > 0.0)) {
+        return;
+    }
+    const Eigen::Vector3d& wind = model_.wind;
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Body& body = at(model_.bodies, i);
+        if (body.drag.shape == DragShape::None) {
+            continue;
+        }
+        const Transform& x = at(kin.world, i);
+        const Eigen::Vector3d point = world_point(x, body.com);
+        const Eigen::MatrixXd j = point_jacobian(kin, i, point);
+        const Eigen::Vector3d relative = (j * v) - wind;
+        const double speed = relative.norm();
+        if (!(speed > 0.0)) {
+            continue;
+        }
+        const Eigen::Vector3d direction = body.drag.orientation.conjugate() * (x.rotation * (relative / speed));
+        const double k = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
+        terms.force -= k * (j.transpose() * relative);
+        terms.damping += k * (j.transpose() * j);
+        drag_cache_.push_back(DragRecord{i, point, -k * relative});
+    }
+    const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const Rope& rope = at(model_.ropes, r);
+        if (!(rope.drag_coefficient > 0.0)) {
+            continue;
+        }
+        const std::vector<RopePoint> points = rope_points(kin, r, true);
+        const double l = at(rope_rest_, r) / rope.segments;
+        for (Eigen::Index s = 0; s < rope.segments; ++s) {
+            if (s == rope.segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
+            }
+            const RopePoint& a = at(points, s);
+            const RopePoint& b = at(points, s + 1);
+            Eigen::Vector3d n = b.position - a.position;
+            if (n.norm() > 0.0) {
+                n.normalize();
+            }
+            const Eigen::Matrix3d across = identity - (n * n.transpose());
+            const Eigen::Vector3d relative = across * ((0.5 * (a.velocity + b.velocity)) - wind);
+            const double speed = relative.norm();
+            if (!(speed > 0.0)) {
+                continue;
+            }
+            const double k = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
+            const Eigen::MatrixXd mid = 0.5 * (a.jacobian + b.jacobian);
+            terms.force -= k * (mid.transpose() * relative);
+            terms.damping += k * (mid.transpose() * across * mid);
+            for (const RopePoint* end : {&a, &b}) {
+                if (end->body >= 0) {
+                    drag_cache_.push_back(DragRecord{end->body, end->position, -0.5 * k * relative});
+                }
+            }
+        }
+    }
+}
+
 // ===== Inputs and outputs ================================================
 
 void MultibodyProvider::set_generalized_forces(const Eigen::VectorXd& tau) {
@@ -3052,6 +3153,9 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
         if (c.body_b >= 0) {
             at(external, c.body_b) += to_body(at(kin.world, c.body_b), c.point, Eigen::Vector3d::Zero(), -c.force);
         }
+    }
+    for (const DragRecord& d : drag_cache_) {
+        at(external, d.body) += to_body(at(kin.world, d.body), d.point, Eigen::Vector3d::Zero(), d.force);
     }
     for (std::size_t i = 0; i < payload_cache_.size(); ++i) {
         const PayloadOutput& p = payload_cache_[i];
@@ -3357,6 +3461,9 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     }
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         out.push_back("rope " + std::to_string(r) + " (taut-set transitions)");
+    }
+    for (const std::string& owner : drag_owners()) {
+        out.push_back("air drag of " + owner);
     }
     for (const CarriedJoint& joint : carried_) {
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +

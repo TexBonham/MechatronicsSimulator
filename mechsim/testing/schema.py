@@ -377,6 +377,11 @@ class Payload(StrictModel):
     attached: bool
     body: Name | None = None
     mass: Mass | None = None
+    drag: Literal["none"] | None = Field(
+        default=None,
+        description="'none': the payload carries no air drag; absent: with the design's air density it carries its "
+        "box's drag (BLD-036, BLD-042)",
+    )
 
     @model_validator(mode="after")
     def _attached_needs_body_and_mass(self) -> Payload:
@@ -387,6 +392,8 @@ class Payload(StrictModel):
                 raise ValueError(f"payload mass must be positive, got {self.mass}")
         elif self.body is not None or self.mass is not None:
             raise ValueError("a payload that is not attached takes no body or mass")
+        elif self.drag is not None:
+            raise ValueError("a payload that is not attached takes no drag")
         return self
 
 

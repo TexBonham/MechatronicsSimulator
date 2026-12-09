@@ -212,6 +212,17 @@
           ],
           "default": null
         },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BodyDrag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "fasteners": {
           "items": {
             "$ref": "#/$defs/Fastener"
@@ -332,6 +343,48 @@
         "geometry"
       ],
       "title": "Body",
+      "type": "object"
+    },
+    "BodyDrag": {
+      "additionalProperties": false,
+      "description": "Air drag data (DES-049): absent fields are derived by the builder from the body's one primitive shape (BLD-042);\nan explicit `drag_coefficient` or `reference_area` wins over the shape's. Needs the environment's air density. The\ndefault coefficients (sphere 0.47, box 1.05, cylinder 1.2), their Reynolds ranges and the air's kinematic viscosity\n1.5e-5 m^2/s are proposed, placeholder, not sourced; the owner confirms at the gate (ruling M4-5).",
+      "properties": {
+        "drag_coefficient": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drag Coefficient"
+        },
+        "reference_area": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Area"
+        }
+      },
+      "title": "BodyDrag",
       "type": "object"
     },
     "Box": {
@@ -894,6 +947,24 @@
     "Environment": {
       "additionalProperties": false,
       "properties": {
+        "air_density": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "air density for drag (DES-048); absent: no drag is modelled",
+          "title": "Air Density"
+        },
         "ambient_temperature": {
           "anyOf": [
             {
@@ -935,6 +1006,33 @@
           "minItems": 3,
           "title": "Gravity",
           "type": "array"
+        },
+        "wind": {
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+                    "type": "string"
+                  },
+                  {
+                    "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+                    "type": "string"
+                  }
+                ]
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "uniform wind velocity, world frame (DES-048); absent: still air",
+          "title": "Wind"
         }
       },
       "required": [
@@ -2193,6 +2291,17 @@
       "additionalProperties": false,
       "description": "A rope from a catalog part of a rope type (LIB-020), emitted as a lumped chain (BLD-032, ADR 0016).",
       "properties": {
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RopeDrag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "from": {
           "$ref": "#/$defs/RopeEnd"
         },
@@ -2241,6 +2350,31 @@
         "to"
       ],
       "title": "Rope",
+      "type": "object"
+    },
+    "RopeDrag": {
+      "additionalProperties": false,
+      "description": "Air drag data of a rope (DES-049): each segment in cross flow at the part's diameter (LIB-020); the coefficient\ndefaults per BLD-042 to 1.2 (Reynolds number 1e3 to 2e5, nu 1.5e-5 m^2/s), proposed, placeholder, not sourced;\nthe owner confirms at the gate (ruling M4-5).",
+      "properties": {
+        "drag_coefficient": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drag Coefficient"
+        }
+      },
+      "title": "RopeDrag",
       "type": "object"
     },
     "RopeEnd": {

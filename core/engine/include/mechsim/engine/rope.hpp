@@ -88,6 +88,8 @@ struct Rope {
     double breaking_tension = std::numeric_limits<double>::infinity();  // N, > 0; infinity never snaps
     double attachment_damping = 0.0;                            // N m s/rad, finite, >= 0
     double attachment_friction = 0.0;                           // N m, finite, >= 0
+    double drag_coefficient = 0.0;                              // C_d in cross flow (ENG-053); 0 with diameter 0: none
+    double diameter = 0.0;                                      // m, for drag; both > 0 or both 0
     std::vector<Eigen::Index> nodes;                            // interior node bodies, from end first (add_rope)
 };
 
