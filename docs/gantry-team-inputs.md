@@ -79,7 +79,10 @@ team gives its own. Derivations in `test_cases/gantry/README.md`; the catalog's 
 | Rope | `rope_1_16in_7x19_304`: 2135 N, 0.011161 kg/m, EA 107.26 kN | 7x19 stainless table, https://cdn11.bigcommerce.com/s-11cqjpjngs/content/files/WireRopeStainless.pdf: 1/16 in, 480 lb (302/304), 0.75 lb/100 ft (publisher not named); Lexco stretch guide, https://www.lexcocable.com/resources/downloads/wire-rope-stretch-guide/: "E = (W x G) / D2", 7x19 302/304 SST G = .0000162 | replaceable; damping, length, end fitting placeholder |
 | Load cell | `tal220b_5kg`: 1.0 mV/V, 5 V, overload 73.575 N | TAL220B, https://cdn.sparkfun.com/assets/e/5/f/5/6/TAL220B.pdf: "rated output mV/V 1.0 ± 0.1", "excitation voltage 3~10", "safe overload 120", "ultimate overload 150" | replaceable; mass, resolution placeholder |
 | Load amplifier | `avia_hx711_class`: gain 128 (design 483.398, see README), 80 SPS, 5 V | HX711, https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/73/HX711.pdf: "gain of 128 or 64 ... ±20mV or ±40mV ... 5V", "Selectable 10SPS or 80SPS", settling 400 / 50 ms | replaceable; bandwidth, output full scale, mass, current placeholder |
-| Fasteners | 8.23 kN per mount (one M5 8.8) | Engineering ToolBox ISO 898-1, https://www.engineeringtoolbox.com/metric-bolts-minimum-ultimate-tensile-proof-loads-d_2026.html: M5, 14.2 mm², proof 8230 N, ultimate 11350 N | replaceable; count owed |
+| Fasteners | 8.23 kN per mount (one M5 8.8) | Engineering ToolBox ISO 898-1, https://www.engineeringtoolbox.com/metric-bolts-minimum-ultimate-tensile-proof-loads-d_2026.html: M5, 14.2 mm², proof 8230 N, ultimate 11350 N | replaceable; count owed; the same row is now catalog part `iso898_8_8_m5` of the ISO 898-1 table (M3 to M10, classes 4.6 to 12.9, `mechsim/library/catalog/fastener_grade.yaml`, brief M4-B1); `integrity.yaml` keeps the explicit 8.23 kN |
+| Carriage bearings (x_axis, y_axis, lift_axis) | `ooznest_vslot_wheel_625_2rs`: C 1472.36 N, C0 542.68 N, two per V-slot wheel, four wheels per axis (24 bearings) | Ooznest wheel bearing (625-2RS), https://ooznest.co.uk/wheel-bearing: "Static radial load rating 542.68 N", "Dynamic radial load rating 1472.36 N"; wheel drawing (VSW), https://plytix-files.com/api/v1.1/file/public_files/pim/assets/8f/b1/02/66/6602b18f974b5800018ecc4d/texts/a1/dd/35/68/6835dda1689258bfa46eca47/V-Slot%20Wheel%20-%20Drawing.pdf: crest 23.9 mm, chamfer root 19.6 mm, width 10.2 mm | replaceable; rolling diameter 21.75 mm (chamfer mid diameter, not stated) placeholder; ISO 281 factors e, X, Y from Schaeffler's deep groove ball bearing table with the 625-2Z's f0 12.4 (placeholder: Ooznest gives none); see "Bearings" |
+| Carriage bearing layout | four wheels straddling the 2040's 40 mm face, centres 61.75 mm apart across the rail (40 mm + 21.75 mm), 100 mm along it on x_axis and y_axis (trolley box), 80 mm on lift_axis (lift carriage box); each wheel's two bearings 2.5 mm either side of its mid-plane | design geometry where stated (the trolley and lift carriage boxes); the carriage plates, the x carriage and the lift rail are not in the design | PLACEHOLDER layout, replaceable |
+| Alternative parts (not used by the gantry) | `schaeffler_625_2z` C 1735 N, C0 671 N; `hiwin_mgn12h` guide C 3720 N, C0 5880 N, rated for 50 km | https://docs.rs-online.com/adf5/A700000009422811.pdf; https://damencnc.com/userdata/file/3455-3_HIWIN_MGN_and_MGW_Product_Catalog_2023.pdf | catalog only |
 
 Design finding, lift belt (ruling 99 (e), brief M3-GV2): the lift belt carries (5.2207 kg design load with rope and end
 fitting + 0.4064 kg carriage, hook and cell) x (9.81 + 0.05) m/s^2 = 55.5 N at G15's design load, 63.5 N on the lift
@@ -94,6 +97,65 @@ firmware's 60 000 counts/m would change with it), the rope end fitting mass, rop
 published, the steppers' viscous damping, the amplifier's filter, the impact check parameters, the encoder mismatch
 threshold, heartbeat and watchdog (firmware defaults), the belt damping ratio (0.01, ruling 78).
 
+## Bearings
+
+The carriage wheels' bearings (rows "Carriage bearings" and "Carriage bearing layout" above; declarations in
+`designs/gantry/design.yaml` `x_axis`, `y_axis`, `lift_axis` `bearings`, part in
+`mechsim/library/catalog/bearing.yaml`). Each wheel's axle is the child body's x, normal to its joint's travel
+(the two bearings of a wheel sit 2.5 mm either side of its mid-plane along x), declared on every bearing: a rolling
+bearing on a prismatic joint must now declare its axis (DES-054).
+
+Equivalent load (brief M4-B1b, INT-013): the wheel bearings are deep groove ball bearings, so P = Fr at Fa / Fr <= e,
+else X Fr + Y Fa, with e, X, Y at f0 Fa / C0r from Schaeffler TPI 165 (Deep Groove Ball Bearings, FAG Generation C,
+page 7, "Factors e, X and Y", clearance CN, normal fits), https://docs.rs-online.com/fb28/A700000015028021.pdf:
+f0 Fa / C0r 0.3, 0.5, 0.9, 1.6, 3, 6; e 0.22, 0.24, 0.28, 0.32, 0.36, 0.43; X 0.56; Y 2, 1.8, 1.58, 1.4, 1.2, 1;
+linear between rows, held at the end rows. f0 12.4 is the Schaeffler 625-2Z datasheet's
+(https://docs.rs-online.com/adf5/A700000009422811.pdf), borrowed for the Ooznest bearing of the same size:
+PLACEHOLDER until Ooznest or the gantry team gives the wheel bearing's own. Before this the axial factor was a
+placeholder 0, which left the axial share out of P. The joint's free component (the drive force along a prismatic
+axis) is now removed at the joint origin before the reaction is shared.
+The static safety factor uses the ISO 76 static equivalent load P0 = max(Fr, 0.6 Fr + 0.5 Fa) (the same Schaeffler
+TPI 165, page 8, "Equivalent static bearing load": P0 = F0r, or 0.6 F0r + 0.5 F0a), no longer the dynamic P.
+
+Wheel axial loading at G15 (this round's run, per bearing, design load carried): x_axis about 85 N peak and 43 N mean
+axial against 13 to 18 N peak and 5 to 12 N mean radial (the wheels on the 2040's face carry the x carriage's side
+load along their axles); y_axis 5.8 to 6.3 N peak, 1.4 to 1.5 N mean axial against 13 to 14 N peak radial; lift_axis
+under 0.9 N axial and 0.5 N radial.
+
+Bearing life at G15 (INT-013; the case carries the design load, factor 1; evaluated from 1 s): the governing bearing
+per axis, L10 in revolutions of the wheel, and the axis's least static safety factor s0 = C0 / max P0 (before:
+C0 / max P, the dynamic load):
+
+| Axis | Before (axial share not counted, drive force shared) | After (ISO 281 factors, free component removed, ISO 76 P0) |
+|---|---|---|
+| x_axis | 1.87e12 (x_wheel_1b, P_eq 11.94 N), s0 29.9 | 7.37e9 (x_wheel_2b, P_eq 75.7 N, 1.3e9 repetitions of G15), s0 10.2 (x_wheel_2b, P0 53.1 N) |
+| y_axis | 7.12e12 (y_wheel_3b, P_eq 7.65 N), s0 39.8 | 6.88e12 (y_wheel_3b, P_eq 7.74 N, 1.4e12 repetitions), s0 39.8 (y_wheel_1a, P0 13.7 N) |
+| lift_axis | 8.5e17 (lift_wheel_1b, P_eq 0.155 N), s0 1109 | 5.7e16 (lift_wheel_1b, P_eq 0.382 N, 4.5e16 repetitions), s0 1109 (lift_wheel_1a, P0 0.489 N) |
+
+The x axis's life falls by a factor of about 250 and its static factor to 10.2, above the default minimum of 1.
+No repetition target is set (owed by the gantry team). The numbers rest on the placeholder layout, rolling diameter
+and f0 above.
+
+## Design rules (brief M4-B2, INT-014 to INT-018, INT-038)
+
+Build-time design rules in `designs/gantry/integrity.yaml` `rules:`, evaluated on every run's build before the first
+step and by `mechsim validate` on a case. Every limit below is the rule's default and a placeholder, not sourced:
+the gantry team owes its own.
+
+| Rule | Limit (default) | Label | Gantry value | Flag |
+|---|---|---|---|---|
+| support_spacing | span / depth 20 | placeholder, not sourced | rail_x 12.5, rail_y 12.5 in the bending plane (0.5 m over the 2040's 40 mm vertical depth); 25 in the other plane (20 mm), not judged | within, severity fail |
+| cantilever_ratio | overhang / depth 8 | placeholder, not sourced | no row: neither rail has a free end | none, severity fail |
+| misalignment | 2 arcmin | placeholder, not sourced | not listed: the design declares no guide pair (one prismatic joint per axis) | none |
+| tip_over | margin 0 m | placeholder, not sourced | -0.0520 m at x_axis 0, y_axis 0.5 m, lift_axis 0 (design load 5.2164 kg at the hook's rope point; centre of mass sum(m y) / sum(m) = (0.684 + 3.130) / 37.387 = 0.1020 m against the 0.05 m edge) | FLAGGED, shipped at warn |
+
+Tip-over footprint: the design states no base, so the footprint is the frame posts' base corners (two 0.1 m square
+posts at x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame's frame). FINDING (brief M4-B2):
+free-standing as modelled (two in-line posts, no feet, a 30.5 kg stand-in frame) the gantry overturns beyond y of
+about 0.18 m at the design load, about 19 N m at full travel; is the frame anchored (give the anchor pattern) or
+free-standing (give the feet)? The rule stays at `warn` with its margin unchanged; the run bolts the frame to the
+world through `frame_mount`, so no run tips.
+
 ## Round 5 (milestone 3): placeholders added, with their files
 
 | Placeholder | Value | File |
@@ -104,6 +166,7 @@ threshold, heartbeat and watchdog (firmware defaults), the belt damping ratio (0
 | Rail sections and fibre distances | 2040 extrusion since brief M3-GV (was 40 x 40 mm, 2e-8 m⁴, 0.02 m) | `designs/gantry/design.yaml` `rail_x`, `rail_y` `flexible.section` |
 | Rail height | 1.2 m | `designs/gantry/design.yaml` `frame` posts, `rail_x_mount` |
 | Fastener ratings | 8.23 kN, one M5 8.8 bolt, since brief M3-GV (was 2 kN) | `designs/gantry/integrity.yaml` `fastener.ratings` |
+| Carriage bearing layout and wheel rolling diameter (round 6) | four V-wheels per axis, 61.75 mm by 100 mm (80 mm on the lift); 21.75 mm | `designs/gantry/design.yaml` `x_axis`, `y_axis`, `lift_axis` `bearings`; `mechsim/library/catalog/bearing.yaml` |
 | Impact check parameters | factor 2.0, 50 N, 20 ms | `designs/gantry/integrity.yaml` `impact` |
 | Rope end fitting mass | 1 g | `mechsim/library/catalog/rope.yaml` `rope_3mm_steel_generic` |
 | Swing settle band (G12) | 0.01 rad | `test_cases/gantry/G12.yaml` `swing_settle_band` |

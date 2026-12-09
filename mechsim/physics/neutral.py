@@ -605,7 +605,9 @@ class Rope(_Model):
     """Lumped rope chain (ADR 0016, BLD-032): `segments` point-mass segments between a point of `from_body` and a
     point of `to_body` (anchors in each body frame; "world" allowed), tension-only springs EA / l with strain-rate
     damping `damping` / l per segment of rest length l = rest_length / segments, mass per length, and an optional
-    breaking tension (absent: the rope never snaps, ruling 19)."""
+    breaking tension (absent: the rope never snaps, ruling 19). `payload` is true when `to_body` is the case payload the
+    design names at the rope's to end (`RopeEnd.payload`, DES-050): only then is the hung body a payload whose mass may
+    change and whose release is its ropes'; a body at the end of an unnamed rope is never inferred to be one."""
 
     name: Name
     from_body: Name
@@ -618,6 +620,7 @@ class Rope(_Model):
     mass_per_length: PositiveMassPerLength
     rest_length: PositiveLength
     breaking_tension: PositiveForce | None = None
+    payload: bool = False
 
 
 class Fastening(_Model):
@@ -772,6 +775,8 @@ class PhysicsModel(_Model):
                     problems.append(f"rope '{rope.name}': unknown body '{body_name}'")
             if rope.from_body == rope.to_body:
                 problems.append(f"rope '{rope.name}': both ends on body '{rope.from_body}'")
+            if rope.payload and rope.to_body == WORLD:
+                problems.append(f"rope '{rope.name}': names its world end as the payload (DES-050)")
         for name in _duplicates(fastening.name for fastening in self.fastenings):
             problems.append(f"duplicate fastening '{name}'")
         for fastening in self.fastenings:

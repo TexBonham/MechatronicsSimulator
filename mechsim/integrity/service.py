@@ -11,6 +11,7 @@ from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
 from mechsim.integrity.inputs import run_inputs
 from mechsim.integrity.plugin import MaterialView
 from mechsim.integrity.table import CARRIED_NOTE, IntegrityReport, evaluate, window_note
+from mechsim.integrity.tier1 import design_folder
 from mechsim.materials.database import MaterialSet
 from mechsim.testing.driver import RecordView
 from mechsim.testing.schema import DESIGNS_ROOT, Case
@@ -18,7 +19,8 @@ from mechsim.testing.schema import DESIGNS_ROOT, Case
 
 class IntegrityService:
     """`(build, case, recording) -> IntegrityReport | None`. The configuration is `integrity.yaml` beside the design
-    file, in `designs_root / <design name>` unless `design_dir` maps the design to its folder; without that file the
+    file the run loaded (`design_folder`; `designs_root / <design name>` only for a design not loaded from a file)
+    unless `design_dir` maps the design to its folder; without that file the
     run carries no table (None). `config` replaces the file. The case's `integrity.design_load_carried` (TST-043) sets
     the load factor to 1 with a line, `integrity.evaluate_from` (TST-044) cuts the inputs there with a line."""
 
@@ -35,7 +37,7 @@ class IntegrityService:
     def _folder(self, design: Any) -> Path:
         if self.design_dir is not None:
             return self.design_dir(design)
-        return self.designs_root / str(design.name)
+        return design_folder(design, self.designs_root)
 
     def __call__(self, build: Any, case: Case, recording: RecordView) -> IntegrityReport | None:
         design = build.design

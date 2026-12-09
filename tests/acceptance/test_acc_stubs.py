@@ -16,8 +16,10 @@ import numpy as np
 import pytest
 from ruamel.yaml import YAML
 
+from mechsim.builder.build import build
 from mechsim.cli import default_services, main
-from mechsim.design.schema import shipped_materials
+from mechsim.design.schema import design_materials, load_design, shipped_materials
+from mechsim.design.urdf import XmlUrdfImporter, import_urdf
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.scoring.score import CriterionResult, available_torque, score_run
@@ -1499,9 +1501,16 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
             if _g16_margin(motor, part, masses[motor]) < 0.0:
                 # Ruling 99 (d): a negative derived margin (ACC-031) loses steps in the move: the report counts at
                 # least one in the span and fails, and the record's count is whole up to the first move and rises by
-                # at least one step after it (a pull-out while stepping is counted, not a stall event, SIG-033). The
-                # drive is disabled at the fault, so the count at the end is not a whole number of steps and is
+                # at least one step after it. Every tick that loses a whole step raises the stall output, commanded
+                # steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events after the rest.
+                # The drive is disabled at the fault, so the count at the end is not a whole number of steps and is
                 # printed, not rounded.
+                # The record holds the stall output only as `<motor>.stalled` events on its rising edges (SIG-033),
+                # not its level per tick nor the stepper's own missed-step output, so the same-tick rule is checked in
+                # the unit tier (test_stepper.cpp); here: a motor that loses whole steps in the move has at least one
+                # stall event, and every one lies inside the span in which it loses them, after the rest.
+                assert len(stalls) >= 1
+                assert all(time > rest_time for time in stalls)
                 assert measured >= 1.0
                 assert reported.status == "fail"
                 assert abs(before - round(before)) <= 0.25
@@ -1627,11 +1636,12 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     that plus m_x a c / eta against 0.019 N m, more than the 20 percent short ruling 91 asks (asserted). At rest the
     axis needs no torque (no gravity load; Coulomb friction only resists motion), so the hold is ample and every
     loss is in motion. Asserted: both shortfalls; the whole missed-step count from the record (`_g16_missed`) rising
-    at least once, each rise and any stall event while the x driver is stepping (SIG-033 raises `stalled`, the stall
-    event, only on a tick with no commanded microstep, so a pull-out while stepping is counted, not flagged; the
-    events are printed); the report's missed steps over the span from the first sample at least one whole step (a
-    count within 0.25 of a whole one is the report's own criterion; at least one means abs(count) above 0.75) and
-    failing, its least margin negative at a time the driver is stepping and failing, both naming the part."""
+    at least once and each rise while the x driver is stepping; every tick that loses a whole step raises the motor's
+    `stalled` output, commanded steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events
+    while the driver is stepping (printed; at least one, at most the steps lost plus one); the report's missed steps
+    over the span from the first sample at least one whole step (a count within 0.25 of a whole one is the report's
+    own criterion; at least one means abs(count) above 0.75) and failing, its least margin negative at a time the
+    driver is stepping and failing, both naming the part."""
     case = _start_at_zero(G16_CASE, tmp_path)
     registry = _g16_weak_registry(tmp_path)
     drivers: list[CoreDriver] = []
@@ -1677,6 +1687,9 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
         assert _stepping(drivers[0], "x_motor", loss), loss
     for stall in stalls:
         assert _stepping(drivers[0], "x_motor", stall), stall
+    # The record holds the stall output only as rising-edge events (SIG-033): the losses are in motion, so at least
+    # one stall event, each while the driver is stepping (above).
+    assert len(stalls) >= 1
     assert abs(missed_value) > 0.75
     assert missed.status == "fail"
     assert margin_value < 0.0
@@ -1687,6 +1700,7 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
 
 @pytest.mark.req("ACC-032")
 @pytest.mark.req("SCO-031")
+@pytest.mark.req("SIG-033")
 @pytest.mark.long_run
 def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     """G10, evaluated from the first sample (test-local copy, ruling 95): its x motor is stalled for 0.5 s from 8.5 s
@@ -1726,6 +1740,10 @@ def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None
     assert reported.measured is not None, reported.note
     assert abs(reported.measured) > 0.75
     assert reported.status == "fail"
+    # The record holds the stall output only as rising-edge events (SIG-033): the motor loses steps while stalled
+    # during its move, so at least one stall event, each inside the stall window [8.5 s, 9 s) in which it loses them.
+    assert len(stalls) >= 1
+    assert all(8.5 <= time < 9.0 for time in stalls)
 
 
 # ===== ACC-033 to ACC-034 ===================================================
@@ -1783,12 +1801,105 @@ def test_acc_034(tmp_path: Path) -> None:
 
 # ===== ACC-035 to ACC-045 ===================================================
 @pytest.mark.req("ACC-035")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_acc_035() -> None:
+@pytest.mark.req("DES-021")
+def test_acc_035(tmp_path: Path) -> None:
     """Acceptance criterion 1: the simulator shall build the reference design from data files or an
     imported URDF with no design-specific code.
+
+    Shown on the pendulum (no URDF of the gantry exists, decisions log row 21): `tests/fixtures/urdf/pendulum.urdf`,
+    written by hand from `designs/pendulum/design.yaml`, imported by `mechsim.design.urdf` with the material and
+    process given on the command line (DES-037). URDF carries no gravity or ambient temperature: the test supplies the
+    shipped design's `environment` block, the one field the oracle puts in by hand. The joint damping rides in the
+    URDF's `<dynamics>`. (1) The imported design builds with the shipped library; (2) its neutral model equals the
+    shipped one in every body's mass, centre of mass, inertia and every joint's placement, axis and DOF values to
+    1e-12 relative (a zero entry absolutely to 1e-15: sin(pi/4) and cos(pi/4) round one ulp apart, 1.1e-16, so the
+    placement quaternions differ at that size); (3) P1 on the imported design gives the shipped period to the last
+    printed digit (7 decimals, the case's closed-form precision) and lies within the case's 0.1 percent of the
+    closed form from the URDF's own numbers.
+
+    Closed form: d = |com| = 0.25 m, I = izz + m d^2 = 1/48 + 1/16 = 1/12 kg m^2 about the pivot, m = 1 kg,
+    g = 9.81 m/s^2: T0 = 2 pi sqrt(I / (m g d)) = 1.1582031 s. The URDF's damping c = 0.04520785330006282 N m s/rad
+    gives zeta = c / (2 I omega0), omega0 = sqrt(m g d / I), = 0.05, and the damped period T_d = T0 / sqrt(1 - zeta^2)
+    = 1.1596536 s, the case's own target; T0 alone sits 0.125 percent below T_d, outside 0.1 percent, so the damping
+    is part of the closed form, not a correction to it.
     """
-    raise NotImplementedError
+    urdf = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+    designs = tmp_path / "designs"
+    (designs / "pendulum").mkdir(parents=True)
+    out = designs / "pendulum" / "design.yaml"
+    imported = import_urdf(urdf, out, "aluminium_6063_t5_extrusion", "extrusion")
+    yaml = YAML()
+    data = yaml.load(out.read_text(encoding="utf-8"))
+    shipped_data = yaml.load((ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8"))
+    data["environment"] = shipped_data["environment"]
+    stream = io.StringIO()
+    yaml.dump(data, stream)
+    out.write_text(stream.getvalue(), encoding="utf-8")
+
+    def model(path: Path) -> Any:
+        design = load_design(path)
+        result = build(design, default_registry(), design_materials(design))
+        assert result.physics is not None
+        return result.physics
+
+    def same(got: float, want: float, what: str) -> None:
+        if want == 0.0:
+            assert abs(got) <= 1e-15, f"{what}: {got} against 0"
+        else:
+            assert abs(got - want) <= 1e-12 * abs(want), f"{what}: {got} against {want}"
+
+    ours = model(out)
+    theirs = model(ROOT / "designs" / "pendulum" / "design.yaml")
+    assert [body.name for body in ours.bodies] == [body.name for body in theirs.bodies]
+    for body, reference in zip(ours.bodies, theirs.bodies, strict=True):
+        same(body.mass, reference.mass, f"{body.name} mass")
+        for got, want in zip(body.com, reference.com, strict=True):
+            same(got, want, f"{body.name} com")
+        for key in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz"):
+            same(getattr(body.inertia, key), getattr(reference.inertia, key), f"{body.name} {key}")
+        assert body.parent == reference.parent
+        assert body.joint is not None
+        assert reference.joint is not None
+        joint, shipped = body.joint, reference.joint
+        assert (joint.name, joint.type) == (shipped.name, shipped.type)
+        for got, want in zip(
+            [*joint.position, *joint.orientation, *joint.axis],
+            [*shipped.position, *shipped.orientation, *shipped.axis],
+            strict=True,
+        ):
+            same(got, want, f"{joint.name} placement")
+        assert len(joint.angular) == len(shipped.angular)
+        assert len(joint.linear) == len(shipped.linear)
+        for dof, shipped_dof in zip([*joint.linear, *joint.angular], [*shipped.linear, *shipped.angular], strict=True):
+            assert (dof.lower, dof.upper) == (shipped_dof.lower, shipped_dof.upper)
+            for key in ("friction", "damping", "stiffness", "rest"):
+                same(getattr(dof, key), getattr(shipped_dof, key), f"{joint.name} {key}")
+
+    imported_run = run_case(PENDULUM_CASE, core_services(designs), None, None)
+    shipped_run = run_case(PENDULUM_CASE, core_services(), None, None)
+    for result in (imported_run, shipped_run):
+        assert result.report is not None
+        assert not result.report.errored, result.report.error
+    period = imported_run.score.criteria[0].measured
+    shipped_period = shipped_run.score.criteria[0].measured
+    assert period is not None
+    assert shipped_period is not None
+
+    body = XmlUrdfImporter().import_file(urdf).bodies[0].mass_properties
+    joint = imported.joints[0]
+    g = 9.81
+    m = body.mass
+    d = math.sqrt(sum(value * value for value in body.center_of_mass))
+    inertia = body.inertia[2] + m * d * d
+    omega0 = math.sqrt(m * g * d / inertia)
+    period0 = 2.0 * math.pi / omega0
+    zeta = joint.damping / (2.0 * inertia * omega0)
+    damped = period0 / math.sqrt(1.0 - zeta * zeta)
+    print(f"closed form T0 {period0:.7f} s, zeta {zeta:.6f}, T_d {damped:.7f} s")
+    print(f"P1 period: imported {period:.7f} s ({period!r}), shipped {shipped_period:.7f} s ({shipped_period!r})")
+    assert f"{period:.7f}" == f"{shipped_period:.7f}"
+    assert abs(period - damped) <= 0.001 * damped
+    assert imported_run.score.status == "pass"
 
 
 @pytest.mark.req("ACC-036")

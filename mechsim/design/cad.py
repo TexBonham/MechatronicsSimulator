@@ -1,6 +1,6 @@
 """CAD import interface (DES-017 to DES-024): STEP and URDF importers, their result types, and the mass cross-check.
 
-Only the interface lives here; Open CASCADE (OCP), CoACD and the URDF parser arrive with the M4 implementations. The
+The STEP interface waits on its implementation (Open CASCADE, CoACD); the URDF importer is `mechsim.design.urdf`. The
 mass cross-check arithmetic is complete: declared values from Fusion or URDF are the design's values, the recomputed
 values from STEP are compared with them (decisions log row 22).
 """
@@ -18,6 +18,7 @@ from mechsim.design.schema import JointType
 
 Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
 Vector3 = tuple[float, float, float]
+Quaternion = tuple[float, float, float, float]
 
 
 class _Result(BaseModel):
@@ -58,22 +59,56 @@ class StepImportResult(_Result):
     needs_mesh_contact: bool = Field(description="True when the shape needs true mesh contact, outside v1 (DES-020)")
 
 
+class UrdfShape(_Result):
+    """A collision primitive in the link frame: URDF box (full size), cylinder (axis along its own z) or sphere."""
+
+    shape: Literal["box", "cylinder", "sphere"]
+    position: Vector3 = (0.0, 0.0, 0.0)
+    orientation: Quaternion = (1.0, 0.0, 0.0, 0.0)
+    size: Vector3 | None = None
+    radius: float | None = None
+    length: float | None = None
+
+
+class UrdfMesh(_Result):
+    """A visual or collision mesh kept as a file reference (DES-051): `reference` as the URDF writes it, `path` the
+    file it resolves to relative to the URDF file; the geometry is never read."""
+
+    role: Literal["visual", "collision"]
+    reference: str
+    path: str
+
+
 class UrdfBody(_Result):
     name: Name
     mass_properties: MassPropertiesSI
+    shapes: list[UrdfShape] = Field(default_factory=list)
+    meshes: list[UrdfMesh] = Field(default_factory=list)
 
 
 class UrdfJoint(_Result):
+    """A URDF joint as a library joint: placement (the URDF origin, in the parent link frame), axis in the joint
+    frame, limits (SI, rad or m) and the URDF `dynamics` damping and friction applied to every degree of freedom."""
+
     name: Name
     type: JointType
     parent: Name
     child: Name
+    position: Vector3 = (0.0, 0.0, 0.0)
+    orientation: Quaternion = (1.0, 0.0, 0.0, 0.0)
     axis: Vector3 | None = None
+    lower: float | None = None
+    upper: float | None = None
+    damping: float = Field(default=0.0, ge=0.0)
+    friction: float = Field(default=0.0, ge=0.0)
 
 
 class UrdfImportResult(_Result):
+    name: Name
+    source: str = Field(description="the URDF file's name")
     bodies: list[UrdfBody] = Field(min_length=1)
     joints: list[UrdfJoint]
+    world_meshes: list[UrdfMesh] = Field(default_factory=list, description="meshes of a root link that is the world")
 
 
 class StepImporter(ABC):

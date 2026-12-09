@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import socket
@@ -379,3 +380,176 @@ def test_the_cli_runs_with_no_display_and_loads_no_display_module() -> None:
         check=False,
     )
     assert module.returncode == EXIT_PASS
+
+
+# ===== import-urdf and fea-import through the facade (TST-034, FAC-021, FAC-022) =====
+
+URDF_FIXTURE = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+URDF_MATERIAL = "aluminium_6063_t5_extrusion"
+FEA_MEMBER = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"
+
+
+def _cantilever(path: Path) -> Path:
+    text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    return path
+
+
+def _fea_result(path: Path, version: str) -> Path:
+    path.write_text(f"schema_version: 1\ndesign_version: {version}\nmembers:\n{FEA_MEMBER}", encoding="utf-8")
+    return path
+
+
+@pytest.mark.req("TST-034", "FAC-021", "DES-021")
+def test_import_urdf_writes_the_module_entry_point_bytes_and_prints_its_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mechsim.design import urdf
+
+    urdf_path = tmp_path / "pendulum.urdf"
+    urdf_path.write_bytes(URDF_FIXTURE.read_bytes())
+    arguments = [str(urdf_path), "--out", str(tmp_path / "cli.yaml"), "--material", URDF_MATERIAL]
+    code, out, err = call(["import-urdf", *arguments, "--process", "extrusion", "--files-root", str(tmp_path)])
+    assert (code, out, err) == (EXIT_PASS, f"wrote {tmp_path / 'cli.yaml'}\n", "")
+    module_arguments = [str(urdf_path), "--out", str(tmp_path / "module.yaml"), "--material", URDF_MATERIAL]
+    assert urdf.main([*module_arguments, "--process", "extrusion"]) == 0
+    assert capsys.readouterr().out == f"wrote {tmp_path / 'module.yaml'}\n"
+    assert (tmp_path / "cli.yaml").read_bytes() == (tmp_path / "module.yaml").read_bytes()
+
+
+@pytest.mark.req("TST-034", "FAC-021")
+def test_import_urdf_confines_paths_to_the_current_folder_unless_given_a_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    code, out, err = call(["import-urdf", "pendulum.urdf", "--out", "here.yaml", "--material", URDF_MATERIAL])
+    assert (code, out, err) == (EXIT_PASS, "wrote here.yaml\n", "")
+    code, out, err = call(["import-urdf", "pendulum.urdf", "--out", "../escaped.yaml"])
+    assert (code, out) == (EXIT_ERROR, "")
+    # The path is echoed in the platform's own spelling (..\\escaped.yaml on Windows); the root is the current folder.
+    assert err == f"error: {Path('../escaped.yaml')}: outside the files root {tmp_path.resolve()}\n"
+    assert err.count("\n") == 1
+    assert not (tmp_path.parent / "escaped.yaml").exists()
+
+
+@pytest.mark.req("TST-034", "FAC-021", "DES-021")
+def test_import_urdf_errors_are_one_error_line_and_usage_errors_exit_2(tmp_path: Path) -> None:
+    (tmp_path / "loop.urdf").write_text('<robot name="r"><link name="a"/><link name="b"/></robot>', encoding="utf-8")
+    root = ["--files-root", str(tmp_path)]
+    code, out, err = call(["import-urdf", str(tmp_path / "loop.urdf"), "--out", str(tmp_path / "l.yaml"), *root])
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: ")
+    assert "loop.urdf" in err
+    assert err.count("\n") == 1
+    assert not (tmp_path / "l.yaml").exists()
+    assert call(["import-urdf", str(tmp_path / "loop.urdf"), *root])[0] == EXIT_ERROR
+    assert call(["import-urdf", "x.urdf", "--out", "x.yaml", "--process", "cast"])[0] == EXIT_ERROR
+
+
+@pytest.mark.req("TST-034", "FAC-022", "INT-034", "INT-035")
+def test_fea_import_writes_the_module_calibration_and_refuses_a_version_mismatch(tmp_path: Path) -> None:
+    from mechsim.integrity import fea_import
+
+    design = _cantilever(tmp_path / "design.yaml")
+    reference = _cantilever(tmp_path / "reference.yaml")
+    result = _fea_result(tmp_path / "result.yaml", "1.0.0")
+    root = ["--files-root", str(tmp_path)]
+    code, out, err = call(["fea-import", str(result), "--design", str(design), *root])
+    module_out = io.StringIO()
+    assert fea_import.main([str(result), "--design", str(reference)], out=module_out, err=io.StringIO()) == 0
+    assert (code, err) == (EXIT_PASS, "")
+    assert out == module_out.getvalue().replace(str(reference), str(design))
+    assert out == f"{design}: calibrated bar from {result} (source fea)\n"
+    assert design.read_bytes() == reference.read_bytes()
+    before = design.read_bytes()
+    other = _fea_result(tmp_path / "other.yaml", "2.0.0")
+    code, out, err = call(["fea-import", str(other), "--design", str(design), *root])
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: ")
+    assert err.count("\n") == 1
+    assert "design version 2.0.0" in err
+    assert "version 1.0.0" in err
+    assert design.read_bytes() == before
+
+
+@pytest.mark.req("TST-034", "FAC-022")
+def test_fea_import_usage_and_path_errors_exit_2(tmp_path: Path) -> None:
+    design = _cantilever(tmp_path / "design.yaml")
+    result = _fea_result(tmp_path / "result.yaml", "1.0.0")
+    assert call(["fea-import", str(result)])[0] == EXIT_ERROR
+    # The root is given so both inputs lie under it on any platform (a root of "/" is the working folder's drive on
+    # Windows, which need not hold the temporary folder): the missing design is reached, not the confinement.
+    root = ["--files-root", str(tmp_path)]
+    code, _out, err = call(["fea-import", str(result), "--design", str(tmp_path / "none.yaml"), *root])
+    assert code == EXIT_ERROR
+    assert err == f"error: --design {tmp_path / 'none.yaml'}: no such file\n"
+    # Under another root the result is refused first, with the confinement message (FAC-022). Another drive is the same
+    # refusal: test_facade_service's Windows anchor cases.
+    elsewhere = tmp_path / "x"
+    code, _out, err = call(["fea-import", str(result), "--design", str(design), "--files-root", str(elsewhere)])
+    assert code == EXIT_ERROR
+    assert err == f"error: {result}: outside the files root {elsewhere.resolve()}\n"
+
+
+def _beam_elsewhere(root: Path, name: str, integrity: str | None) -> tuple[Path, Path]:
+    """The reference cantilever copied under `root`, outside every default root, as design `name`, with its case cut
+    to 0.2 s (the integrity table needs a recording, not the settled window) beside it."""
+    folder = root / name
+    folder.mkdir(parents=True)
+    design = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
+    (folder / "design.yaml").write_text(design.replace("name: cantilever_beam", f"name: {name}"), encoding="utf-8")
+    if integrity is not None:
+        (folder / "integrity.yaml").write_text(integrity, encoding="utf-8")
+    case = (ROOT / "test_cases" / "cantilever_beam" / "B1_cantilever.yaml").read_text(encoding="utf-8")
+    case = case.replace("name: cantilever_beam", f"name: {name}").replace("at: 6 s", "at: 0.2 s")
+    (root / "B1_cantilever.yaml").write_text(case, encoding="utf-8")
+    return folder / "design.yaml", root / "B1_cantilever.yaml"
+
+
+RATED_MOUNT = (
+    "schema_version: 1\nchecks:\n  - check: fastener\n    parameters:\n      ratings:\n        bar_mount: 1 N\n"
+)
+
+
+@pytest.mark.req("INT-002", "INT-022", "INT-023", "FAC-013")
+def test_a_run_reads_the_integrity_file_beside_its_own_design_file(tmp_path: Path) -> None:
+    # The copy rates the mount at 1 N. The mount carries the bar's weight, w L = 7.70085 N/m x 1 m = 7.70 N (the case's
+    # own derivation: w L^4 / (8 E I) = 5.634768e-3 m with E I = 170.8333 N m^2 gives L = 1 m), as the mean reaction of
+    # the run, so its peak is at least 7.70 N > 1 N: the post-run row is flagged at the copy's limit 1 N and tier 1
+    # (on because the copy lists `fastener`) crosses. The shipped `integrity.yaml` lists no fastener check: a run that
+    # read it would carry no fastener row and no crossing.
+    design, case = _beam_elsewhere(tmp_path / "elsewhere", "cantilever_beam", RATED_MOUNT)
+    out = tmp_path / "out"
+    _code, text, err = call(["run", str(case), "--design", str(design), "--out", str(out)])
+    assert err == ""
+    assert "bar_mount fastener_load" in text
+    report = json.loads((out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    (fastener,) = [check for check in report["checks"] if check["check"] == "fastener"]
+    (row,) = fastener["rows"]
+    print(f"mount rating 1 N (the copy's), peak {row['value']} N against the weight 7.70 N")
+    assert (row["subject"], row["limit"], row["flags"]) == ("bar_mount", 1.0, ["fastener_margin_below_minimum"])
+    assert row["value"] >= 7.70085 * (1 - 1e-3)
+    shipped_out = tmp_path / "shipped"
+    shipped_case = tmp_path / "B1_cantilever.yaml"
+    shipped_case.write_bytes(case.read_bytes())
+    _code, text, err = call(["run", str(shipped_case), "--out", str(shipped_out)])
+    assert err == ""
+    assert "fastener_load" not in text
+    shipped = json.loads((shipped_out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    assert "fastener" not in [check["check"] for check in shipped["checks"]]
+
+
+@pytest.mark.req("INT-002", "INT-022")
+def test_a_design_of_a_new_name_gets_its_own_table_and_one_without_the_file_none(tmp_path: Path) -> None:
+    # Ruling 27: the table comes from `integrity.yaml` beside the design file, wherever that lies; no file, no table.
+    design, case = _beam_elsewhere(tmp_path / "named", "beam_copy", "schema_version: 1\n")
+    out = tmp_path / "out"
+    call(["run", str(case), "--design", str(design), "--out", str(out)])
+    report = json.loads((out / "B1-seed0.integrity.json").read_text(encoding="utf-8"))
+    assert [check["check"] for check in report["checks"]] == ["strength", "deflection"]
+    bare, bare_case = _beam_elsewhere(tmp_path / "bare", "beam_bare", None)
+    bare_out = tmp_path / "bare_out"
+    call(["run", str(bare_case), "--design", str(bare), "--out", str(bare_out)])
+    assert (bare_out / "B1-seed0.h5").is_file()
+    assert not (bare_out / "B1-seed0.integrity.json").exists()

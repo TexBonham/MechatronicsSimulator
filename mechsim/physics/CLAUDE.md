@@ -20,7 +20,7 @@ Names `^[a-z][a-z0-9_]*$` (catalog pattern); "world" reserved.
 | Transmissions (`type`) | belt_pulley, lead_screw, gear_pair; shaft revolute, driven per `DRIVEN_JOINT_TYPES`; slip 0; `damping` at the output, default 0 (N s/m prismatic, N m s/rad revolute; PHY-037) |
 | `SignalInterface` | load_torque_joints, pose_bodies, drive_joints (revolute/prismatic joints the signal layer may drive besides shaft joints, PHY-034) |
 | `StructuralMember` | section, material, supports (min 1, within L), fasteners (opaque), `mounts` (fixed joints on the member, BLD-008) |
-| `Rope` | ADR 0016 lumped chain (BLD-032): name, from_body/from_point, to_body/to_point ("world" allowed, not the same body), segments >= 1, axial_stiffness EA (N), damping (strain-rate, N s), mass_per_length (kg/m), rest_length, optional breaking_tension (absent: never snaps, ruling 19); shares the element namespace; element kind `rope` |
+| `Rope` | ADR 0016 lumped chain (BLD-032): name, from_body/from_point, to_body/to_point ("world" allowed, not the same body), segments >= 1, axial_stiffness EA (N), damping (strain-rate, N s), mass_per_length (kg/m), rest_length, optional breaking_tension (absent: never snaps, ruling 19), `payload` (default false: true when to_body is the case payload the design names, DES-050; never the world end); shares the element namespace; element kind `rope` |
 | `Fastening` | BLD-031: name, kind `mount` (a fixed joint, named after it) or `fastener` (a body's fastener entry), body_a, body_b, the held `joint`; own namespace; addressed by index (`fastening_index`), not an element kind |
 | `from_yaml`, `to_yaml`, `schema_text` | load, deterministic dump, JSON Schema with `$schema`/`$id` |
 

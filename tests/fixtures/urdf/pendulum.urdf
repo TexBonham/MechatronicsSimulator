@@ -1,0 +1,28 @@
+<?xml version="1.0"?>
+<!-- Written by hand from designs/pendulum/design.yaml (ACC-035): uniform rod L = 0.5 m, m = 1 kg, radius 0.01 m along
+     the link's x, pivot at the world origin turned -90 deg about z so the rod hangs along -y; the joint has no limits
+     (continuous) and the design's viscous damping d = 2 zeta I omega in <dynamics>. The root link carries no
+     <inertial> and is the world. -->
+<robot name="pendulum">
+  <link name="world"/>
+  <link name="link">
+    <inertial>
+      <origin xyz="0.25 0 0" rpy="0 0 0"/>
+      <mass value="1"/>
+      <inertia ixx="5e-5" iyy="0.020833333333333332" izz="0.020833333333333332" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <collision>
+      <origin xyz="0.25 0 0" rpy="0 1.5707963267948966 0"/>
+      <geometry>
+        <cylinder radius="0.01" length="0.5"/>
+      </geometry>
+    </collision>
+  </link>
+  <joint name="pivot" type="continuous">
+    <parent link="world"/>
+    <child link="link"/>
+    <origin xyz="0 0 0" rpy="0 0 -1.5707963267948966"/>
+    <axis xyz="0 0 1"/>
+    <dynamics damping="0.04520785330006282" friction="0"/>
+  </joint>
+</robot>

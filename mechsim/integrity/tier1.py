@@ -300,10 +300,20 @@ def limits_table(
     }
 
 
+def design_folder(design: Any, designs_root: Path = DESIGNS_ROOT) -> Path:
+    """The folder a run reads `integrity.yaml` and the materials overrides from (INT-022, INT-023, ruling 27): the
+    folder of the design file the run loaded, wherever it lives; `<designs_root>/<design name>` only for a design that
+    was not loaded from a file."""
+    source = getattr(design, "_source_dir", None)
+    if isinstance(source, Path):
+        return source
+    return designs_root / str(design.name)
+
+
 class Tier1Service:
     """`configuration(build)`: the design's `integrity.yaml` (None without the file, ruling 27); `(build, model,
     native) -> Tier1Setup | None`: None without the file or when it turns no tier 1 quantity on. `config` replaces the
-    file; `design_dir` maps a design to its folder (default `<designs_root>/<design name>`)."""
+    file; `design_dir` maps a design to its folder (default `design_folder`: the run's design file's folder)."""
 
     def __init__(
         self,
@@ -318,7 +328,7 @@ class Tier1Service:
     def _folder(self, design: Any) -> Path:
         if self.design_dir is not None:
             return self.design_dir(design)
-        return self.designs_root / str(design.name)
+        return design_folder(design, self.designs_root)
 
     def configuration(self, build: Any) -> IntegrityConfig | None:
         if self.config is not None:

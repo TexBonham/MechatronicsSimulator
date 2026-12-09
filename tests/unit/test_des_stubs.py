@@ -28,13 +28,6 @@ def test_des_020() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-021")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_021() -> None:
-    """URDF files shall be parsed directly into bodies and joints."""
-    raise NotImplementedError
-
-
 @pytest.mark.req("DES-022")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_022() -> None:
@@ -53,15 +46,6 @@ def test_des_023() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-024")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_024() -> None:
-    """A URDF joint type with no matching library joint type shall be rejected at import with an error naming the
-    joint.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("DES-048")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_048() -> None:
@@ -73,20 +57,6 @@ def test_des_048() -> None:
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_049() -> None:
     """A body or a rope may declare drag data or a shape to derive it from; absent, no drag acts on it."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("DES-050")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_050() -> None:
-    """Mass change and release act on the payload a document field names; ropes on one payload release together."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("DES-051")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_051() -> None:
-    """URDF import keeps mesh references relative to the URDF file and reports a missing mesh file."""
     raise NotImplementedError
 
 

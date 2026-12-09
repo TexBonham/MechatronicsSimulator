@@ -1,7 +1,7 @@
 # ADR 0013: Own-engine integrator
 
 Date: 2026-11-03
-Status: Accepted (owner ruling 2026-11-03)
+Status: Accepted (owner ruling 2026-11-03); later tier opened by ADR 0017 (2026-12-08, proposed)
 Closes rulings: P2 (own-engine half); ADR 0001 open item "Own-engine integrator"; ADR 0002 open item "Contact solver and
 implicit integration detail"
 Supersedes: none
@@ -74,7 +74,7 @@ Ruled by the owner on 2026-11-03:
 | Integrator | Option A: semi-implicit Euler with implicit treatment of spring, damper and contact forces, at the configured step. Chosen for fixed per-step cost and determinism without a convergence loop. |
 | Position stabilization | Post-step projection of positions onto the constraint manifold, not Baumgarte correction, to avoid stabilization-induced jitter. |
 | Constraint solver | Projected Gauss-Seidel at the velocity level with a fixed iteration cap; the cap is the solver iteration limit of ENG-025 and a non-converged step ends the run. |
-| Later tier | Option C (Newmark or generalized-alpha) is reserved as a later integrator tier behind the same interface (ENG-003) if the lumped beam references cannot be met by refining the segmentation. |
+| Later tier | Option C (Newmark or generalized-alpha) is reserved as a later integrator tier behind the same interface (ENG-003) if the lumped beam references cannot be met by refining the segmentation. Opened by ADR 0017 (2026-12-08). |
 | Thresholds and tolerances | The drift threshold (ENG-024) and beam reference tolerances (ENG-036 to ENG-042) take the proposed values in `docs/spec/eng.md` as current values; each is a spec parameter changed only by a reviewed spec edit (T4). |
 | Lumped beam segments | Default four segments per flexible member, overridable per member in the design file (BLD-018). |
 
@@ -96,3 +96,11 @@ differential comparison must account for. Option D stays a test oracle for smoot
 ## Open items
 - None for the integrator. The projection step's convergence test and ordering relative to the contact solve are
   engine package 1 design details, fixed in that package's brief.
+
+## Amendment 2026-12-08 (round 5 ruling 21, M4-6, plan ruling 5)
+
+- The reserved later tier is opened by ADR 0017 (proposed): generalized-alpha on the smooth forces and bilateral rows with the bias
+  evaluated at the predictor, coupled with a backward Euler impulse for contact, limits and rope transitions, selected
+  per run by `physics.integrator`, rho_inf 0.5 by default. Option A stays the default integrator and is unchanged (invariant 6).
+- The trigger differs from this ADR's: not the beam references (they pass by refining the segmentation) but
+  backward Euler's amplitude loss on resolved modes, which hides physical losses such as G12's air drag (ruling 21).

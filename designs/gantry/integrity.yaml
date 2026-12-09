@@ -22,6 +22,11 @@ checks:
       ratings:
         frame_mount: 8.23 kN
         rail_x_mount: 8.23 kN
+  - check: bearing
+    # Bearing life (INT-013, brief M4-B1) of the 24 V-wheel bearings the design declares on x_axis, y_axis and
+    # lift_axis (REPLACEABLE sourced part ooznest_vslot_wheel_625_2rs, placeholder layout; docs/gantry-team-inputs.md).
+    # Static safety at the check's default 1 (ball bearings, normal operation); no repetition target: the gantry team
+    # gives none, so the life is reported, not judged.
   - check: impact
     parameters:
       # PLACEHOLDER (brief M3-GV: no published source for the gantry's impact factor, step threshold or window).
@@ -30,3 +35,31 @@ checks:
       window: 20 ms
   - check: rope_snap
     tier: 2
+# Build-time design rules (INT-038, brief M4-B2): run after the build and before the first step of every run, and by
+# `mechsim validate` on a test case. Every limit is the rule's default, a placeholder, not sourced
+# (docs/gantry-team-inputs.md, "Design rules"). No misalignment rule: the design declares no guide pair.
+rules:
+  # rail_x (clamped-clamped) and rail_y (pinned-roller): 0.5 m over the 40 mm vertical depth = 12.5 against 20.
+  - rule: support_spacing
+  # No member has a free end, so no row; listed so a free end added later is judged.
+  - rule: cantilever_ratio
+  # Tip-over at the design load (rated 4.536 kg x 1.15 = 5.2164 kg at the rope's hook point). Footprint: the frame
+  # posts' base corners (x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame), the only support the
+  # design states. FINDING: free-standing as modelled (two in-line posts, no feet, a 30.5 kg stand-in frame) the
+  # gantry overturns beyond y of about 0.18 m at the design load, about 19 N m at full travel; is the frame anchored
+  # (give the anchor pattern) or free-standing (give the feet)? Shipped at warn, the margin unchanged.
+  - rule: tip_over
+    severity: warn
+    parameters:
+      base: frame
+      footprint:
+        - [0 m, -0.05 m, 0 m]
+        - [0 m, 0.05 m, 0 m]
+        - [0.1 m, -0.05 m, 0 m]
+        - [0.1 m, 0.05 m, 0 m]
+        - [0.6 m, -0.05 m, 0 m]
+        - [0.6 m, 0.05 m, 0 m]
+        - [0.7 m, -0.05 m, 0 m]
+        - [0.7 m, 0.05 m, 0 m]
+      payload_body: hook
+      payload_point: [0 m, 0 m, -0.02 m]

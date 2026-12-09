@@ -39,7 +39,7 @@ Recommended: option A.
 | Transport | One WebSocket per client to the local service |
 | Text frames | One JSON message each, validated against `schemas/facade_protocol.json` |
 | Envelope | `version`, `message_id`, `kind`, `payload`; unknown keys and unknown kinds rejected |
-| Version | Integer, currently 1, in every message; exact match; a mismatch is rejected with an error naming both versions (FAC-003) |
+| Version | Integer, currently 1, in every message; exact match; a mismatch is rejected with an error naming both versions (FAC-003). The version changes only when a message an existing client sends or receives changes; a new request kind keeps it (2026-12-08, brief M4-G, for the owner's review with `import_urdf` and `fea_import`) |
 | Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (with `paused` true or false, so resume is the same kind), `step` (forward or backward) |
 | Responses | `ok` with the request id and a JSON result object; `error` with the request id (null when unparseable), a code, a message and the violated requirement ID where one applies (FAC-020) |
 | Events | `run_progress`, `run_ended` with its reason (the runner's end reasons: end time, message, controller state, max duration, run error; a run error carries the structured report with party, time and cause; amended 2026-11-10 at the F1 review), `tick_batch`, `timeline_event` (command, fault, safety event, criterion failure, label verbatim) |

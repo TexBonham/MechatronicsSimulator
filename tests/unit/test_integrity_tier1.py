@@ -503,9 +503,10 @@ def gantry_run(tmp_path: Path, adapter: str, tier1: IntegrityConfig | None, extr
     drivers: list[CoreDriver] = []
 
     def factory() -> CoreDriver:
-        # Without tier 1 is explicit: a designs folder holding no integrity.yaml, never the shipped
-        # designs/gantry/integrity.yaml.
-        service = Tier1Service(tmp_path / "no-integrity")
+        # Without tier 1 is explicit: the design's folder holds no integrity.yaml (INT-023), never the shipped
+        # designs/gantry/integrity.yaml. Ruling 14 reads the file from the run's own design folder whatever the
+        # designs root, so the folder itself is replaced, not the root.
+        service = Tier1Service(design_dir=lambda design: tmp_path / "no-integrity")
         if tier1 is not None:
             service = Tier1Service(config=tier1)
         driver = ShortDriver(tier1=service)

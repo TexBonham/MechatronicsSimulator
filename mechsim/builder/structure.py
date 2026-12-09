@@ -322,10 +322,13 @@ def rope_element(rope: Rope, values: Mapping[str, float | bool]) -> dict[str, An
 
 def payload_rope_element(rope: Rope, values: Mapping[str, float | bool]) -> dict[str, Any] | None:
     """The neutral rope of a design rope whose to end is a case payload, `to_body` naming the payload and `to_point`
-    the design's point, offset from the payload's top face centre (BLD-032; `payload.with_payload` places both)."""
+    the design's point, offset from the payload's top face centre (BLD-032; `payload.with_payload` places both),
+    flagged `payload` so the adapter takes the payload from the design's naming, never from topology (DES-050)."""
     if rope.to_end.payload is None or rope.from_end.body is None:
         return None
-    return _rope(rope, rope.to_end.payload, values)
+    element = _rope(rope, rope.to_end.payload, values)
+    element["payload"] = True
+    return element
 
 
 def _rope(rope: Rope, to_body: str, values: Mapping[str, float | bool]) -> dict[str, Any]:

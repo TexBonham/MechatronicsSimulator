@@ -33,6 +33,7 @@ from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import rules_for_build
 from mechsim.integrity.service import IntegrityService
 from mechsim.integrity.table import window_note
 from mechsim.integrity.tier1 import (
@@ -317,8 +318,9 @@ class CoreDriver:
         """`subscribers` receive each row as the kernel writes it (REC-019); one that raises is a recorder error,
         which ends the scoring as a run error and lands in the archive metadata (invariant 7). The physics adapter is
         the run configuration's `physics.adapter`, set by `configure`. The design's `integrity.yaml` (tier 1 party,
-        INT-023; tier 2 rope snap, INT-031) is read from `<designs_root>/<design name>/`, `designs_root` the shipped
-        `designs/` folder by default; `tier1` replaces that lookup (a `Tier1Service` with its own configuration)."""
+        INT-023; tier 2 rope snap, INT-031) is read beside the design file the run loaded, wherever it lives
+        (`integrity.tier1.design_folder`); `designs_root` serves only a design not loaded from a file; `tier1` replaces
+        that lookup (a `Tier1Service` with its own configuration)."""
         self._subscribers = tuple(subscribers)
         self._tier1: Tier1Service = Tier1Service(designs_root)
         if tier1 is not None:
@@ -923,20 +925,41 @@ def _pairs(pairs: tuple[tuple[str, str], ...] | None) -> list[list[str]] | None:
     return [list(item) for item in pairs]
 
 
-def _case_file(case_hash: str, root: Path) -> bytes:
-    for path in sorted(root.rglob("*.yaml")):
-        if blob_hash(path) == case_hash:
+def _case_file(case_hash: str, candidates: Sequence[Path]) -> bytes:
+    for path in candidates:
+        if path.is_file() and blob_hash(path) == case_hash:
             return path.read_bytes()
     return b""
 
 
 class RecordArchiver:
-    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file."""
+    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. A run
+    that names its files (`for_run`) records the design file under the run's designs root, as the runner resolved it,
+    and the case file the runner ran among the case files it named (matched by the blob hash the runner took of it;
+    FAC-013, REC-013); the default roots serve only a run that named none."""
 
-    def __init__(self, designs_root: Path, cases_root: Path = CASES_ROOT, repository: Path = ROOT) -> None:
+    def __init__(
+        self,
+        designs_root: Path,
+        cases_root: Path = CASES_ROOT,
+        repository: Path = ROOT,
+        case_files: Sequence[Path] | None = None,
+    ) -> None:
         self._designs_root = designs_root
         self._cases_root = cases_root
         self._repository = repository
+        self._case_files: tuple[Path, ...] | None = None
+        if case_files is not None:
+            self._case_files = tuple(case_files)
+
+    def for_run(self, designs_root: Path, case_files: Sequence[Path]) -> RecordArchiver:
+        """This archiver for a run over `designs_root` that ran one of `case_files`."""
+        return RecordArchiver(designs_root, self._cases_root, self._repository, case_files)
+
+    def _candidates(self) -> Sequence[Path]:
+        if self._case_files is not None:
+            return self._case_files
+        return sorted(self._cases_root.rglob("*.yaml"))
 
     def write(self, path: Path, recording: Any, metadata: RunMetadata) -> str:
         if not isinstance(recording, RecordingView):
@@ -962,7 +985,7 @@ class RecordArchiver:
             repository_commit=repository_commit(self._repository),
             tool_version=tool_version(),
             design_file=design_file,
-            test_case_file=_case_file(metadata.case_hash, self._cases_root),
+            test_case_file=_case_file(metadata.case_hash, self._candidates()),
             physics_adapter=metadata.physics_adapter,
         )
         fault: RunFault | None = None
@@ -1054,8 +1077,11 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
     """The runner's real services: a fresh `CoreDriver` per run, the builder, the record archiver, and integrity
-    over the recording when the design has an `integrity.yaml` beside its design file (INT-022). `registry` (default
-    the shipped catalog) is the run's: overrides are checked and the design is built against it (LIB-016)."""
+    over the recording when the design has an `integrity.yaml` beside its design file (INT-022), and its build-time
+    design rules before the run (INT-038). `registry` (default the shipped catalog) is the run's: overrides are checked
+    and the design is built against it (LIB-016). The driver, integrity and the rules read the run's own design folder;
+    `designs_root` is where the runner finds a case's design by name, and the archiver's root until a run names its
+    files (`RecordArchiver.for_run`, FAC-013)."""
     builder: Builder = core_builder
     if registry is not None:
         builder = partial(core_builder, registry=registry)
@@ -1066,4 +1092,5 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
         archiver=RecordArchiver(designs_root),
         designs_root=designs_root,
         integrity=IntegrityService(designs_root),
+        rules=rules_for_build,
     )

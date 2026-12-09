@@ -796,6 +796,20 @@ def translate(
             f"payload '{payload}': weld as an implicit 6-DOF spring-damper critically damped at {WELD_FREQUENCY:.0f} "
             f"Hz (ruling 23), static sag g / w^2 = {_gravity(model) / (2 * math.pi * WELD_FREQUENCY) ** 2:.3g} m"
         )
+    welded = {entry["body"] for entry in payload_entries}
+    rope_payloads: list[int] = []
+    for rope in model.ropes:
+        if not rope.payload:
+            continue
+        body = model.bodies[index[rope.to_body]]
+        if body.joint is None or body.joint.type != "free" or body.parent != WORLD:
+            raise UnmappableElementError(
+                f"rope '{rope.name}'", f"payload '{rope.to_body}' is not a free body under world"
+            )
+        if index[rope.to_body] in welded:
+            raise UnmappableElementError(f"rope '{rope.name}'", f"payload '{rope.to_body}' is also welded to a carrier")
+        if index[rope.to_body] not in rope_payloads:
+            rope_payloads.append(index[rope.to_body])
     start_entries: list[dict[str, Any]] = []
     chosen = _shaft_starts(model, dict(starts or {}))
     for name in sorted(chosen):
@@ -830,6 +844,7 @@ def translate(
         "transmissions": transmissions,
         "contact": contact,
         "payloads": payload_entries,
+        "rope_payloads": sorted(rope_payloads),
         "starts": start_entries,
     }
     if substeps > 1:

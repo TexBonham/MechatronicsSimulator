@@ -1,14 +1,17 @@
-"""Fastener (INT-010): each rated fastening's peak load from its joint's recorded reaction force, against the grade's
-rating from the configuration's `ratings` (catalog grade ratings are owed, ruling 27), margin = rating / peak. Which
-fastenings are rated is `rating`, the one rule the tier 1 limits table uses too: every fastener set (a rating
-required) and every mount given one."""
+"""Fastener (INT-010): each rated fastening's peak load from its joint's recorded reaction force, against its rating,
+margin = rating / peak. The rating is the configuration's explicit `ratings` entry, else the proof load of the ISO
+898-1 property class and size its `grades` entry names, read from the catalog's fastener grade table (LIB-039,
+round 5 ruling 27); an explicit rating wins, an unknown class or size is an error. Which fastenings are rated is
+`rating`, the one rule the tier 1 limits table uses too: every fastener set (a rating required) and every mount given
+one. The configuration folds each graded fastening's proof load into `ratings` when it is read, so the limits table,
+which reads `ratings`, rates the same fastenings with the same values."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from mechsim.integrity.beam import peak
 from mechsim.integrity.plugin import (
@@ -20,16 +23,39 @@ from mechsim.integrity.plugin import (
     RunInputs,
     Spread,
 )
+from mechsim.library.registry import RegistryError, default_registry
 from mechsim.schema_base import StrictModel
 
 FLAG = "fastener_margin_below_minimum"
 
 
-def rating(name: str, kind: str, ratings: Mapping[str, float]) -> float | None:
-    """The load rating a fastening is judged against (INT-010, INT-023), None when it is not rated: a fastener set must
-    have a positive rating, a mount is rated when the configuration gives it one; a rating at or below zero is an
-    error either way."""
+class FastenerGrade(StrictModel):
+    """An ISO 898-1 property class ("8.8") and thread size ("M5") (LIB-039)."""
+
+    grade: str = Field(pattern=r"^\d+\.\d$", description="ISO 898-1 property class, for example '8.8'.")
+    size: str = Field(pattern=r"^M\d+(\.\d+)?$", description="Metric coarse thread size, for example 'M5'.")
+
+
+def grade_rating(grade: FastenerGrade) -> float:
+    """The proof load (N) of the class and size from the catalog's fastener grade table; unknown is an error."""
+    try:
+        part = default_registry().fastener_grade(grade.grade, grade.size)
+    except RegistryError as error:
+        raise IntegrityError(str(error)) from error
+    value = part.values["proof_load"]
+    assert isinstance(value, float)
+    return value
+
+
+def rating(
+    name: str, kind: str, ratings: Mapping[str, float], grades: Mapping[str, FastenerGrade] | None = None
+) -> float | None:
+    """The load rating a fastening is judged against (INT-010, INT-023), None when it is not rated: the explicit
+    rating, else the proof load of its grade and size (LIB-039); a fastener set must have a positive rating, a mount
+    is rated when the configuration gives it one; a rating at or below zero is an error either way."""
     value = ratings.get(name)
+    if value is None and grades is not None and name in grades:
+        value = grade_rating(grades[name])
     if value is None and kind != "fastener":
         return None
     if value is None or value <= 0.0:
@@ -39,6 +65,22 @@ def rating(name: str, kind: str, ratings: Mapping[str, float]) -> float | None:
 
 class FastenerParameters(StrictModel):
     ratings: dict[str, ForceQuantity] = Field(default_factory=dict, description="Load rating per fastening name.")
+    grades: dict[str, FastenerGrade] = Field(
+        default_factory=dict,
+        description="ISO 898-1 class and size per fastening name; its proof load is the rating unless `ratings` "
+        "gives one (LIB-039).",
+    )
+
+    @model_validator(mode="after")
+    def _graded(self) -> FastenerParameters:
+        for name, grade in self.grades.items():
+            try:
+                value = grade_rating(grade)
+            except IntegrityError as error:
+                raise ValueError(f"grades.{name}: {error}") from error
+            if name not in self.ratings:
+                self.ratings[name] = value
+        return self
 
 
 class Fastener(IntegrityCheck):
@@ -50,7 +92,7 @@ class Fastener(IntegrityCheck):
         assert isinstance(parameters, FastenerParameters)
         rows: list[CheckRow] = []
         for joint in inputs.joints:
-            limit = rating(joint.name, joint.kind, parameters.ratings)
+            limit = rating(joint.name, joint.kind, parameters.ratings, parameters.grades)
             if limit is None:
                 continue
             value, time = peak(np.linalg.norm(joint.force * inputs.load_factor, axis=1), inputs.times)

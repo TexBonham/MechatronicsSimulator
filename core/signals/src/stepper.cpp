@@ -181,7 +181,7 @@ void BehavioralStepper::latch_outputs() {
         const double lost = std::round((theta_cmd_ - predicted) / step);
         theta_cmd_ -= lost * step;
         missed += std::fabs(lost);
-        stalled = lost != 0.0 && steps == 0.0;
+        stalled = lost != 0.0;
         drive = kernel::JointDrive{params_.joint, predicted - std::copysign(step, slip), available / step,
                                    params_.damping, true};
         set_output(1, static_cast<double>(stalled));
@@ -201,7 +201,7 @@ void BehavioralStepper::latch_outputs() {
         }
         theta_cmd_ -= lost * step;
         missed += std::fabs(lost);
-        stalled = steps == 0.0;
+        stalled = lost != 0.0;
     }
     const DetentTangent tangent = detent_tangent(scale * params_.holding_torque, step, theta_cmd_ - predicted);
     drive = kernel::JointDrive{params_.joint, predicted + tangent.offset, tangent.stiffness, params_.damping, true};

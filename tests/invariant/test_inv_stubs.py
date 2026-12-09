@@ -181,6 +181,6 @@ def test_inv_020_python_steps_match_across_runners() -> None:
     assert str(jobs["python"]["runs-on"]) == "ubuntu-24.04"
     assert str(jobs["python-windows"]["runs-on"]) == "windows-2022"
     assert windows == linux
-    assert 'uv run pytest -m "not long_run"' in windows
+    assert 'uv run pytest -m "not long_run" -n 4' in windows
     # The long-run tier is one Linux job; together with the two jobs above every test runs.
-    assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run"]
+    assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run -n 4"]
