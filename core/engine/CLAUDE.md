@@ -8,7 +8,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 |---|---|
 | `step_config.hpp` | `StepConfig { h = 1e-3 s; symmetry_tolerance = 1e-12; scheme = BackwardEuler; rho_inf (optional) }` (ENG-002, ENG-049, ENG-055); `IntegratorScheme { BackwardEuler, GeneralizedAlpha }` |
 | `state.hpp` | `State { q; v; t }` |
-| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
+| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
 | `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts }` (ENG-026; restarts ENG-055) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
@@ -36,12 +36,14 @@ overrides it with the SE(3) exponential map for Free joints).
 ## Step order
 
 1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>`.
-2. `(H + hD + h^2 K) dv = h (f - c) - h^2 K v`; `v += dv`.
-3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` it wraps the rows
-   (`solve_constraint_rows`) with the Free update (ENG-011, brief M4-E15): before, `remove_free_transport` adds back
-   system^-1 h c_t (the bias's frame transport [m c x (omega x v_c); m omega x v_c], recorded per Free root leaf by
-   `evaluate`); after, `transport_free_velocities` sets v_c = exp(-omega^ h) v_c; then the Free position is
-   p_c + h R_{n+1} v_c (`integrate_positions`). Skipped for a body at rest at the step start and with omega 0.
+2. `(H + hD + h^2 K) dv = h (f - (c - c_t)) - h^2 K v`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011, briefs
+   M4-E15, M4-E15b: a Free root leaf's frame transport [m c x (omega x v_c); m omega x v_c], set by `evaluate`, empty
+   unless a Free body moves; empty: the arithmetic is `h (f - c)` as before). The tier uses c whole.
+3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` the rows
+   (`solve_constraint_rows`), then `transport_free_velocities` sets v_c = exp(-omega^ h) v_c (records the change in
+   `free_carry_`); then the Free position is p_c + h R_{n+1} v_c (`integrate_positions`). Skipped for a body at rest
+   at the step start and with omega 0. `record_outputs` forms a Free root's reaction from the pre-carry velocity and
+   c - c_t (the step's split).
 4. `q = integrate_positions(q, v, h)`; 5. `project_positions` -> drift; 6. commit, `t += h`. Throw leaves state as it was.
 
 ## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)

@@ -133,6 +133,60 @@ TEST_CASE("rolling sphere: two runs are bit-identical", "[ENG-011][ENG-023][refe
     }
 }
 
+TEST_CASE("rolling sphere: the recorded reaction is the step's Newton-Euler balance against the contact force",
+          "[ENG-011][ENG-020][reference]") {
+    // Brief M4-E15b item 4. A Free root carries no joint, so its recorded reaction_wrench (world-aligned, about the
+    // body origin, here the centre) is what the step's motion leaves unexplained by the recorded forces: the
+    // contact's force F_c at the step start (outputs().contacts, force on the plane, so -F_c on the ball) and gravity.
+    // The step's world com velocity is R_{n+1} v_{n+1} = R_n w (the carry; the first step starts at rest and is not
+    // carried, ENG-011, so there V_1 = R_0 w is read from v_1 in the start frame) and the sphere's omega x I omega is
+    // 0, so
+    //   force = m (V_{n+1} - V_n) / h - m g + F_c,   torque = R_n I (omega_{n+1} - omega_n) / h - (p - x) x (-F_c).
+    // It is not zero: the step's contact is implicit (K, D at q_n acting on the end rate), the record explicit, and
+    // their difference is a real part of the balance (about 0.9 N in the first step's friction transient, 1e-10 N
+    // rolling). Asserted at every step over 1 s: the recorded wrench equals the balance within 1e-9 of m g (and of m
+    // g r for the torque): round-off of velocity differences of a few m/s over h, about 1e-12 N. With the carried
+    // velocity in qdd (the parent commit) the reaction gained m (h / 2) omega x (omega x v) - h omega x F: 2.8 N at
+    // 2.4 m/s here.
+    Rig rig = rolling_rig();
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const Eigen::Vector3d gravity(0.0, 0.0, -g);
+    const Eigen::Matrix3d inertia = solid_sphere_inertia(mass, radius);
+    double force_error = 0.0;
+    double torque_error = 0.0;
+    double end_reaction = 0.0;
+    for (int n = 0; n < 1000; ++n) {
+        const State before = rig.state;
+        rig.provider.step(integrator, rig.state);
+        const Eigen::Quaterniond r0(before.q[3], before.q[4], before.q[5], before.q[6]);
+        const Eigen::Quaterniond r1(rig.state.q[3], rig.state.q[4], rig.state.q[5], rig.state.q[6]);
+        const Eigen::Vector3d v0 = r0.toRotationMatrix() * before.v.segment<3>(3);
+        Eigen::Vector3d v1 = r1.toRotationMatrix() * rig.state.v.segment<3>(3);
+        if ((before.v.array() == 0.0).all()) {
+            v1 = r0.toRotationMatrix() * rig.state.v.segment<3>(3);
+        }
+        Eigen::Vector3d contact_force = Eigen::Vector3d::Zero();
+        Eigen::Vector3d contact_torque = Eigen::Vector3d::Zero();
+        for (const auto& contact : rig.provider.outputs().contacts) {
+            contact_force -= contact.force;
+            contact_torque -= (contact.point - before.q.head<3>()).cross(contact.force);
+        }
+        const Eigen::Vector3d force = (mass * (v1 - v0) / h) - (mass * gravity) - contact_force;
+        const Eigen::Vector3d torque =
+            (r0.toRotationMatrix() * (inertia * (rig.state.v.head<3>() - before.v.head<3>()) / h)) - contact_torque;
+        const auto& wrench = rig.provider.outputs().joints[0].reaction_wrench;
+        force_error = std::max(force_error, (wrench.tail<3>() - force).norm());
+        torque_error = std::max(torque_error, (wrench.head<3>() - torque).norm());
+        end_reaction = wrench.norm();
+    }
+    std::printf("rolling sphere reaction: largest departure from the balance %.3e N, %.3e N m; at 1 s |reaction| "
+                "%.3e\n",
+                force_error, torque_error, end_reaction);
+    CHECK(force_error <= 1e-9 * mass * g);
+    CHECK(torque_error <= 1e-9 * mass * g * radius);
+}
+
 TEST_CASE("rolling sphere: a backspin drop lands with the non-spinning drop's peak normal force",
           "[ENG-011][ENG-021][reference]") {
     // The sphere drops 0.1 m onto a level plane moving at 1 m/s along x, once with 40 rad/s of backspin about -y

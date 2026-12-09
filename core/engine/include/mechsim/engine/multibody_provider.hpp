@@ -240,16 +240,17 @@ private:
     std::vector<ContactOutput> add_contact_terms(const Kinematics& kin, const Eigen::VectorXd& v,
                                                  DynamicsTerms& terms) const;
     void add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
-    // The default tier's Free update (ENG-011, brief M4-E15; derivation in multibody_provider.cpp, section Dynamics).
+    // The default tier's Free update (ENG-011, briefs M4-E15, M4-E15b; derivation in multibody_provider.cpp, section
+    // Dynamics).
     struct FreeTransport {
         Eigen::Index offset = 0;                              // the body's first velocity coordinate
+        Eigen::Index body = 0;
         Eigen::Vector3d com = Eigen::Vector3d::Zero();         // body frame, m
-        spatial::Vector6d force = spatial::Vector6d::Zero();  // the bias's transport part, body frame at the origin
+        spatial::Vector6d force = spatial::Vector6d::Zero();  // the bias's transport part, body frame at the origin;
+                                                              // zero unless moving
         bool moving = false;                                  // a velocity coordinate non-zero at the step start
     };
-    void record_free_transport(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
-    [[nodiscard]] bool free_transport_applies(const Eigen::VectorXd& q) const;
-    void remove_free_transport(double h, const Eigen::MatrixXd& system, Eigen::VectorXd& v) const;
+    void record_free_transport(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void transport_free_velocities(double h, Eigen::VectorXd& v) const;
     int solve_constraint_rows(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
                               Eigen::VectorXd& v) const;
@@ -431,7 +432,8 @@ private:
     mutable std::vector<spatial::Vector6d> attachment_wrench_;  // on the payload, world-aligned [torque; force]
     mutable std::vector<Eigen::Vector3d> attachment_point_;     // payload com, world
     mutable std::vector<FreeTransport> free_transport_;         // from the last evaluate, per Free root leaf
-    mutable Eigen::VectorXd free_transport_q_;                  // the q of that evaluate
+    mutable Eigen::VectorXd free_carry_;   // v change by the last carry (empty: none since the last evaluate)
+    mutable bool free_split_ = false;      // solve_constraints ran on the last evaluate (the default tier's step)
 };
 
 }  // namespace mechsim::engine
