@@ -127,6 +127,15 @@ Eigen::Quaterniond rotate(const Eigen::Quaterniond& r, const Eigen::Vector3d& ro
     return (r * delta).normalized();
 }
 
+// exp(phi^) for a rotation vector phi, the rotation rotate() applies; exactly the identity for phi = 0.
+Eigen::Matrix3d exponential(const Eigen::Vector3d& phi) {
+    const double angle = phi.norm();
+    if (angle > 0.0) {
+        return Eigen::AngleAxisd(angle, phi / angle).toRotationMatrix();
+    }
+    return Eigen::Matrix3d::Identity();
+}
+
 bool is_unit(const Eigen::Vector3d& a, double tolerance) {
     return a.allFinite() && std::abs(a.squaredNorm() - 1.0) <= tolerance;
 }
@@ -587,6 +596,93 @@ void MultibodyProvider::evaluate(double t, const Eigen::VectorXd& q, const Eigen
         throw SolverNonConvergenceError(t, "contact detection: " + error.cause());
     }
     add_attachment_terms(kin, v, terms);
+    record_free_transport(q, v);
+}
+
+// Default tier's Free update (ENG-011, brief M4-E15). A Free root's velocity is its body twist (omega, v_o) at the
+// body origin in body coordinates; c is its com in the body frame, v_c = v_o + omega x c, I_c its inertia about c.
+// Its bias at the origin is I a_g + V x* I V, and V x* I V = [omega x I_c omega + m c x (omega x v_c); m omega x v_c]
+// exactly (v_o x m v_c and omega x (m c x v_c) combine by the Jacobi identity): Euler's gyroscopic torque about the
+// com, which is physics and stays explicit, plus the force f_t = m omega x v_c acting at the com, which is the frame
+// transport (the rate at which a body frame turning at omega sees a constant world com velocity change). The split
+// holds for any c; with c = 0 the transport is [0; m omega x v_o]. The step replaces only the transport:
+//   1. evaluate forms the whole bias (the second-order tier uses it as it is) and records [c x f_t; f_t] here;
+//   2. solve_constraints adds system^-1 h [c x f_t; f_t] back, so w = v_n + dv solves (H + h D + h^2 K) dv =
+//      h (f - c + c_t) - h^2 K v_n, then solves the rows on w: the velocity solve and the rows stay in the start
+//      frame, the frame in which K's and D's Jacobians (formed at q_n) express the body's motion;
+//   3. then the com velocity is carried to the end frame: v_c' = exp(-omega^ h) (w_o + omega x c), v_o' = v_c' -
+//      omega x c, omega = omega_w unchanged;
+//   4. integrate_positions: R_{n+1} = R_n exp(omega^ h), p_c' = p_c + h R_{n+1} v_c', p_o' = p_c' - R_{n+1} c.
+// So R_{n+1} v_c' = R_n v_c(w): the com's world velocity gains h times its world acceleration at the step start and
+// the com moves by h times its end velocity, a particle's semi-implicit Euler step whatever the spin. Force-free, the
+// solve of H = [I_c + m c^ c^T, m c^; m c^T, m I] against [-h omega x I_c omega; 0] gives dv_o = c x domega, so
+// v_c(w) = v_c,n and a constant world com velocity stays constant to round-off. Carrying v_n before the solve instead
+// would apply the start frame's impulse in the end frame, h omega x (h F / m) per step (sideways h omega x g under
+// gravity). Scope: a Free root without children; any other Free joint keeps the explicit velocity transport and takes
+// step 4, consistent with it to first order (R_{n+1} (I - h omega^) = R_n + O(h^2)). A body whose
+// velocity coordinates are all exactly 0 at the step start (static_start's pseudo-steps evaluate there; their rate is
+// not a velocity) is not carried: its w is O(h), so the omitted rotation is O(h^3) once.
+void MultibodyProvider::record_free_transport(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const {
+    free_transport_.clear();
+    const Eigen::Index n = count(model_.bodies.size());
+    std::vector<char> has_child(model_.bodies.size(), 0);
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const Eigen::Index parent = at(model_.bodies, i).parent;
+        if (parent >= 0) {
+            at(has_child, parent) = 1;
+        }
+    }
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const Body& body = at(model_.bodies, i);
+        if (body.joint.type != JointType::Free || body.parent >= 0 || at(has_child, i) != 0) {
+            continue;
+        }
+        FreeTransport record;
+        record.offset = at(v_offset_, i);
+        record.com = body.com;
+        const Eigen::Vector3d omega = v.segment<3>(record.offset);
+        const Eigen::Vector3d com_velocity = v.segment<3>(record.offset + 3) + omega.cross(body.com);
+        const Eigen::Vector3d force = body.mass * omega.cross(com_velocity);
+        record.force << body.com.cross(force), force;
+        record.moving = (v.segment<6>(record.offset).array() != 0.0).any();
+        free_transport_.push_back(record);
+    }
+    if (free_transport_.empty()) {
+        free_transport_q_.resize(0);
+    } else {
+        free_transport_q_ = q;
+    }
+}
+
+bool MultibodyProvider::free_transport_applies(const Eigen::VectorXd& q) const {
+    return !free_transport_.empty() && free_transport_q_.size() == q.size() &&
+           (free_transport_q_.array() == q.array()).all();
+}
+
+void MultibodyProvider::remove_free_transport(double h, const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
+    Eigen::VectorXd transport = Eigen::VectorXd::Zero(nv_);
+    bool any = false;
+    for (const FreeTransport& record : free_transport_) {
+        if (record.moving && (record.force.array() != 0.0).any()) {
+            transport.segment<6>(record.offset) = h * record.force;
+            any = true;
+        }
+    }
+    if (any) {
+        v += Eigen::PartialPivLU<Eigen::MatrixXd>(system).solve(transport);
+    }
+}
+
+void MultibodyProvider::transport_free_velocities(double h, Eigen::VectorXd& v) const {
+    for (const FreeTransport& record : free_transport_) {
+        const Eigen::Vector3d omega = v.segment<3>(record.offset);
+        if (!record.moving || (omega.array() == 0.0).all()) {
+            continue;
+        }
+        const Eigen::Vector3d spin = omega.cross(record.com);
+        const Eigen::Vector3d com_velocity = v.segment<3>(record.offset + 3) + spin;
+        v.segment<3>(record.offset + 3) = (exponential(h * omega).transpose() * com_velocity) - spin;
+    }
 }
 
 // Linear velocity of the world point rigidly attached to body, per generalized velocity; zero for the world (-1).
@@ -878,9 +974,22 @@ Eigen::VectorXd MultibodyProvider::integrate_positions(const Eigen::VectorXd& q,
                 break;
             }
             case JointType::Free: {
+                // ENG-011: the com moves by h R_{n+1} v_c (derivation above record_free_transport); for a zero
+                // rotation that is h R_n v_o, the same arithmetic as before.
                 const Eigen::Quaterniond r = quaternion_at(q, oq + 3);
-                out.segment<3>(oq) += h * (r.toRotationMatrix() * v.segment<3>(ov + 3));
-                store_quaternion(out, oq + 3, rotate(r, h * v.segment<3>(ov)));
+                const Eigen::Vector3d turn = h * v.segment<3>(ov);
+                const Eigen::Quaterniond end = rotate(r, turn);
+                if ((turn.array() == 0.0).all()) {
+                    out.segment<3>(oq) += h * (r.toRotationMatrix() * v.segment<3>(ov + 3));
+                } else {
+                    const Eigen::Vector3d& c = at(model_.bodies, i).com;
+                    const Eigen::Matrix3d start_rotation = r.toRotationMatrix();
+                    const Eigen::Matrix3d end_rotation = end.toRotationMatrix();
+                    const Eigen::Vector3d com_velocity = v.segment<3>(ov + 3) + v.segment<3>(ov).cross(c);
+                    out.segment<3>(oq) +=
+                        (start_rotation * c) - (end_rotation * c) + (h * (end_rotation * com_velocity));
+                }
+                store_quaternion(out, oq + 3, end);
                 break;
             }
         }
@@ -974,6 +1083,19 @@ std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::V
 // A start coordinate past its bound by more than the drift threshold is an invalid state, never moved silently.
 int MultibodyProvider::solve_constraints(double t, double h, const Eigen::VectorXd& q,
                                          const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
+    const bool transport = free_transport_applies(q);
+    if (transport) {
+        remove_free_transport(h, system, v);
+    }
+    const int iterations = solve_constraint_rows(t, h, q, system, v);
+    if (transport) {
+        transport_free_velocities(h, v);
+    }
+    return iterations;
+}
+
+int MultibodyProvider::solve_constraint_rows(double t, double h, const Eigen::VectorXd& q,
+                                             const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
     const Eigen::Index constraints = count(model_.constraints.size());
     impulse_.clear();
     limit_impulse_.assign(limits_.size(), 0.0);

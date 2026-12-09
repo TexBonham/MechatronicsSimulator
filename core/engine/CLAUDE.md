@@ -37,7 +37,11 @@ overrides it with the SE(3) exponential map for Free joints).
 
 1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>`.
 2. `(H + hD + h^2 K) dv = h (f - c) - h^2 K v`; `v += dv`.
-3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`.
+3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` it wraps the rows
+   (`solve_constraint_rows`) with the Free update (ENG-011, brief M4-E15): before, `remove_free_transport` adds back
+   system^-1 h c_t (the bias's frame transport [m c x (omega x v_c); m omega x v_c], recorded per Free root leaf by
+   `evaluate`); after, `transport_free_velocities` sets v_c = exp(-omega^ h) v_c; then the Free position is
+   p_c + h R_{n+1} v_c (`integrate_positions`). Skipped for a body at rest at the step start and with omega 0.
 4. `q = integrate_positions(q, v, h)`; 5. `project_positions` -> drift; 6. commit, `t += h`. Throw leaves state as it was.
 
 ## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)
@@ -64,7 +68,9 @@ Joint springs (ENG-051): `Joint.stiffness/damping/rest` per v DOF (empty = none)
 -K(q - rest) - D v; stiffness only on Revolute, Prismatic, Planar.
 Joints: Revolute 1/1, Prismatic 1/1, Fixed 0/0, Planar 3/3 [x, y, theta], Spherical 4/3, Free 7/6 [p, quat w-first],
 Translation 3/3 [p] (rope nodes);
-spherical/free v in child coordinates; quaternions renormalized in `integrate_positions`.
+spherical/free v in child coordinates; quaternions renormalized in `integrate_positions`. Free root without children:
+default-tier step per Step order 3 (com velocity carried to the end frame; tier: ENG-055's SE(3) map); other Free joints
+keep the explicit velocity transport, with the same position rule.
 Joint limits (ENG-013, ruling 43): `Joint.lower/upper` (empty or 1 entry; Revolute, Prismatic only; -inf/+inf open;
 lower == upper locks; else InvalidModelError naming the body). Every row J = s e_k (s +1 lower, -1 upper), impulse >= 0,
 anticipatory s v >= -max(gap, 0) / h (gap at step start), after the loop rows in each sweep, joint order; a binding row sets
