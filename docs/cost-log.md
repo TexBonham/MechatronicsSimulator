@@ -116,3 +116,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Landing 4 on the round branch (5f3f5e6): Y, E12a, C4, E14, E11; queue | inline | ~15K | coordinator |
 | 2026-12-09 | M4-E15: consistent Free-joint update on the default tier (wip/06-e15 717bc2f) | module-writer (opus), worktree | 305K | 112 calls; shipped statuses unchanged; one test of E14b's found phase-dependent |
 | 2026-12-09 | M4 review: E15 (accept with fixes); invariant audit (one minor) | Fable review (general-purpose); invariant-auditor (sonnet) | 197K; 36K | 23 calls; 3 calls |
+| 2026-12-09 | M4-E11f: static start: neutrality in the constrained tangent (wip/06-e11f 87cb724) | module-writer (opus), fresh, worktree | (in the notification) | about 120 calls; G16 from 1 to 20 kg in 9 to 14 solves, axes unmoved |
