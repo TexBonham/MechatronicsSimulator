@@ -12,15 +12,6 @@ def test_ker_016() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("KER-019")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_ker_019() -> None:
-    """A party implemented on the Python slow path shall register and step through the same party interface as a C++
-    party.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("KER-023")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_ker_023() -> None:

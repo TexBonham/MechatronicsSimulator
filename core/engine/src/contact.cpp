@@ -40,6 +40,9 @@ Shape to_shape(const Geometry& geometry, Eigen::Index index) {
     shape.half_extents = 0.5 * geometry.size;
     shape.vertices = geometry.vertices;
     validate_shape(shape, label);
+    if (shape.kind == ShapeKind::ConvexHull) {
+        shape.faces = polytope_faces(shape);
+    }
     return shape;
 }
 
@@ -94,16 +97,21 @@ ContactForce contact_force(const ContactParameters& parameters, double slip_velo
                            const Eigen::Vector3d& relative_velocity) {
     ContactForce out;
     const Eigen::Vector3d& n = contact.normal;
+    if (!(contact.depth > 0.0)) {
+        return out;
+    }
+    const double stiffness = contact.weight * parameters.stiffness;
+    const double damping = contact.weight * parameters.damping;
     const double normal_rate = n.dot(relative_velocity);
-    const double lambda = parameters.stiffness * contact.depth - parameters.damping * normal_rate;
+    const double lambda = stiffness * contact.depth - damping * normal_rate;
     if (!(lambda > 0.0)) {
         return out;
     }
     out.active = true;
     out.normal_force = lambda;
     const Eigen::Matrix3d nn = n * n.transpose();
-    out.stiffness = parameters.stiffness * nn;
-    out.damping = parameters.damping * nn;
+    out.stiffness = stiffness * nn;
+    out.damping = damping * nn;
     out.force_on_b = lambda * n;
     const double limit = parameters.friction * lambda;
     if (!(limit > 0.0)) {
@@ -112,14 +120,9 @@ ContactForce contact_force(const ContactParameters& parameters, double slip_velo
     const Eigen::Vector3d slip = relative_velocity - normal_rate * n;
     const double speed = slip.norm();
     const Eigen::Matrix3d tangent = Eigen::Matrix3d::Identity() - nn;
-    if (speed < slip_velocity) {
-        out.force_on_b -= (limit / slip_velocity) * slip;
-        out.damping += (limit / slip_velocity) * tangent;
-        return out;
-    }
-    const Eigen::Vector3d t = slip / speed;
-    out.force_on_b -= limit * t;
-    out.damping += (limit / speed) * (tangent - t * t.transpose());
+    const double rate = limit / std::max(speed, slip_velocity);
+    out.force_on_b -= rate * slip;
+    out.damping += rate * tangent;
     return out;
 }
 

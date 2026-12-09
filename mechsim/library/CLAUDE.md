@@ -9,7 +9,9 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 |---|---|
 | `schema.py` | pydantic models, `load_catalog_file`, `--write-schema` |
 | `catalog/*.yaml` | One file per type: `types:` plus `parts:`; hook validates against `component.json` |
-| `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir)`, `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>`, unknown raises) |
+| `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, signal categories `SIGNAL_CATEGORIES`); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
+| `slow_path/` | `SlowPathComponent` (Python base: names, faults, clock, `SignalRng` from the clock seed, notes) and the counterparts `LimitSwitch`, `IncrementalEncoder` (also `linear_encoder`), `LoadCell` (`cls(instance, params)` with `make_signal_component`'s keys; operation order in `sig.md`, SIG-030); needs the built extension |
+| `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>`, unknown raises) |
 
 ## Model
 
@@ -35,7 +37,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   need an `attach` mount; only an end_effector lists `events` (LIB-031).
 - `linear_encoder`: the incremental encoder with length `resolution`/`noise` (ruling 32); the wiring builds it from its
   `plugin.cpp` with `linear: true` from the length dimension.
-- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both.
+- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both. Signal types with both run C++ unless the run's `signals.slow_path` names them (LIB-009); `limit_switch`, `incremental_encoder`, `linear_encoder`, `load_cell` carry both.
 - `load_catalog_file` errors start with the file path.
 - Safety types `estop_relay` and `watchdog` both carry a `heartbeat` input port; `watchdog` has `timeout` and gates its
   rail through `contact_in`/`contact_out` (LIB-019 watchdog half).

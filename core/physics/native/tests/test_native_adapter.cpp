@@ -72,6 +72,7 @@ struct Doc {
     int substeps = 0;  // 0: the key is left out (one engine step per adapter step)
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
     std::string snap_start;        // empty: rope_snap_evaluation_start left out (the snap from 0)
+    std::string static_start;      // empty: static_start left out (no static start, ENG-054)
 
     [[nodiscard]] std::string text() const {
         std::string list;
@@ -92,7 +93,7 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + "}";
+               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + "}";
     }
 
     [[nodiscard]] std::string rope_payloads_key() const {
@@ -114,6 +115,13 @@ struct Doc {
             return "";
         }
         return R"(, "carried_evaluation_start": )" + evaluation_start;
+    }
+
+    [[nodiscard]] std::string static_start_key() const {
+        if (static_start.empty()) {
+            return "";
+        }
+        return R"(, "static_start": )" + static_start;
     }
 
     [[nodiscard]] std::string snap_key() const {
@@ -2034,4 +2042,290 @@ TEST_CASE("native adapter: every body index in the document is range-checked wit
                        R"("position": [0, 0, 0], "orientation": [1, 0, 0, 0], "radius": 0.1, "length": 0, )"
                        R"("size": [0, 0, 0], "vertices": [], "material": "steel"}]})";
     refused(geometry, "geometry body");
+}
+
+// ===== Static start (PHY-038; ENG-054) =====================================
+// The first adapter step of a static start is held: the start pose at rest, time advancing by the step. The solve runs
+// at the start of the second step with the drives published at tick 0 (set_inputs between the two steps here, as the
+// kernel's tick-0 exchange delivers them), then that step integrates from the solved state.
+
+TEST_CASE("native adapter: a static start holds the first step and starts the second from the static state",
+          "[PHY-038][ENG-054]") {
+    // Slider m along +z on a joint spring k about 0 under gravity -z: the held first row is the start pose exactly
+    // with zero velocity; the static state is q = -m g / k at v = 0, the step from it its own fixed point (f = c), so
+    // the second row reads -m g / k to the spec's 1e-9 and the speed is the residual's, below 1e-9 sqrt(g m / k).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.static_start = "true";
+    load(adapter, doc);
+    const auto record = adapter.static_start_record();
+    CHECK(record->requested);
+    adapter.step();
+    CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
+    adapter.step();
+    CHECK(record->applied);
+    CHECK(record->iterations > 0);
+    CHECK(record->undriven.empty());
+    CHECK_THAT(record->largest_change, WithinRel(m * g / k, 1e-9));
+    CHECK_THAT(record->coordinate, Catch::Matchers::ContainsSubstring("slider"));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    CHECK(std::abs(adapter.outputs().bodies[0].linear_velocity[2]) < 1e-9 * std::sqrt(g * m / k));
+    const int solves = record->iterations;
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: the static start holds the tick-0 drive as a spring about its rest",
+          "[PHY-038][PHY-034][ENG-054][ENG-051]") {
+    // No model spring; the drive published at tick 0 (rest r, K) is the only stiffness: K (r - q) = m g.
+    const double m = 1.5;
+    const double stiffness = 300.0;
+    const double rest = 0.02;
+    NativeAdapter adapter;
+    Doc doc = slider(m);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    drive(adapter, rest, stiffness, 1.0);
+    adapter.step();
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(rest - m * g / stiffness, 1e-9));
+}
+
+TEST_CASE("native adapter: a belt carriage held by its shaft's tick-0 drive sags by the series compliance",
+          "[PHY-038][ENG-054][ENG-051][PHY-033]") {
+    // Oracle 3 through the adapter. Belt E = n theta - x, F = k_b E on the carriage (+z), -n F on the shaft; at rest
+    // the efficiency gain is the lossless n (the loss is Coulomb-like and vanishes at zero speed). With the drive a
+    // spring K_d about 0: F = m g, theta = -n m g / K_d, x = -(m g / k_b + n^2 m g / K_d). Held first row: the start
+    // pose exactly at zero speed, the belt unstretched so its force and the shaft's load torque (what a sensor
+    // latches) are 0. After the solve, every step re-publishing the drive stays at the static state: the speed is
+    // the residual's, below 1e-9 sqrt(g m / k_b), over 200 steps.
+    const double m = 2.0;
+    const double n = 0.01;
+    const double belt_k = 1e5;
+    const double drive_k = 50.0;
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto& held = adapter.outputs();
+    CHECK(held.joint_positions[0] == 0.0);
+    CHECK(held.joint_positions[1] == 0.0);
+    CHECK(held.bodies[1].linear_velocity[2] == 0.0);
+    CHECK(held.bodies[0].angular_velocity[2] == 0.0);
+    CHECK(held.transmissions[0].force == 0.0);
+    CHECK(held.joints[0].generalized_force[0] == 0.0);
+    drive(adapter, 0.0, drive_k, 0.5);
+    adapter.step();
+    const double sag = m * g / belt_k + n * n * m * g / drive_k;
+    CHECK_THAT(adapter.outputs().joint_positions[1], WithinRel(-sag, 1e-9));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-n * m * g / drive_k, 1e-9));
+    CHECK(adapter.static_start_record()->undriven.empty());
+    double fastest = 0.0;
+    for (int step = 0; step < 200; ++step) {
+        drive(adapter, 0.0, drive_k, 0.5);
+        adapter.step();
+        fastest = std::max(fastest, std::abs(adapter.outputs().bodies[1].linear_velocity[2]));
+    }
+    std::printf("  belt carriage: fastest %.3g m/s after the static start\n", fastest);
+    CHECK(fastest < 1e-9 * std::sqrt(g * m / belt_k));
+}
+
+TEST_CASE("native adapter: a drive published one tick late leaves its shaft free in the solve and listed",
+          "[PHY-038][ENG-054][ENG-013]") {
+    // The same belt carriage with a lower travel bound at -0.05 m and no drive at tick 0: the shaft is free, so the
+    // carriage's only support is the bound; the solve puts it on the bound exactly (the active limit row's
+    // coordinate is set to the bound, asserted ==), the shaft follows with the belt unstretched, and the record lists
+    // the shaft as solved free. The limit row then keeps it there in the step (v = 0 against the bound, ENG-013).
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.bodies[1] = body("carriage", -1, "prismatic", "[0, 0, 1]", 2.0, "[]", "[]", DofSpec{"0.0", "-0.05", "null"},
+                         "[0.5, 0, 0]");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    REQUIRE(record->undriven.size() == 1);
+    CHECK(record->undriven[0] == "shaft");
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+    drive(adapter, adapter.outputs().joint_positions[0], 50.0, 0.5);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+}
+
+TEST_CASE("native adapter: two static starts are bit-identical", "[PHY-038][PHY-010][ENG-054]") {
+    std::vector<double> first;
+    std::vector<double> second;
+    for (std::vector<double>* out : {&first, &second}) {
+        NativeAdapter adapter;
+        Doc doc = belt("0.0", "0.9");
+        doc.static_start = "true";
+        load(adapter, doc);
+        for (int step = 0; step < 50; ++step) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().joint_positions[1]);
+            drive(adapter, 0.0, 50.0, 0.5);
+        }
+    }
+    CHECK(first == second);
+}
+
+TEST_CASE("native adapter: static_start false steps bit-identically to a document without the key",
+          "[PHY-038][ENG-054]") {
+    // Oracle 7: without the request nothing changes, bit for bit, over 1000 steps of a sprung slider released at its
+    // spring's rest (the oscillation the static start would remove).
+    std::vector<double> absent;
+    std::vector<double> off;
+    for (std::vector<double>* out : {&absent, &off}) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", 1.0, "[100]", "[0.1]"));
+        if (out == &off) {
+            doc.static_start = "false";
+        }
+        load(adapter, doc);
+        for (int n = 0; n < 1000; ++n) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().bodies[0].linear_velocity[2]);
+        }
+        CHECK_FALSE(adapter.static_start_record()->requested);
+        CHECK_FALSE(adapter.static_start_record()->applied);
+    }
+    CHECK(absent == off);
+}
+
+TEST_CASE("native adapter: a static start at four substeps holds every substep of the first adapter step",
+          "[PHY-038][ENG-054]") {
+    // The hold is one adapter step, all its substeps (PHY-038): after the first step the slider is at its start pose
+    // exactly with zero speed; the solve runs once, at the second step's first substep, and the second row reads
+    // -m g / k to the spec's 1e-9 (a residual within 1e-9 of the scale m g puts a linear spring within 1e-9 relative).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.substeps = 4;
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
+    adapter.step();
+    CHECK(record->applied);
+    const int solves = record->iterations;
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: after the hold and the solve a carried member starts at its static deflection",
+          "[PHY-038][ENG-054][ENG-052][PHY-035]") {
+    // The carried bar (2 kg carriage at x = 0.35 m on the pinned-pinned steel bar, node damping 0). The hold sets the
+    // carried pair's load to the held pose's reaction; the solve reads the static carried load at each iterate, so the
+    // static state carries the carriage's weight with no lag. The undamped chain would ring at the full static
+    // deflection if the pair's load at the second step differed from the static one by a fraction of the weight;
+    // from the static state a residual b within 1e-9 of the scale (the weight) moves it by at most 2 b / k (a
+    // constant force's oscillation about its own offset), 2e-9 of the static deflection: the deflection under the
+    // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). A dropped carried load would
+    // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
+    // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
+    // (ENG-022): the carriage's term is 79 % of it. The carriage, undriven and unsprung on its prismatic joint, has
+    // nothing acting along it (the carried pair is one-way: the member sees the carriage, not the reverse), so the
+    // solve sets it aside and the second row has it exactly at its start, 0.35 m (ENG-054).
+    const CarriedBar bar;
+    NativeAdapter adapter;
+    Doc doc = bar.doc(1);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const double held = adapter.carried_record()->members.at(0).deflection;
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    const double second = adapter.carried_record()->members.at(0).deflection;
+    const double carriage_x = adapter.outputs().joint_positions[0];
+    for (int n = 0; n < 300; ++n) {
+        adapter.step();
+    }
+    const double later = adapter.carried_record()->members.at(0).deflection;
+    std::printf("  carried bar: carriage 300 rows later %.17g m, speed %.3e m/s\n", adapter.outputs().joint_positions[0],
+                adapter.outputs().bodies[0].linear_velocity[0]);
+    const double a = 0.35;
+    const double continuum = (bar.carriage * g * a * a * (1.0 - a) * (1.0 - a) / (3.0 * bar.ei)) +
+                             (bar.rho_a * g * a * (1.0 - (2.0 * a * a) + (a * a * a)) / (24.0 * bar.ei));
+    std::printf("  carried bar: held row %.6e m, second row %.15g m, 300 rows later %.15g m, continuum %.6e m\n", held,
+                second, later, continuum);
+    std::printf("  carried bar: %d solves, residual %.3e, coordinate %s\n", adapter.static_start_record()->iterations,
+                adapter.static_start_record()->residual, adapter.static_start_record()->coordinate.c_str());
+    CHECK_THAT(second, WithinRel(continuum, 0.02));
+    CHECK(carriage_x == 0.35);
+    CHECK_THAT(later, WithinRel(second, 2e-9));
+}
+
+TEST_CASE("native adapter: after the hold and the solve a rope at its rest length is taut with the static tensions",
+          "[PHY-038][ENG-054][ENG-047][PHY-004]") {
+    // A 1 kg load on a 4-segment rope from the world, the rope's length equal to its rest length: the held row is
+    // the start pose (zero stretch, the load end reads zero), and ENG-047's end-state rule counts the segments taut in
+    // the solve, so the second row has the taut set and the static tensions: the load end carries the load plus half
+    // the last segment, (1 + 0.01 * 0.125) g, the top segment the load plus 3.5 segments, each to the spec's 1e-9 (a
+    // residual within 1e-9 of the weight leaves a tension within 1e-9 relative).
+    NativeAdapter adapter;
+    Doc doc;
+    doc.elements = R"(["body", "joint.free", "rope"])";
+    doc.bodies.push_back(body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]"));
+    doc.ropes = R"([{"from_body": -1, "from_point": [0, 0, 0], "to_body": 0, "to_point": [0, 0, 0], )"
+                R"("segments": 4, "axial_rigidity": 1e5, "damping": 50.0, "mass_per_length": 0.01, )"
+                R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                R"("attachment_friction": 0.0}])";
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().ropes.at(0).tension == 0.0);
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    CHECK_FALSE(adapter.outputs().ropes[0].slack);
+    CHECK_THAT(adapter.outputs().ropes[0].tension, WithinRel((1.0 + 0.01 * 0.125) * g, 1e-9));
+    CHECK_THAT(adapter.outputs().ropes[0].max_tension, WithinRel((1.0 + 0.01 * 0.875) * g, 1e-9));
+    const std::vector<std::vector<double>> segments = adapter.rope_segment_tensions();
+    for (const double tension : segments.at(0)) {
+        CHECK(tension > 0.0);
+    }
+}
+
+TEST_CASE("native adapter: a static start with nothing holding a coordinate ends the run naming it",
+          "[PHY-038][PHY-009][ENG-054]") {
+    // Oracle 6 through the adapter: a free slider under gravity has no static state; the held first step passes and
+    // the second throws AdapterError naming the body (invariant 7).
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    try {
+        adapter.step();
+        FAIL("the static start of a free slider must fail");
+    } catch (const AdapterError& error) {
+        const std::string what = error.what();
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("static start"));
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("slider"));
+    }
+}
+
+TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "1";
+    CHECK_THROWS_AS(load(adapter, doc), AdapterError);
 }

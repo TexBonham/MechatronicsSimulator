@@ -1,8 +1,20 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "mechsim/engine/state.hpp"
 
 namespace mechsim::engine {
+
+// Bilateral rows (ADR 0017, Bilateral rows): residual phi(q) and its velocity Jacobian, one key per row.
+struct BilateralRows {
+    Eigen::MatrixXd jacobian;          // m x nv
+    Eigen::VectorXd residual;          // phi, m or rad
+    std::vector<std::int64_t> keys;    // stable per row across steps; a row whose key goes away is removed
+};
 
 // Equation of motion: mass * dv/dt + bias = force, all in generalized coordinates.
 struct DynamicsTerms {
@@ -42,6 +54,47 @@ public:
     virtual double project_positions(double /*t*/, Eigen::VectorXd& q, Eigen::VectorXd& v) const {
         return project(q, v);
     }
+
+    // Second-order tier hooks (ENG-055, ADR 0017). The provider's forces fall in three classes: smooth (evaluate's
+    // f with its K and D), bilateral (bilateral_rows, always-active rows whose multipliers are smooth forces) and
+    // unilateral (unilateral_elements: contact, limits, lock rows, rope transitions, efficiency loss). The defaults
+    // describe a provider with smooth forces only.
+
+    // Force-only evaluation at (q, v): fills mass, bias and force; stiffness and damping are left empty. It leaves
+    // every record a later output reads exactly as the last evaluate left it.
+    virtual void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                 DynamicsTerms& terms) const {
+        evaluate(t, q, v, terms);
+        terms.stiffness.resize(0, 0);
+        terms.damping.resize(0, 0);
+    }
+
+    // The bilateral rows at q: d(residual)/dt = jacobian v; keys identify a row across steps and model changes.
+    virtual void bilateral_rows(double /*t*/, const Eigen::VectorXd& /*q*/, BilateralRows& rows) const {
+        rows.jacobian.resize(0, velocity_size());
+        rows.residual.resize(0);
+        rows.keys.clear();
+    }
+
+    // The tier's configuration update: q advanced by the velocity increment v h, exact for a constant body velocity
+    // (the tier's predictor and its beta h^2 da correction). The default is integrate_positions, exact wherever that
+    // is; a provider whose integrate_positions is first order on a coordinate (the Free joint's translation)
+    // overrides it, so the default tier's integrate_positions stays untouched (invariant 6).
+    [[nodiscard]] virtual Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                                      double h) const {
+        return integrate_positions(q, v, h);
+    }
+
+    // One name per unilateral element the model carries now; empty for a smooth model.
+    [[nodiscard]] virtual std::vector<std::string> unilateral_elements() const { return {}; }
+
+    // The tier's multipliers of rows (generalized force -J^T lambda), for the provider's outputs.
+    virtual void record_multipliers(const BilateralRows& /*rows*/, const Eigen::VectorXd& /*lambda*/,
+                                    double /*h*/) const {}
+
+    // True when state is the static equilibrium the provider's static start produced (ENG-054); the tier then
+    // starts from the smooth balance a_0 = M^-1 (f - c) instead of the filtered start.
+    [[nodiscard]] virtual bool static_start_applied(const State& /*state*/) const { return false; }
 
 protected:
     DynamicsProvider() = default;

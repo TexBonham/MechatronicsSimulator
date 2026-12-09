@@ -5,9 +5,10 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Name | Does |
 |---|---|
-| `translate(model, step=None, payloads=None, starts=None, substeps=1, evaluation_start=0.0) -> Translation(document, report)` | `.text` is the JSON (sorted keys, deterministic); `report` one line per approximation (SCO-013), at h / substeps; `substeps` written when above 1; `carried_evaluation_start` and `rope_snap_evaluation_start` (PHY-036, ruling 75) written when above 0, refused below 0 or not finite (ruling 74) |
+| `translate(model, step=None, payloads=None, starts=None, substeps=1, evaluation_start=0.0, static_start=False) -> Translation(document, report)` | `.text` is the JSON (sorted keys, deterministic); `report` one line per approximation (SCO-013), at h / substeps; `substeps` written when above 1; `carried_evaluation_start` and `rope_snap_evaluation_start` (PHY-036, ruling 75) written when above 0, refused below 0 or not finite (ruling 74); `static_start: true` written only when requested (ENG-054, PHY-038) |
+| `static_start_lines(values)` | The run report's one static start line from `NativeAdapter.static_start_record().values()` (requested, applied, solves, largest change, coordinate label, residual, shafts solved free: "static start: <joint> had no drive: solved free" each) when applied, else none; `CoreDriver` puts it in `RunReport.notes` (PHY-038) |
 | `scheme_mode(x) -> (kept, ratio)`, `mode_text(x)` | Ruling 45: amplitude kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x; the text flags x above 0.2 unresolved; every member, rope swing and belt mode line uses it; drive and gear lines state the form with x from the engine's scheme decay |
-| `prepare.prepare_model(model, starts, step, payloads, substeps=1, evaluation_start=0.0) -> NativeArtifacts(model_json, version, report)` | `PreparedModel(model_json, "", version)` |
+| `prepare.prepare_model(model, starts, step, payloads, substeps=1, evaluation_start=0.0, static_start=False) -> NativeArtifacts(model_json, version, report)` | `PreparedModel(model_json, "", version)` |
 | `supported_elements()`, `SUPPORTED_ELEMENTS` | Mirrors `supported_kinds` in `core/physics/native/src/native_adapter.cpp` (test-checked) |
 | `element_kinds(model)` | Kinds present, written as `elements` |
 | `efficiency_damping_lines(model, values)` | One line per transmission in `NativeAdapter.efficiency_damping_record()` (summed loss-energy bound B and loss energy E from the evaluation start, J): a line when B > `EFFICIENCY_LOSS_ERROR_LIMIT` 0.05 E (ENG-056, brief M4-E10 fix round 2); `CoreDriver` appends them at the end of a native run |
@@ -32,6 +33,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | `ropes` | Engine fields; world ends -1; attachment damping and friction 0 (neutral rope has none) |
 | `contact` | null without `contacts`; geometries (world -1), material pairs, exclusions + parent-child pairs on non-free joints, slip velocity 1e-4 |
 | `payloads`, `starts` | Body indices; a shaft starts at its driven start / n |
+| `static_start` | Optional, `true` only: the adapter's first step starts from the static equilibrium (ENG-054) |
 | `rope_payloads` | Always written: sorted neutral body indices of the `to_body` of every rope with `payload` true (DES-050); each must be a free body under world and not welded, else `UnmappableElementError`; the adapter refuses a document without the key |
 
 ## Section index

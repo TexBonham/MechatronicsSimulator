@@ -293,7 +293,9 @@ def test_contact_limits_config_and_payload_release_bindings() -> None:
     assert len(points) == 1
     assert points[0].depth == pytest.approx(0.01, rel=1e-12)
 
-    # Two unit cubes as convex hulls reach GJK and EPA; overlapping by 0.5 m along x, the penetration is 0.5 m.
+    # Two unit cubes as convex hulls reach GJK and EPA; overlapping by 0.5 m along x, the penetration is 0.5 m. The
+    # faces are parallel, so the contact is the face manifold (ENG-016, brief M4-E14): the clipped overlap rectangle's
+    # four corners, each 0.5 m below the reference face.
     corners = [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]
     hull_a = eng.Geometry()
     hull_a.kind = "convex_hull"
@@ -303,8 +305,9 @@ def test_contact_limits_config_and_payload_release_bindings() -> None:
     hull_b.vertices = corners
     hull_b.position = [0.5, 0.1, 0.0]
     deep = eng.collide(hull_a, hull_b, limits)
-    assert len(deep) == 1
-    assert deep[0].depth == pytest.approx(0.5, rel=1e-9)
+    assert len(deep) == 4
+    for point in deep:
+        assert point.depth == pytest.approx(0.5, rel=1e-9)
     capped = eng.CollisionLimits()
     capped.gjk_iterations = 1
     capped.epa_iterations = 1

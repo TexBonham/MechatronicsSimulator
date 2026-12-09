@@ -258,9 +258,9 @@ def test_an_integrity_file_without_tier_2_entries_leaves_the_prepared_document_a
     original_prepare = core_driver.prepare_native_model
     original_model = core_driver.core.PreparedModel
 
-    def prepare(*arguments: Any) -> Any:
+    def prepare(*arguments: Any, **keywords: Any) -> Any:
         prepared.append(arguments)
-        return original_prepare(*arguments)
+        return original_prepare(*arguments, **keywords)
 
     def model(text: str, artifact: str, version: str) -> Any:
         loaded.append(text)

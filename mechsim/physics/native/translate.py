@@ -607,6 +607,27 @@ def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) 
 EFFICIENCY_LOSS_ERROR_LIMIT = 0.05
 
 
+def static_start_lines(
+    values: tuple[bool, bool, int, float, str, float, Sequence[str]],
+) -> tuple[str, ...]:
+    """The run report's static start line from `NativeAdapter.static_start_record().values()` (ENG-054, PHY-038):
+    one line when the second step applied a static start (the first is held at the start pose): solves, the largest
+    coordinate change in m or rad with the engine's label of that coordinate, the largest residual generalized force,
+    and every transmission shaft that had no drive in the solve ("static start: <joint> had no drive: solved free");
+    none otherwise."""
+    _requested, applied, solves, change, coordinate, residual, undriven = values
+    if not applied:
+        return ()
+    moved = "no coordinate moved"
+    if coordinate != "":
+        moved = f"largest coordinate change {change:.6g} m or rad ({coordinate})"
+    free = "".join(f"; static start: {joint} had no drive: solved free" for joint in undriven)
+    return (
+        f"static start (ENG-054): the second step started from the static equilibrium of the start pose after "
+        f"{solves} solves, {moved}, largest residual {residual:.3g} N or N m{free}",
+    )
+
+
 def efficiency_damping_lines(model: PhysicsModel, values: Sequence[tuple[int, float, float]]) -> tuple[str, ...]:
     """One line per transmission in `NativeAdapter.efficiency_damping_record()` whose summed loss-energy bound B
     exceeds `EFFICIENCY_LOSS_ERROR_LIMIT` times the loss energy E applied, both from the case's evaluation start (E9,
@@ -717,12 +738,15 @@ def translate(
     starts: Mapping[str, float] | None = None,
     substeps: int = 1,
     evaluation_start: float = 0.0,
+    static_start: bool = False,
 ) -> Translation:
     """The engine model document and the approximation report (SCO-013); `step` (s) is the run's physics step when
     it is not the model's, `payloads` maps payload bodies to carriers, `starts` single-DOF joints to coordinates,
     `substeps` the engine steps per adapter step (written when above one; every line then uses h / substeps),
     `evaluation_start` (s) the time from which the carried-load validity flag is evaluated and a rope may snap (both
-    keys written when above zero; ENG-052, PHY-035, ruling 74; ENG-047, PHY-036, ruling 75)."""
+    keys written when above zero; ENG-052, PHY-035, ruling 74; ENG-047, PHY-036, ruling 75), `static_start` the
+    run's request for a static start (ENG-054, PHY-038: `static_start` written only when true, so an unrequested
+    document keeps its bytes)."""
     if substeps < 1:
         raise UnmappableElementError(f"substeps {substeps}", "at least one engine step per adapter step")
     if not (math.isfinite(evaluation_start) and evaluation_start >= 0.0):
@@ -852,6 +876,8 @@ def translate(
     }
     if substeps > 1:
         document["substeps"] = substeps
+    if static_start:
+        document["static_start"] = True
     if evaluation_start > 0.0:
         document["carried_evaluation_start"] = float(evaluation_start)
         document["rope_snap_evaluation_start"] = float(evaluation_start)
