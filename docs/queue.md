@@ -45,7 +45,9 @@ with E11g (the static start's neutrality in the constrained tangent, ENG-054: G1
 solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 17:05 UTC): Writer running, cut from 0f345fa: E13 (air drag, wip/06-e13). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+In flight (2026-12-09 17:05 UTC): Writers running: E13 (air drag, wip/06-e13, cut from 0f345fa); A3 (ADR 0019, the Renode transport, a docs brief,
+wip/06-a3). Briefs written, not dispatched: P2b (the default tier's step cost, byte-identical recordings; after
+E13 commits, since both edit the provider's step path). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
