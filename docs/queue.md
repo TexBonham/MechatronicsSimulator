@@ -33,7 +33,7 @@ design rule, INT-016; B2's five minors), W (the browser client driven by Chromiu
 tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 11:00 UTC): E11 with E11b to E11d (static start, wip/06-e11 2ecc44b: Newton on the full
+In flight (2026-12-09 09:40 UTC): E11 with E11b to E11d (static start, wip/06-e11 2ecc44b: Newton on the full
 tangent converges on G16 from 1 to 20 kg in 14 to 32 solves; final re-review: accept with fixes, one major, a
 regression: the symmetrised tangent slides the undriven x and y axes by micrometres; fix round E11e running);
 accepted and waiting for the fourth integration head: Y with Yb and Yc (wip/06-y a9dab8e), E12a with E12a2
