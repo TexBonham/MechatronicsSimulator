@@ -46,16 +46,13 @@ solves with the undriven axes unmoved; fit for X1 at the rated and overload load
 every job green): E13 with E13b and E13c (air drag, ENG-053, DES-048, DES-049, BLD-042, TST-050; every default
 coefficient, Reynolds range and the rope diameter labelled placeholder, not sourced), M1 with M1b (line endings
 in every file writer through one helper, INV-021; the `long` label rule, TST-049; the I6 tolerance's derivation),
-A3 with A3b and A3c (ADR 0019, the Renode transport, Proposed), and two integration fixes. Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+A3 with A3b and A3c (ADR 0019, the Renode transport, Proposed), and two integration fixes. Landing 7 (2026-12-09 21:25 UTC: `wip/06-land7` verified at 4f1130b by all three workflows, every job
+green): P2b with P2c (the default tier's step cost: kinematics, rows and H memoised per state, factorisations
+reused when their matrix is unchanged, the adapter forwarding the factored solve; G3's step 4.69 M to 3.13 M
+instructions, recordings byte-identical; three slow tests labelled `long`). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 20:35 UTC): P2b (wip/06-p2b dc3e995: accepted; G3's step 29 percent fewer instructions, recordings
-byte-identical, reproduced by the reviewer) with P2c (wip/06-p2b 1520de8: accepted; the adapter forwards the factored solve, G3's step 3.13 M
-instructions against 4.69 M before P2b; a read of a never-computed factorisation on provider copy, introduced by
-dc3e995 and reachable only from a test, fixed): landing 7 (`wip/06-land7` = landing 6's head plus P2b and P2c and the
-adapter contract's section index; verified on the container: 635 of 635 fast C++ tests in 120 s against 273 s on
-landing 5's head, unit and invariant tiers 5044 passed and 68 xfail, acceptance and reference fast tier 215
-passed and 11 xfail, lint, format, types, imports and traceability clean; pushed, workflows pending). X1a (the gantry on the milestone 4 physics, wip/06-x1 9ca752c: in review. Every gantry case
+In flight (2026-12-09 21:25 UTC): X1a (the gantry on the milestone 4 physics, wip/06-x1 9ca752c: in review. Every gantry case
 on the static start, its evaluation start moved from 1 s to 2 to 70 ms by the measured first-tick transient; the
 rope's peak in the first 0.1 s falls to the static load (G16 72.4 to 46.6 N, G15 88.4 to 54.1 N); air at 1.204
 kg/m^3 with placeholder drag data (G12's swing moves in the fourth digit, settle still failing: ACC-026 stays a
