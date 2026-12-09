@@ -73,3 +73,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: I6 final re-review (accept) | Fable review, resumed | ~29K | 6 calls |
 | 2026-12-09 | M4-B3: clearance rule, B2's minors (wip/06-b3 f5a8c51) | module-writer (opus), worktree | 255K | 60 calls |
 | 2026-12-09 | Landing 2 assembly on wip/06-land2 (7087346): P2a, I6, E10; local verification; queue | inline | ~35K | coordinator; four hand merges |
+| 2026-12-09 | M4 review: B3 (reject: one blocker, the cylinder support); invariant audit clean | Fable review (general-purpose); invariant-auditor (sonnet) | 229K; 30K | 18 calls; 8 calls |
+| 2026-12-09 | M4-B4: sourced stand-ins for the rule limits, read-only (report-b4.md) | general-purpose (opus) | 123K | 33 calls |
