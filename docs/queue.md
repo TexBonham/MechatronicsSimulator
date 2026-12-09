@@ -52,8 +52,9 @@ element count raised to 22 for drag; verified on the container: 628 fast C++ tes
 failing before its fix, unit and invariant tiers 5044 passed and 68 xfail, acceptance and reference fast tier 215
 passed and 11 xfail, lint, format, types, imports and traceability clean; the workflows on that head are pending
 and land it). P2b (wip/06-p2b dc3e995: accepted; G3's step 29 percent fewer instructions, recordings
-byte-identical, reproduced by the reviewer) with its follow-up P2c running (the adapter's forwarding of the
-factored solve, about 5.5 percent more; three minors); they land together in landing 7. X1a (the gantry on the milestone 4 physics: static start on every case, air in the
+byte-identical, reproduced by the reviewer) with P2c (wip/06-p2b 1520de8: accepted; the adapter forwards the factored solve, G3's step 3.13 M
+instructions against 4.69 M before P2b; a read of a never-computed factorisation on provider copy, introduced by
+dc3e995 and reachable only from a test, fixed); they land in landing 7. X1a (the gantry on the milestone 4 physics: static start on every case, air in the
 environment, the payload's clearance from the upright, release reference designs, ACC-038; wip/06-x1, cut from
 561432e: writer running; X1b, the one baseline regeneration, follows). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
