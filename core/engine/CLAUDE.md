@@ -266,15 +266,15 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
 | Helpers | src/multibody_provider.cpp | 43 |
-| Construction | src/multibody_provider.cpp | 304 |
-| Kinematics | src/multibody_provider.cpp | 399 |
-| Dynamics | src/multibody_provider.cpp | 471 |
-| Transmissions | src/multibody_provider.cpp | 725 |
-| Constraints | src/multibody_provider.cpp | 891 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1139 |
-| Static start | src/static_start.cpp | 167 |
-| Inputs and outputs | src/multibody_provider.cpp | 2644 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3135 |
+| Construction | src/multibody_provider.cpp | 313 |
+| Kinematics | src/multibody_provider.cpp | 408 |
+| Dynamics | src/multibody_provider.cpp | 480 |
+| Transmissions | src/multibody_provider.cpp | 817 |
+| Constraints | src/multibody_provider.cpp | 996 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1251 |
+| Static start | src/static_start.cpp | 168 |
+| Inputs and outputs | src/multibody_provider.cpp | 2756 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3255 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
