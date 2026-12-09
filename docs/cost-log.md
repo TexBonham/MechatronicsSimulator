@@ -90,3 +90,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Invariant audit: E11 with E11b (two minors) | invariant-auditor (sonnet) | 37K | 6 calls |
 | 2026-12-09 | M4-Yc: spec notes (wip/06-y a9dab8e); Y accepted | module-writer (opus), resumed | ~3K | 4 calls |
 | 2026-12-09 | M4 review: E11 with E11b (accept with fixes, one major: the stopping rule) | Fable review (general-purpose) | 213K | 26 calls |
+| 2026-12-09 | Diagnosis: G16 at a light payload, read-only (report-g16-light.md); follow-up measurement in flight | general-purpose (opus) | 148K | 31 calls; box-box contact defect, payload rubbing the upright |
