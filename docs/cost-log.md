@@ -153,3 +153,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E16: the carried couple's share on a lumped member (wip/06-e16 1d2a970) | module-writer (opus), worktree | 413K | 145 calls |
 | 2026-12-09 | M4 review: E16 (accept with fixes; integrity clean samples, adapter line) | Fable review (general-purpose) | 134K | 18 calls |
 | 2026-12-09 | M4-E16b: the couple's share in integrity and the adapter line (wip/06-e16 ce2d8d9) | module-writer (opus), fresh | 403K | 110 calls |
+| 2026-12-09 | M4 re-review: E16b (accept; two records for X1b) | Fable review, resumed | ~30K | 7 calls |

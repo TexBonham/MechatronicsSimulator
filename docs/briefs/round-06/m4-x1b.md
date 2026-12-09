@@ -87,6 +87,13 @@ couple's share), every status change explained; one not predicted is a finding t
 Update the baseline's `note` and README's baseline note (the regeneration's date, what it covers, the statuses that
 changed). The invariant tier's baseline check must pass after it.
 
+Two records the E16b re-review asked for, from the regenerated runs (README, the integrity section): (a) G8's
+rail_x safety factor at the clamped root, where the stub bound U = |F| l / 2 + 2 |C| now covers the whole first
+segment (2.64 to 5.74 N m, a correction: under E16 station 0 is the parent, so a couple with its foot in [l/2, l)
+leaves no clean sample left of it): the factor against 1.5 and whether the bound governs it; (b) G16's rail_y
+safety factor (30.294 before E16, 30.118 after E16b): the governing row's foot, couple and half-segment, so the
+-0.58 percent is confirmed on the case, not only in size.
+
 ## Commands
 
 `MECHSIM_JOBS=4 tools/locked_build.sh sync` first (cold build of the extension on the merged head; foreground with
