@@ -149,9 +149,14 @@ TEST_CASE("box-box face and edge cases", "[ENG-019][reference]") {
     std::vector<ContactPoint> c =
         collide(box_shape(Eigen::Vector3d::Constant(0.5)), pose_at({0, 0, 0}), box_shape(Eigen::Vector3d::Constant(0.2)),
                 pose_at({0.1, -0.05, 0.65}, rotation_about(Eigen::Vector3d::UnitZ(), 20.0 * std::numbers::pi / 180.0)));
-    REQUIRE(c.size() == 1);
-    check_contact(c[0], Eigen::Vector3d::UnitZ(), 0.05);
-    CHECK(std::abs(c[0].point.z() - 0.475) <= depth_tolerance);
+    // Face manifold (brief M4-E14): b's bottom face lies inside a's top face, so its four corners, each at depth
+    // 0.05 with a quarter of K_n, at the witnesses' midpoint height.
+    REQUIRE(c.size() == 4);
+    for (const ContactPoint& p : c) {
+        check_contact(p, Eigen::Vector3d::UnitZ(), 0.05);
+        CHECK(std::abs(p.point.z() - 0.475) <= depth_tolerance);
+        CHECK(std::abs(p.weight - 0.25) <= 1e-12);
+    }
     // Edge: a (half 0.5) turned 45 degrees about y puts an edge along y on top at z = 0.5 sqrt 2; b (half 0.5) turned
     // 45 degrees about x puts an edge along x at its bottom, z_b - 0.5 sqrt 2. The edges cross at x = y = 0 with
     // normal y x x = +z; with z_b = sqrt 2 - 0.05 the depth is 0.05 (every face and other edge axis overlaps more:
