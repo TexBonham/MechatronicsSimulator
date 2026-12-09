@@ -129,3 +129,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: M1 (accept with minor fixes) | Fable review (general-purpose) | 150K | 15 calls |
 | 2026-12-09 | M4-M1b: review minors (wip/06-m1 aa5df4c); M1 accepted | module-writer (opus), resumed | ~20K | 22 calls |
 | 2026-12-09 | M4-E12b-fix3: the set after the correction; the coupled factors reused (wip/06-e12b 980607f; parked for rulings 38, 39) | module-writer (opus), resumed | ~40K | about 20 calls (140 in all) |
+| 2026-12-09 | Landing 5 on the round branch (f8756df): E15, E11f; queue | inline | ~10K | coordinator |

@@ -38,15 +38,14 @@ name), C4 with C4b and C4c (the carried-load check over the travel and through t
 with E14b and E14c (the face-contact manifold for boxes and hulls, ENG-016; contact friction with a frozen rate,
 ENG-020; hulls capped at 64 vertices), E11 with E11b to E11e (the static start, ENG-054, TST-048: an opt-in
 option, landed with its measured range and limits stated, ruling 34), and three integration fixes (two test
-expectations; a compiler-dependent EPA test). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+expectations; a compiler-dependent EPA test). Landing 5 (f8756df, 2026-12-09 17:05 UTC: `wip/06-land5` verified at 0f345fa by all three workflows,
+every job green): E15 with E15b (a consistent Free-joint update on the default tier, ENG-011: the linear velocity
+transported by the step's rotation, the position moved with the end rotation; shipped statuses unchanged), E11f
+with E11g (the static start's neutrality in the constrained tangent, ENG-054: G16 from 1 to 20 kg in 9 to 14
+solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 16:15 UTC): landing 5 (`wip/06-land5` at 0f345fa = the round branch plus E15 with E15b
-e1cbecd and E11f with E11g 16094e9, both accepted; verified on the container: 618 of 618 fast C++ tests, unit and
-invariant tiers 4963 passed and 71 xfail, acceptance and reference fast tier 214 passed and 12 xfail, lint, format,
-types, imports, traceability clean; E15b's gantry comparison: G3 identical, G16 and G12 differing only in the
-recorded joint reaction, at most 2.6e-3 N, statuses equal; the three workflows on that head are pending and land
-it). Writer running, cut from 0f345fa: E13 (air drag, wip/06-e13). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+In flight (2026-12-09 17:05 UTC): Writer running, cut from 0f345fa: E13 (air drag, wip/06-e13). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
