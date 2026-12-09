@@ -329,6 +329,14 @@ public:
         return inner_.solve_constraints(t, h, q, system, v);
     }
 
+    // system reaches here unmodified (evaluate adds the extras before the integrator forms it), so the integrator's
+    // LU is the factorisation the inner solve would compute itself (brief M4-P2c).
+    int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                                   const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                   Eigen::VectorXd& v) const override {
+        return inner_.solve_constraints_factored(t, h, q, system, factor, v);
+    }
+
     double project(Eigen::VectorXd& q, Eigen::VectorXd& v) const override { return inner_.project(q, v); }
 
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override {

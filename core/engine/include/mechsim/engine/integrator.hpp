@@ -39,6 +39,11 @@ public:
 private:
     StepConfig config_;
     DynamicsTerms terms_;
+    // Reuse keyed by bitwise equality of the matrix (brief M4-P2b): the last mass matrix that passed the positive
+    // definiteness check, and the last system matrix with its LU. An equal matrix has the same outcome and factors.
+    Eigen::MatrixXd checked_mass_;
+    Eigen::MatrixXd factored_system_;
+    Eigen::PartialPivLU<Eigen::MatrixXd> factor_;
 };
 
 // Chung and Hulbert (1993) in rho_inf: alpha_m = (2 rho - 1) / (rho + 1), alpha_f = rho / (rho + 1),

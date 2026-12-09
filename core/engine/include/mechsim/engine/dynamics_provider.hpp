@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <Eigen/LU>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -49,6 +50,15 @@ public:
     virtual int solve_constraints(double /*t*/, double /*h*/, const Eigen::VectorXd& /*q*/,
                                   const Eigen::MatrixXd& /*system*/, Eigen::VectorXd& /*v*/) const {
         return 0;
+    }
+
+    // The same solve with the integrator's factorisation of system handed over, so a provider need not factor it
+    // again (brief M4-P2b). The default ignores it; a wrapping provider that does not forward it keeps the old cost.
+    virtual int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q,
+                                           const Eigen::MatrixXd& system,
+                                           const Eigen::PartialPivLU<Eigen::MatrixXd>& /*factor*/,
+                                           Eigen::VectorXd& v) const {
+        return solve_constraints(t, h, q, system, v);
     }
 
     // Post-step projection onto the constraint manifold (ADR 0013); returns max drift corrected, m or rad.
