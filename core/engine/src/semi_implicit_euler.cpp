@@ -1,11 +1,10 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 #include <cmath>
-#include <cstddef>
-#include <cstring>
 #include <string>
 #include <utility>
 
+#include "bitwise_equal.hpp"
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/integrator.hpp"
 
@@ -29,16 +28,6 @@ void require_finite(const Eigen::VectorXd& x, double t, const std::string& name)
     if (!x.allFinite()) {
         throw NonFiniteStateError(t, name + " is not finite");
     }
-}
-
-bool same(const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) {
-    if (a.rows() != b.rows() || a.cols() != b.cols()) {
-        return false;
-    }
-    if (a.size() == 0) {
-        return true;
-    }
-    return std::memcmp(a.data(), b.data(), static_cast<std::size_t>(a.size()) * sizeof(double)) == 0;
 }
 
 }  // namespace
@@ -84,7 +73,7 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
             throw InvalidModelError(t, "mass matrix is not symmetric");
         }
         const Eigen::MatrixXd lower = terms_.mass.selfadjointView<Eigen::Lower>();
-        if (!same(lower, checked_mass_)) {
+        if (!detail::bitwise_equal(lower, checked_mass_)) {
             const Eigen::LLT<Eigen::MatrixXd> mass_check(lower);
             if (mass_check.info() != Eigen::Success) {
                 throw InvalidModelError(t, "mass matrix is not positive definite");
@@ -98,7 +87,7 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
         } else {
             rhs = h * (terms_.force - (terms_.bias - terms_.transport)) - (h * h) * (terms_.stiffness * state.v);
         }
-        if (!same(system, factored_system_)) {
+        if (!detail::bitwise_equal(system, factored_system_)) {
             factored_system_.resize(0, 0);
             factor_.compute(system);
             factored_system_ = system;

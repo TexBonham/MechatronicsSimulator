@@ -107,8 +107,10 @@ Step cost (brief M4-P2b, bit-identical reuse only): `kinematics_entry(q, v, posi
 the 16 most recently used states, keyed by bitwise q and v (positions-only callers, the constraint rows, match on q
 alone: world, up, subspace depend on q only), with the rows (`entry_rows`) and H (`entry_mass`) at that q filled
 lazily; persistent across steps, cleared by `set_body_mass`, `disable_constraint` and a constraint's `release_load`
-(the only writers of `inertia_`, the masses and `constraint_enabled_`). `record_scheme_decay` keeps its LLT
-(`scheme_llt_`) while H at the end state is bitwise the same (a mass or configuration change refactors).
+(the only writers of `inertia_`, the masses and `constraint_enabled_`); a copied provider gets its own entries
+(`KinematicsMemo`, payloads shared, brief M4-P2c). `record_scheme_decay` keeps its LLT (`scheme_llt_`, empty until
+first computed) while H at the end state is bitwise the same (a mass or configuration change refactors). Bitwise keys:
+`detail::bitwise_equal` (`src/bitwise_equal.hpp`).
 `solve_constraint_rows` takes the integrator's LU when handed one, else factors. Measurements in `docs/spec/eng.md`,
 Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
@@ -287,14 +289,14 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Helpers | src/multibody_provider.cpp | 45 |
 | Construction | src/multibody_provider.cpp | 315 |
 | Kinematics | src/multibody_provider.cpp | 411 |
-| Dynamics | src/multibody_provider.cpp | 537 |
-| Transmissions | src/multibody_provider.cpp | 876 |
-| Constraints | src/multibody_provider.cpp | 1056 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1332 |
+| Dynamics | src/multibody_provider.cpp | 541 |
+| Transmissions | src/multibody_provider.cpp | 880 |
+| Constraints | src/multibody_provider.cpp | 1060 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1336 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 2849 |
-| Inputs and outputs | src/multibody_provider.cpp | 2948 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3453 |
+| Air drag | src/multibody_provider.cpp | 2853 |
+| Inputs and outputs | src/multibody_provider.cpp | 2952 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3457 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |

@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -17,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "bitwise_equal.hpp"
 #include "mechsim/engine/engine_error.hpp"
 
 namespace mechsim::engine {
@@ -484,28 +484,32 @@ namespace {
 
 constexpr std::size_t kinematics_memo_capacity = 16;
 
-template <typename Matrix>
-bool bitwise_equal(const Matrix& a, const Matrix& b) {
-    if (a.rows() != b.rows() || a.cols() != b.cols()) {
-        return false;
+}  // namespace
+
+MultibodyProvider::KinematicsMemo::KinematicsMemo(const KinematicsMemo& other) {
+    entries.reserve(other.entries.size());
+    for (const std::shared_ptr<KinematicsEntry>& entry : other.entries) {
+        entries.push_back(std::make_shared<KinematicsEntry>(*entry));
     }
-    if (a.size() == 0) {
-        return true;
-    }
-    return std::memcmp(a.data(), b.data(), static_cast<std::size_t>(a.size()) * sizeof(double)) == 0;
 }
 
-}  // namespace
+MultibodyProvider::KinematicsMemo& MultibodyProvider::KinematicsMemo::operator=(const KinematicsMemo& other) {
+    if (this != &other) {
+        KinematicsMemo copy(other);
+        entries = std::move(copy.entries);
+    }
+    return *this;
+}
 
 std::shared_ptr<MultibodyProvider::KinematicsEntry> MultibodyProvider::kinematics_entry(const Eigen::VectorXd& q,
                                                                                         const Eigen::VectorXd& v,
                                                                                         bool positions_only) const {
-    for (auto it = kinematics_memo_.begin(); it != kinematics_memo_.end(); ++it) {
+    for (auto it = kinematics_memo_.entries.begin(); it != kinematics_memo_.entries.end(); ++it) {
         const KinematicsEntry& entry = **it;
-        if (bitwise_equal(entry.q, q) && (positions_only || bitwise_equal(entry.v, v))) {
+        if (detail::bitwise_equal(entry.q, q) && (positions_only || detail::bitwise_equal(entry.v, v))) {
             std::shared_ptr<KinematicsEntry> found = *it;
-            kinematics_memo_.erase(it);
-            kinematics_memo_.push_back(found);
+            kinematics_memo_.entries.erase(it);
+            kinematics_memo_.entries.push_back(found);
             return found;
         }
     }
@@ -513,10 +517,10 @@ std::shared_ptr<MultibodyProvider::KinematicsEntry> MultibodyProvider::kinematic
     entry->q = q;
     entry->v = v;
     entry->kin = std::make_shared<const Kinematics>(kinematics(q, v));
-    if (kinematics_memo_.size() >= kinematics_memo_capacity) {
-        kinematics_memo_.erase(kinematics_memo_.begin());
+    if (kinematics_memo_.entries.size() >= kinematics_memo_capacity) {
+        kinematics_memo_.entries.erase(kinematics_memo_.entries.begin());
     }
-    kinematics_memo_.push_back(entry);
+    kinematics_memo_.entries.push_back(entry);
     return entry;
 }
 
@@ -2670,12 +2674,12 @@ void MultibodyProvider::record_scheme_decay(const State& after, double h) {
         return;
     }
     const Eigen::MatrixXd& inertia = entry_mass(*entry);
-    if (!bitwise_equal(inertia, scheme_mass_)) {
+    if (!scheme_llt_.has_value() || !detail::bitwise_equal(inertia, scheme_mass_)) {
         scheme_mass_.resize(0, 0);
-        scheme_llt_.compute(inertia);
+        scheme_llt_.emplace(inertia);
         scheme_mass_ = inertia;
     }
-    const Eigen::LLT<Eigen::MatrixXd>& mass = scheme_llt_;
+    const Eigen::LLT<Eigen::MatrixXd>& mass = *scheme_llt_;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()) && driven; ++i) {
         JointOutput& joint = at(outputs_.joints, i);
         const Eigen::Index ov = at(v_offset_, i);
@@ -2782,7 +2786,7 @@ void MultibodyProvider::check_constraint_change(Eigen::Index constraint) const {
 void MultibodyProvider::disable_constraint(Eigen::Index constraint) {
     check_constraint_change(constraint);
     at(constraint_enabled_, constraint) = 0;
-    kinematics_memo_.clear();
+    kinematics_memo_.entries.clear();
     pending_events_.push_back(change_event(ModelChange::ConstraintDisabled, constraint, -1, 0.0, outputs_.time));
 }
 
@@ -2801,7 +2805,7 @@ ModelChangeEvent MultibodyProvider::release_load(LoadSource source, Eigen::Index
     if (source == LoadSource::Constraint) {
         check_constraint_change(target);
         at(constraint_enabled_, target) = 0;
-        kinematics_memo_.clear();
+        kinematics_memo_.entries.clear();
     } else if (source == LoadSource::Payload) {
         index = release_payload(target);
     } else {
@@ -3350,7 +3354,7 @@ void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
     b.inertia *= total / b.mass;
     b.mass = total;
     at(inertia_, body) = spatial::inertia(b.mass, b.com, b.inertia);
-    kinematics_memo_.clear();
+    kinematics_memo_.entries.clear();
     pending_events_.push_back({ModelChange::PayloadMass, body, -1, mass, 0.0, outputs_.time});
 }
 

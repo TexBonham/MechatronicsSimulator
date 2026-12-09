@@ -197,9 +197,12 @@ Measured on the 4-core cloud container, release, 2026-12-09 (load 2 to 4; median
 | G3 `kernel.run` / end to end | 13.2 s / 21.8 s | 9.8 s / 18.1 s | -26 % / -17 % |
 | G16 `kernel.run` / end to end | 27.5 s / 36.9 s | 24.0 s / 33.6 s | -13 % / -9 % |
 
-The adapter wraps the provider (`ExtendedProvider`, `core/physics/native/src/native_adapter.cpp`) without forwarding
-`solve_constraints_factored`, so through the adapter the constraint solve still factors the system again (about
-5.5 % of G3's step). Not done because they change bits: a low-rank update of the LU for the efficiency re-solve
+The adapter wraps the provider (`ExtendedProvider`, `core/physics/native/src/native_adapter.cpp`) and forwards
+`solve_constraints_factored` (brief M4-P2c; the wrapper hands `system` through unchanged, so the LU is the one the
+inner solve would compute): G3 to 2 s, callgrind, `MultibodyProvider::step` 3.32 M to 3.13 M instructions per step
+(-5.7 %), `PartialPivLU::compute` halved (734 M to 367 M); G3, G16 and P1 archives byte-equal to dc3e995's. A copy of
+the provider takes its own memo entries, sharing only the immutable payloads already filled. Not done because they
+change bits: a low-rank update of the LU for the efficiency re-solve
 (it changes only the shaft's damping entry), carrying the end state's LU or H into the next step's different
 matrices, merged kinematics passes, LDLT for the positive-definiteness check.
 

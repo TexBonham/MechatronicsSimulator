@@ -242,7 +242,19 @@ private:
                                                                     bool positions_only) const;
     [[nodiscard]] const std::vector<ConstraintRows>& entry_rows(KinematicsEntry& entry) const;
     [[nodiscard]] const Eigen::MatrixXd& entry_mass(KinematicsEntry& entry) const;
-    mutable std::vector<std::shared_ptr<KinematicsEntry>> kinematics_memo_;
+    // A copied provider gets its own entries (brief M4-P2c), so the two never fill the same entry's rows or mass;
+    // the payloads already filled are immutable and stay shared. An entry holds what the original would compute at
+    // its key with the model as it stands, which the copy has the same, so copying changes no bits.
+    struct KinematicsMemo {
+        KinematicsMemo() = default;
+        KinematicsMemo(const KinematicsMemo& other);
+        KinematicsMemo& operator=(const KinematicsMemo& other);
+        KinematicsMemo(KinematicsMemo&& other) noexcept = default;
+        KinematicsMemo& operator=(KinematicsMemo&& other) noexcept = default;
+        ~KinematicsMemo() = default;
+        std::vector<std::shared_ptr<KinematicsEntry>> entries;
+    };
+    mutable KinematicsMemo kinematics_memo_;
     int solve_constraint_rows(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
                               const Eigen::PartialPivLU<Eigen::MatrixXd>* factor, Eigen::VectorXd& v) const;
     [[nodiscard]] Eigen::MatrixXd mass_matrix(const Kinematics& kin) const;
@@ -340,8 +352,10 @@ private:
     void record_scheme_decay(const State& after, double h);
     // record_scheme_decay's LLT of H at the end state, kept while the next end state's H is bitwise the same matrix:
     // a configuration or mass change (set_body_mass, a carried mass) changes H and so refactors it (brief M4-P2b).
+    // Empty until the first factorisation: a default-constructed LLT leaves its info unset, which copying the
+    // provider would read (brief M4-P2c).
     Eigen::MatrixXd scheme_mass_;
-    Eigen::LLT<Eigen::MatrixXd> scheme_llt_;
+    std::optional<Eigen::LLT<Eigen::MatrixXd>> scheme_llt_;
     void add_joint_friction(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     [[nodiscard]] Eigen::Index drive_index(Eigen::Index joint, Eigen::Index dof) const;
