@@ -60,3 +60,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4 review: E10 | Fable review (general-purpose) | 202K | 21 calls; accept with fixes, no blocker; rule re-derived independently |
 | 2026-12-08 | Invariant audit: E10 | invariant-auditor (sonnet) | 36K | 6 calls; clean |
 | 2026-12-08 | M4-P2a: payload digest in C++, block recording, Windows debug `long` label (wip/06-p2a d011c7f) | module-writer (opus), worktree; resumed once after the container restart | 305K | 116 calls; G3 about 51 s to 14 to 18 s, archives byte-identical |
+| 2026-12-09 | M4-I6: tier 2 buckling collapse and fastener break, with its follow-up (wip/06-i6 f37a63f, 9379360) | module-writer (opus), worktree; resumed once | 320K + pending | 126 calls + follow-up |
+| 2026-12-09 | M4 review: P2a (accept); invariant audit clean | Fable review; invariant-auditor (sonnet) | 199K; 28K | 17 calls; 3 calls |
+| 2026-12-09 | M4-E10 fix round (wip/06-e10 e8e56d0); re-review (one major: the force-change line) | module-writer (opus), resumed; Fable review, resumed | ~41K; ~53K | 21 calls; 8 calls |
