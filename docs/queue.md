@@ -41,9 +41,13 @@ option, landed with its measured range and limits stated, ruling 34), and three 
 expectations; a compiler-dependent EPA test). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 15:50 UTC): the fifth integration head `wip/06-land5` (the round branch plus E15 with E15b,
-wip/06-e15 e1cbecd, and E11f with E11g, wip/06-e11f 16094e9, both accepted; local verification running, then the
-workflows). E12b with E12b-fix (wip/06-e12b ee9f14e: the tier's step frame and positions over every active row,
+In flight (2026-12-09 16:15 UTC): landing 5 (`wip/06-land5` at 0f345fa = the round branch plus E15 with E15b
+e1cbecd and E11f with E11g 16094e9, both accepted; verified on the container: 618 of 618 fast C++ tests, unit and
+invariant tiers 4963 passed and 71 xfail, acceptance and reference fast tier 214 passed and 12 xfail, lint, format,
+types, imports, traceability clean; E15b's gantry comparison: G3 identical, G16 and G12 differing only in the
+recorded joint reaction, at most 2.6e-3 N, statuses equal; the three workflows on that head are pending and land
+it). Writers running, cut from 0f345fa: E13 (air drag, wip/06-e13) and M1 (line endings in every file writer, the
+I6 tolerance minor, a TST row for the `long` label rule, wip/06-m1). E12b with E12b-fix (wip/06-e12b ee9f14e: the tier's step frame and positions over every active row,
 confirmed by the reviewer's probes; a second fix round is running for the bias at the predictor rate; oracle 10 is
 committed red as specified and its replacement is OPEN FOR THE OWNER, ruling 38: the branch does not land until
 ruled). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry

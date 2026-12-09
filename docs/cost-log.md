@@ -123,3 +123,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 re-review: E12b-fix (accept with fixes apart from oracle 10; one major: the bias at the predictor rate; a statement on oracle 10 for the owner) | Fable review, resumed | ~52K | 9 calls |
 | 2026-12-09 | M4-E15b: Free-joint update fix round (wip/06-e15 e1cbecd; at its call cap with the gantry comparison still running) | module-writer (opus), fresh | 259K | 93 calls |
 | 2026-12-09 | M4 re-review: E15b (accept) | Fable review, resumed | ~75K | 12 calls |
+| 2026-12-09 | Landing 5 assembly on wip/06-land5 (0f345fa): E15, E11f; local verification; briefs E15b, E11g, E12b-fix, reviews E12b, E15; rulings 34 to 38 | inline | ~90K | coordinator |
