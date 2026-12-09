@@ -562,15 +562,18 @@ TEST_CASE("native adapter: a drive law handed over between ticks adds no energy 
     }
 }
 
-TEST_CASE("native adapter: a belt shaft released from rest publishes its efficiency damping ratio",
-          "[ENG-043][PHY-031]") {
-    // E9 (transmission.hpp (iv), brief M3-X2i). The carriage (m = 2 kg) starts on a belt stretched to m g / k, the
-    // shaft (J = 1e-4) at rest with no drive: the first step releases it. At rest the switch takes the larger loss
-    // beta = max(1 / 0.95 - 1, 1 - 0.95) = 1 / 0.95 - 1, so c = beta n F / omega_s, and the gain is n. Backward Euler
-    // on the shaft row: (J + h c + n^2 (h^2 k + h c_b) (1 - rho)) omega_1 = h n F, rho = (h^2 k + h c_b) / (m + h^2 k +
-    // h c_b) the carriage's share (it starts in equilibrium, F = m g). The ratio published is omega_1 / omega_s, so
-    //   r = n F h / (omega_s J + h beta n F) / (1 + e),  0 <= e <= n^2 (h^2 k + h c_b) / (J + h c)  (1.5e-4 here),
-    // about 1 / beta = 19 because h c >> J: the frozen damping removes 19 times the loss in that step.
+TEST_CASE("native adapter: a belt shaft released from rest loses its stated efficiency loss", "[ENG-056][PHY-031]") {
+    // E9 (transmission.hpp (iv), briefs M3-X2i, M4-E10). The carriage (m = 2 kg) starts on a belt stretched to the
+    // document's start value x_0 (m g / k as printed, so F_0 = -k x_0 is m g to the print's six digits), the shaft
+    // (J = 1e-4) at rest with no drive: the first step releases it. Pass 1 takes the larger loss at rest and ends near
+    // omega_s / beta = 19 omega_s (the frozen form M3-X2i measured), outside the band, so the step is re-solved with
+    // the loss as the torque (1 - eta_b) n F_0 against the pass-1 direction (the load back-drives the shaft), no c.
+    // The re-solve is backward Euler on (shaft, carriage) with a = b = [n, -1], s = h c_b + h^2 k:
+    //   S = [[J + n^2 s, -n s], [-n s, m + s]],  f = [-n F_0 eta_b, F_0 - m g],  omega_1 = h (S^-1 f)_0
+    // exactly (start at rest, so the -h^2 K v term is zero); asserted to 1e-9 relative (round-off only).
+    // The record: over the first steps the belt unloads while the shaft turns, so the re-solved steps sum a loss
+    // energy E > 0 and a bound B > 0 (evaluation start 0 here; whether B exceeds 0.05 E is the line's business, tested
+    // in Python); a reload clears the record.
     NativeAdapter adapter;
     Doc doc = belt("0.0", "0.95");
     const double m = 2.0;
@@ -579,35 +582,42 @@ TEST_CASE("native adapter: a belt shaft released from rest publishes its efficie
     const double n = 0.01;
     const double h = 1e-3;
     const double J = 1e-4;
-    const double omega_s = 1e-4;
-    const double F = m * g;
-    doc.starts = R"([{"body": 1, "value": )" + std::to_string(-F / k) + "}]";
+    const std::string start = std::to_string(-m * g / k);
+    doc.starts = R"([{"body": 1, "value": )" + start + "}]";
     load(adapter, doc);
     REQUIRE(adapter.efficiency_damping_record()->values.empty());
     adapter.step();
-    const double beta = 1.0 / 0.95 - 1.0;
-    const double c = beta * n * F / omega_s;
-    const double predicted = n * F * h / (omega_s * J + h * beta * n * F);
-    const double e = n * n * (h * h * k + h * c_b) / (J + h * c);
+    const double f0 = -k * std::stod(start);
+    const double s = h * c_b + h * h * k;
+    const double s00 = J + n * n * s;
+    const double s01 = -n * s;
+    const double s11 = m + s;
+    const double f_shaft = -n * f0 * 0.95;
+    const double f_carriage = f0 - m * g;
+    const double predicted = std::abs(h * (s11 * f_shaft - s01 * f_carriage) / (s00 * s11 - s01 * s01));
     const double omega_1 = std::abs(adapter.outputs().bodies[0].angular_velocity[2]);
-    std::printf("E9 release: r predicted %.6g (1 / beta %.6g), omega_1 / omega_s %.6g\n", predicted, 1.0 / beta,
-                omega_1 / omega_s);
+    std::printf("E9 release, end-rate form: omega_1 predicted %.9g, measured %.9g rad/s\n", predicted, omega_1);
+    CHECK_THAT(omega_1, WithinRel(predicted, 1e-9));
+    for (int step = 0; step < 50; ++step) {
+        adapter.step();
+    }
     const auto record = adapter.efficiency_damping_record();
     REQUIRE(record->values.size() == 1);
     CHECK(record->values[0].transmission == 0);
-    CHECK_THAT(record->values[0].time, WithinAbs(h, 1e-15));
-    CHECK_THAT(record->values[0].ratio, WithinRel(omega_1 / omega_s, 1e-12));
-    CHECK(record->values[0].ratio <= predicted * (1.0 + 1e-12));
-    CHECK(record->values[0].ratio >= predicted / (1.0 + e));
-    CHECK(record->values[0].ratio > mechsim::physics::native::kEfficiencyDampingFactor);
+    std::printf("E9 release: loss energy %.6g J, bound %.6g J, ratio %.4g\n", record->values[0].energy,
+                record->values[0].error, record->values[0].error / record->values[0].energy);
+    CHECK(record->values[0].energy > 0.0);
+    CHECK(record->values[0].error > 0.0);
+    adapter.reset();
+    load(adapter, doc);
+    CHECK(adapter.efficiency_damping_record()->values.empty());
 }
 
-TEST_CASE("native adapter: a steadily turning belt shaft publishes no efficiency damping", "[ENG-043][PHY-031]") {
+TEST_CASE("native adapter: a steadily turning belt shaft keeps paying its efficiency loss", "[ENG-056][PHY-031]") {
     // The shaft lifts the carriage at 2 rad/s under a drive whose rest runs at that rate, offset by the forward load
-    // torque n m g / (eta K). Whatever the spin-up records stays as it is (here nothing: its first step starts with
-    // the belt unstretched, F = 0, so no efficiency damping, and the shaft is already moving when the load comes on);
-    // from 0.5 s on the rate stays within [1.5, 2.5] rad/s (checked), so every step's ratio abs(omega_end) /
-    // omega_start is at most 2.5 / 1.5 < 2 and nothing is added.
+    // torque n m g / (eta K). From 0.5 s on the rate stays within [1.5, 2.5] rad/s (checked) and the motion is steady
+    // to the band's 1e-9 (transmission.hpp (iv)): every step stands (the frozen form, exact there), none is re-solved,
+    // so the sums the spin-up left in the record do not move.
     NativeAdapter adapter;
     load(adapter, belt("0.0", "0.95"));
     const double rate = 2.0;
@@ -632,14 +642,49 @@ TEST_CASE("native adapter: a steadily turning belt shaft publishes no efficiency
     REQUIRE(highest <= 2.5);
     REQUIRE(record->values.size() == spin_up.size());
     for (std::size_t i = 0; i < spin_up.size(); ++i) {
-        CHECK(record->values[i].ratio == spin_up[i].ratio);
-        CHECK(record->values[i].time == spin_up[i].time);
+        CHECK(record->values[i].energy == spin_up[i].energy);
+        CHECK(record->values[i].error == spin_up[i].error);
     }
+}
+
+TEST_CASE("native adapter: efficiency loss before the evaluation start is not summed", "[ENG-056][PHY-031]") {
+    // The release fixture above (carriage on a belt stretched to m g / k, shaft at rest, no drive). Its large force
+    // change is the release: the belt unloads over the first steps while the shaft spins up, which is where the
+    // start-force bound is large against the loss (B / E per step 0.12 to 0.4 over steps 1 to 12, recorded); later
+    // the carriage and shaft fall together at a nearly steady belt force (per step 0.01 to 0.05, recorded). Run for
+    // 36 steps: evaluated from 0 the sums hold the release, B / E about 0.07, above PHY-031's 0.05 limit
+    // (EFFICIENCY_LOSS_ERROR_LIMIT, translate.py), so a line is stated; evaluated from 0.02 s the same run sums only
+    // the fall, about 0.03, no line. The gate is on the engine step's end time (`carried_evaluation_start`).
+    const std::string start = std::to_string(-2.0 * g / 1e5);
+    NativeAdapter early;
+    Doc open = belt("0.0", "0.95");
+    open.starts = R"([{"body": 1, "value": )" + start + "}]";
+    open.evaluation_start = "0.0";
+    load(early, open);
+    NativeAdapter late;
+    Doc gated = open;
+    gated.evaluation_start = "0.02";
+    load(late, gated);
+    for (int step = 1; step <= 36; ++step) {
+        early.step();
+        late.step();
+    }
+    const auto from_zero = early.efficiency_damping_record();
+    const auto from_late = late.efficiency_damping_record();
+    REQUIRE(from_zero->values.size() == 1);
+    REQUIRE(from_late->values.size() == 1);
+    const double zero_ratio = from_zero->values[0].error / from_zero->values[0].energy;
+    const double late_ratio = from_late->values[0].error / from_late->values[0].energy;
+    std::printf("E9 gate: B / E from 0 %.4g (E %.6g J), from 0.02 s %.4g (E %.6g J)\n", zero_ratio,
+                from_zero->values[0].energy, late_ratio, from_late->values[0].energy);
+    CHECK(from_late->values[0].energy < from_zero->values[0].energy);
+    CHECK(zero_ratio > 0.05);
+    CHECK(late_ratio <= 0.05);
 }
 
 TEST_CASE("native adapter: a lossless or unloaded belt publishes no efficiency damping", "[ENG-043][PHY-031]") {
     // Efficiency 1: the loss and c are zero, so no step applies efficiency damping. Gravity off and nothing applied:
-    // F = 0, so c = beta n abs(F) / omega_s = 0 as well. A reload clears the record.
+    // F = 0, so c = beta n abs(F) / omega_s = 0 as well.
     NativeAdapter adapter;
     Doc released = belt("0.0", "1.0");
     released.starts = R"([{"body": 1, "value": -1.962e-4}])";
@@ -656,15 +701,6 @@ TEST_CASE("native adapter: a lossless or unloaded belt publishes no efficiency d
         idle.step();
     }
     CHECK(idle.efficiency_damping_record()->values.empty());
-    NativeAdapter again;
-    Doc lossy = belt("0.0", "0.95");
-    lossy.starts = R"([{"body": 1, "value": -1.962e-4}])";
-    load(again, lossy);
-    again.step();
-    REQUIRE(again.efficiency_damping_record()->values.size() == 1);
-    again.reset();
-    load(again, lossy);
-    CHECK(again.efficiency_damping_record()->values.empty());
 }
 
 // ===== Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) ===

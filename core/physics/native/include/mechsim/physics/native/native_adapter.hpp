@@ -38,15 +38,17 @@ struct DrivenSchemeDecayRecord {
     std::vector<DrivenSchemeDecay> values;
 };
 
-// E9 (ruling 94, brief M3-X2i; engine transmission.hpp (iv)): a transmission whose frozen efficiency damping removed,
-// in some engine step, more than kEfficiencyDampingFactor times the loss it stands for; ratio is the run's largest
-// TransmissionOutput::efficiency_damping_ratio, time the end of that step (s). transmission is the neutral index.
-inline constexpr double kEfficiencyDampingFactor = 2.0;
+// E9 (ENG-056, brief M4-E10 fix round 2; engine transmission.hpp (iv)): per transmission, summed over the engine steps
+// ending at or after MultibodyConfig::carried_evaluation_start (the case's evaluation start), error = the
+// TransmissionOutput::efficiency_loss_error bound B (J) and energy = the efficiency_loss_energy E applied (J); a
+// transmission enters the record at its first re-solved step. The record carries no limit: the run line, stated when
+// B exceeds 0.05 E, is decided in Python (`EFFICIENCY_LOSS_ERROR_LIMIT`, mechsim/physics/native/translate.py, the one
+// source; PHY-031 states the same value).
 
 struct EfficiencyDamping {
     std::size_t transmission = 0;
-    double ratio = 0.0;
-    double time = 0.0;
+    double error = 0.0;
+    double energy = 0.0;
 };
 
 // The run's EfficiencyDamping values in transmission order, shared like the decay record.
@@ -127,8 +129,8 @@ public:
     [[nodiscard]] std::vector<DrivenSchemeDecay> driven_scheme_decay() const;
     // The same values as a shared record that outlives the adapter; reset by each load.
     [[nodiscard]] std::shared_ptr<const DrivenSchemeDecayRecord> scheme_decay_record() const;
-    // Per transmission whose efficiency damping exceeded kEfficiencyDampingFactor in some engine step since load: the
-    // largest ratio and its time, as a shared record that outlives the adapter; reset by each load (E9).
+    // Per re-solved transmission since the evaluation start: the summed loss-energy bound and loss energy, as a shared
+    // record that outlives the adapter; reset by each load (E9).
     [[nodiscard]] std::shared_ptr<const EfficiencyDampingRecord> efficiency_damping_record() const;
     // Per member, in document order: the largest deflection of a carried joint's foot point over every engine step
     // since load, m (ENG-052: the position error the carried joint ignores; 0 for a member that carries none).

@@ -95,10 +95,3 @@ def test_eng_054() -> None:
 def test_eng_055() -> None:
     """A second-order integrator tier is selectable per run; backward Euler stays the unchanged default."""
     raise NotImplementedError
-
-
-@pytest.mark.req("ENG-056")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_eng_056() -> None:
-    """A transmission's efficiency loss is evaluated at the step's end shaft rate by one re-solve."""
-    raise NotImplementedError

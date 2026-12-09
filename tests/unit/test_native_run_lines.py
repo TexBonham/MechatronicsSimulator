@@ -18,6 +18,7 @@ from mechsim import _core as core
 from mechsim.builder.structure import chain_layout
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import (
+    EFFICIENCY_LOSS_ERROR_LIMIT,
     MODE_RESOLUTION,
     SLIP_VELOCITY,
     driven_mode_lines,
@@ -215,8 +216,8 @@ def test_the_largest_decay_of_the_run_is_kept_and_an_undriven_run_keeps_none() -
 
 def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, float, float]]:
     """The belt model with the carriage hanging on it (axis along gravity, -y), released from rest undriven: the
-    load back-drives the shaft from rest, the step the engine's frozen efficiency damping over-damps (transmission.hpp
-    (iv)). The record is taken before the run and read after it."""
+    load back-drives the shaft from rest, the step the frozen form over-damped (transmission.hpp (iv)); since the
+    end-rate re-solve the loss removed is the loss stated. The record is taken before the run and read after it."""
     model = _driven_model(_belt(efficiency), (0.0, 1.0, 0.0))
     prepared = prepare_model(model, None, H)
     adapter = core.make_physics_adapter("native")
@@ -228,23 +229,41 @@ def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, fl
     return [(int(index), float(ratio), float(time)) for index, ratio, time in record.values()]
 
 
-@pytest.mark.req("PHY-031")
-def test_a_belt_released_from_rest_states_its_efficiency_damping_ratio_once() -> None:
-    # One line per transmission and run: the run's largest ratio (above the factor 2 by the record's definition) and
-    # its time, inside the run. The ratio's value against its derivation is the engine adapter's test (native adapter:
-    # a belt shaft released from rest, [ENG-043][PHY-031]); here the record reaches the line through the binding.
+@pytest.mark.req("ENG-056", "PHY-031")
+def test_a_belt_released_from_rest_states_its_loss_energy_bound_once() -> None:
+    # The release unloads the belt while the shaft spins up, so the summed bound B exceeds 0.05 of the loss energy E:
+    # one line, with both in joules and their ratio. The values against their derivation are the engine adapter's.
     values = _efficiency_record(0.95)
     assert len(values) == 1
-    index, ratio, time = values[0]
+    index, error, energy = values[0]
     assert index == 0
-    assert ratio > 2.0
-    assert 0.0 < time <= 30 * H
+    assert energy > 0.0
+    assert error > EFFICIENCY_LOSS_ERROR_LIMIT * energy
+    (line,) = efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values)
+    assert line.startswith("transmission 'belt': efficiency loss taken at each step's start coupling force")
+    assert f"loss energy {energy:.6g} J from the evaluation start, wrong by at most {error:.6g} J" in line
+    assert f"({error / energy:.4g} of it;" in line
+
+
+@pytest.mark.req("ENG-056", "PHY-031")
+def test_the_limit_has_one_source_and_the_spec_states_it() -> None:
+    # The adapter's record carries no limit (brief M4-E10 fix round 3): translate.py's constant decides the line, and
+    # PHY-031 states the value it names.
+    spec = (Path(__file__).resolve().parents[2] / "docs" / "spec" / "phy.md").read_text(encoding="utf-8")
+    (row,) = [line for line in spec.splitlines() if line.startswith("| PHY-031 |")]
+    marker = " E (`EFFICIENCY_LOSS_ERROR_LIMIT`"
+    assert marker in row
+    stated = row.split(marker)[0].rsplit("exceeds ", 1)[1]
+    assert float(stated) == EFFICIENCY_LOSS_ERROR_LIMIT
+    header = Path(__file__).resolve().parents[2] / "core" / "physics" / "native" / "include" / "mechsim" / "physics"
+    assert "kEfficiencyLossErrorLimit" not in (header / "native" / "native_adapter.hpp").read_text(encoding="utf-8")
+
+
+@pytest.mark.req("ENG-056", "PHY-031")
+def test_a_bound_within_the_limit_states_no_line() -> None:
     model = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
-    (line,) = efficiency_damping_lines(model, values)
-    assert line.startswith("transmission 'belt': efficiency loss applied as shaft damping frozen at the step's start")
-    assert f"removed up to {ratio:.4g} times the loss it stands for in one step, at t = {time:.6g} s" in line
-    assert "flagged above 2" in line
-    assert "milestone 4 item E9" in line
+    assert efficiency_damping_lines(model, [(0, 0.05, 1.0)]) == ()
+    assert len(efficiency_damping_lines(model, [(0, 0.0501, 1.0)])) == 1
 
 
 @pytest.mark.req("PHY-031")

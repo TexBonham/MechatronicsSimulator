@@ -279,6 +279,22 @@ private:
         bool bilateral = false;  // omega = 0, impulse of either sign
     };
 
+    // E9 end-rate form (ENG-056, transmission.hpp (iv)): a transmission whose pass-1 end rate left the band takes its
+    // efficiency loss as a torque of magnitude `loss` against `sign` in step()'s one re-solve, with a stop row
+    // sign omega >= 0 whose impulse is capped at loss h.
+    struct LossTorque {
+        bool active = false;
+        double sign = 1.0;
+        double loss = 0.0;  // L = beta n abs(F), N m
+    };
+
+    struct LossRow {
+        Eigen::Index transmission = 0;
+        Eigen::Index dof = 0;
+        double sign = 1.0;
+        double loss = 0.0;
+    };
+
     MultibodyModel model_;
     MultibodyConfig config_;
     std::vector<Eigen::Index> q_offset_;
@@ -357,6 +373,9 @@ private:
     mutable Eigen::VectorXd limit_overshoot_;      // per velocity DOF
     mutable std::vector<LockRow> lock_rows_;       // from the last evaluate, transmission order (ruling 48)
     mutable std::vector<double> lock_impulse_;     // per lock_rows_ row, >= 0
+    std::vector<LossTorque> loss_torque_;          // per transmission; active only in step()'s re-solve (ENG-056)
+    mutable std::vector<LossRow> loss_rows_;       // from the last evaluate, transmission order
+    mutable std::vector<double> loss_impulse_;     // per loss_rows_ row, in [0, loss h]
     ContactModel contact_model_;
     std::vector<Shape> contact_shapes_;
     std::vector<WeldAttachment> attachments_;

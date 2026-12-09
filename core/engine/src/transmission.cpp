@@ -62,6 +62,17 @@ void validate_transmission_parameters(const Transmission& transmission, Eigen::I
     }
 }
 
+double efficiency_loss(const Transmission& transmission, double lossless, double direction) {
+    const double power = lossless * direction;
+    if (power < 0.0) {
+        return (1.0 / transmission.efficiency - 1.0) * std::abs(lossless);
+    }
+    if (power > 0.0) {
+        return (1.0 - transmission.back_efficiency) * std::abs(lossless);
+    }
+    return 0.0;
+}
+
 TransmissionCoupling couple(const Transmission& transmission, double slip, double slip_offset, double theta,
                             double omega, double x, double xdot, double drive, double slip_threshold) {
     TransmissionCoupling c;
