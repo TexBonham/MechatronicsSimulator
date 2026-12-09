@@ -76,7 +76,9 @@ def _boundary_run(tmp_path: Path, start: float, substeps: int) -> tuple[list[flo
     held-rope lines."""
     root = tmp_path / "designs"
     (root / "rope_spring").mkdir(parents=True)
-    text = SPRING.read_text(encoding="utf-8").replace("position: [0 m, -1 m, 0 m]", "position: [0 m, -1.1 m, 0 m]")
+    text = SPRING.read_text(encoding="utf-8")
+    assert text.count("position: [0 m, -1 m, 0 m]") == 1
+    text = text.replace("position: [0 m, -1 m, 0 m]", "position: [0 m, -1.1 m, 0 m]")
     text = text.replace("      mass: 1 kg", f"      mass: {HEAVY_BOB} kg")
     (root / "rope_spring" / "design.yaml").write_text(text, encoding="utf-8")
     case = tmp_path / "S9.yaml"

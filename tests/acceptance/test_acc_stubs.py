@@ -1058,7 +1058,8 @@ def test_acc_030(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None
     target.
 
     Target 1 cm (ACC-030 row), the dynamic node-pose peak from 8 s (the conservative reading). Settled (14 s to 15 s,
-    both carriages at mid-travel): the case's own criterion within 2 percent of the closed form (G15 header; the
+    both carriages at mid-travel): the case's own criterion within 2 percent of its target, rail_x's closed form and,
+    since brief M4-X1a2, rail_y's calibrated chain under the carried force and the hang point's couple (README; the
     table's factor is 1, the case carrying the design load). Peak: the engine's printed dynamic ratio at most 2.04
     with no flag (what no flag bounds, ENG-052: the base is the larger of the windowed quasi-static peak under the
     actual loads and the worst-case static carried deflection, not the mid-travel static value), at least the static
@@ -2013,90 +2014,74 @@ def test_acc_037(tmp_path: Path) -> None:
 
 
 @pytest.mark.req("ACC-038")
-def test_acc_038() -> None:
-    """Acceptance criterion 3, rewritten: the stepper's pull-out torque shall match its published curve
-    within tolerance.
-
-    The part every gantry axis uses (`designs/gantry/design.yaml`: stepperonline_23hs22_2804s on a
-    step_dir_driver_generic at 16 microsteps) on a dynamometer harness: the behavioral stepper (SIG-033) built from the
-    catalog part, driven through the C++ interface as the signal layer drives it at the gantry's 1 kHz tick, on its
-    bare rotor stepped as PHY-034 steps a driven joint (backward Euler, the drive at the step's end state, its torque
-    read back as K (rest - theta') - D omega'). At each plotted speed of the published graph (75, 150, 300, 600 and 900
-    rpm, 4, 8, 16, 32 and 48 microsteps per tick, exactly) the shaft is ramped up unloaded at one microstep per tick
-    every 4 ticks (J alpha = 3e-5 x 491 = 0.015 N m), then a dead load torque against the rotation ramps from 0 over
-    0.2 s (quasi-static: the rotor's own inertia adds 3e-5 x 0 at constant speed) and holds 0.3 s; the pull-out torque
-    is the largest load with no step lost, bisected to 1.26 / 2^14 = 7.7e-5 N m.
-
-    Tolerance (ACC-038 row, proposed): 0.01 N m at each plotted point. Derivation: the curve's own reading accuracy,
-    the graph read by eye at about 1 N cm (the part's source); the model's microstep term is zero (the driver passes
-    fractional full steps and the detent is a continuous sine about the commanded angle: no microstep torque ripple is
-    modelled) and so is its current-ripple term (the behavioral tier has no phase current); the bisection's bracket is
-    under a hundredth of the tolerance (the end of the load ramp rings the rotor: the read-back overshoots the held
-    load by about 1e-3 N m, measured, a tenth of the tolerance). What this shows: the model's dynamics pull out at the
-    published curve, not before (its lead limit of two step angles, its loss of synchronism) and not after, at the
-    gantry's tick and microstepping. What it cannot show: the model takes the curve as its pull-out threshold
-    (SIG-033), so the comparison is with the curve the catalog holds, not an independent measurement; that needs the
-    electrical tier (phase current against back EMF), owed. The graph's last point, 900 rpm, is its own test below.
-    """
-    for rpm, published in zip(ACC038_SPEEDS_RPM[:-1], ACC038_PUBLISHED[:-1], strict=True):
-        _acc038_compare(rpm, published)
-
-
-@pytest.mark.req("ACC-038")
 @pytest.mark.xfail(
     strict=True,
-    reason="finding (brief M4-X1a): at the published graph's last point, 900 rpm, the model cannot run unloaded: the "
-    "catalog curve gives no torque above its last plotted speed (LIB-034, the part's source) and the stepper reads its "
-    "speed from the shaft angle's difference, so the rotor's overshoot at the last commanded increment (94.2504 "
-    "against 94.2478 rad/s) reads zero available torque and the motor pulls out at 0 N m against the published 0.215 "
-    "N m. Owed: the curve's behaviour past its last point (catalog data, the gantry team's part) or the pull-out "
-    "judged at the commanded rate (the signal layer's owner, with ruling 37's note on the stepper's speed)",
+    reason="stub (brief M4-X1a2): open; the behavioral stepper takes the catalog curve as its pull-out threshold "
+    "(SIG-033), so no test in this tier can compare the model with the motor independently; that needs the electrical "
+    "tier (phase current against back EMF), the owner's call at the gate. What is built verifies SIG-033: "
+    "test_sig_033_pull_out_follows_the_catalog_curve",
 )
-def test_acc_038_at_the_last_plotted_speed() -> None:
-    """Acceptance criterion 3, rewritten: the stepper's pull-out torque shall match its published curve within
-    tolerance, at the graph's last plotted speed (900 rpm, 48 microsteps per tick), by test_acc_038's harness and
-    tolerance."""
-    _acc038_compare(ACC038_SPEEDS_RPM[-1], ACC038_PUBLISHED[-1])
+def test_acc_038() -> None:
+    """Acceptance criterion 3, rewritten: the stepper's pull-out torque shall match its published curve
+    within tolerance (proposed: 0.01 N m at each plotted point, the graph read by eye at about 1 N cm; ACC-038 row)."""
+    raise NotImplementedError
 
 
-ACC038_PART = "stepperonline_23hs22_2804s"
-ACC038_SPEEDS_RPM = (75.0, 150.0, 300.0, 600.0, 900.0)
+@pytest.mark.req("SIG-033")
+def test_sig_033_pull_out_follows_the_catalog_curve() -> None:
+    """The behavioral stepper (SIG-033) implements the catalog's pull-out curve it is given, at the plotted speeds of
+    the part every gantry axis uses (`designs/gantry/design.yaml`: stepperonline_23hs22_2804s on a
+    step_dir_driver_generic at 16 microsteps). Not ACC-038: the curve is the model's own threshold, so this checks
+    the model's dynamics against the curve the catalog holds, not against the motor (ACC-038 row, brief M4-X1a2).
+
+    Harness: the stepper built from the catalog part, driven through the C++ interface as the signal layer drives it
+    at the gantry's 1 kHz tick, on its bare rotor stepped as PHY-034 steps a driven joint (backward Euler, the drive at
+    the step's end state, its torque read back as K (rest - theta') - D omega'). At 75, 150, 300 and 600 rpm (4, 8, 16
+    and 32 microsteps per tick, exactly) the shaft is ramped up unloaded at one microstep per tick every 4 ticks, then
+    a dead load torque against the rotation ramps from 0 over T = 0.2 s and holds 0.3 s; the pull-out torque is the
+    largest load with no step lost, bisected to 1.26 / 2^14 = 7.7e-5 N m.
+
+    Tolerance (ACC-038 row), from the model's own discretisation and the harness, not the curve's reading accuracy:
+    the model adds no microstep term (the driver passes fractional full steps and the detent is a continuous sine
+    about the commanded angle) and no current-ripple term (no phase current in the behavioral tier). What separates
+    the pull-out from the curve is the load ramp's end: the drive is a spring K and damper D on the rotor J (both read
+    from the model: K = 63 N m/rad, the holding torque 1.26 N m times the 50 rotor teeth, D = 8e-3 N m s/rad), a load
+    rising at r = T_p / T stops rising and the read-back rings past the held load by at most r / omega_d, omega = sqrt(K
+    / J), zeta = D / (2 sqrt(K J)) = 0.092, omega_d = omega sqrt(1 - zeta^2) = 1443 rad/s (the undamped ramp ring r /
+    omega, the damping's lag r D / K shrinking it); backward Euler at omega h = 1.45 only damps it further. So the
+    model pulls out between T_p - r / omega_d and T_p: 2.81e-3, 2.63e-3, 2.43e-3 and 1.49e-3 N m at the four speeds.
+    The bisection's bracket is under a tenth of each. Measured shortfalls 1.12e-3, 1.19e-3, 1.17e-3 and 0.72e-3 N m
+    (0.40 to 0.48 of the bound), ten times smaller with a ten times slower ramp (brief M4-X1a2, the ring's signature).
+    The graph's last point, 900 rpm, is its own test below."""
+    for rpm, published in zip(PULL_OUT_SPEEDS_RPM[:-1], PULL_OUT_PUBLISHED[:-1], strict=True):
+        _pull_out_compare(rpm, published)
+
+
+@pytest.mark.req("SIG-033")
+@pytest.mark.xfail(
+    strict=True,
+    reason="model and data defect (briefs M4-X1a, M4-X1a2; ACC-038 row): at the published graph's last point, 900 "
+    "rpm, the model cannot run unloaded: the catalog curve ends at 900 rpm with no torque above it (LIB-034, the "
+    "part's source) and the stepper reads its speed from the shaft angle's difference, so the rotor's overshoot at the "
+    "last commanded increment (94.2504 against 94.2478 rad/s) reads zero available torque and the motor pulls out at 0 "
+    "N m against the published 0.215 N m. Owed: the curve's behaviour past its last point (catalog data, the gantry "
+    "team's part) or the pull-out judged at the commanded rate (the signal layer's owner, with ruling 37's note on the "
+    "stepper's speed)",
+)
+def test_sig_033_pull_out_at_the_curve_s_last_speed() -> None:
+    """test_sig_033_pull_out_follows_the_catalog_curve's harness and tolerance at the graph's last plotted speed (900
+    rpm, 48 microsteps per tick): r / omega_d = 7.45e-4 N m."""
+    _pull_out_compare(PULL_OUT_SPEEDS_RPM[-1], PULL_OUT_PUBLISHED[-1])
+
+
+PULL_OUT_PART = "stepperonline_23hs22_2804s"
+PULL_OUT_SPEEDS_RPM = (75.0, 150.0, 300.0, 600.0, 900.0)
 # The published graph's plotted points (the part's source: "(2.5A/P 24V half step)", read by eye).
-ACC038_PUBLISHED = (0.81, 0.76, 0.70, 0.43, 0.215)
-ACC038_TOLERANCE = 0.01
+PULL_OUT_PUBLISHED = (0.81, 0.76, 0.70, 0.43, 0.215)
+PULL_OUT_LOAD_RAMP = 0.2
 
 
-def _acc038_compare(rpm: float, published: float) -> None:
-    """test_acc_038's bisection at one plotted speed against its published pull-out torque."""
-    part = default_registry().part(ACC038_PART)
-    curve = _g16_curve(ACC038_PART)
-    microsteps = int(default_registry().part("step_dir_driver_generic").values["microsteps"])
-    step = float(part.values["step_angle"])
-    speed = rpm * 2.0 * math.pi / 60.0
-    per_tick = round(speed * 1e-3 / (step / microsteps))
-    assert abs(per_tick * step / microsteps / 1e-3 - speed) <= 1e-9
-    assert available_torque(curve, speed) == pytest.approx(published, abs=1e-12)
-    low = 0.0
-    high = float(part.values["holding_torque"])
-    assert _acc038_holds(part.values, curve, microsteps, per_tick, low)
-    assert not _acc038_holds(part.values, curve, microsteps, per_tick, high)
-    for _ in range(14):
-        middle = (low + high) / 2.0
-        if _acc038_holds(part.values, curve, microsteps, per_tick, middle):
-            low = middle
-        else:
-            high = middle
-    print(f"ACC-038 at {rpm:g} rpm: published {published!r} N m, pull-out {low!r} to {high!r} N m")
-    assert high - low <= ACC038_TOLERANCE / 100.0
-    assert abs(low - published) <= ACC038_TOLERANCE
-    assert abs(high - published) <= ACC038_TOLERANCE
-
-
-def _acc038_holds(
-    values: dict[str, float], curve: tuple[tuple[float, float], ...], microsteps: int, per_tick: int, load: float
-) -> bool:
-    """True when the motor turns at `per_tick` microsteps per 1 ms tick under a dead `load` torque without losing a
-    step: ramp unloaded, ramp the load over 200 ticks, hold it 300 ticks (test_acc_038's harness)."""
+def _pull_out_stepper(values: dict[str, float], curve: tuple[tuple[float, float], ...]) -> Any:
     motor = core.make_signal_component(
         "stepper_behavioral",
         "motor",
@@ -2111,27 +2096,81 @@ def _acc038_holds(
         },
     )
     motor.start(core.ComponentClock(core.Rate(1000), core.Duration(1), 0))
+    return motor
+
+
+def _pull_out_tick(motor: Any, tick: int, theta: float, torque: float, commanded: float) -> float:
+    state = core.PhysicsOutputs()
+    state.joint_positions = [theta]
+    read_back = core.JointDriveTorque()
+    read_back.joint = 0
+    read_back.torque = torque
+    state.joint_drive_torques = [read_back]
+    state.transmissions = [core.TransmissionState()]
+    motor.begin_tick(core.SimTime(tick))
+    out = core.signal_component_tick(motor, state, [commanded, 1.0, 1.0, 24.0])
+    return float(out[2])
+
+
+def _pull_out_ring(values: dict[str, float], curve: tuple[tuple[float, float], ...], published: float) -> float:
+    """r / omega_d of the drive the model sets at rest (test_sig_033_pull_out_follows_the_catalog_curve)."""
+    motor = _pull_out_stepper(values, curve)
+    _pull_out_tick(motor, 0, 0.0, 0.0, 0.0)
+    drive = motor.joint_drives()[0]
+    inertia = float(values["rotor_inertia"])
+    omega = math.sqrt(drive.stiffness / inertia)
+    zeta = drive.damping / (2.0 * math.sqrt(drive.stiffness * inertia))
+    return published / PULL_OUT_LOAD_RAMP / (omega * math.sqrt(1.0 - zeta * zeta))
+
+
+def _pull_out_compare(rpm: float, published: float) -> None:
+    """The bisection at one plotted speed against the catalog's pull-out torque there."""
+    part = default_registry().part(PULL_OUT_PART)
+    curve = _g16_curve(PULL_OUT_PART)
+    microsteps = int(default_registry().part("step_dir_driver_generic").values["microsteps"])
+    step = float(part.values["step_angle"])
+    speed = rpm * 2.0 * math.pi / 60.0
+    per_tick = round(speed * 1e-3 / (step / microsteps))
+    assert abs(per_tick * step / microsteps / 1e-3 - speed) <= 1e-9
+    assert available_torque(curve, speed) == pytest.approx(published, abs=1e-12)
+    tolerance = _pull_out_ring(part.values, curve, published)
+    low = 0.0
+    high = float(part.values["holding_torque"])
+    assert _pull_out_holds(part.values, curve, microsteps, per_tick, low)
+    assert not _pull_out_holds(part.values, curve, microsteps, per_tick, high)
+    for _ in range(14):
+        middle = (low + high) / 2.0
+        if _pull_out_holds(part.values, curve, microsteps, per_tick, middle):
+            low = middle
+        else:
+            high = middle
+    print(
+        f"SIG-033 pull-out at {rpm:g} rpm: catalog {published!r} N m, pull-out {low!r} to {high!r} N m, "
+        f"tolerance r / omega_d {tolerance!r} N m"
+    )
+    assert high - low <= tolerance / 10.0
+    assert published - tolerance <= low
+    assert high <= published + tolerance
+
+
+def _pull_out_holds(
+    values: dict[str, float], curve: tuple[tuple[float, float], ...], microsteps: int, per_tick: int, load: float
+) -> bool:
+    """True when the motor turns at `per_tick` microsteps per 1 ms tick under a dead `load` torque without losing a
+    step: ramp unloaded, ramp the load over 200 ticks, hold it 300 ticks."""
+    motor = _pull_out_stepper(values, curve)
     inertia = float(values["rotor_inertia"])
     h = 1e-3
     ramp = 4 * per_tick
-    ticks = ramp + 500
+    load_ticks = round(PULL_OUT_LOAD_RAMP / h)
     theta = 0.0
     omega = 0.0
     torque = 0.0
     missed = 0.0
-    for k in range(ticks):
-        state = core.PhysicsOutputs()
-        state.joint_positions = [theta]
-        read_back = core.JointDriveTorque()
-        read_back.joint = 0
-        read_back.torque = torque
-        state.joint_drive_torques = [read_back]
-        state.transmissions = [core.TransmissionState()]
-        motor.begin_tick(core.SimTime(k))
+    for k in range(ramp + load_ticks + 300):
         steps = min(per_tick, k // 4)
-        out = core.signal_component_tick(motor, state, [steps / microsteps, 1.0, 1.0, 24.0])
-        missed += out[2]
-        applied = load * min(1.0, max(0.0, (k - ramp) / 200.0))
+        missed += _pull_out_tick(motor, k, theta, torque, steps / microsteps)
+        applied = load * min(1.0, max(0.0, (k - ramp) / load_ticks))
         drive = motor.joint_drives()[0]
         assert drive.enabled
         omega = (inertia * omega / h + drive.stiffness * (drive.rest - theta) - applied) / (

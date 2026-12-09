@@ -106,12 +106,15 @@ end:
   at: 26 s
   max_duration: 26 s
 integrity:
-  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start), so the
-  # earliest start is two physics steps, 2 ms; at the second step the coordinates jump to the solved pose and the lift
-  # drive answers the jump, measured on the lift shaft's drive torque relative to its solved value: +1.073 % at 3 ms,
-  # 0.211 % at 10 ms, 0.020 % at 20 ms (the 1 kg payload): 20 ms is past a tenth of the step (one decade, about 13
-  # ms). Was 1 s, the rails' release from straight (README); no criterion here needs a warm-up of its own.
-  evaluate_from: 20 ms
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
+  # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover
+  # with the rest of the run: the firmware releases the brake at 2 ms and its 30 ms release_delay (brake.yaml) hands
+  # the load to the lift stepper at 33 ms; measured (brief M4-X1a2): the lift motor's torque 0.0012 -> 0.0943 N m at
+  # 35 ms, 0.0901 N m at 45 ms; the rope (1 kg) 9.812 -> 9.237 N at 35 ms (-5.9 %), 10.245 N at 43 ms (+4.4 %). The
+  # static start's residual is judged from 2 ms too: the lift drive's answer to the jump to the solved pose, +1.073 %
+  # of its solved torque at 3 ms, 0.020 % at 20 ms (1 kg) (brief M4-X1a). Was 20 ms (brief M4-X1a, one decade of that
+  # answer, extrapolated: it judged or skipped the handover's peak), 1 s before (README); no status changed.
+  evaluate_from: 2 ms
 criteria:
   - name: lift_up_refused
     check: event

@@ -14,10 +14,11 @@ seed: 1
 physics:
   static_start: true
 integrity:
-  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start); the
-  # earliest start is two physics steps, 2 ms, and it is set there: G1 never homes, so no driver is enabled and no
-  # drive answers the jump to the solved pose (measured: the lift shaft's torque stays at its solved value from 2 ms
-  # on). G1 had no start before (0 s).
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): the run starts static
+  # (ENG-054, physics.static_start); the earliest start is two physics steps, 2 ms, and it is set there: G1 never
+  # homes, so no driver is enabled and no drive answers the jump to the solved pose (measured: the lift shaft's torque
+  # stays at its solved value from 2 ms on), and the lift brake is never released, so there is no handover (its
+  # release pin stays 0, brief M4-X1a2). G1 had no start before (0 s).
   evaluate_from: 2 ms
 open_parameters:
   - name: start_x
