@@ -764,7 +764,7 @@ TEST_CASE("second_order: a free body's configuration is second order on the tier
     for (std::size_t k = 0; k + 1 < errors.size(); ++k) {
         CHECK(std::abs(errors[k] / errors[k + 1] / 4.0 - 1.0) <= 0.1);
     }
-    CHECK(errors[0] <= 1.05 * lead);
+    CHECK(std::abs(errors[0] / lead - 1.0) <= 0.05);
 }
 
 TEST_CASE("second_order: a free spinning body's speed on the tier and on the default tier", "[ENG-055][ENG-003][reference]") {

@@ -49,6 +49,7 @@ add_executable(mechsim_engine_tests
     tests/test_rope_taut.cpp
     tests/test_static_start.cpp
     tests/test_generalized_alpha.cpp
+    tests/test_generalized_alpha_unilateral.cpp
     tests/test_integrator.cpp
     tests/test_step_config.cpp
     tests/test_transmission_locking.cpp

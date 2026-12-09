@@ -96,13 +96,11 @@ default, `generalized_alpha`) and `StepConfig::rho_inf` (unset or 0.5 with `gene
 any value with `backward_euler`, is `InvalidConfigError` naming `rho_inf`). A model with an element the tier does not
 carry yet is `InvalidConfigError` naming the element (invariant 7, never a silent fallback): at configuration through
 `make_integrator(config, provider)` for the elements the model holds then, and at every step for elements that appear
-mid-run (a model change). The elements, until E12b: the unilateral ones (contact pairs, joint limits, the screw lock
-row, ropes, transmission efficiency below one); carried joints (ENG-052: the lag check and the momentum form are
-backward Euler's, to be re-derived for the tier, ADR 0017 Consequences); and joint friction (ENG-014). Joint friction
-classified in the ADR's terms: below the slip speed the regularised law is a linear damper F / v_s in D (smooth,
-dissipative); above it a force of constant magnitude F against the motion (smooth, but the frozen-rate form puts
-F / abs(v_n) in D, which is not its Jacobian), and the switch between the two at v_s, with the reversal through it,
-is a stick-slip transition, unilateral in kind; it goes to E12b with the transitions, refused by name until then.
+mid-run (a model change). The elements still refused after brief M4-E12b (they go to brief E12b2): ropes (taut-set
+transitions), transmission efficiency below one (E10's loss torque) and carried joints (ENG-052: the lag check and the
+momentum form are backward Euler's, to be re-derived for the tier, ADR 0017 Consequences); the refusal names the
+element and E12b2. Contact, joint limits, the screw lock row, joint friction (ENG-014: the frozen-rate damper, a
+stick-slip transition in kind) and contact friction are carried by E12b (Unilateral elements below).
 Free joints (brief M4-E12a2): the tier moves configurations by `DynamicsProvider::integrate_positions_on_tier`, defaulted
 to `integrate_positions`; `MultibodyProvider` overrides it for Free joints with the exponential map on SE(3) of the
 body twist increment xi = (omega, v) dt: R_n exp(omega^ dt), p_n + R_n V(omega dt) v dt, V(phi) = I + (1 - cos a) / a^2
@@ -123,8 +121,8 @@ Bit identity of the default tier rests on: the default path's code is untouched 
 provider and add defaulted virtuals: `integrate_positions` and `semi_implicit_euler.cpp` are not edited); oracle 9
 compares the configuration path with direct construction; the suite's baseline archives are byte-identical on CI.
 The parent commit's state-stream hash in oracle 9 is not reproducible from the repository and is not relied on.
-Not yet on the tier (E12b): the unilateral elements, carried joints and joint friction above; `record_multipliers`
-zeroes the limit, lock and loss impulses; a force jump leaves v short for good by (1 - gamma) h times the
+Not yet on the tier (E12b2): ropes, efficiency below one and carried joints above; `record_multipliers` zeroes the
+loss impulses (the limit and lock impulses and the contact outputs come from the coupled solve, E12b); a force jump leaves v short for good by (1 - gamma) h times the
 acceleration jump (the scheme's, not a defect: with alpha_m = 0 the first step after the jump solves a_{n+1} = a_n +
 da with the new force, and v_{n+1} = v_n + h a_n + gamma h da takes the jump da with weight gamma h where the exact
 velocity takes it over the full h when the jump is at the step's start; later steps carry the correct acceleration,
@@ -165,6 +163,55 @@ engine's:
 | 16 | Spherical pendulum, tri-axial bob (I = diag(1, 2, 3) 1e-2 kg m^2, com 1 m below), 3D start, 2 s at h = 1, 0.5, 0.25, 0.125 ms | self-convergence ratios 4 within 5 percent | | 3.9952, 3.9976 |
 | 17 | Evaluations per step (cost; wall time is printed, never asserted) | default tier 1, tier 2, exactly, over 100 steps | 2 | 1 and 2 |
 | 18 | Restarts: a repeated step against a foreign state (one with the last bit of t changed; one with v changed by 1e-12) | `StepHealth::scheme_restarts` 0 on the repeat, 1 on each foreign state; the first step's start not counted | | |
+
+
+### Unilateral elements (brief M4-E12b)
+
+Rule as built (ADR 0017, Unilateral elements and Coupled solve; derivation above `GeneralizedAlpha::coupled` in
+`generalized_alpha.cpp`). Classes: the smooth class is `evaluate` without contact and without joint friction
+(`DynamicsProvider::evaluate_smooth`, and the predictor's `evaluate_forces`); the unilateral rows
+(`UnilateralRows`, `MultibodyProvider::unilateral_rows`) are each joint limit (rigid, row s e_k, target -max(gap, 0) / h,
+gap at the start), each lock row of the start evaluate (rigid, target 0; two-sided when bilateral), each joint friction
+DOF (damper c = F / max(abs(v_n), v_s), two-sided), each contact point penetrating at the start (normal row n^T G, law
+lambda = w K_n (d - h u) - w C_n u with the damper only when the start force lambda_start = max(w (K_n d - C_n n . u_n), 0)
+is positive; two tangent rows with the damper mu lambda_start / max(abs(u_t,n), v_s) when lambda_start > 0) and each
+further point the trial end configuration penetrates (spring alone, start depth d_end + G displacement on the end's
+row). Each row's law is c y + u = b over the step's impulse y and end rate u = G v_{n+1}; dv = M(q_n)^-1 G^T y never
+enters `a`. Contact friction uses lambda_start, the point's start-state normal force: it fixes the damper before the
+solve, so the system stays linear in (da, y); the end force would make friction a product of unknowns. Positions:
+backward Euler q_n + h v_{n+1} along the active normal rows (contact normals, limits, lock rows) through the mass-metric
+projection, Newmark's plus h dv across them. Free joints: the rows' start-pose Jacobian is applied to the end velocity
+through the step's relative motion (`row_transport`: the end twist in the start frame, the translation's V(phi)).
+Active set: pass 0 is E12a's smooth step; each pass reads candidates at the start and at the current end; a one-sided
+row stays while y >= 0 and joins when b - u > 0 at the current end; two equal consecutive sets accept (an empty first
+set: E12a's step bit for bit); a set equal to the one before the last (a two-cycle) holds the changed rows with their
+spring alone for the rest of the step (`StepHealth::unilateral_two_cycles`); `MultibodyConfig::iteration_cap` (50)
+coupled passes, then `SolverNonConvergenceError` naming the changed rows, state unchanged. A rigid row's coordinate and
+rate are set to the values its law gives exactly (the limit landing on its bound). A contact point is the same point
+within a step when it is on the same geometry pair within a tenth of the moving geometry's half diagonal in its body
+frame. Outputs: `record_unilateral` publishes the limit and lock impulses and `outputs().contacts` (the end-state
+forces y / h of the accepted pass, depth at the end); `StepHealth::scheme_restarts` sums over `step()`'s passes. Still
+refused (E12b2): ropes, efficiency below one, carried joints.
+
+Unilateral oracles (`core/engine/tests/test_generalized_alpha_unilateral.cpp`; proposed, T4, owner confirms at the gate):
+
+| # | Oracle | Tolerance | ADR | Engine |
+|---|---|---|---|---|
+| U1 | Limit landing, 1 cm drop onto a lower limit | q >= bound always, q == bound and v <= 0 from the landing step, final q = v = 0 exactly; limit force m g 1e-9 | as tolerance | landing at step 45 (free fall 45.2), exact |
+| U2 | Soft drop 1 cm, x_c 1, 10, 100, damping ratio 0 and 0.5, 2 s | rise of T + V_g + V_c at most 1e-9 of m g H | 1.1e-15 | 0 in all six |
+| U3 | Rest on soft contact: one coordinate; incline 30 degrees held by a horizontal spring, static and filtered start | one coordinate: speed 1e-12 h g (the brief's exact 0 is not met: rounding of K_n d* against m g), load 1e-12; incline: 1e-10 h g static, 1e-4 h g filtered, load 1e-6 | 0 and 1.000000; 3.3e-13 and 1.4e-5 h g | 3.0e-14 h g, 1.6e-14; 7.0e-14 and 2.2e-6 h g, load 5.8e-7 |
+| U4 | Two-body drop, x_s 0.1, 10, 100, x_c 1, 100, 1 s | rise at most 1e-9 of 2 m g H; split control not built (no seam in a few lines) | 0 (split 3.0e3) | 0 in all six |
+| U5 | No active element (ball in free flight, joint inside its limits) | bit-identical to the model without the elements | | bit-identical |
+| U6 | Rigid pendulum with limits outside the swing, 20 periods | bit-identical to the unlimited run (the brief's 1e-12) | | bit-identical |
+| U7 | Friction: launched block (joint F 2 N, contact mu 0.5), creep, slope slide 30 degrees mu 0.3 | stop in [x_0 - v_s^2 / (2 a), x_0 + h v_0 / 2 + v_s^2 / a], no reversal, kinetic energy non-increasing; creep v_s L / F 1e-9; slope g (sin a - mu cos a) 1 percent | | joint 0.250494 m (x_0 0.25), contact 0.204367 m (x_0 0.203874); creep exact; slope -0.15 percent |
+| U8 | Self-locking screw (the round 5 fixture with efficiency 1: below one is refused until E12b2), hold 2 s and lift 0.5 s, both tiers | hold: theta and omega exactly 0, row torque n m g 1e-6; lift within 0.5 percent of alpha t^2 / 2 (backward Euler high by 1 / N) | | hold exact on both; lift default +2.0e-3, tier +8.1e-9 |
+| U9 | Active set: ball at zero depth pushed by m g; a constructed two-cycle; the cap | settles, at most 3 passes at rest; two-cycle: one held row, 2 passes; cap error names the row, state unchanged | | 1 pass at rest; as asserted |
+| U10 | Face manifold, guide fixture (carrier plus spherical joint), flush start, 4.536, 0.5, 0.05 kg, 2 s | per-step energy rise at most 1e-9 of K_n delta^2 / 2; tail rate below 1e-5 rad/s | default tier 2.1e-6 to 6.7e-6 rad/s (rope fixture) | rise 0; tail 1.0e-4, 1.1e-4, 2.3e-4 rad/s: **fails** (open, report) |
+| U11 | Tumbling box with friction, 2 s; pendulum on a limit | box: rise at most 1e-9 of E_0; pendulum: no rise on impact steps (1e-12 of the swing energy), between impacts (omega h)^2 of it | | box 1.2e-5 of E_0: **fails** (open, report); pendulum: impact -3.7e-2 J, between 1.9e-10 against 4.3e-6 |
+| U12 | Determinism: U10 twice | bit-identical | | bit-identical |
+| U13 | Payload released onto a plane | no restart (`starts()` 1), rise at most 1e-9 of m g H | | 0 restarts, rise 0 |
+| U14 | Rolling sphere, 20 degrees, mu 0.5 | normal force m g cos a 1 percent over [0.5, 1] s, acceleration (5/7) g sin a 2 percent | | +12 percent, normal 6.4 percent: **fails** (open, report: frame mismatch on spinning Free joints) |
+| U15 | Cost, bodies at rest (1 sphere, 1 box, 4 boxes: 1, 4, 16 points) | one coupled pass per step on the tier (wall time printed only) | | 1 pass; debug wall time per step default 2.0e-4, 2.8e-4, 2.1e-3 s, tier 7.9e-4, 1.4e-3, 9.7e-3 s (1, 4, 16 points); evaluations 2 per step on the tier, plus per coupled pass two collisions and one dense LU and a confirming candidate call |
 
 ## Open parameters
 

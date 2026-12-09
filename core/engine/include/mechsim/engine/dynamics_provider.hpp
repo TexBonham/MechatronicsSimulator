@@ -16,6 +16,33 @@ struct BilateralRows {
     std::vector<std::int64_t> keys;    // stable per row across steps; a row whose key goes away is removed
 };
 
+// Unilateral rows of one coupled pass (ADR 0017, Unilateral elements and Coupled solve; brief M4-E12b). Row i has the
+// end-of-step rate u_i = jacobian.row(i) v_{n+1} and the impulse y_i (the generalized impulse jacobian^T y); its law
+// over the step is compliance_i y_i + u_i = target_i: soft rows (a contact point's spring and damper, a friction
+// damper) with compliance > 0, rigid rows (a joint limit, the screw lock row) with 0. A one-sided row carries
+// y_i >= 0 and is in the step's set by the end state; a two-sided row (a friction damper, a bilateral lock row) is
+// always in it. Normal rows (contact normals, limits, the lock row) take the backward Euler position q_n + h v_{n+1}
+// through the mass-metric projection P. An active row with exact_position >= 0 sets q[exact_position] and
+// v[exact_velocity] to the values its law gives in exact arithmetic (a limit landing on its bound).
+struct UnilateralRows {
+    Eigen::MatrixXd jacobian;                  // m x nv
+    Eigen::VectorXd compliance;                // c, impulse to rate: s/kg or s/(kg m^2)
+    Eigen::VectorXd target;                    // b, m/s or rad/s
+    Eigen::VectorXd spring_compliance;         // the law without its damper (a row held through a two-cycle)
+    Eigen::VectorXd spring_target;
+    std::vector<std::uint8_t> one_sided;
+    std::vector<std::uint8_t> normal;
+    std::vector<std::int64_t> keys;            // stable across the passes of one step
+    std::vector<std::int64_t> records;         // the provider's own index for its outputs, -1 none
+    std::vector<Eigen::Index> exact_position;  // q index or -1
+    Eigen::VectorXd exact_value;
+    std::vector<Eigen::Index> exact_velocity;  // v index or -1
+    Eigen::VectorXd exact_rate;
+    std::vector<std::string> names;            // the element, for errors
+
+    [[nodiscard]] Eigen::Index size() const { return static_cast<Eigen::Index>(keys.size()); }
+};
+
 // Equation of motion: mass * dv/dt + bias = force, all in generalized coordinates.
 struct DynamicsTerms {
     Eigen::MatrixXd mass;       // H(q), nv x nv, symmetric positive definite; kg or kg m^2
@@ -85,12 +112,47 @@ public:
         return integrate_positions(q, v, h);
     }
 
-    // One name per unilateral element the model carries now; empty for a smooth model.
+    // One name per element the model carries now that the tier does not carry yet (ropes, transmission efficiency
+    // below one, carried joints: brief E12b2); empty when the tier carries the whole model.
     [[nodiscard]] virtual std::vector<std::string> unilateral_elements() const { return {}; }
+
+    // The tier's start-of-step evaluation: evaluate with the smooth class only (no contact, no joint or contact
+    // friction: those are unilateral rows). The default is evaluate (a provider without unilateral rows).
+    virtual void evaluate_smooth(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                 DynamicsTerms& terms) const {
+        evaluate(t, q, v, terms);
+    }
+
+    // The candidate unilateral rows of a pass: every element at the step's start state, plus the contact points the
+    // trial end configuration q_end (the previous pass's end) penetrates; displacement is the tangent increment from
+    // the start to q_end (velocity space, so a point's start depth along the end's normal row g is d_end + g
+    // displacement). h is the step.
+    virtual void unilateral_rows(double /*t*/, const State& /*start*/, const Eigen::VectorXd& /*q_end*/,
+                                 const Eigen::VectorXd& /*displacement*/, double /*h*/, UnilateralRows& rows) const {
+        rows = UnilateralRows{};
+        rows.jacobian.resize(0, velocity_size());
+    }
+
+    // The maps the rows' start-pose Jacobian G needs on manifold coordinates (brief M4-E12b, oracle 14): the row rate
+    // of the end velocity is G T v_{n+1} (T takes the end velocity's coordinates to the start's) and the row
+    // displacement of a tangent increment w applied from q is G V w (V the update's own linearisation). Empty (the
+    // default) means identity, exact on Euclidean coordinates.
+    virtual void row_transport(const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& /*displacement*/,
+                               Eigen::MatrixXd& velocity_map, Eigen::MatrixXd& position_map) const {
+        velocity_map.resize(0, 0);
+        position_map.resize(0, 0);
+    }
+
+    // Solves of the active set within one step before SolverNonConvergenceError (ENG-047's cap).
+    [[nodiscard]] virtual int unilateral_pass_cap() const { return 50; }
 
     // The tier's multipliers of rows (generalized force -J^T lambda), for the provider's outputs.
     virtual void record_multipliers(const BilateralRows& /*rows*/, const Eigen::VectorXd& /*lambda*/,
                                     double /*h*/) const {}
+
+    // The accepted pass's active unilateral rows, their impulses and the end velocity, for the provider's outputs.
+    virtual void record_unilateral(const UnilateralRows& /*rows*/, const Eigen::VectorXd& /*impulse*/,
+                                   const Eigen::VectorXd& /*v_end*/, double /*h*/) const {}
 
     // True when state is the static equilibrium the provider's static start produced (ENG-054); the tier then
     // starts from the smooth balance a_0 = M^-1 (f - c) instead of the filtered start.

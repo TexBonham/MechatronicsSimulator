@@ -10,7 +10,12 @@ struct StepHealth {
     double step = 0.0;                  // step length used, s
     // generalized_alpha (ENG-055): 1 when this step restarted the scheme (a state that is neither the last step's
     // end nor its start, after a first step), else 0; always 0 on backward_euler
+    // (MultibodyProvider::step sums it over its rope and efficiency passes)
     int scheme_restarts = 0;
+    // generalized_alpha (brief M4-E12b): coupled unilateral solves this step (0 when no unilateral element was
+    // active: the smooth step stood), and the two-cycles whose rows were held with their spring alone (ruling 89)
+    int unilateral_passes = 0;
+    int unilateral_two_cycles = 0;
 };
 
 }  // namespace mechsim::engine

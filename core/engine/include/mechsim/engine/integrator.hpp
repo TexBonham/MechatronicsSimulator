@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Eigen/Cholesky>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -99,6 +100,33 @@ public:
     };
 
 private:
+    // The smooth step's pieces the coupled unilateral solve (brief M4-E12b) builds on.
+    struct Coupling {
+        const DynamicsProvider& provider;
+        const Eigen::MatrixXd& mass;
+        const Eigen::LLT<Eigen::MatrixXd>& mass_llt;
+        const Eigen::MatrixXd& system;
+        const Eigen::VectorXd& residual;
+        const Eigen::MatrixXd& stiffness;
+        const Eigen::MatrixXd& damping;
+        const BilateralRows& bilateral;
+        const Eigen::VectorXd& a_n;
+        const Eigen::VectorXd& v_n;
+        const Eigen::VectorXd& v_p;
+        const Eigen::VectorXd& q_n;
+        const Eigen::VectorXd& q_p;
+    };
+    struct Solution {
+        Eigen::VectorXd q;
+        Eigen::VectorXd v;
+        Eigen::VectorXd a;
+        Eigen::VectorXd multipliers;
+        Eigen::VectorXd impulse;
+        Eigen::VectorXd increment;  // the velocity-space increment applied to q_p over h
+    };
+    [[nodiscard]] Solution coupled(const Coupling& c, const UnilateralRows& rows,
+                                    const Eigen::VectorXd& displacement) const;
+
     StepConfig config_;
     GeneralizedAlphaParameters parameters_;
     Carried start_;
