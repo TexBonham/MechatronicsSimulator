@@ -15,6 +15,7 @@ One subpackage per module (R-14, ADR 0005). Python 3.12, uv, ruff, mypy strict (
 | `scoring/` | Pass criteria, suite reports, regression diffs | SCO |
 | `facade/` | Facade service and protocol (ADR 0006) | FAC |
 | `viewer/` | Replay and event timeline, served through `facade/` | VIE |
+| `textfiles.py` | `write_fresh(path, text)` (LF on every platform, CRLF in `text` turned to LF), `write_back(path, text)` (the existing file's endings, `newline_style`: its first line's; LF when absent), `lf_text`; every text write goes through these or passes `newline` (round 6 ruling 18; scan `tests/invariant/test_line_ending_writers.py`) | INV-021 |
 | `schema_base.py` | `StrictModel` (extra forbid, strict) every data-file model derives from; `format_errors` (one line per validation error) | INV |
 
 Physics adapters: everything under `physics/`. Only the neutral model crosses into an adapter (invariant 5).

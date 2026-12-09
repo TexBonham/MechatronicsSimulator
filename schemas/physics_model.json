@@ -138,7 +138,7 @@
     },
     "Body": {
       "additionalProperties": false,
-      "description": "Rigid body. `parent` is \"world\" or a body listed earlier; a body without a joint is unconstrained.",
+      "description": "Rigid body. `parent` is \"world\" or a body listed earlier; a body without a joint is unconstrained. `drag`\n(ENG-053) needs the model's `air_density`.",
       "properties": {
         "catalog_part": {
           "anyOf": [
@@ -175,6 +175,17 @@
           ],
           "title": "Com",
           "type": "array"
+        },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drag"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "inertia": {
           "$ref": "#/$defs/InertiaTensor"
@@ -749,6 +760,145 @@
         "blob"
       ],
       "title": "DesignRef",
+      "type": "object"
+    },
+    "Drag": {
+      "additionalProperties": false,
+      "description": "Quadratic air drag data (ENG-053, BLD-042): coefficient C_d and either a scalar reference `area` or a shape whose\nprojected area follows the direction of the relative velocity, evaluated in the drag frame (the body frame turned\nby `orientation`): sphere `radius` (pi r^2); box `face_areas` normal to the frame's x, y and z axes (sum of\nabs(u_i) A_i); cylinder `diameter`, `length` along the frame's z axis (d l sin theta + (pi d^2 / 4) abs(cos theta)).\nExactly the fields of its shape are given. Acts at the body's centre of mass.",
+      "properties": {
+        "area": {
+          "anyOf": [
+            {
+              "description": "Quantity with an explicit unit of dimension [length]**2; SI unit m**2",
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Area"
+        },
+        "coefficient": {
+          "title": "Coefficient",
+          "type": "number"
+        },
+        "diameter": {
+          "anyOf": [
+            {
+              "description": "Quantity with an explicit unit of dimension [length]; SI unit m",
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diameter"
+        },
+        "face_areas": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "description": "Quantity with an explicit unit of dimension [length]**2; SI unit m**2",
+                  "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+                  "type": "string"
+                },
+                {
+                  "description": "Quantity with an explicit unit of dimension [length]**2; SI unit m**2",
+                  "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+                  "type": "string"
+                },
+                {
+                  "description": "Quantity with an explicit unit of dimension [length]**2; SI unit m**2",
+                  "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+                  "type": "string"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Face Areas"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "description": "Quantity with an explicit unit of dimension [length]; SI unit m",
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
+        },
+        "orientation": {
+          "default": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Orientation",
+          "type": "array"
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "description": "Quantity with an explicit unit of dimension [length]; SI unit m",
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radius"
+        },
+        "shape": {
+          "enum": [
+            "area",
+            "sphere",
+            "box",
+            "cylinder"
+          ],
+          "title": "Shape",
+          "type": "string"
+        }
+      },
+      "required": [
+        "shape",
+        "coefficient"
+      ],
+      "title": "Drag",
       "type": "object"
     },
     "Fastening": {
@@ -1662,6 +1812,32 @@
           "title": "Damping",
           "type": "string"
         },
+        "diameter": {
+          "anyOf": [
+            {
+              "description": "Quantity with an explicit unit of dimension [length]; SI unit m",
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diameter"
+        },
+        "drag_coefficient": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Drag Coefficient"
+        },
         "from_body": {
           "pattern": "^[a-z][a-z0-9_]*$",
           "title": "From Body",
@@ -2161,6 +2337,20 @@
   "additionalProperties": false,
   "description": "The engine-neutral physics model (ADR 0003). Element names share one namespace; \"world\" is reserved.",
   "properties": {
+    "air_density": {
+      "anyOf": [
+        {
+          "description": "Quantity with an explicit unit of dimension density; SI unit kg/m**3",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Air Density"
+    },
     "bodies": {
       "items": {
         "$ref": "#/$defs/Body"
@@ -2295,6 +2485,34 @@
         ]
       },
       "title": "Transmissions",
+      "type": "array"
+    },
+    "wind": {
+      "default": [
+        "0.0 m/s",
+        "0.0 m/s",
+        "0.0 m/s"
+      ],
+      "maxItems": 3,
+      "minItems": 3,
+      "prefixItems": [
+        {
+          "description": "Quantity with an explicit unit of dimension velocity; SI unit m/s",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "type": "string"
+        },
+        {
+          "description": "Quantity with an explicit unit of dimension velocity; SI unit m/s",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "type": "string"
+        },
+        {
+          "description": "Quantity with an explicit unit of dimension velocity; SI unit m/s",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "type": "string"
+        }
+      ],
+      "title": "Wind",
       "type": "array"
     },
     "world_shapes": {

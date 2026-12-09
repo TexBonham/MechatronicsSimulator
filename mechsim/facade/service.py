@@ -50,6 +50,7 @@ from mechsim.testing.schema import (
     adapter_refusal,
     load_test_case,
 )
+from mechsim.textfiles import write_fresh
 from mechsim.viewer import (
     ANGLE_UNIT,
     STRESS_UNIT,
@@ -695,7 +696,7 @@ class Facade:
             previous = self._previous_design(target, out_path)
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(text.encode("utf-8"))
+                write_fresh(target, text)
             except OSError as error:
                 raise FacadeError("not_found", f"{out_path}: {error}", "FAC-021", "out") from error
             if previous is not None:
@@ -868,11 +869,11 @@ class Facade:
             diff_text = _diff_text(entries)
         target.mkdir(parents=True, exist_ok=True)
         report = target / f"{run.score.name}_report.txt"
-        report.write_bytes(text.encode("utf-8"))
+        write_fresh(report, text)
         markdown = report_markdown(run.score, run.diff)
         markdown_path: str | None = None
         if report_path is not None:
-            report_path.write_bytes(markdown.encode("utf-8"))
+            write_fresh(report_path, markdown)
             markdown_path = str(report_path)
         written_baseline: str | None = None
         if baseline_path is not None:

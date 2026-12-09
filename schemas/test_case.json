@@ -812,6 +812,20 @@
           "default": null,
           "title": "Body"
         },
+        "drag": {
+          "anyOf": [
+            {
+              "const": "none",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "'none': the payload carries no air drag; absent: with the design's air density it carries its box's drag (BLD-036, BLD-042)",
+          "title": "Drag"
+        },
         "mass": {
           "anyOf": [
             {

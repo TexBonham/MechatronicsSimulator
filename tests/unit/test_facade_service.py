@@ -756,8 +756,8 @@ def test_every_file_the_facade_writes_is_lf_where_text_mode_writes_crlf(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Ruling 18: a file the tool writes fresh is LF on every platform. Under a CRLF text mode the facade's import is
-    # still the module's bytes (which write newline="\n"), with no CR; a failed overwrite restores the previous bytes
-    # CRLF and all; write_file keeps the client's text byte for byte, LF or CRLF.
+    # still the module's bytes (written through `textfiles.write_fresh`), with no CR; a failed overwrite restores the
+    # previous bytes CRLF and all; write_file keeps the client's text byte for byte, LF or CRLF (FAC-017).
     from mechsim.design.urdf import import_urdf
 
     _crlf_text_mode(monkeypatch)

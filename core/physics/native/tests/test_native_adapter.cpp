@@ -13,6 +13,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "json.hpp"
@@ -179,7 +180,7 @@ TEST_CASE("native adapter: calls before load throw and outputs are empty", "[PHY
     CHECK_THROWS_AS(adapter.set_transmission_slip(0, 0.5), AdapterError);
     CHECK(adapter.outputs().bodies.empty());
     CHECK(adapter.health().steps == 0);
-    CHECK(adapter.supported_elements().size() == 21);
+    CHECK(adapter.supported_elements().size() == 22);
 }
 
 TEST_CASE("native adapter: free fall advances one step per call with the step's time", "[PHY-002][PHY-032][PHY-031]") {
@@ -2332,4 +2333,73 @@ TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
     Doc doc = slider(1.0);
     doc.static_start = "1";
     CHECK_THROWS_AS(load(adapter, doc), AdapterError);
+}
+
+TEST_CASE("native adapter: a static start refuses a rope's or its hung body's drag in a wind by name", "[ENG-053][ENG-054]") {
+    // ENG-054's limit: the static start does not hold a stiff rope under a side load, so a rope with drag in a wind
+    // under a static start is refused at load, naming the rope and the wind (invariant 7), not left to the solve's
+    // generic "no stiffness holds it". Still air, no request, or no rope drag: the document loads.
+    const auto document = [](bool requested, const std::string& wind, bool rope_drag) {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        std::string drag;
+        if (rope_drag) {
+            drag = R"(, "drag_coefficient": 1.2, "diameter": 0.003)";
+        }
+        doc.ropes = R"([{"from_body": 0, "from_point": [0, 0, 0], "to_body": 1, "to_point": [0, 0, 0], )"
+                    R"("segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
+                    R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                    R"("attachment_friction": 0.0)" +
+                    drag + "}]";
+        if (requested) {
+            doc.static_start = "true";
+        }
+        std::string text = doc.text();
+        text.pop_back();
+        return text + R"(, "air_density": 1.2, "wind": )" + wind + "}";
+    };
+    const auto load_text = [](NativeAdapter& adapter, const std::string& text) {
+        adapter.load(PreparedModel{text, "", "1.0.0"}, Rate(1000));
+    };
+    {
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, document(true, "[0.5, 0, 0]", true));
+            FAIL("a rope's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load')") != std::string::npos);
+            CHECK(what.find("wind (0.5, 0, 0) m/s") != std::string::npos);
+            CHECK(what.find("static start") != std::string::npos);
+        }
+    }
+    {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        doc.bodies[1] = body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]");
+        doc.bodies[1].insert(doc.bodies[1].size() - 1,
+                             R"(, "drag": {"shape": "area", "coefficient": 1.05, "area": 0.01, )"
+                             R"("orientation": [1, 0, 0, 0]})");
+        doc.static_start = "true";
+        std::string text = doc.text();
+        text.pop_back();
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, text + R"(, "air_density": 1.2, "wind": [10, 0, 0]})");
+            FAIL("a rope-hung body's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load') has a hung body with air drag ('load') in "
+                            "the wind (10, 0, 0) m/s") != std::string::npos);
+        }
+    }
+    for (const auto& [requested, wind, rope_drag] :
+         {std::tuple{true, std::string("[0, 0, 0]"), true}, std::tuple{false, std::string("[0.5, 0, 0]"), true},
+          std::tuple{true, std::string("[0.5, 0, 0]"), false}}) {
+        NativeAdapter adapter;
+        CAPTURE(requested, wind, rope_drag);
+        CHECK_NOTHROW(load_text(adapter, document(requested, wind, rope_drag)));
+    }
 }

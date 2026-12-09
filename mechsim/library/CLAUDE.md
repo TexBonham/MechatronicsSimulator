@@ -49,7 +49,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   second_moment, length, elastic_modulus, density; mass from geometry; a design body takes the section by naming the
   part), `hook` (end_effector; mounts attach and rope), `rope` (category rope; `ROPE_PARAMETERS` axial_stiffness,
   damping (strain-rate, N s), mass_per_length, breaking_tension, rest_length are required; breaking_tension in tier
-  `breaking`). Plugins point at `mechsim.builder.structure`.
+  `breaking`; optional nominal `diameter` in tier `drag`, the cross-flow width for rope drag, BLD-042). Plugins point at `mechsim.builder.structure`.
 - Milestone 4 integrity data (LIB-038, LIB-039, brief M4-B1): `bearing` (category bearing, `BEARING_PARAMETERS`; tier
   `rated` C, C0, axial_factor, static_factor f0 (0: not given), static_radial_factor X0 and static_axial_factor Y0 (0: not given), roller flag, rating_distance (0: per million revolutions); part-level `load_factor_table` (`LoadFactorPoint` ratio f0 Fa / C0r, e, x, y; bearing category only, ratios increasing, needs f0 > 0); tier `rolling` adds
   rolling_diameter; parts cite datasheet URLs in `source`), `fastener_grade` (category fastener,

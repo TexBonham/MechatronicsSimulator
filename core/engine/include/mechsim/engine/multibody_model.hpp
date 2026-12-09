@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "mechsim/engine/drag.hpp"
 #include "mechsim/engine/member_loads.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "mechsim/engine/transmission.hpp"
@@ -53,6 +54,7 @@ struct Body {
     double mass = 1.0;                                             // kg, finite and > 0
     Eigen::Vector3d com = Eigen::Vector3d::Zero();                 // center of mass in body frame, m
     Eigen::Matrix3d inertia = Eigen::Matrix3d::Identity();         // about the center of mass, body frame, kg m^2
+    Drag drag;                                                     // ENG-053; DragShape::None: no drag
 };
 
 // Bilateral loop-closure constraint between two distinct bodies (ENG-012).
@@ -78,6 +80,8 @@ struct MultibodyModel {
     std::vector<LumpedBeam> members;          // ENG-030; add_lumped_beam registers each beam
     std::vector<Rope> ropes;                  // ENG-047; add_rope registers each rope
     Eigen::Vector3d gravity = Eigen::Vector3d(0.0, 0.0, -9.81);  // world frame, m/s^2
+    double air_density = 0.0;                                     // kg/m^3, ENG-053; 0: no drag anywhere
+    Eigen::Vector3d wind = Eigen::Vector3d::Zero();               // uniform air velocity, world frame, m/s
 };
 
 // Run-configuration values for the constraint solver; the defaults are the spec values (docs/spec/eng.md).

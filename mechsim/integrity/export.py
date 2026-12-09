@@ -25,6 +25,7 @@ from mechsim.integrity.table import IntegrityReport
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.testing.driver import IntegrityResults, MemberSection, RecordView
+from mechsim.textfiles import write_fresh
 
 _SERIES = (
     ("start", "force", "physics/members/start_force", "N"),
@@ -449,7 +450,7 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
         if len(results.times) > 0:
             start = float(results.times[0])
     table = beside(archive, ".integrity.json")
-    table.write_bytes((text + "\n").encode("utf-8"))
+    write_fresh(table, text + "\n")
     written = [table]
     rigid = {row.member for row in results.members if LOADS_NOT_EVALUATED in row.flags}
     members = tuple(member for member in metadata.members if member.name not in rigid)
@@ -473,6 +474,6 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
             path = beside(archive, suffix)
             if not body.endswith("\n"):
                 body += "\n"
-            path.write_bytes(body.encode("utf-8"))
+            write_fresh(path, body)
             written.append(path)
     return tuple(written)

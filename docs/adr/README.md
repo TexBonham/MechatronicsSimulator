@@ -24,6 +24,7 @@ Decisions log.
 | [0016](0016-rope-model.md) | Rope model: lumped chain with unilateral tension, slack, length change and snap | Proposed | P4; round 5 ruling 2 |
 | [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces and loop rows, backward Euler impulse for unilateral ones, selected per run | Proposed | round 5 ruling 21; M4-6 |
 | [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Proposed | round 4 ruling 2; M4-4 |
+| [0019](0019-renode-transport.md) | Renode transport: External Control C client from a per-run Renode child process, kernel-owned lockstep, pin map, faults, Linux-only CI | Proposed (owner reviews) | C6; M4-3 |
 
 To add an ADR, copy `0000-template.md` to the next free number with a short slug and fill every section. Add a row to
 the table above and a row to the Decisions log in the architecture doc, marking "Changes doc" Yes where the ADR

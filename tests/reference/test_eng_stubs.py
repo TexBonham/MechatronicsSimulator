@@ -83,10 +83,40 @@ def test_eng_021() -> None:
 
 
 @pytest.mark.req("ENG-053")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_eng_053() -> None:
-    """Quadratic air drag on bodies and rope segments with drag data, linearised implicitly per step."""
-    raise NotImplementedError
+    """Quadratic air drag on bodies and rope segments with drag data, linearised implicitly per step.
+
+    Oracle (the Catch2 reference tests in core/engine/tests/test_reference_drag.cpp carry the brief's oracles; this is
+    the end-to-end check through the neutral model, the translation and the adapter): the shipped pendulum's link on
+    a prismatic joint along gravity (-y), com on the joint, a scalar drag C_d A = 0.1 m^2 in air of 1.2 kg/m^3, falls
+    from rest. The scheme's fixed point is exactly c v^2 = m g, c = (1/2) rho C_d A, so v_t = sqrt(2 m g / (rho C_d
+    A)) = 12.787 m/s; the error contracts by about 1 - 2 h / tau per step (tau = v_t / g), so after 20 tau it is near
+    exp(-40) v_t. The speed is read as the last step's change of the joint coordinate over h (q advances by h v_end):
+    its round-off is about eps |q| / (h v_t) = 2e-12 relative at |q| = 330 m. Asserted 1e-9 relative."""
+    data = from_yaml((_ROOT / "schemas" / "examples" / "physics_model.pendulum.yaml").read_text(encoding="utf-8"))
+    raw = data.model_dump(mode="json")
+    body = raw["bodies"][0]
+    body["com"] = ["0.0 m", "0.0 m", "0.0 m"]
+    body["shapes"] = []
+    body["joint"] = {"name": "drop", "type": "prismatic", "position": ["0 m"] * 3, "axis": [0.0, 1.0, 0.0]}
+    body["drag"] = {"shape": "area", "coefficient": 1.0, "area": "0.1 m**2"}
+    raw["air_density"] = "1.2 kg/m**3"
+    model = type(data).model_validate(raw)
+    c = 0.5 * 1.2 * 1.0 * 0.1
+    terminal = math.sqrt(1.0 * 9.81 / c)
+    steps = math.ceil(20.0 * terminal / 9.81 / 1e-3)
+    prepared = prepare_model(model, {})
+    adapter = core.make_physics_adapter("native")
+    adapter.load(core.PreparedModel(prepared.model_json, "", prepared.version), core.Rate(1000))
+    previous = 0.0
+    position = 0.0
+    for _ in range(steps):
+        previous = position
+        adapter.step()
+        position = float(adapter.outputs().joint_positions[0])
+    measured = -(position - previous) / 1e-3
+    print(f"terminal speed through the adapter: closed form {terminal!r} m/s, measured {measured!r} m/s")
+    assert abs(measured - terminal) <= 1e-9 * terminal
 
 
 def _pendulum_first_rows(static_start: bool) -> tuple[float, float]:
