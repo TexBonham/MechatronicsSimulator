@@ -10,6 +10,7 @@ into a failure. `MECHSIM_CHROMIUM` names the Chromium executable, else Playwrigh
 from __future__ import annotations
 
 import bisect
+import contextlib
 import http.client
 import json
 import math
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from playwright.sync_api import Browser, Page, Playwright, expect, sync_playwright
+from playwright.sync_api import Browser, Page, Playwright, WebSocketRoute, expect, sync_playwright
 from playwright.sync_api import Error as PlaywrightError
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
@@ -47,9 +48,9 @@ STEP_TIMEOUT_MS = 30_000
 URL_WAIT_S = 60.0
 POSE = ("x", "y", "z", "roll", "pitch", "yaw")
 # Poses reach the page as float64 columns of a binary tick batch and are set on the three.js group unchanged, so the
-# drawn position and Euler angles equal the archive's values bit for bit. The quaternion is three.js's ZYX
-# composition of half-angle sines and cosines; the same closed form in Python differs only by the last-ulp rounding of
-# sin and cos (|q| <= 1, a few ulp of 1 is ~1e-15). The brief's 1e-12 bounds both.
+# drawn position and Euler angles equal the archive's values bit for bit (asserted with ==). The quaternion is
+# three.js's ZYX composition of half-angle sines and cosines; the same closed form in Python differs only by the
+# last-ulp rounding of sin and cos (|q| <= 1, a few ulp of 1 is ~1e-15), which the brief's 1e-12 bounds.
 POSE_TOLERANCE = 1e-12
 # Software WebGL without a GPU: ANGLE on SwiftShader; recent Chromium wants the second flag to allow it explicitly.
 LAUNCH_FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
@@ -133,6 +134,7 @@ def _stop(process: subprocess.Popen[str]) -> None:
         process.stdout.close()
 
 
+@contextlib.contextmanager
 def _serve(runs: Path, errors: Path) -> Iterator[Served]:
     executable = shutil.which("mechsim", path=str(Path(sys.executable).parent))
     assert executable is not None, f"no mechsim entry point beside {sys.executable}"
@@ -185,6 +187,7 @@ class Session:
     reader: Facade
     archives: dict[str, Path]
     times: dict[str, list[float]]
+    posed: dict[str, list[str]]
     run_status: dict[str, str]
 
     def new_page(self) -> Page:
@@ -239,11 +242,12 @@ def session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
     runs = work / "runs"
     runs.mkdir()
     before = _tree(ROOT)
+    assert list(runs.iterdir()) == []
     watch = Watch()
     with sync_playwright() as playwright:
         browser = _launch(playwright)
         try:
-            for served in _serve(runs, work / "serve.stderr"):
+            with _serve(runs, work / "serve.stderr") as served:
                 page = browser.new_page()
                 watch.attach(page)
                 page.add_init_script(STATUS_LOG)
@@ -254,10 +258,15 @@ def session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
                 archives = {run_id: runs / f"{run_id}.h5" for run_id in (P1, G1)}
                 reader = Facade(default_services(), runs)
                 times: dict[str, list[float]] = {}
+                posed: dict[str, list[str]] = {}
                 for run_id, archive in archives.items():
                     handle = reader.replay_open(archive)
-                    times[run_id] = _times(reader, run_id, handle.t_first, handle.t_last, handle.samples)
-                yield Session(served, browser, page, watch, reader, archives, times, run_status)
+                    posed[run_id] = _posed(reader, run_id)
+                    first, last = handle.t_first, handle.t_last
+                    times[run_id] = reader.series(
+                        run_id, [f"pose:{posed[run_id][0]}.x"], first, last, handle.samples
+                    ).times
+                yield Session(served, browser, page, watch, reader, archives, times, posed, run_status)
                 page.close()
         finally:
             browser.close()
@@ -271,18 +280,31 @@ def session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
     assert watch.page_errors == []
     changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
     assert changed == []
-    assert sorted(path.name for path in runs.iterdir() if path.suffix == ".h5") == [f"{G1}.h5", f"{P1}.h5"]
+    # A run writes its archive; a run whose design has structural members (G1's gantry) also writes its integrity
+    # results and its load case beside it (FAC-013); the pendulum has none.
+    assert sorted(path.name for path in runs.iterdir()) == [
+        f"{G1}.h5",
+        f"{G1}.integrity.json",
+        f"{G1}.load_case.csv",
+        f"{G1}.load_case.json",
+        f"{P1}.h5",
+    ]
 
 
-def _times(reader: Facade, run_id: str, first: float, last: float, samples: int) -> list[float]:
-    """Every recorded time, through the window of the first body with a recorded pose (all samples when points is
-    the sample count)."""
+def _posed(reader: Facade, run_id: str) -> list[str]:
+    """The archive's bodies with drawable geometry and a recorded pose: the bodies the page must draw and pose. A
+    window with as many points as samples holds every recorded time."""
+    posed: list[str] = []
     for body in reader.geometry(run_id).bodies:
+        if len(body["shapes"]) == 0:
+            continue
         try:
-            return reader.series(run_id, [f"pose:{body['body']}.x"], first, last, samples).times
+            reader.value_at(run_id, f"pose:{body['body']}.x", 0.0)
         except FacadeError:
             continue
-    raise AssertionError(f"{run_id}: no body with a recorded pose")
+        posed.append(body["body"])
+    assert posed != [], f"{run_id}: no body with a recorded pose"
+    return posed
 
 
 def _readout(page: Page) -> tuple[float, int, int, str]:
@@ -317,15 +339,18 @@ def _drawn(page: Page) -> dict[str, Any]:
 
 
 def _assert_pose(session: Session, page: Page, run_id: str, t: float) -> None:
-    """Each drawn body sits at the archive's `pose:` sample at t."""
-    for body in _drawn(page)["bodies"]:
-        values = [session.reader.value_at(run_id, f"pose:{body['body']}.{name}", t) for name in POSE]
+    """Every body the archive records a pose for is drawn, at its `pose:` sample at t."""
+    drawn = {body["body"]: body for body in _drawn(page)["bodies"]}
+    assert set(session.posed[run_id]) <= set(drawn), f"undrawn: {set(session.posed[run_id]) - set(drawn)}"
+    for name in session.posed[run_id]:
+        body = drawn[name]
+        values = [session.reader.value_at(run_id, f"pose:{name}.{field}", t) for field in POSE]
         assert {value.t for value in values} == {t}
         x, y, z, roll, pitch, yaw = (value.value for value in values)
         print(f"{body['body']} at t = {t}: archive {[x, y, z, roll, pitch, yaw]}, drawn {body}")
         assert body["order"] == "ZYX"
-        assert body["position"] == pytest.approx([x, y, z], abs=POSE_TOLERANCE, rel=0)
-        assert body["rotation"] == pytest.approx([roll, pitch, yaw], abs=POSE_TOLERANCE, rel=0)
+        assert body["position"] == [x, y, z]
+        assert body["rotation"] == [roll, pitch, yaw]
         assert body["quaternion"] == pytest.approx(_quaternion(roll, pitch, yaw), abs=POSE_TOLERANCE, rel=0)
 
 
@@ -682,3 +707,86 @@ def test_a_wrong_token_ends_in_the_error_state_and_the_socket_is_refused(session
     with pytest.raises(InvalidStatus) as refused, connect(f"{served.origin('ws')}/ws?token={token}"):
         pass
     assert refused.value.response.status_code == 401
+
+
+# ===== The debug hook =====================================================
+
+
+@pytest.mark.req("VIE-012")
+@pytest.mark.parametrize("query", ["", "&debug=0"])
+def test_the_debug_hook_exists_only_with_debug_1(session: Session, query: str) -> None:
+    page = session.new_page()
+    try:
+        page.goto(f"{session.served.line}{query}")
+        expect(page.locator("#status")).to_have_text("connected", timeout=STEP_TIMEOUT_MS)
+        assert page.evaluate("() => window.__mechsimDebug === undefined") is True
+    finally:
+        page.close()
+
+
+# ===== A late pause answer ================================================
+
+
+@pytest.mark.req("VIE-008")
+@pytest.mark.req("VIE-009")
+def test_a_pause_answered_after_a_step_does_not_move_the_cursor(session: Session) -> None:
+    """Stepping while playing sends pause, then step. The socket is routed through the test, which holds the pause
+    answer until the step answer has reached the page: the readout must stay on the stepped sample, paused."""
+    order: list[str] = []
+    held: list[str | bytes] = []
+    pauses: set[str] = set()
+    holding = threading.Event()
+
+    def route(socket: WebSocketRoute) -> None:
+        server = socket.connect_to_server()
+
+        def from_page(message: str | bytes) -> None:
+            if isinstance(message, str):
+                sent = json.loads(message)
+                if sent["kind"] == "pause" and sent["payload"]["paused"] is True and holding.is_set():
+                    pauses.add(sent["message_id"])
+            server.send(message)
+
+        def from_server(message: str | bytes) -> None:
+            answered = None
+            if isinstance(message, str):
+                answered = json.loads(message)["payload"].get("request_id")
+            if answered in pauses:
+                order.append("pause held")
+                held.append(message)
+                return
+            socket.send(message)
+            if answered is not None and held != []:
+                order.append("step delivered")
+                for late in held:
+                    socket.send(late)
+                order.append("pause delivered")
+                held.clear()
+
+        socket.on_message(from_page)
+        server.on_message(from_server)
+
+    page = session.new_page()
+    try:
+        page.route_web_socket(re.compile(r"/ws\?token="), route)
+        page.clock.install(time=0)
+        page.goto(f"{session.served.line}&debug=1")
+        expect(page.locator("#status")).to_have_text("connected", timeout=STEP_TIMEOUT_MS)
+        _settle(page)
+        _open(page, P1)
+        times = session.times[P1]
+        middle = len(times) // 2
+        _scrub(page, times[middle])
+        now = page.evaluate("() => performance.now()")
+        page.clock.pause_at(FRAME_MS * (math.floor(now / FRAME_MS) + 10))
+        page.click("#play")
+        expect(page.locator("#play")).to_have_text("Pause")
+        _settle(page)
+        holding.set()
+        page.click("#forward")
+        _settle(page)
+        assert order == ["pause held", "step delivered", "pause delivered"]
+        assert _readout(page) == (times[middle + 1], middle + 2, len(times), "paused")
+        _assert_pose(session, page, P1, times[middle + 1])
+    finally:
+        page.close()
