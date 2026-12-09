@@ -33,7 +33,7 @@ design rule, INT-016; B2's five minors), W (the browser client driven by Chromiu
 tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 12:10 UTC): the fourth integration head `wip/06-land4` (e251951, pushed for an early CI
+In flight (2026-12-09 10:40 UTC): the fourth integration head `wip/06-land4` (e251951, pushed for an early CI
 signal: the round branch plus Y a9dab8e, E12a 11e8af4, C4 fbd1275, E14 9e088e7, each accepted, and two test
 expectations fixed on the merged head; on the container: 592 of 592 fast C++ tests, the fast acceptance and
 reference tier 214 passed and 12 xfail, lint, types, imports, traceability clean; the unit and invariant tier 4960
