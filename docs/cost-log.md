@@ -84,3 +84,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E11: static start (wip/06-e11 db34665) | module-writer (opus), worktree | 345K | 112 calls; the solve precedes the drives: fix round E11b |
 | 2026-12-09 | M4-Y: Python slow path, signal tier additivity (wip/06-y 4cd5b16) | module-writer (opus), worktree | 356K | 132 calls |
 | 2026-12-09 | M4 review: Y (accept with fixes, five majors); invariant audit clean | Fable review (general-purpose); invariant-auditor (sonnet) | 182K; 29K | 18 calls; 6 calls |
+| 2026-12-09 | M4-E11b: static start after the first control tick (wip/06-e11 a122a41) | module-writer (opus), resumed | ~60K | about 22 calls (134 in all) |
+| 2026-12-09 | Landings 2 and 3 on the round branch (39cd9c2, d56b65e); briefs Yb, review briefs Y, E11; queue | inline | ~40K | coordinator |

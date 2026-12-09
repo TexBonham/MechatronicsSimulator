@@ -33,9 +33,12 @@ design rule, INT-016; B2's five minors), W (the browser client driven by Chromiu
 tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 04:25 UTC): E11 (static start, wip/06-e11
-db34665, fix round E11b running: ruling 26); E12a (wip/06-e12, cut from db34665: writer running); Y (wip/06-y 4cd5b16, cut from db34665: reviewed, accept with
-fixes, fix round Yb running, brief `m4-yb.md`). The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
+In flight (2026-12-09 04:35 UTC): E11 with E11b (static start, wip/06-e11 a122a41: in review; measured for X1:
+G16's lift holds and sags 3.92e-4 m at the second row, the belt and drive compliance figure; the rope's peak in the
+first 0.1 s is 48.77 N against 44.529 N static; the x and y shafts are solved free, not energised at tick 0; G16's
+NEMA 17 lift still loses 108 steps at 7.4 s; G3 passes with a 3.2e-5 m sag); E12a (wip/06-e12, cut from db34665:
+writer running); Y (wip/06-y 4cd5b16: reviewed, accept with fixes, fix round Yb running, brief `m4-yb.md`); C4
+(wip/06-c4, cut from a122a41: writer running). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
