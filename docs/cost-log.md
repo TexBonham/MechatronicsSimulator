@@ -127,3 +127,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E12b-fix2: the bias at the coupled end state (wip/06-e12b 83c44cb); re-review (accept with fixes; a second bound for the owner) | module-writer (opus), resumed; Fable review, resumed | ~52K; ~25K | 22 calls; 4 calls |
 | 2026-12-09 | M4-M1: line endings in file writers; minors (wip/06-m1 369a97f) | module-writer (opus), worktree | 181K | 66 calls |
 | 2026-12-09 | M4 review: M1 (accept with minor fixes) | Fable review (general-purpose) | 150K | 15 calls |
+| 2026-12-09 | M4-M1b: review minors (wip/06-m1 aa5df4c); M1 accepted | module-writer (opus), resumed | ~20K | 22 calls |
