@@ -203,8 +203,9 @@ TEST_CASE("static_start: a pendulum started at an angle settles hanging (the reg
 TEST_CASE("static_start: a travel limit supports the load and the coordinate rests on the bound",
           "[ENG-054][ENG-013]") {
     // Prismatic along +z, no spring, lower bound at -0.1 m, gravity -z: nothing but the limit row holds the mass. The
-    // row s w >= -gap / s carries the iterate onto the bound exactly (s dq >= -gap), and the balanced residual there
-    // is zero (the row's impulse takes M g), so the static state is q = -0.1 m.
+    // row s w >= -gap / s carries the iterate onto the bound (s dq >= -gap, within round-off), the balanced residual
+    // there is zero (the row's impulse takes M g), and an active row's coordinate is set to the bound exactly: q ==
+    // -0.1 m.
     MultibodyModel model;
     model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
     Body body;
@@ -218,7 +219,7 @@ TEST_CASE("static_start: a travel limit supports the load and the coordinate res
     MultibodyProvider provider(model);
     State state = rest(provider);
     static_cast<void>(provider.static_start(state));
-    REQUIRE(close(state.q[0], -0.1, rel));
+    REQUIRE(state.q[0] == -0.1);
 }
 
 TEST_CASE("static_start: a payload weld is a spring like any other", "[ENG-054][ENG-035]") {

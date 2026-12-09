@@ -208,6 +208,10 @@ public:
     // pending inputs and the joint drives as they stand, v = 0, t unchanged. Throws SolverNonConvergenceError naming
     // the coordinate with the largest residual when it does not converge, leaving state as it was.
     StaticStartResult static_start(State& state);
+    // Held step (ENG-054, a static start's first step): the state stays at its pose with v = 0 and t advances by h; the
+    // outputs are the pose's at rest (reactions by inverse dynamics with zero accelerations, no constraint, limit or
+    // lock impulses), the inputs are cleared and the step counts as a step (evaluation starts, carried loads).
+    StepHealth hold(State& state, double h);
     // "body b (name) dof d (velocity index i)" for a velocity index, as the static start's error names it.
     [[nodiscard]] std::string coordinate_label(Eigen::Index dof) const;
     [[nodiscard]] const MultibodyOutputs& outputs() const noexcept;

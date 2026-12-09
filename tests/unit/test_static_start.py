@@ -49,9 +49,24 @@ def test_the_default_is_no_static_start_and_the_case_field_sets_it(tmp_path: Pat
     assert prepared.case.physics.static_start is False
     build = core_builder(prepared.design)
     assert run_config(prepared.case, prepared.design, build).physics_static_start is False
-    written = _case_with(tmp_path, "physics:\n  adapter: native\n  static_start: true")
+    written = _case_with(
+        tmp_path, "physics:\n  adapter: native\n  static_start: true\nintegrity:\n  evaluate_from: 2 ms"
+    )
     loaded = prepare(written, designs_root=DESIGNS_ROOT)
     assert run_config(loaded.case, loaded.design, build).physics_static_start is True
+
+
+@pytest.mark.req("TST-048")
+@pytest.mark.parametrize("integrity", ["", "integrity:\n  evaluate_from: 1.999 ms"])
+def test_a_static_start_judged_before_two_steps_is_a_validation_error_naming_both_fields(
+    tmp_path: Path, integrity: str
+) -> None:
+    written = _case_with(tmp_path, f"physics:\n  static_start: true\n{integrity}")
+    loaded = prepare(written, designs_root=DESIGNS_ROOT)
+    with pytest.raises(RunnerError) as raised:
+        run_config(loaded.case, loaded.design, core_builder(loaded.design))
+    assert "physics.static_start" in str(raised.value)
+    assert "integrity.evaluate_from" in str(raised.value)
 
 
 @pytest.mark.req("TST-048")
@@ -86,14 +101,16 @@ def test_the_document_carries_the_key_only_when_requested() -> None:
 
 @pytest.mark.req("PHY-038")
 def test_the_report_line_states_the_solve() -> None:
-    assert static_start_lines((False, False, 0, 0.0, "", 0.0)) == ()
-    assert static_start_lines((True, False, 0, 0.0, "", 0.0)) == ()
-    (line,) = static_start_lines((True, True, 7, 0.0125, "body 0 (link) dof 0 (velocity index 0)", 2.5e-14))
+    assert static_start_lines((False, False, 0, 0.0, "", 0.0, ())) == ()
+    assert static_start_lines((True, False, 0, 0.0, "", 0.0, ())) == ()
+    (line,) = static_start_lines((True, True, 7, 0.0125, "body 0 (link) dof 0 (velocity index 0)", 2.5e-14, ()))
     assert "static start (ENG-054)" in line
     assert "7 solves" in line
     assert "0.0125 m or rad (body 0 (link) dof 0 (velocity index 0))" in line
-    (still,) = static_start_lines((True, True, 0, 0.0, "", 0.0))
+    assert "had no drive" not in line
+    (still,) = static_start_lines((True, True, 0, 0.0, "", 0.0, ("lift_shaft", "x_shaft")))
     assert "no coordinate moved" in still
+    assert "static start: lift_shaft had no drive: solved free; static start: x_shaft had no drive" in still
 
 
 @pytest.mark.req("PHY-038")

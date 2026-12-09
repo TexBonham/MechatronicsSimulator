@@ -473,6 +473,8 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         if case.rates.control_rate is not None:
             control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
     physics = 1 / seconds_fraction(step)
+    if case.physics.static_start:
+        _check_static_start_window(case, physics)
     base = physics
     if control is not None:
         base = rational_lcm(physics, control)
@@ -489,6 +491,21 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
     )
+
+
+def _check_static_start_window(case: Case, physics: Fraction) -> None:
+    """TST-048: with a static start the first recorded row holds the start pose at rest and the solve precedes the
+    second step, so the case's evaluation start (TST-044, absent: 0 s) must be at or after two physics steps for the
+    judged state to be the solved one; earlier is a validation error naming both fields."""
+    start = 0.0
+    if case.integrity is not None:
+        start = case.integrity.start_seconds()
+    earliest = 2 / physics
+    if Fraction(repr(start)) < earliest:
+        raise RunnerError(
+            f"{STATIC_START_SETTING}: true needs integrity.evaluate_from at or after two physics steps "
+            f"({float(earliest):.6g} s), the first step being held at the start pose; it is {start:.6g} s"
+        )
 
 
 def module_seeds(seed: int, instances: Sequence[str]) -> tuple[tuple[str, int], ...]:

@@ -288,10 +288,10 @@ void bind_adapter(py::module_& m) {
             "values",
             [](const physics::native::StaticStartRecord& record) {
                 return std::make_tuple(record.requested, record.applied, record.iterations, record.largest_change,
-                                       record.coordinate, record.residual);
+                                       record.coordinate, record.residual, record.undriven);
             },
             "A copy: (requested, applied, solves, largest coordinate change m or rad, that coordinate's engine label, "
-            "largest residual generalized force N or N m).");
+            "largest residual generalized force N or N m, transmission shafts solved free without a drive).");
 
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",

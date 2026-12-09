@@ -607,19 +607,24 @@ def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) 
 EFFICIENCY_LOSS_ERROR_LIMIT = 0.05
 
 
-def static_start_lines(values: tuple[bool, bool, int, float, str, float]) -> tuple[str, ...]:
+def static_start_lines(
+    values: tuple[bool, bool, int, float, str, float, Sequence[str]],
+) -> tuple[str, ...]:
     """The run report's static start line from `NativeAdapter.static_start_record().values()` (ENG-054, PHY-038):
-    one line when the first step applied a static start (solves, the largest coordinate change in m or rad with the
-    engine's label of that coordinate, the largest residual generalized force), none otherwise."""
-    _requested, applied, solves, change, coordinate, residual = values
+    one line when the second step applied a static start (the first is held at the start pose): solves, the largest
+    coordinate change in m or rad with the engine's label of that coordinate, the largest residual generalized force,
+    and every transmission shaft that had no drive in the solve ("static start: <joint> had no drive: solved free");
+    none otherwise."""
+    _requested, applied, solves, change, coordinate, residual, undriven = values
     if not applied:
         return ()
     moved = "no coordinate moved"
     if coordinate != "":
         moved = f"largest coordinate change {change:.6g} m or rad ({coordinate})"
+    free = "".join(f"; static start: {joint} had no drive: solved free" for joint in undriven)
     return (
-        f"static start (ENG-054): the run started from the static equilibrium of its start pose after {solves} "
-        f"solves, {moved}, largest residual {residual:.3g} N or N m",
+        f"static start (ENG-054): the second step started from the static equilibrium of the start pose after "
+        f"{solves} solves, {moved}, largest residual {residual:.3g} N or N m{free}",
     )
 
 

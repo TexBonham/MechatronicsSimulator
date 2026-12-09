@@ -86,10 +86,11 @@ struct CarriedRecord {
     std::vector<CarriedMemberRecord> members;
 };
 
-// Static start (ENG-054, PHY-038): requested by the document's `static_start` true, applied at the start of the first
-// engine step (after the first tick's inputs and drives), shared like the other records. coordinate is the engine's
-// label of the coordinate that moved most; largest_change is its change, m or rad; residual the largest balanced
-// generalized force left, N or N m.
+// Static start (ENG-054, PHY-038): requested by the document's `static_start` true. The first adapter step is held
+// (the start pose at rest, time advancing); the solve runs at the start of the second, with the drives published at
+// tick 0, then that step integrates. coordinate is the engine's label of the coordinate that moved most; largest_change
+// its change, m or rad; residual the largest balanced generalized force left, N or N m; undriven the transmission
+// shafts (neutral body names) that had no enabled drive in the solve, solved free. Shared like the other records.
 struct StaticStartRecord {
     bool requested = false;
     bool applied = false;
@@ -97,6 +98,7 @@ struct StaticStartRecord {
     double largest_change = 0.0;
     std::string coordinate;
     double residual = 0.0;
+    std::vector<std::string> undriven;
 };
 
 // Own-engine adapter (PHY-020, ADR 0013, ADR 0014): MultibodyProvider stepped by SemiImplicitEuler. load() parses
@@ -163,6 +165,7 @@ private:
     static void set_substep_rests(Engine& e, int sub);
     static void keep_scheme_decay(Engine& e);
     static void keep_efficiency_damping(Engine& e);
+    static void apply_static_start(Engine& e);
 
     std::vector<std::string> supported_;
     std::unique_ptr<Engine> engine_;

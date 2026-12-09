@@ -21,7 +21,7 @@ struct MultibodyProvider::StaticTrial {
 };
 
 MultibodyProvider::StaticTrial MultibodyProvider::static_trial(double t, const Eigen::VectorXd& q, double step) {
-    if (!carried_ready_ && !carried_.empty()) {
+    if (!carried_.empty()) {
         carried_load_ = static_carried_loads_at(q);
     }
     const Eigen::VectorXd zero = Eigen::VectorXd::Zero(nv_);
@@ -52,7 +52,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
     }
     const std::vector<spatial::Vector6d> saved_carried = carried_load_;
     try {
-        if (!carried_ready_ && !carried_.empty()) {
+        if (!carried_.empty()) {
             carried_load_ = static_carried_loads_at(state.q);
         }
         DynamicsTerms start;
@@ -114,12 +114,20 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                        std::to_string(current.balanced[worst_index]) +
                        " (N or N m) that no stiffness or support holds (ENG-054)");
         }
+        static_cast<void>(static_trial(t, q, current.step));
+        for (std::size_t r = 0; r < limits_.size(); ++r) {
+            if (limit_impulse_[r] > 0.0) {
+                q[limits_[r].position] = limits_[r].bound;
+            }
+        }
         Eigen::Index moved = 0;
         result.largest_change = change.cwiseAbs().maxCoeff(&moved);
         if (result.largest_change > 0.0) {
             result.coordinate = moved;
         }
-        carried_load_ = saved_carried;
+        if (!carried_.empty()) {
+            carried_load_ = static_carried_loads_at(q);
+        }
         state.q = std::move(q);
         state.v = Eigen::VectorXd::Zero(nv_);
     } catch (...) {
@@ -127,6 +135,50 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         throw;
     }
     return result;
+}
+
+StepHealth MultibodyProvider::hold(State& state, double h) {
+    if (state.q.size() != nq_ || state.v.size() != nv_) {
+        throw InvalidModelError(state.t, "held step: the state does not match the model");
+    }
+    State before = state;
+    before.v = Eigen::VectorXd::Zero(nv_);
+    try {
+        prepare_carried(before, h);
+        carried_momentum_active_ = false;
+        carried_step_ = h;
+        DynamicsTerms terms;
+        evaluate(before.t, before.q, before.v, terms);
+    } catch (...) {
+        clear_inputs();
+        throw;
+    }
+    impulse_.clear();
+    error_ = constraint_errors(before.q);
+    limit_impulse_.assign(limits_.size(), 0.0);
+    lock_impulse_.assign(lock_rows_.size(), 0.0);
+    loss_impulse_.assign(loss_rows_.size(), 0.0);
+    limit_overshoot_.setZero();
+    State after = before;
+    after.t = before.t + h;
+    record_outputs(before, after, h);
+    outputs_.transmissions = transmission_states(after.q, after.v);
+    record_members_and_ropes(before, after, h);
+    outputs_.rope_passes = 0;
+    ++step_index_;
+    for (std::size_t i = 0; i < carried_.size(); ++i) {
+        carried_load_[i] = -outputs_.joints[static_cast<std::size_t>(carried_[i].body)].reaction_wrench;
+    }
+    if (!carried_.empty()) {
+        carried_previous_position_ = carried_start_position_;
+        carried_has_previous_ = true;
+    }
+    clear_inputs();
+    state = after;
+    StepHealth health;
+    health.time = after.t;
+    health.step = h;
+    return health;
 }
 
 }  // namespace mechsim::engine
