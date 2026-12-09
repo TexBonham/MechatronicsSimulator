@@ -88,3 +88,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Landings 2 and 3 on the round branch (39cd9c2, d56b65e); briefs Yb, review briefs Y, E11; queue | inline | ~40K | coordinator |
 | 2026-12-09 | M4-Yb: slow path fix round (wip/06-y c07dfe9); re-review (accept with fixes, two wording minors) | module-writer (opus), fresh; Fable review, resumed | 216K; ~42K | 82 calls; 9 calls |
 | 2026-12-09 | Invariant audit: E11 with E11b (two minors) | invariant-auditor (sonnet) | 37K | 6 calls |
+| 2026-12-09 | M4-Yc: spec notes (wip/06-y a9dab8e); Y accepted | module-writer (opus), resumed | ~3K | 4 calls |
+| 2026-12-09 | M4 review: E11 with E11b (accept with fixes, one major: the stopping rule) | Fable review (general-purpose) | 213K | 26 calls |
