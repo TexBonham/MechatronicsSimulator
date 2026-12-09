@@ -31,7 +31,11 @@ namespace mechsim::engine {
 //   for every direction strictly between their normals; its most edge-like direction is the bisector, phi / 2 from f.
 //   A direction is classed with the nearer of f and that bisector, so the face class is the cap of radius phi / 4
 //   about f: a face contact when angle(n_ref, +-n) <= phi_ref / 4 and angle(n_inc, -n_ref) <= phi_inc / 4. Otherwise
-//   the contact keeps EPA's one point.
+//   the contact keeps EPA's one point. phi / 4 is a convention (the class boundary halfway to the edge's bisector),
+//   not a derivation: nothing makes the force continuous there. At the threshold the total sum w_i K_n d_i jumps:
+//   for an edge-down box the manifold's sum w_i d_i is half of EPA's depth (the polygon's depths run linearly from
+//   0 to the deepest), for a corner-down box a quarter, so tilting from 22.49 to 22.51 degrees takes the force from
+//   0.5 (edge) or 0.25 (corner) to 1.0 of K_n times EPA's depth (brief M4-E14b, review).
 //   Clipping: the incident polygon is clipped against the reference face's side planes (Sutherland and Hodgman;
 //   exactly repeated consecutive vertices dropped). Fewer than three vertices, a non-positive area, or no vertex
 //   below the reference plane: EPA's one point. Each vertex p_i gives a contact with depth d_i = max(0, n_ref .
@@ -42,8 +46,11 @@ namespace mechsim::engine {
 //   adjacent triangle, renormalised by the rim's two thirds; sum w_i = 1 and sum w_i p_i = c, since
 //   sum A_t (c + p_t + p_t+1) / 3 = A c.
 //   Order: counterclockwise about whichever of +-n has its first nonzero component positive, from the
-//   lexicographically least point, so swapping a and b gives the same points and the opposite normal, and no point
-//   depends on EPA's iteration history (only on which face pair it selected).
+//   lexicographically least point; no point depends on EPA's iteration history (only on which face pair it selected).
+//   Swapping a and b gives the same set of points with the same depths and weights (so the same forces) and the
+//   opposite normal, not always the same order: polygon vertices tied in a coordinate differ in their last bits
+//   between the two clippings, which moves the start of the cycle (80 of 300 axis-aligned pairs, 24 of 300 yawed;
+//   the set and the forces agree to 1e-13).
 //   (b) Continuity across a vertex-count change: a corner of the incident face crossing a side plane enters as two
 //   vertices at the same position; the triangle between them has zero area, so their weights add up to the one
 //   vertex's weight before, and the force sum w_i K_n d_i and its moment move continuously with the vertices.
@@ -116,7 +123,10 @@ void validate_shape(const Shape& shape, const std::string& label);
                                                 const CollisionLimits& limits = {});
 
 // Faces of a box (6, +x -x +y -y +z -z) or convex hull (supporting planes found in vertex-index order, each the
-// convex hull of its coplanar vertices); empty for other kinds and for a flat hull.
+// convex hull of its coplanar vertices); empty for other kinds and for a flat hull. A hull costs O(n^4) (every vertex
+// triple tested against every vertex), paid once per geometry by to_shape (model validation and set_contact_model):
+// measured on the debug build (-O1, sanitizers) for n points on a sphere, 1 ms at 8 vertices (12 faces), 19 ms at 32
+// (60), 3.7 s at 128 (252) (brief M4-E14b).
 [[nodiscard]] std::vector<PolytopeFace> polytope_faces(const Shape& shape);
 
 // Farthest point of the shape along a world direction (GJK support); the plane has none and throws.

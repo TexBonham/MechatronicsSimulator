@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -7,6 +8,7 @@
 #include <cstdio>
 #include <numbers>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -248,7 +250,9 @@ TEST_CASE("the face manifold matches the closed-form polygons", "[ENG-016][ENG-0
         CHECK(c[0].weight == 1.0);
         CHECK(std::abs(c[0].depth - d) <= 1e-9);
     }
-    SECTION("swapping the pair gives the same points in the same order and the opposite normal") {
+    SECTION("swapping the pair gives the same set of points, depths and weights and the opposite normal") {
+        // The set, not the order (collision.hpp, Order): coordinate ties move the cycle's start between the two
+        // clippings. Each point of a-b matched to the point of b-a nearest it.
         struct Case {
             Shape a;
             Pose pa;
@@ -256,7 +260,7 @@ TEST_CASE("the face manifold matches the closed-form polygons", "[ENG-016][ENG-0
             Pose pb;
         };
         const Eigen::Matrix3d tilt = rotation_about(Eigen::Vector3d::UnitY(), 1e-3);
-        const std::vector<Case> cases{
+        std::vector<Case> cases{
             {box_shape(slab), pose_at({0, 0, 0}), box_shape(cube), pose_at({0.08, -0.07, 0.1 - d})},
             {box_shape(slab), pose_at({0, 0, 0}), box_shape(cube),
              pose_at({0.085, 0.06, 0.1 - d}, rotation_about(Eigen::Vector3d::UnitZ(), std::numbers::pi / 6.0))},
@@ -265,16 +269,26 @@ TEST_CASE("the face manifold matches the closed-form polygons", "[ENG-016][ENG-0
             {hull_shape({{0, 0, 0}, {0.1, 0, 0}, {0, 0.1, 0}, {0, 0, 0.1}, {0.1, 0, 0.1}, {0, 0.1, 0.1}}), pose_at({0, 0, 0}),
              box_shape(Eigen::Vector3d::Constant(0.1)), pose_at({0.03, 0.03, 0.2 - d})},
         };
+        // The review's tie class: axis-aligned boxes of assorted sizes at assorted offsets on the slab (a fixed grid).
+        for (int k = 0; k < 24; ++k) {
+            const Eigen::Vector3d half(0.03 + (0.011 * (k % 7)), 0.05 + (0.013 * (k % 5)), 0.04 + (0.007 * (k % 3)));
+            const Eigen::Vector3d at(-0.12 + (0.0107 * k), 0.1 - (0.0093 * k), 0.05 + half.z() - 1e-3);
+            cases.push_back({box_shape(slab), pose_at({0, 0, 0}), box_shape(half), pose_at(at)});
+        }
         for (const Case& k : cases) {
             const std::vector<ContactPoint> ab = collide(k.a, k.pa, k.b, k.pb);
             const std::vector<ContactPoint> ba = collide(k.b, k.pb, k.a, k.pa);
             REQUIRE(ab.size() >= 3);
             REQUIRE(ab.size() == ba.size());
-            for (std::size_t i = 0; i < ab.size(); ++i) {
-                CHECK((ab[i].point - ba[i].point).norm() <= exact);
-                CHECK((ab[i].normal + ba[i].normal).norm() <= exact);
-                CHECK(std::abs(ab[i].depth - ba[i].depth) <= exact);
-                CHECK(std::abs(ab[i].weight - ba[i].weight) <= exact);
+            for (const ContactPoint& p : ab) {
+                const ContactPoint* q = find_point(ba, p.point);
+                REQUIRE(q != nullptr);
+                CHECK((p.normal + q->normal).norm() <= exact);
+                CHECK(std::abs(p.depth - q->depth) <= exact);
+                CHECK(std::abs(p.weight - q->weight) <= exact);
+            }
+            for (const ContactPoint& q : ba) {
+                CHECK(find_point(ab, q.point) != nullptr);
             }
         }
     }
@@ -367,14 +381,23 @@ TEST_CASE("a tilted face contact restores with K_n theta sum w r^2 and settles w
                 m.moment.y());
     CHECK(std::abs(m.moment.y() - exact_moment) <= 1e-9 * std::abs(exact_moment));
     CHECK(std::abs(m.moment.y() - first_order) <= ((2.0 / 3.0) * theta * theta + 1e-9) * std::abs(first_order));
-    // Control (seam CollisionLimits::face_manifold = false): EPA's one point. Its moment about the centroid is set
-    // by where EPA's witness lands, not by theta: printed, and it carries the whole K_n at one place.
+    // Control (seam CollisionLimits::face_manifold = false): EPA's one point, weight 1, at the deepest feature (the
+    // edge x = a cos(theta), depth d0 + a sin(theta)), carrying the whole K_n there: its moment about the centroid is
+    // -K_n (d0 + a sin(theta)) x, set by where the witness lands (x = a) and not by theta: three times the restoring
+    // moment here (d0 = 2 a sin(theta)), and nonzero at theta = 0.
     CollisionLimits old_form;
     old_form.face_manifold = false;
     const std::vector<ContactPoint> one = collide(box_shape(slab_half), pose_at({0, 0, 0}), box_shape(cube_half), pose, old_form);
     REQUIRE(one.size() == 1);
-    std::printf("one-point control: point (%.6f, %.6f), moment %.6e N m\n", one[0].point.x(), one[0].point.y(),
-                resultant(one, bottom).moment.y());
+    const double one_depth = d0 + (a * std::sin(theta));
+    const double one_moment = resultant(one, bottom).moment.y();
+    std::printf("one-point control: point (%.6f, %.6f), depth %.6e m, moment %.6e N m\n", one[0].point.x(),
+                one[0].point.y(), one[0].depth, one_moment);
+    CHECK(one[0].weight == 1.0);
+    CHECK(std::abs(one[0].depth - one_depth) <= 1e-9 * one_depth);
+    CHECK(std::abs(one[0].point.x() - (a * std::cos(theta))) <= 1e-6);
+    CHECK(std::abs(one_moment + (stiffness * one_depth * one[0].point.x())) <= 1e-9 * std::abs(one_moment));
+    CHECK(std::abs(one_moment) >= 2.0 * std::abs(exact_moment));
 
     // Released under gravity (1 kg, mu 0.5) at the static depth m g / K_n with the same tilt: the pitch mode is
     // K_r = K_n a^2 = 250 N m/rad, C_r = C_n a^2 = 2.5 N m s/rad about the face (the friction pins the face, I about
@@ -493,6 +516,9 @@ struct FixtureResult {
     double largest_force = 0.0;      // total normal contact force, N
     double largest_rate = 0.0;       // box angular rate, rad/s
     int two_step_cycles = 0;         // rope taut-slack-taut or slack-taut-slack in consecutive steps
+    int set_changes = 0;             // steps after the first 50 ms whose set of loaded contact points differs
+    double tail_rate = 0.0;          // largest box angular rate over the last 0.2 s, rad/s
+    std::string error;               // the engine error's text, empty when the run finished
     double force_bound = 0.0;
     double rate_bound = 0.0;
     std::vector<double> final_q;
@@ -506,13 +532,25 @@ struct FixtureResult {
 // carrier's push F0 = K_n delta (delta = 0.15 mm) acts along -y at the overlap's centroid (x = 0.025 from the box
 // center, on the face), so the static overlap is delta with no couple. Start: at the static overlap, the box
 // moving at v_a = 0.01 m/s into the wall (the carrier has just stopped). K_n 1e5, C_n 1e3, mu 0.5, v_s 1e-4, h 1 ms, 2 s.
-FixtureResult diagnosis_fixture(double mass, bool rope, bool manifold) {
+// FixtureStart: the approach speed, and the review's flush start (brief M4-E14b: at rest with the faces touching, d0 =
+// 0, so the push drives the box in from zero overlap).
+struct FixtureStart {
+    double approach = 0.01;  // m/s
+    bool flush = false;
+};
+
+FixtureResult diagnosis_fixture(double mass, bool rope, bool manifold, FixtureStart start = {}) {
     const double a = 0.05;
     const double delta = 1.5e-4;
-    const double approach = 0.01;
+    double approach = start.approach;
+    double start_overlap = delta;
+    if (start.flush) {
+        approach = 0.0;
+        start_overlap = 0.0;
+    }
     const double push = stiffness * delta;
     const Eigen::Vector3d half = Eigen::Vector3d::Constant(a);
-    const Eigen::Vector3d start_center(a, a - delta, 0.0);
+    const Eigen::Vector3d start_center(a, a - start_overlap, 0.0);
     MultibodyModel model;
     Eigen::Index box = 0;
     Eigen::Vector3d geometry_offset = Eigen::Vector3d::Zero();
@@ -565,21 +603,38 @@ FixtureResult diagnosis_fixture(double mass, bool rope, bool manifold) {
     } else {
         state.v[0] = -approach;
     }
-    // Energy bound (contact.hpp, Stability): E = T + V non-increasing (passive elements, backward Euler), V = V_rope
-    // + V_g + V_c - F0 y_p (y_p the push point's travel into the wall) at its minimum at the start (the static
-    // overlap, the rope hanging straight), so T <= E_a = m v_a^2 / 2 (the carrier's mass only adds to T): v <=
-    // v_a, omega <= v_a sqrt(m / I) (I = m (2a)^2 / 6, the cube's every axis); and with V_c >= K_n d+^2 / 2 (Jensen
-    // over the weights), V_c - F0 d+ - (its minimum -K_n delta^2 / 2) <= E_a gives d+ <= delta + v_a sqrt(m / K_n).
+    // Energy bound (contact.hpp, Stability): E = T + V non-increasing (passive elements, backward Euler, the
+    // frozen-rate friction dissipative), V = V_rope + V_g + V_c - F0 y_p (y_p the push point's travel into the wall;
+    // a constant force at a body point is conservative) with V_rope + V_g least at the start (the rope hanging
+    // straight) and V_c - F0 d+ >= -K_n delta^2 / 2, its value at the static overlap. So T <= E_a = m v_a^2 / 2 +
+    // K_n (d0 - delta)^2 / 2 (d0 the start overlap: delta, or 0 for the flush start; the carrier's mass only adds to
+    // T): v <= sqrt(2 E_a / m), omega <= sqrt(2 E_a / I) (I = m (2a)^2 / 6, the cube's every axis); and with V_c >=
+    // K_n d+^2 / 2 (Jensen over the weights), K_n (d+ - delta)^2 / 2 <= E_a gives d+ <= delta + sqrt(2 E_a / K_n).
     // The normal force sum w_i (K_n d_i - C_n d_i') <= K_n d+ + C_n (v + omega sqrt(3) a).
+    // The flush start has one step with no contact force: the push moves the box freely, v1 = F0 h / m, omega1 =
+    // tau h / I (tau = F0 a / 2, the push's lever about the com), and leaves its deepest face point at d1 <= h (v1 +
+    // omega1 sqrt(2) a) with no work done against the spring that now holds it: E(h) <= T1 + K_n d1^2 / 2, so E_a
+    // = T1 + K_n d1^2 / 2 + K_n delta^2 / 2 from then on (a point entering later, within a loaded face, enters at the
+    // depth one step leaves it; the measured set holds after 50 ms).
     const double inertia = mass * (2.0 * a) * (2.0 * a) / 6.0;
-    const double available = 0.5 * mass * approach * approach;
-    const double reach = delta + (approach * std::sqrt(mass / stiffness));
+    const double h = 1e-3;
+    double available =
+        (0.5 * mass * approach * approach) + (0.5 * stiffness * (start_overlap - delta) * (start_overlap - delta));
+    if (start.flush) {
+        const double v1 = push * h / mass;
+        const double omega1 = 0.5 * push * a * h / inertia;
+        const double d1 = h * (v1 + (omega1 * std::numbers::sqrt2 * a));
+        available = (0.5 * mass * v1 * v1) + (0.5 * inertia * omega1 * omega1) + (0.5 * stiffness * d1 * d1) +
+                    (0.5 * stiffness * delta * delta);
+    }
+    const double reach = delta + std::sqrt(2.0 * available / stiffness);
     FixtureResult out;
     out.rate_bound = std::sqrt(2.0 * available / inertia);
     out.force_bound =
         (stiffness * reach) + (damping * (std::sqrt(2.0 * available / mass) + (out.rate_bound * std::numbers::sqrt3 * a)));
     SemiImplicitEuler integrator{StepConfig{}};
     std::vector<bool> taut;
+    std::vector<bool> previous_set;
     try {
         for (int i = 0; i < 2000; ++i) {
             const BodyOutput body = provider.body_states(state.q, state.v)[static_cast<std::size_t>(box)];
@@ -598,15 +653,28 @@ FixtureResult diagnosis_fixture(double mass, bool rope, bool manifold) {
             }
             out.forces.push_back(normal);
             out.largest_force = std::max(out.largest_force, normal);
+            std::vector<bool> loaded;
+            for (const ContactOutput& c : provider.outputs().contacts) {
+                loaded.push_back(c.force.dot(c.normal) < 0.0);
+            }
+            if (i >= 50 && loaded != previous_set) {
+                ++out.set_changes;
+            }
+            previous_set = loaded;
             const BodyOutput after = provider.body_states(state.q, state.v)[static_cast<std::size_t>(box)];
-            out.largest_rate = std::max(out.largest_rate, after.spatial_velocity.head<3>().norm());
+            const double rate = after.spatial_velocity.head<3>().norm();
+            out.largest_rate = std::max(out.largest_rate, rate);
+            if (i >= 1800) {
+                out.tail_rate = std::max(out.tail_rate, rate);
+            }
             if (rope) {
                 taut.push_back(provider.outputs().ropes[0].load_end_tension > 0.0);
             }
         }
     } catch (const EngineError& e) {
-        std::printf("  fixture m %.3f %s %s: %s\n", mass, rope ? "rope" : "guide", manifold ? "manifold" : "one point",
-                    e.what());
+        out.error = e.what();
+        std::printf("  fixture m %.3f rope %d manifold %d: %s\n", mass, static_cast<int>(rope),
+                    static_cast<int>(manifold), e.what());
         return out;
     }
     for (std::size_t i = 2; i < taut.size(); ++i) {
@@ -623,16 +691,65 @@ FixtureResult diagnosis_fixture(double mass, bool rope, bool manifold) {
 }  // namespace
 
 TEST_CASE("the light box held against a wall stays bounded with the manifold", "[ENG-020]") {
-    for (const bool rope : {true, false}) {
+    // Brief M4-E14b oracle 2: the committed fixture at 0.01 m/s and at the approach raised tenfold, 0.1 m/s.
+    for (const double approach : {0.01, 0.1}) {
+        for (const bool rope : {true, false}) {
+            for (const double mass : {4.536, 1.0, 0.5, 0.05, 0.005}) {
+                FixtureStart start;
+                start.approach = approach;
+                const FixtureResult r = diagnosis_fixture(mass, rope, true, start);
+                std::printf("fixture v_a %.2f rope %d m %.3f kg: force %.4e N (bound %.4e, static %.1f), rate %.4e "
+                            "rad/s (bound %.4e), two-step rope cycles %d\n",
+                            approach, static_cast<int>(rope), mass, r.largest_force, r.force_bound, stiffness * 1.5e-4,
+                            r.largest_rate, r.rate_bound, r.two_step_cycles);
+                REQUIRE(r.finished);
+                CHECK(r.largest_force <= r.force_bound);
+                CHECK(r.largest_rate <= r.rate_bound);
+                CHECK(r.two_step_cycles == 0);
+            }
+        }
+    }
+}
+
+TEST_CASE("the box pushed in from a flush start settles at every mass", "[ENG-020]") {
+    // Brief M4-E14b oracle 1, the review's should-fail case (scratch drv.cpp): the rope fixture starting at rest with
+    // the faces touching, pushed in by F0 = K_n delta. On 2a97d34 (Coulomb branch explicit above v_s) it ran to an
+    // error at 80 ms after 42 active-set changes at 0.05 kg, to a non-finite state at 17 ms at 0.005 kg, and left
+    // tails of 0.03 to 0.14 rad/s at 4.536 to 0.5 kg (manifold) and 0.18 rad/s at 4.536 kg (one point).
+    // Bounds: the force and rate within the energy bounds of diagnosis_fixture (E_a = K_n delta^2 / 2 here). The tail
+    // (last 0.2 s): the rest state is a stable equilibrium of a passive, dissipative set whose slowest mode is the
+    // rope pendulum about its top, damped by the viscous friction below v_s at the wall: the box's rate there is
+    // below v_s / a = 2e-3 rad/s once the slip is below v_s, and the rocking modes are overdamped (zeta >= 1.22 at 1
+    // kg, rising as 1 / sqrt(m)); asserted at the brief's 1e-5 rad/s (the reviewer's planar recurrence: at most
+    // 4e-6). Active-set changes after 50 ms: the four manifold points (one with the seam) each leave and re-enter at
+    // most once in an overdamped decay, so at most 8 (2 with the seam). The seam at 4.536 kg (brief: should pass)
+    // finishes within the bounds but keeps a rocking cycle (its one point alternating between the two edges; set
+    // unchanged, the count is one): asserted as the control, tail above 1e-5 rad/s.
+    for (const bool manifold : {true, false}) {
         for (const double mass : {4.536, 1.0, 0.5, 0.05, 0.005}) {
-            const FixtureResult r = diagnosis_fixture(mass, rope, true);
-            std::printf("fixture %s m %.3f kg: force %.4e N (bound %.4e, static %.1f), rate %.4e rad/s (bound %.4e), "
-                        "two-step rope cycles %d\n",
-                        rope ? "rope" : "guide", mass, r.largest_force, r.force_bound, stiffness * 1.5e-4,
-                        r.largest_rate, r.rate_bound, r.two_step_cycles);
+            if (!manifold && mass != 4.536) {
+                continue;
+            }
+            FixtureStart start;
+            start.flush = true;
+            const FixtureResult r = diagnosis_fixture(mass, true, manifold, start);
+            std::printf("flush start manifold %d m %.3f kg: force %.4e N (bound %.4e), rate %.4e rad/s (bound %.4e), "
+                        "tail %.3e rad/s, set changes after 50 ms %d, rope cycles %d\n",
+                        static_cast<int>(manifold), mass, r.largest_force, r.force_bound, r.largest_rate, r.rate_bound,
+                        r.tail_rate, r.set_changes, r.two_step_cycles);
             REQUIRE(r.finished);
             CHECK(r.largest_force <= r.force_bound);
             CHECK(r.largest_rate <= r.rate_bound);
+            if (manifold) {
+                CHECK(r.tail_rate <= 1e-5);
+            } else {
+                CHECK(r.tail_rate > 1e-5);
+            }
+            int allowed = 2;
+            if (manifold) {
+                allowed = 8;
+            }
+            CHECK(r.set_changes <= allowed);
             CHECK(r.two_step_cycles == 0);
         }
     }
@@ -681,7 +798,7 @@ SlopeRun cube_on_slope(double slope, double friction, double t1, double t2) {
     MultibodyModel model;
     model.bodies.push_back(free_body("cube", 1.0, solid_box_inertia(1.0, cube_half)));
     MultibodyProvider provider(model);
-    provider.set_contact_model(contact_with({box_geometry(-1, Eigen::Vector3d(0.4, 0.4, 0.05), {0, 0, 0}, tilt),
+    provider.set_contact_model(contact_with({box_geometry(-1, Eigen::Vector3d(2.0, 0.4, 0.05), {0, 0, 0}, tilt),
                                              box_geometry(0, cube_half)},
                                             friction));
     State state;
@@ -718,7 +835,7 @@ TEST_CASE("per-point friction holds below atan(mu), slides above it and adds no 
     // incline row). Rotation: the per-point friction forces are equal (w_i = 1/4, same slip direction), so their
     // moment about the slope normal through the centroid is sum w_i rho_i x F = 0: yaw rate below 1e-9 rad/s.
     // The friction at the face pitches the cube onto its downslope edge by mu N h_c / (K_n a^2) (a static tilt,
-    // overdamped pitch mode, zeta 1.22); by the end its rate is below 1e-9 rad/s (slow root 127 1/s).
+    // overdamped pitch mode, zeta 1.22); held, its rate is below 1e-9 rad/s by the end (slow root 127 1/s).
     const double v_s = ContactModel::default_slip_velocity;
     const double hold = 20.0 * std::numbers::pi / 180.0;
     const SlopeRun held = cube_on_slope(hold, 0.5, 0.5, 1.0);
@@ -729,14 +846,22 @@ TEST_CASE("per-point friction holds below atan(mu), slides above it and adds no 
     CHECK(held.largest_yaw <= 1e-9);
     CHECK(held.final_rate <= 1e-9);
     const double slide = 35.0 * std::numbers::pi / 180.0;
-    const SlopeRun slid = cube_on_slope(slide, 0.5, 0.1, 0.4);
+    // Over [0.5, 1.0] s: the frozen rate's acceleration defect k / u (oracle 8's slide) is below 0.5 % there.
+    const SlopeRun slid = cube_on_slope(slide, 0.5, 0.5, 1.0);
     const double expected = gravity * (std::sin(slide) - 0.5 * std::cos(slide));
-    const double measured = (slid.speed_2 - slid.speed_1) / 0.3;
+    const double measured = (slid.speed_2 - slid.speed_1) / 0.5;
     std::printf("slope slide: target %.6f, measured %.6f m/s^2, yaw %.3e, final rate %.3e rad/s\n", expected, measured,
                 slid.largest_yaw, slid.final_rate);
     CHECK(std::abs(measured - expected) <= 0.01 * expected);
     CHECK(slid.largest_yaw <= 1e-9);
-    CHECK(slid.final_rate <= 1e-9);
+    // The frozen rate's friction is mu N u / (u + k) (k = mu g cos(a) h), not constant while u grows: the static
+    // pitch mu N a / (K_n a^2) follows it, at a rate (mu N a / (K_n a^2)) k a_0 / (u + k)^2, below its value with
+    // u = speed at t2 (the overdamped pitch mode lags, which only lowers the rate).
+    const double k = 0.5 * gravity * std::cos(slide) * 1e-3;
+    const double pitch_rate = (0.5 * gravity * std::cos(slide) * 0.05 / (stiffness * 0.05 * 0.05)) * k * expected /
+                              (slid.speed_2 * slid.speed_2);
+    std::printf("slope slide: pitch rate bound %.3e rad/s\n", pitch_rate);
+    CHECK(slid.final_rate <= pitch_rate);
 }
 
 TEST_CASE("a cube spun on a face stops by the lumped points' torsional friction", "[ENG-020]") {
@@ -772,6 +897,268 @@ TEST_CASE("a cube spun on a face stops by the lumped points' torsional friction"
     const double measured = (rate_1 - rate_2) / 0.1;
     std::printf("spin: target %.4f, measured %.4f rad/s^2\n", expected, measured);
     CHECK(std::abs(measured - expected) <= 0.05 * expected);
+}
+
+// ===== Oracle 8: frozen-rate friction (brief M4-E14b) ====================
+
+namespace {
+
+struct Body1 {
+    Geometry geometry;
+    double mass = 1.0;
+    Eigen::Matrix3d inertia = Eigen::Matrix3d::Identity();
+    double rest_height = 0.0;  // com above the surface at the static depth, along its normal, m
+};
+
+Body1 cube_body() {
+    Body1 b;
+    b.geometry = box_geometry(0, cube_half);
+    b.inertia = solid_box_inertia(1.0, cube_half);
+    b.rest_height = 0.05 - (gravity / (4.0 * stiffness));
+    return b;
+}
+
+// Capsule (radius 0.03, cap centres 0.1 apart) lying along the body's x axis: two cap points on a plane.
+Body1 capsule_body() {
+    Body1 b;
+    b.geometry = geometry("capsule", 0);
+    b.geometry.radius = 0.03;
+    b.geometry.length = 0.1;
+    b.geometry.orientation = Eigen::Quaterniond(rotation_about(Eigen::Vector3d::UnitY(), std::numbers::pi / 2.0));
+    const double ax = 0.5 * 0.03 * 0.03;
+    const double tr = (3.0 * 0.03 * 0.03 + 0.16 * 0.16) / 12.0;
+    b.inertia = Eigen::Vector3d(ax, tr, tr).asDiagonal();
+    b.rest_height = 0.03 - (gravity / (2.0 * stiffness));
+    return b;
+}
+
+double elastic_energy(const MultibodyProvider& provider, const State& state, const std::vector<Geometry>& geometries) {
+    const BodyOutput body = provider.body_states(state.q, state.v)[0];
+    const Eigen::Matrix3d r = body.orientation.toRotationMatrix();
+    const Geometry& g = geometries[1];
+    const Pose pb = pose_at(body.position + (r * g.position), r * g.orientation.toRotationMatrix());
+    const Pose pa = pose_at(geometries[0].position, geometries[0].orientation.toRotationMatrix());
+    double energy = 0.0;
+    for (const ContactPoint& p : collide(to_shape(geometries[0], 0), pa, to_shape(g, 1), pb)) {
+        energy += 0.5 * p.weight * stiffness * p.depth * p.depth;
+    }
+    return energy;
+}
+
+struct Slide {
+    double speed_1 = 0.0;  // downslope com speed at t1, m/s
+    double speed_2 = 0.0;  // at t2
+};
+
+// Body on a fixed `surface` (a plane, or the slab box) turned `slope` about y, resting at its static depth.
+Slide slide(const Body1& body, bool on_box, double slope, double friction, double t1, double t2) {
+    const Eigen::Matrix3d tilt = rotation_about(Eigen::Vector3d::UnitY(), slope);
+    const Eigen::Vector3d normal = tilt.col(2);
+    const Eigen::Vector3d downslope = tilt.col(0);
+    MultibodyModel model;
+    model.bodies.push_back(free_body("body", body.mass, body.inertia));
+    MultibodyProvider provider(model);
+    Geometry surface = floor_plane(tilt);
+    double height = body.rest_height;
+    if (on_box) {
+        surface = box_geometry(-1, Eigen::Vector3d(2.0, 0.4, 0.05), {0, 0, 0}, tilt);
+        height = 0.1 - (gravity * std::cos(slope) / stiffness);
+    }
+    provider.set_contact_model(contact_with({surface, body.geometry}, friction));
+    State state;
+    state.q = provider.neutral_positions();
+    state.v = Eigen::VectorXd::Zero(6);
+    set_free_pose(state, height * normal, tilt);
+    SemiImplicitEuler integrator{StepConfig{}};
+    Slide out;
+    const int n1 = static_cast<int>(std::lround(t1 / 1e-3));
+    const int n2 = static_cast<int>(std::lround(t2 / 1e-3));
+    for (int i = 1; i <= n2; ++i) {
+        static_cast<void>(provider.step(integrator, state));
+        const BodyOutput b = provider.body_states(state.q, state.v)[0];
+        if (i == n1) {
+            out.speed_1 = downslope.dot(b.origin_velocity);
+        }
+        if (i == n2) {
+            out.speed_2 = downslope.dot(b.origin_velocity);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("frozen-rate friction slides at g (sin a - mu cos a) above atan(mu) and creeps below v_s under it",
+          "[ENG-020]") {
+    // Brief M4-E14b oracle 3. Sliding (35 degrees, mu 0.5, every contact point slipping one way at the com's
+    // speed u): the step gives u' = u + h a_0 - k u' / u (k = mu g cos(a) h, the frozen rate on the total N), so the
+    // com accelerates at a_0 / (1 + k / u), a_0 = g (sin a - mu cos a): below a_0 by k / u, 2.5 % at 0.16 m/s and
+    // 0.5 % at 0.8 m/s (contact.hpp (c): while accelerating the force exceeds mu lambda by the step's speed ratio).
+    // Measured over [0.5, 1.0] s (u from 0.8 to 1.6 m/s: k / u <= 4.0e-3 / 0.8 = 0.5 %) against the 1 % spec row.
+    // The box and the capsule (along the slope: two cap points, no rolling) on a plane and the box on a box. The
+    // sphere is not here: rolling on a free joint its normal force grows as m (g cos a + v omega) (brief M4-E14b
+    // report: a free-joint integration defect, the same with the M2 law), which no friction law corrects.
+    const double slope = 35.0 * std::numbers::pi / 180.0;
+    struct Case {
+        const char* name;
+        Body1 body;
+        bool on_box;
+    };
+    const std::vector<Case> sliding{{"box on plane", cube_body(), false},
+                                    {"capsule on plane", capsule_body(), false},
+                                    {"box on box", cube_body(), true}};
+    for (const Case& k : sliding) {
+        const Slide r = slide(k.body, k.on_box, slope, 0.5, 0.5, 1.0);
+        const double expected = gravity * (std::sin(slope) - (0.5 * std::cos(slope)));
+        const double measured = (r.speed_2 - r.speed_1) / 0.5;
+        std::printf("slide %s: target %.6f, measured %.6f m/s^2\n", k.name, expected, measured);
+        CHECK(std::abs(measured - expected) <= 0.01 * expected);
+    }
+    // Held (20 degrees, mu 0.5 > tan 20 = 0.364): below v_s the law is viscous, total mu N / v_s, so the body creeps
+    // at v_s tan(a) / mu at most (1 % margin).
+    const double held = 20.0 * std::numbers::pi / 180.0;
+    const double creep = ContactModel::default_slip_velocity * std::tan(held) / 0.5;
+    for (const Case& k : sliding) {
+        const Slide r = slide(k.body, k.on_box, held, 0.5, 0.5, 1.0);
+        std::printf("hold %s: creep bound %.4e, speed %.4e m/s\n", k.name, creep, r.speed_2);
+        CHECK(std::abs(r.speed_2) <= 1.01 * creep);
+    }
+}
+
+TEST_CASE("a block launched on a level plane stops within the frozen rate's bound and never reverses", "[ENG-020]") {
+    // Brief M4-E14b oracle 3 and contact.hpp (c). One slipping block, N = m g: u_{n+1} = u_n - c u_{n+1} / u_n with
+    // c = mu g h, so c u_{n+1} = u_n (u_n - u_{n+1}) and the travel h sum u_{n+1} = (h / c) sum u_n (u_n - u_{n+1})
+    // = (h / c)(v_0^2 / 2 + sum (u_n - u_{n+1})^2 / 2), each decrement in (0, c]: travel in [x_0, x_0 + h v_0 / 2],
+    // x_0 = v_0^2 / (2 mu g), relative error at most mu g h / v_0. Below v_s the rate is mu lambda / v_s: the slip
+    // decays geometrically by 1 / (1 + c / v_s) and adds at most v_s^2 / (mu g); the frozen series cut there loses
+    // at most (h / c)(v_s^2 + c v_s) / 2. Bounds: [x_0 - v_s^2 / (2 mu g) - h v_s / 2, x_0 + h v_0 / 2 + v_s^2 /
+    // (mu g)]. A low box (0.2 x 0.2 x 0.02 m, 1 kg) so the friction's pitch (mu N h_c / (4 K_n a^2) = 1.2e-6 rad)
+    // moves the com by 1.2e-8 m. The slip (the bottom face centre's velocity) never changes sign while it slips
+    // (above v_s, contact.hpp (a)). Once it is stopped the friction's pitch moment M = mu N h_c (h_c the com height)
+    // goes, and the pitch springs (K_r = 4 K_n a^2, corners at +-a) release E_p = M^2 / (2 K_r): the face may move
+    // back by at most sqrt(2 E_p / m) + h_c sqrt(2 E_p / I_y) (all of E_p in translation, or in pitch about the com).
+    // Kinetic + gravity + contact elastic energy never rises across a step by more than 1e-12 of E_0 = m v_0^2 / 2.
+    const Eigen::Vector3d half(0.1, 0.1, 0.01);
+    const double mu = 0.5;
+    const double v0 = 1.0;
+    const double h = 1e-3;
+    const double v_s = ContactModel::default_slip_velocity;
+    MultibodyModel model;
+    model.bodies.push_back(free_body("block", 1.0, solid_box_inertia(1.0, half)));
+    MultibodyProvider provider(model);
+    const std::vector<Geometry> geometries{floor_plane(), box_geometry(0, half)};
+    provider.set_contact_model(contact_with(geometries, mu));
+    State state;
+    state.q = provider.neutral_positions();
+    state.v = Eigen::VectorXd::Zero(6);
+    set_free_pose(state, {0.0, 0.0, half.z() - (gravity / (4.0 * stiffness))}, Eigen::Matrix3d::Identity());
+    state.v[3] = v0;
+    SemiImplicitEuler integrator{StepConfig{}};
+    double energy = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries);
+    const double e0 = 0.5 * v0 * v0;
+    double largest_rise = 0.0;
+    double least_speed = v0;
+    double least_com_speed = v0;
+    double previous_speed = v0;
+    bool reversed_while_slipping = false;
+    for (int i = 0; i < 400; ++i) {
+        static_cast<void>(provider.step(integrator, state));
+        const double next = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries);
+        largest_rise = std::max(largest_rise, next - energy);
+        energy = next;
+        const BodyOutput b = provider.body_states(state.q, state.v)[0];
+        const Eigen::Vector3d face = b.orientation * Eigen::Vector3d(0.0, 0.0, -half.z());
+        const double speed = (b.origin_velocity + b.spatial_velocity.head<3>().cross(face)).x();
+        if (previous_speed >= v_s && speed < 0.0) {
+            reversed_while_slipping = true;
+        }
+        previous_speed = speed;
+        least_speed = std::min(least_speed, speed);
+        least_com_speed = std::min(least_com_speed, b.origin_velocity.x());
+    }
+    const double travel = state.q[0];
+    const double x0 = v0 * v0 / (2.0 * mu * gravity);
+    const double lower = x0 - (v_s * v_s / (2.0 * mu * gravity)) - (h * v_s / 2.0);
+    const double upper = x0 + (h * v0 / 2.0) + (v_s * v_s / (mu * gravity));
+    std::printf("stop: closed form %.6f m, measured %.6f m, bounds [%.6f, %.6f], least face speed %.3e m/s, least com "
+                "speed %.3e m/s, energy rise %.3e J\n",
+                x0, travel, lower, upper, least_speed, least_com_speed, largest_rise);
+    CHECK(travel >= lower);
+    CHECK(travel <= upper);
+    const double pitch_energy = std::pow(mu * gravity * half.z(), 2.0) / (2.0 * 4.0 * stiffness * half.x() * half.x());
+    const double inertia_y = (half.x() * half.x() + half.z() * half.z()) / 3.0;
+    const double back = std::sqrt(2.0 * pitch_energy) + (half.z() * std::sqrt(2.0 * pitch_energy / inertia_y));
+    std::printf("stop: face moves back at most %.3e m/s (pitch energy %.3e J)\n", back, pitch_energy);
+    CHECK_FALSE(reversed_while_slipping);
+    CHECK(least_speed >= -back);
+    CHECK(largest_rise <= 1e-12 * e0);
+}
+
+TEST_CASE("a box tumbling to rest on a plane and on a box never gains energy", "[ENG-020]") {
+    // Brief M4-E14b oracle 4 (round 5 ruling 66): no drive, no input. The cube (1 kg) starts above the surface,
+    // turned and spinning; kinetic + gravity + contact elastic energy E never exceeds its start E(0) by more than
+    // 1e-9 of E(0) (gravity measured from the surface, z = 0.05 for the cube's com at rest on either). The contact
+    // dampers and the frozen-rate friction dissipate; a point entering in a step starts at its depth after the step
+    // with lambda from its own damper as well, so the first impact loses energy.
+    for (const bool on_box : {false, true}) {
+        MultibodyModel model;
+        model.bodies.push_back(free_body("cube", 1.0, solid_box_inertia(1.0, cube_half)));
+        MultibodyProvider provider(model);
+        Geometry surface = floor_plane();
+        double base = 0.05;
+        if (on_box) {
+            surface = box_geometry(-1, Eigen::Vector3d(0.4, 0.4, 0.05));
+            base = 0.1;
+        }
+        const std::vector<Geometry> geometries{surface, box_geometry(0, cube_half)};
+        provider.set_contact_model(contact_with(geometries, 0.5));
+        State state;
+        state.q = provider.neutral_positions();
+        state.v = Eigen::VectorXd::Zero(6);
+        const Eigen::Matrix3d turn = rotation_about(Eigen::Vector3d(1.0, 2.0, 0.5).normalized(), 0.7);
+        set_free_pose(state, {0.0, 0.0, base + 0.1}, turn);
+        state.v << 3.0, -2.0, 1.0, 0.2, 0.1, 0.0;
+        SemiImplicitEuler integrator{StepConfig{}};
+        const double offset = gravity * (base - 0.05);
+        const double e0 = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries) - offset;
+        double highest = e0;
+        double final_energy = e0;
+        for (int i = 0; i < 2000; ++i) {
+            static_cast<void>(provider.step(integrator, state));
+            final_energy = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries) - offset;
+            highest = std::max(highest, final_energy);
+        }
+        const double rate = provider.body_states(state.q, state.v)[0].spatial_velocity.norm();
+        std::printf("tumble on box %d: E0 %.6e J, highest %.6e J (rise %.3e), final %.6e J, final rate %.3e\n",
+                    static_cast<int>(on_box), e0, highest, highest - e0, final_energy, rate);
+        CHECK(highest - e0 <= 1e-9 * e0);
+    }
+}
+
+TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iteration cap in a pose of the wall fixture", "[ENG-016]") {
+    // Brief M4-E14b oracle 6: the E14 writer's EPA cap, reproduced. The diagnosis fixture with the cube replaced by a
+    // cylinder (radius 0.05, length 0.1, axis along y: its cap flat on the wall's face, overhanging its edge at x =
+    // 0.05), 4.536 kg, rope, mu 0.5, at the pose after its first step (from the static overlap at 0.01 m/s): the cap
+    // turned about 2e-5 rad from parallel to the face, 0.16 mm deep. EPA's support gain stays above its 1e-12 m
+    // tolerance for 128 iterations there (with mu 0 or at rest the fixture's first poses do not reach the cap). An
+    // engine error is the designed outcome (ENG-016: cap exhaustion throws, never a dropped contact): asserted on its
+    // text.
+    MultibodyModel model;
+    model.bodies.push_back(free_body("cylinder", 4.536, solid_box_inertia(4.536, cube_half)));
+    MultibodyProvider provider(model);
+    Geometry cylinder = geometry("cylinder", 0);
+    cylinder.radius = 0.05;
+    cylinder.length = 0.1;
+    cylinder.orientation = Eigen::Quaterniond(Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitX()));
+    provider.set_contact_model(contact_with({box_geometry(-1, Eigen::Vector3d(0.05, 0.05, 0.3), {0, -0.05, 0}), cylinder},
+                                            0.5));
+    Eigen::VectorXd q(7);
+    q << 0.050000282505338119, 0.049841876282605162, -6.6402767967362163e-07, 0.99999999993241628,
+        -9.6347975399822568e-06, -6.4993927885276512e-06, -3.0997703018041061e-07;
+    const Eigen::VectorXd v = Eigen::VectorXd::Zero(6);
+    CHECK_THROWS_AS(provider.contacts(q, v), SolverNonConvergenceError);
+    CHECK_THROWS_WITH(provider.contacts(q, v),
+                      Catch::Matchers::ContainsSubstring("EPA did not reach its tolerance within 128 iterations on box-cylinder"));
 }
 
 // ===== Oracle 7: determinism =============================================

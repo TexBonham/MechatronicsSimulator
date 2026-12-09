@@ -302,13 +302,38 @@ TEST_CASE("the contact law: spring-damper, never adhesive, regularized Coulomb",
     CHECK(std::abs(f.force_on_b.x() + 250.0) <= 1e-9);
     CHECK(std::abs(f.damping(0, 0) - 5e6) <= 1e-3);
     CHECK(std::abs(f.damping(1, 1) - 5e6) <= 1e-3);
-    // Sliding at 0.2 m/s along y: -mu lambda = -500 N along y; damping mu lambda / |u_t| = 2500 across the slip
-    // (x), none along it (y).
+    // Below v_s the frozen rate is mu lambda / v_s, the regularised form of the M2 law, bit for bit (contact.hpp
+    // (d)): the same expressions, so the same doubles.
+    const double old_rate = (0.5 * 1000.0) / v_s;
+    CHECK(f.force_on_b.x() == -(old_rate * 5e-5));
+    CHECK(f.damping(0, 0) == old_rate);
+    // Sliding at 0.2 m/s along y (contact.hpp (b)): F = -mu lambda u / |u| = -500 N along y, and the frozen rate
+    // mu lambda / |u_t| = 2500 N s/m over the whole tangent plane (x and y), none along n beyond C_n.
     f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, 0));
     CHECK(std::abs(f.force_on_b.y() + 500.0) <= 1e-9);
     CHECK(std::abs(f.damping(0, 0) - 2500.0) <= 1e-9);
-    CHECK(std::abs(f.damping(1, 1)) <= 1e-9);
+    CHECK(std::abs(f.damping(1, 1) - 2500.0) <= 1e-9);
+    CHECK(std::abs(f.damping(2, 2) - 1e3) <= 1e-9);
     CHECK((f.damping - f.damping.transpose()).norm() == 0.0);
+    // (a) The step's tangential force is F(u_end) = F_start - D_t (u_end - u_start) = -D_t u_end (D_t = rate P):
+    // F . u_end = -rate |u_t,end|^2 <= 0 for any end velocity, reversed and turned ones included; (c) a slip that
+    // halves in the step carries mu lambda / 2.
+    const Eigen::Matrix3d tangent_part = f.damping - (1e3 * Eigen::Matrix3d(Eigen::Vector3d::UnitZ().asDiagonal()));
+    for (const Eigen::Vector3d& end : {Eigen::Vector3d(0, 0.1, 0), Eigen::Vector3d(0, -0.3, 0), Eigen::Vector3d(0.2, 0, 0),
+                                       Eigen::Vector3d(-0.05, 0.4, 0)}) {
+        const Eigen::Vector3d at_end = f.force_on_b - (1000.0 * Eigen::Vector3d::UnitZ()) -
+                                       (tangent_part * (end - Eigen::Vector3d(0, 0.2, 0)));
+        CHECK(at_end.dot(end) <= 0.0);
+        CHECK((at_end + (2500.0 * end)).norm() <= 1e-9);
+    }
+    // Approaching at 0.5 m/s while sliding at 0.2 m/s: lambda = K d + C v_n = 1500 N carries the damper's rate, so
+    // the friction is mu 1500 = 750 N.
+    f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, -0.5));
+    CHECK(std::abs(f.force_on_b.y() + 750.0) <= 1e-9);
+    // A point whose lambda clamps to zero at the start carries no friction in the step (no D either).
+    f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, 2.0));
+    CHECK(f.force_on_b.isZero());
+    CHECK(f.damping.isZero());
     // Frictionless: no tangential force.
     f = contact_force({1e5, 1e3, 0.0}, v_s, c, Eigen::Vector3d(0, 0.2, 0));
     CHECK(f.force_on_b.head<2>().isZero());

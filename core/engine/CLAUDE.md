@@ -169,9 +169,11 @@ witness points. Face manifold (brief M4-E14, replaces ruling 23's one point): tw
 face (best aligned with EPA's n; equal dots: lower face index, a's) is within phi / 4 of n and incident face within
 phi / 4 of -n_ref (phi the smallest angle to an adjacent face normal; box 22.5 deg) give the incident face clipped by
 the reference side planes (Sutherland-Hodgman): a point per vertex, depth below the reference plane (0 above, no force,
-weight kept), point = vertex + d n_ref / 2, weight = centroid-fan area share (sum 1), order canonical (swap-symmetric,
+weight kept), point = vertex + d n_ref / 2, weight = centroid-fan area share (sum 1), order canonical (a swap gives the same set,
 EPA-history free); else EPA's one point. Hull faces in `Shape::faces` (filled by `to_shape`, else computed per call).
 `contact_force`: w K_n, w C_n per point, nothing at depth 0; plane forms w = 1 (box on plane 4 K_n, box on box K_n).
+Friction (brief M4-E14b): a damper with a frozen rate D_f = mu lambda / max(|u_t|, v_s) (lambda at the start, clamped
+at 0) over the whole tangent plane, F = -D_f u_t, D += D_f P: ENG-014's form; bit-identical to the M2 law below v_s.
 Seams: `CollisionLimits::face_manifold`, `ContactModel::face_manifold` (false: the one-point form). Empty = no contact only for a geometric answer (separated, touching,
 GJK separating within tolerance, flat Minkowski difference); GJK/EPA cap exhaustion or a degenerate EPA face before tolerance throws
 `SolverNonConvergenceError` (rethrown by `evaluate` with the step time).
@@ -240,7 +242,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
-| Face manifold oracles 1-7 (brief M4-E14) | tests/test_contact_manifold.cpp | 101 |
+| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 103 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 185 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |

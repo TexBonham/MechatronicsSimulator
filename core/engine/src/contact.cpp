@@ -120,14 +120,9 @@ ContactForce contact_force(const ContactParameters& parameters, double slip_velo
     const Eigen::Vector3d slip = relative_velocity - normal_rate * n;
     const double speed = slip.norm();
     const Eigen::Matrix3d tangent = Eigen::Matrix3d::Identity() - nn;
-    if (speed < slip_velocity) {
-        out.force_on_b -= (limit / slip_velocity) * slip;
-        out.damping += (limit / slip_velocity) * tangent;
-        return out;
-    }
-    const Eigen::Vector3d t = slip / speed;
-    out.force_on_b -= limit * t;
-    out.damping += (limit / speed) * (tangent - t * t.transpose());
+    const double rate = limit / std::max(speed, slip_velocity);
+    out.force_on_b -= rate * slip;
+    out.damping += rate * tangent;
     return out;
 }
 

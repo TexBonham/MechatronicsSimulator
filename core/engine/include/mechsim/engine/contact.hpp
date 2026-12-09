@@ -11,48 +11,66 @@
 
 namespace mechsim::engine {
 
-// Soft contact, integrated implicitly, with regularized Coulomb friction (ADR 0002, ENG-020). Per contact point, with
-// n from a to b, depth d, relative velocity u = v_b(p) - v_a(p):
-//   lambda = K_n d - C_n (n . u), clamped at zero (never adhesive; a clamped contact contributes nothing);
-//   u_t = u - n (n . u); friction F_t = -mu lambda u_t / max(|u_t|, v_s) (viscous below the slip velocity v_s);
+// Soft contact, integrated implicitly, with frozen-rate Coulomb friction (ADR 0002, ENG-020). Per contact point, with
+// n from a to b, depth d, relative velocity u = v_b(p) - v_a(p), all at the step's start:
+//   lambda = K_n d - C_n (n . u), clamped at zero (never adhesive): the spring and the damper's rate at the start. A
+//   point whose lambda is zero at the start contributes nothing in the step, no friction and no D;
+//   u_t = u - n (n . u); friction rate D_f = mu lambda / max(|u_t|, v_s), frozen over the step; F_t = -D_f u_t;
 //   force on b: lambda n + F_t; on a: the opposite, both at p.
 // Linearized for the step's (H + h D + h^2 K) with G = J_b(p) - J_a(p) (3 x nv point Jacobians):
-//   K += G^T (K_n n n^T) G;
-//   D += G^T (C_n n n^T + mu lambda / v_s P) G            when |u_t| < v_s, P = I - n n^T;
-//   D += G^T (C_n n n^T + mu lambda / |u_t| (P - t t^T)) G otherwise, t = u_t / |u_t|.
+//   K += G^T (K_n n n^T) G;   D += G^T (C_n n n^T + D_f P) G, P = I - n n^T (the whole tangent plane).
+// The step applies F_t - D_f (u_t,end - u_t) = -D_f u_t,end (to first order in the step's change of G): one damper
+// for both regimes, the form of ENG-014's joint friction (ruling 38). Brief M4-E14b replaced the M2 law's Coulomb
+// branch above v_s (mu lambda along -t explicit, D only across t), whose kick is the flip under Stability.
+//   (a) Dissipative: F_t,end . u_t,end = -D_f |u_t,end|^2 <= 0 for any end velocity; on one slipping point (u' = u
+//       - k D_f u', k > 0 its inverse effective mass times h) u' = u / (1 + k D_f): never reversed within a step.
+//   (b) Steady sliding (u_t,end = u_t, |u_t| >= v_s): |F_t| = D_f |u_t| = mu lambda, Coulomb's force exactly.
+//   (c) Deceleration: |F_t| = mu lambda |u_end| / |u_start|, below Coulomb's by the step's speed ratio. A block
+//       launched at v_0 on a level plane (N = m g, c = mu g h): u_{n+1} = u_n^2 / (u_n + c), so c u_{n+1} = u_n
+//       (u_n - u_{n+1}) and the travel h sum u_{n+1} = (h / c)(v_0^2 / 2 + sum (u_n - u_{n+1})^2 / 2) with each
+//       decrement in (0, c]: in [x_0, x_0 (1 + mu g h / v_0)], x_0 = v_0^2 / (2 mu g); the tail below v_s adds at
+//       most v_s^2 / (mu g). Relative error at most mu g h / v_0: 0.49 % at v_0 = 1 m/s, mu 0.5, h 1 ms.
+//   (d) Below v_s: D_f = mu lambda / v_s, the regularised form unchanged, bit for bit (the same expressions); a
+//       contact whose slip stays below v_s keeps the M2 law's bits (resting, held or rolling contacts). Above v_s the
+//       start force is the same value with different rounding (-(mu lambda / |u_t|) u_t against -mu lambda t).
 // K_n is per contact point with weight w (ContactPoint::weight): the point carries w K_n and w C_n, so lambda =
 // w (K_n d - C_n n . u) and its friction mu lambda from its own lambda and its own u_t. Every closed form (a shape on a
 // plane, the round pairs, EPA's one point) has w = 1: a box flat on a plane carries 4 K_n (one per corner, ENG-020's
 // plane form, unchanged). A face manifold between two polytopes (collision.hpp) has w_i the area shares, sum 1: a box
 // flat on a box carries K_n in total, the one-point form's force at uniform depth. A point with depth 0 (a manifold
-// vertex above the reference plane) carries nothing.
+// vertex above the reference plane) carries nothing. At depth 0 the spring force is continuous (w K_n d -> 0) but
+// the damper is not: a point entering at approach rate v jumps by w C_n v, and the stiffness by w K_n.
 //
-// Stability (brief M4-E14). One point (ruling 23's form) on a face contact held by a normal force N: when the slip
-// u_t at the point exceeds v_s the friction is explicit, mu lambda along -t, and lambda = K_n d + C_n v_n carries the
-// normal rate of the point. A face rocking by omega puts the point on the deeper edge, whose normal rate is
-// (b / 2) |omega| (b the face's length across the rocking axis), so lambda grows with |omega|. The friction acts at
-// lever a (the point's distance from the com along n) on inertia I: omega' = omega (1 - G) per step with
-// G = h a mu C_n b / (2 I) (the slip dominated by a omega, u_t = v - a omega, the explicit kick opposing it), a
-// two-step sign flip that grows when G > 2, that is for I < h a mu C_n b / 4; for a cube (I = m (2a)^2 / 6, b = 2a)
-// G = 3 h mu C_n / (4 a m) = 0.75 / m at h 1 ms, mu 0.5, C_n 1e3, a 0.05, growing (G > 2) below 0.375 kg:
-// |1 - G| = 14 at 0.05 kg, 0.5 at 0.5 kg. Measured per step: the gantry 1.7 (0.5 kg) and 10 (0.05 kg); the
-// one-point control on test_contact_manifold.cpp's fixture 1.22 (1 kg), 1.78 (0.5 kg), 5.7 (0.05 kg). The planar
-// model has the threshold's order and the low-mass growth's; it misses the growth at 0.5 to 1 kg because the point
-// also jumps across the face's other axis (corner to corner), which couples the spin about n, left out above.
-// With the manifold both edges carry w_i,
-// their normal rates are +-(b / 2) omega and cancel in sum lambda_i = K_n sum w_i d_i: the friction bound no longer
-// grows with omega (G = 0) and the slip map is u' = u - h mu N (1/m + a^2/I) sign(u): |u'| <= max(|u|, h mu N k), a
-// neutral two-cycle at worst (factor 1) that the viscous law below v_s damps; the normal and rocking parts are a
-// linear spring-damper set while the polygon holds, backward Euler stable for any mass. Left non-smooth: the polygon
-// changing between steps (continuous, collision.hpp (b)), a point's depth crossing zero (force continuous, stiffness
-// not), and the friction slope mu lambda_i / v_s below v_s. The cancellation needs every point active: a point whose
-// damping clamps lambda_i to zero (separating fast) drops out and the rate term returns for the rest. Measured: a
-// 0.05 kg box driven into the wall by a 15 N push from rest at the flush position (300 m/s^2, 0.3 m/s at impact)
-// still diverges at 40 ms with the manifold; from the static overlap at 0.01 m/s it stays bounded at every mass.
-// Approximation line per contact pair (for the adapter, brief E12c): translation x_n = sqrt(K_n / m) h, m the lighter
-// body's mass; rotation x_r = sqrt(K_n sum w_i r_i^2 / I) h for a face contact (r_i from the polygon's centroid about
-// the rocking axis, I the lighter body's inertia about it); friction x_f = h mu lambda (1/m + a^2 / I) / v_s, the
-// viscous law's step ratio, and G above for a one-point contact.
+// Stability (briefs M4-E14, M4-E14b). Normal and rocking: a linear spring-damper set per point while the active set
+// holds, backward Euler stable for any mass. With the M2 law's explicit Coulomb branch a one-point face contact
+// (ruling 23) flipped: lambda = K_n d + C_n v_n carries the point's normal rate, which a face rocking by omega puts
+// at (b / 2) |omega| on the deeper edge (b the face's length across the rocking axis); the explicit kick mu lambda
+// at lever a on inertia I gives omega' = omega (1 - G), G = h a mu C_n b / (2 I), growing when G > 2. A cube (I = m
+// (2a)^2 / 6, b = 2a): G = 3 h mu C_n / (2 m) = 0.75 / m at h 1 ms, mu 0.5, C_n 1e3, growing below 0.375 kg,
+// |1 - G| = 14 at 0.05 kg and 0.5 at 0.5 kg. Measured on the one-point control (2a97d34): 1.22 per step at 1 kg,
+// 1.78 at 0.5 kg, 5.7 at 0.05 kg; the gantry 1.7 (0.5 kg) and 10 (0.05 kg). The model misses the growth at 0.5 to 1
+// kg: the reviewer's planar recurrence with the point alternating between the two edges gives 1.54 per step at 0.5
+// kg, so the alternation, not the fixed lever above, carries it there. The manifold alone did not cure it: its
+// points' rates cancel in sum lambda_i only while every point is loaded, and the flush start (the box at rest
+// touching the wall, pushed in) diverged on 2a97d34 at 0.05 kg after 42 active-set changes (0.005 kg non-finite at
+// 17 ms; 0.03 to 0.14 rad/s tails left at 4.536 to 0.5 kg). With the frozen rate the friction is a damper whatever
+// lambda carries (a): the rate term scales a dissipative coefficient instead of an explicit kick, and each step's
+// set (normal, rocking, tangential, frozen coefficients) is passive. Measured (test_contact_manifold.cpp, flush
+// start, 4.536 to 0.005 kg): manifold tails 2.1e-6 to 6.7e-6 rad/s over the last 0.2 s, no active-set change after
+// 50 ms, within the energy bounds; the approach fixture at 0.01 and 0.1 m/s within its bounds at every mass. Left:
+// the one-point seam finishes but keeps a rocking cycle (4.536 kg flush start, tail 0.09 rad/s; at 1 kg and below
+// it leaves the energy bounds with the approach start, growth 0.9 to 1.2 per step): its point alternates between
+// the edges, which no friction law removes; and a cylinder cap on a face (EPA's one point) still ends in EPA's
+// iteration cap or a non-settling cycle at every mass (brief M4-E14b report).
+// Left non-smooth: the polygon changing between steps (continuous, collision.hpp (b)), a point's depth crossing zero
+// (above), and the frozen rate's change between steps (mu lambda / |u_t| rising as the slip stops, capped at
+// mu lambda / v_s).
+// Approximation line per contact pair (for the adapter, brief E12c): translation x_n = h sqrt(K_t / m), K_t = K_n sum
+// w_i over the loaded points (4 K_n for a box flat on a plane, K_n for a manifold), m the lighter body's mass;
+// rotation x_r = h sqrt(K_n sum w_i r_i^2 / I) for a face contact (r_i from the loaded polygon's centroid about the
+// rocking axis, I the lighter body's inertia about it); friction x_f = h D_f (1 / m + a^2 / I), D_f = mu lambda /
+// max(|u_t|, v_s) (largest at v_s), a backward-Euler damper's ratio: the slip falls by 1 / (1 + x_f) per step at any
+// x_f, an accuracy figure, not a stability bound. The one-point G above no longer applies (no explicit kick).
 
 struct ContactParameters {
     double stiffness = 1e5;  // K_n, N/m, finite > 0
