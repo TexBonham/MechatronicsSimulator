@@ -52,38 +52,29 @@ reused when their matrix is unchanged, the adapter forwarding the factored solve
 instructions, recordings byte-identical; three slow tests labelled `long`). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 21:25 UTC): X1a (the gantry on the milestone 4 physics, wip/06-x1 9ca752c: in review. Every gantry case
-on the static start, its evaluation start moved from 1 s to 2 to 70 ms by the measured first-tick transient; the
-rope's peak in the first 0.1 s falls to the static load (G16 72.4 to 46.6 N, G15 88.4 to 54.1 N); air at 1.204
-kg/m^3 with placeholder drag data (G12's swing moves in the fourth digit, settle still failing: ACC-026 stays a
-strict expected failure); the hang point moved 3 cm in +y to clear G7's worst swing (13.7 mm), no frame-payload
-contact remains; the reference designs are release designs; ACC-038 compares the stepper model with its catalog
-curve, 75 to 600 rpm within 0.0012 N m, 900 rpm a strict expected failure. One status change: G15's
-`settled_deflection_rail_y` fails, its closed-form target assuming the load at the trolley's joint, now 3 cm away:
-the target is to be re-derived, not moved. Review: accept with fixes, three majors: the evaluation starts were
-derived from an extrapolated transient while the lift brake's 30 ms release hands the load over at tick 33 in
-every case; G15's failure is not only a stale target: the node deflections fit the carried couple (1.690 N m, the
-load 3 cm off the joint) entering on the segment past the midspan hinge, about a 6 percent jump if the foot
-crosses the hinge by 48 micrometres, a possible ENG-052 finding; ACC-038 as built checks the stepper model against
-its own table. X1a2 (wip/06-x1 d684cf5): one evaluation start for every case at 2 ms; G15 continuous, the couple's
-bias an engine finding, ruling 42, brief E16 running (wip/06-e16, cut from 4f1130b); ACC-038 reworded. X1b, the one
-baseline regeneration, follows E16). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
-over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
-re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
-about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
-without an upper bound at 1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2
-does not start before they are ruled). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
-energy (E15b re-review); the stepper reading a pose change
-without motion as speed (ruling 37); a cylinder-cap manifold; `-ffp-contract=off` stated as a compile option; the
-transmission tiers on the builder side (ruling 27). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
-branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
-after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
-E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
-I6's tolerance minor, contract lines; after E11 and Y). Not yet written: E12b (unilateral elements, ropes and E10's
-loss on the tier), E12c (adapter, run configuration, approximation lines, suite references), P2b (engine step reuse:
-E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests still unlabelled for Windows
-debug: `physics_native` "drive vanishing at ten substeps" and two `integrity_tests`), X1, a tip-over tilt-angle form
-(report B4). Coordinator's lesson of record: after any edit on an integration head, run `python3
+In flight (2026-12-09 22:40 UTC): X1a and X1a2 (wip/06-x1 d684cf5, re-review accept with fixes): every gantry case
+on the static start with one evaluation start at 2 ms, before the lift brake's 30 ms release hands the load over at
+tick 33; air at 1.204 kg/m^3 with placeholder drag data; the hang point moved 3 cm in +y to clear G7's worst swing;
+release reference designs; ACC-038 reworded and open. G15's `settled_deflection_rail_y` target came from the lumped
+chain carrying the couple's bias; ruling 42 put that bias in the engine: E16 (wip/06-e16 1d2a970, cut from 4f1130b)
+splits a carried couple between the stations by the lever rule, X_m = m l; G15's configuration at eight segments
+5.14882e-5 m against the continuum's 5.22865e-5 m, -1.53 percent, second-order convergence, mirror 1.6e-16. Review:
+accept with fixes; E16b (integrity's clean samples in both tiers under the new share, the adapter's approximation
+line, a multi-segment couple test in C4's search, G16's safety factor attributed) running. Then landing 8 (E16 with
+X1a and X1a2), then X1b, the one baseline regeneration (G15 held out of the record until checked against the
+continuum within 2 percent; the mirror case; SIG-033 cites its test; TST-048 reworded: the evaluation starts at two
+physics steps, a later start only for a named warm-up and never across a designed event). E12b with three fix
+rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions over every active row,
+the bias re-evaluated at the coupled end state on steps with an active row, the active set re-read after that
+correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed; about 5 times the
+default tier's step cost with contacts active; one test red on purpose, U10, and one case without an upper bound at
+1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2 and E12c do not start before
+they are ruled). Owed small items, for a follow-up: a closed-form sphere-drop oracle for the contact entry energy
+(E15b re-review); the stepper reading a pose change without motion as speed (ruling 37); a cylinder-cap manifold;
+the static start on side-loaded ropes; `-ffp-contract=off` stated as a compile option; the transmission tiers on the
+builder side (ruling 27); a tip-over tilt-angle form (report B4); the line-ending sweep of test fixtures (M1). The
+container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+branches survived, background runs did not. Coordinator's lesson of record: after any edit on an integration head, run `python3
 tools/traceability.py` and the C++ tests of the package touched before pushing (landing 2 lost two CI cycles to
 that).
 

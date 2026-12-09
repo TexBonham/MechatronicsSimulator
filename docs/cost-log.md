@@ -151,3 +151,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 re-review: X1a2 (accept with fixes; the carried couple's bias found) | Fable review, resumed | ~32K | 6 calls |
 | 2026-12-09 | Landing 7 on the round branch: P2b, P2c; queue | inline | ~8K | coordinator |
 | 2026-12-09 | M4-E16: the carried couple's share on a lumped member (wip/06-e16 1d2a970) | module-writer (opus), worktree | 413K | 145 calls |
+| 2026-12-09 | M4 review: E16 (accept with fixes; integrity clean samples, adapter line) | Fable review (general-purpose) | 134K | 18 calls |
