@@ -35,6 +35,7 @@ add_executable(mechsim_engine_tests
     tests/test_carried_validity.cpp
     tests/test_constraints.cpp
     tests/test_contact.cpp
+    tests/test_contact_manifold.cpp
     tests/test_energy.cpp
     tests/test_errors.cpp
     tests/test_joint_limits.cpp

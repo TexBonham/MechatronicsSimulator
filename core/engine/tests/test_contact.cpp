@@ -106,17 +106,25 @@ TEST_CASE("hull and box pairs through GJK/EPA", "[ENG-016]") {
             }
         }
     }
+    // Face on face (brief M4-E14): the face manifold, the box's bottom face inside the hull's top face, so its four
+    // corners at depth 0.05 with a quarter of K_n each.
     const Shape hull = hull_shape(corners);
     std::vector<ContactPoint> c =
         collide(hull, pose_at({0, 0, 0}), box_shape(Eigen::Vector3d::Constant(0.2)), pose_at({0.1, 0.0, 0.65}));
-    REQUIRE(c.size() == 1);
-    CHECK(std::abs(c[0].depth - 0.05) <= tol);
-    CHECK(angle_between(c[0].normal, Eigen::Vector3d::UnitZ()) <= 1e-6);
+    REQUIRE(c.size() == 4);
+    for (const ContactPoint& p : c) {
+        CHECK(std::abs(p.depth - 0.05) <= tol);
+        CHECK(std::abs(p.weight - 0.25) <= 1e-12);
+        CHECK(angle_between(p.normal, Eigen::Vector3d::UnitZ()) <= 1e-6);
+    }
     // Hull against hull, exactly concentric: the origin is inside the Minkowski difference at its center; the
-    // depth is the smallest face distance, 0.5 + 0.5 = 1.0 along a face normal.
+    // depth is the smallest face distance, 0.5 + 0.5 = 1.0 along a face normal, where b's opposite face (one cube
+    // width away) is the incident face: four corners, each at depth 1.0.
     c = collide(hull, pose_at({0, 0, 0}), hull, pose_at({0, 0, 0}));
-    REQUIRE(c.size() == 1);
-    CHECK(std::abs(c[0].depth - 1.0) <= tol);
+    REQUIRE(c.size() == 4);
+    for (const ContactPoint& p : c) {
+        CHECK(std::abs(p.depth - 1.0) <= tol);
+    }
     // Capsule standing on a box: bottom cap center at z = 0.5 + 0.1 - 0.02 over the top face: depth 0.02, normal box
     // to capsule +z. Near the closest point the Minkowski boundary is the translated face, flat, so EPA is exact.
     c = collide(box_shape(Eigen::Vector3d::Constant(0.5)), pose_at({0, 0, 0}), capsule_shape(0.1, 0.3),

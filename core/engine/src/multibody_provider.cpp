@@ -629,7 +629,12 @@ std::vector<ContactOutput> MultibodyProvider::add_contact_terms(const Kinematics
             continue;
         }
         const ContactParameters& parameters = contact_parameters(contact_model_, ga.material, gb.material);
-        for (const ContactPoint& c : collide(contact_shapes_[i], poses[i], contact_shapes_[j], poses[j])) {
+        CollisionLimits limits;
+        limits.face_manifold = contact_model_.face_manifold;
+        for (const ContactPoint& c : collide(contact_shapes_[i], poses[i], contact_shapes_[j], poses[j], limits)) {
+            if (!(c.depth > 0.0)) {
+                continue;
+            }
             const Eigen::MatrixXd g = point_jacobian(kin, gb.body, c.point) - point_jacobian(kin, ga.body, c.point);
             const ContactForce f = contact_force(parameters, contact_model_.slip_velocity, c, g * v);
             ContactOutput record;

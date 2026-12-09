@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -739,6 +740,358 @@ std::vector<ContactPoint> flipped(std::vector<ContactPoint> contacts) {
     return contacts;
 }
 
+
+// ===== Face manifold =====================================================
+
+struct WorldFace {
+    Eigen::Vector3d normal = Eigen::Vector3d::UnitZ();
+    std::vector<Eigen::Vector3d> vertices;
+    double face_angle = 0.0;
+};
+
+bool polytope(const Shape& shape) { return shape.kind == ShapeKind::Box || shape.kind == ShapeKind::ConvexHull; }
+
+std::vector<PolytopeFace> box_faces(const Eigen::Vector3d& half) {
+    std::vector<PolytopeFace> faces;
+    for (int k = 0; k < 3; ++k) {
+        const Eigen::Index axis = k;
+        const Eigen::Index u = (k + 1) % 3;
+        const Eigen::Index w = (k + 2) % 3;
+        for (const double side : {1.0, -1.0}) {
+            PolytopeFace face;
+            face.normal = Eigen::Vector3d::Zero();
+            face.normal[axis] = side;
+            face.face_angle = std::numbers::pi / 8.0;
+            const std::array<std::array<double, 2>, 4> square{{{1.0, 1.0}, {-1.0, 1.0}, {-1.0, -1.0}, {1.0, -1.0}}};
+            face.vertices.reserve(square.size());
+            for (const auto& [su, sw] : square) {
+                Eigen::Vector3d x = Eigen::Vector3d::Zero();
+                x[axis] = side * half[axis];
+                x[u] = su * half[u];
+                x[w] = sw * half[w];
+                face.vertices.push_back(x);
+            }
+            if (side < 0.0) {
+                std::reverse(face.vertices.begin(), face.vertices.end());
+            }
+            faces.push_back(face);
+        }
+    }
+    return faces;
+}
+
+double cross_2d(const Eigen::Vector2d& o, const Eigen::Vector2d& a, const Eigen::Vector2d& b) {
+    return (a.x() - o.x()) * (b.y() - o.y()) - (a.y() - o.y()) * (b.x() - o.x());
+}
+
+// Counterclockwise (about `normal`) convex hull of coplanar points, collinear points dropped (Andrew's chain).
+std::vector<std::size_t> planar_hull(const std::vector<Eigen::Vector3d>& v, const std::vector<std::size_t>& on_plane,
+                                     const Eigen::Vector3d& normal, double tolerance) {
+    Eigen::Vector3d u = Eigen::Vector3d::Zero();
+    for (const std::size_t i : on_plane) {
+        const Eigen::Vector3d r = v[i] - v[on_plane[0]];
+        if (r.norm() > u.norm()) {
+            u = r;
+        }
+    }
+    u = (u - normal.dot(u) * normal).normalized();
+    const Eigen::Vector3d w = normal.cross(u);
+    std::vector<std::pair<Eigen::Vector2d, std::size_t>> points;
+    for (const std::size_t i : on_plane) {
+        const Eigen::Vector3d r = v[i] - v[on_plane[0]];
+        points.emplace_back(Eigen::Vector2d(u.dot(r), w.dot(r)), i);
+    }
+    std::sort(points.begin(), points.end(), [](const auto& l, const auto& r) {
+        if (l.first.x() != r.first.x()) {
+            return l.first.x() < r.first.x();
+        }
+        if (l.first.y() != r.first.y()) {
+            return l.first.y() < r.first.y();
+        }
+        return l.second < r.second;
+    });
+    std::vector<std::pair<Eigen::Vector2d, std::size_t>> chain;
+    for (int pass = 0; pass < 2; ++pass) {
+        const std::size_t start = chain.size();
+        for (const auto& p : points) {
+            while (chain.size() >= start + 2 &&
+                   cross_2d(chain[chain.size() - 2].first, chain.back().first, p.first) <= tolerance) {
+                chain.pop_back();
+            }
+            chain.push_back(p);
+        }
+        chain.pop_back();
+        std::reverse(points.begin(), points.end());
+    }
+    std::vector<std::size_t> out;
+    out.reserve(chain.size());
+    for (const auto& p : chain) {
+        out.push_back(p.second);
+    }
+    return out;
+}
+
+std::vector<PolytopeFace> hull_faces(const std::vector<Eigen::Vector3d>& v) {
+    const std::size_t n = v.size();
+    double scale = 0.0;
+    for (const Eigen::Vector3d& x : v) {
+        scale = std::max(scale, (x - v[0]).norm());
+    }
+    std::vector<PolytopeFace> faces;
+    if (!(scale > 0.0)) {
+        return faces;
+    }
+    const double tol = degenerate_scale * scale;
+    std::vector<std::vector<std::size_t>> seen;
+    std::vector<std::vector<std::size_t>> loops;
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = i + 1; j < n; ++j) {
+            for (std::size_t k = j + 1; k < n; ++k) {
+                Eigen::Vector3d normal = (v[j] - v[i]).cross(v[k] - v[i]);
+                const double length = normal.norm();
+                if (!(length > tol * scale)) {
+                    continue;
+                }
+                normal /= length;
+                double lo = 0.0;
+                double hi = 0.0;
+                for (const Eigen::Vector3d& x : v) {
+                    const double d = normal.dot(x - v[i]);
+                    lo = std::min(lo, d);
+                    hi = std::max(hi, d);
+                }
+                if (hi > tol && lo < -tol) {
+                    continue;
+                }
+                if (hi > tol) {
+                    normal = -normal;
+                }
+                std::vector<std::size_t> on_plane;
+                for (std::size_t m = 0; m < n; ++m) {
+                    if (std::abs(normal.dot(v[m] - v[i])) <= tol) {
+                        on_plane.push_back(m);
+                    }
+                }
+                if (std::find(seen.begin(), seen.end(), on_plane) != seen.end()) {
+                    continue;
+                }
+                seen.push_back(on_plane);
+                if (hi <= tol && lo >= -tol) {
+                    continue;
+                }
+                const std::vector<std::size_t> loop = planar_hull(v, on_plane, normal, tol * scale);
+                if (loop.size() < 3) {
+                    continue;
+                }
+                PolytopeFace face;
+                face.normal = normal;
+                face.vertices.reserve(loop.size());
+                for (const std::size_t m : loop) {
+                    face.vertices.push_back(v[m]);
+                }
+                faces.push_back(face);
+                loops.push_back(loop);
+            }
+        }
+    }
+    for (std::size_t f = 0; f < faces.size(); ++f) {
+        double adjacent = std::numeric_limits<double>::infinity();
+        double any = std::numeric_limits<double>::infinity();
+        for (std::size_t g = 0; g < faces.size(); ++g) {
+            if (g == f) {
+                continue;
+            }
+            const double angle =
+                std::atan2(faces[f].normal.cross(faces[g].normal).norm(), faces[f].normal.dot(faces[g].normal));
+            any = std::min(any, angle);
+            std::size_t shared = 0;
+            for (const std::size_t m : loops[f]) {
+                if (std::find(loops[g].begin(), loops[g].end(), m) != loops[g].end()) {
+                    ++shared;
+                }
+            }
+            if (shared >= 2) {
+                adjacent = std::min(adjacent, angle);
+            }
+        }
+        if (!std::isfinite(adjacent)) {
+            adjacent = any;
+        }
+        faces[f].face_angle = 0.25 * adjacent;
+    }
+    return faces;
+}
+
+std::vector<WorldFace> world_faces(const Shape& shape, const Pose& pose) {
+    std::vector<PolytopeFace> local;
+    if (shape.kind == ShapeKind::ConvexHull && !shape.faces.empty()) {
+        local = shape.faces;
+    } else {
+        local = polytope_faces(shape);
+    }
+    std::vector<WorldFace> out;
+    out.reserve(local.size());
+    for (const PolytopeFace& f : local) {
+        WorldFace w;
+        w.normal = pose.rotation * f.normal;
+        w.face_angle = f.face_angle;
+        w.vertices.reserve(f.vertices.size());
+        for (const Eigen::Vector3d& x : f.vertices) {
+            w.vertices.emplace_back(pose.position + pose.rotation * x);
+        }
+        out.push_back(w);
+    }
+    return out;
+}
+
+std::size_t best_face(const std::vector<WorldFace>& faces, const Eigen::Vector3d& direction) {
+    std::size_t best = 0;
+    for (std::size_t f = 1; f < faces.size(); ++f) {
+        if (faces[f].normal.dot(direction) > faces[best].normal.dot(direction)) {
+            best = f;
+        }
+    }
+    return best;
+}
+
+std::vector<Eigen::Vector3d> clip_to_face(std::vector<Eigen::Vector3d> polygon, const WorldFace& reference) {
+    const std::size_t m = reference.vertices.size();
+    for (std::size_t k = 0; k < m && !polygon.empty(); ++k) {
+        const Eigen::Vector3d& r0 = reference.vertices[k];
+        const Eigen::Vector3d side = (reference.vertices[(k + 1) % m] - r0).cross(reference.normal);
+        std::vector<Eigen::Vector3d> out;
+        for (std::size_t i = 0; i < polygon.size(); ++i) {
+            const Eigen::Vector3d& p = polygon[(i + polygon.size() - 1) % polygon.size()];
+            const Eigen::Vector3d& q = polygon[i];
+            const double dp = side.dot(p - r0);
+            const double dq = side.dot(q - r0);
+            if (dq <= 0.0) {
+                if (dp > 0.0) {
+                    out.emplace_back(p + (dp / (dp - dq)) * (q - p));
+                }
+                out.push_back(q);
+            } else if (dp <= 0.0) {
+                out.emplace_back(p + (dp / (dp - dq)) * (q - p));
+            }
+        }
+        polygon = out;
+    }
+    std::vector<Eigen::Vector3d> unique;
+    for (const Eigen::Vector3d& p : polygon) {
+        if (unique.empty() || p != unique.back()) {
+            unique.push_back(p);
+        }
+    }
+    while (unique.size() > 1 && unique.front() == unique.back()) {
+        unique.pop_back();
+    }
+    return unique;
+}
+
+bool lexicographically_less(const Eigen::Vector3d& l, const Eigen::Vector3d& r) {
+    for (Eigen::Index k = 0; k < 3; ++k) {
+        if (l[k] != r[k]) {
+            return l[k] < r[k];
+        }
+    }
+    return false;
+}
+
+Eigen::Vector3d canonical_axis(const Eigen::Vector3d& normal) {
+    for (Eigen::Index k = 0; k < 3; ++k) {
+        if (normal[k] != 0.0) {
+            if (normal[k] < 0.0) {
+                return -normal;
+            }
+            return normal;
+        }
+    }
+    return normal;
+}
+
+// Face manifold of two polytopes from EPA's contact (derivation in collision.hpp); EPA's point when not a face contact.
+std::vector<ContactPoint> face_manifold(const Shape& a, const Pose& pa, const Shape& b, const Pose& pb,
+                                        const ContactPoint& single) {
+    const std::vector<WorldFace> faces_a = world_faces(a, pa);
+    const std::vector<WorldFace> faces_b = world_faces(b, pb);
+    if (faces_a.empty() || faces_b.empty()) {
+        return {single};
+    }
+    const Eigen::Vector3d& n = single.normal;
+    const WorldFace& fa = faces_a[best_face(faces_a, n)];
+    const WorldFace& fb = faces_b[best_face(faces_b, -n)];
+    const double ca = fa.normal.dot(n);
+    const double cb = -fb.normal.dot(n);
+    const WorldFace* reference = &fa;
+    const WorldFace* incident = &fb;
+    double alignment = ca;
+    double orientation = 1.0;
+    if (cb > ca) {
+        reference = &fb;
+        incident = &fa;
+        alignment = cb;
+        orientation = -1.0;
+    }
+    if (alignment < std::cos(reference->face_angle) ||
+        -incident->normal.dot(reference->normal) < std::cos(incident->face_angle)) {
+        return {single};
+    }
+    std::vector<Eigen::Vector3d> polygon = clip_to_face(incident->vertices, *reference);
+    if (polygon.size() < 3) {
+        return {single};
+    }
+    const Eigen::Vector3d normal = orientation * reference->normal;
+    const Eigen::Vector3d axis = canonical_axis(normal);
+    double signed_area = 0.0;
+    for (std::size_t i = 0; i < polygon.size(); ++i) {
+        signed_area += axis.dot(polygon[i].cross(polygon[(i + 1) % polygon.size()]));
+    }
+    if (signed_area < 0.0) {
+        std::reverse(polygon.begin(), polygon.end());
+    }
+    const auto first = std::min_element(polygon.begin(), polygon.end(), lexicographically_less);
+    std::rotate(polygon.begin(), first, polygon.end());
+    const std::size_t count = polygon.size();
+    double area = 0.0;
+    Eigen::Vector3d moment = Eigen::Vector3d::Zero();
+    for (std::size_t i = 1; i + 1 < count; ++i) {
+        const double t = 0.5 * axis.dot((polygon[i] - polygon[0]).cross(polygon[i + 1] - polygon[0]));
+        area += t;
+        moment += t * (polygon[0] + polygon[i] + polygon[i + 1]) / 3.0;
+    }
+    if (!(area > 0.0)) {
+        return {single};
+    }
+    const Eigen::Vector3d centroid = moment / area;
+    std::vector<double> fan(count, 0.0);
+    double total = 0.0;
+    for (std::size_t i = 0; i < count; ++i) {
+        fan[i] = 0.5 * axis.dot((polygon[i] - centroid).cross(polygon[(i + 1) % count] - centroid));
+        total += fan[i];
+    }
+    if (!(total > 0.0)) {
+        return {single};
+    }
+    const Eigen::Vector3d& r0 = reference->vertices[0];
+    std::vector<ContactPoint> out;
+    out.reserve(count);
+    bool penetrating = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        ContactPoint c;
+        c.normal = normal;
+        c.depth = std::max(0.0, reference->normal.dot(r0 - polygon[i]));
+        c.point = polygon[i] + 0.5 * c.depth * reference->normal;
+        c.weight = (fan[(i + count - 1) % count] + fan[i]) / (2.0 * total);
+        if (c.depth > 0.0) {
+            penetrating = true;
+        }
+        out.push_back(c);
+    }
+    if (!penetrating) {
+        return {single};
+    }
+    return out;
+}
 }  // namespace
 
 // ===== Narrow phase ======================================================
@@ -783,7 +1136,21 @@ std::vector<ContactPoint> collide(const Shape& a, const Pose& pa, const Shape& b
     if (a.kind == ShapeKind::Box && b.kind == ShapeKind::Sphere) {
         return flipped(sphere_box(b, pb, a, pa));
     }
-    return gjk_epa(a, pa, b, pb, limits);
+    std::vector<ContactPoint> contacts = gjk_epa(a, pa, b, pb, limits);
+    if (limits.face_manifold && contacts.size() == 1 && polytope(a) && polytope(b)) {
+        return face_manifold(a, pa, b, pb, contacts[0]);
+    }
+    return contacts;
+}
+
+std::vector<PolytopeFace> polytope_faces(const Shape& shape) {
+    if (shape.kind == ShapeKind::Box) {
+        return box_faces(shape.half_extents);
+    }
+    if (shape.kind == ShapeKind::ConvexHull) {
+        return hull_faces(shape.vertices);
+    }
+    return {};
 }
 
 }  // namespace mechsim::engine

@@ -20,7 +20,39 @@ namespace mechsim::engine {
 //   K += G^T (K_n n n^T) G;
 //   D += G^T (C_n n n^T + mu lambda / v_s P) G            when |u_t| < v_s, P = I - n n^T;
 //   D += G^T (C_n n n^T + mu lambda / |u_t| (P - t t^T)) G otherwise, t = u_t / |u_t|.
-// K_n is per contact point: a box flat on a plane carries 4 K_n.
+// K_n is per contact point with weight w (ContactPoint::weight): the point carries w K_n and w C_n, so lambda =
+// w (K_n d - C_n n . u) and its friction mu lambda from its own lambda and its own u_t. Every closed form (a shape on a
+// plane, the round pairs, EPA's one point) has w = 1: a box flat on a plane carries 4 K_n (one per corner, ENG-020's
+// plane form, unchanged). A face manifold between two polytopes (collision.hpp) has w_i the area shares, sum 1: a box
+// flat on a box carries K_n in total, the one-point form's force at uniform depth. A point with depth 0 (a manifold
+// vertex above the reference plane) carries nothing.
+//
+// Stability (brief M4-E14). One point (ruling 23's form) on a face contact held by a normal force N: when the slip
+// u_t at the point exceeds v_s the friction is explicit, mu lambda along -t, and lambda = K_n d + C_n v_n carries the
+// normal rate of the point. A face rocking by omega puts the point on the deeper edge, whose normal rate is
+// (b / 2) |omega| (b the face's length across the rocking axis), so lambda grows with |omega|. The friction acts at
+// lever a (the point's distance from the com along n) on inertia I: omega' = omega (1 - G) per step with
+// G = h a mu C_n b / (2 I) (the slip dominated by a omega, u_t = v - a omega, the explicit kick opposing it), a
+// two-step sign flip that grows when G > 2, that is for I < h a mu C_n b / 4; for a cube (I = m (2a)^2 / 6, b = 2a)
+// G = 3 h mu C_n / (4 a m) = 0.75 / m at h 1 ms, mu 0.5, C_n 1e3, a 0.05, growing (G > 2) below 0.375 kg:
+// |1 - G| = 14 at 0.05 kg, 0.5 at 0.5 kg. Measured per step: the gantry 1.7 (0.5 kg) and 10 (0.05 kg); the
+// one-point control on test_contact_manifold.cpp's fixture 1.22 (1 kg), 1.78 (0.5 kg), 5.7 (0.05 kg). The planar
+// model has the threshold's order and the low-mass growth's; it misses the growth at 0.5 to 1 kg because the point
+// also jumps across the face's other axis (corner to corner), which couples the spin about n, left out above.
+// With the manifold both edges carry w_i,
+// their normal rates are +-(b / 2) omega and cancel in sum lambda_i = K_n sum w_i d_i: the friction bound no longer
+// grows with omega (G = 0) and the slip map is u' = u - h mu N (1/m + a^2/I) sign(u): |u'| <= max(|u|, h mu N k), a
+// neutral two-cycle at worst (factor 1) that the viscous law below v_s damps; the normal and rocking parts are a
+// linear spring-damper set while the polygon holds, backward Euler stable for any mass. Left non-smooth: the polygon
+// changing between steps (continuous, collision.hpp (b)), a point's depth crossing zero (force continuous, stiffness
+// not), and the friction slope mu lambda_i / v_s below v_s. The cancellation needs every point active: a point whose
+// damping clamps lambda_i to zero (separating fast) drops out and the rate term returns for the rest. Measured: a
+// 0.05 kg box driven into the wall by a 15 N push from rest at the flush position (300 m/s^2, 0.3 m/s at impact)
+// still diverges at 40 ms with the manifold; from the static overlap at 0.01 m/s it stays bounded at every mass.
+// Approximation line per contact pair (for the adapter, brief E12c): translation x_n = sqrt(K_n / m) h, m the lighter
+// body's mass; rotation x_r = sqrt(K_n sum w_i r_i^2 / I) h for a face contact (r_i from the polygon's centroid about
+// the rocking axis, I the lighter body's inertia about it); friction x_f = h mu lambda (1/m + a^2 / I) / v_s, the
+// viscous law's step ratio, and G above for a one-point contact.
 
 struct ContactParameters {
     double stiffness = 1e5;  // K_n, N/m, finite > 0
@@ -56,6 +88,7 @@ struct ContactModel {
     std::vector<MaterialPair> pairs;
     std::vector<std::pair<Eigen::Index, Eigen::Index>> exclusions;  // body pairs never in contact; -1 is the world
     double slip_velocity = default_slip_velocity;                   // finite > 0
+    bool face_manifold = true;  // test seam: false gives every polytope pair EPA's one point (ruling 23's form)
 };
 
 // Shape of geometry `index`; throws InvalidModelError naming an unknown kind (ENG-017) or a bad size.

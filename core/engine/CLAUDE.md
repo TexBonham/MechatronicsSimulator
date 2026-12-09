@@ -16,8 +16,8 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
 | `multibody_provider.hpp` | `MultibodyProvider`, output structs |
 | `transmission.hpp` | `Transmission` (belt, screw, gear), `TransmissionOutput`, `PowerFlow`, `couple` (derivation) |
-| `collision.hpp` | `ShapeKind`, `shape_kind(name)` (unknown throws, ENG-017), `Shape`, `Pose`, `ContactPoint{point, normal a->b, depth}`, `Aabb`, `bounds`, `broad_phase`, `collide(a, pa, b, pb)`, `support` |
-| `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4}`, `contact_force`, `WeldAttachment`, `PayloadOutput` (derivations in the header) |
+| `collision.hpp` | `ShapeKind`, `shape_kind(name)` (unknown throws, ENG-017), `Shape`, `Pose`, `ContactPoint{point, normal a->b, depth, weight}`, `CollisionLimits` (+ seam `face_manifold`), `PolytopeFace`, `polytope_faces`, `Aabb`, `bounds`, `broad_phase`, `collide(a, pa, b, pb, limits)`, `support` (face-manifold derivation in the header) |
+| `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4, face_manifold seam}`, `contact_force` (weighted K_n, C_n; Stability derivation), `WeldAttachment`, `PayloadOutput` (derivations in the header) |
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
@@ -165,11 +165,18 @@ Broad phase: all-pairs AABB in geometry order (plane unbounded). Narrow phase in
 closed forms for sphere-sphere, sphere-capsule, capsule-capsule, sphere-box and every shape against a plane (one
 contact per penetrating feature: box corners, hull vertices, capsule caps, 4 rim points per cylinder cap); GJK + EPA
 (`CollisionLimits`: tolerance 1e-12 m, GJK cap 64, EPA cap 128) for the rest, one contact. Point = midpoint of the
-witness points. Box-box and hull-hull carry one witness point (a box on a box tips; payload-on-floor uses the per-corner plane form), ruling 23. Empty = no contact only for a geometric answer (separated, touching,
+witness points. Face manifold (brief M4-E14, replaces ruling 23's one point): two polytopes (box, hull) whose reference
+face (best aligned with EPA's n; equal dots: lower face index, a's) is within phi / 4 of n and incident face within
+phi / 4 of -n_ref (phi the smallest angle to an adjacent face normal; box 22.5 deg) give the incident face clipped by
+the reference side planes (Sutherland-Hodgman): a point per vertex, depth below the reference plane (0 above, no force,
+weight kept), point = vertex + d n_ref / 2, weight = centroid-fan area share (sum 1), order canonical (swap-symmetric,
+EPA-history free); else EPA's one point. Hull faces in `Shape::faces` (filled by `to_shape`, else computed per call).
+`contact_force`: w K_n, w C_n per point, nothing at depth 0; plane forms w = 1 (box on plane 4 K_n, box on box K_n).
+Seams: `CollisionLimits::face_manifold`, `ContactModel::face_manifold` (false: the one-point form). Empty = no contact only for a geometric answer (separated, touching,
 GJK separating within tolerance, flat Minkowski difference); GJK/EPA cap exhaustion or a degenerate EPA face before tolerance throws
 `SolverNonConvergenceError` (rethrown by `evaluate` with the step time).
 Provider: `set_contact_model(ContactModel)` validates (planes only on the world); `evaluate` adds per contact
-G^T F, G^T K_s G, G^T D_s G (G = J_b(p) - J_a(p)); same-body and excluded pairs skipped; `contacts(q, v)`;
+G^T F, G^T K_s G, G^T D_s G (G = J_b(p) - J_a(p)); same-body and excluded pairs and depth-0 manifold points skipped; `contacts(q, v)`;
 `outputs().contacts` at the step's start state, force on body a; joint outputs include contact and weld loads.
 Payload (ENG-035): `set_body_mass(b, m)` (inertia scaled), `set_attachment(body, carrier, attached, q, f = 1 kHz)`
 weld as implicit 6-DOF spring-damper at the payload com captured from q; `set_weld_gains(body, WeldGains{stiffness, damping, rotational_stiffness, rotational_damping})` gives the held weld explicit gains (rotational tensors in the body frame, R K R^T; finite, k > 0, c >= 0, symmetric, K positive definite, C positive semidefinite, else InvalidModelError; no held weld throws; an attach resets them; INT-030's composite weld: block-diagonal, coupled modes damped down to ratio 1 / sqrt(2), a step peaks at most 1.208 times static); `attachments()`, `outputs().payloads`.
@@ -204,12 +211,13 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 
 | Section | File | Line |
 |---|---|---|
-| Shapes | src/collision.cpp | 16 |
-| Broad phase | src/collision.cpp | 180 |
-| Closed forms | src/collision.cpp | 243 |
-| GJK | src/collision.cpp | 415 |
-| EPA | src/collision.cpp | 583 |
-| Narrow phase | src/collision.cpp | 744 |
+| Shapes | src/collision.cpp | 17 |
+| Broad phase | src/collision.cpp | 181 |
+| Closed forms | src/collision.cpp | 244 |
+| GJK | src/collision.cpp | 416 |
+| EPA | src/collision.cpp | 584 |
+| Face manifold | src/collision.cpp | 744 |
+| Narrow phase | src/collision.cpp | 1092 |
 | Helpers | src/multibody_provider.cpp | 43 |
 | Construction | src/multibody_provider.cpp | 304 |
 | Kinematics | src/multibody_provider.cpp | 399 |
@@ -232,6 +240,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
+| Face manifold oracles 1-7 (brief M4-E14) | tests/test_contact_manifold.cpp | 101 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 185 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |
