@@ -69,3 +69,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Invariant audit: I6 | invariant-auditor (sonnet) | 33K | 6 calls; clean |
 | 2026-12-09 | M4-I6b: tier 2 fix rounds (wip/06-i6 17a78e6, 32a27d9, e5cf2e8) | module-writer (opus), fresh in the I6 worktree; resumed twice | 368K | 136 + 18 calls |
 | 2026-12-09 | Landing 1 on the round branch (5a7b665): V, U, F, A2, B1, C2, G, D1, B2, L1; queue checkpoint | inline | ~40K | coordinator; three hand merges |
+| 2026-12-09 | M4-E10c: last fix round, fresh (wip/06-e10 aa5e5cc); two re-reviews (accept) | module-writer (opus), fresh; Fable review, resumed twice | 176K; ~29K + ~17K | 46 calls; 6 + 4 calls |
+| 2026-12-09 | M4 review: I6 final re-review (accept) | Fable review, resumed | ~29K | 6 calls |
+| 2026-12-09 | M4-B3: clearance rule, B2's minors (wip/06-b3 f5a8c51) | module-writer (opus), worktree | 255K | 60 calls |
+| 2026-12-09 | Landing 2 assembly on wip/06-land2 (7087346): P2a, I6, E10; local verification; queue | inline | ~35K | coordinator; four hand merges |
