@@ -16,7 +16,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 - `@pytest.mark.req("ID")`: cites a requirement (registered in `pyproject.toml`)
 - `@pytest.mark.xfail(strict=True, reason="stub")`: marks a stub
 - `@pytest.mark.browser`: drives `web/` in a real Chromium (`acceptance/test_web_client_browser.py`, brief M4-W);
-  skips without a browser, so the python jobs skip it; `MECHSIM_REQUIRE_BROWSER=1` makes a missing browser a failure
+  skips with one reason without a browser, so `python`, `python-windows` and `python-long` skip it; CI job
+  `python-browser` installs Chromium and sets `MECHSIM_REQUIRE_BROWSER=1` (a missing browser then fails). The
+  conftest scheduler ignores `xdist_group`, so under `-n 4` each worker serving one of its tests starts its own
+  server and runs (about 37 s measured, brief M4-W); accepted
 
 ## Stub conventions
 

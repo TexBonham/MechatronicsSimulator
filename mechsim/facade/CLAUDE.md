@@ -48,7 +48,7 @@ runner, recorder, scoring and viewer.
 | `import_urdf` (`urdf`, `out`, `material`, `process`), `fea_import` (`result`, `design`) | `import_urdf`, `fea_import` (brief M4-G) |
 
 Static route (M2-F2, VIE-012): `process_request` answers a request without `Upgrade: websocket` from `web/` (`/` is
-`index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; else 404; `..`, `.`, empty segments, `:`, backslash,
+`index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; `/favicon.ico` an empty 204 (M4-W); else 404; `..`, `.`, empty segments, `:`, backslash,
 NUL and links resolving out of the root refused); an upgrade on any path needs the token. `mechsim serve` (CLI)
 prints `page_url()`; the browser client opens `/ws?token=` on its own origin.
 
@@ -107,7 +107,8 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
   for FAC-015, busy and one-answer checks; FAC-013 against the files beside a B1 archive; a good and a refused case
   per import kind)
 - Invariant: `tests/invariant/test_fac_stubs.py` (clients import only the facade)
-- Browser client and static route: `tests/unit/test_web_client.py` (ruling 21: no browser)
+- Browser client and static route: `tests/unit/test_web_client.py` (ruling 21: no browser); in a headless Chromium:
+  `tests/acceptance/test_web_client_browser.py` (marker `browser`, CI job `python-browser`, brief M4-W)
 
 ## Section index
 
@@ -119,11 +120,11 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Event payloads | protocol.py | 211 |
 | Messages | protocol.py | 269 |
 | Schema | protocol.py | 484 |
-| Frames and messages | server.py | 88 |
-| Listener and connections | server.py | 195 |
-| Facade server | server.py | 232 |
-| Static files | server.py | 480 |
-| Serve entry point | server.py | 529 |
+| Frames and messages | server.py | 89 |
+| Listener and connections | server.py | 196 |
+| Facade server | server.py | 233 |
+| Static files | server.py | 481 |
+| Serve entry point | server.py | 533 |
 | Result models | service.py | 115 |
 | Helpers | service.py | 423 |
 | Facade | service.py | 531 |

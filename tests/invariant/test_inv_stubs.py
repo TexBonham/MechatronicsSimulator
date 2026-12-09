@@ -175,7 +175,7 @@ def test_inv_020_every_workflow_runs_on_linux_and_windows(workflow: str) -> None
 @pytest.mark.req("INV-020")
 def test_inv_020_python_steps_match_across_runners() -> None:
     jobs = _workflow_jobs("python")
-    assert set(jobs) == {"python", "python-windows", "python-long"}
+    assert set(jobs) == {"python", "python-windows", "python-long", "python-browser"}
     linux = _run_steps(jobs["python"])
     windows = _run_steps(jobs["python-windows"])
     assert str(jobs["python"]["runs-on"]) == "ubuntu-24.04"
@@ -184,3 +184,11 @@ def test_inv_020_python_steps_match_across_runners() -> None:
     assert 'uv run pytest -m "not long_run" -n 4' in windows
     # The long-run tier is one Linux job; together with the two jobs above every test runs.
     assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run -n 4"]
+    # The browser job runs the one browser file in one process (no -n: one served process for the module).
+    browser = jobs["python-browser"]
+    assert str(browser["runs-on"]) == "ubuntu-24.04"
+    assert _run_steps(browser) == [
+        "uv sync --locked",
+        "uv run playwright install --with-deps chromium",
+        "MECHSIM_REQUIRE_BROWSER=1 uv run pytest tests/acceptance/test_web_client_browser.py -q",
+    ]
