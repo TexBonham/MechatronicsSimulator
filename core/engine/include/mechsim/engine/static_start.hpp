@@ -37,6 +37,13 @@ namespace mechsim::engine {
 //     difference is the difference's own error. T is K_t with every entry |T_ij| <= nu set to zero (an entry the
 //     difference cannot tell from zero; the tangent only steers the iteration, the fixed point is r's)). Measured on
 //     G16 at the rated load: nu = 2.6e-5 N/m, the round-off of the rope segments' 2.86e6 N/m entries (9e-12 of them).
+//     One nu thresholds entries of three kinds (N/m, N m/rad, N/rad = N m/m), each read at 1 m or 1 rad of lever (the
+//     difference step's own reading, d in m or rad). Not per kind: Z mixes coordinates of both kinds wherever a loop
+//     row couples them, so K_r's singular values carry no single unit and a per-kind nu would need K_r scaled by a
+//     length per kind (a design choice, not a few lines). The limit: a real stiffness at or below nu (of any kind) is
+//     taken as zero. The softest real stiffness on the gantry is the hook's gravity term, about 0.05 N m/rad, three
+//     orders above nu; a soft direction frozen as neutral is unloaded by definition (its residual within 1e-9 of its
+//     scale F), so it is left at most 1e-9 F / k from its static position (k its true stiffness), never refused.
 // (b) Rows. J stacks the enabled loop rows and the unilateral rows the provider's constraint solve takes as active at
 //     the iterate (a limit or lock row with a positive impulse on the system H + s^2 (K + sym(K_g)^+), or a bilateral
 //     lock), each with its target (a limit's s w_k = -max(gap, 0) / s, else 0).
@@ -54,7 +61,11 @@ namespace mechsim::engine {
 //     w_p = J_b^+ c is the minimum-norm solution of the targets (complete orthogonal decomposition). K_r = Z^T T Z,
 //     r_r = Z^T r, the free residual Z r_r (the part no constraint force absorbs).
 // (e) Neutral. A reduced direction u is neutral when no motion changes the force along it, u^T K_r = 0: the left
-//     singular vectors of K_r with sigma <= nu, from the eigen-decomposition of K_r K_r^T. For a symmetric K_r these
+//     singular vectors of K_r with sigma <= nu, from the SVD of K_r itself (Eigen's JacobiSVD, two-sided Jacobi with
+//     its default column-pivoted QR preconditioner, ComputeFullU, sigma descending; deterministic: fixed sweep order,
+//     no threads), which resolves sigma to about eps |K_r|. The eigen-decomposition of K_r K_r^T of brief M4-E11f
+//     resolved it only to sqrt(eps) |K_r| (1.8e-3 N/m on a G16 belt block, brief M4-E11g, above nu): a direction whose true
+//     stiffness lies between nu and that could be called neutral. For a symmetric K_r these
 //     are its eigenvectors with |lambda| <= nu (the review's rule); a one-way coupling makes K_r unsymmetric (a
 //     member's row sees the carriage, the carriage's row is zero), and there the symmetric part's eigenvalue along the
 //     carriage is -c^2 / (4 k), not zero, while the left null vector is the carriage itself: the test is the singular
@@ -83,7 +94,17 @@ namespace mechsim::engine {
 // repeats bit for bit, ENG-023). A sign or ordering ambiguity in an eigenvector or a null basis does not change the
 // step: w = w_p + W (W^T S W)^{-1} W^T (s r - S w_p) is unchanged by W -> W R for any invertible R, the projectors
 // N N^T and l l^T are unchanged by a sign flip or a rotation inside a degenerate eigenspace, and C = sum lambda v v^T
-// is unchanged by v -> -v; only round-off differs.
+// is unchanged by v -> -v; only round-off differs. Across platforms (brief M4-E11g): nu is itself round-off, so the
+// entries zeroed in T, the blocks and the neutral count can differ, and a static start agrees within the solve's
+// tolerance (the recorded state within 1e-9 of scale), not bit for bit. A coordinate ends == its start exactly only
+// when no step reaches it at all: set aside before the blocks (its row of D zero to nu, nothing in J, its residual
+// within the tolerance) or in a block that takes no step (free residual within 1e-13 of the scale, undriven). Both
+// decisions are platform-independent where the quantities compared are exactly zero (a residual and a row of D that
+// no arithmetic connects to the other coordinates, as on G16's undriven axes); the idle test also has margin where
+// they are round-off (about eps F against the 1e-13 F target), the set-aside test does not (a round-off entry of D
+// against nu, itself the largest measured round-off), and a coordinate set aside on one platform may join a block on
+// another. A neutral direction inside a block that does step takes a zero step only up to the basis' round-off (a few
+// eps |dq| along it, whichever basis represents it), so == is not promised there on any platform.
 //
 // s adapts, deterministically: an iterate is accepted when it lowers
 // the potential energy by the trapezoid rule along the step, dV = -(1/2)(b(q) + b(q'))^T dq < 0 (the line search); then

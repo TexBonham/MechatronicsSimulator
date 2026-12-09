@@ -706,6 +706,67 @@ TEST_CASE("static_start: an unloaded neutral direction that is a combination tak
     REQUIRE(std::abs(state.q[2] + std::acos(0.0)) <= 1e-9);
 }
 
+TEST_CASE("static_start: a soft direction above the noise but below sqrt(eps) of its block's norm is solved",
+          "[ENG-054][ENG-051]") {
+    // Brief M4-E11g item 1. A shaft (revolute about z, inertia 1e-4 kg m^2, spring k_s = 1e-3 N m/rad about 0) drives
+    // a carriage (prismatic along x, 1e-3 kg, no spring) through a belt (n = 0.05 m, k_b = 1e6 N/m), started at
+    // theta = 0.1 rad with the belt unstretched (x = n theta). K = [[k_b n^2 + k_s, -k_b n], [-k_b n, k_b]] is one
+    // block; its soft direction (1, n) has sigma = det / trace ~ k_s / (1 + n^2) = 9.975e-4 N m/rad, above the noise
+    // (the belt's round-off, eps k_b d / d ~ 1e-8, asserted below sigma) and below sqrt(eps) |K| = 1.49e-8 x 1.0025e6 = 1.49e-2, the resolution of an
+    // eigen-decomposition of K K^T. It is loaded (k_s theta = 1e-4 N m), so it must not be neutral: it takes the
+    // Newton step to theta = x = 0. Solves: one at s = 0.1 s, then at s = 1e3 s each solve leaves m_u / (m_u + s^2 k_u)
+    // ~ 5.5e-4 / 500 = 1.1e-6 of the residual, so 1e-4 reaches the 1e-13 x 1e-4 target in 3; at most 6 asserted.
+    // Bound: a residual b with |b_i| <= 1e-9 x 1e-4 (the scale, the shaft's start torque) leaves d = K^-1 b, K^-1 =
+    // [[1 / k_s, n / k_s], [n / k_s, n^2 / k_s + 1 / k_b]], so |theta| <= (1 + n) 1e-13 / k_s = 1.05e-10 rad and
+    // |x| <= (n + n^2 + k_s / k_b) 1e-13 / k_s = 5.25e-12 m.
+    const double n = 0.05;
+    const double k_s = 1e-3;
+    const double k_b = 1e6;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    Body shaft;
+    shaft.name = "shaft";
+    shaft.parent = -1;
+    shaft.joint.type = JointType::Revolute;
+    shaft.joint.axis = Eigen::Vector3d::UnitZ();
+    shaft.joint.stiffness = Eigen::VectorXd::Constant(1, k_s);
+    shaft.joint.rest = Eigen::VectorXd::Zero(1);
+    shaft.mass = 1e-3;
+    shaft.inertia = 1e-4 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(shaft);
+    Body carriage;
+    carriage.name = "carriage";
+    carriage.parent = -1;
+    carriage.joint.type = JointType::Prismatic;
+    carriage.joint.axis = Eigen::Vector3d::UnitX();
+    carriage.mass = 1e-3;
+    carriage.inertia = 1e-6 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(carriage);
+    mechsim::engine::Transmission belt;
+    belt.input_body = 0;
+    belt.output_body = 1;
+    belt.ratio = n;
+    belt.stiffness = k_b;
+    belt.damping = 1.0;
+    model.transmissions.push_back(belt);
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    state.q[0] = 0.1;
+    state.q[1] = n * 0.1;
+    const double soft = k_s * k_b / ((k_b * n * n) + k_s + k_b);
+    const double frobenius = std::sqrt(std::pow((k_b * n * n) + k_s, 2) + (2.0 * std::pow(k_b * n, 2)) + (k_b * k_b));
+    const double resolution = std::sqrt(2.220446049250313e-16) * frobenius;
+    const StaticStartResult result = provider.static_start(state);
+    std::printf("soft direction: %d solves, noise %.3e, sigma %.4e, resolution %.3e, theta %.3e, x %.3e, neutral %d\n",
+                result.iterations, result.noise, soft, resolution, state.q[0], state.q[1], result.neutral_directions);
+    REQUIRE(result.noise < soft);
+    REQUIRE(soft < resolution);
+    REQUIRE(result.neutral_directions == 0);
+    REQUIRE(result.iterations <= 6);
+    REQUIRE(std::abs(state.q[0]) <= 1.05e-10);
+    REQUIRE(std::abs(state.q[1]) <= 5.25e-12);
+}
+
 namespace {
 
 // The gantry's topology in small (brief M4-E11f, oracle 1), gravity -y: a clamped steel bar along x (8 segments)

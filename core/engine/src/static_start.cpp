@@ -3,6 +3,7 @@
 #include <Eigen/Eigenvalues>
 #include <Eigen/LU>
 #include <Eigen/QR>
+#include <Eigen/SVD>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -418,13 +419,15 @@ MultibodyProvider::StaticTrial MultibodyProvider::static_trial(double t, const E
         Eigen::VectorXd unloaded = Eigen::VectorXd::Zero(n);
         if (z > 0) {
             const Eigen::MatrixXd reduced = basis.transpose() * t_b * basis;
-            const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> left(reduced * reduced.transpose());
-            Eigen::Index k = 0;
-            while (k < z && std::sqrt(std::max(left.eigenvalues()[k], 0.0)) <= noise) {
-                ++k;
+            const Eigen::JacobiSVD<Eigen::MatrixXd> left(reduced, Eigen::ComputeFullU);
+            const Eigen::MatrixXd& vectors = left.matrixU();
+            Eigen::Index stiff = 0;
+            while (stiff < z && left.singularValues()[stiff] > noise) {
+                ++stiff;
             }
+            const Eigen::Index k = z - stiff;
             if (k > 0) {
-                const Eigen::MatrixXd neutral = left.eigenvectors().leftCols(k);
+                const Eigen::MatrixXd neutral = vectors.rightCols(k);
                 const Eigen::VectorXd share = neutral.transpose() * (basis.transpose() * r_b);
                 const Eigen::VectorXd along = basis * (neutral * share);
                 bool loaded = false;
@@ -438,7 +441,7 @@ MultibodyProvider::StaticTrial MultibodyProvider::static_trial(double t, const E
                     kept += 1;
                 }
                 Eigen::MatrixXd directions(z, kept);
-                directions.leftCols(z - k) = left.eigenvectors().rightCols(z - k);
+                directions.leftCols(z - k) = vectors.leftCols(z - k);
                 if (loaded) {
                     const Eigen::VectorXd line = (neutral * share) / share.norm();
                     directions.col(z - k) = line;

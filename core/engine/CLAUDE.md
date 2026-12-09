@@ -120,10 +120,11 @@ equilibrium of its pose with the model, pending inputs and drives as they stand 
 header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
 limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
 dependency order (a balanced, undriven block takes no step), per block Z = null(J_b), neutral = left singular vectors
-of Z^T T Z within nu: unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
+of Z^T T Z within nu (JacobiSVD of K_r, brief M4-E11g; one nu for all entry kinds, the limit in the header): unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
 accepted when the trapezoid energy change is negative (s doubles, or jumps to 1e3 s), else s quarters; carried loads
 at each iterate's static value while `carried_ready_` is false; dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
 `SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
+Across platforms: agreement within the tolerance, not bit identity; == only where no step reaches a coordinate (header Determinism).
 Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
 to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the
 pose's at rest by inverse dynamics with zero accelerations, no impulses; counts as a step; inputs cleared).
