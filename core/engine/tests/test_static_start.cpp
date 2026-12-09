@@ -1,4 +1,5 @@
 #include <Eigen/Core>
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdio>
@@ -159,6 +160,7 @@ TEST_CASE("static_start: a free body under gravity is an error naming it, the st
         CHECK(cause.find("static start") != std::string::npos);
         CHECK(cause.find("unsupported") != std::string::npos);
         CHECK(cause.find("-9.810e+00 N of gravity") != std::string::npos);
+        CHECK(cause.find("tangent stiffness of 0.000e+00") != std::string::npos);
     }
     REQUIRE(raised);
     REQUIRE(state.q == before.q);
@@ -190,7 +192,14 @@ TEST_CASE("static_start: a pendulum started at an angle settles hanging (the reg
     // K has no gravity stiffness for a revolute rod, so the solve's grip on it is the H / s^2 term alone: the step
     // adapts so that s^2 k_g / J < 2 (k_g = m g L / 2 at the bottom, J = m L^2 / 3) and the iterate converges to
     // theta = -pi / 2 (rod along -y, gravity -y), in the start angle's own basin (no turn over),
-    // the converged point independent of s (static_start.hpp). Near the bottom the torque is k_g (theta + pi / 2), so
+    // the converged point independent of s (static_start.hpp). With the tangent K_t = -dr/dq (the gravity stiffness
+    // A cos(theta + pi / 2)... in the angle from the bottom phi, r = -A sin(phi), A = m g L / 2) the iterate is Newton
+    // once K_t is positive: phi' = phi - sin(phi) / (cos(phi) + lambda / A) with lambda = J / s^2, so
+    // phi' = (lambda / (A + lambda)) phi + phi^3 / 3 + O(phi^5). With s at its cap 1e3 s, lambda / A = (1/3) 1e-6 /
+    // 4.905 = 6.8e-8; in relative residuals rho = A sin(phi) / scale (scale = A cos 0.3 < A) the step gives
+    // rho' <= 6.8e-8 rho + rho^3 / 3 <= rho^2 + 1e-7 rho for rho <= 1e-2: asserted on the last iterates above the
+    // target, and at most 10 solves from 0.3 rad (the K-only gradient phase above the horizontal, then Newton).
+    // Near the bottom the torque is k_g (theta + pi / 2), so
     // the angle error is the residual over k_g = m g L / 2 = 4.905 N m, the scale itself (the start torque
     // m g L / 2 cos 0.3 is below it only by cos 0.3): a residual within 1e-9 of the scale puts the angle within
     // 1e-9 rad, asserted to 1e-9 relative of pi / 2; the exit residual is printed. A static start finds the
@@ -205,8 +214,104 @@ TEST_CASE("static_start: a pendulum started at an angle settles hanging (the reg
     std::printf("pendulum: %d solves, residual %.3e N m, %.3e of %.6g N m, stalled %d, angle error %.3e rad\n",
                 result.iterations, result.residual, result.relative_residual, result.torque_scale,
                 static_cast<int>(result.stalled), state.q[0] + std::acos(0.0));
+    for (const double value : result.residuals) {
+        std::printf("  residual %.3e\n", value);
+    }
+    REQUIRE(result.iterations <= 10);
+    const std::size_t n = result.residuals.size();
+    REQUIRE(n >= 3);
+    for (std::size_t k = n - 2; k + 1 < n; ++k) {
+        const double before = result.residuals[k - 1];
+        const double after = result.residuals[k];
+        if (before <= 1e-2 && after > mechsim::engine::static_start_target) {
+            REQUIRE(after <= (before * before) + (1e-7 * before));
+        }
+    }
     REQUIRE(close(state.q[0], -std::acos(0.0), rel));
     REQUIRE(result.iterations < mechsim::engine::static_start_iteration_cap);
+}
+
+TEST_CASE("static_start: a payload hung off its center of mass comes to hang plumb whatever its mass",
+          "[ENG-054][ENG-047]") {
+    // A free payload M (sphere inertia, radius 0.05 m), its center of mass at the origin, hung by a one-segment rope
+    // (EA 1e6 N, 0.01 kg/m) from the world point (0.2, 0, 1) to the body point d = 0.1 m above its center, the
+    // rope's rest length its start length less the weight's stretch M g / EA, so the start is on the taut branch
+    // (a rope starting at its rest length crosses ENG-047's slack/taut kink, the rest-length oracle above): the rope
+    // leans 0.2 m off plumb and pulls off the center, so the payload starts tilted against its static state. The static
+    // state has the rope's line through the center (the pendulous tilt stiffness T d, T about M g, is what K lacks and
+    // the tangent K_t holds), so the payload is upright (attachment straight above the center) and its center straight
+    // below the anchor, x = 0.2 m. Bounds: a residual within 1e-9 of the scale (the start pose's largest force, the
+    // weight, read per metre for the torques since no torque acts at the start) leaves a lateral force 1e-9 M g against
+    // the swing stiffness M g / (l + d), l + d about 1.02 m, so x within 1e-9 x 1.02 m, and a torque 1e-9 M g (1 m)
+    // against the tilt stiffness at least M g d, so the tilt within 1e-9 / d = 1e-8 rad; the two components share
+    // one residual, so each bound is taken twice: 2.1e-9 m and 2e-8 rad. Near the static state K_t is the
+    // potential's Hessian (the body-frame term of the free joint, proportional to the net force, vanishes there),
+    // so the iteration is Newton with s at its cap: from a residual below 1e-3 of the scale, quadratic convergence
+    // goes from 1e-3 of the scale into the 1e-9 tolerance in at most 3 solves (1e-3, 1e-6, 1e-12) whatever the
+    // mass; asserted from the last residual above 1e-3 (the global phase can pass below it away from the static
+    // state) to the first inside 1e-9, the same at every mass within 2. The stagnation window then adds its 4 solves
+    // where the floor is above the 1e-13 target. The global phase before
+    // that is not mass-independent (the rope's axial stiffness EA / l against the tilt's M g d: 1e6 to 1e4 here) and
+    // its counts are printed.
+    const double d = 0.1;
+    const Eigen::Vector3d top(0.2, 0.0, 1.0);
+    const Eigen::Vector3d attach(0.0, 0.0, d);
+    std::vector<int> counts;
+    for (const double mass : {1.0, 4.536, 20.0, 100.0}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+        model.bodies.push_back(free_body("payload", mass, solid_sphere_inertia(mass, 0.05)));
+        Rope rope = single_segment(top, 0, (top - attach).norm() - (mass * g / 1e6), 1e6, 0.01);
+        rope.to_point = attach;
+        static_cast<void>(mechsim::engine::add_rope(model, rope, top, attach));
+        MultibodyProvider provider(model);
+        State state = rest(provider);
+        const StaticStartResult result = provider.static_start(state);
+        const auto pose = provider.body_states(state.q, state.v).at(0);
+        const Eigen::Vector3d axis = pose.orientation * Eigen::Vector3d::UnitZ();
+        const double tilt = std::atan2(axis.head<2>().norm(), axis.z());
+        std::printf("payload %g kg: %d solves, relative residual %.3e, x %.15g m, tilt %.3e rad\n", mass,
+                    result.iterations, result.relative_residual, pose.position.x(), tilt);
+        REQUIRE(std::abs(pose.position.x() - 0.2) <= 2.1e-9);
+        REQUIRE(std::abs(pose.position.y()) <= 2.1e-9);
+        REQUIRE(tilt <= 2e-8);
+        REQUIRE(result.relative_residual <= mechsim::engine::static_start_tolerance);
+        std::size_t entry = result.residuals.size();
+        while (entry > 0 && result.residuals[entry - 1] <= 1e-3) {
+            --entry;
+        }
+        std::size_t inside = entry;
+        while (inside < result.residuals.size() && result.residuals[inside] > 1e-9) {
+            ++inside;
+        }
+        REQUIRE(inside < result.residuals.size());
+        const int local = static_cast<int>(inside - entry) + 1;
+        std::printf("  solves from the last residual above 1e-3 into 1e-9: %d\n", local);
+        REQUIRE(local <= 3);
+        counts.push_back(local);
+    }
+    REQUIRE(*std::max_element(counts.begin(), counts.end()) - *std::min_element(counts.begin(), counts.end()) <= 2);
+}
+
+TEST_CASE("static_start: the converged point does not depend on the regularisation's path", "[ENG-054]") {
+    // H / s^2 only regularises the iterate; the fixed point r + J^T lambda = 0 holds for every s. Two starts of the
+    // pendulum rod on opposite sides of the bottom (0.3 rad and -2.5 rad) take different step sequences, the first
+    // through the K-only fallback above the horizontal, and land on the same angle: each within 1e-9 rad of -pi / 2
+    // (the pendulum test's bound), so within 2e-9 rad of each other.
+    std::vector<double> angles;
+    for (const double start : {0.3, -2.5}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+        model.bodies.push_back(rod("rod", -1, Eigen::Vector3d::Zero(), 1.0, 1.0));
+        MultibodyProvider provider(model);
+        State state = rest(provider);
+        state.q[0] = start;
+        const StaticStartResult result = provider.static_start(state);
+        std::printf("pendulum from %g rad: %d solves, angle %.15g\n", start, result.iterations, state.q[0]);
+        REQUIRE(std::abs(state.q[0] + std::acos(0.0)) <= 1e-9);
+        angles.push_back(state.q[0]);
+    }
+    REQUIRE(std::abs(angles[0] - angles[1]) <= 2e-9);
 }
 
 TEST_CASE("static_start: a solve that runs out of solves reports the residual, its coordinate and its scale",
@@ -258,7 +363,7 @@ TEST_CASE("static_start: the residual scale is per coordinate kind", "[ENG-054]"
     slider.joint.rest = Eigen::VectorXd::Zero(1);
     slider.mass = 2.0;
     model.bodies.push_back(slider);
-    MultibodyModel alone = model;
+    const MultibodyModel alone = model;
     Body arm = rod("arm", 0, Eigen::Vector3d::Zero(), 0.4, 0.5);
     arm.joint.axis = Eigen::Vector3d::UnitY();
     arm.joint.stiffness = Eigen::VectorXd::Constant(1, 3.0);

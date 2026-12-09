@@ -2238,9 +2238,10 @@ TEST_CASE("native adapter: after the hold and the solve a carried member starts 
     // deflection if the pair's load at the second step differed from the static one by a fraction of the weight;
     // from the static state a residual b within 1e-9 of the scale (the weight) moves it by at most 2 b / k (a
     // constant force's oscillation about its own offset), 2e-9 of the static deflection: the deflection under the
-    // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). The continuum value
-    // P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) is printed for orientation, not asserted (the
-    // lumped chain's own error).
+    // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). A dropped carried load would
+    // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
+    // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
+    // (ENG-022): the carriage's term is 79 % of it.
     const CarriedBar bar;
     NativeAdapter adapter;
     Doc doc = bar.doc(1);
@@ -2260,7 +2261,7 @@ TEST_CASE("native adapter: after the hold and the solve a carried member starts 
                              (bar.rho_a * g * a * (1.0 - (2.0 * a * a) + (a * a * a)) / (24.0 * bar.ei));
     std::printf("  carried bar: held row %.6e m, second row %.15g m, 300 rows later %.15g m, continuum %.6e m\n", held,
                 second, later, continuum);
-    CHECK(second > 0.0);
+    CHECK_THAT(second, WithinRel(continuum, 0.02));
     CHECK_THAT(later, WithinRel(second, 2e-9));
 }
 
