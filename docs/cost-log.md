@@ -147,3 +147,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Landing 7 assembly on wip/06-land7 (4f1130b): P2b, P2c; local verification | inline | ~10K | coordinator |
 | 2026-12-09 | M4 review: X1a (accept with fixes, three majors) | Fable review (general-purpose) | 191K | 23 calls |
 | 2026-12-09 | Landing 6 on the round branch (589f5cd): E13, M1, A3; queue | inline | ~10K | coordinator |
+| 2026-12-09 | M4-X1a2: gantry fix round (wip/06-x1 d684cf5; one evaluation start for every case; G15 no engine jump, target from the chain's own solution) | module-writer (opus), fresh | 348K | 132 calls |
