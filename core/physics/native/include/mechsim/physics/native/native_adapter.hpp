@@ -41,9 +41,9 @@ struct DrivenSchemeDecayRecord {
 // E9 (ENG-056, brief M4-E10 fix round 2; engine transmission.hpp (iv)): per transmission, summed over the engine steps
 // ending at or after MultibodyConfig::carried_evaluation_start (the case's evaluation start), error = the
 // TransmissionOutput::efficiency_loss_error bound B (J) and energy = the efficiency_loss_energy E applied (J); a
-// transmission enters the record at its first re-solved step. The run line is stated when B exceeds
-// kEfficiencyLossErrorLimit E.
-inline constexpr double kEfficiencyLossErrorLimit = 0.05;
+// transmission enters the record at its first re-solved step. The record carries no limit: the run line, stated when
+// B exceeds 0.05 E, is decided in Python (`EFFICIENCY_LOSS_ERROR_LIMIT`, mechsim/physics/native/translate.py, the one
+// source; PHY-031 states the same value).
 
 struct EfficiencyDamping {
     std::size_t transmission = 0;

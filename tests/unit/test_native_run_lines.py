@@ -246,6 +246,20 @@ def test_a_belt_released_from_rest_states_its_loss_energy_bound_once() -> None:
 
 
 @pytest.mark.req("ENG-056", "PHY-031")
+def test_the_limit_has_one_source_and_the_spec_states_it() -> None:
+    # The adapter's record carries no limit (brief M4-E10 fix round 3): translate.py's constant decides the line, and
+    # PHY-031 states the value it names.
+    spec = (Path(__file__).resolve().parents[2] / "docs" / "spec" / "phy.md").read_text(encoding="utf-8")
+    (row,) = [line for line in spec.splitlines() if line.startswith("| PHY-031 |")]
+    marker = " E (`EFFICIENCY_LOSS_ERROR_LIMIT`"
+    assert marker in row
+    stated = row.split(marker)[0].rsplit("exceeds ", 1)[1]
+    assert float(stated) == EFFICIENCY_LOSS_ERROR_LIMIT
+    header = Path(__file__).resolve().parents[2] / "core" / "physics" / "native" / "include" / "mechsim" / "physics"
+    assert "kEfficiencyLossErrorLimit" not in (header / "native" / "native_adapter.hpp").read_text(encoding="utf-8")
+
+
+@pytest.mark.req("ENG-056", "PHY-031")
 def test_a_bound_within_the_limit_states_no_line() -> None:
     model = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
     assert efficiency_damping_lines(model, [(0, 0.05, 1.0)]) == ()

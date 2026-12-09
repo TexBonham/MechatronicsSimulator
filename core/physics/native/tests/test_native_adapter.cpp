@@ -638,6 +638,41 @@ TEST_CASE("native adapter: a steadily turning belt shaft keeps paying its effici
     }
 }
 
+TEST_CASE("native adapter: efficiency loss before the evaluation start is not summed", "[ENG-056][PHY-031]") {
+    // The release fixture above (carriage on a belt stretched to m g / k, shaft at rest, no drive). Its large force
+    // change is the release: the belt unloads over the first steps while the shaft spins up, which is where the
+    // start-force bound is large against the loss (B / E per step 0.12 to 0.4 over steps 1 to 12, recorded); later
+    // the carriage and shaft fall together at a nearly steady belt force (per step 0.01 to 0.05, recorded). Run for
+    // 36 steps: evaluated from 0 the sums hold the release, B / E about 0.07, above PHY-031's 0.05 limit
+    // (EFFICIENCY_LOSS_ERROR_LIMIT, translate.py), so a line is stated; evaluated from 0.02 s the same run sums only
+    // the fall, about 0.03, no line. The gate is on the engine step's end time (`carried_evaluation_start`).
+    const std::string start = std::to_string(-2.0 * g / 1e5);
+    NativeAdapter early;
+    Doc open = belt("0.0", "0.95");
+    open.starts = R"([{"body": 1, "value": )" + start + "}]";
+    open.evaluation_start = "0.0";
+    load(early, open);
+    NativeAdapter late;
+    Doc gated = open;
+    gated.evaluation_start = "0.02";
+    load(late, gated);
+    for (int step = 1; step <= 36; ++step) {
+        early.step();
+        late.step();
+    }
+    const auto from_zero = early.efficiency_damping_record();
+    const auto from_late = late.efficiency_damping_record();
+    REQUIRE(from_zero->values.size() == 1);
+    REQUIRE(from_late->values.size() == 1);
+    const double zero_ratio = from_zero->values[0].error / from_zero->values[0].energy;
+    const double late_ratio = from_late->values[0].error / from_late->values[0].energy;
+    std::printf("E9 gate: B / E from 0 %.4g (E %.6g J), from 0.02 s %.4g (E %.6g J)\n", zero_ratio,
+                from_zero->values[0].energy, late_ratio, from_late->values[0].energy);
+    CHECK(from_late->values[0].energy < from_zero->values[0].energy);
+    CHECK(zero_ratio > 0.05);
+    CHECK(late_ratio <= 0.05);
+}
+
 TEST_CASE("native adapter: a lossless or unloaded belt publishes no efficiency damping", "[ENG-043][PHY-031]") {
     // Efficiency 1: the loss and c are zero, so no step applies efficiency damping. Gravity off and nothing applied:
     // F = 0, so c = beta n abs(F) / omega_s = 0 as well.

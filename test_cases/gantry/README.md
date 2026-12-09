@@ -169,8 +169,11 @@ one `mechsim suite test_cases/gantry --write-baseline` run, 2026-12-08): 99 entr
 changed (G12 `estop_settle_x` and `move_settle_x` stay fail). 31 entries changed value, 68 only in run hashes (archive hashes, and the
 design hash 428f1d9 -> 333f733 from a comment edit in `designs/gantry/design.yaml` after M3-GV2). The efficiency line (brief M4-E10 fix round 2)
 appears when a transmission's summed loss-energy bound exceeds 0.05 of its loss energy from the evaluation start; on G7
-it appears once, for `y_belt`: E 0.0392 J, B 0.00203 J, ratio 0.052 (an open finding: the gantry is not silent at the 0.05
-limit); the x and y belts' old 1.2e4 at 0.024 s is gone. The writer drops the
+it appears once, for `y_belt`: E 0.0392 J, B 0.00203 J, ratio 0.052, a lightly loaded belt that starts and stops (coordinator
+ruling, brief M4-E10c: the 0.05 limit stays and the line is accepted; `test_g7_on_native_states_its_efficiency_lines_by_the_rule`
+asserts the rule on every line G7 states, the y belt's ratio within 0.01 of the recorded 0.052 and no lift-belt line;
+fix round 3 widened B where the force changes sign within a step or the stop row is capped: G7's B moved 0.00203412 ->
+0.00203413 J); the x and y belts' old 1.2e4 at 0.024 s is gone. The writer drops the
 file's `note`; it is restored by hand.
 
 | Case | Entries moved (before -> after) | Cause |

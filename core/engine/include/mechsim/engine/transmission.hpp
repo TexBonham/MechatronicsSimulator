@@ -93,7 +93,16 @@ namespace mechsim::engine {
 //       efficiency asks for, beta n abs(F), differs from L by at most beta n abs(F_1 - F_0). At the end rate, over h,
 //       the loss energy is therefore wrong by at most B_k = beta n abs(F_1 - F_0) abs(omega') h = L abs(F_1 - F_0) /
 //       abs(F_0) abs(omega') h (no floor: L = 0 when F_0 = 0, so such a step is never re-solved), published as
-//       efficiency_loss_error. The native adapter sums both per transmission from the evaluation start and states the
+//       efficiency_loss_error. Two cases widen it, with beta_w = max(1 / eta_f - 1, 1 - eta_b):
+//       - the force changes sign within the step (F_0 F_1 < 0): where F has the other sign the power flow, and so
+//         beta, is the other side's. There abs(F) + abs(F_0) = abs(F - F_0) <= abs(F_1 - F_0), and both the asked
+//         loss beta(F) n abs(F) and L are >= 0, so they differ by at most beta_w n max(abs(F), abs(F_0)) <= beta_w n
+//         abs(F_1 - F_0); where F keeps F_0's sign the bound above holds and is smaller: B_k = beta_w n abs(F_1 -
+//         F_0) abs(omega') h.
+//       - the stop row is capped (lambda = h L, published ratio 0): the net loss, and E_k, is zero while the shaft
+//         still turns, so the whole asked loss is the error: beta(F) n abs(F) <= beta_w n (abs(F_0) + abs(F_1 -
+//         F_0)), B_k = beta_w n (abs(F_0) + abs(F_1 - F_0)) abs(omega') h.
+//       The native adapter sums both per transmission from the evaluation start and states the
 //       sums when B > 0.05 E (PHY-031): a relative force change is large exactly where the force, and so the loss, is
 //       near zero, so the energy sum weighs it as it matters.
 //       Cost: a re-solved step is two solves (each with its rope taut-set passes); on G3 51.7 percent of the steps

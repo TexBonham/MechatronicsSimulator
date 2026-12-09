@@ -1005,3 +1005,129 @@ TEST_CASE("a shaft driving a compliant belt to a loaded mass pays the loss withi
     REQUIRE(close(published_error, bound, 1e-9));
     REQUIRE(bound > 0.0);
 }
+
+namespace {
+
+// The loss energy the stated efficiency asks for at force F over the step at the end rate omega': beta(F) n abs(F)
+// abs(omega') h, beta by the side of the power -n F omega' (transmission.hpp (iv)). The bound B_k published for the
+// step must cover its difference from the published E_k for every F on the step's straight path [F_0, F_1].
+double largest_loss_miss(const Transmission& t, double f0, double f1, double omega, double h, double energy) {
+    double miss = 0.0;
+    for (int j = 0; j <= 100; ++j) {
+        const double f = f0 + (f1 - f0) * j / 100.0;
+        const double power = -t.ratio * f * omega;
+        double beta = 0.0;
+        if (power < 0.0) {
+            beta = 1.0 / t.efficiency - 1.0;
+        } else if (power > 0.0) {
+            beta = 1.0 - t.back_efficiency;
+        }
+        miss = std::max(miss, std::abs(beta * t.ratio * std::abs(f) * std::abs(omega) * h - energy));
+    }
+    return miss;
+}
+
+}  // namespace
+
+TEST_CASE("a belt force changing sign within a step widens the loss-energy bound to the larger loss",
+          "[ENG-056][ENG-043]") {
+    // Oracle 9 (transmission.hpp (iv), the sign-change case). A shaft at 5 rad/s drives a free 1 kg slider through
+    // the lossy belt (n 0.02, k 1e5, eta_f 0.9, eta_b 0.8) from a stretch of 1e-4 m (F = 10 N) with no drive: the
+    // belt rings about zero (reduced mass 0.2 kg, x = omega h = 0.71) and its force changes sign within steps while
+    // the shaft keeps turning forward. On such a step (F_0 F_1 < 0) the published bound is beta_w n abs(F_1 - F_0)
+    // abs(omega') h with beta_w = max(1 / 0.9 - 1, 1 - 0.8) = 0.2; elsewhere beta n abs(F_1 - F_0) abs(omega') h.
+    // Asserted per step: the formula to 1e-9, and that it covers the asked loss's miss on the whole path (the
+    // derivation's claim, sampled at 101 forces, to 1e-12 J of round-off); at least one sign-change step occurs.
+    const Transmission t = lossy_belt();
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(end_rate_j));
+    model.bodies.push_back(slider(1.0, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(t);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const double n = t.ratio;
+    const double widest = std::max(1.0 / t.efficiency - 1.0, 1.0 - t.back_efficiency);
+    State state;
+    state.q = provider.neutral_positions();
+    state.q[1] = -1e-4;
+    state.v = Eigen::Vector2d(5.0, n * 5.0);
+    double force = provider.transmission_states(state.q, state.v).at(0).force;
+    int crossings = 0;
+    for (int k = 0; k < 20; ++k) {
+        provider.step(integrator, state);
+        const TransmissionOutput& out = provider.outputs().transmissions.at(0);
+        const double w = std::abs(state.v[0]);
+        if (out.efficiency_loss_energy > 0.0) {
+            REQUIRE(state.v[0] > 0.0);
+            double target = 0.0;
+            if (out.force * force < 0.0) {
+                ++crossings;
+                target = widest * n * std::abs(out.force - force) * w * h;
+            } else {
+                const double side = -n * force * state.v[0];
+                double beta = 1.0 - t.back_efficiency;
+                if (side < 0.0) {
+                    beta = 1.0 / t.efficiency - 1.0;
+                }
+                target = beta * n * std::abs(out.force - force) * w * h;
+            }
+            REQUIRE(close(out.efficiency_loss_error, target, 1e-9));
+            const double miss = largest_loss_miss(t, force, out.force, state.v[0], h, out.efficiency_loss_energy);
+            REQUIRE(miss <= out.efficiency_loss_error + 1e-12);
+        }
+        force = out.force;
+    }
+    std::printf("  sign-change steps %d of 20\n", crossings);
+    REQUIRE(crossings >= 1);
+}
+
+TEST_CASE("a capped stop row publishes zero loss energy and the whole asked loss as its bound", "[ENG-056][ENG-043]") {
+    // Oracle 10 (transmission.hpp (iv), the capped case). Two lossy belts (as above) pull one 0.1 kg slider; shaft 1
+    // (1e-4 kg m^2) starts at 0.01 rad/s, shaft 2 (1e-4 kg m^2) at rest under 0.1 N m, both belts stretched 1e-5 m
+    // (F = 1 N). Pass 1 holds shaft 2 by its rest damping L / omega_s, so the slider barely moves and belt 1 turns
+    // shaft 1 backward past omega_s: s = -1. The re-solve frees shaft 2, which pulls the slider and so belt 1 turns
+    // shaft 1 forward even with the loss cancelled: s A < 0 through the coupling, the row takes its cap h L and
+    // the step's net loss is zero. A linear model of both solves (scratch, numpy) gives omega_1' about +0.031 rad/s.
+    // Asserted on the first step: published ratio exactly 0, energy 0, bound beta_w n (abs(F_0) + abs(F_1 - F_0))
+    // abs(omega') h to 1e-9, and it covers the asked loss's miss on the path.
+    const Transmission belt = lossy_belt();
+    Transmission second = belt;
+    second.input_body = 1;
+    second.output_body = 2;
+    Transmission first = belt;
+    first.input_body = 0;
+    first.output_body = 2;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(1e-4));
+    model.bodies.push_back(shaft(1e-4));
+    model.bodies.push_back(slider(0.1, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(first);
+    model.transmissions.push_back(second);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const double n = belt.ratio;
+    const double widest = std::max(1.0 / belt.efficiency - 1.0, 1.0 - belt.back_efficiency);
+    State state;
+    state.q = provider.neutral_positions();
+    state.q[0] = 1e-5 / n;
+    state.q[1] = 1e-5 / n;
+    state.v = Eigen::Vector3d(0.01, 0.0, 0.0);
+    const double force = provider.transmission_states(state.q, state.v).at(0).force;
+    REQUIRE(close(force, 1.0, 1e-9));
+    provider.set_generalized_forces(Eigen::Vector3d(0.0, 0.1, 0.0));
+    provider.step(integrator, state);
+    const TransmissionOutput& out = provider.outputs().transmissions.at(0);
+    std::printf("  omega_1' %.12g ratio %.12g energy %.12g error %.12g\n", state.v[0], out.efficiency_damping_ratio,
+                out.efficiency_loss_energy, out.efficiency_loss_error);
+    REQUIRE(out.efficiency_damping_ratio == 0.0);
+    REQUIRE(out.efficiency_loss_energy == 0.0);
+    REQUIRE(state.v[0] > 0.0);
+    const double w = std::abs(state.v[0]);
+    const double target = widest * n * (std::abs(force) + std::abs(out.force - force)) * w * h;
+    REQUIRE(close(out.efficiency_loss_error, target, 1e-9));
+    REQUIRE(largest_loss_miss(belt, force, out.force, state.v[0], h, 0.0) <= out.efficiency_loss_error + 1e-12);
+}
