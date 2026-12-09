@@ -1138,6 +1138,66 @@ TEST_CASE("native adapter: payload mass change, release and a second release", "
 
 namespace {
 
+TEST_CASE("native adapter: a payload entry's explicit weld gains set its static compliance", "[PHY-006][INT-030]") {
+    // The entry's weld (a breakable fastening's, sized by the build for the composite it holds) replaces the default
+    // m w^2 gains: with k = 4 m w^2 the 1 kg payload sags m g / k = g / (4 w^2) = 6.2122e-8 m below
+    // its start, a quarter of the default weld's g / w^2 (the default entry beside it, unchanged). At rest the weld
+    // force is m g exactly; the 4x weld is overdamped (zeta 2), settled to far below 1e-12 m in 300 steps.
+    const double w = 2.0 * std::numbers::pi * 1000.0;
+    const std::string k = std::to_string(4.0 * w * w);
+    const std::string c = std::to_string(2.0 * 4.0 * w);
+    for (const bool explicit_gains : {false, true}) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.elements = R"(["body", "joint.prismatic", "joint.free"])";
+        doc.bodies.push_back(body("carrier", -1, "prismatic", "[1, 0, 0]", 5.0));
+        doc.bodies.push_back(body("payload", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -0.2]"));
+        doc.payloads = R"([{"body": 1, "carrier": 0}])";
+        if (explicit_gains) {
+            doc.payloads = R"([{"body": 1, "carrier": 0, "weld": {"frequency": 1000.0, "stiffness": )";
+            doc.payloads += k;
+            doc.payloads += R"(, "damping": )";
+            doc.payloads += c;
+            doc.payloads +=
+                R"(, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]}}])";
+        }
+        load(adapter, doc);
+        const double z0 = adapter.outputs().bodies[1].position[2];
+        for (int n = 0; n < 300; ++n) {
+            adapter.step();
+        }
+        const double sag = z0 - adapter.outputs().bodies[1].position[2];
+        double expected = g / (w * w);
+        if (explicit_gains) {
+            expected = g / std::stod(k);
+        }
+        std::printf("weld sag (explicit %d): target %.6e m, measured %.6e m\n", static_cast<int>(explicit_gains),
+                    expected, sag);
+        CHECK(std::abs(sag - expected) <= 1e-12);
+        CHECK_THAT(adapter.outputs().payloads[0].force[2], WithinRel(g, 1e-9));
+    }
+}
+
+TEST_CASE("native adapter: a malformed payload weld entry is refused", "[PHY-006][INT-030]") {
+    const std::vector<std::string> welds = {
+        R"({"stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": -1, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 2, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+    };
+    for (const std::string& weld : welds) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.elements = R"(["body", "joint.prismatic", "joint.free"])";
+        doc.bodies.push_back(body("carrier", -1, "prismatic", "[1, 0, 0]", 5.0));
+        doc.bodies.push_back(body("payload", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -0.2]"));
+        doc.payloads = R"([{"body": 1, "carrier": 0, "weld": )";
+        doc.payloads += weld;
+        doc.payloads += "}]";
+        CHECK_THROWS_AS(load(adapter, doc), AdapterError);
+    }
+}
+
 // A load hung on a 4-segment rope from a fitting fixed to the world (no weld, no payloads entry): the rope starts
 // straight at its rest length. Body 0 the fitting, body 1 the load.
 constexpr double kFittingMass = 0.25;

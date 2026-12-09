@@ -158,6 +158,10 @@ public:
     // than the weld's, throws. set_body_mass sets the body's own mass; a rope end's half-segment share stays on.
     void set_attachment(Eigen::Index body, Eigen::Index carrier, bool attached, const Eigen::VectorXd& q,
                         double frequency = WeldAttachment::default_frequency);
+    // Gives body's held weld explicit gains (finite; k > 0, c >= 0, symmetric tensors, rotational stiffness positive
+    // definite, damping positive semidefinite), replacing its mass-and-frequency gains (contact.hpp) until the weld
+    // is next made; no held weld or bad gains throw InvalidModelError. No event: the weld is the same element.
+    void set_weld_gains(Eigen::Index body, const WeldGains& gains);
     [[nodiscard]] const std::vector<WeldAttachment>& attachments() const noexcept;
     // Mid-run model changes (ENG-031 to ENG-034, PHY-008), persistent from the next step on; each is listed in the
     // next step's outputs().events. Node j of a member is member_nodes(beam)[j], root to tip.

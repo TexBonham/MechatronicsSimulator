@@ -351,7 +351,7 @@ void IntegrityParty::fastening(kernel::SimTime t, bool counts, const std::vector
         return;
     }
     if (!fastening.weld.has_value()) {
-        return;
+        throw LimitsError("fastening '" + fastening.name + "': a breaking load and no weld to release (INT-030)");
     }
     state.broken = true;
     const std::size_t weld = fastening.weld.value();

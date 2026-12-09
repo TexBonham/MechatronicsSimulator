@@ -8,12 +8,20 @@ with the adapter's releasable payload weld (ENG-035, `release_load`); the held p
 (a fixed joint excluded it, translate.py). Every fastening not named is built exactly as before. Refused: an unknown
 name, a held joint that is not fixed (the weld replaces a rigid joint only), a fastening held on the world (the weld
 needs a carrier body), and a body held by a rope or already a payload.
+
+The weld does not take the held body's own mass: `weld_gains(model, held, welds, masses)` sizes it for the composite
+it holds (`held_composite`, review blocker of brief M4-I6b), the entry the run writes into the native document's
+`payloads[].weld`; `WELD_FREQUENCY` is the one weld frequency of a breakable fastening.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
 
 from mechsim.builder.payload import _pose
 from mechsim.builder.result import BuildError
@@ -74,3 +82,89 @@ def breakable_fastenings(model: PhysicsModel, names: Sequence[str]) -> tuple[Phy
             if frozenset((child, parent)) not in listed:
                 contacts["exclusions"] = [*contacts.get("exclusions", []), [parent, child]]
     return PhysicsModel.model_validate(data), held
+
+
+WELD_FREQUENCY = 1000.0
+
+
+def _rotation(q: Sequence[float]) -> np.ndarray:
+    w, x, y, z = (float(value) for value in q)
+    return np.array(
+        [
+            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
+            [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
+            [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
+        ],
+        dtype=np.float64,
+    )
+
+
+def held_composite(
+    model: PhysicsModel, held: str, welds: Mapping[str, str], masses: Mapping[str, float] | None = None
+) -> tuple[float, np.ndarray, tuple[str, ...]]:
+    """The composite mass M (kg), inertia tensor (kg m^2, about the held body's centre of mass, in its body frame)
+    and body names of everything weld `held` carries at the reference configuration (every joint at zero): the held
+    body, every body below it through any joint, and every body welded (`welds`, welded body to carrier) to one of
+    those, with theirs, recursively. `masses` replaces a body's mass (its inertia scaled with it, as the engine's
+    mass change does)."""
+    below: dict[str, list[str]] = {}
+    for body in model.bodies:
+        below.setdefault(str(body.parent), []).append(str(body.name))
+    for child, carrier in welds.items():
+        below.setdefault(str(carrier), []).append(str(child))
+    bodies = {str(body.name): body for body in model.bodies}
+    given = dict(masses or {})
+    position, orientation = _pose(model, held)
+    rotation = _rotation(orientation)
+    point = np.asarray(position, dtype=np.float64) + rotation @ np.asarray(
+        [float(value) for value in bodies[held].com], dtype=np.float64
+    )
+    mass = 0.0
+    tensor = np.zeros((3, 3), dtype=np.float64)
+    seen: set[str] = set()
+    pending = [held]
+    while pending:
+        name = pending.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        pending.extend(below.get(name, []))
+        body = bodies[name]
+        origin, turn = _pose(model, name)
+        r_body = _rotation(turn)
+        i = body.inertia
+        own = np.array(
+            [[i.ixx, i.ixy, i.ixz], [i.ixy, i.iyy, i.iyz], [i.ixz, i.iyz, i.izz]],
+            dtype=np.float64,
+        )
+        m = float(body.mass)
+        if name in given:
+            own = own * (given[name] / m)
+            m = given[name]
+        com = np.asarray(origin, dtype=np.float64) + r_body @ np.asarray([float(v) for v in body.com], np.float64)
+        arm = com - point
+        mass += m
+        tensor += r_body @ own @ r_body.T + m * (float(arm @ arm) * np.eye(3) - np.outer(arm, arm))
+    local = rotation.T @ tensor @ rotation
+    return mass, 0.5 * (local + local.T), tuple(sorted(seen))
+
+
+def weld_gains(
+    model: PhysicsModel, held: str, welds: Mapping[str, str], masses: Mapping[str, float] | None = None
+) -> dict[str, Any]:
+    """The weld entry of a breakable fastening's held body (the native document's `payloads[].weld`): w = 2 pi
+    `WELD_FREQUENCY`, translational k = M w^2 and c = 2 M w, rotational K = I w^2 and C = 2 I w with the composite
+    (`held_composite`; I tensor-valued, in the held body's frame, about its centre of mass where the weld acts).
+    `masses` gives a payload whose mass a fault changes mid-run its heaviest scheduled mass, so the weld is critical
+    at the heaviest load it holds and overdamped (smaller sag, never less stable) below it; a payload released
+    mid-run stays in the composite on the same rule."""
+    mass, inertia, _ = held_composite(model, held, welds, masses)
+    w = 2.0 * math.pi * WELD_FREQUENCY
+    return {
+        "frequency": WELD_FREQUENCY,
+        "mass": mass,
+        "stiffness": mass * w * w,
+        "damping": 2.0 * mass * w,
+        "rotational_stiffness": [float(value) for value in (w * w * inertia).reshape(9)],
+        "rotational_damping": [float(value) for value in (2.0 * w * inertia).reshape(9)],
+    }

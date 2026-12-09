@@ -541,3 +541,99 @@ TEST_CASE("payload calls reject bad arguments", "[ENG-035]") {
     CHECK_THROWS_AS(rig.provider.set_attachment(1, 0, true, Eigen::VectorXd::Zero(2)), InvalidModelError);
     CHECK_THROWS_AS(rig.provider.set_attachment(1, 0, true, rig.state.q, 0.0), InvalidModelError);
 }
+
+TEST_CASE("explicit weld gains equal to the default ones leave the run bit-identical", "[ENG-035]") {
+    // The payload keeps the identity orientation (gravity acts at its com, where the weld acts: no moment), so
+    // R K R^T multiplies by exact identities and the explicit gains m w^2, 2 m w, w^2 I_c, 2 w I_c reproduce the
+    // default weld's matrices bit for bit; a run without gains is the default path itself.
+    Rig plain = carrier_and_payload();
+    Rig given = carrier_and_payload();
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double w = 2.0 * std::numbers::pi * WeldAttachment::default_frequency;
+    const Body& payload = given.provider.model().bodies[1];
+    WeldGains gains;
+    gains.stiffness = w * w * payload.mass;
+    gains.damping = 2.0 * w * payload.mass;
+    gains.rotational_stiffness = w * w * payload.inertia;
+    gains.rotational_damping = 2.0 * w * payload.inertia;
+    plain.provider.set_attachment(1, 0, true, plain.state.q);
+    given.provider.set_attachment(1, 0, true, given.state.q);
+    given.provider.set_weld_gains(1, gains);
+    run(plain, integrator, 100);
+    run(given, integrator, 100);
+    CHECK(plain.state.q == given.state.q);
+    CHECK(plain.state.v == given.state.v);
+    CHECK(plain.provider.outputs().payloads[0].force == given.provider.outputs().payloads[0].force);
+    CHECK_FALSE(plain.provider.attachments()[0].gains.has_value());
+    REQUIRE(given.provider.attachments()[0].gains.has_value());
+}
+
+TEST_CASE("explicit weld gains set the weld's static compliance", "[ENG-035]") {
+    // A weld sized for a composite of M = 8 kg holding the 2 kg payload: k = M w^2, c = 2 M w. At rest the weld
+    // force balances m g exactly (equilibrium of the implicit step), so the sag is m g / k = (m / M) g / w^2 =
+    // 6.2122e-8 m, a quarter of the default g / w^2. The 8 kg weld on 2 kg is overdamped (zeta = sqrt(M / m) = 2)
+    // and backward Euler at w h = 6.3 damps it further, so after 300 steps the residual transient is far below the
+    // 1e-12 m asserted: the slow root of the continuous system decays as exp(-(2 - sqrt 3) w t), 1e-200 at 0.3 s.
+    Rig rig = carrier_and_payload();
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double w = 2.0 * std::numbers::pi * WeldAttachment::default_frequency;
+    const double composite = 8.0;
+    WeldGains gains;
+    gains.stiffness = composite * w * w;
+    gains.damping = 2.0 * composite * w;
+    gains.rotational_stiffness = 4.0 * w * w * rig.provider.model().bodies[1].inertia;
+    gains.rotational_damping = 8.0 * w * rig.provider.model().bodies[1].inertia;
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    rig.provider.set_weld_gains(1, gains);
+    run(rig, integrator, 300);
+    const double expected = 2.0 * g / gains.stiffness;
+    const double sag = 0.8 - rig.state.q[2];
+    std::printf("explicit weld sag: target %.6e m, measured %.6e m\n", expected, sag);
+    CHECK(std::abs(sag - expected) <= 1e-12);
+    // The weld force k times the offset carries k times the rounding of the positions near 0.8 m (ulp 1.1e-16):
+    // within 4 k eps = 2.8e-7 N of m g.
+    CHECK(std::abs(rig.provider.outputs().payloads[0].force.z() - 2.0 * g) <=
+          4.0 * gains.stiffness * std::numeric_limits<double>::epsilon());
+}
+
+TEST_CASE("bad explicit weld gains are refused", "[ENG-035]") {
+    Rig rig = carrier_and_payload();
+    WeldGains good;
+    good.stiffness = 1e6;
+    good.damping = 1e3;
+    good.rotational_stiffness = Eigen::Matrix3d::Identity();
+    good.rotational_damping = Eigen::Matrix3d::Zero();
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, good), InvalidModelError);
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    WeldGains bad = good;
+    bad.stiffness = 0.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.stiffness = std::numeric_limits<double>::infinity();
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.damping = -1.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.damping = std::nan("");
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_stiffness(0, 1) = 0.5;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_stiffness(2, 2) = 0.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_damping(1, 1) = -1.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_damping(0, 0) = std::nan("");
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    CHECK_FALSE(rig.provider.attachments()[0].gains.has_value());
+    rig.provider.set_weld_gains(1, good);
+    CHECK(rig.provider.attachments()[0].gains.has_value());
+    rig.provider.set_attachment(1, 0, false, rig.state.q);
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, good), InvalidModelError);
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    CHECK_FALSE(rig.provider.attachments()[0].gains.has_value());
+}

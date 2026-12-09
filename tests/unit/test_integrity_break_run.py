@@ -6,9 +6,11 @@ moments after a buckling collapse (INT-029): r k times the recorded rotation fro
 from __future__ import annotations
 
 import math
+import shutil
 from pathlib import Path
 from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 
@@ -16,15 +18,17 @@ from mechsim.integrity.beam import node_moments
 from mechsim.integrity.inputs import BODY_POSITION, node_chains, section_properties, spring_stiffness
 from mechsim.integrity.plugin import BodyPoses, IntegrityError, MemberInputs
 from mechsim.integrity.service import IntegrityService
+from mechsim.record.compare import archives_identical
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder
 from mechsim.testing.runner import Services, run_case
 from tests.unit.test_integrity_tier1 import cantilever_model
 
-# A 0.1 m steel cube (steel_8_8_fastener, 7850 kg/m^3: m = 7.85 kg, m g = 77.0085 N) on the fixed joint `block_mount`
-# of a post fixed to the world, gravity -y. The weld is exact at rest (m g, ENG-035) once its start transient has
-# decayed (critically damped at 1 kHz: far below 1e-9 of m g within 0.1 s), so with B = 70 N < m g the load already
-# exceeds B; the evaluation start 0.1 s holds the release back (ruling 72) and the first row at or after it, 100 ms,
-# is the first counted tick past B: the request goes out there and physics lists the release in the next row, 101 ms.
+PAYLOAD_FORCE = "physics/payloads/force"
+REPOSITORY = Path(__file__).resolve().parents[2]
+
+# A 0.1 m steel cube (steel_8_8_fastener, 7850 kg/m^3: m = 7.85 kg) on the fixed joint `block_mount` of a post fixed
+# to the world, gravity -y; the case hangs a welded 1 kg crate on the block (released only at 0.19 s, so it is
+# welded, BLD-036) and a payload change takes it to 3 kg at 0.12 s, after the evaluation start 0.1 s.
 DESIGN = """name: bolted_block
 version: 1.0.0
 source_hash: unset
@@ -76,12 +80,25 @@ design:
 seed: 0
 initial_state:
   joints: []
+  payload:
+    attached: true
+    body: block
+    mass: 1 kg
+faults:
+  - kind: payload_change
+    start: 0.12 s
+    target: block
+    mass: 3 kg
+  - kind: payload_change
+    start: 0.19 s
+    target: block
+    mass: 0 kg
 rates:
   physics_step: 1 ms
 physics:
   adapter: native
 end:
-  at: 0.15 s
+  at: 0.2 s
   max_duration: 1 s
 integrity:
   evaluate_from: 0.1 s
@@ -98,19 +115,47 @@ checks:
   - check: fastener_break
     fastenings:
       block_mount:
-        breaking_load: 70 N
+        breaking_load: {load!r} N
 """
-WEIGHT = 7850.0 * 1e-3 * 9.81
+H = 1e-3
+G = 9.81
+W = 2.0 * math.pi * 1000.0
+BLOCK = 7850.0 * 1e-3
+CRATE_START = 1.0
+CRATE_HEAVY = 3.0
 
 
-def _run(tmp_path: Path, integrity: str | None) -> tuple[Any, CoreDriver]:
-    folder = tmp_path / "designs" / "bolted_block"
+def first_loaded_force() -> tuple[float, float]:
+    """The block weld's recorded force before the crate's change and in the row two ticks after it, derived from one
+    step of the engine's scheme (backward Euler on the welds' springs and dampers, positions q + h v').
+
+    At rest each weld carries what hangs below it exactly: the block weld (M_w = BLOCK + CRATE_HEAVY, sized for the
+    crate's heaviest mass: k_b = M_w w^2, c_b = 2 M_w w) holds F_0 = (BLOCK + CRATE_START) g at the sag x_0 = -F_0 /
+    k_b; the crate's default weld (k_c = m w^2 with the crate's current mass m, ENG-035) sags g / w^2 whatever m. The
+    change to m2 is applied before the step at t_s (the physics party's schedule), so the row t_s + h still records
+    the state at t_s, F_0. In the step from t_s the crate's weld, re-scaled to m2, holds m2 g at the same sag, so
+    with a = k_c h + c_c = m2 (w^2 h + 2 w), b = k_b h + c_b = M_w (w^2 h + 2 w) and the relative rate v_c - v_b:
+      crate: m2 v_c / h = -(a)(v_c - v_b)                  -> v_c = a v_b / (m2 / h + a)
+      block: BLOCK v_b / h = -(m2 - CRATE_START) g - b v_b + a (v_c - v_b)
+    and the weld force at the new state, the row t_s + 2h, is F_1 = -k_b (x_0 + h v_b) - c_b v_b = F_0 - b v_b."""
+    m2 = CRATE_HEAVY
+    weld = BLOCK + CRATE_HEAVY
+    a = m2 * (W * W * H + 2.0 * W)
+    b = weld * (W * W * H + 2.0 * W)
+    share = a / (m2 / H + a)
+    v_b = -(m2 - CRATE_START) * G / (BLOCK / H + b + a - a * share)
+    f_0 = (BLOCK + CRATE_START) * G
+    return f_0, f_0 - b * v_b
+
+
+def _run(tmp_path: Path, integrity: str | None, design: str = DESIGN, case_text: str = CASE) -> tuple[Any, CoreDriver]:
+    folder = tmp_path / "designs" / str(design.split("\n", 1)[0].removeprefix("name: "))
     folder.mkdir(parents=True)
-    (folder / "design.yaml").write_text(DESIGN, encoding="utf-8")
+    (folder / "design.yaml").write_text(design, encoding="utf-8")
     if integrity is not None:
         (folder / "integrity.yaml").write_text(integrity, encoding="utf-8")
     case = tmp_path / "B1.yaml"
-    case.write_text(CASE, encoding="utf-8")
+    case.write_text(case_text, encoding="utf-8")
     designs = tmp_path / "designs"
     driver = CoreDriver(designs_root=designs)
     services = Services(
@@ -132,44 +177,251 @@ def _changes(driver: CoreDriver) -> list[tuple[float, str]]:
     ]
 
 
-def _heights(driver: CoreDriver) -> tuple[Any, Any]:
-    """Times and the block's (body 1) world y per row."""
+def _positions(driver: CoreDriver) -> tuple[Any, Any]:
+    """Times and every body's world position per row."""
     view = driver.recording()
     times = np.asarray(view.times(), dtype=np.float64)
     positions = np.asarray(view.recording.series[BODY_POSITION].values, dtype=np.float64).reshape(len(times), -1, 3)
-    return times, positions[:, 1, 1]
+    return times, positions
+
+
+def _weld_forces(driver: CoreDriver) -> Any:
+    view = driver.recording()
+    rows = len(view.times())
+    return np.asarray(view.recording.series[PAYLOAD_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
 
 
 @pytest.mark.req("INT-030", "BLD-031", "TST-044")
-def test_a_listed_mount_breaks_at_the_evaluation_start_and_the_block_falls_free(tmp_path: Path) -> None:
-    result, driver = _run(tmp_path, BREAK)
+def test_a_load_crossing_the_breaking_load_between_ticks_releases_the_block_at_the_derived_tick(
+    tmp_path: Path,
+) -> None:
+    # The crate's change at t_s = 120 ms lifts the block weld's recorded force from F_0 (rows up to 121 ms) to F_1
+    # (row 122 ms, first_loaded_force); B halfway between, so the load crosses B strictly between the rows 121 and
+    # 122 ms, after the evaluation start. The party requests the release in row 122 ms, physics applies it before its
+    # next step and lists it in row 123 ms (ruling 26); nothing before.
+    f_0, f_1 = first_loaded_force()
+    breaking = 0.5 * (f_0 + f_1)
+    print(f"block weld: F_0 {f_0:.9g} N, F_1 {f_1:.9g} N, breaking load {breaking:.9g} N")
+    assert f_0 < breaking < f_1
+    result, driver = _run(tmp_path, BREAK.format(load=breaking))
+    times, positions = _positions(driver)
+    forces = np.linalg.norm(_weld_forces(driver)[:, 0, :], axis=1)
+    row = {round(float(t) * 1000.0): n for n, t in enumerate(times)}
+    print(f"recorded block weld force: 121 ms {forces[row[121]]:.9g} N, 122 ms {forces[row[122]]:.9g} N")
+    assert np.all(forces[: row[121] + 1] < breaking)
+    assert forces[row[121]] == pytest.approx(f_0, rel=1e-9)
+    assert forces[row[122]] == pytest.approx(f_1, rel=1e-9)
     trace = driver.integrity_trace
     assert len(trace.requests) == 1
+    # The block's weld (payload 1, carrier the post 0) once; the crate's weld (payload 2) is released by the case's
+    # fault at 190 ms, listed at 191 ms.
     released = [change for change in _changes(driver) if change[1].startswith("load_released")]
-    assert len(released) == 1
-    assert released[0][0] == pytest.approx(0.101, abs=1e-12)
+    assert len(released) == 2
+    assert released[0][0] == pytest.approx(0.123, abs=1e-12)
     assert released[0][1] == "load_released payload 1 value 0"
+    assert released[1][0] == pytest.approx(0.191, abs=1e-12)
+    assert released[1][1] == "load_released payload 2 value 1"
     lines = [line for line in driver.approximations if line.startswith("integrity tier 2 fastener break (INT-030)")]
     assert len(lines) == 1
     assert "fastening 'block_mount' built breakable: 'block' welded to 'post'" in lines[0]
+    assert f"composite M = {BLOCK + CRATE_HEAVY:.6g} kg" in lines[0]
     assert lines[0] in result.report.approximations
-    # Free after the release: the block falls; with g alone its height changes by g h^2 k (k + 1) / 2 + k h v_0 over k
-    # steps (semi-implicit Euler), so after the 50 steps to 150 ms it has dropped at least g h^2 50 * 51 / 2 = 0.0125 m.
-    times, heights = _heights(driver)
-    # Row 101 ms already holds the first free step (released before it), row 100 ms the last welded state.
-    at_release = int(np.argmin(np.abs(times - 0.100)))
-    assert heights[-1] < heights[at_release] - 9.81 * 1e-6 * 50 * 51 / 2 + 1e-12
-    assert abs(heights[at_release] - heights[0]) <= WEIGHT / (7.85 * (2 * math.pi * 1000.0) ** 2) * (1 + 1e-9)
+    # Free from the step at 122 ms: the block and the crate interact only through the crate's weld, an internal
+    # force, so their centre of mass moves by the engine's free-body recurrence under g alone, y_(k+1) - 2 y_k +
+    # y_(k-1) = -g h^2 exactly (rounding only, 1e-12 m), from the row after the first free step until the crate's
+    # release (internal too) and the end. Before 122 ms the block stays within its weld's static figure.
+    com = (BLOCK * positions[:, 1, 1] + CRATE_HEAVY * positions[:, 2, 1]) / (BLOCK + CRATE_HEAVY)
+    second = com[row[123] + 1 :] - 2.0 * com[row[123] : -1] + com[row[123] - 1 : -2]
+    print(f"free centre of mass: second difference {second.min():.12e} to {second.max():.12e}, -g h^2 {-G * H * H:.6e}")
+    np.testing.assert_allclose(second, -G * H * H, rtol=0.0, atol=1e-12)
+    assert np.all(np.abs(positions[: row[122] + 1, 1, 1]) <= G / W**2 + 1e-9)
 
 
 @pytest.mark.req("INT-030", "BLD-031")
 def test_without_the_entry_the_mount_stays_a_rigid_joint_and_no_line(tmp_path: Path) -> None:
     result, driver = _run(tmp_path, None)
-    assert _changes(driver) == []
+    assert [change for change in _changes(driver) if change[1].startswith("load_released payload 1")] == []
     assert not any("fastener break" in line for line in driver.approximations)
-    _, heights = _heights(driver)
-    assert np.all(heights == heights[0])
+    _, positions = _positions(driver)
+    assert np.all(positions[:, 1, 1] == positions[0, 1, 1])
     assert result.report is not None
+
+
+@pytest.mark.req("INT-030", "INT-029", "REC-022")
+def test_the_pendulum_archive_is_bit_identical_with_an_integrity_file_and_no_tier_2_entry(tmp_path: Path) -> None:
+    # The driver reads the integrity file for its tier 2 entries (rope snap, collapse, fastener break) before every
+    # build; a file without entries must leave the run exactly as a design without the file.
+    archives = []
+    for label, integrity in (("absent", None), ("empty", "schema_version: 1\nchecks: []\n")):
+        designs = tmp_path / label / "designs"
+        shutil.copytree(REPOSITORY / "designs" / "pendulum", designs / "pendulum")
+        if integrity is not None:
+            (designs / "pendulum" / "integrity.yaml").write_text(integrity, encoding="utf-8")
+        driver = CoreDriver(designs_root=designs)
+
+        def factory(driver: CoreDriver = driver) -> CoreDriver:
+            return driver
+
+        services = Services(
+            factory,
+            core_builder,
+            RecordArchiver(designs),
+            designs,
+            integrity=IntegrityService(designs),
+        )
+        result: Any = run_case(
+            REPOSITORY / "test_cases" / "pendulum" / "P1_period.yaml", services, None, tmp_path / label / "runs"
+        )
+        assert result.report is not None
+        assert not result.report.errored
+        assert result.archive is not None
+        archives.append(result.archive)
+    # The file adds the post-run integrity report as the archive's `meta_integrity` attribute (ruling 27); every
+    # recorded series, event and other attribute must be the same.
+    with h5py.File(archives[1], "a") as archive:
+        assert "meta_integrity" in archive.attrs
+        del archive.attrs["meta_integrity"]
+    report = archives_identical(archives[0], archives[1])
+    assert report.content_identical, report.first_difference
+
+
+# ===== A weld sized for what it holds (INT-030, review blocker) =========
+
+# The review's probe: a 7.85 g bracket (0.01 m cube) bolted to a fixed post holds a 7.85 kg block (0.1 m cube) at
+# lever arm d = 0.2 m along x, gravity -y. Composite about the bracket's com (the weld point): M = m_k + m_b, I_zz =
+# m_k a_k^2 / 6 + m_b a_b^2 / 6 + m_b d^2. Statics (K x = F, the scheme's equilibrium exact): the weld point sags
+# M g / (M w^2) = g / w^2 = 2.4849e-7 m whatever M; the moment m_b g d turns the bracket by m_b g d / (I_zz w^2),
+# which drops the block by d times that; I_zz >= m_b d^2 bounds the turn by g / (d w^2). Block drop = g / w^2 (1 +
+# m_b d^2 / I_zz) <= 2 g / w^2.
+BRACKET_DESIGN = """name: bracket_block
+version: 1.0.0
+source_hash: unset
+status: draft
+description: A light bracket holding a heavy block at a lever arm (INT-030 test design).
+environment:
+  gravity: [0 m/s**2, -9.81 m/s**2, 0 m/s**2]
+  ambient_temperature: 298.15 K
+bodies:
+  - name: post
+    material: steel_8_8_fastener
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, 0 m]
+          size: [0.1 m, 0.1 m, 0.1 m]
+  - name: bracket
+    material: steel_8_8_fastener
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, 0 m]
+          size: [0.01 m, 0.01 m, 0.01 m]
+  - name: block
+    material: steel_8_8_fastener
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, 0 m]
+          size: [0.1 m, 0.1 m, 0.1 m]
+joints:
+  - name: post_mount
+    type: fixed
+    parent: world
+    child: post
+    placement:
+      position: [0 m, 0 m, 0 m]
+  - name: bracket_mount
+    type: fixed
+    parent: post
+    child: bracket
+    placement:
+      position: [0.1 m, 0 m, 0 m]
+  - name: block_mount
+    type: fixed
+    parent: bracket
+    child: block
+    placement:
+      position: [0.2 m, 0 m, 0 m]
+"""
+BRACKET_CASE = """id: B1
+title: A bracket holding a block
+design:
+  name: bracket_block
+  version: 1.0.0
+seed: 0
+initial_state:
+  joints: []
+rates:
+  physics_step: 1 ms
+physics:
+  adapter: native
+end:
+  at: 0.3 s
+  max_duration: 1 s
+integrity:
+  evaluate_from: 0.0 s
+criteria:
+  - name: block_reported
+    check: value
+    quantity: pose:block.y
+    statistic: final
+    comparison: at_most
+    limit: 1 m
+"""
+BRACKET = 7850.0 * 1e-6
+ARM = 0.2
+
+
+def bracket_figures() -> tuple[float, float, float]:
+    """M (kg), the weld point's sag and the block's drop (m), from the statics above."""
+    mass = BRACKET + BLOCK
+    inertia = BRACKET * 0.01**2 / 6.0 + BLOCK * 0.1**2 / 6.0 + BLOCK * ARM**2
+    sag = G / W**2
+    return mass, sag, sag * (1.0 + BLOCK * ARM**2 / inertia)
+
+
+@pytest.mark.req("INT-030", "ENG-035")
+def test_a_light_bracket_holding_a_heavy_block_holds_it_within_the_static_figure(tmp_path: Path) -> None:
+    # B = 1.5 times the static load M g. The weld force is the recorded translational spring-damper force at the
+    # weld point. Critically damped, a load applied as a step (gravity at t = 0) gives x(t) = x_s (1 - (1 + w t)
+    # e^(-w t)) and a weld force k x + c x' = F (1 + (w t - 1) e^(-w t)), at most F (1 + e^-2) = 1.1353 F at w t = 2;
+    # backward Euler only damps it further. So the peak stays at or below (1 + e^-2) M g < 1.5 M g = B: no break.
+    mass, sag, drop = bracket_figures()
+    static = mass * G
+    result, driver = _run(
+        tmp_path, BREAK.format(load=1.5 * static).replace("block_mount", "bracket_mount"), BRACKET_DESIGN, BRACKET_CASE
+    )
+    times, positions = _positions(driver)
+    forces = np.linalg.norm(_weld_forces(driver)[:, 0, :], axis=1)
+    # Displacements from the reference configuration (the bracket at x = 0.1 m, the block at 0.3 m), not from row 0:
+    # the first recorded row is the state after the first step, already about three quarters of the way to the sag
+    # (one backward Euler step of a critically damped weld at w h = 6.3 covers w^2 h^2 / (1 + w h)^2 of it).
+    reference = np.array([0.1, 0.0, 0.0])
+    bracket = np.linalg.norm(positions[:, 1, :] - reference, axis=1)
+    block = np.abs(positions[:, 2, 1])
+    print(f"bracket sag: derived {sag:.6e} m, final {bracket[-1]:.6e} m, largest {bracket.max():.6e} m")
+    print(f"block drop: derived {drop:.6e} m, final {block[-1]:.6e} m, largest {block.max():.6e} m")
+    print(f"weld force: static {static:.9g} N, peak {forces.max():.9g} N, final {forces[-1]:.9g} N")
+    assert bracket[-1] == pytest.approx(sag, abs=1e-12)
+    assert block[-1] == pytest.approx(drop, abs=1e-12)
+    assert np.all(block <= drop + 1e-9)
+    assert forces[-1] == pytest.approx(static, rel=1e-9)
+    assert forces.max() <= (1.0 + math.exp(-2.0)) * static
+    assert driver.integrity_trace.peak_fastener_load[0] == pytest.approx(forces.max(), rel=1e-12)
+    assert len(driver.integrity_trace.requests) == 0
+    assert [change for change in _changes(driver) if change[1].startswith("load_released")] == []
+    line = next(line for line in result.report.approximations if "fastener break (INT-030)" in line)
+    assert f"composite M = {mass:.6g} kg" in line
+    assert times[-1] == pytest.approx(0.3, abs=1e-12)
 
 
 # ===== Post-run moments after a collapse (INT-029) ======================

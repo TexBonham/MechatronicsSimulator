@@ -91,14 +91,28 @@ weld (ENG-035) and breaks it with a load release:
   anything else is a build error (`mechsim.builder.breakable.breakable_fastenings`).
 - Build: the held body becomes a free body under the world at its world pose with every joint at zero, its joint keeps
   its name, its children are unchanged, the held pair stays out of contact, and the run welds it to its parent with the
-  adapter's payload weld: an implicit 6-DOF spring-damper critically damped at 1000 Hz, k = m w^2 with m the held
-  body's own mass and w = 2 pi 1000 rad/s. Stated compliance: the weld adds a static deflection F / (m w^2) under a load
-  F; the run carries one approximation line per breakable fastening with that deflection under the design load and under
-  the breaking load.
+  adapter's payload weld given explicit gains (fix round M4-I6b, review blocker): the build computes the composite of
+  everything the weld holds at the reference configuration (the held body, every body below it through any joint, every
+  body welded there, such as the case payload at its heaviest scheduled mass): mass M and inertia tensor I about the
+  held body's centre of mass, where the weld acts. Translational k = M w^2, c = 2 M w; rotational K = I w^2, C = 2 I w
+  (tensor-valued, in the held body's frame, turning with it); w = 2 pi 1000 rad/s from `WELD_FREQUENCY` in
+  `mechsim/builder/breakable.py`, written into the native document's weld entry. Stated compliance: under the
+  composite's weight the weld point sags g / w^2 = 2.48e-7 m whatever M, and a load at lever arm d turns it by at most
+  g / (d w^2) (I >= M d^2); the run carries one approximation line per breakable fastening with the deflection under the
+  design load and under the breaking load. Approximate: the composite is taken at the reference configuration, so a
+  subtree that moves far changes the true inertia (the weld is then not critically damped for it); a payload released
+  mid-run leaves the weld overdamped; and the weld is a 1 kHz element at a 1 ms step (w h = 6.3): backward Euler damps
+  it, and its static deflection is the only resolved effect. The weld's own mass-and-frequency gains (the payload
+  default, ENG-035) stay for every other weld.
+- Fastener load: the tier 1 fastener load of a breakable fastening (and of any other fastening on the same held joint)
+  now reads the weld's force, not a joint reaction: the fixed joint it held no longer exists.
+- Record: a held body is a free body welded as a payload, so it appears in the record's payload columns
+  (`physics/payloads/*`) beside the case payload.
 - Release: the tier 1 party reads the weld force as the fastening's load and, at the first tick at or after the
   evaluation start at which it strictly exceeds the breaking load (given, or catalog ultimate load times count), requests
   `LoadReleased` of the weld, once per weld; physics releases it before its next step and records the `model_change`
   event (INT-030; `docs/spec/int.md`, check rules row "Tier 2 fastener break").
 
-When the six-row fixed constraint with disable lands, a breakable fastening can move onto it and ENG-033 becomes its
-release path; this amendment's weld and its compliance line then retire.
+ENG-033 (constraint disable) stays unused by this path until round 5 ruling 23's six-row fixed constraint with disable
+exists; that constraint would replace the weld, ENG-033 would become the release path, and this amendment's weld, its
+gains and its compliance line would retire. Flagged for the owner's review (fix round M4-I6b).

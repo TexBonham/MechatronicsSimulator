@@ -1,6 +1,8 @@
 #include <array>
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -306,6 +308,70 @@ TEST_CASE("a collapsed column deflects 1 / r times as far under the same lateral
     CHECK_THAT(y_collapsed / y_intact, WithinRel(1.0 / residual, 1e-9));
 }
 
+TEST_CASE("an imperfect column bows between the chain's critical load and Euler's and collapses at Euler's",
+          "[INT-029][ENG-042]") {
+    // The N = 8 pinned chain loses stability at P_chain = (2 N / L)^2 E I sin^2(pi / (2 N)) = 0.98721 P_cr (ENG-042),
+    // below the collapse rule's P_cr. A small lateral imperfection, 0.01 N at the midspan body from t = 0, deflects
+    // the unloaded chain by delta_0 = F L^3 / (48 E I) (1 - 1 / N^2) (the chain's lever-rule value, lumped_beam.hpp).
+    // Under axial P every modal share at the loaded point is positive and amplified by 1 / (1 - P / P_i), P_i >=
+    // P_chain, so a quasi-static midspan deflection lies in [delta_0, delta_0 / (1 - P / P_chain)]; at and past
+    // P_chain the chain has no stable straight equilibrium and the bow grows each row. The tier 1 strength check
+    // reads abs(N) / A + abs(M) c / I at every node spring, so a bowed column's peak stress exceeds the axial P / A.
+    // The collapse still fires at the first row whose compression passes P_cr, 503 ms as for the straight column
+    // (same ramp), never in the window. The run stops at 505 ms: past the collapse r P_chain < P and the chain folds.
+    constexpr double imperfection = 0.01;
+    const double p_chain = 256.0 * ei * std::pow(std::sin(std::numbers::pi / 16.0), 2.0) / (column * column);
+    const double delta_0 = imperfection * column * column * column / (48.0 * ei) * (1.0 - 1.0 / 64.0);
+    auto load = [](double t) {
+        std::vector<kernel::BodyWrench> out;
+        out.push_back(kernel::BodyWrench{9, kernel::Wrench{{0.0, 0.0, 0.0}, {-p_cr * t / t_c, 0.0, 0.0}}});
+        out.push_back(kernel::BodyWrench{5, kernel::Wrench{{0.0, 0.0, 0.0}, {0.0, -imperfection, 0.0}}});
+        return out;
+    };
+    integrity::Limits limits = column_limits(residual);
+    limits.stress = true;
+    const Result r = run_native(column_doc(), limits, load, 505);
+    REQUIRE(r.report.outcome == kernel::RunOutcome::end_condition_met);
+    std::int64_t first_chain = -1;
+    std::int64_t first_over = -1;
+    double previous = 0.0;
+    bool growing = true;
+    for (const kernel::TickRecord& row : r.rows) {
+        const double p = integrity::compression(row.physics.members.at(0));
+        const double y = -row.physics.bodies.at(5).position[1];
+        if (row.time.count() == 250) {
+            std::cout << "imperfect column at 250 ms: P / P_chain " << p / p_chain << ", midspan " << y << " m in ["
+                      << delta_0 << ", " << delta_0 / (1.0 - p / p_chain) << "]\n";
+            CHECK(y >= delta_0);
+            CHECK(y <= delta_0 / (1.0 - p / p_chain));
+        }
+        if (p >= p_chain && first_chain < 0) {
+            first_chain = row.time.count();
+        }
+        if (first_chain >= 0 && first_over < 0 && row.time.count() > first_chain) {
+            growing = growing && y > previous;
+        }
+        if (p > p_cr && first_over < 0) {
+            first_over = row.time.count();
+            std::cout << "imperfect column: window " << first_chain << " to " << first_over << " ms, midspan "
+                      << previous << " m at the last row before the collapse (" << previous / delta_0 << " delta_0)\n";
+        }
+        previous = y;
+    }
+    CHECK(p_chain / p_cr == Catch::Approx(0.9872148307666581).epsilon(1e-12));
+    CHECK(first_chain > 0);
+    CHECK(first_chain < first_over);
+    CHECK(growing);
+    CHECK(first_over == 503);
+    REQUIRE(r.trace->requests.size() == 8);
+    for (std::size_t j = 0; j < 8; ++j) {
+        CHECK(r.trace->request_times[j].count() == 503);
+    }
+    std::cout << "imperfect column: peak stress " << r.trace->peak_stress[0] << " Pa against P_cr / A " << p_cr / 1e-4
+              << " Pa\n";
+    CHECK(r.trace->peak_stress[0] > p_cr / 1e-4);
+}
+
 TEST_CASE("no collapse before the evaluation start, for a flagged member or without the entry", "[INT-029][TST-044]") {
     SECTION("the crossing before the evaluation start issues nothing (ruling 72)") {
         const Result r = run_native(column_doc(), column_limits(residual), column_load, 800, kernel::SimTime{600});
@@ -411,7 +477,7 @@ double load_of(const kernel::TickRecord& row) {
 }  // namespace
 
 TEST_CASE("a breakable fastening releases its weld at the first tick its load passes the breaking load",
-          "[INT-030][ENG-033][PHY-008]") {
+          "[INT-030][ENG-035][PHY-008]") {
     // Under the slow ramp the welded block's acceleration is zero once the start transient has decayed (critically
     // damped at 1 kHz, backward Euler: gone in a few ticks), so the weld force balances the step's applied pull and
     // gravity exactly. The pull published at tick n acts in the step from (n + 1) h (as for the column), and the
@@ -595,4 +661,32 @@ TEST_CASE("the limits table carries buckling collapse and breakable fastenings",
         integrity::parse_limits(
             table("", R"({"name": "a", "joint": 1, "load_limit": 5, "member": null, "weld": 1, "breaking_load": 0})")),
         integrity::LimitsError);
+}
+
+TEST_CASE("a breaking load with no weld to release ends the run naming the fastening", "[INT-030]") {
+    // parse_limits refuses the pair; a Limits built in code reaches the party, which must not skip the break silently
+    // (invariant 7): the first tick past the breaking load throws LimitsError, the kernel's run error.
+    integrity::Limits limits = block_limits(true);
+    limits.fastenings[0].weld.reset();
+    limits.fastenings[0].joint = 0;
+    auto over = [](double /*t*/) {
+        kernel::PhysicsOutputs out;
+        kernel::JointForce joint;
+        joint.reaction.force = {0.0, 2.0 * breaking, 0.0};
+        out.joints.push_back(joint);
+        return out;
+    };
+    kernel::CoSimKernel k{kernel::RunConfig{}};
+    k.register_party(std::make_unique<OutputSource>(over));
+    auto trace = std::make_shared<integrity::IntegrityTrace>();
+    k.register_party(std::make_unique<integrity::IntegrityParty>(limits, integrity::IntegrityPartyConfig{}, trace));
+    kernel::InMemoryRecorderSink sink;
+    const kernel::RunReport report = k.run(kernel::EndCondition{kernel::Seconds(10, 1000), {}}, sink);
+    REQUIRE(report.outcome == kernel::RunOutcome::run_error);
+    std::string cause;
+    if (report.fault.has_value()) {
+        cause = report.fault.value().cause();
+    }
+    CHECK_THAT(cause, Catch::Matchers::ContainsSubstring("block_bolts"));
+    CHECK(trace->requests.empty());
 }

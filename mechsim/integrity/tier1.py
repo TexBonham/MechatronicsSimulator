@@ -48,14 +48,18 @@ BUCKLING_COLLAPSE_RULE = (
     "r k = {r:.6g} k for the rest of the run, once; r is the design's modelling choice (elastic post-buckling: a "
     "buckled column carries little more than P_cr), not a computed post-buckling stiffness"
 )
-WELD_FREQUENCY = 1000.0
 FASTENER_BREAK_LINE = (
-    "integrity tier 2 fastener break (INT-030): fastening '{name}' built breakable: '{body}' welded to '{carrier}' by "
-    "the implicit 6-DOF spring-damper critically damped at {frequency:.0f} Hz in place of the rigid joint '{joint}' "
-    "(k = m w^2 = {stiffness:.6g} N/m, m = {mass:.6g} kg the held body's own mass, w = 2 pi {frequency:.0f} Hz); "
-    "static deflection added under the design load {design:.6g} N: {design_sag:.3g} m, under the breaking load "
-    "{breaking:.6g} N: {breaking_sag:.3g} m; released when its weld force exceeds the breaking load, after which "
-    "the pair stays out of contact"
+    "integrity tier 2 fastener break (INT-030): fastening '{name}' built breakable: '{body}' welded to '{carrier}' in "
+    "place of the rigid joint '{joint}' by an implicit 6-DOF spring-damper at the held body's centre of mass, sized "
+    "for everything it holds at the reference configuration (composite M = {mass:.6g} kg, w = 2 pi {frequency:.0f} "
+    "Hz: k = M w^2 = {stiffness:.6g} N/m, c = 2 M w; rotational K = I w^2, C = 2 I w, I the composite inertia tensor "
+    "about the weld point); static sag under the composite's weight g / w^2 = {sag:.4g} m whatever M, and a load at "
+    "lever arm d turns it by at most g / (d w^2) (I >= M d^2); deflection added under the design load {design:.6g} N: "
+    "{design_sag:.3g} m, under the breaking load {breaking:.6g} N: {breaking_sag:.3g} m. Approximate: the composite "
+    "is taken at the reference configuration (a subtree that moves far changes the true inertia; a payload released "
+    "mid-run leaves the weld overdamped), and the weld is a {frequency:.0f} Hz element at the run's step (w h = "
+    "{wh:.3g} at 1 ms: the scheme damps it, its static deflection is the only resolved effect). Released when its "
+    "weld force exceeds the breaking load, after which the pair stays out of contact"
 )
 
 
@@ -79,11 +83,11 @@ def breaking_load(name: str, entry: BreakingRating) -> float:
 @dataclass(frozen=True)
 class Tier1Setup:
     """What the driver registers: the limits table (JSON), whether the party publishes model change requests
-    (`yield_offset`, the driver's wiring flag: yield, buckling collapse or fastener break) and the run's approximation
-    lines. Halting is the test case's field (rulings 4, 50), never this file's."""
+    (`publishes_requests`, the driver's wiring flag: yield, buckling collapse or fastener break) and the run's
+    approximation lines. Halting is the test case's field (rulings 4, 50), never this file's."""
 
     limits: str
-    yield_offset: bool
+    publishes_requests: bool
     approximations: tuple[str, ...]
 
 
@@ -397,23 +401,34 @@ def _fastenings(
 
 
 def break_lines(
-    model: Any, config: IntegrityConfig, table: Mapping[str, Any], design_load: float | None
+    model: Any,
+    config: IntegrityConfig,
+    table: Mapping[str, Any],
+    design_load: float | None,
+    native: Mapping[str, Any],
 ) -> tuple[str, ...]:
-    """One approximation line per breakable fastening: the weld's compliance against the rigid joint it replaces and
-    the static deflection it adds under the design load (the design's rated load times 1 + allowance times g, else
-    the held body's weight) and under the breaking load."""
-    bodies = {str(body.name): body for body in model.bodies}
+    """One approximation line per breakable fastening: the weld's gains as the native document's payload entry states
+    them (`payloads[].weld`, written by the build: `mechsim.builder.breakable.weld_gains`), its compliance against
+    the rigid joint it replaces and the static deflection it adds under the design load (the design's rated load times
+    1 + allowance times g, else the composite's weight) and under the breaking load."""
     fastenings = {str(fastening.name): fastening for fastening in model.fastenings}
     gravity = float(np.linalg.norm(np.asarray(model.gravity, dtype=np.float64)))
-    w = 2.0 * np.pi * WELD_FREQUENCY
+    entries = {int(entry["body"]): entry for entry in native.get("payloads", [])}
     lines: list[str] = []
     for record in table["fastenings"]:
         if record.get("breaking_load") is None:
             continue
         fastening = fastenings[str(record["name"])]
-        body = bodies[str(fastening.body_b)]
-        mass = float(body.mass)
-        stiffness = mass * w * w
+        weld = entries.get(int(record["weld"]), {}).get("weld")
+        if weld is None:
+            raise IntegrityError(
+                f"fastener break: fastening {record['name']!r}: the native document states no weld gains for "
+                f"{fastening.body_b!r}"
+            )
+        frequency = float(weld["frequency"])
+        w = 2.0 * np.pi * frequency
+        mass = float(weld["mass"])
+        stiffness = float(weld["stiffness"])
         design = mass * gravity
         if design_load is not None:
             design = design_load
@@ -422,14 +437,16 @@ def break_lines(
                 name=record["name"],
                 body=fastening.body_b,
                 carrier=fastening.body_a,
-                frequency=WELD_FREQUENCY,
                 joint=fastening.joint,
-                stiffness=stiffness,
                 mass=mass,
+                frequency=frequency,
+                stiffness=stiffness,
+                sag=gravity / (w * w),
                 design=design,
                 design_sag=design / stiffness,
                 breaking=float(record["breaking_load"]),
                 breaking_sag=float(record["breaking_load"]) / stiffness,
+                wh=w * 1e-3,
             )
         )
     return tuple(lines)
@@ -492,7 +509,7 @@ class Tier1Service:
         residual = config.buckling_collapse()
         if residual is not None:
             approximations = (*approximations, BUCKLING_COLLAPSE_RULE.format(r=residual))
-        approximations = (*approximations, *break_lines(model, config, table, design_load(design)))
+        approximations = (*approximations, *break_lines(model, config, table, design_load(design), native))
         return Tier1Setup(
             json.dumps(table, sort_keys=True),
             requests_enabled(config),

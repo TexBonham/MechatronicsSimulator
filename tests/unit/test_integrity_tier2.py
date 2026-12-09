@@ -8,9 +8,10 @@ import json
 import math
 from typing import Any
 
+import numpy as np
 import pytest
 
-from mechsim.builder.breakable import breakable_fastenings
+from mechsim.builder.breakable import breakable_fastenings, held_composite, weld_gains
 from mechsim.builder.result import BuildError
 from mechsim.integrity.config import IntegrityConfig, parse_config
 from mechsim.integrity.plugin import IntegrityError
@@ -63,7 +64,11 @@ def bolted_model() -> PhysicsModel:
 
 
 def native_with(model: PhysicsModel, payloads: dict[str, str]) -> dict[str, Any]:
+    """The prepared document with each weld's build gains written into its payload entry, as the driver does."""
     document: dict[str, Any] = json.loads(prepare_model(model, None, 1e-3, payloads).model_json)
+    names = [str(body.name) for body in model.bodies]
+    for entry in document["payloads"]:
+        entry["weld"] = weld_gains(model, names[int(entry["body"])], payloads)
     return document
 
 
@@ -174,6 +179,79 @@ def test_a_fastening_that_cannot_be_built_breakable_is_a_build_error() -> None:
         breakable_fastenings(PhysicsModel.model_validate(revolute), ["link_bolts"])
 
 
+def with_child(
+    model: PhysicsModel, name: str, parent: str, mass: float, offset: tuple[float, float, float]
+) -> dict[str, Any]:
+    data = model.model_dump(mode="json")
+    block = next(body for body in data["bodies"] if body["name"] == "block")
+    child = dict(block)
+    child["name"] = name
+    child["mass"] = f"{mass} kg"
+    child["parent"] = parent
+    child["joint"] = {
+        "name": f"{name}_mount",
+        "type": "fixed",
+        "position": [f"{value} m" for value in offset],
+        "orientation": [1.0, 0.0, 0.0, 0.0],
+    }
+    data["bodies"] = [*data["bodies"], child]
+    return data
+
+
+@pytest.mark.req("INT-030", "BLD-031")
+def test_the_weld_is_sized_for_the_composite_the_fastening_holds() -> None:
+    # Closed form: the block (2 kg, inertia I0 about its com, world-aligned frame at the reference configuration)
+    # holds a 7 kg child of the same I0 whose com sits d = (0.2, 0.1, 0) from the block's com in the block frame.
+    # M = 9 kg; I about the block's com (the weld point) = 2 I0 + 7 (|d|^2 E - d d^T) by the parallel axis theorem.
+    # Gains: k = M w^2, c = 2 M w, K = I w^2, C = 2 I w, w = 2 pi 1000 rad/s.
+    model = PhysicsModel.model_validate(with_child(bolted_model(), "load", "block", 7.0, (0.2, 0.1, 0.0)))
+    broken, welds = breakable_fastenings(model, ["block_bolts"])
+    block = next(body for body in model.bodies if body.name == "block")
+    i = block.inertia
+    own = np.array([[i.ixx, i.ixy, i.ixz], [i.ixy, i.iyy, i.iyz], [i.ixz, i.iyz, i.izz]], dtype=np.float64)
+    d = np.array([0.2, 0.1, 0.0])
+    expected = 2.0 * own + 7.0 * (float(d @ d) * np.eye(3) - np.outer(d, d))
+    mass, inertia, names = held_composite(broken, "block", welds)
+    assert mass == pytest.approx(9.0, rel=1e-15)
+    assert inertia == pytest.approx(expected, rel=1e-12, abs=1e-15)
+    assert names == ("block", "load")
+    w = 2.0 * math.pi * 1000.0
+    gains = weld_gains(broken, "block", welds)
+    assert gains["frequency"] == 1000.0
+    assert gains["mass"] == pytest.approx(9.0, rel=1e-15)
+    assert gains["stiffness"] == pytest.approx(9.0 * w * w, rel=1e-15)
+    assert gains["damping"] == pytest.approx(18.0 * w, rel=1e-15)
+    assert np.array(gains["rotational_stiffness"]).reshape(3, 3) == pytest.approx(w * w * expected, rel=1e-12)
+    assert np.array(gains["rotational_damping"]).reshape(3, 3) == pytest.approx(2.0 * w * expected, rel=1e-12)
+    # A body welded (a payload, or another breakable fastening's held body) to a body of the composite is in it; the
+    # weld's carrier side is not.
+    payload = PhysicsModel.model_validate(with_child(broken, "crate", "world", 3.0, (5.0, 0.0, 0.0)))
+    loaded, _, named = held_composite(payload, "block", {**welds, "crate": "load"})
+    assert loaded == pytest.approx(12.0, rel=1e-15)
+    assert named == ("block", "crate", "load")
+    assert held_composite(payload, "block", {**welds, "crate": "link"})[0] == pytest.approx(9.0, rel=1e-15)
+
+
+@pytest.mark.req("INT-030", "BLD-031")
+def test_a_payload_whose_mass_changes_sizes_the_weld_at_its_heaviest() -> None:
+    # The 3 kg crate welded to the block, a fault taking it to 5 kg: the weld holds the 2 kg block and the crate at
+    # its heaviest, M = 7 kg; its rotational tensor scales the crate's inertia by 5 / 3 as the engine's mass change.
+    model = PhysicsModel.model_validate(with_child(bolted_model(), "crate", "world", 3.0, (0.0, -1.0, 0.0)))
+    broken, welds = breakable_fastenings(model, ["block_bolts"])
+    carried = {**welds, "crate": "block"}
+    assert weld_gains(broken, "block", carried)["mass"] == pytest.approx(5.0, rel=1e-15)
+    assert weld_gains(broken, "block", carried, {"crate": 5.0})["mass"] == pytest.approx(7.0, rel=1e-15)
+    block = next(body for body in model.bodies if body.name == "block")
+    i = block.inertia
+    own = np.array([[i.ixx, i.ixy, i.ixz], [i.ixy, i.iyy, i.iyz], [i.ixz, i.iyz, i.izz]], dtype=np.float64)
+    # The crate (frame world-aligned like the block's) sits 1 m below the block's com along world y.
+    d = np.array([0.0, -1.0, 0.0]) - np.array([0.0, -0.3, 0.0])
+    expected = own + (5.0 / 3.0) * own + 5.0 * (float(d @ d) * np.eye(3) - np.outer(d, d))
+    _, inertia, _ = held_composite(broken, "block", carried, {"crate": 5.0})
+    assert inertia == pytest.approx(expected, rel=1e-12, abs=1e-15)
+    assert weld_gains(broken, "block", {**welds, "crate": "link"}, {"crate": 5.0})["mass"] == pytest.approx(2.0)
+
+
 # ===== Limits table and lines ===========================================
 
 
@@ -231,25 +309,32 @@ def test_a_listed_fastening_that_is_not_welded_or_not_in_the_model_is_an_error()
 
 @pytest.mark.req("INT-030")
 def test_the_approximation_line_states_the_weld_compliance_and_its_static_deflection() -> None:
-    # k = m w^2 with m = 2 kg, w = 2 pi 1000 rad/s: 7.896e7 N/m; under the 100 N breaking load 1.27e-6 m, under the
-    # design load (no design rule: the block's weight 2 kg * 9.81 m/s^2 = 19.62 N) 2.48e-7 m.
+    # The block holds nothing else, so the composite is the block: M = 2 kg, k = M w^2 with w = 2 pi 1000 rad/s:
+    # 7.896e7 N/m; under the 100 N breaking load 1.27e-6 m, under the design load (no design rule: the composite's
+    # weight 2 kg * 9.81 m/s^2 = 19.62 N) 2.48e-7 m = g / w^2.
     model = bolted_model()
     broken, welds = breakable_fastenings(model, ["block_bolts"])
     native = native_with(broken, welds)
     listed = config({"check": "fastener_break", "fastenings": {"block_bolts": {"breaking_load": "100 N"}}})
     table = limits_table(build_of(broken), broken, listed, views(), native)
-    stiffness = BLOCK_MASS * (2.0 * math.pi * 1000.0) ** 2
-    (line,) = break_lines(broken, listed, table, None)
-    assert line == (
+    w = 2.0 * math.pi * 1000.0
+    stiffness = BLOCK_MASS * w**2
+    (line,) = break_lines(broken, listed, table, None, native)
+    assert line.startswith(
         "integrity tier 2 fastener break (INT-030): fastening 'block_bolts' built breakable: 'block' welded to 'link' "
-        "by the implicit 6-DOF spring-damper critically damped at 1000 Hz in place of the rigid joint 'block_mount' "
-        f"(k = m w^2 = {stiffness:.6g} N/m, m = 2 kg the held body's own mass, w = 2 pi 1000 Hz); static deflection "
-        f"added under the design load 19.62 N: {19.62 / stiffness:.3g} m, under the breaking load 100 N: "
-        f"{100.0 / stiffness:.3g} m; released when its weld force exceeds the breaking load, after which the pair "
-        "stays out of contact"
+        "in place of the rigid joint 'block_mount' by an implicit 6-DOF spring-damper at the held body's centre of mass"
     )
-    (designed,) = break_lines(broken, listed, table, 50.0)
+    assert f"composite M = 2 kg, w = 2 pi 1000 Hz: k = M w^2 = {stiffness:.6g} N/m" in line
+    assert f"g / w^2 = {9.81 / w**2:.4g} m whatever M" in line
+    assert f"under the design load 19.62 N: {19.62 / stiffness:.3g} m" in line
+    assert f"under the breaking load 100 N: {100.0 / stiffness:.3g} m" in line
+    assert "the composite is taken at the reference configuration" in line
+    assert "w h = 6.28 at 1 ms" in line
+    (designed,) = break_lines(broken, listed, table, 50.0, native)
     assert f"under the design load 50 N: {50.0 / stiffness:.3g} m" in designed
+    bare = json.loads(prepare_model(broken, None, 1e-3, welds).model_json)
+    with pytest.raises(IntegrityError, match="states no weld gains for 'block'"):
+        break_lines(broken, listed, table, None, bare)
 
 
 @pytest.mark.req("INT-029", "INT-030")
@@ -259,7 +344,7 @@ def test_the_setup_publishes_requests_and_names_each_rule() -> None:
     collapse = config({"check": "buckling_collapse", "residual_stiffness_fraction": 0.25})
     setup = Tier1Service(config=collapse)(build_of(model), model, native)
     assert setup is not None
-    assert setup.yield_offset
+    assert setup.publishes_requests
     assert any(line.startswith("integrity tier 2 buckling collapse (INT-029)") for line in setup.approximations)
     assert "r k = 0.25 k" in setup.approximations[0]
     assert Tier1Service(config=config())(build_of(model), model, native) is None
@@ -279,16 +364,16 @@ def test_int_029() -> None:
 
 @pytest.mark.req("INT-030")
 def test_int_030() -> None:
-    """A tier 2 fastener break shall disable that fastener's constraint for the rest of the run: the listed fastening
+    """A tier 2 fastener break shall release that fastening's weld for the rest of the run: the listed fastening
     is built as a releasable weld, the table names it, the run states its compliance."""
     model = bolted_model()
     broken, welds = breakable_fastenings(model, ["block_bolts"])
     native = native_with(broken, welds)
-    assert native["payloads"] == [{"body": 1, "carrier": 0}]
+    assert [(entry["body"], entry["carrier"]) for entry in native["payloads"]] == [(1, 0)]
     listed = config({"check": "fastener_break", "fastenings": {"block_bolts": {"breaking_load": "100 N"}}})
     setup = Tier1Service(config=listed)(build_of(broken), broken, native)
     assert setup is not None
-    assert setup.yield_offset
+    assert setup.publishes_requests
     assert json.loads(setup.limits)["fastenings"][0]["breaking_load"] == 100.0
     assert len(setup.approximations) == 1
 

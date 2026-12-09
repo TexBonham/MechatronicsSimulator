@@ -29,10 +29,12 @@ check rules rows "Tier 1 party" to "Tier 2 fastener break".
 - Yielded springs (INT-028): the party applies its own requests to `MemberState::offsets` at the start of its next step (physics applied them before that step), and reads stress from the elastic rotation.
 - Buckling collapse (INT-029): compression strictly over `critical_load(m)` at or after the evaluation start, member
   not flagged: one `SpringStiffness` r k request per node spring (`first_spring` + j), once per member; the party
-  applies its own stiffness requests to the member's `node_stiffness` at the start of its next step.
+  applies its own stiffness requests to the member's `node_stiffness` at the start of its next step. The lumped chain buckles below P_cr (ENG-042: 0.98721 pinned, 0.99679 cantilever, 0.94964 clamped at N = 8): in that
+  window a member bows and stress reads the bending, but no collapse fires before P_cr (int.md, Tier 2 buckling collapse).
 - Fastener break (INT-030): a fastening with `weld` reads the weld force; with `breaking_load`, its magnitude strictly
   over it at or after the evaluation start, no flagged held member: one `LoadReleased` request of the weld body, once
-  per weld (`released_`). Order per tick: members (collapse, then yield), then fastenings.
+  per weld (`released_`); a breaking load without a weld (a table built in code, past `parse_limits`) throws `LimitsError`
+  naming the fastening at that tick. Order per tick: members (collapse, then yield), then fastenings.
 - Carried loads per member are read from the previous tick's outputs (the engine places the pair at the step's start); the first tick uses its own.
 - No unordered containers, threads or wall clock.
 
@@ -49,7 +51,7 @@ check rules rows "Tier 1 party" to "Tier 2 fastener break".
 | Limits table | tests/test_integrity_party.cpp | 951 |
 | Validity from a neutral source (rulings 75, 79; INT-026) | tests/test_integrity_party.cpp | 1087 |
 | Own weight under a carried couple (ruling 79; INT-005) | tests/test_integrity_party.cpp | 1180 |
-| Fixtures | tests/test_integrity_tier2.cpp | 39 |
-| Buckling collapse (INT-029) | tests/test_integrity_tier2.cpp | 178 |
-| Fastener break (INT-030) | tests/test_integrity_tier2.cpp | 359 |
-| Limits table (INT-029, INT-030) | tests/test_integrity_tier2.cpp | 557 |
+| Fixtures | tests/test_integrity_tier2.cpp | 41 |
+| Buckling collapse (INT-029) | tests/test_integrity_tier2.cpp | 180 |
+| Fastener break (INT-030) | tests/test_integrity_tier2.cpp | 426 |
+| Limits table (INT-029, INT-030) | tests/test_integrity_tier2.cpp | 624 |
