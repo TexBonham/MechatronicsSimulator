@@ -42,16 +42,14 @@ expectations; a compiler-dependent EPA test). Landing 5 (f8756df, 2026-12-09 17:
 every job green): E15 with E15b (a consistent Free-joint update on the default tier, ENG-011: the linear velocity
 transported by the step's rotation, the position moved with the end rotation; shipped statuses unchanged), E11f
 with E11g (the static start's neutrality in the constrained tangent, ENG-054: G16 from 1 to 20 kg in 9 to 14
-solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Landing 6 (589f5cd, 2026-12-09 20:35 UTC: `wip/06-land6` verified at 561432e by all three workflows,
+every job green): E13 with E13b and E13c (air drag, ENG-053, DES-048, DES-049, BLD-042, TST-050; every default
+coefficient, Reynolds range and the rope diameter labelled placeholder, not sourced), M1 with M1b (line endings
+in every file writer through one helper, INV-021; the `long` label rule, TST-049; the I6 tolerance's derivation),
+A3 with A3b and A3c (ADR 0019, the Renode transport, Proposed), and two integration fixes. Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 19:10 UTC): landing 6 (`wip/06-land6` at 561432e = the round branch plus E13 with E13b and
-E13c, air drag, 67a300f; M1 with M1b, aa5df4c; A3 with A3b and A3c, ADR 0019 Proposed, 986f889; each accepted; two
-integration fixes: the drag field's row renumbered TST-050 against M1's TST-049, and the adapter's supported
-element count raised to 22 for drag; verified on the container: 628 fast C++ tests with only that stale count
-failing before its fix, unit and invariant tiers 5044 passed and 68 xfail, acceptance and reference fast tier 215
-passed and 11 xfail, lint, format, types, imports and traceability clean; the workflows on that head are pending
-and land it). P2b (wip/06-p2b dc3e995: accepted; G3's step 29 percent fewer instructions, recordings
+In flight (2026-12-09 20:35 UTC): P2b (wip/06-p2b dc3e995: accepted; G3's step 29 percent fewer instructions, recordings
 byte-identical, reproduced by the reviewer) with P2c (wip/06-p2b 1520de8: accepted; the adapter forwards the factored solve, G3's step 3.13 M
 instructions against 4.69 M before P2b; a read of a never-computed factorisation on provider copy, introduced by
 dc3e995 and reachable only from a test, fixed): landing 7 (`wip/06-land7` = landing 6's head plus P2b and P2c and the
@@ -65,7 +63,12 @@ strict expected failure); the hang point moved 3 cm in +y to clear G7's worst sw
 contact remains; the reference designs are release designs; ACC-038 compares the stepper model with its catalog
 curve, 75 to 600 rpm within 0.0012 N m, 900 rpm a strict expected failure. One status change: G15's
 `settled_deflection_rail_y` fails, its closed-form target assuming the load at the trolley's joint, now 3 cm away:
-the target is to be re-derived, not moved. X1b, the one baseline regeneration, follows the review). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+the target is to be re-derived, not moved. Review: accept with fixes, three majors: the evaluation starts were
+derived from an extrapolated transient while the lift brake's 30 ms release hands the load over at tick 33 in
+every case; G15's failure is not only a stale target: the node deflections fit the carried couple (1.690 N m, the
+load 3 cm off the joint) entering on the segment past the midspan hinge, about a 6 percent jump if the foot
+crosses the hinge by 48 micrometres, a possible ENG-052 finding; ACC-038 as built checks the stepper model against
+its own table. Fix round X1a2 running, brief `m4-x1a2.md`. X1b, the one baseline regeneration, follows). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
