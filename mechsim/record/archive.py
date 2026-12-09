@@ -109,6 +109,7 @@ class RunIdentity:
     design_file: bytes = b""
     test_case_file: bytes = b""
     physics_adapter: str = DEFAULT_PHYSICS_ADAPTER
+    physics_static_start: bool = False
 
     def __post_init__(self) -> None:
         for what, text in (("design name", self.design_name), ("test case id", self.test_case_id)):
@@ -269,6 +270,8 @@ def write_archive(
         attrs["seed"] = np.uint64(identity.seed)
         attrs["controller_mode"] = identity.controller_mode
         attrs["physics_adapter"] = identity.physics_adapter
+        if identity.physics_static_start:
+            attrs["physics_static_start"] = np.bool_(True)
         attrs["base_rate"] = _rate(recording.base_rate)
         attrs["physics_rate"] = _rate(identity.physics_rate)
         attrs["control_rate"] = _rate(identity.control_rate)
@@ -364,6 +367,7 @@ class RunArchive:
             design_file=self._file[_DESIGN_FILE][...].tobytes(),
             test_case_file=self._file[_TEST_CASE_FILE][...].tobytes(),
             physics_adapter=_text(attrs.get("physics_adapter", DEFAULT_PHYSICS_ADAPTER)),
+            physics_static_start=bool(attrs.get("physics_static_start", False)),
         )
         self.end = RunEnd(_text(attrs["end_outcome"]), int(attrs["end_time"]), int(attrs["end_ticks"]), fault)
         self.base_rate = _fraction(attrs["base_rate"])

@@ -86,6 +86,19 @@ struct CarriedRecord {
     std::vector<CarriedMemberRecord> members;
 };
 
+// Static start (ENG-054, PHY-038): requested by the document's `static_start` true, applied at the start of the first
+// engine step (after the first tick's inputs and drives), shared like the other records. coordinate is the engine's
+// label of the coordinate that moved most; largest_change is its change, m or rad; residual the largest balanced
+// generalized force left, N or N m.
+struct StaticStartRecord {
+    bool requested = false;
+    bool applied = false;
+    int iterations = 0;
+    double largest_change = 0.0;
+    std::string coordinate;
+    double residual = 0.0;
+};
+
 // Own-engine adapter (PHY-020, ADR 0013, ADR 0014): MultibodyProvider stepped by SemiImplicitEuler. load() parses
 // the engine model document mechsim/physics/native/translate.py writes into PreparedModel::neutral_model_json;
 // engine_artifact must be empty. Every engine error ends the run as AdapterError (PHY-009, invariant 7).
@@ -138,6 +151,8 @@ public:
     // The same deflections with the lag's stability, as a shared record: take it before PhysicsParty takes the
     // adapter, read it after the run.
     [[nodiscard]] std::shared_ptr<const CarriedRecord> carried_record() const;
+    // The static start of this load (ENG-054): requested, then applied by the first step(); reset by each load.
+    [[nodiscard]] std::shared_ptr<const StaticStartRecord> static_start_record() const;
 
 private:
     struct Engine;
@@ -154,6 +169,7 @@ private:
     std::shared_ptr<DrivenSchemeDecayRecord> decay_record_ = std::make_shared<DrivenSchemeDecayRecord>();
     std::shared_ptr<EfficiencyDampingRecord> efficiency_record_ = std::make_shared<EfficiencyDampingRecord>();
     std::shared_ptr<CarriedRecord> carried_record_ = std::make_shared<CarriedRecord>();
+    std::shared_ptr<StaticStartRecord> static_start_record_ = std::make_shared<StaticStartRecord>();
     kernel::PhysicsOutputs empty_;
 };
 

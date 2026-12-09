@@ -18,7 +18,7 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 ## Archive layout (format version 2; reader accepts 1 and 2)
 
 - Root attrs: format, format_version, design_name/version/source_hash, test_case_id/hash, seed (uint64),
-  controller_mode, physics_adapter (`mujoco`, `native`; absent reads `mujoco`, TST-040; new runs write `native` only), base/physics/control_rate (int64 [num, den]), repository_commit, tool_version, end_outcome,
+  controller_mode, physics_adapter (`mujoco`, `native`; absent reads `mujoco`, TST-040; new runs write `native` only), physics_static_start (bool, written only when true; absent reads false; PHY-038, TST-048), base/physics/control_rate (int64 [num, den]), repository_commit, tool_version, end_outcome,
   end_time, end_ticks, fault_party/time/cause on run_error, `series` (canonical names).
 - `time/tick`, `time/seconds`, `physics/...`, `signals/{pins,rails,actuator_efforts}/<name>` (group attr `names`),
   `controller/state` (index into `controller/state_names`), `events` (row, tick, seconds, source, kind, detail),

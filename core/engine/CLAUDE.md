@@ -21,6 +21,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
+| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, scale }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 1e-2 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054) |
 
 ## DynamicsProvider hooks
 
@@ -90,6 +91,13 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 = g F, the torque the shaft must supply along its + axis (PHY-033; `couple()` keeps the applied sign -g F internally);
 `power_flow` not for per-step energy bookkeeping. Slip offsets move only in `step()`.
 
+Static start (ENG-054, brief M4-E11, `src/static_start.cpp`): `static_start(state)` moves state to the static
+equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
+(H + s^2 K) w = s (f - c) at v = 0 through `solve_constraints`, dq = s w, accepted when the trapezoid energy change is
+negative (s doubles), else s quarters; carried loads at each iterate's static value while `carried_ready_` is false;
+dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
+`SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
+Not called by `step()`: a run without it is bit-identical.
 Members (ENG-030): `outputs().members` per `model.members`, support-on-member wrench at x = 0 and x = L, moments about
 the end point, member root frame axes, from the step's start state like `joints`.
 Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at
@@ -204,10 +212,11 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Construction | src/multibody_provider.cpp | 304 |
 | Kinematics | src/multibody_provider.cpp | 399 |
 | Dynamics | src/multibody_provider.cpp | 471 |
-| Transmissions | src/multibody_provider.cpp | 712 |
-| Constraints | src/multibody_provider.cpp | 864 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1100 |
-| Inputs and outputs | src/multibody_provider.cpp | 2380 |
+| Transmissions | src/multibody_provider.cpp | 720 |
+| Constraints | src/multibody_provider.cpp | 886 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1134 |
+| Static start | src/static_start.cpp | 15 |
+| Inputs and outputs | src/multibody_provider.cpp | 2430 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
 | Loaded frequency and carried drive | tests/test_carried_validity.cpp | 465 |

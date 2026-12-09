@@ -28,6 +28,7 @@
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "mechsim/engine/state.hpp"
+#include "mechsim/engine/static_start.hpp"
 #include "mechsim/engine/step_config.hpp"
 #include "mechsim/engine/transmission.hpp"
 
@@ -394,6 +395,7 @@ struct NativeAdapter::Engine {
     std::shared_ptr<DrivenSchemeDecayRecord> scheme_decay;       // joint order, largest over the run
     std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, sums (E9)
     std::shared_ptr<CarriedRecord> carried;                      // per member, deflection and lag (ENG-052)
+    std::shared_ptr<StaticStartRecord> static_start;             // ENG-054: requested, applied by the first step
 };
 
 namespace {
@@ -498,6 +500,8 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     e->efficiency_damping = efficiency_record_;
     carried_record_->members.clear();
     e->carried = carried_record_;
+    *static_start_record_ = StaticStartRecord{};
+    e->static_start = static_start_record_;
     e->rate = physics_rate;
     try {
         const json::Value doc = json::Value::parse(prepared.neutral_model_json);
@@ -509,6 +513,9 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
             if (e->substeps < 1) {
                 throw json::ParseError("substeps: at least 1 engine step per adapter step");
             }
+        }
+        if (doc.has("static_start")) {
+            e->static_start->requested = doc.at("static_start").boolean("static_start");
         }
         e->h = static_cast<double>(physics_rate.denominator()) /
                (static_cast<double>(physics_rate.numerator()) * static_cast<double>(e->substeps));
@@ -1179,6 +1186,16 @@ void NativeAdapter::step() {
                 apply_inputs(e, e.inputs);
             }
             set_substep_rests(e, sub);
+            if (e.static_start->requested && !e.static_start->applied) {
+                const eng::StaticStartResult start = provider.static_start(e.state);
+                e.static_start->applied = true;
+                e.static_start->iterations = start.iterations;
+                e.static_start->largest_change = start.largest_change;
+                e.static_start->residual = start.residual;
+                if (start.coordinate >= 0) {
+                    e.static_start->coordinate = provider.coordinate_label(start.coordinate);
+                }
+            }
             e.last_health = provider.step(*e.integrator, e.state);
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "engine: " + error.cause());
@@ -1382,6 +1399,8 @@ std::vector<DrivenSchemeDecay> NativeAdapter::driven_scheme_decay() const {
 }
 
 std::shared_ptr<const DrivenSchemeDecayRecord> NativeAdapter::scheme_decay_record() const { return decay_record_; }
+
+std::shared_ptr<const StaticStartRecord> NativeAdapter::static_start_record() const { return static_start_record_; }
 
 std::shared_ptr<const EfficiencyDampingRecord> NativeAdapter::efficiency_damping_record() const {
     return efficiency_record_;

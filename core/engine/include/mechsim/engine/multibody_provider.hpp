@@ -4,6 +4,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include "mechsim/engine/contact.hpp"
@@ -12,6 +13,7 @@
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/spatial.hpp"
 #include "mechsim/engine/state.hpp"
+#include "mechsim/engine/static_start.hpp"
 #include "mechsim/engine/step_health.hpp"
 #include "mechsim/engine/transmission.hpp"
 
@@ -184,6 +186,12 @@ public:
     [[nodiscard]] Eigen::MatrixXd carried_mass_matrix(const Eigen::VectorXd& q) const;
 
     StepHealth step(Integrator& integrator, State& state);
+    // Static start (ENG-054, static_start.hpp): moves state to the static equilibrium of its pose with the model, the
+    // pending inputs and the joint drives as they stand, v = 0, t unchanged. Throws SolverNonConvergenceError naming
+    // the coordinate with the largest residual when it does not converge, leaving state as it was.
+    StaticStartResult static_start(State& state);
+    // "body b (name) dof d (velocity index i)" for a velocity index, as the static start's error names it.
+    [[nodiscard]] std::string coordinate_label(Eigen::Index dof) const;
     [[nodiscard]] const MultibodyOutputs& outputs() const noexcept;
 
     struct Kinematics;
@@ -211,6 +219,9 @@ private:
                                                  DynamicsTerms& terms) const;
     void add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     struct RopePoint;
+    struct StaticTrial;
+    [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step);
+    [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;
     [[nodiscard]] RopePoint rope_point(const Kinematics& kin, Eigen::Index body, const Eigen::Vector3d& local,
                                        bool jacobian) const;
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;

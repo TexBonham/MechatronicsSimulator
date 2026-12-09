@@ -888,13 +888,18 @@
     },
     "PhysicsSettings": {
       "additionalProperties": false,
-      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged.",
+      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its\nstart pose; false, the default, leaves the start unchanged.",
       "properties": {
         "adapter": {
           "const": "native",
           "default": "native",
           "title": "Adapter",
           "type": "string"
+        },
+        "static_start": {
+          "default": false,
+          "title": "Static Start",
+          "type": "boolean"
         },
         "substeps": {
           "default": 1,

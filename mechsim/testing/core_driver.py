@@ -57,6 +57,7 @@ from mechsim.physics.native.translate import (
     driven_mode_lines,
     efficiency_damping_lines,
     member_node_names,
+    static_start_lines,
     steps_before,
 )
 from mechsim.physics.neutral import PhysicsModel
@@ -670,7 +671,9 @@ class CoreDriver:
         step = float(1 / config.physics_rate)
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
-        prepared_native = prepare_native_model(model, self._starts, step, payloads, config.physics_substeps)
+        prepared_native = prepare_native_model(
+            model, self._starts, step, payloads, config.physics_substeps, static_start=config.physics_static_start
+        )
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
@@ -708,6 +711,7 @@ class CoreDriver:
         decay_record = adapter.scheme_decay_record()
         efficiency_record = adapter.efficiency_damping_record()
         carried_record = adapter.carried_record()
+        static_record = adapter.static_start_record()
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
@@ -793,6 +797,8 @@ class CoreDriver:
         if end.at_tick is not None and end.at_tick <= end.max_tick:
             reason = "end_time"
         notes: tuple[str, ...] = fitting_lines
+        if static_record is not None:
+            notes = (*notes, *static_start_lines(static_record.values()))
         if tier1 is not None and self.integrity_trace is not None:
             notes = (*notes, *trace_notes(tier1.limits, self.integrity_trace))
         if report.end_reason == core.EndReason.party_state:
@@ -1184,6 +1190,7 @@ class RecordArchiver:
             design_file=design_file,
             test_case_file=_case_file(metadata.case_hash, self._candidates()),
             physics_adapter=metadata.physics_adapter,
+            physics_static_start=metadata.physics_static_start,
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"

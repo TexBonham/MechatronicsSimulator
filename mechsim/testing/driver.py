@@ -47,6 +47,7 @@ class RunConfig:
     dry: bool = False
     physics_adapter: str = "native"
     physics_substeps: int = 1
+    physics_static_start: bool = False
 
 
 @dataclass(frozen=True)
@@ -204,6 +205,7 @@ class RunMetadata:
     variation: tuple[tuple[str, str], ...] | None = None
     integrity: IntegrityResults | None = None
     physics_adapter: str = "native"
+    physics_static_start: bool = False
 
 
 class Archiver(Protocol):

@@ -74,6 +74,7 @@ from mechsim.testing.schema import (
     DEFAULT_PHYSICS_ADAPTER,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
+    STATIC_START_SETTING,
     SUITE_FILE,
     Case,
     DesignRef,
@@ -314,6 +315,15 @@ def _binding_text(value: str | dict[str, str]) -> str:
     return json.dumps(value, sort_keys=True)
 
 
+def _static_start_value(text: str, case_path: Path) -> bool:
+    """`--set physics.static_start=` takes `true` or `false` exactly (TST-048); anything else names the field."""
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    raise RunnerError(f"{case_path}: {STATIC_START_SETTING}: {text!r} is not true or false")
+
+
 def prepare(
     case_path: Path,
     bindings: Mapping[str, str] | None = None,
@@ -327,6 +337,7 @@ def prepare(
     first; each applied override is listed in the prepared bindings, so the archive records it."""
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
+    static_start = given_all.pop(STATIC_START_SETTING, None)
     given, given_instances = split_instance_values(given_all)
     raw_case = _plain(case_path, "test case")
     written = _validate_case(raw_case, case_path)
@@ -335,6 +346,11 @@ def prepare(
         if not isinstance(physics, dict):
             physics = {}
         raw_case["physics"] = {**physics, "adapter": adapter}
+    if static_start is not None:
+        physics = raw_case.get("physics")
+        if not isinstance(physics, dict):
+            physics = {}
+        raw_case["physics"] = {**physics, "static_start": _static_start_value(static_start, case_path)}
     design_path = designs_root / written.design.name / "design.yaml"
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
@@ -444,6 +460,7 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         dry=dry,
         physics_adapter=case.physics.adapter,
         physics_substeps=case.physics.substeps,
+        physics_static_start=case.physics.static_start,
     )
 
 
@@ -740,6 +757,7 @@ def run_case(
         variation=variant.variation,
         integrity=integrity,
         physics_adapter=adapter,
+        physics_static_start=case.physics.static_start,
     )
     archive: Path | None = None
     identity: RunIdentity | None = None

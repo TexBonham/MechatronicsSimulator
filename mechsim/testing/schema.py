@@ -243,6 +243,7 @@ DEFAULT_PHYSICS_ADAPTER: PhysicsAdapterName = NATIVE_ADAPTER
 PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
+STATIC_START_SETTING = "physics.static_start"
 
 
 def adapter_refusal(adapter: str) -> str | None:
@@ -262,10 +263,12 @@ class PhysicsSettings(StrictModel):
     """The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only
     one since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming
     the retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the
-    control tick unchanged."""
+    control tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its
+    start pose; false, the default, leaves the start unchanged."""
 
     adapter: PhysicsAdapterName = DEFAULT_PHYSICS_ADAPTER
     substeps: int = Field(default=1, ge=1)
+    static_start: bool = False
 
     @field_validator("adapter", mode="before")
     @classmethod
