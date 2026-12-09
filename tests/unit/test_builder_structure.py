@@ -371,10 +371,13 @@ def test_rope_to_a_case_payload_is_noted_and_not_emitted() -> None:
     result = _build(gantry(), rigid_members=True)
     assert result.physics is not None
     assert result.physics.ropes == ()
-    assert result.notes == (
+    assert result.notes[0] == (
         "rope 'payload_rope': its to end is case payload 'payload'; not emitted until the case places the payload "
-        "(BLD-032)",
+        "(BLD-032)"
     )
+    # The design's rope declares drag since brief M4-X1a: its default coefficient's note follows (BLD-042).
+    assert len(result.notes) == 2
+    assert result.notes[1].startswith("rope 'payload_rope': drag coefficient 1.2 (rope, BLD-042")
 
 
 @pytest.mark.req("BLD-032", "BLD-039", "DES-050")

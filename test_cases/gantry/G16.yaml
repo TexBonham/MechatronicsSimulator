@@ -8,8 +8,8 @@
 # at the recorded shaft speed less the recorded shaft load torque, minimum and its time; brief M3-X2e). Their limits
 # are the physics, not tuning: a sizing case passes when no motor loses a step (the final count is 0 within a quarter
 # step, half a step identifying a whole count uniquely) and every margin stays positive. Both judge the span between
-# rest samples from the last rest at or before `integrity.evaluate_from` (1 s since brief M3-GV, 9 s before) to the final sample (ruling 93): the
-# lift belt starts unstretched and its release transient is milestone 4's static start, so the steps lost and the
+# rest samples from the last rest at or before `integrity.evaluate_from` (70 ms since brief M4-X1a, derived there; 1 s, 9 s before) to the final sample (ruling 93): the
+# lift belt started unstretched until the static start (brief M4-X1a, TST-048), so the steps lost and the
 # least margin before that rest are a before-span note per motor in the report, not a verdict. The acceptance test keeps the a-priori demand below as its cross-check (ACC-031).
 #
 # Timeline (gantry team limits 2026-11-11: 0.05 m/s^2 ramps, 0.1 m/s cruise, 50 mm slow zones at 0.05 m/s; homing
@@ -39,8 +39,19 @@ design:
   version: 0.1.0
 controller_mode: native
 seed: 16
+physics:
+  static_start: true
 integrity:
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start), so the
+  # earliest start is two physics steps, 2 ms; at the second step the coordinates jump to the solved pose and the lift
+  # drive answers the jump, measured on the lift shaft's drive torque relative to its solved value: nominal (rated
+  # 4.536 kg, 23HS22-2804S lift) +1.260 % at 3 ms, 0.180 % at 30 ms, one decade at about 35 ms; the lift sweep member
+  # (17HS19-2004S1, a softer detent: the shaft jumps 1.25e-4 rad against 6.64e-5) +1.147 % at 3 ms, 0.874 % at 10 ms,
+  # 0.592 % at 20 ms, 0.401 % at 30 ms, one decade at about 62 ms; the case's one start covers its sweep: 70 ms,
+  # before the lift's first homing microstep (72 ms), so the lift's span starts at rest at 70 ms and the x and y spans
+  # at their rest before homing (22 ms). Was 1 s (9 s before brief M3-GV), the release transient of the lift belt and
+  # rope; the before-span note now holds only this transient.
+  evaluate_from: 70 ms
 open_parameters:
   - name: payload_mass
     dimension: "[mass]"

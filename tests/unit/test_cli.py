@@ -391,7 +391,7 @@ FEA_MEMBER = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_n
 
 def _cantilever(path: Path) -> Path:
     text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
-    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     return path
 
 

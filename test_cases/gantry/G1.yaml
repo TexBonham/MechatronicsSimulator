@@ -11,6 +11,14 @@ design:
   version: 0.1.0
 controller_mode: native
 seed: 1
+physics:
+  static_start: true
+integrity:
+  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start); the
+  # earliest start is two physics steps, 2 ms, and it is set there: G1 never homes, so no driver is enabled and no
+  # drive answers the jump to the solved pose (measured: the lift shaft's torque stays at its solved value from 2 ms
+  # on). G1 had no start before (0 s).
+  evaluate_from: 2 ms
 open_parameters:
   - name: start_x
     dimension: "[length]"

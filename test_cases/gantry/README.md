@@ -3,22 +3,26 @@ milestone 2 shipped G1 to G11, G13 and G14 on the bridge, whose values of record
 `bridge_baselines/` (PHY-025); `suite.yaml` runs all of them; every open parameter has a placeholder default
 (DES-044) until the gantry team rules.
 
-## Evaluation start (TST-044, brief M3-X2)
+## Evaluation start (TST-044, TST-048, brief M4-X1a)
 
-One start for every case, derived once and not adjusted to any result: a native run starts from straight rails and
-the release rings for a few loaded time constants of the slowest rail, so integrity results (peaks, safety factors,
-tier 1 crossings, the validity flag, rope snap) count from five of them, rounded up to a whole second. Stiffness-
-proportional damping gives zeta = beta omega / 2 for every mode, so a member stated zeta_0 at its unloaded first mode
-omega_0 and realised zeta_r on its loaded mode has omega_c = omega_0 zeta_r / zeta_0 and time constant tau = 1 /
-(zeta_r omega_c) = zeta_0 / (zeta_r^2 omega_0). Re-derived by brief M3-GV from the sourced 2040 rails (zeta_0 = 0.02),
-from the figures every run prints (the case payload on its rope is not counted, so every case prints the same):
-rail_x f_0 = 902.104 Hz (omega_0 = 5668.09 rad/s), zeta_r = 0.00565055 (carried 1.68236 kg), omega_c = 1601.39
-rad/s, tau = 0.1105 s; rail_y f_0 = 400.379 Hz (omega_0 = 2515.66 rad/s), zeta_r = 0.00822979 (carried 0.917467 kg),
-omega_c = 1035.17 rad/s, tau = 0.1174 s, now the slowest. Five tau = 0.587 s: `integrity.evaluate_from: 1 s` in G2 to
-G16. G1 ends at 2 s and could now carry it; it has no `evaluate_from` field and none is added (the start is edited only
-where it is a case field). Before brief M3-GV (placeholder PETG rails, zeta_0 = 0.01, rail_x f_0 = 49.6973 Hz, zeta_r =
-0.0042905, tau = 1.740 s) the start was 9 s. What a case loses: integrity during its first second is not judged (the
-release transient); homing, the moves and the stops all count. Motion criteria keep their own windows.
+Every case starts static (`physics.static_start: true`, ENG-054, TST-048; brief M4-X1a): the first recorded row (1 ms)
+holds the start pose, the static solve precedes the second step, and the belts, the rails and the rope start carrying
+their static loads instead of being released from unstretched and straight (round 5 rulings 86, 87, 91: G16's rope
+peaked at 72.4 N in its first 0.1 s against 44.5 N static). Each case's `integrity.evaluate_from` is the earliest the
+static start allows, derived in the case's comment: at least two physics steps (2 ms, TST-048's minimum) and after the
+lift drive's answer to the jump to the solved pose has fallen by a decade, measured per case on the lift shaft's drive
+torque relative to its solved value (the x and y drives carry no static load and do not answer): 2 ms for G1 (no
+driver is enabled), 10 ms without a payload (+0.712 % at 3 ms, 0.007 % at 10 ms), 20 ms with 1 and 2 kg (G5, G7, G9),
+40 ms at the rated and the design load (G6, G12, G15; +1.26 to +1.31 % at 3 ms, one decade at 34 to 38 ms), 70 ms for
+G16, whose NEMA 17 lift sweep member has a softer detent (one decade at about 62 ms, before the lift's first homing
+microstep at 72 ms). No case needs a warm-up of its own. Above the rated load ruling 37 records a drop at the first
+tick after the solve (10 kg); G15's 5.2164 kg shows none. What a case loses: nothing but the first tens of
+milliseconds; homing, the moves and the stops count. Motion criteria keep their own windows.
+
+Before brief M4-X1a every case used one start, 1 s (9 s before brief M3-GV): five loaded time constants of the slowest
+rail's release from straight, derived from the sourced 2040 rails (zeta_0 = 0.02) and the figures every run prints:
+rail_x f_0 = 902.104 Hz, zeta_r = 0.00565055, tau = 0.1105 s; rail_y f_0 = 400.379 Hz, zeta_r = 0.00822979, tau = 1 /
+(zeta_r omega_c) = zeta_0 / (zeta_r^2 omega_0) = 0.1174 s, five tau = 0.587 s, rounded up.
 
 | Case | Requirements doc test | Criteria (spec rows) |
 |---|---|---|
@@ -41,6 +45,22 @@ release transient); homing, the moves and the stops all count. Motion criteria k
 
 Windows derive from the gantry team's values of 2026-11-11 (0.05 m/s^2, 0.1 m/s, 0.02 m/s homing, 10 cm homing travel,
 0.5 m workspace); each case header carries its derivation.
+
+## Static start, air drag and the hang point (brief M4-X1a)
+
+Every case starts static (above), the design states air (1.204 kg/m^3: payload box and rope drag, placeholders) and
+the lift hangs 3 cm off the trolley's centre in +y (design `lift_axis`; no frame-payload contact row remains: G16 had
+10341, G5 27406, G7 11573, G6 9813, G9 5011, G12 1190, G15 1082). Measured against the sixth integration head (the
+baseline is regenerated once by brief X1b): one status changes, G15 `settled_deflection_rail_y` pass -> fail (5.22723e-5
+-> 5.08644e-5 m against 5.2288134e-5 m within 2 percent): the closed-form target puts the carried load at the trolley's
+joint, the hang point now 3 cm along rail_y from it (a finding, `docs/gantry-team-inputs.md`; the target is not moved).
+The rope's largest tension in the first 0.1 s falls to its static load: G16 and G6 72.43 -> 46.60 N (static 45.64 N),
+G12 77.47 -> 47.06 N, G15 88.43 -> 54.06 N, G7 and G9 31.40 -> 20.53 N, G5 15.52 -> 10.34 N. G12 (no rub, as the
+diagnosis's gap copy): `move_swing_x` 0.012794 -> 0.012440 rad, `move_swing_y` 0.010480 -> 0.008911, `estop_swing_x`
+0.045535 -> 0.047703, `move_settle_x` 5.199 -> 5.159 s, `estop_settle_x` not settled (fails kept). G16's before-span
+notes hold only the start's transient (lift rest 0.07 s, x and y 0.059 s; NEMA 23 lift least margin 0.808 N m at
+0.033 s, NEMA 17 lift 0.0456 N m, no step lost before the span). G5 `lift_up_ignored` 0.86 -> 46 nm (pass). The
+largest belt efficiency ratio moves in the fourth digit (lift 0.07198 -> 0.07208); G1's lift line (0.3212) is gone.
 
 ## Sourced components (brief M3-GV, owner decision 4)
 

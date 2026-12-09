@@ -521,7 +521,9 @@ def test_the_gantry_passes_its_fail_rules() -> None:
 def test_the_gantry_tip_over_value_from_the_design_numbers() -> None:
     # The worst configuration puts y_axis at its upper limit; the footprint edge is y = 0.05 m and the combined centre
     # of mass lies inside the posts' x span, so the margin is 0.05 - sum(m y) / sum(m), masses read from the build
-    # (reviewer's hand figure: (0.684 + 3.130) / 37.387 = 0.1020 m, margin -0.0520 m).
+    # (reviewer's hand figure: (0.684 + 3.130) / 37.387 = 0.1020 m, margin -0.0520 m, with the payload hung under the
+    # trolley's centre; brief M4-X1a hangs the lift 0.03 m further in +y, which moves the lift carriage, the hook and
+    # the design load by 0.03 m: margin -0.0520 - 0.03 m_s / 37.387, m_s those masses).
     built = core_builder(prepare(G3).design)
     inputs = rule_inputs(built)
     assert inputs.design_load is not None
@@ -537,7 +539,10 @@ def test_the_gantry_tip_over_value_from_the_design_numbers() -> None:
     print(f"gantry tip-over: hand {expected!r} m, measured {row.value!r} m, total mass {total!r} kg")
     assert abs(row.value - expected) <= 1e-12
     assert abs(total - 37.387) <= 5e-4
-    assert abs(row.value - -0.0520) <= 5e-5
+    lifted = inputs.design_load + sum(
+        float(body.mass) for body in inputs.bodies if body.name in ("lift_carriage", "hook")
+    )
+    assert abs(row.value - (-0.0520 - 0.03 * lifted / 37.387)) <= 5e-5
     assert dict(row.detail)["y_axis"] == 0.5
 
 

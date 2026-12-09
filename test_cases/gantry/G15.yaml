@@ -22,7 +22,7 @@
 # and the member chains on them, the payload on its rope never; rail_x 0.01 / 0.00429 / 0.00429, rail_y 0.01 /
 # 0.00724 / 0.00724; M3-X1f printed 0.00341 and 0.00375 counting the payload). The run
 # starts with the rails straight (no static start); integrity, the engine's validity flag and the deflection criteria
-# count from 8 s; since M3-X2 integrity and the validity flag count from the suite's one evaluation start, 9 s (1 s since brief M3-GV)
+# count from 8 s; since M3-X2 integrity and the validity flag count from the suite's one evaluation start, 9 s (1 s from brief M3-GV; 40 ms since brief M4-X1a, the static start, derived at `evaluate_from`)
 # (`integrity.evaluate_from`, TST-044; derivation in README.md), the deflection criteria keep their 8 s windows.
 #
 # Oracles (item 1 of brief M3-X1d; E I and w of the calibrated chains: rail_x 64.087 N m^2, 51.641 N/m, 16 segments
@@ -84,10 +84,17 @@ seed: 15
 physics:
   adapter: native
   substeps: 10
+  static_start: true
 integrity:
   halt_on_crossing: false
   design_load_carried: true
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start), so the
+  # earliest start is two physics steps, 2 ms; at the second step the coordinates jump to the solved pose and the lift
+  # drive answers the jump, measured on the lift shaft's drive torque relative to its solved value: +1.307 % at 3 ms,
+  # 0.826 % at 10 ms, 0.429 % at 20 ms, 0.223 % at 30 ms (the 5.2164 kg design load; no drop of the kind ruling 37
+  # records above the rated load): 40 ms is past a tenth of the step (one decade, about 38 ms). Was 1 s, the rails'
+  # release from straight (README); the deflection criteria keep their own 8 s windows.
+  evaluate_from: 40 ms
 open_parameters:
   - name: design_load_mass
     dimension: "[mass]"

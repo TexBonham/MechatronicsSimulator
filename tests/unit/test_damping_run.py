@@ -76,7 +76,7 @@ def _boundary_run(tmp_path: Path, start: float, substeps: int) -> tuple[list[flo
     held-rope lines."""
     root = tmp_path / "designs"
     (root / "rope_spring").mkdir(parents=True)
-    text = SPRING.read_text(encoding="utf-8").replace('default: "-1 m"', 'default: "-1.1 m"')
+    text = SPRING.read_text(encoding="utf-8").replace("position: [0 m, -1 m, 0 m]", "position: [0 m, -1.1 m, 0 m]")
     text = text.replace("      mass: 1 kg", f"      mass: {HEAVY_BOB} kg")
     (root / "rope_spring" / "design.yaml").write_text(text, encoding="utf-8")
     case = tmp_path / "S9.yaml"
@@ -143,7 +143,8 @@ def gantry_lines(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, ...]:
     data["end"] = {"at": "0.005 s", "max_duration": "0.005 s"}
     data["commands"] = []
     data["faults"] = []
-    data.pop("integrity", None)
+    # The case starts static (TST-048): its earliest evaluation start is two physics steps, inside the 5 ms run.
+    data["integrity"] = {"evaluate_from": "2 ms"}
     directory = tmp_path_factory.mktemp("g15_short")
     case = directory / "G15.yaml"
     with case.open("w", encoding="utf-8") as stream:

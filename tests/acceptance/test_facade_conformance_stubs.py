@@ -642,7 +642,6 @@ def test_conformance_fea_import(ws: ClientConnection, session: Session) -> None:
     folder = session.root / "fea"
     folder.mkdir(exist_ok=True)
     text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
-    text = text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4")
     for name in ("design.yaml", "reference.yaml"):
         (folder / name).write_text(text, encoding="utf-8")
     member = "  - member: bar\n    load: 10 N\n    deflection: 5 mm\n    first_natural_frequency: 8 Hz\n"

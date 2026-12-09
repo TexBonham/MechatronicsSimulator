@@ -31,7 +31,7 @@ def _run(tmp_path: Path, start: str) -> tuple[list[str], tuple[str, ...]]:
     """`stretched_rope_run` of the tier 1 tests with the case's evaluation start set and rope snap on."""
     root = tmp_path / "designs"
     (root / "rope_spring").mkdir(parents=True)
-    text = SPRING.read_text(encoding="utf-8").replace('default: "-1 m"', 'default: "-1.1 m"')
+    text = SPRING.read_text(encoding="utf-8").replace("position: [0 m, -1 m, 0 m]", "position: [0 m, -1.1 m, 0 m]")
     (root / "rope_spring" / "design.yaml").write_text(text, encoding="utf-8")
     case = tmp_path / "S9.yaml"
     case.write_text(_with_start(start), encoding="utf-8")

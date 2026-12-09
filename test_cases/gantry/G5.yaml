@@ -20,6 +20,8 @@ design:
   version: 0.1.0
 controller_mode: native
 seed: 5
+physics:
+  static_start: true
 open_parameters:
   - name: homing_time
     dimension: "[time]"
@@ -104,7 +106,12 @@ end:
   at: 26 s
   max_duration: 26 s
 integrity:
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048, brief M4-X1a): the run starts static (ENG-054, physics.static_start), so the
+  # earliest start is two physics steps, 2 ms; at the second step the coordinates jump to the solved pose and the lift
+  # drive answers the jump, measured on the lift shaft's drive torque relative to its solved value: +1.073 % at 3 ms,
+  # 0.211 % at 10 ms, 0.020 % at 20 ms (the 1 kg payload): 20 ms is past a tenth of the step (one decade, about 13
+  # ms). Was 1 s, the rails' release from straight (README); no criterion here needs a warm-up of its own.
+  evaluate_from: 20 ms
 criteria:
   - name: lift_up_refused
     check: event
