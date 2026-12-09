@@ -3,6 +3,7 @@
 import copy
 import io
 import itertools
+import json
 import math
 import re
 import shutil
@@ -12,6 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 from ruamel.yaml import YAML
@@ -25,7 +27,7 @@ from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.scoring.score import CriterionResult, available_torque, score_run
 from mechsim.testing.core_driver import CoreDriver, core_services
-from mechsim.testing.runner import RunResult, Services, prepare, run_case, stepper_drives, sweep_runs
+from mechsim.testing.runner import RunResult, Services, Variant, prepare, run_case, stepper_drives, sweep_runs
 from mechsim.testing.schema import ROOT, ValueCriterion, load_suite_file
 from tests.conftest import CaseRuns
 
@@ -1102,6 +1104,102 @@ def test_acc_030(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None
         assert peak.measured * G15_FLAG_LIMIT / ratio < 0.01
 
 
+# The mirror case (brief M4-X1b item 2; ACC-030, ENG-052): G15 with the lift hung 3 cm off the trolley's centre in -y
+# instead of +y. ENG-052's couple share is mirror-symmetric (F with C_z at s and F with -C_z at L - s give mirrored
+# deflections), so the two settled rail_y readings (the largest node deflection, 14 s to 15 s mean) agree up to the
+# asymmetries that remain, each bounded before the mirror was run:
+# - the payload's residual swing: the y_axis reaction moment about the bending axis (world x) is C_0 + d(t) with the
+#   lift in +y and -(C_0 - d(t)) in -y, d the same in both (the same masses on the same drives under the same
+#   commands), so the window means differ in size by 2 mean(d), and the mean over any window of an oscillation of half
+#   range A is at most A (A from the +y run's window: (1.864 - 1.449) / 2 = 0.208 N m);
+# - the largest node deflection's slope in the couple's size, K_C, on the calibrated chain under ENG-052's share (8
+#   segments, (E I)_c = 0.98437444 E I, F = 60.215891 N at s = 0.250024 m: the couple on mid-span station's body, the
+#   largest node 0.28125 m with the lift in +y, 0.21875 m in -y): K_C = l / (E I)_c sum_j m_j G(x_n, x_j), m_j the
+#   moment of a unit couple at s at hinge x_j, G the deflection at the node per unit kink at x_j: 4.169e-7 m per N m;
+# - the foot: both runs put it at the same s, 24 micrometres past mid-span, not at s and L - s; a deflection's slope in
+#   the foot's position is at most (F L^2 / 16 + |C| L / 4) / (E I)_c = 3.742e-4 m/m (the largest rotation under a
+#   unit force and the largest moment under a unit couple, Maxwell's reciprocity; ENG-052's step bound), times
+#   |s_+ + s_- - L|.
+# So |u_+ - u_-| <= 2 K_C A + 3.742e-4 |s_+ + s_- - L| (about 1.9e-7 m, 0.36 percent; ENG-052's old share put the two
+# 7 percent apart), and, with the measured window couples, |u_+ - u_- - K_C (|C_+| - |C_-|)| <= 3.742e-4
+# |s_+ + s_- - L|.
+# The copy ends at 15 s: part (a) alone carries the window (the E-stop of part (b) dropped; the run to 15 s is
+# bit-identical to the full run's first 15 s, brief M4-X1b). The frame's two end-post boxes move 6 cm in -y with the
+# hang point: at the reference pose the mirrored lift carriage overlaps a post (BLD-022), and at home the payload box
+# would sit 3 cm inside it; moved, the posts keep the 3 cm the +y design has. The frame is welded to the world and
+# neither run records a contact, so the move changes no dynamics.
+G15_MIRROR_SLOPE_COUPLE = 4.169e-7
+G15_MIRROR_SLOPE_FOOT = 3.742e-4
+G15_MIRROR_HANG = "position: [0 m, 0.03 m, -0.65 m]"
+G15_MIRROR_POSTS = ("position: [0.05 m, 0 m, 0.6 m]", "position: [0.65 m, 0 m, 0.6 m]")
+G15_MIRROR_FAULT = "faults:\n  - kind: estop_press\n    target: estop\n    start: 16.5 s\n    duration: 1 s\n"
+G15_MIRROR_END = "end:\n  at: 22 s\n  max_duration: 22 s\n"
+
+
+def _g15_window(result: RunResult) -> tuple[float, float, float, int]:
+    """Over G15's settled window (14 s to 15 s): the mean and the half range of the y_axis reaction moment about world
+    x (the couple the trolley puts on rail_y), the mean y_axis coordinate (the foot) and the recorded contact rows."""
+    assert result.archive is not None
+    with h5py.File(result.archive, "r") as archive:
+        joints = [joint[0] for joint in json.loads(archive.attrs["meta_kinematics"])["joints"]]
+        times = np.asarray(archive["time/seconds"][...], dtype=np.float64)
+        moment = np.asarray(archive["physics/joints/reaction_moment"][...], dtype=np.float64)
+        positions = np.asarray(archive["physics/joint_positions"][...], dtype=np.float64)
+        contacts = int(archive["physics/contacts/body_a"].shape[0])
+    assert positions.shape[1] == len(joints)
+    inside = (times >= 14.0 - 1e-9) & (times <= 15.0 + 1e-9)
+    couple = moment[inside, joints.index("y_axis"), 0]
+    foot = positions[inside, joints.index("y_axis")]
+    return float(np.mean(couple)), float(np.max(couple) - np.min(couple)) / 2.0, float(np.mean(foot)), contacts
+
+
+@pytest.mark.req("ACC-030")
+@pytest.mark.req("ENG-052")
+@pytest.mark.long_run
+def test_acc_030_mirrored_hang_point(native_gantry: dict[str, tuple[RunResult, CoreDriver]], tmp_path: Path) -> None:
+    """G15's settled rail_y deflection with the lift hung 3 cm off the trolley's centre in +y (the design) and in -y (a
+    copy in the test's folder, the case unchanged but ended at 15 s) agrees within the bound derived above the test."""
+    plus, _ = native_gantry["G15"]
+    designs = tmp_path / "designs" / "gantry"
+    designs.mkdir(parents=True)
+    text = (ROOT / "designs" / "gantry" / "design.yaml").read_text(encoding="utf-8")
+    assert text.count(G15_MIRROR_HANG) == 1
+    text = text.replace(G15_MIRROR_HANG, "position: [0 m, -0.03 m, -0.65 m]")
+    for post in G15_MIRROR_POSTS:
+        assert text.count(post) == 1
+        text = text.replace(post, post.replace(" 0 m,", " -0.06 m,"))
+    (designs / "design.yaml").write_text(text, encoding="utf-8")
+    shutil.copy(ROOT / "designs" / "gantry" / "integrity.yaml", designs / "integrity.yaml")
+    case = G15_CASE.read_text(encoding="utf-8")
+    assert case.count(G15_MIRROR_FAULT) == 1
+    assert case.count(G15_MIRROR_END) == 1
+    case = case.replace(G15_MIRROR_FAULT, "").replace(G15_MIRROR_END, "end:\n  at: 15 s\n  max_duration: 15 s\n")
+    case_path = tmp_path / "G15.yaml"
+    case_path.write_text(case, encoding="utf-8")
+    driver = CoreDriver()
+    services = core_services(designs_root=tmp_path / "designs")
+    minus = run_case(case_path, replace(services, driver=lambda: driver), None, tmp_path / "out")
+    assert minus.report is not None, minus.score
+    assert not minus.report.errored, minus.report.error
+    u_plus = float(_criterion(plus, "settled_deflection_rail_y").measured)
+    u_minus = float(_criterion(minus, "settled_deflection_rail_y").measured)
+    couple_plus, swing, foot_plus, contacts_plus = _g15_window(plus)
+    couple_minus, _, foot_minus, contacts_minus = _g15_window(minus)
+    offset = abs(foot_plus + foot_minus - 0.5)
+    explained = G15_MIRROR_SLOPE_COUPLE * (abs(couple_plus) - abs(couple_minus))
+    bound = 2.0 * G15_MIRROR_SLOPE_COUPLE * swing + G15_MIRROR_SLOPE_FOOT * offset
+    print(
+        f"G15 mirror: settled rail_y +y {u_plus!r} m, -y {u_minus!r} m, difference {u_plus - u_minus!r} m against "
+        f"{bound!r} m; window couples {couple_plus!r} and {couple_minus!r} N m (half range {swing!r}), the couples' "
+        f"share of the difference {explained!r} m, residual {u_plus - u_minus - explained!r} m against "
+        f"{G15_MIRROR_SLOPE_FOOT * offset!r} m; feet {foot_plus!r} and {foot_minus!r} m"
+    )
+    assert (contacts_plus, contacts_minus) == (0, 0)
+    assert couple_plus > 0.0 > couple_minus
+    assert abs(u_plus - u_minus) <= bound
+    assert abs(u_plus - u_minus - explained) <= G15_MIRROR_SLOPE_FOOT * offset
+
+
 @pytest.mark.req("INV-014")
 @pytest.mark.parametrize("case", ["G12", "G15"])
 @pytest.mark.long_run
@@ -2050,7 +2148,10 @@ def test_sig_033_pull_out_follows_the_catalog_curve() -> None:
     / J), zeta = D / (2 sqrt(K J)) = 0.092, omega_d = omega sqrt(1 - zeta^2) = 1443 rad/s (the undamped ramp ring r /
     omega, the damping's lag r D / K shrinking it); backward Euler at omega h = 1.45 only damps it further. So the
     model pulls out between T_p - r / omega_d and T_p: 2.81e-3, 2.63e-3, 2.43e-3 and 1.49e-3 N m at the four speeds.
-    The bisection's bracket is under a tenth of each. Measured shortfalls 1.12e-3, 1.19e-3, 1.17e-3 and 0.72e-3 N m
+    The bisection's bracket is under a tenth of each; its lower end (a load held) is at least T_p - r / omega_d and its
+    upper end (a load lost) at most T_p plus the bisection's resolution, 1.26 / 2^14 = 7.7e-5 N m (brief M4-X1b: the
+    upper bound was T_p + r / omega_d, wider than the row).
+    Measured shortfalls 1.12e-3, 1.19e-3, 1.17e-3 and 0.72e-3 N m
     (0.40 to 0.48 of the bound), ten times smaller with a ten times slower ramp (brief M4-X1a2, the ring's signature).
     The graph's last point, 900 rpm, is its own test below."""
     for rpm, published in zip(PULL_OUT_SPEEDS_RPM[:-1], PULL_OUT_PUBLISHED[:-1], strict=True):
@@ -2150,7 +2251,7 @@ def _pull_out_compare(rpm: float, published: float) -> None:
     )
     assert high - low <= tolerance / 10.0
     assert published - tolerance <= low
-    assert high <= published + tolerance
+    assert high <= published + float(part.values["holding_torque"]) / 2.0**14
 
 
 def _pull_out_holds(
@@ -2345,11 +2446,59 @@ def test_acc_044() -> None:
     raise NotImplementedError
 
 
+ACC045_SUFFIXES = (".h5", ".integrity.json", ".load_case.csv", ".load_case.json")
+
+
+def _acc_045_run(out: Path, bindings: dict[str, str] | None, variant: Variant | None) -> tuple[RunResult, CoreDriver]:
+    driver = CoreDriver()
+    result = run_case(
+        GANTRY_CASES / "G1.yaml", replace(core_services(), driver=lambda: driver), bindings, out, variant=variant
+    )
+    assert result.report is not None, result.score
+    assert not result.report.errored, result.report.error
+    assert result.score.run is not None
+    assert result.archive is not None
+    return result, driver
+
+
+def _acc_045_files(result: RunResult) -> dict[str, bytes]:
+    assert result.archive is not None
+    stem = result.archive.with_suffix("")
+    return {suffix: Path(f"{stem}{suffix}").read_bytes() for suffix in ACC045_SUFFIXES}
+
+
+def _acc_045_values(driver: CoreDriver) -> dict[str, bytes]:
+    recording = driver.recording().recording
+    return {path: np.asarray(series.values).tobytes() for path, series in recording.series.items()}
+
+
 @pytest.mark.req("ACC-045")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_acc_045() -> None:
-    """Acceptance criterion 6: rerunning any case with the same seed shall give identical results."""
-    raise NotImplementedError
+def test_acc_045(tmp_path: Path) -> None:
+    """Acceptance criterion 6: rerunning any case with the same seed shall give identical results.
+
+    G1, the shortest gantry case (2 s, native, static start, integrity beside the archive), run twice with its own seed
+    into two folders: the archive's sha256 (the digest the baseline records per entry), every file written beside it,
+    every recorded series' values and every event, and the run report are identical, byte for byte. The comparison is
+    shown to see a change: the same case with another seed gives another archive (the seed is part of the run's
+    record), and with another start (open parameter start_x 0.1 -> 0.11 m) another recording."""
+    first, one = _acc_045_run(tmp_path / "first", None, None)
+    second, two = _acc_045_run(tmp_path / "second", None, None)
+    reseeded, _ = _acc_045_run(tmp_path / "reseeded", None, Variant(seed=2))
+    _, three = _acc_045_run(tmp_path / "moved", {"start_x": "0.11 m"}, None)
+    assert first.score.run is not None
+    assert second.score.run is not None
+    assert reseeded.score.run is not None
+    print(
+        f"ACC-045: G1 archive sha256 {first.score.run.archive_sha256} twice, seed 2 {reseeded.score.run.archive_sha256}"
+    )
+    assert first.score.run.archive_sha256 == second.score.run.archive_sha256
+    assert _acc_045_files(first) == _acc_045_files(second)
+    assert _acc_045_values(one) == _acc_045_values(two)
+    assert one.recording().recording.events == two.recording().recording.events
+    assert first.report == second.report
+    assert first.score.criteria == second.score.criteria
+    assert reseeded.score.run.archive_sha256 != first.score.run.archive_sha256
+    assert _acc_045_values(three) != _acc_045_values(one)
 
 
 # ===== PHY-016 ==============================================================

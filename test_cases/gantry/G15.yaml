@@ -196,10 +196,12 @@ criteria:
       start: 14 s
       end: 15 s
     comparison: within
-    # The calibrated chain's own static solution under the carried force and couple (brief M4-X1a2, derivation in
-    # README.md): the lift and the payload hang 3 cm along rail_y from the trolley's joint (brief M4-X1a), so the
-    # trolley's joint carries F = 60.215891 N at s = 0.25 m and a couple C = 1.6560697 N m, which ENG-052 shares onto
-    # the chain's nodes and segments by the lever rule; the largest node deflection, at 0.28125 m. Before: 5.2288134e-5
-    # m, the closed form with the load at the joint (brief M3-GV2); 7.384859e-4 m on the placeholder section.
-    target: 5.0891843e-5 m
+    # The closed form on the 2040 section, pinned-roller, with the load as it hangs (brief M4-X1b, derivation in
+    # README.md): own weight w, the force F = 60.215891 N and the couple C_z = -1.6560697 N m (the lift and the payload
+    # 3 cm along rail_y from the trolley's joint, brief M4-X1a) at mid-travel s = 0.25 m; the continuum's largest
+    # deflection over the span (at 0.25816 m; 5.2288134e-5 m at mid-span), the quantity the criterion's largest node
+    # deflection represents. Measured 5.29801e-5 m (+1.15 percent: the chain's lumping, README). Before: the
+    # calibrated chain under ENG-052's old couple share, 5.0891843e-5 m (brief M4-X1a2); the closed form with the load
+    # at the joint, 5.2288134e-5 m (brief M3-GV2); 7.384859e-4 m on the placeholder section.
+    target: 5.2378018e-5 m
     relative_limit: "0.02"
