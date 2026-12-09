@@ -2,18 +2,27 @@
 shapes anywhere in their joint ranges, against `min_clearance`.
 
 Pairs: a body with itself never; a pair joined directly by a joint (parent and child touch by construction) only when
-`include_jointed` lists it; pairs under `ignore` never. A shape outside the v1 contact scope (ADR 0002: primitives and
-convex hulls; a mesh) is an error naming the body, never skipped.
+`include_jointed` lists it; pairs under `ignore` never; a pair the design's contact model excludes
+(`contacts.exclusions`, an intended contact) never, unless `include_jointed` lists it. World shapes (the fixed
+environment) are not judged. Each pair left out for a stated reason leaves an unflagged report row (quantity
+`not_judged`): one per ignored or excluded pair, one with the count of jointed pairs, one with the count of world
+shapes. A shape outside the v1 contact scope (ADR 0002: primitives and convex hulls; a mesh) is an error naming the
+body, never skipped.
 
 Distance: the engine's narrow phase answers only whether two shapes touch (boolean GJK, then EPA for the depth), with
 no separation distance, and the rule must not cross the engine boundary (invariant 5), so the distance is computed
 here: GJK distance (Gilbert, Johnson, Keerthi 1988) on the shapes' cores, a sphere a point and a capsule a segment
 rounded by their radii, a box, a cylinder and a hull as they are. Each iteration's support point w in the direction
 -v gives the lower bound v . w / abs(v) on the distance (the Minkowski difference lies on the far side of the plane
-through w normal to v); iteration stops when abs(v) less that bound is within GJK_TOLERANCE and the bound is the value,
-so the distance is never read high. On polytopes the loop ends when w lies in the simplex, where the bound equals
-abs(v) to rounding. Rounded shapes subtract their radii from the core distance; a negative result is the penetration
-depth (exact while the cores stay apart). Cores that meet give zero with the detail `overlap` (no depth is known).
+through w normal to v); iteration stops when abs(v) less that bound is within GJK_TOLERANCE + GJK_RELATIVE_TOLERANCE
+times the pair's size (`pair_size`) and the bound is the value, so the distance is never read high. Near contact the
+direction of v carries rounding of about 1e-16 size / distance and abs(v) stops falling before that: the loop then
+returns the bound with the bounds' gap (`Separation.gap`, detail `distance_bound_gap`), an error only above
+GJK_GAP_LIMIT times the size. Rounded shapes subtract their radii from the core distance; a negative result is the
+penetration depth (exact while the cores stay apart). Cores within the stop tolerance of meeting give zero with the
+detail `overlap` (no depth is known). A cylinder's support takes its in-plane part from the direction's components on
+its own x and y axes, zero below CYLINDER_IN_PLANE of the direction's length (the cap centre then: every point of the
+disc supports it, and the dropped part lowers the support value by at most 1e-14 r).
 
 Joint ranges: the relative pose of a pair depends only on the joints on the tree path between the two bodies (below
 their common ancestor). A limited prismatic joint contributes its limits, its reference 0 when inside them and
@@ -32,7 +41,8 @@ together, so r is the one measured at the sample. Any other joint on the path th
 prismatic joint without both limits) is an error naming it. The configurations (the product of the per-joint sample
 counts) per pair are capped by `max_configurations`. Value per pair: the least bounded distance (m), detail the
 configuration where it occurs (a configuration where the cores meet before any other), `sampled_distance`,
-`between_samples_bound` and `overlap` (1) when the cores meet; flagged below `min_clearance` or on overlap."""
+`between_samples_bound` and `overlap` (1) when the cores meet; flagged below `min_clearance` or on overlap; when only
+the between-samples bound takes the value below `min_clearance` the note asks for finer sampling."""
 
 from __future__ import annotations
 
@@ -69,8 +79,10 @@ from mechsim.schema_base import StrictModel
 
 SHAPE_KINDS = ("sphere", "capsule", "box", "cylinder", "convex_hull")
 GJK_TOLERANCE = 1e-10
+GJK_RELATIVE_TOLERANCE = 1e-12
+GJK_GAP_LIMIT = 1e-6
 GJK_ITERATIONS = 256
-CORES_MEET = 1e-12
+CYLINDER_IN_PLANE = 1e-14
 WEIGHT_TOLERANCE = 1e-12
 BodyPair = Annotated[list[str], Field(min_length=2, max_length=2)]
 
@@ -169,12 +181,13 @@ class WorldShape:
                 point = _add(point, _scale(axis, _sign(_dot(d, axis)) * self.half[index]))
             return point
         if self.kind == "cylinder":
-            along = _dot(d, z)
-            point = _add(self.centre, _scale(z, _sign(along) * self.half_length))
-            radial = _sub(d, _scale(z, along))
-            norm = math.sqrt(_dot(radial, radial))
-            if norm > 0.0:
-                point = _add(point, _scale(radial, self.radius / norm))
+            point = _add(self.centre, _scale(z, _sign(_dot(d, z)) * self.half_length))
+            dx = _dot(d, self.axes[0])
+            dy = _dot(d, self.axes[1])
+            norm = math.hypot(dx, dy)
+            if norm > CYLINDER_IN_PLANE * math.sqrt(_dot(d, d)):
+                rim = _add(_scale(self.axes[0], dx), _scale(self.axes[1], dy))
+                point = _add(point, _scale(rim, self.radius / norm))
             return point
         best = self.vertices[0]
         for vertex in self.vertices[1:]:
@@ -195,6 +208,18 @@ class WorldShape:
         if self.kind == "box":
             points = tuple(self._corners())
         return max(axis_distance(point, origin, axis) for point in points)
+
+    def circumscribed(self) -> float:
+        """Radius of the least sphere about the shape's centre that holds the whole shape (core and rounding)."""
+        if self.kind == "sphere":
+            return self.radius
+        if self.kind == "capsule":
+            return self.half_length + self.radius
+        if self.kind == "box":
+            return math.sqrt(_dot(self.half, self.half))
+        if self.kind == "cylinder":
+            return math.hypot(self.radius, self.half_length)
+        return max(math.sqrt(_dot(offset, offset)) for offset in (_sub(v, self.centre) for v in self.vertices))
 
     def _corners(self) -> list[Vector]:
         out: list[Vector] = []
@@ -246,6 +271,7 @@ class Separation:
     distance: float
     overlap: bool
     weights: tuple[float, ...] = field(default_factory=tuple)
+    gap: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -326,6 +352,9 @@ def separation(a: WorldShape, b: WorldShape, generators: Sequence[Vector] = ()) 
                 weights.append(0.0)
         return _Point(point, tuple(weights))
 
+    size = pair_size(a, b, generators)
+    tolerance = GJK_TOLERANCE + GJK_RELATIVE_TOLERANCE * size
+    count = len(generators)
     first = support(_sub(b.centre, a.centre))
     if _dot(first.w, first.w) == 0.0:
         first = support((1.0, 0.0, 0.0))
@@ -333,21 +362,44 @@ def separation(a: WorldShape, b: WorldShape, generators: Sequence[Vector] = ()) 
     weights = [1.0]
     v = first.w
     lower = -math.inf
+    best = math.inf
+    best_state = _weights(simplex, weights, count)
     for _ in range(GJK_ITERATIONS):
         norm = math.sqrt(_dot(v, v))
-        if norm <= CORES_MEET:
-            return Separation(0.0, True, _weights(simplex, weights, len(generators)))
+        if norm <= tolerance:
+            return Separation(0.0, True, _weights(simplex, weights, count))
+        if norm >= best:
+            return _stalled(a, b, lower, best, size, best_state)
+        best = norm
+        best_state = _weights(simplex, weights, count)
         w = support(_scale(v, -1.0))
         lower = max(lower, _dot(v, w.w) / norm)
-        if norm - lower <= GJK_TOLERANCE:
+        if norm - lower <= tolerance:
             core = max(lower, 0.0)
-            return Separation(core - a.rounding - b.rounding, False, _weights(simplex, weights, len(generators)))
+            return Separation(core - a.rounding - b.rounding, False, best_state)
         simplex.append(w)
         v, simplex, weights = _closest(simplex)
-    raise IntegrityError(
-        f"design rule clearance: the distance between {a.body!r} ({a.kind}) and {b.body!r} ({b.kind}) did not "
-        f"converge within {GJK_ITERATIONS} iterations"
-    )
+    return _stalled(a, b, lower, best, size, best_state)
+
+
+def pair_size(a: WorldShape, b: WorldShape, generators: Sequence[Vector] = ()) -> float:
+    """The pair's size (m) the distance query's tolerances scale with: the larger shape's circumscribed radius about
+    its centre, plus the lengths of the sweep generators."""
+    swept = sum(math.sqrt(_dot(generator, generator)) for generator in generators)
+    return max(a.circumscribed(), b.circumscribed()) + swept
+
+
+def _stalled(
+    a: WorldShape, b: WorldShape, lower: float, upper: float, size: float, weights: tuple[float, ...]
+) -> Separation:
+    gap = upper - lower
+    if gap > GJK_GAP_LIMIT * size:
+        raise IntegrityError(
+            f"design rule clearance: the distance between {a.body!r} ({a.kind}) and {b.body!r} ({b.kind}) did not "
+            f"converge: the bounds stay {gap:.3g} m apart, above {GJK_GAP_LIMIT:g} of the pair's size {size:.6g} m"
+        )
+    core = max(lower, 0.0)
+    return Separation(core - a.rounding - b.rounding, False, weights, gap)
 
 
 def _weights(simplex: Sequence[_Point], weights: Sequence[float], count: int) -> tuple[float, ...]:
@@ -444,6 +496,14 @@ class _Worst:
     overlap: bool = False
 
 
+NOT_JUDGED = "not_judged"
+
+
+def _not_judged(subject: str, value: float, note: str) -> RuleRow:
+    """A line of the report for what the rule leaves out for a stated reason; never flagged."""
+    return RuleRow(subject, NOT_JUDGED, value, math.nan, False, (), note)
+
+
 class Clearance(DesignRule):
     name = "clearance"
     requirement = "INT-016"
@@ -473,16 +533,51 @@ class Clearance(DesignRule):
                     )
         included = {_pair_key(pair[0], pair[1]) for pair in parameters.include_jointed}
         ignored = {_pair_key(pair[0], pair[1]) for pair in parameters.ignore}
+        excluded = {_pair_key(pair[0], pair[1]) for pair in inputs.contact_exclusions}
         shaped = [body for body in inputs.bodies if len(body.shapes) > 0]
         rows: list[RuleRow] = []
+        skipped: list[RuleRow] = []
+        jointed_count = 0
         for first, second in itertools.combinations(shaped, 2):
             key = _pair_key(first.name, second.name)
+            subject = f"{first.name}/{second.name}"
             if key in ignored:
+                skipped.append(
+                    _not_judged(subject, math.nan, f"clearance: {subject} not judged: ignored by the design")
+                )
                 continue
-            if key in jointed and key not in included:
+            if key in included:
+                rows.append(self._pair(inputs.bodies, by_name, first, second, parameters))
+                continue
+            if key in excluded:
+                skipped.append(
+                    _not_judged(
+                        subject,
+                        math.nan,
+                        f"clearance: {subject} not judged: a contact exclusion of the design (contacts.exclusions), "
+                        "an intended contact",
+                    )
+                )
+                continue
+            if key in jointed:
+                jointed_count += 1
                 continue
             rows.append(self._pair(inputs.bodies, by_name, first, second, parameters))
-        return tuple(rows)
+        skipped.append(
+            _not_judged(
+                "jointed_pairs",
+                float(jointed_count),
+                f"clearance: pairs joined directly by a joint not judged: {jointed_count}",
+            )
+        )
+        skipped.append(
+            _not_judged(
+                "world",
+                float(inputs.world_shapes),
+                f"clearance: world shapes not judged: {inputs.world_shapes}",
+            )
+        )
+        return (*rows, *skipped)
 
     def _pair(
         self,
@@ -549,6 +644,8 @@ class Clearance(DesignRule):
                         ("sampled_distance", nearest.distance),
                         ("between_samples_bound", bound),
                     )
+                    if nearest.gap > 0.0:
+                        detail = (*detail, ("distance_bound_gap", nearest.gap))
                     if nearest.overlap:
                         detail = (*detail, ("overlap", 1.0))
                     worst = _Worst(value, detail, nearest.overlap)
@@ -559,6 +656,12 @@ class Clearance(DesignRule):
         if worst.overlap:
             note = f"{note}; the shapes overlap (cores meet), value 0 with no depth"
         flagged = worst.value < parameters.min_clearance or worst.overlap
+        sampled = dict(worst.detail).get("sampled_distance", math.nan)
+        if flagged and not worst.overlap and sampled >= parameters.min_clearance:
+            note = (
+                f"{note}; flagged by the between-samples bound alone: the sampled distance {sampled:.6g} m is at or "
+                "above min_clearance, so sample finer (raise samples_per_rotary_joint) before reading an interference"
+            )
         return RuleRow(subject, "clearance", worst.value, parameters.min_clearance, flagged, worst.detail, note)
 
 

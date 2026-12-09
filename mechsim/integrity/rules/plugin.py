@@ -64,13 +64,16 @@ class RuleRow:
 @dataclass(frozen=True)
 class RuleInputs:
     """What a rule reads from a build: gravity (m/s^2), the neutral bodies, the structural member list, and the design
-    load mass (kg; rated load times 1 + allowance, INT-019) or None when the design states no design-load rule."""
+    load mass (kg; rated load times 1 + allowance, INT-019) or None when the design states no design-load rule, the
+    contact model's excluded body pairs (`contacts.exclusions`) and the count of world shapes."""
 
     gravity: Vector
     bodies: tuple[Body, ...]
     members: tuple[StructuralMember, ...]
     design_load: float | None
     symmetric: frozenset[str] = frozenset()
+    contact_exclusions: tuple[tuple[str, str], ...] = ()
+    world_shapes: int = 0
 
 
 def rule_inputs(build: BuildResult) -> RuleInputs:
@@ -91,7 +94,12 @@ def rule_inputs(build: BuildResult) -> RuleInputs:
         for body in build.design.bodies
         if body.flexible is not None and body.flexible.section is not None and body.flexible.section.shape is not None
     )
-    return RuleInputs(gravity, tuple(model.bodies), tuple(build.members), load, symmetric)
+    exclusions: tuple[tuple[str, str], ...] = ()
+    if model.contacts is not None:
+        exclusions = tuple((pair[0], pair[1]) for pair in model.contacts.exclusions)
+    return RuleInputs(
+        gravity, tuple(model.bodies), tuple(build.members), load, symmetric, exclusions, len(model.world_shapes)
+    )
 
 
 @dataclass(frozen=True)

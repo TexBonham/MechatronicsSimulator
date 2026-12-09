@@ -4,18 +4,24 @@ ranges."""
 from __future__ import annotations
 
 import math
+import random
 import types
 from collections.abc import Sequence
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.clearance import (
+    GJK_GAP_LIMIT,
+    GJK_RELATIVE_TOLERANCE,
     GJK_TOLERANCE,
+    NOT_JUDGED,
     Clearance,
     ClearanceParameters,
     WorldShape,
+    pair_size,
     separation,
 )
 from mechsim.integrity.rules.plugin import RuleInputs, RuleRow
@@ -47,8 +53,11 @@ def _joint(
     position: Sequence[float] = (0.0, 0.0, 0.0),
     axis: Sequence[float] = (1.0, 0.0, 0.0),
     limits: tuple[float, float] | None = None,
+    orientation: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {"name": name, "type": kind, "position": _v(position)}
+    if orientation is not None:
+        entry["orientation"] = [float(value) for value in orientation]
     if kind in ("prismatic", "revolute"):
         entry["axis"] = list(axis)
     dof: dict[str, Any] = {}
@@ -78,13 +87,29 @@ def _body(name: str, joint: dict[str, Any], shapes: Sequence[dict[str, Any]], pa
     )
 
 
-def _inputs(bodies: Sequence[Body]) -> RuleInputs:
-    return RuleInputs((0.0, 0.0, -9.81), tuple(bodies), (), None)
+def _inputs(bodies: Sequence[Body], exclusions: Sequence[tuple[str, str]] = (), world_shapes: int = 0) -> RuleInputs:
+    return RuleInputs((0.0, 0.0, -9.81), tuple(bodies), (), None, frozenset(), tuple(exclusions), world_shapes)
+
+
+def _all_rows(
+    bodies: Sequence[Body], exclusions: Sequence[tuple[str, str]] = (), world_shapes: int = 0, **parameters: Any
+) -> tuple[RuleRow, ...]:
+    return Clearance().evaluate(
+        _inputs(bodies, exclusions, world_shapes), ClearanceParameters.model_validate(parameters)
+    )
 
 
 def _rows(bodies: Sequence[Body], **parameters: Any) -> dict[str, RuleRow]:
-    rows = Clearance().evaluate(_inputs(bodies), ClearanceParameters.model_validate(parameters))
-    return {row.subject: row for row in rows}
+    return {row.subject: row for row in _all_rows(bodies, **parameters) if row.quantity == "clearance"}
+
+
+def _not_judged(bodies: Sequence[Body], **parameters: Any) -> list[str]:
+    out: list[str] = []
+    for row in _all_rows(bodies, **parameters):
+        if row.quantity == NOT_JUDGED:
+            assert not row.flagged
+            out.append(row.note)
+    return out
 
 
 # ===== Oracle 1: one prismatic joint ====================================
@@ -271,6 +296,40 @@ def test_jointed_ignored_and_shapeless_pairs_are_not_judged_unless_listed() -> N
     assert abs(listed["base/child"].value - 1.0) <= 1e-12
     ignored = _rows(_family(), ignore=[["other", "base"]])
     assert sorted(ignored) == ["child/other"]
+    assert _not_judged(_family(), ignore=[["other", "base"]]) == [
+        "clearance: base/other not judged: ignored by the design",
+        "clearance: pairs joined directly by a joint not judged: 1",
+        "clearance: world shapes not judged: 0",
+    ]
+    assert _not_judged(_family(), include_jointed=[["child", "base"]])[0] == (
+        "clearance: pairs joined directly by a joint not judged: 0"
+    )
+
+
+@pytest.mark.req("INT-016")
+def test_a_contact_exclusion_is_an_intended_contact_and_not_judged() -> None:
+    # The design's contact model excludes base/other (contacts.exclusions): an intended contact, left out with a line;
+    # an exclusion of a jointed pair listed under include_jointed is judged all the same (the rule's own list wins).
+    rows = _rows(_family(), exclusions=[("other", "base")])
+    assert sorted(rows) == ["child/other"]
+    assert _not_judged(_family(), exclusions=[("other", "base")])[0] == (
+        "clearance: base/other not judged: a contact exclusion of the design (contacts.exclusions), an intended contact"
+    )
+    listed = _rows(_family(), exclusions=[("base", "child")], include_jointed=[["child", "base"]])
+    assert sorted(listed) == ["base/child", "base/other", "child/other"]
+    lines = _not_judged(_family(), exclusions=[("base", "child")])
+    assert lines == [
+        "clearance: base/child not judged: a contact exclusion of the design (contacts.exclusions), "
+        "an intended contact",
+        "clearance: pairs joined directly by a joint not judged: 0",
+        "clearance: world shapes not judged: 0",
+    ]
+
+
+@pytest.mark.req("INT-016")
+def test_world_shapes_are_not_judged_and_counted() -> None:
+    lines = _not_judged(_family(), world_shapes=2)
+    assert lines[-1] == "clearance: world shapes not judged: 2"
 
 
 @pytest.mark.req("INT-016")
@@ -295,6 +354,10 @@ def test_parameter_and_path_errors_name_what_is_wrong() -> None:
     with pytest.raises(IntegrityError, match="joint 'swing' \\(spherical\\) on the path between 'frame' and 'hook'"):
         _rows(swinging)
     assert _rows(swinging, ignore=[["hook", "frame"]]) == {}
+    assert (
+        _not_judged(swinging, ignore=[["hook", "frame"]])[0]
+        == "clearance: frame/hook not judged: ignored by the design"
+    )
     open_slide = [
         _body("frame", _joint("frame_mount", "fixed"), [_box((1.0, 1.0, 1.0))]),
         _body("cart", _joint("slide", "prismatic", (2.0, 0.0, 0.0)), [_box((1.0, 1.0, 1.0))]),
@@ -357,6 +420,234 @@ def test_the_distance_query_meets_closed_forms_for_every_shipped_kind() -> None:
     assert inside.distance == 0.0
 
 
+# ===== The cylinder's support, near contact ==============================
+# A cylinder's support in a direction d is the cap centre (by the sign of d . z) plus r times d's in-plane part
+# normalised; with no in-plane part every point of the cap's disc is a support and the centre is the stable choice.
+# The in-plane part is read from d . x and d . y, the shape's own axes, and taken as zero below 1e-14 abs(d): the
+# rounding residue of an axial d is a few ulp (about 1e-15 abs(d)), and dropping a true in-plane part below the
+# threshold lowers the support value by at most 1e-14 r, under the rounding of the poses themselves. After the fix
+# the cylinder reads like the other kinds: GJK returns its lower bound, at most the closed form (to rounding: a few
+# ulp of the coordinates' scale, the pair's size plus the distance, 1e-15 m per metre) and within the stop
+# tolerance 1e-10 m + 1e-12 s below it, s the pair's size (`pair_size`).
+
+ROUNDING = 1e-15
+
+
+def _random_rotation(rng: random.Random) -> np.ndarray:
+    q = np.array([rng.gauss(0.0, 1.0) for _ in range(4)])
+    w, x, y, z = q / np.linalg.norm(q)
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def _shape(kind: str, rotation: np.ndarray, centre: np.ndarray, **fields: Any) -> WorldShape:
+    axes = tuple((float(rotation[0, i]), float(rotation[1, i]), float(rotation[2, i])) for i in range(3))
+    placed = (float(centre[0]), float(centre[1]), float(centre[2]))
+    return WorldShape("body", kind, placed, (axes[0], axes[1], axes[2]), **fields)
+
+
+def _within(found: float, closed: float, a: WorldShape, b: WorldShape) -> bool:
+    size = pair_size(a, b)
+    return closed - GJK_TOLERANCE - GJK_RELATIVE_TOLERANCE * size <= found <= closed + ROUNDING * (size + abs(closed))
+
+
+@pytest.mark.req("INT-016")
+def test_a_rotated_cylinder_cap_on_reads_the_closed_form() -> None:
+    # Cylinder r 0.3 m, length 0.4 m, at the origin in 200 seeded orientations R. Over its cap (local z = 0.2 m), all
+    # in the cylinder's frame: a sphere of 0.05 m at (0.1, 0.05, 0.7): 0.5 - 0.05 = 0.45 m; a box of half 0.25 m
+    # aligned with the cylinder at (0.05, -0.1, 0.75), its face at z = 0.5 over the cap: 0.3 m; a second cylinder
+    # (r 0.2 m, half length 0.2 m) on a parallel axis at (0.1, 0, 0.65), its cap at z = 0.45: 0.25 m.
+    rng = random.Random(5)
+    worst = 0.0
+    for _ in range(200):
+        rotation = _random_rotation(rng)
+        cylinder = _shape("cylinder", rotation, np.zeros(3), radius=0.3, half_length=0.2)
+        cases = (
+            (_shape("sphere", rotation, rotation @ np.array([0.1, 0.05, 0.7]), radius=0.05), 0.45),
+            (_shape("box", rotation, rotation @ np.array([0.05, -0.1, 0.75]), half=(0.25, 0.25, 0.25)), 0.3),
+            (_shape("cylinder", rotation, rotation @ np.array([0.1, 0.0, 0.65]), radius=0.2, half_length=0.2), 0.25),
+        )
+        for other, closed in cases:
+            found = separation(cylinder, other).distance
+            worst = max(worst, abs(found - closed))
+            assert _within(found, closed, cylinder, other), (found, closed)
+    print(f"cylinder cap-on, 200 orientations x 3 kinds: worst error {worst!r} m")
+
+
+@pytest.mark.req("INT-016")
+def test_a_tilted_cylinder_rim_on_a_face_reads_the_closed_form() -> None:
+    # Cylinder (r 0.3 m, half length 0.2 m) at height 1 m tilted by t about x over a box whose top face is z = 0: its
+    # lowest point is the rim, 0.2 cos t + 0.3 sin t below the centre, so the distance is 1 - 0.2 cos t - 0.3 sin t.
+    floor = _shape("box", np.eye(3), np.array([0.0, 0.0, -0.5]), half=(5.0, 5.0, 0.5))
+    for tilt in (0.1, 0.6, 1.0, 1.4):
+        c, s_ = math.cos(tilt), math.sin(tilt)
+        rotation = np.array([[1.0, 0.0, 0.0], [0.0, c, -s_], [0.0, s_, c]])
+        cylinder = _shape("cylinder", rotation, np.array([0.0, 0.0, 1.0]), radius=0.3, half_length=0.2)
+        closed = 1.0 - 0.2 * c - 0.3 * s_
+        found = separation(cylinder, floor).distance
+        print(f"rim on a face, tilt {tilt}: closed form {closed!r} m, measured {found!r} m")
+        assert _within(found, closed, cylinder, floor)
+
+
+@pytest.mark.req("INT-016")
+def test_two_tilted_cylinders_rim_to_rim() -> None:
+    # Cylinder A (r 0.3 m, half length 0.2 m, axis z) at the origin; B is A reflected through M = c + (d / 2) n, c
+    # A's rim corner (0.3, 0, 0.2) and n = (1, 0, 1) / sqrt 2 in its edge's normal cone, then turned by phi about n
+    # through M (B's nearest corner M + (d / 2) n lies on that line and its normal cone still holds -n): the closest
+    # points are the two corners, distance d. The whole pair then turns by a seeded random rotation. Brute force over
+    # N samples of each rim circle: never below the true distance, above it by at most pi r_A / N + pi r_B / N (a
+    # rim point is within an arc pi r / N of a sample and distance is 1-Lipschitz in each point).
+    rng = random.Random(11)
+    d = 0.05
+    n = np.array([1.0, 0.0, 1.0]) / math.sqrt(2.0)
+    corner = np.array([0.3, 0.0, 0.2])
+    middle = corner + 0.5 * d * n
+    samples = 720
+    for phi in (0.0, 0.4, 1.1, 2.5):
+        k = np.array([[0.0, -n[2], n[1]], [n[2], 0.0, -n[0]], [-n[1], n[0], 0.0]])
+        turn = np.eye(3) + math.sin(phi) * k + (1.0 - math.cos(phi)) * (k @ k)
+        world = _random_rotation(rng)
+        a_rotation = world
+        b_rotation = world @ turn
+        b_centre = world @ (middle + turn @ middle)
+        a = _shape("cylinder", a_rotation, np.zeros(3), radius=0.3, half_length=0.2)
+        b = _shape("cylinder", b_rotation, b_centre, radius=0.3, half_length=0.2)
+        angles = np.linspace(0.0, 2.0 * math.pi, samples, endpoint=False)
+        circle = np.stack([0.3 * np.cos(angles), 0.3 * np.sin(angles), np.zeros(samples)], axis=1)
+        cap = np.array([0.0, 0.0, 0.2])
+        rims = np.concatenate([circle + cap, circle - cap])
+        rims_a = rims @ a_rotation.T
+        rims_b = rims @ b_rotation.T + b_centre
+        brute = float(np.min(np.linalg.norm(rims_a[:, None, :] - rims_b[None, :, :], axis=2)))
+        sampling = 2.0 * math.pi * 0.3 / samples
+        found = separation(a, b).distance
+        print(f"rim to rim, phi {phi}: closed form {d} m, brute force {brute!r} m, measured {found!r} m")
+        assert found <= brute + ROUNDING * (pair_size(a, b) + brute)
+        assert found >= brute - sampling
+        assert _within(found, d, a, b)
+
+
+def _boxes(size: float, gap: float) -> tuple[WorldShape, WorldShape]:
+    half = (size / 2.0, size / 2.0, size / 2.0)
+    first = _placed("box", (0.0, 0.0, 0.0), half=half)
+    second = _placed("box", (size + gap, 0.2 * size, 0.1 * size), half=half)
+    return first, second
+
+
+@pytest.mark.req("INT-016")
+def test_near_contact_returns_the_lower_bound_and_its_gap() -> None:
+    # Two boxes of edge s face to face, gap g, the second offset sideways by (0.2 s, 0.1 s): closed form g. The stop
+    # tolerance 1e-10 m + 1e-12 s cannot be met this close (the direction of v carries rounding of about 1e-16 s / g),
+    # so the loop ends when abs(v) stops falling and returns its lower bound with the bounds' gap, an error only above
+    # 1e-6 s. The lower bound is below the distance and abs(v) above it, so the value is within the gap below.
+    for size, gap in ((1.0, 1e-7), (10.0, 1e-5)):
+        a, b = _boxes(size, gap)
+        found = separation(a, b)
+        print(f"boxes {size} m, gap {gap} m: measured {found.distance!r} m, bounds' gap {found.gap!r} m")
+        assert not found.overlap
+        assert 0.0 < found.gap <= GJK_GAP_LIMIT * size
+        scale = ROUNDING * (pair_size(a, b) + gap)
+        assert gap - found.gap - scale <= found.distance <= gap + scale
+
+
+@pytest.mark.req("INT-016")
+def test_a_sweep_through_contact_is_monotone_and_never_high() -> None:
+    # Gaps from 1 m down to 1e-12 m, contact and penetration, for edges of 1 m, 10 m and 0.05 m. The value never
+    # exceeds max(g, 0), is within max(tolerance, gap) below it, does not rise as g falls, and `overlap` is set for
+    # every g <= 0 and for no g above the stop tolerance (between 0 and the tolerance either reading is right).
+    gaps = [10.0**-k for k in range(13)] + [0.0, -1e-12, -1e-9, -1e-6, -1e-3, -0.25]
+    for size in (1.0, 10.0, 0.05):
+        previous = math.inf
+        tolerance = GJK_TOLERANCE + GJK_RELATIVE_TOLERANCE * pair_size(*_boxes(size, 0.0))
+        for gap in gaps:
+            if gap <= -size:
+                continue
+            found = separation(*_boxes(size, gap))
+            closed = max(gap, 0.0)
+            scale = ROUNDING * (2.0 * size + closed)
+            assert found.distance <= closed + scale
+            assert found.distance >= closed - max(tolerance, found.gap) - scale
+            assert found.distance <= previous
+            previous = found.distance
+            if gap <= 0.0:
+                assert found.overlap
+            if gap > tolerance:
+                assert not found.overlap
+
+
+@pytest.mark.req("INT-016")
+def test_the_rule_reports_the_bounds_gap_near_contact() -> None:
+    bodies = [
+        _body("left", _joint("left_mount", "fixed"), [_box((1.0, 1.0, 1.0))]),
+        _body("right", _joint("right_mount", "fixed", (1.0 + 1e-7, 0.2, 0.1)), [_box((1.0, 1.0, 1.0))]),
+    ]
+    detail = dict(_rows(bodies)["left/right"].detail)
+    assert 0.0 < detail["distance_bound_gap"] <= GJK_GAP_LIMIT * 1.5
+
+
+# ===== A flag from the between-samples bound alone =======================
+# Shoulder (revolute about z over [0.2, 1.4] rad), a slide along the arm 0.5 m out (0 to 0.4 m) and a wrist (revolute
+# about z over [-1, 1] rad) carry a 0.05 m sphere 0.3 m beyond the wrist; a 0.1 m cart sphere slides (-0.5 to 0.5 m)
+# on a line at 1.6 m from the shoulder in the direction 0.8 rad, along that line's tangent. Closed form: the reach is
+# at most 0.5 + 0.4 + 0.3 = 1.2 m, met along 0.8 rad (shoulder 0.8, wrist 0) with the cart at -0.2 m, so the least
+# distance is 1.6 - 1.2 - 0.05 - 0.1 = 0.25 m. Bound: the shoulder's r_max is at most 1.25 m plus the slide's cell
+# travel 0.4 m, its turn 1.2 / (n - 1) / 2; the wrist's r_max 0.35 m, its turn 2 / (n - 1) / 2.
+
+
+def _three_joints() -> list[Body]:
+    u = (math.cos(0.8 + math.pi / 2.0), math.sin(0.8 + math.pi / 2.0), 0.0)
+    start = (1.6 * math.cos(0.8) + 0.2 * u[0], 1.6 * math.sin(0.8) + 0.2 * u[1], 0.0)
+    return [
+        _body("upper", _joint("shoulder", "revolute", axis=(0.0, 0.0, 1.0), limits=(0.2, 1.4)), []),
+        _body("fore", _joint("extend", "prismatic", (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.4)), [], "upper"),
+        _body(
+            "hand",
+            _joint("wrist", "revolute", axis=(0.0, 0.0, 1.0), limits=(-1.0, 1.0)),
+            [_sphere(0.05, (0.3, 0.0, 0.0))],
+            "fore",
+        ),
+        _body(
+            "cart",
+            _joint(
+                "cart_slide",
+                "prismatic",
+                start,
+                (0.0, 1.0, 0.0),
+                (-0.5, 0.5),
+                orientation=(math.cos(0.4), 0.0, 0.0, math.sin(0.4)),
+            ),
+            [_sphere(0.1)],
+        ),
+    ]
+
+
+@pytest.mark.req("INT-016")
+def test_a_flag_from_the_bound_alone_says_sample_finer() -> None:
+    for samples in (9, 33):
+        bound = 1.65 * 1.2 / (samples - 1) / 2.0 + 0.35 * 2.0 / (samples - 1) / 2.0
+        row = _rows(_three_joints(), samples_per_rotary_joint=samples, max_configurations=100000)["hand/cart"]
+        print(f"three joints, {samples} samples: closed form 0.25 m, measured {row.value!r} m, bound {bound!r} m")
+        assert 0.25 - bound - 1e-12 <= row.value <= 0.25 + 1e-12
+    coarse = _rows(_three_joints(), samples_per_rotary_joint=9, min_clearance="0.2 m")["hand/cart"]
+    assert coarse.flagged
+    assert dict(coarse.detail)["sampled_distance"] >= 0.2
+    assert "flagged by the between-samples bound alone" in coarse.note
+    assert "samples_per_rotary_joint" in coarse.note
+    fine = _rows(_three_joints(), samples_per_rotary_joint=33, max_configurations=100000, min_clearance="0.2 m")[
+        "hand/cart"
+    ]
+    assert not fine.flagged
+    tight = _rows(_three_joints(), samples_per_rotary_joint=4, min_clearance="0.3 m")["hand/cart"]
+    assert tight.flagged
+    assert dict(tight.detail)["sampled_distance"] < 0.3
+    assert "between-samples bound alone" not in tight.note
+
+
 # ===== Oracle 6: the gantry =============================================
 
 
@@ -366,8 +657,16 @@ def test_the_gantry_clearances() -> None:
     report = rules_for_build(built, ROOT / "designs")
     assert report is not None
     rows = sorted(
-        (result for result in report.results if result.rule == "clearance"), key=lambda result: result.row.value
+        (result for result in report.results if result.rule == "clearance" and result.row.quantity == "clearance"),
+        key=lambda result: result.row.value,
     )
+    skipped = [result for result in report.results if result.rule == "clearance" and result.row.quantity == NOT_JUDGED]
+    hook_lines = [line for line in report.lines() if "not judged: ignored by the design" in line]
+    assert len(hook_lines) == 7
+    assert all("hook" in line for line in hook_lines)
+    assert any("pairs joined directly by a joint not judged:" in line for line in report.lines())
+    assert any("world shapes not judged: 1" in line for line in report.lines())
+    assert not any(result.row.flagged for result in skipped)
     for result in rows[:5]:
         print(f"gantry clearance {result.row.subject}: {result.row.value!r} m {dict(result.row.detail)}")
     subjects = {result.row.subject for result in rows}
