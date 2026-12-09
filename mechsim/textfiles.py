@@ -28,7 +28,8 @@ def write_fresh(path: Path, text: str) -> None:
 
 def write_back(path: Path, text: str) -> None:
     """Write `text` to `path` in the line endings of the file already there (`newline_style`); a fresh LF file
-    when there is none."""
+    when there is none. Only the endings are kept: a byte order mark on the existing file is dropped (as the FEA
+    write-back and the baseline writer always did)."""
     newline = "\n"
     if path.is_file():
         newline = newline_style(path.read_bytes())

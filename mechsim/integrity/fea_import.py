@@ -22,7 +22,7 @@ from ruamel.yaml.comments import CommentedMap
 
 from mechsim.design.schema import QUANTITY_PATTERN, Design, DesignError, OpenValue, load_design, yaml_loader
 from mechsim.schema_base import StrictModel, format_errors
-from mechsim.textfiles import newline_style, write_fresh
+from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "fea_result.json"
@@ -177,7 +177,6 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
         raise FeaImportError(str(error)) from error
     _check(result, design, result_path, design_path)
     original = design_path.read_bytes()
-    newline = newline_style(original)
     loader = yaml_loader()
     loader.width = UNWRAPPED
     data = loader.load(original.decode("utf-8").replace("\r\n", "\n"))
@@ -195,7 +194,7 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
             flexible["calibration"] = block
     buffer = _Text()
     loader.dump(data, buffer)
-    design_path.write_bytes(buffer.text.replace("\n", newline).encode("utf-8"))
+    write_back(design_path, buffer.text)
     try:
         load_design(design_path)
     except DesignError as error:

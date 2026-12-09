@@ -14,6 +14,8 @@ import numpy as np
 import pytest
 
 from mechsim.design import urdf
+from mechsim.facade import service
+from mechsim.facade.service import Facade, FacadeServices
 from mechsim.integrity import export as integrity_export
 from mechsim.record import export as record_export
 from mechsim.testing import baseline as baseline_module
@@ -156,3 +158,46 @@ def test_the_integrity_files_beside_an_archive_are_lf_from_crlf_text(tmp_path: P
     )
     assert [path.name for path in written] == ["run.integrity.json"]
     assert written[0].read_bytes() == LF.encode("utf-8")
+
+
+@pytest.mark.req("INV-021", "INT-034")
+def test_the_load_case_files_are_lf_from_crlf_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    case = SimpleNamespace(to_json=lambda: CRLF, to_csv=lambda: "a,b\r\n1,2\r\n")
+    monkeypatch.setattr(integrity_export, "load_case", lambda *arguments, **options: case)
+    results = SimpleNamespace(to_json=lambda: "{}", members=())
+    metadata = SimpleNamespace(
+        members=(SimpleNamespace(name="rail"),), design_name="machine", design_version="1.0.0", run_id="run"
+    )
+    written = integrity_export.write_beside(tmp_path / "run.h5", results, SimpleNamespace(), metadata)  # type: ignore[arg-type]
+    assert [path.name for path in written] == ["run.integrity.json", "run.load_case.json", "run.load_case.csv"]
+    assert written[1].read_bytes() == LF.encode("utf-8")
+    assert written[2].read_bytes() == b"a,b\n1,2\n"
+
+
+@pytest.mark.req("INV-021", "FAC-021")
+def test_the_facade_s_urdf_import_is_lf_from_crlf_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = service.design_text
+    monkeypatch.setattr(service, "design_text", lambda *arguments: original(*arguments).replace("\n", "\r\n"))
+    (tmp_path / "pendulum.urdf").write_bytes((ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf").read_bytes())
+    facade = Facade(FacadeServices(files_root=tmp_path))
+    facade.import_urdf(Path("pendulum.urdf"), Path("pendulum.yaml"), "aluminium_6063_t5_extrusion", "extrusion")
+    urdf.import_urdf(tmp_path / "pendulum.urdf", tmp_path / "module.yaml", "aluminium_6063_t5_extrusion", "extrusion")
+    written = (tmp_path / "pendulum.yaml").read_bytes()
+    assert b"\r" not in written
+    assert written == (tmp_path / "module.yaml").read_bytes()
+
+
+@pytest.mark.req("INV-021", "FAC-012", "SCO-012")
+def test_the_facade_s_suite_reports_are_lf_from_crlf_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    score = SimpleNamespace(name="suite", status="passed")
+    run = SimpleNamespace(score=score, diff=None, runs=(), errors=())
+    monkeypatch.setattr(service, "run_suite", lambda *arguments: run)
+    monkeypatch.setattr(service, "_for_run", lambda *arguments: None)
+    monkeypatch.setattr(service, "_suite_case_files", lambda suite: ())
+    monkeypatch.setattr(Facade, "_runner", lambda self, design: None)
+    monkeypatch.setattr(service, "report_text", lambda score: CRLF)
+    monkeypatch.setattr(service, "report_markdown", lambda score, diff: CRLF)
+    facade = Facade(FacadeServices(files_root=tmp_path))
+    facade.run_suite(tmp_path / "suite.yaml", out_dir=tmp_path / "out", report_path=tmp_path / "report.md")
+    assert (tmp_path / "out" / "suite_report.txt").read_bytes() == LF.encode("utf-8")
+    assert (tmp_path / "report.md").read_bytes() == LF.encode("utf-8")

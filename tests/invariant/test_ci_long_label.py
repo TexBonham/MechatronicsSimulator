@@ -3,6 +3,7 @@ workflows and `core/engine/CMakeLists.txt` and checks the rule as written there.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -106,3 +107,13 @@ def test_only_the_windows_debug_step_excludes_the_long_label() -> None:
     assert {"long", "reference"} <= labels
     excluded = {label for label in labels if re.search(expression.group(1), label) is not None}
     assert excluded == {"long", "reference"}
+
+
+@pytest.mark.req("TST-049")
+def test_no_cmake_test_preset_filters_or_excludes_labels() -> None:
+    presets = json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
+    tests = presets["testPresets"]
+    assert len(tests) > 0
+    for preset in tests:
+        assert "filter" not in preset, preset["name"]
+        assert "label" not in json.dumps(preset).lower(), preset["name"]

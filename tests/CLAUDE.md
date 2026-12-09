@@ -170,6 +170,6 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 
 Filled gantry: `test_builder_support.py`.
 
-Line endings (INV-021): `unit/test_line_endings.py` gives each file writer CRLF text; `invariant/test_line_ending_writers.py`
-scans `mechsim/` and `tools/` for a text-mode write without `newline` (`ALLOWED` by path and line, empty).
+Line endings (INV-021): `unit/test_line_endings.py` gives the file writers it lists (schema generators, exports, baseline, build stamp, URDF, integrity files, the facade's reports and import) CRLF text; `invariant/test_line_ending_writers.py`
+scans `mechsim/` and `tools/` for the text-write spellings INV-021 lists (`ALLOWED` by path and line: reads through a non-`Path` `.open(`).
 CI labels (TST-049): `invariant/test_ci_long_label.py` reads `cpp.yml` and `core/engine/CMakeLists.txt`.
