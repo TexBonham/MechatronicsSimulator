@@ -23,6 +23,10 @@ struct DynamicsTerms {
     Eigen::VectorXd force;      // f: applied, spring and damper forces; N or N m
     Eigen::MatrixXd stiffness;  // K = -df/dq, nv x nv; N/m or N m/rad
     Eigen::MatrixXd damping;    // D = -df/dv, nv x nv; N s/m or N m s/rad
+    // The part of bias that is a Free body's frame transport (ENG-011): empty unless a Free body moves. The default
+    // integrator solves with bias - transport and the provider's solve_constraints carries the velocity to the end
+    // frame; the second-order tier uses bias whole.
+    Eigen::VectorXd transport;  // N or N m
 };
 
 class DynamicsProvider {
@@ -78,8 +82,9 @@ public:
 
     // The tier's configuration update: q advanced by the velocity increment v h, exact for a constant body velocity
     // (the tier's predictor and its beta h^2 da correction). The default is integrate_positions, exact wherever that
-    // is; a provider whose integrate_positions is first order on a coordinate (the Free joint's translation)
-    // overrides it, so the default tier's integrate_positions stays untouched (invariant 6).
+    // is; a provider whose integrate_positions is not exact for a constant body velocity on a coordinate (the Free
+    // joint's translation, moved along the end rotation for the whole step: the default tier's rule, ENG-011)
+    // overrides it.
     [[nodiscard]] virtual Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                                                       double h) const {
         return integrate_positions(q, v, h);
