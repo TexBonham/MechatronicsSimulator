@@ -269,6 +269,14 @@ private:
                                                          Eigen::Index rope) const;
     void add_rope_wrenches(const Kinematics& kin, std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
+    void validate_drag_model() const;
+    [[nodiscard]] std::vector<std::string> drag_owners() const;
+    void add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    struct DragRecord {
+        Eigen::Index body = 0;
+        Eigen::Vector3d point = Eigen::Vector3d::Zero();  // world
+        Eigen::Vector3d force = Eigen::Vector3d::Zero();  // world, start-of-step value
+    };
     // Per rope, per segment (from end first): 1 when the segment's length at (q, v) is at or above its rest length.
     [[nodiscard]] std::vector<std::vector<std::uint8_t>> rope_length_set(const Eigen::VectorXd& q,
                                                                          const Eigen::VectorXd& v) const;
@@ -432,6 +440,7 @@ private:
     std::vector<Shape> contact_shapes_;
     std::vector<WeldAttachment> attachments_;
     mutable std::vector<ContactOutput> contact_cache_;   // from the last evaluate
+    mutable std::vector<DragRecord> drag_cache_;         // from the last evaluate (ENG-053)
     mutable std::vector<PayloadOutput> payload_cache_;   // from the last evaluate
     mutable std::vector<spatial::Vector6d> attachment_wrench_;  // on the payload, world-aligned [torque; force]
     mutable std::vector<Eigen::Vector3d> attachment_point_;     // payload com, world

@@ -31,7 +31,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 
 ## Files
 
-`build.py` (`build`, `module_order`); `breakable.py` (`breakable_fastenings(model, names) -> (model, {held body: parent})`, INT-030: each named fastening's held body free under world at its zero-joint world pose, joint name kept, held pair added to the contact exclusions; the run welds it as a payload (ENG-035) and the tier 2 party releases the weld; not fixed, held on the world, a rope end or unknown: `BuildError`; `held_composite(model, held, welds, masses=None, fastening=None) -> (M, I, names)`: everything the weld holds at the reference configuration, below it through any joint, welded to it, lumped members rooted in it (as the engine builds them), ropes hung from it with their far body, recursively (a constraint or rope reaching outside: `BuildError`), I about the held body's com in its frame, `masses` overriding a body's mass (inertia scaled); `weld_gains(model, held, welds, masses=None)`: the native document's weld entry {frequency `WELD_FREQUENCY` 1000 Hz, mass, stiffness M w^2, damping 2 M w, rotational_stiffness I w^2, rotational_damping 2 I w}, written by `CoreDriver` with the case payload at its heaviest scheduled mass); `payload.py` (`with_payload(model, name, carrier, mass, fixed=False, rope=None, starts=None, fitting_mass=None)` (a rope payload needs `fitting_mass`, the rope part's `end_fitting_mass`, LIB-020), BLD-036: box body below the carrier, a fixed child `<name>_fixed` of it when `fixed` (attached at t = 0, never released, ruling 24), else free under world and welded by the adapter; with `rope` (BLD-032) a shackle `<name>_shackle` (`SHACKLE_MASS` 1 g, no shapes) on `<name>_fixed` at the rope's from point, the payload free on `<name>_free` with its top face centre the rest length plus `static_stretch(rope, mass, g)` = (m + mu L / 2) g L / EA below it at the `starts` pose, so every segment starts taut at its static load (brief M3-B3), the rope from the shackle to that point, never welded); `physics.py` (`build_physics`, `primitive_mass`, `lumped_record`,
+`build.py` (`build`, `module_order`); `breakable.py` (`breakable_fastenings(model, names) -> (model, {held body: parent})`, INT-030: each named fastening's held body free under world at its zero-joint world pose, joint name kept, held pair added to the contact exclusions; the run welds it as a payload (ENG-035) and the tier 2 party releases the weld; not fixed, held on the world, a rope end or unknown: `BuildError`; `held_composite(model, held, welds, masses=None, fastening=None) -> (M, I, names)`: everything the weld holds at the reference configuration, below it through any joint, welded to it, lumped members rooted in it (as the engine builds them), ropes hung from it with their far body, recursively (a constraint or rope reaching outside: `BuildError`), I about the held body's com in its frame, `masses` overriding a body's mass (inertia scaled); `weld_gains(model, held, welds, masses=None)`: the native document's weld entry {frequency `WELD_FREQUENCY` 1000 Hz, mass, stiffness M w^2, damping 2 M w, rotational_stiffness I w^2, rotational_damping 2 I w}, written by `CoreDriver` with the case payload at its heaviest scheduled mass); `payload.py` (`with_payload(model, name, carrier, mass, fixed=False, rope=None, starts=None, fitting_mass=None)` (a rope payload needs `fitting_mass`, the rope part's `end_fitting_mass`, LIB-020), BLD-036: box body below the carrier, a fixed child `<name>_fixed` of it when `fixed` (attached at t = 0, never released, ruling 24), else free under world and welded by the adapter; with `rope` (BLD-032) a shackle `<name>_shackle` (`SHACKLE_MASS` 1 g, no shapes) on `<name>_fixed` at the rope's from point, the payload free on `<name>_free` with its top face centre the rest length plus `static_stretch(rope, mass, g)` = (m + mu L / 2) g L / EA below it at the `starts` pose, so every segment starts taut at its static load (brief M3-B3), the rope from the shackle to that point, never welded); `drag.py` (BLD-042: `body_drag` from the body's one primitive (sphere, box, cylinder; explicit `drag_coefficient`/`reference_area` win; else a failure naming the shape), `rope_drag` (part `diameter`, default C_d `ROPE_COEFFICIENT` 1.2), `environment_entries`, `missing_density` (DES-048 failures), `payload_drag(edge)`, `speed_range(kind, size)`; a note per default coefficient: Re range `REYNOLDS_RANGES` times nu 1.5e-5 / size); `with_payload` gives the case payload its box drag when the model has `air_density`; `physics.py` (`build_physics`, `primitive_mass`, `lumped_record`,
 `element_kinds`, `member_constants`); `mass.py` (closed forms, frames, `z_to`); `structure.py` (`chain_layout`,
 `chain_deflection`, `chain_first_frequency`, `loaded_first_frequency`, `node_damping`, `lowest_carried_frequency`, `calibrate` -> `CalibrationScales`, `load_point`, `fastenings`,
 `member_mounts`, `rope_element`, `lumped_section`; the linearized engine chain in hinge angles, numpy/scipy);
@@ -40,7 +40,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 ## Rules
 
 Neutral quantities are written `repr(value) unit` in SI, validated once. Element kinds: `body`, `joint.<type>`,
-`shape.<shape>`, `contacts`, `constraint.<type>`, `lumped_member`, `transmission.<type>`, `rope`.
+`shape.<shape>`, `contacts`, `constraint.<type>`, `lumped_member`, `transmission.<type>`, `rope`, `drag`.
 
 - Calibration (BLD-019): E scaled by chain deflection / recorded deflection, then rho by (chain omega / recorded
   omega)^2, both exact on the chain; lumped member only; a scale outside [0.5, 2] adds an approximation note. No
@@ -80,11 +80,11 @@ Loops as constraints (BLD-004), clamped-clamped calibration layout; full couplin
 | Section | File | Line |
 |---|---|---|
 | Checks | physics.py | 107 |
-| Bodies and joints | physics.py | 308 |
-| Overlap | physics.py | 434 |
-| Lumped members | physics.py | 490 |
-| Transmissions and signals | physics.py | 767 |
-| Physics model | physics.py | 948 |
+| Bodies and joints | physics.py | 312 |
+| Overlap | physics.py | 438 |
+| Lumped members | physics.py | 494 |
+| Transmissions and signals | physics.py | 771 |
+| Physics model | physics.py | 952 |
 | Structural damping | structure.py | 108 |
 | Instances | wiring.py | 30 |
 | Pin bindings | wiring.py | 132 |

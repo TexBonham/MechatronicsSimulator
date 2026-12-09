@@ -14,7 +14,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from mechsim.builder import mass, structure
+from mechsim.builder import drag, mass, structure
 from mechsim.builder.result import LumpedRecord
 from mechsim.builder.structure import CalibrationScales
 from mechsim.design.cad import MassPropertiesSI, StepImporter, cross_check_mass
@@ -116,7 +116,11 @@ def _scan_pending(design: Design, registry: Registry, rigid_members: bool, colle
     sections: list[tuple[str, Any]] = [
         ("environment.gravity", design.environment.gravity),
         ("environment.contact", design.environment.contact),
+        ("environment.air_density", design.environment.air_density),
+        ("environment.wind", design.environment.wind),
     ]
+    for index, rope in enumerate(design.ropes):
+        sections.append((f"ropes[{index}].drag", rope.drag))
     for index, body in enumerate(design.bodies):
         sections.append((f"bodies[{index}]", body))
     for index, joint in enumerate(design.joints):
@@ -997,6 +1001,7 @@ def build_physics(
     rotors = _rotor_inertias(design, registry)
     _check_one_actuator_per_shaft(rotors, collector)
     _check_rotor_bodies(design, rotors, collector)
+    collector.failures.extend(drag.missing_density(design))
     if len(collector.pending) > 0 or len(collector.failures) > 0:
         return empty
     if not rigid_members:
@@ -1038,6 +1043,9 @@ def build_physics(
         )
         if body.catalog_part is not None:
             bodies[-1]["catalog_part"] = body.catalog_part.part
+        body_drag = drag.body_drag(body, collector.notes, collector.failures)
+        if body_drag is not None:
+            bodies[-1]["drag"] = body_drag
         if body.flexible is not None:
             member, entry, scales = _flexible(body, material, design, registry, collector, rigid_members)
             structural.append(entry)
@@ -1061,6 +1069,7 @@ def build_physics(
         "structural_members": structural,
         "ropes": _ropes(design, registry, collector),
         "fastenings": structure.fastenings(design),
+        **drag.environment_entries(design),
     }
     if contact is not None:
         exclusions = {(min(pair), max(pair)) for pair in contact.exclusions}
@@ -1128,7 +1137,10 @@ def _ropes(design: Design, registry: Registry, collector: Collector) -> list[dic
     noted and left to the case (the payload is placed at run time)."""
     out: list[dict[str, Any]] = []
     for rope in design.ropes:
-        element = structure.rope_element(rope, registry.part(rope.part).values)
+        values = registry.part(rope.part).values
+        element = structure.rope_element(rope, values)
+        if element is not None:
+            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
         if element is None:
             collector.notes.append(
                 f"rope '{rope.name}': its to end is case payload '{rope.to_end.payload}'; not emitted until the case "
@@ -1143,8 +1155,10 @@ def payload_ropes(design: Design, registry: Registry) -> tuple[Rope, ...]:
     """The neutral rope of each design rope ending at a case payload, for the run to hang its payload on (BLD-032)."""
     out: list[Rope] = []
     for rope in design.ropes:
-        element = structure.payload_rope_element(rope, registry.part(rope.part).values)
+        values = registry.part(rope.part).values
+        element = structure.payload_rope_element(rope, values)
         if element is not None:
+            element.update(drag.rope_drag(rope, values, [], []))
             out.append(Rope.model_validate(element))
     return tuple(out)
 

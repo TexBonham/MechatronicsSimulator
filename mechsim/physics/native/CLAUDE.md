@@ -26,6 +26,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | Key | Content |
 |---|---|
 | `bodies` | Neutral order (index = neutral body = joint = payload index), then `world.anchor` (fixed) when a constraint names the world; joint `type`, placement, axis, per-DOF `stiffness`/`rest` (coordinate joints), `damping`, `friction`, `lower`/`upper` (null = none) in engine order (free: angular then linear); inertia 9 numbers row major |
+| `air_density`, `wind` | Written only when the model states an air density (ENG-053); a body's `drag` {shape, coefficient, orientation (normalised), its shape's fields} and a rope's `drag_coefficient`, `diameter` only with drag data; element kind `drag`; one report line per element with drag |
 | `neutral_bodies` | Count of neutral bodies |
 | `constraints` | Point/hinge, body indices, anchors, axes |
 | `members` | `ends`: cantilever (clamped, free), simply_supported (pinned, roller), clamped (clamped, clamped); others refused; `carried` (neutral body indices of `LumpedMember.carries`) only when present; report: per member the ruling 65 out-of-plane line, per carrying member the ENG-052 approximation line |
@@ -40,7 +41,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Section | File | Line |
 |---|---|---|
-| Joints | translate.py | 146 |
-| Shapes and contacts | translate.py | 247 |
-| Members, ropes and transmissions | translate.py | 329 |
-| Model | translate.py | 707 |
+| Joints | translate.py | 152 |
+| Shapes and contacts | translate.py | 299 |
+| Members, ropes and transmissions | translate.py | 381 |
+| Model | translate.py | 787 |

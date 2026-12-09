@@ -19,6 +19,9 @@ coordinate: the engine builds the rope between its end points at the start confi
 and taut at its static load (brief M3-B3: a statically consistent start; an unstretched release is not a load case and
 would give the ENG-047 step response, at most 2 M g, under the taut-set rule of brief M3-E8); the rope from the shackle
 to that point. The run never welds a rope payload.
+
+With the model's `air_density` stated (DES-048) the payload carries the drag of its box (BLD-042, `drag.payload_drag`:
+face areas PAYLOAD_EDGE^2, the box's default coefficient); without it, none.
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 
+from mechsim.builder.drag import payload_drag
 from mechsim.builder.result import BuildError
 from mechsim.physics.neutral import Body, PhysicsModel, Rope
 
@@ -139,7 +143,7 @@ def with_payload(
         position = list(_q_rot(inverse, (drop * down[0], drop * down[1], drop * down[2])))
         parent = carrier
         joint = {"name": f"{name}_fixed", "type": "fixed"}
-    body = _box(name, mass, bodies[carrier], parent, joint, position)
+    body = _box(name, mass, bodies[carrier], parent, joint, position, model.air_density is not None)
     data = json.loads(model.model_dump_json())
     data["bodies"] = [*data["bodies"], body]
     return PhysicsModel.model_validate(data)
@@ -201,7 +205,15 @@ def _on_rope(
         "parent": carrier,
         "joint": {"name": f"{name}_fixed", "type": "fixed", "position": [f"{float(v)!r} m" for v in rope.from_point]},
     }
-    body = _box(name, mass, bodies[carrier], "world", {"name": f"{name}_free", "type": "free"}, centre)
+    body = _box(
+        name,
+        mass,
+        bodies[carrier],
+        "world",
+        {"name": f"{name}_free", "type": "free"},
+        centre,
+        model.air_density is not None,
+    )
     data = json.loads(model.model_dump_json())
     data["bodies"] = [*data["bodies"], fitting, body]
     hung = json.loads(rope.model_dump_json())
@@ -213,14 +225,20 @@ def _on_rope(
 
 
 def _box(
-    name: str, mass: float, carrier: Body, parent: str, joint: dict[str, str], position: Sequence[float]
+    name: str,
+    mass: float,
+    carrier: Body,
+    parent: str,
+    joint: dict[str, str],
+    position: Sequence[float],
+    drag: bool,
 ) -> dict[str, object]:
     material = "payload"
     for shape in carrier.shapes:
         material = shape.material
         break
     inertia = mass * PAYLOAD_EDGE * PAYLOAD_EDGE / 6.0
-    return {
+    body: dict[str, object] = {
         "name": name,
         "mass": f"{mass!r} kg",
         "com": ["0.0 m", "0.0 m", "0.0 m"],
@@ -232,3 +250,6 @@ def _box(
             {"shape": "box", "size": [f"{PAYLOAD_EDGE!r} m"] * 3, "material": material},
         ],
     }
+    if drag:
+        body["drag"] = payload_drag(PAYLOAD_EDGE)
+    return body
