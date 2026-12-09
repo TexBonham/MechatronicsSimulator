@@ -99,3 +99,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 re-review: E11c (accept with fixes, one major: the solve fails above the overload limit) | Fable review, resumed | ~39K | 9 calls |
 | 2026-12-09 | M4 review: C4 (accept with fixes, four majors); invariant audit (one major, the same) | Fable review (general-purpose); invariant-auditor (sonnet) | 172K; 33K | 18 calls; 9 calls |
 | 2026-12-09 | M4-E14: face-contact manifold for boxes and hulls (wip/06-e14 2a97d34) | module-writer (opus), worktree | 333K | 100 calls; the light-payload failure remains (contact points switching on and off) |
+| 2026-12-09 | M4 review: E14 (accept with fixes; found the cause: the explicit Coulomb branch); invariant audit (two minors) | Fable review (general-purpose); invariant-auditor (sonnet) | 228K; 33K | 25 calls; 11 calls |
