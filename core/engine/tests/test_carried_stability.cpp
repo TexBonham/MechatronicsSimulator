@@ -50,11 +50,45 @@ namespace {
 constexpr double step = 1e-3;
 
 // The free-parent rig: a 5 kg parent on a world prismatic joint along y (free across the member, in its bending
-// plane), a pinned-pinned steel bar of 8 segments without node damping, the carriage at midspan, gravity off.
+// plane), a pinned-pinned steel bar of 8 segments without node damping, the carriage locked at midspan (its foot
+// does not move, so the decision is the load position's: brief M4-C4's travel search is not run), gravity off.
 CarriedRig free_rig(double carriage_mass) {
     CarriedRig rig = carried_rig(BeamEnds::SimplySupported, 8, carriage_mass, 0.0, true, ParentKind::Sliding, 0.0);
     rig.model.gravity = Eigen::Vector3d::Zero();
+    auto& joint = rig.model.bodies[static_cast<std::size_t>(rig.carriage)].joint;
+    joint.lower = Eigen::VectorXd::Constant(1, 0.5);
+    joint.upper = Eigen::VectorXd::Constant(1, 0.5);
     return rig;
+}
+
+// The travel search's largest evaluation count for one carried joint over the interval [low, high] of a member
+// whose load nodes are `nodes` (Travel, member_loads.hpp): the load linearisation, the first end, per node interval
+// travel_grid uniform samples, two golden-section starts and ceil(ln(w / tol) / ln(1 / g)) refinements with w the
+// bracket (two grid widths at most) and tol 1e-6 L.
+long search_bound(const std::vector<double>& nodes, double low, double high, double length) {
+    std::vector<double> bounds{low};
+    for (const double x : nodes) {
+        if (x > low && x < high) {
+            bounds.push_back(x);
+        }
+    }
+    bounds.push_back(high);
+    const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+    long total = 2;
+    for (std::size_t k = 0; k + 1 < bounds.size(); ++k) {
+        const double bracket = 2.0 * (bounds[k + 1] - bounds[k]) / 16.0;
+        total += 16 + 2 + static_cast<long>(std::ceil(std::log(bracket / (1e-6 * length)) / std::log(1.0 / golden)));
+    }
+    return total;
+}
+
+std::vector<double> pinned_nodes() {
+    std::vector<double> out{0.0};
+    for (int j = 0; j < 8; ++j) {
+        out.push_back((j + 0.5) * 0.125);
+    }
+    out.push_back(1.0);
+    return out;
 }
 
 MultibodyConfig one_way() {
@@ -295,6 +329,9 @@ constexpr double node_spacing = 0.125;
 CarriedRig light_parent_rig(double parent, double carriage) {
     CarriedRig rig = free_rig(carriage);
     rig.model.bodies[static_cast<std::size_t>(rig.parent)].mass = parent;
+    auto& joint = rig.model.bodies[static_cast<std::size_t>(rig.carriage)].joint;
+    joint.lower.resize(0);
+    joint.upper.resize(0);
     return rig;
 }
 
@@ -406,7 +443,10 @@ TEST_CASE("carried travel: one-way, a free parent stable at the start is refused
                     c.lag_ratio, c.lag_omega_h, c.lag_factor, c.travel.position, c.travel.lag_ratio, c.travel.radius,
                     static_cast<long>(c.travel.samples));
         CHECK(c.lag_factor < 1.0);
-        CHECK(c.travel.samples == 11);
+        const long bound = search_bound(pinned_nodes(), 0.0, 1.0, 1.0);
+        std::printf("  radius evaluations: %ld (bound %ld)\n", static_cast<long>(c.travel.samples), bound);
+        CHECK(c.travel.samples > 1);
+        CHECK(c.travel.samples <= bound);
         CHECK(std::abs(c.travel.position - 0.5) <= node_spacing);
         CHECK(c.travel.radius > 1.0);
     }
@@ -428,10 +468,10 @@ TEST_CASE("carried travel: one-way, a free parent stable at the start is refused
         }
     }
     // Unchecked, the carriage placed at mid-span after the load step and held there; a 1 N pulse on the parent. The
-    // measured per-step growth over 200 steps (after 200 of warm-up) against the cubic's largest root at the r and x
-    // published for mid-span within 1 percent of the factor, and against the engine's coupled radius within 1 percent
-    // of its logarithm: the cubic drops the lag's coupling between modes (member_loads.hpp, Stability: about 0.7
-    // percent in r near the boundary), which the coupled radius keeps.
+    // measured per-step growth over 200 steps (after 200 of warm-up) against the engine's coupled radius there within
+    // 1e-4 of its logarithm (the pair invariant is exact for one complex pair; what is left is the decayed share of the
+    // other eigenvectors and round-off). The single-mode cubic at the published r and x is printed as the estimate it
+    // is: it drops the lag's coupling between modes and is about 10 percent off in the logarithm here.
     MultibodyProvider provider(rig.model, unchecked());
     State state = start_state(provider, rig.carriage, parameters.start);
     SemiImplicitEuler integrator(StepConfig{step});
@@ -449,39 +489,46 @@ TEST_CASE("carried travel: one-way, a free parent stable at the start is refused
     const double cubic = lag_growth_factor(worst.lag_ratio, worst.lag_omega_h, 0.0);
     std::printf("  mid-span growth per step: measured %.9f, cubic %.9f (r %.6f, x %.6f), coupled radius %.9f\n",
                 measured, cubic, worst.lag_ratio, worst.lag_omega_h, worst.radius);
-    CHECK(std::abs(measured / cubic - 1.0) <= 0.01);
-    CHECK(std::abs(std::log(measured) / std::log(worst.radius) - 1.0) <= 0.01);
+    std::printf("  single-mode cubic off by %.2f %% of the logarithm\n",
+                100.0 * (std::log(measured) / std::log(cubic) - 1.0));
+    CHECK(std::abs(std::log(measured) / std::log(worst.radius) - 1.0) <= 1e-4);
 }
 
 TEST_CASE("carried travel: with the carried mass the same rig is accepted at every foot point, r within one half",
           "[ENG-052]") {
     // Oracle 2 and A (i) (member_loads.hpp, With the carried mass): on the modes of K and H + B, B at the foot point
     // s, 1 = phi^T (H + B) phi >= m_c (J_c phi)^2 + m_c (G phi)^2, so |r| <= 1/2 at every s, between nodes included
-    // (nothing in the bound uses the lever weights). 101 foot points, each a start position with the whole span as
-    // its travel: accepted (the guard), every published r within 1/2, the worst radius over the travel at most 1.
+    // (nothing in the bound uses the lever weights). 101 foot points, each a carriage locked there: every published r
+    // within 1/2 (a property of each mode). Then the carriage free over the whole span: accepted, the searched worst
+    // radius at most 1 (the coupled radius is the decision, a guard: the bound does not cover it).
     const TravelRig parameters = travel_rig();
     const CarriedRig rig = light_parent_rig(parameters.parent, parameters.carriage);
     double largest_r = 0.0;
-    double largest_radius = 0.0;
-    double worst_position = -1.0;
     for (int j = 0; j <= 100; ++j) {
         const double s = 0.01 * j;
-        MultibodyProvider provider(rig.model);
-        State state = start_state(provider, rig.carriage, s);
+        CarriedRig locked = rig;
+        auto& joint = locked.model.bodies[static_cast<std::size_t>(locked.carriage)].joint;
+        joint.lower = Eigen::VectorXd::Constant(1, s);
+        joint.upper = Eigen::VectorXd::Constant(1, s);
+        MultibodyProvider provider(locked.model);
+        State state = start_state(provider, locked.carriage, s);
         run_steps(provider, state, 1, step);
         const CarriedLoadOutput& c = provider.outputs().carried.front();
-        CAPTURE(s, c.lag_ratio, c.travel.radius);
+        CAPTURE(s, c.lag_ratio);
         CHECK(std::abs(c.lag_ratio) <= 0.5);
-        CHECK(std::abs(c.travel.lag_ratio) <= 0.5);
-        CHECK(c.travel.radius <= 1.0);
-        CHECK(c.travel.position >= 0.0);
-        CHECK(c.travel.position <= 1.0);
+        CHECK(c.lag_factor <= 1.0);
         largest_r = std::max(largest_r, std::abs(c.lag_ratio));
-        if (c.travel.radius > largest_radius) {
-            largest_radius = c.travel.radius;
-            worst_position = c.travel.position;
-        }
     }
+    MultibodyProvider provider(rig.model);
+    State state = start_state(provider, rig.carriage, parameters.start);
+    run_steps(provider, state, 1, step);
+    const CarriedLoadOutput& c = provider.outputs().carried.front();
+    CHECK(std::abs(c.travel.lag_ratio) <= 0.5);
+    CHECK(c.travel.radius <= 1.0);
+    CHECK(c.travel.position >= 0.0);
+    CHECK(c.travel.position <= 1.0);
+    const double largest_radius = c.travel.radius;
+    const double worst_position = c.travel.position;
     std::printf("carried travel, carried mass on: largest |r| %.6f over 101 foot points; worst radius %.12f at s = "
                 "%.4f\n",
                 largest_r, largest_radius, worst_position);
@@ -491,22 +538,34 @@ namespace {
 
 // Oracles 3 and 4: a one-segment cantilever (one elastic mode: the hinge angle phi at L / 2, spring k = E I / L, the
 // segment of mass m_s = rho A L / 2 from L / 2 to L) clamped to a parent that turns about the bending axis z through
-// its origin (revolute, inertia I_p) or also slides across the member (planar), and a carried body welded to the
-// parent at x = d on the member axis (mass m_c, inertia I_c about z). Gravity off, no node damping.
+// its origin (revolute, inertia I_p) or also slides across the member (planar), and carried bodies on the member axis
+// at x = s (mass m_c, inertia I_c about z, com at the foot): welded (Fixed), on a prismatic along the member, or on
+// a planar joint whose plane holds the member (axis y: it slides along x and z and turns about y only). Gravity off,
+// no node damping.
+enum class CarriedKind : std::uint8_t { Fixed, Prismatic, Planar };
+
+struct PivotLoad {
+    double mass = 1.0;
+    double inertia = 0.0;
+    double offset = 0.75;  // s, the foot point
+    CarriedKind kind = CarriedKind::Fixed;
+    double lower = 0.0;    // prismatic limits (open when lower >= upper)
+    double upper = 0.0;
+};
+
 struct PivotRig {
     double parent_mass = 1.0;
     double parent_inertia = 0.1;
-    double carried_mass = 1.0;
-    double carried_inertia = 0.0;
-    double offset = 0.75;  // d, on the deflecting half: the foot point s = d
     bool planar = false;
+    std::vector<PivotLoad> loads{PivotLoad{}};
 };
 
-constexpr double inertia_floor = 1e-12;  // keeps the carried body's inertia positive at I_c = 0
+constexpr double inertia_floor = 1e-12;  // keeps a carried body's inertia positive at I_c = 0
 
 struct PivotModel {
     MultibodyModel model;
     Eigen::Index segment = -1;
+    std::vector<Eigen::Index> carried;
     double length = 1.0;
     double segment_mass = 0.0;
     double stiffness = 0.0;
@@ -531,25 +590,54 @@ PivotModel pivot_model(const PivotRig& rig) {
     out.segment = static_cast<Eigen::Index>(out.model.bodies.size()) - 1;
     out.segment_mass = spec.density * spec.area * 0.5 * out.length;
     out.stiffness = mechsim::engine::test::flexural_rigidity(spec) / out.length;
-    Body carried;
-    carried.parent = 0;
-    carried.joint.type = JointType::Fixed;
-    carried.joint.position = Eigen::Vector3d(rig.offset, 0.0, 0.0);
-    carried.mass = rig.carried_mass;
-    carried.inertia = Eigen::Vector3d(1e-4, 1e-4, rig.carried_inertia + inertia_floor).asDiagonal();
-    out.model.bodies.push_back(carried);
-    out.model.members.back().carried.push_back(static_cast<Eigen::Index>(out.model.bodies.size()) - 1);
+    for (const PivotLoad& load : rig.loads) {
+        Body carried;
+        carried.parent = 0;
+        carried.joint.type = JointType::Fixed;
+        carried.joint.position = Eigen::Vector3d(load.offset, 0.0, 0.0);
+        if (load.kind == CarriedKind::Prismatic) {
+            carried.joint.type = JointType::Prismatic;
+            carried.joint.axis = Eigen::Vector3d::UnitX();
+            carried.joint.position = Eigen::Vector3d::Zero();
+            if (load.lower < load.upper) {
+                carried.joint.lower = Eigen::VectorXd::Constant(1, load.lower);
+                carried.joint.upper = Eigen::VectorXd::Constant(1, load.upper);
+            }
+        }
+        if (load.kind == CarriedKind::Planar) {
+            carried.joint.type = JointType::Planar;
+            carried.joint.axis = Eigen::Vector3d::UnitY();
+        }
+        carried.mass = load.mass;
+        carried.inertia = Eigen::Vector3d(1e-4, 1e-4, load.inertia + inertia_floor).asDiagonal();
+        out.model.bodies.push_back(carried);
+        out.carried.push_back(static_cast<Eigen::Index>(out.model.bodies.size()) - 1);
+        out.model.members.back().carried.push_back(out.carried.back());
+    }
     return out;
 }
 
+State pivot_start(const MultibodyProvider& provider, const PivotRig& rig, const PivotModel& model) {
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    for (std::size_t i = 0; i < rig.loads.size(); ++i) {
+        if (rig.loads[i].kind == CarriedKind::Prismatic) {
+            state.q[provider.position_offset(model.carried[i])] = rig.loads[i].offset;
+        }
+    }
+    return state;
+}
+
 // The test's own linear step, independent of the engine's code. Coordinates (Y,) theta, phi: Y the parent across the
-// member (planar only), theta its turn, phi the hinge. Transverse velocities at the straight configuration: parent
-// com Y', carried body Y' + d theta', segment com Y' + (3L / 4) theta' + (L / 4) phi'; angular theta', theta',
-// theta' + phi'. M = sum m J_y^T J_y + I J_w^T J_w, plus the carried mass B = m_c (s - L / 2)^2 on phi (G v, the foot's
-// deflection rate relative to the parent, is the tip's L / 2 phi' times the lever weight (s - L / 2) / (L / 2)).
-// K = k on phi. The lag: the carried body's reaction one step late on the member, F_y = -m_c a_c,y at the foot and
-// M_p,z = -I_c theta'' (its com on the axis at the foot), both onto the segment by the lever rule and the opposite on
-// the parent; their generalized force is on phi only: Q_phi = -m_c (s - L / 2) a_c,y - I_c theta''_{n-1}.
+// member (planar only), theta its turn, phi the hinge; a carriage's own free coordinates (the slide along x, the
+// planar's z and turn about y) are rigid and decoupled at the straight configuration and left out. Transverse
+// velocities: parent com Y', carried body Y' + s theta', segment com Y' + (3L / 4) theta' + (L / 4) phi'; angular
+// theta', theta', theta' + phi'. M = sum m J_y^T J_y + I J_w^T J_w, plus the carried mass B = m_c psi^2 on phi, psi the
+// foot's deflection per unit phi relative to the parent: s - L / 2 beyond the hinge (the tip's L / 2 times the lever
+// weight (s - L / 2) / (L / 2)), 0 before it (the nodes x = 0, the parent, and x = L / 2, the hinge, do not deflect).
+// K = k on phi. The lag: each carried body's reaction one step late, F_y = -m_c a_c,y at the foot and M_p,z = -I_c
+// theta'' (com at the foot), by the lever rule onto the nodes and the opposite on the parent; the force's generalized
+// force on phi is psi F_y, the moment's is the segment's share of it, 1 beyond the hinge and s / (L / 2) before it
+// (the rest lands on the parent itself and cancels): Q_phi = -sum (m_c psi a_c,y + I_c slope theta'')_{n-1}.
 // The scheme: (M + h^2 K) a_n = Q(a_{n-1}) - K q_n - h K v_n, v_{n+1} = v_n + h a_n, q_{n+1} = q_n + h v_{n+1} on
 // (q, v, a_{n-1}). The rigid motions (no stiffness, no lag on their rows: the pair is internal) keep eigenvalues 1
 // (and 0), excluded; the elastic mode's roots are the rest.
@@ -559,7 +647,7 @@ struct PivotStep {
     Eigen::MatrixXd lag;
 };
 
-PivotStep pivot_step(const PivotRig& rig, const PivotModel& model) {
+PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::vector<double>& positions) {
     const double length = model.length;
     const double ms = model.segment_mass;
     const double is = ms * (0.5 * length) * (0.5 * length) / 12.0;
@@ -579,23 +667,43 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model) {
         return out;
     };
     const Eigen::RowVectorXd parent_y = row(1.0, 0.0, 0.0);
-    const Eigen::RowVectorXd carried_y = row(1.0, rig.offset, 0.0);
     const Eigen::RowVectorXd segment_y = row(1.0, 0.75 * length, 0.25 * length);
     const Eigen::RowVectorXd turn = row(0.0, 1.0, 0.0);
     const Eigen::RowVectorXd segment_turn = row(0.0, 1.0, 1.0);
     PivotStep out;
     out.mass = rig.parent_mass * parent_y.transpose() * parent_y;
-    out.mass += rig.carried_mass * carried_y.transpose() * carried_y;
     out.mass += ms * segment_y.transpose() * segment_y;
-    out.mass += (rig.parent_inertia + rig.carried_inertia + inertia_floor) * turn.transpose() * turn;
+    out.mass += rig.parent_inertia * turn.transpose() * turn;
     out.mass += is * segment_turn.transpose() * segment_turn;
-    const double lever = rig.offset - (0.5 * length);
-    out.mass(phi, phi) += rig.carried_mass * lever * lever;
     out.stiffness = Eigen::MatrixXd::Zero(n, n);
     out.stiffness(phi, phi) = model.stiffness;
     out.lag = Eigen::MatrixXd::Zero(n, n);
-    out.lag.row(phi) = -(rig.carried_mass * lever * carried_y);
-    out.lag(phi, theta) -= rig.carried_inertia + inertia_floor;
+    for (std::size_t i = 0; i < rig.loads.size(); ++i) {
+        const PivotLoad& load = rig.loads[i];
+        const double s = positions[i];
+        const double inertia = load.inertia + inertia_floor;
+        double psi = 0.0;
+        double slope = s / (0.5 * length);
+        if (s >= 0.5 * length) {
+            psi = s - (0.5 * length);
+            slope = 1.0;
+        }
+        const Eigen::RowVectorXd carried_y = row(1.0, s, 0.0);
+        out.mass += load.mass * carried_y.transpose() * carried_y;
+        out.mass += inertia * turn.transpose() * turn;
+        out.mass(phi, phi) += load.mass * psi * psi;
+        out.lag.row(phi) -= load.mass * psi * carried_y;
+        out.lag(phi, theta) -= inertia * slope;
+    }
+    return out;
+}
+
+std::vector<double> rig_positions(const PivotRig& rig) {
+    std::vector<double> out;
+    out.reserve(rig.loads.size());
+    for (const PivotLoad& load : rig.loads) {
+        out.push_back(load.offset);
+    }
     return out;
 }
 
@@ -623,10 +731,10 @@ double pivot_radius(const PivotStep& s, double h) {
     return largest;
 }
 
-// A (ii) in closed form for the revolute parent: the theta row has no stiffness and no lag, so theta''_n = -(c /
-// I_theta) phi''_n at every step (c = M(theta, phi)), and phi obeys the force channel's recursion with
-// r = lambda c / (I_theta mu - c^2), lambda = m_c d (s - L / 2) + I_c, mu = M(phi, phi), x^2 = k h^2 I_theta /
-// (I_theta mu - c^2): the same cubic.
+// A (ii) in closed form for the revolute parent and one carried body: the theta row has no stiffness and no lag, so
+// theta''_n = -(c / I_theta) phi''_n at every step (c = M(theta, phi)), and phi obeys the force channel's recursion
+// with r = lambda c / (I_theta mu - c^2), lambda = -Lag(phi, theta) = m_c s psi + I_c slope, mu = M(phi, phi),
+// x^2 = k h^2 I_theta / (I_theta mu - c^2): the same cubic.
 struct PivotCubic {
     double r = 0.0;
     double x = 0.0;
@@ -642,9 +750,9 @@ PivotCubic pivot_cubic(const PivotStep& s, double h) {
 }
 
 double pivot_ratio(PivotRig rig, double inertia) {
-    rig.carried_inertia = inertia;
+    rig.loads.front().inertia = inertia;
     const PivotModel model = pivot_model(rig);
-    const PivotCubic cubic = pivot_cubic(pivot_step(rig, model), step);
+    const PivotCubic cubic = pivot_cubic(pivot_step(rig, model, rig_positions(rig)), step);
     return cubic.r / lag_stability_boundary(cubic.x);
 }
 
@@ -666,6 +774,18 @@ double inertia_for(const PivotRig& rig, double target) {
     return 0.5 * (low + high);
 }
 
+MultibodyConfig unrefused() {
+    MultibodyConfig config;
+    config.refuse_unstable_carried = false;
+    return config;
+}
+
+const CarriedLoadOutput& first_step(MultibodyProvider& provider, State& state) {
+    SemiImplicitEuler integrator(StepConfig{step});
+    static_cast<void>(provider.step(integrator, state));
+    return provider.outputs().carried.front();
+}
+
 }  // namespace
 
 TEST_CASE("carried moment channel: a pivoting parent's decision and radius against the test's own recurrence",
@@ -673,25 +793,21 @@ TEST_CASE("carried moment channel: a pivoting parent's decision and radius again
     // Oracle 3. Three carried inertias put the closed form's r / boundary at 0.5, 0.95 and 1.05. The engine's
     // published lag_factor (no damping: the undamped radius) and r against the test's step matrix and the closed
     // form, 1e-9; accepted inside, refused outside (oracle 7's fields); outside and unchecked, the hinge angle's
-    // growth per step over 200 steps (after 100 of warm-up) against the radius within 1 percent of its logarithm.
+    // growth per step over 200 steps (after 100 of warm-up) against the engine's radius within 1e-4 of its logarithm.
     const PivotRig base;
     for (const double target : {0.5, 0.95, 1.05}) {
         PivotRig rig = base;
-        rig.carried_inertia = inertia_for(base, target);
+        rig.loads.front().inertia = inertia_for(base, target);
         const PivotModel model = pivot_model(rig);
-        const PivotStep own = pivot_step(rig, model);
+        const PivotStep own = pivot_step(rig, model, rig_positions(rig));
         const double radius = pivot_radius(own, step);
         const PivotCubic cubic = pivot_cubic(own, step);
-        MultibodyConfig config;
-        config.refuse_unstable_carried = false;
-        MultibodyProvider provider(model.model, config);
-        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-        SemiImplicitEuler integrator(StepConfig{step});
-        static_cast<void>(provider.step(integrator, state));
-        const CarriedLoadOutput c = provider.outputs().carried.front();
+        MultibodyProvider provider(model.model, unrefused());
+        State state = pivot_start(provider, rig, model);
+        const CarriedLoadOutput c = first_step(provider, state);
         std::printf("carried moment channel at %.2f of the boundary: I_c %.9g kg m^2; r %.12f (closed form %.12f), "
                     "x %.9f; radius engine %.12f, own step %.12f, cubic %.12f\n",
-                    target, rig.carried_inertia, c.lag_ratio, cubic.r, c.lag_omega_h, c.lag_factor, radius,
+                    target, rig.loads.front().inertia, c.lag_ratio, cubic.r, c.lag_omega_h, c.lag_factor, radius,
                     lag_growth_factor(cubic.r, cubic.x, 0.0));
         CHECK(c.rotational_inverse_inertia > 0.0);
         CHECK(std::abs(c.lag_ratio - cubic.r) <= 1e-9);
@@ -703,23 +819,25 @@ TEST_CASE("carried moment channel: a pivoting parent's decision and radius again
         CHECK((radius > 1.0) == (target > 1.0));
 
         MultibodyProvider checked(model.model);
-        State fresh{checked.neutral_positions(), Eigen::VectorXd::Zero(checked.velocity_size()), 0.0};
+        State fresh = pivot_start(checked, rig, model);
         bool refused = false;
         try {
-            static_cast<void>(checked.step(integrator, fresh));
+            static_cast<void>(first_step(checked, fresh));
         } catch (const InvalidModelError& error) {
             refused = true;
             CAPTURE(error.cause());
             const Refusal refusal = parse_refusal(error.cause());
             CHECK(refusal.member == 0);
             CHECK(refusal.body == 2);
-            CHECK(std::abs(refusal.position - rig.offset) <= 1e-6);
+            CHECK(std::abs(refusal.position - rig.loads.front().offset) <= 1e-6);
             CHECK(std::abs(refusal.radius - radius) <= 1e-6);
+            CHECK(error.cause().find("boundary above") != std::string::npos);
         }
         CHECK(refused == (target > 1.0));
 
         if (target > 1.0) {
             // An internal couple on the hinge for one step: no net angular momentum, so no rigid spin.
+            SemiImplicitEuler integrator(StepConfig{step});
             provider.apply_body_wrench(model.segment, Eigen::Vector3d(0.0, 0.0, 1e-3), Eigen::Vector3d::Zero());
             provider.apply_body_wrench(0, Eigen::Vector3d(0.0, 0.0, -1e-3), Eigen::Vector3d::Zero());
             std::vector<double> u;
@@ -728,8 +846,8 @@ TEST_CASE("carried moment channel: a pivoting parent's decision and radius again
                 u.push_back(state.q[provider.position_offset(model.segment)]);
             }
             const double measured = measured_factor(u, 100, 300);
-            std::printf("  growth per step: measured %.12f, radius %.12f\n", measured, radius);
-            CHECK(std::abs(std::log(measured) / std::log(radius) - 1.0) <= 0.01);
+            std::printf("  growth per step: measured %.12f, engine radius %.12f\n", measured, c.lag_factor);
+            CHECK(std::abs(std::log(measured) / std::log(c.lag_factor) - 1.0) <= 1e-4);
         }
     }
 }
@@ -738,22 +856,18 @@ TEST_CASE("carried moment channel: a parent free across the member and in rotati
           "[ENG-052]") {
     // Oracle 4. The planar parent: the force channel through Y and theta, the moment channel through theta, coupled
     // through the one elastic mode. The engine's radius against the test's step matrix, 1e-9, at three carried
-    // inertias (none: the force channel alone, within one half by A (i); and two with the moment channel).
+    // inertias (none: the force channel alone; and two with the moment channel).
     for (const double inertia : {0.0, 0.02, 0.2}) {
         PivotRig rig;
         rig.planar = true;
         rig.parent_mass = 0.5;
         rig.parent_inertia = 0.05;
-        rig.carried_inertia = inertia;
+        rig.loads.front().inertia = inertia;
         const PivotModel model = pivot_model(rig);
-        const double radius = pivot_radius(pivot_step(rig, model), step);
-        MultibodyConfig config;
-        config.refuse_unstable_carried = false;
-        MultibodyProvider provider(model.model, config);
-        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-        SemiImplicitEuler integrator(StepConfig{step});
-        static_cast<void>(provider.step(integrator, state));
-        const CarriedLoadOutput& c = provider.outputs().carried.front();
+        const double radius = pivot_radius(pivot_step(rig, model, rig_positions(rig)), step);
+        MultibodyProvider provider(model.model, unrefused());
+        State state = pivot_start(provider, rig, model);
+        const CarriedLoadOutput& c = first_step(provider, state);
         std::printf("carried both channels, I_c %.3g: r %.12f, radius engine %.12f, own step %.12f\n", inertia,
                     c.lag_ratio, c.lag_factor, radius);
         CHECK(c.inverse_inertia > 0.0);
@@ -762,12 +876,140 @@ TEST_CASE("carried moment channel: a parent free across the member and in rotati
     }
 }
 
+namespace {
+
+// The reviewer's case (M4-C4 review, item 2): on the revolute pivot, I_p 0.001573, m_c 0.1294, I_c 0.01492, the
+// radius is below 1 at the load nodes 0.5 and 1.0 and above it between them (1.0044 near s = 0.6).
+PivotRig between_nodes_rig(CarriedKind kind) {
+    PivotRig rig;
+    rig.parent_inertia = 0.001573;
+    PivotLoad& load = rig.loads.front();
+    load.mass = 0.1294;
+    load.inertia = 0.01492;
+    load.offset = 0.5;
+    load.kind = kind;
+    if (kind == CarriedKind::Prismatic) {
+        load.lower = 0.5;
+        load.upper = 1.0;
+    }
+    return rig;
+}
+
+struct GridPeak {
+    double position = 0.0;
+    double radius = 0.0;
+};
+
+// The test's own maximum over [low, high] on a uniform grid of 10 000 points.
+GridPeak grid_peak(const PivotRig& rig, const PivotModel& model, double low, double high) {
+    GridPeak out;
+    for (int j = 0; j < 10000; ++j) {
+        const double s = low + ((high - low) * j / 9999.0);
+        const double radius = pivot_radius(pivot_step(rig, model, {s}), step);
+        if (radius > out.radius) {
+            out.radius = radius;
+            out.position = s;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("carried travel: a turning parent unstable between load nodes is found by the search and refused",
+          "[ENG-052]") {
+    // Item 2 of the review: the nodes alone (0.5, 1.0) would accept this carriage. The search (16 uniform samples per
+    // node interval, then golden-section refinement to 1e-6 L) finds the peak: the engine's worst s within 2e-4 of the
+    // test's own grid maximum (the grid's spacing 5e-5 plus the flat top: the radius is quadratic about its peak, so
+    // round-off in the eigenvalues moves the arg max by about sqrt(1e-12 / curvature)) and its radius within 1e-9 of
+    // the test's recurrence at the engine's s, and not below the grid's maximum by more than 1e-9. The evaluation
+    // count stays within search_bound (one node interval here).
+    const PivotRig rig = between_nodes_rig(CarriedKind::Prismatic);
+    const PivotModel model = pivot_model(rig);
+    const GridPeak peak = grid_peak(rig, model, 0.5, 1.0);
+    const double at_nodes = std::max(pivot_radius(pivot_step(rig, model, {0.5}), step),
+                                     pivot_radius(pivot_step(rig, model, {1.0}), step));
+    MultibodyProvider provider(model.model, unrefused());
+    State state = pivot_start(provider, rig, model);
+    const CarriedLoadOutput c = first_step(provider, state);
+    const long bound = search_bound({0.0, 0.5, 1.0}, 0.5, 1.0, 1.0);
+    std::printf("carried between nodes: nodes' radius %.9f; grid peak %.9f at s = %.6f; engine %.9f at s = %.6f "
+                "after %ld evaluations (bound %ld)\n",
+                at_nodes, peak.radius, peak.position, c.travel.radius, c.travel.position,
+                static_cast<long>(c.travel.samples), bound);
+    CHECK(at_nodes < 1.0);
+    CHECK(peak.radius > 1.0);
+    CHECK(std::abs(c.travel.position - peak.position) <= 2e-4);
+    CHECK(std::abs(c.travel.radius - pivot_radius(pivot_step(rig, model, {c.travel.position}), step)) <= 1e-9);
+    CHECK(c.travel.radius >= peak.radius - 1e-9);
+    CHECK(c.travel.samples <= bound);
+
+    MultibodyProvider checked(model.model);
+    State fresh = pivot_start(checked, rig, model);
+    try {
+        static_cast<void>(first_step(checked, fresh));
+        FAIL("accepted");
+    } catch (const InvalidModelError& error) {
+        CAPTURE(error.cause());
+        const Refusal refusal = parse_refusal(error.cause());
+        CHECK(refusal.body == 2);
+        CHECK(std::abs(refusal.position - peak.position) <= 2e-4);
+        CHECK(refusal.radius > 1.0);
+    }
+}
+
+TEST_CASE("carried travel: a planar carried joint is searched over the whole span", "[ENG-052]") {
+    // Item 3 of the review: a joint other than a prismatic that moves the foot (here planar in the member's x-z plane:
+    // its slide along x moves the foot, its turn about y and slide along z do not touch the bending plane) is searched
+    // over [0, L]: the worst radius at least the test's grid maximum over [0, 1] less 1e-9, its s within 2e-4 of it.
+    const PivotRig rig = between_nodes_rig(CarriedKind::Planar);
+    const PivotModel model = pivot_model(rig);
+    const GridPeak peak = grid_peak(rig, model, 0.0, 1.0);
+    MultibodyProvider provider(model.model, unrefused());
+    State state = pivot_start(provider, rig, model);
+    const CarriedLoadOutput c = first_step(provider, state);
+    std::printf("carried planar: grid peak %.9f at s = %.6f; engine %.9f at s = %.6f after %ld evaluations\n",
+                peak.radius, peak.position, c.travel.radius, c.travel.position, static_cast<long>(c.travel.samples));
+    CHECK(c.travel.samples > 1);
+    CHECK(c.travel.samples <= search_bound({0.0, 0.5, 1.0}, 0.0, 1.0, 1.0));
+    CHECK(c.travel.radius >= peak.radius - 1e-9);
+    CHECK(std::abs(c.travel.position - peak.position) <= 2e-4);
+}
+
+TEST_CASE("carried travel: two carriages are searched one at a time, the other at its load position", "[ENG-052]") {
+    // Item 6 of the review: the combination rule. Two prismatic carriages on the pivot, each limited to [0.5, 1.0],
+    // starting at 0.6 and 0.9. The load radius against the test's recurrence with both at their starts, and each
+    // joint's worst radius against the recurrence at its own worst s with the other at its start: 1e-9.
+    PivotRig rig;
+    rig.parent_inertia = 0.01;
+    rig.loads = {PivotLoad{0.2, 0.005, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
+                 PivotLoad{0.1, 0.004, 0.9, CarriedKind::Prismatic, 0.5, 1.0}};
+    const PivotModel model = pivot_model(rig);
+    MultibodyProvider provider(model.model, unrefused());
+    State state = pivot_start(provider, rig, model);
+    SemiImplicitEuler integrator(StepConfig{step});
+    static_cast<void>(provider.step(integrator, state));
+    const auto& carried = provider.outputs().carried;
+    REQUIRE(carried.size() == 2);
+    const double load = pivot_radius(pivot_step(rig, model, {0.6, 0.9}), step);
+    const double first = pivot_radius(pivot_step(rig, model, {carried[0].travel.position, 0.9}), step);
+    const double second = pivot_radius(pivot_step(rig, model, {0.6, carried[1].travel.position}), step);
+    std::printf("carried two carriages: load %.12f (engine %.12f); first %.12f at %.6f (engine %.12f); second %.12f "
+                "at %.6f (engine %.12f)\n",
+                load, carried[0].lag_factor, first, carried[0].travel.position, carried[0].travel.radius, second,
+                carried[1].travel.position, carried[1].travel.radius);
+    CHECK(std::abs(carried[0].lag_factor - load) <= 1e-9);
+    CHECK(std::abs(carried[0].travel.radius - first) <= 1e-9);
+    CHECK(std::abs(carried[1].travel.radius - second) <= 1e-9);
+}
+
 TEST_CASE("carried travel: a foot that cannot move along the member keeps the start's decision; a prismatic's limits "
           "set the samples",
           "[ENG-052]") {
     // Oracle 5. A prismatic axis across the member (z) and a revolute carried joint do not move the foot point: the
-    // travel record is the start's, one sample. A prismatic along the member limited to [0.2, 0.7] m samples its two
-    // ends and the four load nodes inside (0.3125, 0.4375, 0.5625, 0.6875), the start (0.3 m) evaluated once.
+    // travel record is the start's, one sample. A prismatic along the member limited to [0.2, 0.7] m is searched over
+    // that interval: its ends, the four load nodes inside (0.3125, 0.4375, 0.5625, 0.6875) and the search between
+    // (at most search_bound evaluations).
     for (const JointType type : {JointType::Prismatic, JointType::Revolute}) {
         CarriedRig rig = carried_rig(BeamEnds::SimplySupported, 8, 2.0, 0.0, true, ParentKind::Sliding, 0.0);
         rig.model.gravity = Eigen::Vector3d::Zero();
@@ -798,7 +1040,8 @@ TEST_CASE("carried travel: a foot that cannot move along the member keeps the st
     State state = start_state(provider, rig.carriage, 0.3);
     run_steps(provider, state, 1, step);
     const CarriedLoadOutput& c = provider.outputs().carried.front();
-    CHECK(c.travel.samples == 7);
+    CHECK(c.travel.samples > 7);
+    CHECK(c.travel.samples <= search_bound(pinned_nodes(), 0.2, 0.7, 1.0));
     CHECK(c.travel.position >= 0.2);
     CHECK(c.travel.position <= 0.7);
     CHECK(c.travel.radius >= c.lag_factor);
@@ -832,9 +1075,13 @@ std::uint64_t stream_hash(MultibodyProvider& provider, State& state, int steps, 
 
 TEST_CASE("carried travel: accepted fixtures step as before (state-stream hashes)", "[ENG-052]") {
     // Oracle 6. The check changes what is refused and published at load, never the step: three accepted fixtures
-    // over 1000 steps print a hash of their state stream, compared by hand against the same test compiled with the
-    // engine sources of the commit before (a122a41, debug preset: 158f75e68481a32c, 2a2a77e4f7e220e6,
-    // 1aa5a2f0e045536e, equal to this build's); here each must be accepted and repeat itself bit for bit.
+    // over 1000 steps repeat themselves bit for bit (asserted). No hash is pinned: the state bits differ between
+    // compilers and platforms. The identity with the commit before rests on: the step's code is untouched (the diff
+    // is confined to check_carried_stability, its helpers, two fields copied into the published record, and
+    // compute_travel_floor's interval now read through foot_travel, the same expressions in the same order, so the
+    // floor reads the same bits); the three hashes printed here were recorded on Linux x86-64 (GCC, debug preset)
+    // with the engine sources of a122a41 and of 96dd405: 158f75e68481a32c, 2a2a77e4f7e220e6, 1aa5a2f0e045536e on
+    // both; and the suite's baseline archives stay byte-identical on CI.
     // (a) A standing carriage on a sliding parent (coupled: the travel is sampled), shipped form, under gravity.
     // (b) The moving carriage of brief M3-E7e: world parent, 0.2 m/s from 0.3 m, momentum form, h = 1e-4.
     // (c) A G15-like rig: a clamped-clamped 16-segment rail on a fixed parent (feed-forward, unchecked), a trolley

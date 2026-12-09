@@ -222,6 +222,8 @@ double lag_spectral_radius(const Eigen::MatrixXd& lag, const Eigen::VectorXd& om
 
 double lag_stability_boundary(double x) { return 0.5 * (1.0 + (x * x)); }
 
+double lag_stability_lower_boundary(double x) { return -(1.0 + (0.25 * x * x)); }
+
 double carried_window_periods(double zeta) {
     if (!(zeta > 0.0)) {
         return carried_window_periods_max;

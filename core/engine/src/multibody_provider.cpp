@@ -1679,7 +1679,11 @@ struct FootTravel {
     double low = 0.0;
     double high = 0.0;
     double rate = 0.0;
+    bool moves = true;  // false: the foot cannot move along the member (one position, the load)
 };
+
+constexpr int travel_grid = 16;                     // uniform samples per node interval (Travel)
+constexpr double travel_search_tolerance = 1e-6;    // golden-section bracket, relative to the member's length
 
 FootTravel foot_travel(const LumpedBeam& beam, const Joint& joint, const Eigen::Matrix3d& parent_rotation,
                        const CarriedPair& pair, const Eigen::VectorXd& q, Eigen::Index offset) {
@@ -1695,6 +1699,7 @@ FootTravel foot_travel(const LumpedBeam& beam, const Joint& joint, const Eigen::
         out.low = pair.output.position;
         out.high = pair.output.position;
         out.rate = 0.0;
+        out.moves = false;
     } else if (joint.type == JointType::Prismatic && joint.lower.size() == 1 && joint.upper.size() == 1 &&
                std::isfinite(joint.lower[0]) && std::isfinite(joint.upper[0])) {
         const double a = pair.output.position + (out.rate * (joint.lower[0] - q[offset]));
@@ -1831,8 +1836,10 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
                 const double r =
                     (carried_mass * carried_modal[p] * lever_modal[p]) + (turn_modal[p] * angular_modal[p]);
                 const double x = std::sqrt(out.omega_squared[p]) * h;
-                if (r / lag_stability_boundary(x) > joint_closest) {
-                    joint_closest = r / lag_stability_boundary(x);
+                const double closeness =
+                    std::max(r / lag_stability_boundary(x), r / lag_stability_lower_boundary(x));
+                if (closeness > joint_closest) {
+                    joint_closest = closeness;
                     joint.lag_ratio = r;
                     joint.lag_omega_h = x;
                 }
@@ -1872,7 +1879,7 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
     if (load.critical < 0) {
         return;
     }
-    // Travel: each coupled joint's prismatic coordinate moved to every sample, the others held at the load.
+    // Travel: each coupled joint's foot moved along the member (Travel), the others held at their load positions.
     for (Eigen::Index i = 0; i < count(carried_.size()); ++i) {
         if (at(load.coupled, i) == 0) {
             continue;
@@ -1884,35 +1891,91 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
         if (beam.parent >= 0) {
             parent_rotation = at(kin.world, beam.parent).rotation.transpose();
         }
-        const FootTravel travel =
-            foot_travel(beam, at(model_.bodies, c.body).joint, parent_rotation, pair, before.q,
-                        position_offset(c.body));
-        if (travel.rate == 0.0) {
+        const Joint& joint = at(model_.bodies, c.body).joint;
+        const FootTravel travel = foot_travel(beam, joint, parent_rotation, pair, before.q, position_offset(c.body));
+        if (!travel.moves || !(travel.high > travel.low)) {
             continue;
         }
-        const Eigen::Index offset = position_offset(c.body);
-        std::vector<double> samples{travel.low};
-        for (const LoadNode& node : load_nodes(beam)) {
-            if (node.x > travel.low && node.x < travel.high) {
-                samples.push_back(node.x);
-            }
-        }
-        samples.push_back(travel.high);
-        CarriedTravel& worst = at(carried_stability_, i).travel;
-        for (const double s : samples) {
-            if (s == pair.output.position) {
+        // The joint's own velocity that moves the child origin along the member without turning it: 1 / rate on a
+        // prismatic coordinate, a least-squares solve for any other joint (none: the foot does not move with it).
+        Eigen::VectorXd direction = Eigen::VectorXd::Zero(nv_);
+        const Eigen::Index first = velocity_offset(c.body);
+        const Eigen::Index size = joint_velocities(joint.type);
+        if (joint.type == JointType::Prismatic) {
+            direction[first] = 1.0 / travel.rate;
+        } else {
+            const Eigen::Vector3d origin = at(kin.world, c.body).translation;
+            Eigen::MatrixXd motion(6, size);
+            motion.topRows(3) = angular_jacobian(kin, c.body).middleCols(first, size);
+            motion.bottomRows(3) = point_jacobian(kin, c.body, origin).middleCols(first, size);
+            Eigen::VectorXd along = Eigen::VectorXd::Zero(6);
+            along.tail<3>() = pair.axis_y.cross(pair.axis_z);
+            const Eigen::VectorXd rate = motion.colPivHouseholderQr().solve(along);
+            if ((motion * rate - along).norm() > 1e-9) {
                 continue;
             }
-            Eigen::VectorXd q = before.q;
-            q[offset] += (s - pair.output.position) / travel.rate;
-            const Linear sample = linearise(q);
+            direction.segment(first, size) = rate;
+        }
+        CarriedTravel& worst = at(carried_stability_, i).travel;
+        const double position = pair.output.position;
+        const auto probe = [&](double s) {
+            const Linear sample = linearise(integrate_positions(before.q, direction, s - position));
             ++worst.samples;
-            if (sample.critical >= 0 && sample.undamped > worst.radius) {
+            double radius = 0.0;
+            if (sample.critical >= 0) {
+                radius = sample.undamped;
+            }
+            if (radius > worst.radius) {
                 worst.position = s;
                 worst.lag_ratio = at(sample.joints, i).lag_ratio;
                 worst.lag_omega_h = at(sample.joints, i).lag_omega_h;
                 worst.lag_factor = sample.damped;
-                worst.radius = sample.undamped;
+                worst.radius = radius;
+            }
+            return radius;
+        };
+        // A search, not a bound (Travel): every load node and both ends, travel_grid uniform samples per node
+        // interval, then a golden-section refinement about each interval's largest sample.
+        std::vector<double> bounds{travel.low};
+        for (const LoadNode& node : load_nodes(beam)) {
+            if (node.x > travel.low && node.x < travel.high) {
+                bounds.push_back(node.x);
+            }
+        }
+        bounds.push_back(travel.high);
+        const double tolerance = travel_search_tolerance * beam.length;
+        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        double previous_end = probe(bounds.front());
+        for (std::size_t k = 0; k + 1 < bounds.size(); ++k) {
+            const double a = bounds[k];
+            const double b = bounds[k + 1];
+            const double width = (b - a) / static_cast<double>(travel_grid);
+            std::vector<double> values{previous_end};
+            for (int g = 1; g <= travel_grid; ++g) {
+                values.push_back(probe(a + (width * static_cast<double>(g))));
+            }
+            previous_end = values.back();
+            const auto best = static_cast<int>(std::max_element(values.begin(), values.end()) - values.begin());
+            double lo = a + (width * static_cast<double>(std::max(best - 1, 0)));
+            double hi = a + (width * static_cast<double>(std::min(best + 1, travel_grid)));
+            double left = hi - (golden * (hi - lo));
+            double right = lo + (golden * (hi - lo));
+            double left_value = probe(left);
+            double right_value = probe(right);
+            while (hi - lo > tolerance) {
+                if (left_value >= right_value) {
+                    hi = right;
+                    right = left;
+                    right_value = left_value;
+                    left = hi - (golden * (hi - lo));
+                    left_value = probe(left);
+                } else {
+                    lo = left;
+                    left = right;
+                    left_value = right_value;
+                    right = lo + (golden * (hi - lo));
+                    right_value = probe(right);
+                }
             }
         }
     }
@@ -1941,13 +2004,18 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
         return;
     }
     const CarriedJoint& c = at(carried_, refused);
+    std::string branch = ", single-mode boundary above: (1 + x^2) / 2 = " +
+                         std::to_string(lag_stability_boundary(named.lag_omega_h));
+    if (named.lag_ratio < 0.0) {
+        branch = ", single-mode boundary below: -(1 + x^2 / 4) = " +
+                 std::to_string(lag_stability_lower_boundary(named.lag_omega_h));
+    }
     throw InvalidModelError(
         before.t, "member " + std::to_string(c.member) + ": carried joint of body " + std::to_string(c.body) +
                       " at s = " + std::to_string(named.position) +
                       " m: the one-step-lagged load path grows on a parent free across the member or in rotation "
                       "about its bending axis (r = " +
-                      std::to_string(named.lag_ratio) + ", single-mode boundary (1 + x^2) / 2 = " +
-                      std::to_string(lag_stability_boundary(named.lag_omega_h)) + " at omega h = " +
+                      std::to_string(named.lag_ratio) + branch + " at omega h = " +
                       std::to_string(named.lag_omega_h) + ", undamped spectral radius " +
                       std::to_string(named.radius) + " per step; ENG-052, rulings 67, 68)");
 }

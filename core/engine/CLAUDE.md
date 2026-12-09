@@ -112,13 +112,16 @@ one step lagged, not in K, D or H. `outputs().carried` per carried joint; `Membe
 `carried_generalized_forces(q)` for the energy oracle. Foot point off [0, L] by more than `drift_threshold_m`: InvalidModelError.
 Lag stability (brief M3-E7b, header Stability): at the first step, modes of K, M on the loop null space; per joint
 `CarriedLoadOutput::inverse_inertia`, `lag_ratio`, `lag_omega_h`, `lag_factor` (damped spectral radius,
-`lag_spectral_radius`; one mode `lag_growth_factor`, boundary `lag_stability_boundary` = (1 + x^2) / 2); undamped
-radius > 1 refused (InvalidModelError naming member, joint, s and radius, ruling 67); `MultibodyConfig::refuse_unstable_carried`
-is a test seam only. Moment channel and travel (brief M4-C4, header Moment channel, Travel): the lag adds (R_P - R_n)^T L
-(the subtree's angular momentum rate about the foot point), `rotational_inverse_inertia` published; a coupled prismatic
-joint along the member is re-linearised at its travel's ends and the load nodes between (others held at load),
-`CarriedLoadOutput::travel` {position, lag_ratio, lag_omega_h, lag_factor, radius (undamped), samples}; `foot_travel`
-(shared with the floor); `CarriedPair::foot` the foot point p.
+`lag_spectral_radius`; one mode `lag_growth_factor`, boundaries `lag_stability_boundary` = (1 + x^2) / 2 and
+`lag_stability_lower_boundary` = -(1 + x^2 / 4)); undamped radius > 1 refused (InvalidModelError naming member, joint,
+s, r with the branch, radius; ruling 67); `MultibodyConfig::refuse_unstable_carried` is a test seam only. Moment
+channel and travel (briefs M4-C4, M4-C4b, header Moment channel, Travel): the lag adds (R_P - R_n)^T L (the subtree's
+angular momentum rate about the foot point), `rotational_inverse_inertia` published; every coupled joint whose foot
+can move is searched over its range (fixed foot: load only; limited prismatic along the member: its interval; else
+the whole span): nodes, ends, `travel_grid` 16 samples per node interval, golden section to `travel_search_tolerance`
+1e-6 L, each a full re-linearisation with the other joints at load (`foot_travel`, shared with the floor; foot moved
+by the joint's own along-member velocity); `CarriedLoadOutput::travel` {position, lag_ratio, lag_omega_h, lag_factor,
+radius (undamped), samples (evaluations)}; `CarriedPair::foot` the foot point p. A search, not a bound.
 Work and validity (brief M3-E7c, ruling 69, header Work and validity): per carrying member `MemberOutput::carried_work`
 (cumulative h Q_n . v_{n+1}), `carried_force`/`peak_carried_force`, `quasi_static_deflection`/`peak_quasi_static`
 (node compliances and gravity deflection from the elastic modes at load, `member_compliance_`), `dynamic_ratio`,
@@ -136,8 +139,9 @@ Carried mass (brief M3-E7d, ruling 70 b, header Carried mass): `mass_matrix` add
 lever-weighted deflection rate at the foot point along member y relative to the parent, `carried_rate_row`; m_c the
 carried body's tree subtree, `carried_mass`), at the start-of-step configuration; no added weight, zero along the
 parent's rigid motion, no rotary inertia; its force -B q'' goes into the recorded reactions
-(`add_carried_inertia_wrenches`). `carried_mass_matrix(q)` for the energy oracle. Stability on the loaded modes:
-abs(r) <= 1/2, the refusal a guard. `MultibodyConfig::carried_added_mass` false (test seam only) is the E7c one-way pair.
+(`add_carried_inertia_wrenches`). `carried_mass_matrix(q)` for the energy oracle. Stability: the force channel's
+abs(r) <= 1/2 per mode; the decision is the coupled radius alone (a guard, not a proof).
+`MultibodyConfig::carried_added_mass` false (test seam only) is the E7c one-way pair.
 Momentum form (brief M3-E7e): a carriage whose s changed since the previous step's start adds -(B_n - B'_{n-1}) v_n / h
 (`add_carried_momentum_force`, B' at the previous s, `carried_previous_position_`, active only inside `step()`), and
 the reactions carry the momentum rate; a standing carriage is bit-identical; `carried_momentum` false is the E7d form.
@@ -223,7 +227,8 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Constraints | src/multibody_provider.cpp | 886 |
 | Members, ropes and model changes | src/multibody_provider.cpp | 1134 |
 | Static start | src/static_start.cpp | 15 |
-| Inputs and outputs | src/multibody_provider.cpp | 2430 |
+| Inputs and outputs | src/multibody_provider.cpp | 2635 |
+| Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
 | Loaded frequency and carried drive | tests/test_carried_validity.cpp | 465 |
