@@ -27,6 +27,7 @@ from pydantic import (
 from ruamel.yaml import YAML
 
 from mechsim.schema_base import StrictModel
+from mechsim.textfiles import write_fresh
 from mechsim.units import UnitError, parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "material.json"
@@ -339,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-schema", action="store_true", help=f"write {SCHEMA_PATH}")
     arguments = parser.parse_args(argv)
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     sys.stdout.write(schema_text())
     return 0

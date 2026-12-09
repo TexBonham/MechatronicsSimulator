@@ -21,6 +21,7 @@ from pydantic import ConfigDict, Field, ValidationError, WithJsonSchema, field_s
 from mechsim.design.schema import Name, yaml_loader
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.testing.schema import ROOT, Case, CaseId, DesignRef, Measured
+from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import Time
 
 SCHEMA_PATH = ROOT / "schemas" / "baseline.json"
@@ -237,9 +238,10 @@ def baseline_target_note(path: Path) -> str | None:
 def write_baseline(path: Path, baseline: Baseline) -> None:
     """Write `baseline` to `path` (the suite's `--write-baseline`, TST-027), keeping the text of the note of the
     baseline already there (`baseline_target_note`), in the writer's own YAML style; never a note of the writer's
-    own. A file that exists but is not a valid baseline is a `BaselineError` naming it, never overwritten."""
+    own. A file that exists but is not a valid baseline is a `BaselineError` naming it, never overwritten. A write-back:
+    the existing file's line endings are kept; a new file is LF (round 6 ruling 18)."""
     note = baseline_target_note(path)
-    path.write_text(baseline_text(baseline.model_copy(update={"note": note})), encoding="utf-8")
+    write_back(path, baseline_text(baseline.model_copy(update={"note": note})))
 
 
 def baseline_json_schema() -> dict[str, Any]:
@@ -259,7 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate", type=Path, nargs="*", default=[], help="baseline files to validate")
     arguments = parser.parse_args(argv)
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     if len(arguments.validate) > 0:
         status = 0

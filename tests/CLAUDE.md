@@ -169,3 +169,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | PHY-016 | acceptance/test_acc_stubs.py | 718 |
 
 Filled gantry: `test_builder_support.py`.
+
+Line endings (INV-021): `unit/test_line_endings.py` gives each file writer CRLF text; `invariant/test_line_ending_writers.py`
+scans `mechsim/` and `tools/` for a text-mode write without `newline` (`ALLOWED` by path and line, empty).
+CI labels (TST-049): `invariant/test_ci_long_label.py` reads `cpp.yml` and `core/engine/CMakeLists.txt`.

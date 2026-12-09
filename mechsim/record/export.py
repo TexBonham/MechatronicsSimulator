@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 from mechsim.record.archive import RunArchive
 from mechsim.record.layout import AXIS_TIME, TICK_AXIS, Series
 from mechsim.record.tick import RecordError
+from mechsim.textfiles import write_fresh
 
 MAT_FORMAT = "5"
 
@@ -132,7 +133,7 @@ def export_json(archive: RunArchive, path: Path, names: Sequence[str]) -> None:
         text = json.dumps(document, allow_nan=False, ensure_ascii=False)
     except ValueError as error:
         raise RecordError(f"JSON export of {path.name}: {error}") from error
-    path.write_text(text, encoding="utf-8")
+    write_fresh(path, text)
 
 
 def export_mat(archive: RunArchive, path: Path, names: Sequence[str]) -> None:

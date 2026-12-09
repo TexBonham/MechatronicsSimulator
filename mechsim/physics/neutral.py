@@ -28,6 +28,7 @@ from pydantic_core import SchemaSerializer, core_schema
 from ruamel.yaml import YAML
 
 from mechsim import units
+from mechsim.textfiles import write_fresh
 
 # ===== Field types ======================================================
 
@@ -891,7 +892,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not arguments.write_schema:
         parser.print_help()
         return 2
-    SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+    write_fresh(SCHEMA_PATH, schema_text())
     return 0
 
 

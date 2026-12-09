@@ -8,7 +8,7 @@ runner, recorder, scoring and viewer.
 |---|---|
 | `protocol.py` | Message models (below) |
 | `service.py` | `Facade(services, runs_dir)`, `FacadeServices(runner, reader, designs_root, live, files_root)` (= the CLI's `CliServices`), `default_services()` (archive reader always; runner and live wiring when the core extension imports), `FacadeError(code, message, requirement_id, field)`, result models |
-| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case |
+| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case; `confine(root, path, resolve)`: `path` (relative to the resolved `root` unless absolute) resolved by `resolve`, or `None` when outside `root`: under another anchor (Windows drive, share, drive-relative `a:x`), or `resolve` raising `OSError`; never raises (FAC-017, FAC-021, FAC-022; `_inside` maps `None` to `validation_failed`) |
 | `decimate.py` | `decimate(times, t_start, t_end, points) -> indices`, `bucket_select`, `bucket_of`, `window` |
 | `live.py` | `LiveWiring` protocol (`driver(on_row)`, `view(recording, build)`), `LiveDriver` (wraps the run's driver, mirrors rows into its own `Recorder`, subscription emits progress and batches every `CHUNK_ROWS` = 2048 rows and at the end), `Subscription`, `Batch`, `RunListener` |
 | `core_wiring.py` | `CoreLiveWiring`: `CoreDriver(subscribers=...)` rows as `TickRecord`, `record.reader.RecordingView` + `Kinematics.of` for partial recordings; imported only when the core is built |
