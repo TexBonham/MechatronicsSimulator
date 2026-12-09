@@ -21,12 +21,16 @@ data, the ISO 281 and ISO 76 equivalent loads; LIB-038, 039, DES-054), C2 (stall
 payload named by the document), G with D1 (imports through the facade, FAC-021, 022; a run's files from the run's own
 folders), B2 (build-time design rules, INT-014, 015, 017, 018, 038), L1 (integration fixes found by CI on the merged
 head: one stale stall expectation, one tier 1 fixture, the facade's writes as bytes and path confinement on
-Windows). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+Windows). Landing 2 (39cd9c2, 2026-12-09 04:05 UTC: `wip/06-land2` verified at
+2c4b62d by all three workflows, every job green): P2a (payload digest in C++, block recording, the Windows debug
+`long` label), I6 with I6b (tier 2 buckling collapse and fastener break, INT-029, INT-030; `set_weld_gains`), E10
+with E10c (efficiency loss as a torque in one shared re-solve, ENG-056; the loss-energy bound line), and two
+integration fixes (the tier 2 test documents' `rope_payloads` key; the traceability matrix). Measured on CI at
+2c4b62d: Python fast 5 min (Linux) and 6 min (Windows), long tier 21 min, Windows C++ short path 17 min, clang 36
+min, g++ 50 min. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 03:40 UTC): landing 2 (`wip/06-land2` at 2c4b62d = the round branch plus P2a d011c7f, I6
-e5cf2e8, E10 aa5e5cc and two integration fixes found by CI on the merged head: the tier 2 test documents lacked the
-`rope_payloads` key C2 made required, and the traceability matrix's line numbers; workflows pending); landing 3
+In flight (2026-12-09 04:05 UTC): landing 3
 (`wip/06-land3` at 4caca24 = landing 2 plus B3 d97db6b and W c654ae8, both accepted; verified on the container: unit
 and invariant tiers 4921 passed and 74 xfail, acceptance and reference fast tier with the browser test 163 passed
 and 14 xfail, lint, format, types, imports and traceability clean; workflows pending); E11 (static start, wip/06-e11
