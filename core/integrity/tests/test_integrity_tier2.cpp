@@ -211,7 +211,8 @@ std::string column_doc() {
            R"("gravity": [0, 0, 0], )" +
            config_json + R"(, "bodies": [)" + body_json("base", "fixed", 1.0) +
            R"(], "neutral_bodies": 1, "constraints": [], "members": [)" + member +
-           R"(], "transmissions": [], "ropes": [], "contact": null, "payloads": [], "starts": []})";
+           R"(], "transmissions": [], "ropes": [], "contact": null, "payloads": [], )"
+           R"("rope_payloads": [], "starts": []})";
 }
 
 integrity::Limits column_limits(std::optional<double> collapse) {
@@ -444,7 +445,7 @@ std::string block_doc() {
            config_json + R"(, "bodies": [)" + body_json("post", "fixed", 1.0) + ", " +
            body_json("block", "free", block) +
            R"(], "neutral_bodies": 2, "constraints": [], "members": [], "transmissions": [], "ropes": [], )"
-           R"("contact": null, "payloads": [{"body": 1, "carrier": 0}], "starts": []})";
+           R"("contact": null, "payloads": [{"body": 1, "carrier": 0}], "rope_payloads": [], "starts": []})";
 }
 
 integrity::Limits block_limits(bool breakable) {
