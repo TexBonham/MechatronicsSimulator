@@ -141,3 +141,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-P2b: default tier step cost (wip/06-p2b dc3e995; G3's step 29 percent fewer instructions, recordings byte-identical) | module-writer (opus), worktree | 328K | 146 calls |
 | 2026-12-09 | M4 review: P2b (accept; reproduced the byte identity and probed three uncovered cases) | Fable review (general-purpose) | 137K | 22 calls |
 | 2026-12-09 | Landing 6 integration fix (561432e: the adapter's element count); briefs P2c, X1a; review brief P2b | inline | ~25K | coordinator |
+| 2026-12-09 | M4-P2c: step cost follow-up (wip/06-p2b 1520de8; the adapter's forwarding, -5.7 percent more; an uninitialised read on provider copy found and fixed) | module-writer (opus), fresh | 180K | 51 calls |
