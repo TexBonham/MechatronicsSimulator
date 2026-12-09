@@ -2,6 +2,7 @@
 
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
+#include <Eigen/QR>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -161,7 +162,22 @@ private:
         Eigen::VectorXd impulse;
         Eigen::VectorXd increment;  // the velocity-space increment applied to q_p over h
     };
-    [[nodiscard]] Solution coupled(const Coupling& c, const UnilateralRows& rows) const;
+    // The factors of one coupled pass that do not depend on the smooth residual r (brief M4-E12b-fix3): the bias
+    // correction re-solves the same set with a new r by back-substitution only.
+    struct Factors {
+        Eigen::MatrixXd w;
+        Eigen::MatrixXd a_a;
+        Eigen::MatrixXd a_y;
+        Eigen::VectorXd e_0;
+        Eigen::MatrixXd response;
+        Eigen::MatrixXd left;
+        Eigen::VectorXd rhs_rows;
+        Eigen::PartialPivLU<Eigen::MatrixXd> coupled_lu;
+        bool smooth_block = true;
+        Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> schur;
+    };
+    [[nodiscard]] Factors factor(const Coupling& c, const UnilateralRows& rows) const;
+    [[nodiscard]] Solution solve(const Coupling& c, const UnilateralRows& rows, const Factors& f) const;
 
     StepConfig config_;
     GeneralizedAlphaParameters parameters_;

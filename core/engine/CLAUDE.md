@@ -57,7 +57,7 @@ start state reuses it (rope passes, re-solve); any other state starts afresh and
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
 row's lambda drops. An element the tier does not carry yet (rope, efficiency below one, carried joint:
 `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
-provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::coupled`):
+provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
 `unilateral_rows(t, start, q_end, displacement, h)` gives `UnilateralRows` (limits rigid s e_k target -max(gap, 0) / h,
 lock rows rigid target 0, joint friction dampers, contact normals w K_n (+ w C_n when lambda_start > 0) and two tangent
@@ -74,6 +74,8 @@ two evaluations, one LU of S per step, one collision of the start pose per step 
 collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. E12b-fix2: a
 step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
 solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
+E12b-fix3: `factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
+is read again after the correction and a changed set continues the loop (later passes corrected), same cap.
 
 ## MultibodyProvider
 

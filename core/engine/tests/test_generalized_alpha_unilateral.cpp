@@ -1068,12 +1068,58 @@ TEST_CASE("unilateral: a light box held by contact keeps the default tier's bala
             CHECK(run.tail_rate <= 2.0 * control.tail_rate);
         }
     }
+    // Order checks only (at least 3 between 1 ms and 0.5 ms: a fall by 8 per halving), not bounds: a larger 1 ms tail
+    // or rise passes them more easily.
+    // 1 ms has no upper bound on the tail or the energy rise until the owner rules: measured tail 3.48e-3 rad/s; rise
+    // 1.84e-12 J per step against the bias bound's 1.1e-12 J, a real excess within the reviewer's estimate of the
+    // frozen push's accounting error F a (h omega)^2 = 9e-12 J, falling 370 times to 0.5 ms.
     CHECK(tails[0] >= 8.0 * tails[1]);
     CHECK(tails[1] >= 8.0 * tails[2]);
     CHECK(rises[0] >= 8.0 * rises[1]);
     const LightRun held = light_box(0.5, 1e-3, true);
     std::printf("light box mu 0.5, 1 ms: mean theta_y %.3e rad; tail %.3e rad/s\n", held.mean_tilt, held.tail_rate);
     CHECK(held.excess <= 0.0);
+}
+
+TEST_CASE("unilateral: the set is read again after the bias correction: no negative normal impulse is recorded",
+          "[ENG-055][ENG-020]") {
+    // Brief M4-E12b-fix3. The bias correction (integrator.hpp) changes the end state of an accepted pass; a one-sided
+    // row whose corrected impulse would be negative (a corner the corrected gyroscopic term lifts) must leave the set
+    // as in the active-set loop (ENG-047's rule: kept while y >= 0), never stay with a pulling impulse. A flat box
+    // (half 0.1, 0.05, 0.02 m, 1 kg) dropped spinning at 20 rad/s about a tilted axis onto a plane, mu 0 and 0.5, 1 s:
+    // corners touch and leave every few steps while the spin's gyroscopic term changes sign. Asserted: every recorded
+    // contact's normal force -F . n >= 0 at every step (exact: y >= 0 for every one-sided row in the accepted set).
+    const Eigen::Vector3d half(0.1, 0.05, 0.02);
+    for (const double mu : {0.0, 0.5}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        model.bodies.push_back(free_body("plate", 1.0, solid_box_inertia(1.0, half)));
+        MultibodyProvider provider(model);
+        provider.set_contact_model(contact_with({box_on(0, half), floor_plane()}, 1e5, 1e3, mu));
+        GeneralizedAlpha integrator(tier_config());
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+        set_free(state, Eigen::Vector3d(0.0, 0.0, 0.08), rotation_about(Eigen::Vector3d(1.0, 0.4, 0.0), 0.3));
+        state.v << 4.0, 2.0, 20.0, 0.0, 0.0, 0.0;
+        double least = 0.0;
+        int contact_steps = 0;
+        int changed = 0;
+        for (int n = 0; n < 1000; ++n) {
+            const StepHealth health = provider.step(integrator, state);
+            if (health.unilateral_passes > 1) {
+                ++changed;
+            }
+            if (!provider.outputs().contacts.empty()) {
+                ++contact_steps;
+            }
+            for (const ContactOutput& c : provider.outputs().contacts) {
+                least = std::min(least, -c.force.dot(c.normal));
+            }
+        }
+        std::printf("spinning plate mu %.1f: %d steps in contact, %d with more than one pass, least normal force %.3e N\n",
+                    mu, contact_steps, changed, least);
+        CHECK(contact_steps > 0);
+        CHECK(least >= 0.0);
+    }
 }
 
 TEST_CASE("unilateral: a box tumbling to rest on a plane with friction never rises above its start energy",

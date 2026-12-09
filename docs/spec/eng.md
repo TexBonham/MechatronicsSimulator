@@ -172,7 +172,7 @@ engine's:
 
 ### Unilateral elements (brief M4-E12b)
 
-Rule as built (ADR 0017, Unilateral elements and Coupled solve; derivation above `GeneralizedAlpha::coupled` in
+Rule as built (ADR 0017, Unilateral elements and Coupled solve; derivation above `GeneralizedAlpha::factor` in
 `generalized_alpha.cpp`). Classes: the smooth class is `evaluate` without contact and without joint friction
 (`DynamicsProvider::evaluate_smooth`, and the predictor's `evaluate_forces`); the unilateral rows
 (`UnilateralRows`, `MultibodyProvider::unilateral_rows`) are each joint limit (rigid, row s e_k, target -max(gap, 0) / h,
@@ -201,8 +201,12 @@ rope's tension on a light body held by contact is the bias case below. Bias at t
 M4-E12b-fix2, derivation in `integrator.hpp`): on a step whose accepted set has an active row, the smooth forces are
 evaluated once more at the accepted pass's end state and the coupled system solved once more with the same set, the
 forces linearised about that state (K and D terms shifted to it); the bias c is the force that changes (linear dampers
-cancel against D). Two solves, not iterated; a step with no active row is untouched. Cost: one force evaluation and
-one coupled solve more on a step with an active row.
+cancel against D). Two solves, not iterated; a step with no active row is untouched. After the correction the set is read again as in
+the active-set loop (brief M4-E12b-fix3): a one-sided row whose corrected impulse is negative leaves, a violated
+candidate joins, and a changed set continues the loop within the same cap, each later pass corrected; the correction
+reuses its pass's factors (W, P, the LU and the Schur complement's decomposition), only the smooth right-hand side is
+new, so the result equals E12b-fix2's bit for bit where the set holds. Cost: one force evaluation, one back-substitution
+and one candidate read more on a step with an active row.
 Active set: pass 0 is E12a's smooth step; each pass reads candidates at the start and at the current end; a one-sided
 row stays while y >= 0 and joins when b - u > 0 at the current end; two equal consecutive sets accept (an empty first
 set: E12a's step bit for bit); a set equal to the one before the last (a two-cycle) holds the changed rows with their
@@ -235,10 +239,11 @@ Unilateral oracles (`core/engine/tests/test_generalized_alpha_unilateral.cpp`; p
 | U12 | Determinism: U10 twice | bit-identical | | bit-identical |
 | U13 | Payload released onto a plane | no restart (`starts()` 1), rise at most 1e-9 of m g H | | 0 restarts, rise 0 |
 | U14 | Rolling sphere, 20 degrees, mu 0.5 | normal force m g cos a 1 percent over [0.5, 1] s, acceleration (5/7) g sin a 2 percent | | -0.053 percent, normal 7.3e-13 (before the step frame +12 percent, 6.4 percent) |
-| U15 | Cost, bodies at rest (1 sphere, 1 box, 4 boxes: 1, 4, 16 points) | one coupled pass per step on the tier (wall time printed only) | | 1 pass; debug wall time per step, default tier 1.5e-4, 2.6e-4, 2.3e-3 s, tier 6.0e-4, 1.4e-3, 9.2e-3 s (1, 4, 16 points; E12b 8.6e-4, 1.6e-3, 1.11e-2 s on the same machine): the start pose collided once per step, the smooth LU reused when K or P is zero (free bodies), rows written into reserved storage; per coupled pass one collision at the trial end and a confirming candidate call; E12b-fix2 (one more force evaluation and coupled solve on every step here, each has an active row): tier 9.9e-4, 1.8e-3, 1.5e-2 s (default 1.9e-4, 2.9e-4, 2.7e-3 s in the same run) |
+| U15 | Cost, bodies at rest (1 sphere, 1 box, 4 boxes: 1, 4, 16 points) | one coupled pass per step on the tier (wall time printed only) | | 1 pass; debug wall time per step, default tier 1.5e-4, 2.6e-4, 2.3e-3 s, tier 6.0e-4, 1.4e-3, 9.2e-3 s (1, 4, 16 points; E12b 8.6e-4, 1.6e-3, 1.11e-2 s on the same machine): the start pose collided once per step, the smooth LU reused when K or P is zero (free bodies), rows written into reserved storage; per coupled pass one collision at the trial end and a confirming candidate call; E12b-fix2 (one more force evaluation and coupled solve on every step here, each has an active row): tier 9.9e-4, 1.8e-3, 1.5e-2 s (default 1.9e-4, 2.9e-4, 2.7e-3 s in the same run); E12b-fix3 (the correction back-substitutes): tier 8.7e-4, 1.69e-3, 1.14e-2 s against the default's 1.6e-4, 3.0e-4, 2.4e-3 s in the same run (ratios 5.3, 5.6, 4.8; E12b-fix2 5.3, 6.1, 5.6) |
 | U16 | Sphere spinning in place on a frictionless plane at 50 and 25 rad/s about x and 50 rad/s about z, 0.3 s (brief M4-E12b-fix) | horizontal com speed 1e-12 m/s; normal force m g 1e-6 | | 1.2e-17 m/s at most (before the step frame 0.02456 m/s, h omega g t / 6 = 0.02453); normal force 2.2e-16 |
 | U17 | A point beyond its reach within a step: a sphere rolling at 1 and 10 m/s on a plane, mu 0.5, 0.2 s | one contact record at 1 m/s, two at 10 m/s; summed normal force m g 1 percent; depth m g / K_n and m g / (2 K_n) within 10 percent; rolling speed 1e-3 | | 1 and 2 records; normal force 5e-14; depth 9.810e-5 and 4.905e-5 m; speed -2.8e-4 and -1.4e-4 |
-| U18 | Light box (0.05 kg) on the guide fixture without friction, h = 1, 0.5, 0.25 ms; with mu 0.5 at 1 ms (brief M4-E12b-fix2) | mean theta_y over [1, 2] s below 1e-6 rad at all three; tail falling by 8 per halving (O(h^3)) and within a factor 2 of the default tier's at 0.25 ms; per-step energy rise at most (omega h)^2 of the kinetic energy plus 1e-9 of K_n delta^2 / 2 at 0.5 and 0.25 ms, the 1 ms rise falling by 8 to 0.5 ms; mu 0.5 within the same energy bound | | theta_y -1.5e-7, 2.5e-7, 9.1e-8 rad (before 5.19e-2, 1.30e-2, 3.25e-3); tail 3.48e-3, 2.60e-4, 2.45e-5 rad/s (before 0.648 at 1 ms; default tier 3.57e-5): at 1 ms the factor 2 is not met (residual of one correction, reported, not iterated); rise at 1 ms 1.6e-9 of K_n delta^2 / 2, 7e-13 J above the bias bound; mu 0.5: theta_y -1.5e-4 rad, tail 2.2e-4 rad/s |
+| U18 | Light box (0.05 kg) on the guide fixture without friction, h = 1, 0.5, 0.25 ms; with mu 0.5 at 1 ms (brief M4-E12b-fix2) | mean theta_y over [1, 2] s below 1e-6 rad at all three; tail falling by 8 per halving (O(h^3)) and within a factor 2 of the default tier's at 0.25 ms; per-step energy rise at most (omega h)^2 of the kinetic energy plus 1e-9 of K_n delta^2 / 2 at 0.5 and 0.25 ms, the 1 ms rise falling by 8 to 0.5 ms; mu 0.5 within the same energy bound | | theta_y -1.5e-7, 2.5e-7, 9.1e-8 rad (before 5.19e-2, 1.30e-2, 3.25e-3); tail 3.48e-3, 2.60e-4, 2.45e-5 rad/s (before 0.648 at 1 ms; default tier 3.57e-5): at 1 ms the factor 2 is not met (residual of one correction, reported, not iterated); rise at 1 ms 1.6e-9 of K_n delta^2 / 2, 7e-13 J above the bias bound; mu 0.5: theta_y -1.5e-4 rad, tail 2.2e-4 rad/s Order checks only between 1 and 0.5 ms (at least 3), not bounds: 1 ms has no upper bound on the tail or the energy rise until the owner rules (tail 3.48e-3 rad/s; rise 1.84e-12 J per step against 1.1e-12 J, a real excess within the reviewer's estimate of the frozen push's accounting error F a (h omega)^2 = 9e-12 J, falling 370 times to 0.5 ms) |
+| U19 | The set after the correction: a flat box (half 0.1, 0.05, 0.02 m) dropped spinning at 20 rad/s on a plane, mu 0 and 0.5, 1 s (brief M4-E12b-fix3) | every recorded normal force >= 0 at every step | | 892 and 893 steps in contact, 9 and 6 with more than one pass; least normal force 0 |
 
 ## Open parameters
 

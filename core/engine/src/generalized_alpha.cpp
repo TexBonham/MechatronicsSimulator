@@ -256,7 +256,7 @@ std::string changed_names(const UnilateralRows& rows, const std::vector<std::int
 // or P is zero), solved by LU of the first block and a complete orthogonal decomposition of the Schur complement on
 // (mu, y); then q_{n+1} = q_p (+) (E_0 + A_a da + A_y y), the step frame's joints from q_n with the whole Delta, and
 // a_{n+1} = a_n + da (the impulse never enters a).
-GeneralizedAlpha::Solution GeneralizedAlpha::coupled(const Coupling& c, const UnilateralRows& rows) const {
+GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const UnilateralRows& rows) const {
     const GeneralizedAlphaParameters& p = parameters_;
     const double h = config_.h;
     const Eigen::Index nv = c.mass.rows();
@@ -264,53 +264,66 @@ GeneralizedAlpha::Solution GeneralizedAlpha::coupled(const Coupling& c, const Un
     const Eigen::Index m = rows.size();
     const double af = 1.0 - p.alpha_f;
     const Eigen::MatrixXd& g = rows.jacobian;
-    const Eigen::MatrixXd w = c.mass_llt.solve(g.transpose());
-    const Eigen::MatrixXd metric = g * w;
+    Factors f;
+    f.w = c.mass_llt.solve(g.transpose());
+    const Eigen::MatrixXd metric = g * f.w;
     const Eigen::MatrixXd identity = Eigen::MatrixXd::Identity(nv, nv);
     Eigen::MatrixXd projection = Eigen::MatrixXd::Zero(nv, nv);
     if (m > 0) {
-        projection = w * Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(metric).solve(g);
+        projection = f.w * Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(metric).solve(g);
     }
-    const Eigen::VectorXd e_0 = projection * (h * c.v_p - c.predicted);
-    const Eigen::MatrixXd a_a = (p.beta * h * h) * (identity - projection) + (p.gamma * h * h) * projection;
-    const Eigen::MatrixXd a_y = h * w;
-    const bool smooth_block = m == 0 || (c.stiffness.array() == 0.0).all();
-    Eigen::PartialPivLU<Eigen::MatrixXd> coupled_lu;
-    if (!smooth_block) {
-        coupled_lu.compute(c.system + (af * (p.gamma - p.beta) * h * h) * (c.stiffness * projection));
+    f.e_0 = projection * (h * c.v_p - c.predicted);
+    f.a_a = (p.beta * h * h) * (identity - projection) + (p.gamma * h * h) * projection;
+    f.a_y = h * f.w;
+    f.smooth_block = m == 0 || (c.stiffness.array() == 0.0).all();
+    if (!f.smooth_block) {
+        f.coupled_lu.compute(c.system + (af * (p.gamma - p.beta) * h * h) * (c.stiffness * projection));
     }
-    const Eigen::PartialPivLU<Eigen::MatrixXd>* lu = &coupled_lu;
-    if (smooth_block) {
+    const Eigen::PartialPivLU<Eigen::MatrixXd>* lu = &f.coupled_lu;
+    if (f.smooth_block) {
         lu = &c.system_lu;
     }
-    const Eigen::VectorXd rhs_smooth = -c.residual - af * (c.stiffness * e_0);
     Eigen::MatrixXd right(nv, nb + m);
     right.leftCols(nb) = c.bilateral.jacobian.transpose();
-    right.rightCols(m) = af * (c.stiffness * a_y + c.damping * w);
+    right.rightCols(m) = af * (c.stiffness * f.a_y + c.damping * f.w);
     const double gain = p.beta * h * h;
-    Eigen::MatrixXd left(nb + m, nv);
-    left.topRows(nb) = c.bilateral.jacobian * a_a / gain;
-    left.bottomRows(m) = (p.gamma * h) * g;
+    f.left.resize(nb + m, nv);
+    f.left.topRows(nb) = c.bilateral.jacobian * f.a_a / gain;
+    f.left.bottomRows(m) = (p.gamma * h) * g;
     Eigen::MatrixXd corner = Eigen::MatrixXd::Zero(nb + m, nb + m);
-    corner.topRightCorner(nb, m) = c.bilateral.jacobian * a_y / gain;
+    corner.topRightCorner(nb, m) = c.bilateral.jacobian * f.a_y / gain;
     corner.bottomRightCorner(m, m) = metric;
     corner.bottomRightCorner(m, m).diagonal() += rows.compliance;
-    Eigen::VectorXd rhs_rows(nb + m);
-    rhs_rows.head(nb) = -(c.bilateral.residual + c.bilateral.jacobian * e_0) / gain;
-    rhs_rows.tail(m) = rows.target - g * c.v_p;
-    const Eigen::MatrixXd response = lu->solve(right);
+    f.rhs_rows.resize(nb + m);
+    f.rhs_rows.head(nb) = -(c.bilateral.residual + c.bilateral.jacobian * f.e_0) / gain;
+    f.rhs_rows.tail(m) = rows.target - g * c.v_p;
+    f.response = lu->solve(right);
+    f.schur.compute(corner - f.left * f.response);
+    return f;
+}
+
+GeneralizedAlpha::Solution GeneralizedAlpha::solve(const Coupling& c, const UnilateralRows& rows,
+                                                   const Factors& f) const {
+    const GeneralizedAlphaParameters& p = parameters_;
+    const double h = config_.h;
+    const Eigen::Index nb = c.bilateral.jacobian.rows();
+    const Eigen::Index m = rows.size();
+    const double af = 1.0 - p.alpha_f;
+    const Eigen::PartialPivLU<Eigen::MatrixXd>* lu = &f.coupled_lu;
+    if (f.smooth_block) {
+        lu = &c.system_lu;
+    }
+    const Eigen::VectorXd rhs_smooth = -c.residual - af * (c.stiffness * f.e_0);
     const Eigen::VectorXd free = lu->solve(rhs_smooth);
-    const Eigen::MatrixXd schur = corner - left * response;
-    const Eigen::VectorXd x =
-        Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(schur).solve(rhs_rows - left * free);
+    const Eigen::VectorXd x = f.schur.solve(f.rhs_rows - f.left * free);
     Solution out;
-    const Eigen::VectorXd da = free - response * x;
+    const Eigen::VectorXd da = free - f.response * x;
     out.impulse = x.tail(m);
     out.multipliers = x.head(nb) / af;
-    out.increment = (e_0 + a_a * da + a_y * out.impulse) / h;
+    out.increment = (f.e_0 + f.a_a * da + f.a_y * out.impulse) / h;
     out.q = c.provider.integrate_positions(c.q_p, out.increment, h);
     c.provider.step_frame_positions(c.q_n, c.predicted + h * out.increment, out.q);
-    out.v = c.v_p + (p.gamma * h) * da + w * out.impulse;
+    out.v = c.v_p + (p.gamma * h) * da + f.w * out.impulse;
     out.a = c.a_n + da;
     for (Eigen::Index i = 0; i < m; ++i) {
         const auto k = static_cast<std::size_t>(i);
@@ -566,6 +579,39 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         std::vector<std::int64_t> spring_only;
         bool have_earlier = false;
         const int cap = provider.unilateral_pass_cap();
+        // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): the smooth forces
+        // linearised once more about a pass's end state (q_1, v_1, Delta_1) and the same set solved again with the
+        // pass's factors (brief M4-E12b-fix3: only the smooth right-hand side changes).
+        const auto correct = [&](const UnilateralRows& rows, const Factors& factors, const Eigen::VectorXd& q_1,
+                                 const Eigen::VectorXd& v_1, const Eigen::VectorXd& delta_1) {
+            Eigen::MatrixXd frame_k;
+            Eigen::VectorXd rate_k;
+            Eigen::VectorXd body_k = v_1;
+            if (framed) {
+                provider.step_frame(state.q, q_1, v_1, frame_k, rate_k);
+                body_k = frame_k.transpose() * v_1;
+            }
+            provider.evaluate_forces(t, q_1, body_k, corrector_);
+            check_terms(corrector_, nv, t, false);
+            Eigen::MatrixXd mass_k = corrector_.mass.selfadjointView<Eigen::Lower>();
+            Eigen::VectorXd net_k = corrector_.force - corrector_.bias;
+            if (framed) {
+                net_k = frame_k * (net_k + mass_k * rate_k);
+                mass_k = frame_k * mass_k * frame_k.transpose();
+            }
+            const Eigen::VectorXd shift_q = delta_1 - predicted;
+            const Eigen::VectorXd shift_v = v_1 - v_p;
+            const Eigen::VectorXd residual_k =
+                (1.0 - p.alpha_f) *
+                    (mass_k * a_n - net_k - terms_.stiffness * shift_q - terms_.damping * shift_v) +
+                p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
+            const Coupling corrected{provider,       mass,   mass_llt, system,    system_lu, residual_k,
+                                     terms_.stiffness, terms_.damping, rows_p, a_n, state.v,  v_p,
+                                     predicted,      state.q, q_p};
+            return solve(corrected, rows, factors);
+        };
+        bool correcting = false;
+        Factors current_factors;
         for (;;) {
             UnilateralRows candidates;
             provider.unilateral_rows(t, state, q_new, displacement, h, candidates);
@@ -592,7 +638,24 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             UnilateralRows next = select(candidates, active, spring_only, current);
             std::vector<std::int64_t> next_set = sorted_keys(next);
             if (next_set == current_set) {
-                break;
+                // Brief M4-E12b-fix3: the first time the set agrees with an active row, the bias correction is
+                // applied and the set read again at the corrected end; a set that changes there continues this
+                // loop, each later pass corrected, within the same cap.
+                if (correcting || current.size() == 0) {
+                    break;
+                }
+                correcting = true;
+                const Solution pass = correct(current, current_factors, q_new, v_new, displacement);
+                require_size(pass.q, nq, t, "integrated q");
+                require_finite(pass.v, t, "v of the corrected pass");
+                require_finite(pass.impulse, t, "unilateral impulses");
+                q_new = pass.q;
+                v_new = pass.v;
+                a_new = pass.a;
+                lambda_new = pass.multipliers;
+                impulse = pass.impulse;
+                displacement = predicted + h * pass.increment;
+                continue;
             }
             if (have_earlier && next_set == earlier_set) {
                 ++two_cycles;
@@ -619,7 +682,12 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                                                        std::to_string(cap) + " passes: " +
                                                        changed_names(candidates, current_set, next_set));
             }
-            const Solution pass = coupled(coupling, next);
+            Factors factors = factor(coupling, next);
+            Solution pass = solve(coupling, next, factors);
+            if (correcting && next.size() > 0) {
+                pass = correct(next, factors, pass.q, pass.v, predicted + h * pass.increment);
+            }
+            current_factors = std::move(factors);
             require_size(pass.q, nq, t, "integrated q");
             require_finite(pass.v, t, "v of a unilateral pass");
             require_finite(pass.impulse, t, "unilateral impulses");
@@ -634,43 +702,6 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             current_set = std::move(next_set);
             have_earlier = true;
             ++passes;
-        }
-        // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): with an active row, the
-        // smooth forces are linearised once more about the accepted pass's end state and the set solved again.
-        if (current.size() > 0) {
-            Eigen::MatrixXd frame_k;
-            Eigen::VectorXd rate_k;
-            Eigen::VectorXd body_k = v_new;
-            if (framed) {
-                provider.step_frame(state.q, q_new, v_new, frame_k, rate_k);
-                body_k = frame_k.transpose() * v_new;
-            }
-            provider.evaluate_forces(t, q_new, body_k, corrector_);
-            check_terms(corrector_, nv, t, false);
-            Eigen::MatrixXd mass_k = corrector_.mass.selfadjointView<Eigen::Lower>();
-            Eigen::VectorXd net_k = corrector_.force - corrector_.bias;
-            if (framed) {
-                net_k = frame_k * (net_k + mass_k * rate_k);
-                mass_k = frame_k * mass_k * frame_k.transpose();
-            }
-            const Eigen::VectorXd shift_q = displacement - predicted;
-            const Eigen::VectorXd shift_v = v_new - v_p;
-            const Eigen::VectorXd residual_k =
-                (1.0 - p.alpha_f) *
-                    (mass_k * a_n - net_k - terms_.stiffness * shift_q - terms_.damping * shift_v) +
-                p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
-            const Coupling corrected{provider,       mass,   mass_llt, system,    system_lu, residual_k,
-                                     terms_.stiffness, terms_.damping, rows_p, a_n, state.v,  v_p,
-                                     predicted,      state.q, q_p};
-            const Solution pass = coupled(corrected, current);
-            require_size(pass.q, nq, t, "integrated q");
-            require_finite(pass.v, t, "v of the corrected pass");
-            require_finite(pass.impulse, t, "unilateral impulses");
-            q_new = pass.q;
-            v_new = pass.v;
-            a_new = pass.a;
-            lambda_new = pass.multipliers;
-            impulse = pass.impulse;
         }
         provider.record_multipliers(rows_p, lambda_new, h);
         provider.record_unilateral(current, impulse, v_new, h);
