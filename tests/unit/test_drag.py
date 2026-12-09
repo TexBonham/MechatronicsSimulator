@@ -439,7 +439,7 @@ def _payload_run(tmp_path: Path, drag: str) -> Any:
     return result.report
 
 
-@pytest.mark.req("TST-049")
+@pytest.mark.req("TST-050")
 @pytest.mark.req("BLD-036")
 def test_tst_049_the_case_payload_drag_line_and_its_opt_out(tmp_path: Path) -> None:
     """Through the driver, with the design's air density stated: an attached payload carries its box drag (the
