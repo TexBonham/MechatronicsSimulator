@@ -95,3 +95,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | G16 diagnosis follow-up: the rub's effect on five cases; G12 pair run inline | general-purpose (opus), resumed; inline | ~10K; ~10K | 7 calls |
 | 2026-12-09 | M4-E11c: static start fix round (wip/06-e11 d8dd805) | module-writer (opus), fresh | 198K | 62 calls |
 | 2026-12-09 | M4 review: E12a (accept with fixes, one blocker: Free joints on the tier); invariant audit clean | Fable review (general-purpose); invariant-auditor (sonnet) | 231K; 35K | 20 calls; 5 calls |
+| 2026-12-09 | M4-C4: carried-load check over the travel and the moment channel (wip/06-c4 96dd405) | module-writer (opus), worktree | 294K | 85 calls |
+| 2026-12-09 | M4 re-review: E11c (accept with fixes, one major: the solve fails above the overload limit) | Fable review, resumed | ~39K | 9 calls |
