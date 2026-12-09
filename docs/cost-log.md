@@ -154,3 +154,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: E16 (accept with fixes; integrity clean samples, adapter line) | Fable review (general-purpose) | 134K | 18 calls |
 | 2026-12-09 | M4-E16b: the couple's share in integrity and the adapter line (wip/06-e16 ce2d8d9) | module-writer (opus), fresh | 403K | 110 calls |
 | 2026-12-09 | M4 re-review: E16b (accept; two records for X1b) | Fable review, resumed | ~30K | 7 calls |
+| 2026-12-09 | M4-X1b: the gantry's baseline regeneration (wip/06-x1 245caa7; G15 on the continuum, mirror case, ACC-045 converted, 30 entries moved, no status change) | module-writer (opus), fresh | 359K | 144 calls |
+| 2026-12-09 | Landing 8 assembly on wip/06-land8 (df7687b): E16, E16b; local verification; X1 merge (2d3fc81) | inline | ~10K | coordinator |
