@@ -180,7 +180,7 @@ TEST_CASE("native adapter: calls before load throw and outputs are empty", "[PHY
     CHECK_THROWS_AS(adapter.set_transmission_slip(0, 0.5), AdapterError);
     CHECK(adapter.outputs().bodies.empty());
     CHECK(adapter.health().steps == 0);
-    CHECK(adapter.supported_elements().size() == 21);
+    CHECK(adapter.supported_elements().size() == 22);
 }
 
 TEST_CASE("native adapter: free fall advances one step per call with the step's time", "[PHY-002][PHY-032][PHY-031]") {
