@@ -46,8 +46,9 @@ rules:
   # Tip-over at the design load (rated 4.536 kg x 1.15 = 5.2164 kg at the rope's hook point). Footprint: the frame
   # posts' base corners (x 0 to 0.1 m and 0.6 to 0.7 m, y -0.05 to 0.05 m, z 0 in the frame), the only support the
   # design states. FINDING: free-standing as modelled (two in-line posts, no feet, a 30.5 kg stand-in frame) the
-  # gantry overturns beyond y of about 0.18 m at the design load, about 19 N m at full travel; is the frame anchored
-  # (give the anchor pattern) or free-standing (give the feet)? Shipped at warn, the margin unchanged.
+  # gantry overturns beyond a y_axis travel of about 0.18 m of its 0.5 m at the design load, about 19 N m at full
+  # travel; is the frame anchored (give the anchor pattern) or free-standing (give the feet)? Shipped at warn, the
+  # margin unchanged.
   - rule: tip_over
     severity: warn
     parameters:
@@ -63,3 +64,17 @@ rules:
         - [0.7 m, 0.05 m, 0 m]
       payload_body: hook
       payload_point: [0 m, 0 m, -0.02 m]
+  # Clearance (INT-016, brief M4-B3): every pair of shaped bodies not joined directly, over the joint ranges, against
+  # the default 0 m (placeholder, not sourced: the bare interference condition; docs/gantry-team-inputs.md, "Design
+  # rules"). The hook hangs on a spherical joint (hook_swing), which moves without limits, so its pairs are ignored:
+  # its swing is judged by G12, and its clearance owes a swing limit from the gantry team.
+  - rule: clearance
+    parameters:
+      ignore:
+        - [hook, frame]
+        - [hook, rail_x]
+        - [hook, rail_y]
+        - [hook, trolley]
+        - [hook, x_motor_shaft]
+        - [hook, y_motor_shaft]
+        - [hook, lift_motor_shaft]

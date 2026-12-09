@@ -142,6 +142,95 @@
       "title": "CantileverRatioRuleEntry",
       "type": "object"
     },
+    "ClearanceParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "ignore": {
+          "description": "Pairs never judged.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Ignore",
+          "type": "array"
+        },
+        "include_jointed": {
+          "description": "Pairs joined directly by a joint that are judged all the same.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Include Jointed",
+          "type": "array"
+        },
+        "max_configurations": {
+          "default": 4096,
+          "description": "Most sampled configurations per pair (the product of the per-joint sample counts); above it an error asks for coarser sampling.",
+          "minimum": 1,
+          "title": "Max Configurations",
+          "type": "integer"
+        },
+        "min_clearance": {
+          "default": "0 m",
+          "description": "Least distance between two bodies' shapes anywhere in their joint ranges. Default 0 m, placeholder, not sourced: the bare interference condition, no clearance.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Min Clearance",
+          "type": "string"
+        },
+        "samples_per_prismatic_joint": {
+          "default": 0,
+          "description": "Interior uniform samples over a limited prismatic joint's range, besides its limits and its reference; the minimum between samples is found exactly, so they only tighten the revolute bound of a prismatic joint below a revolute one.",
+          "minimum": 0,
+          "title": "Samples Per Prismatic Joint",
+          "type": "integer"
+        },
+        "samples_per_rotary_joint": {
+          "default": 9,
+          "description": "Uniform samples over a revolute joint's range (its limits included), or over a whole turn when it is unlimited; the bound on what lies between samples shrinks with the spacing.",
+          "minimum": 2,
+          "title": "Samples Per Rotary Joint",
+          "type": "integer"
+        }
+      },
+      "title": "ClearanceParameters",
+      "type": "object"
+    },
+    "ClearanceRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/ClearanceParameters"
+        },
+        "rule": {
+          "const": "clearance",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "ClearanceRuleEntry",
+      "type": "object"
+    },
     "DeflectionCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -647,7 +736,7 @@
             }
           ],
           "default": null,
-          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits, judged as given with no bound between them; required above 8 limited joints.",
+          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits, judged as given with no bound between them; required when the sampled configurations exceed max_configurations.",
           "title": "Configurations"
         },
         "footprint": {
@@ -671,6 +760,13 @@
           "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
           "title": "Margin",
           "type": "string"
+        },
+        "max_configurations": {
+          "default": 4096,
+          "description": "Most sampled configurations (the product of the per-joint sample counts); above it an error asks for coarser sampling or explicit configurations.",
+          "minimum": 1,
+          "title": "Max Configurations",
+          "type": "integer"
         },
         "payload_body": {
           "description": "The body the design load hangs from.",
@@ -794,6 +890,7 @@
         "discriminator": {
           "mapping": {
             "cantilever_ratio": "#/$defs/CantileverRatioRuleEntry",
+            "clearance": "#/$defs/ClearanceRuleEntry",
             "misalignment": "#/$defs/MisalignmentRuleEntry",
             "support_spacing": "#/$defs/SupportSpacingRuleEntry",
             "tip_over": "#/$defs/TipOverRuleEntry"
@@ -803,6 +900,9 @@
         "oneOf": [
           {
             "$ref": "#/$defs/CantileverRatioRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/ClearanceRuleEntry"
           },
           {
             "$ref": "#/$defs/MisalignmentRuleEntry"
