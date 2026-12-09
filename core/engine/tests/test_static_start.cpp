@@ -6,13 +6,16 @@
 #include <string>
 #include <vector>
 
+#include "carried_helpers.hpp"
 #include "contact_helpers.hpp"
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/integrator.hpp"
+#include "mechsim/engine/lumped_beam.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "mechsim/engine/static_start.hpp"
+#include "mechsim/engine/transmission.hpp"
 #include "multibody_fixtures.hpp"
 #include "rope_helpers.hpp"
 
@@ -337,8 +340,8 @@ TEST_CASE("static_start: a coordinate free of force is set aside and ends exactl
     State state = rest(provider);
     state.q[1] = 0.4;
     const StaticStartResult result = provider.static_start(state);
-    REQUIRE(result.frozen.size() == 1);
-    REQUIRE(result.frozen[0] == 1);
+    REQUIRE(result.neutral.size() == 1);
+    REQUIRE(result.neutral[0] == 1);
     REQUIRE(state.q[1] == 0.4);
     REQUIRE(close(state.q[0], -2.0 * g / 100.0, rel));
 }
@@ -510,4 +513,349 @@ TEST_CASE("static_start: an unloaded model is already static and takes no solve"
     REQUIRE(result.coordinate == -1);
     REQUIRE(state.q[0] == 0.0);
     REQUIRE(state.v[0] == 0.0);
+}
+
+// ===== Neutrality in the constrained tangent (brief M4-E11f) =============
+
+TEST_CASE("static_start: a link hanging plumb from a sprung boom settles where the unrequested run does", "[ENG-054]") {
+    // Oracle 3 (brief M4-E11f, the review's probe). Boom: a 1 kg, 0.5 m rod on a revolute about z at the origin,
+    // spring 500 N m/rad about 0, damping 0.05 N m s/rad; link: the same rod on an unsprung revolute at the boom tip,
+    // its joint frame turned -90 deg about z so q = 0 hangs along -y, damping 0.0452; gravity -y; both start at 0. The
+    // link has no spring of its own but gravity's stiffness m g L / 2 = 2.4525 N m/rad, so it is not neutral and is
+    // solved with the boom. Static state: the link plumb (its absolute angle -pi / 2, so q_link = -theta), the boom at
+    // 500 theta = -g (0.25 + 0.5) cos(theta) (its own weight at 0.25 m, the link's at the tip, the plumb link carrying
+    // no moment): theta = -0.0147134 rad, solved below by fixed-point iteration to round-off. Bound: the residual is
+    // within 1e-9 of the torque scale (the boom's start bias 7.3575 N m), and the smaller eigenvalue of the static
+    // stiffness [[500 + 2.4525, 2.4525], [2.4525, 2.4525]] is above 2.43 N m/rad, so each angle lies within
+    // 1e-9 x 7.3575 / 2.43 = 3.0e-9 rad of the closed form; asserted at 1e-8. The unrequested run (no static start)
+    // is stepped until both speeds are below 1e-12 rad/s ("settled": it then sits at its own static state within
+    // 1e-12 x the step's damping over its stiffness, far below 1e-6), and the static start lands within 1e-6 rad of
+    // it (the brief's bound). At most 12 solves (Newton from the start's residual of order 1e-2 of the scale: the
+    // brief's count).
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+    Body boom = rod("boom", -1, Eigen::Vector3d::Zero(), 0.5, 1.0);
+    boom.joint.stiffness = Eigen::VectorXd::Constant(1, 500.0);
+    boom.joint.damping = Eigen::VectorXd::Constant(1, 0.05);
+    boom.joint.rest = Eigen::VectorXd::Zero(1);
+    model.bodies.push_back(boom);
+    Body link = rod("link", 0, Eigen::Vector3d(0.5, 0.0, 0.0), 0.5, 1.0);
+    link.joint.orientation = Eigen::Quaterniond(0.7071067811865476, 0.0, 0.0, -0.7071067811865476);
+    link.joint.damping = Eigen::VectorXd::Constant(1, 0.04520785330006282);
+    model.bodies.push_back(link);
+    double theta = 0.0;
+    for (int k = 0; k < 50; ++k) {
+        theta = -g * 0.75 * std::cos(theta) / 500.0;
+    }
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    const StaticStartResult result = provider.static_start(state);
+    std::printf("boom and link: %d solves, residual %.3e of the scale, boom %.15g link %.15g, closed form %.15g\n",
+                result.iterations, result.relative_residual, state.q[0], state.q[1], theta);
+    for (const double value : result.residuals) {
+        std::printf("  residual %.3e\n", value);
+    }
+    REQUIRE(result.iterations <= 12);
+    REQUIRE(std::abs(state.q[0] - theta) <= 1e-8);
+    REQUIRE(std::abs(state.q[1] + theta) <= 1e-8);
+
+    MultibodyProvider control(model);
+    State free = rest(control);
+    SemiImplicitEuler integrator{StepConfig{}};
+    int steps = 0;
+    while (steps < 2000000) {
+        control.step(integrator, free);
+        ++steps;
+        if (steps > 1000 && free.v.cwiseAbs().maxCoeff() < 1e-12) {
+            break;
+        }
+    }
+    std::printf("  unrequested run: %d steps, speed %.3e, boom %.15g link %.15g\n", steps, free.v.cwiseAbs().maxCoeff(),
+                free.q[0], free.q[1]);
+    REQUIRE(free.v.cwiseAbs().maxCoeff() < 1e-12);
+    REQUIRE(std::abs(state.q[0] - free.q[0]) <= 1e-6);
+    REQUIRE(std::abs(state.q[1] - free.q[1]) <= 1e-6);
+}
+
+TEST_CASE("static_start: a free shaft under a constant torque is unsupported, named with its units", "[ENG-054]") {
+    // Oracle 4, first half. A rod on a revolute about z, gravity along -z (no torque about the axis whatever the
+    // angle), a generalized torque 0.3 N m applied: its row of the tangent is zero (no motion changes its force), so it
+    // is a neutral direction, loaded: the regularised step turns it at a constant residual until the cap, and the error
+    // names the shaft as unsupported, in N m, the state unchanged.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    model.bodies.push_back(rod("shaft", -1, Eigen::Vector3d::Zero(), 0.4, 0.5));
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    const State before = state;
+    provider.set_generalized_forces(Eigen::VectorXd::Constant(1, 0.3));
+    bool raised = false;
+    try {
+        static_cast<void>(provider.static_start(state));
+    } catch (const SolverNonConvergenceError& error) {
+        raised = true;
+        const std::string& cause = error.cause();
+        std::printf("  %s\n", cause.c_str());
+        CHECK(cause.find("body 0 (shaft)") != std::string::npos);
+        CHECK(cause.find("unsupported") != std::string::npos);
+        CHECK(cause.find("3.000e-01 N m applied") != std::string::npos);
+        CHECK(cause.find("N m/rad") != std::string::npos);
+    }
+    REQUIRE(raised);
+    REQUIRE(state.q == before.q);
+}
+
+TEST_CASE("static_start: a coordinate with no force at the start that is loaded through another's motion is solved",
+          "[ENG-054]") {
+    // Oracle 4, second half. A boom on a revolute about x (spring k = 10 N m/rad about 0), 1 kg with its center at
+    // y = 0.2 m, gravity -z; on it a spinner, a 0.5 kg, 0.4 m rod on a revolute about the boom's z axis at (0, 0, 0.1),
+    // along +x at the start. At the start gravity lies along the spinner's axis: no torque on it and no stiffness of
+    // its own (the rule of brief M4-E11e set it aside and then refused it), but tilting the boom by beta gives it the
+    // torque -m_s g r cos(theta) sin(beta) (r = 0.2 m its center), a coupling of -m_s g r = -0.981 N m/rad in its row
+    // of the tangent: not neutral, solved. Potential V = k beta^2 / 2 + g [0.2 sin(beta) + 0.5 (0.2 sin(theta)
+    // sin(beta)
+    // + 0.1 cos(beta))]: the boom tilts its mass down (beta < 0), dV/dtheta = 0.1 g cos(theta) sin(beta) puts the
+    // spinner at theta = +pi / 2 (downhill, d2V/dtheta2 = -0.1 g sin(beta) > 0 there), and
+    // k beta = -g (0.3 cos(beta) - 0.05 sin(beta)), solved by fixed-point iteration. Bounds: the residual is within
+    // 1e-9 of the torque scale 0.2 g + 0.05 g = 2.4525 N m (the boom's start bias); the spinner's stiffness at the
+    // static state is 0.1 g |sin(beta)| (0.24 N m/rad at beta = -0.25) and the boom's above k = 10, so the spinner
+    // within 1e-9 x 2.4525 / 0.24 = 1.0e-8 rad and the boom within 2.5e-10 rad; asserted at 2e-8 and 1e-9.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    Body boom;
+    boom.name = "boom";
+    boom.parent = -1;
+    boom.joint.type = JointType::Revolute;
+    boom.joint.axis = Eigen::Vector3d::UnitX();
+    boom.joint.stiffness = Eigen::VectorXd::Constant(1, 10.0);
+    boom.joint.rest = Eigen::VectorXd::Zero(1);
+    boom.mass = 1.0;
+    boom.com = Eigen::Vector3d(0.0, 0.2, 0.0);
+    boom.inertia = 1e-2 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(boom);
+    model.bodies.push_back(rod("spinner", 0, Eigen::Vector3d(0.0, 0.0, 0.1), 0.4, 0.5));
+    double beta = 0.0;
+    for (int k = 0; k < 200; ++k) {
+        beta = -g * (0.3 * std::cos(beta) - 0.05 * std::sin(beta)) / 10.0;
+    }
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    const StaticStartResult result = provider.static_start(state);
+    std::printf("spinner: %d solves, residual %.3e, boom %.15g (closed form %.15g), spinner %.15g\n", result.iterations,
+                result.relative_residual, state.q[0], beta, state.q[1]);
+    REQUIRE(std::abs(state.q[0] - beta) <= 1e-9);
+    REQUIRE(std::abs(state.q[1] - std::acos(0.0)) <= 2e-8);
+}
+
+TEST_CASE("static_start: an unloaded neutral direction that is a combination takes no step along it",
+          "[ENG-054][ENG-051]") {
+    // A carriage (2 kg, prismatic along x) behind a belt (radius n = 0.02 m, k_b = 1e5 N/m) from an undriven shaft
+    // (both on the world), and a pendulum (0.5 m, 1 kg rod) on a revolute under the carriage, gravity -y, started 0.3
+    // rad from plumb. The belt's tangent k_b [[n^2, -n], [-n, 1]] on (theta_s, x) has the rigid direction
+    // u = (1, n) / sqrt(1 + n^2) in its null space, and nothing acts along it (gravity is across x): an unloaded
+    // neutral direction, a combination of two coordinates, coupled to the pendulum through H (the carriage carries
+    // it). The rule promises zero motion along u, not that each coordinate ends == its start: every step's component
+    // along u is the round-off of the eigenvectors' orthogonality, a few eps times |dq| (|dq| below 1 per step, at
+    // most 400 steps: below 1e-12 in all), asserted at 1e-12. The belt then ends unstretched to the residual
+    // (k_b |n dtheta - dx| within 1e-9 of the scale m g L / 2 cos(0.3) ... read as the force scale), so both
+    // coordinates end within round-off of their start; the pendulum hangs plumb to 1e-9 rad (its stiffness m g L / 2 =
+    // 2.4525 N m/rad, the scale's own). Without the rule the regularisation's H / s^2 coupling slides the pair along u
+    // by the pendulum's reaction over its iterations.
+    const double n = 0.02;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+    Body shaft;
+    shaft.name = "shaft";
+    shaft.parent = -1;
+    shaft.joint.type = JointType::Revolute;
+    shaft.joint.axis = Eigen::Vector3d::UnitZ();
+    shaft.mass = 1.0;
+    shaft.inertia = 1e-4 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(shaft);
+    Body carriage;
+    carriage.name = "carriage";
+    carriage.parent = -1;
+    carriage.joint.type = JointType::Prismatic;
+    carriage.joint.axis = Eigen::Vector3d::UnitX();
+    carriage.mass = 2.0;
+    carriage.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(carriage);
+    model.bodies.push_back(rod("pendulum", 1, Eigen::Vector3d::Zero(), 0.5, 1.0));
+    mechsim::engine::Transmission belt;
+    belt.input_body = 0;
+    belt.output_body = 1;
+    belt.ratio = n;
+    belt.stiffness = 1e5;
+    belt.damping = 10.0;
+    model.transmissions.push_back(belt);
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    state.q[2] = 0.3 - std::acos(0.0);
+    const State before = state;
+    const StaticStartResult result = provider.static_start(state);
+    const double shaft_move = state.q[0] - before.q[0];
+    const double carriage_move = state.q[1] - before.q[1];
+    const double along = (shaft_move + (n * carriage_move)) / std::sqrt(1.0 + (n * n));
+    std::printf(
+        "combination: %d solves, neutral directions %d, shaft %.3e rad, carriage %.3e m, along u %.3e, "
+        "pendulum %.15g\n",
+        result.iterations, result.neutral_directions, shaft_move, carriage_move, along, state.q[2]);
+    REQUIRE(result.neutral_directions >= 1);
+    REQUIRE(std::abs(along) <= 1e-12);
+    REQUIRE(std::abs(1e5 * ((n * shaft_move) - carriage_move)) <= 1e-9 * result.force_scale);
+    REQUIRE(std::abs(state.q[2] + std::acos(0.0)) <= 1e-9);
+}
+
+namespace {
+
+// The gantry's topology in small (brief M4-E11f, oracle 1), gravity -y: a clamped steel bar along x (8 segments)
+// carrying the x carriage (3 kg, prismatic along x at x = 0.35 m on the world, a carried joint: the member sees the
+// carriage, ENG-052); an undriven x shaft behind a belt to it; on the x carriage the y carriage (2 kg, prismatic along
+// z) behind a belt from an undriven y shaft; on the y carriage the lift (1 kg, prismatic along y) behind a belt from a
+// lift shaft whose drive (a spring about 0) is set by the caller; a free payload hung 0.45 m below the lift on a
+// 4-segment rope whose rest length is its start length less the payload's stretch. Each carriage carries a strut
+// (a rod on a revolute) pinned to the carriage by a point constraint, so a loop constraint names both carriage bodies
+// (the rule of brief M4-E11e then kept them in the solve).
+struct SmallGantry {
+    MultibodyModel model;
+    Eigen::Index x_carriage = -1;
+    Eigen::Index x_shaft = -1;
+    Eigen::Index y_carriage = -1;
+    Eigen::Index y_shaft = -1;
+    Eigen::Index lift = -1;
+    Eigen::Index lift_shaft = -1;
+    double hung = 0.0;  // kg the lift belt holds: lift, rope and payload
+};
+
+Eigen::Index push(MultibodyModel& model, const Body& body) {
+    model.bodies.push_back(body);
+    return static_cast<Eigen::Index>(model.bodies.size()) - 1;
+}
+
+Body shaft_body(const std::string& name, Eigen::Index parent, const Eigen::Vector3d& position) {
+    Body shaft;
+    shaft.name = name;
+    shaft.parent = parent;
+    shaft.joint.type = JointType::Revolute;
+    shaft.joint.position = position;
+    shaft.joint.axis = Eigen::Vector3d::UnitZ();
+    shaft.mass = 0.5;
+    shaft.inertia = 1e-4 * Eigen::Matrix3d::Identity();
+    return shaft;
+}
+
+Body slider_body(const std::string& name, Eigen::Index parent, const Eigen::Vector3d& position,
+                 const Eigen::Vector3d& axis, double mass) {
+    Body body;
+    body.name = name;
+    body.parent = parent;
+    body.joint.type = JointType::Prismatic;
+    body.joint.position = position;
+    body.joint.axis = axis;
+    body.mass = mass;
+    body.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+    return body;
+}
+
+void belt_between(MultibodyModel& model, Eigen::Index shaft, Eigen::Index carriage) {
+    mechsim::engine::Transmission belt;
+    belt.input_body = shaft;
+    belt.output_body = carriage;
+    belt.ratio = 0.0064;
+    belt.stiffness = 1e5;
+    belt.damping = 20.0;
+    belt.efficiency = 0.95;
+    belt.back_efficiency = 0.95;
+    model.transmissions.push_back(belt);
+}
+
+void strut_on(MultibodyModel& model, Eigen::Index carriage, const std::string& name) {
+    const Eigen::Index strut = push(model, rod(name, carriage, Eigen::Vector3d(0.0, 0.05, 0.0), 0.1, 0.05));
+    mechsim::engine::LoopConstraint pin;
+    pin.type = mechsim::engine::ConstraintType::Point;
+    pin.body_a = carriage;
+    pin.point_a = Eigen::Vector3d(0.1, 0.05, 0.0);
+    pin.body_b = strut;
+    pin.point_b = Eigen::Vector3d(0.1, 0.0, 0.0);
+    model.constraints.push_back(pin);
+}
+
+SmallGantry small_gantry(double payload_mass) {
+    using mechsim::engine::BeamEnds;
+    SmallGantry out;
+    const mechsim::engine::test::CarriedRig rig =
+        mechsim::engine::test::carried_rig(BeamEnds::Clamped, 8, 3.0, 0.0, true);
+    out.model = rig.model;
+    out.x_carriage = rig.carriage;
+    Body& carriage = out.model.bodies[static_cast<std::size_t>(out.x_carriage)];
+    carriage.name = "x_carriage";
+    carriage.mass = 3.0;
+    carriage.joint.position = Eigen::Vector3d(0.35, 0.0, 0.0);
+    out.x_shaft = push(out.model, shaft_body("x_shaft", -1, Eigen::Vector3d(0.0, 0.3, 0.0)));
+    belt_between(out.model, out.x_shaft, out.x_carriage);
+    strut_on(out.model, out.x_carriage, "x_strut");
+    out.y_carriage = push(out.model, slider_body("y_carriage", out.x_carriage, Eigen::Vector3d(0.0, 0.2, 0.0),
+                                                 Eigen::Vector3d::UnitZ(), 2.0));
+    out.y_shaft = push(out.model, shaft_body("y_shaft", out.x_carriage, Eigen::Vector3d(0.0, 0.3, 0.0)));
+    belt_between(out.model, out.y_shaft, out.y_carriage);
+    strut_on(out.model, out.y_carriage, "y_strut");
+    out.lift =
+        push(out.model, slider_body("lift", out.y_carriage, Eigen::Vector3d::Zero(), Eigen::Vector3d::UnitY(), 1.0));
+    out.lift_shaft = push(out.model, shaft_body("lift_shaft", out.y_carriage, Eigen::Vector3d(0.0, 0.1, 0.0)));
+    belt_between(out.model, out.lift_shaft, out.lift);
+    Body payload = free_body("payload", payload_mass, solid_sphere_inertia(payload_mass, 0.05));
+    payload.joint.position = Eigen::Vector3d(0.35, -0.3, 0.0);
+    const Eigen::Index load = push(out.model, payload);
+    const double rigidity = 1e5;
+    const double per_length = 0.01;
+    const Eigen::Vector3d top(0.35, 0.2, 0.0);
+    const Eigen::Vector3d bottom(0.35, -0.25, 0.0);
+    Rope rope;
+    rope.from_body = out.lift;
+    rope.to_body = load;
+    rope.to_point = Eigen::Vector3d(0.0, 0.05, 0.0);
+    rope.segments = 4;
+    rope.axial_rigidity = rigidity;
+    rope.damping = 5.0;
+    rope.mass_per_length = per_length;
+    rope.rest_length = (top - bottom).norm() - (payload_mass * g / rigidity);
+    static_cast<void>(mechsim::engine::add_rope(out.model, rope, top, bottom));
+    out.hung = 1.0 + payload_mass + (per_length * rope.rest_length);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("static_start: undriven axes of a small gantry stay exactly at their start across the payload range",
+          "[ENG-054][ENG-052][ENG-047]") {
+    // Oracle 1 (brief M4-E11f) in small. Nothing acts along x on the x carriage or along z on the y carriage at any
+    // pose of this model's static residual (gravity is along -y, the rope hangs plumb at the start and stays plumb, the
+    // carried pair is one-way), so the x and y blocks of the constrained tangent (each axis, its belt, its shaft, and
+    // what moves with them) have no residual and no step drives them: they take no step at all, and the axes and the
+    // undriven shafts end == their start, the x and y belts' forces exactly 0 (each within 1e-9 N asserted). The lift
+    // belt then carries the lift, the rope and the payload, (1 + M + mu L0) g, to 1e-9 relative (the residual within
+    // 1e-9 of the scale, the largest applied force, a linear chain of springs). The solve is Newton on the loaded
+    // blocks (the member, the lift, the rope), at most 25 solves at every payload (the brief's count).
+    for (const double payload : {1.0, 4.536, 5.216, 6.0, 7.0, 10.0, 20.0}) {
+        const SmallGantry gantry = small_gantry(payload);
+        MultibodyProvider provider(gantry.model);
+        provider.set_joint_drive(gantry.lift_shaft, 0, 0.0, 20.0, 0.1);
+        State state = rest(provider);
+        const State before = state;
+        const StaticStartResult result = provider.static_start(state);
+        const auto belts = provider.transmission_states(state.q, state.v);
+        std::printf(
+            "small gantry %g kg: %d solves, %d evaluations, residual %.3e of the scale, noise %.3e, x belt "
+            "%.3e N, y belt %.3e N, lift belt %.15g N\n",
+            payload, result.iterations, result.evaluations, result.relative_residual, result.noise, belts[0].force,
+            belts[1].force, belts[2].force);
+        for (const Eigen::Index body : {gantry.x_carriage, gantry.x_shaft, gantry.y_carriage, gantry.y_shaft}) {
+            const Eigen::Index at = provider.position_offset(body);
+            REQUIRE(state.q[at] == before.q[at]);
+        }
+        REQUIRE(std::abs(belts[0].force) <= 1e-9);
+        REQUIRE(std::abs(belts[1].force) <= 1e-9);
+        REQUIRE(close(std::abs(belts[2].force), gantry.hung * g, rel));
+        REQUIRE(result.iterations <= 25);
+    }
 }

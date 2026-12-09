@@ -21,7 +21,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
-| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, scale }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 1e-2 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054) |
+| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054; neutrality in the constrained tangent, brief M4-E11f) |
 
 ## DynamicsProvider hooks
 
@@ -116,9 +116,13 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 
 Static start (ENG-054, brief M4-E11, `src/static_start.cpp`): `static_start(state)` moves state to the static
 equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
-(H + s^2 K) w = s (f - c) at v = 0 through `solve_constraints`, dq = s w, accepted when the trapezoid energy change is
-negative (s doubles), else s quarters; carried loads at each iterate's static value while `carried_ready_` is false;
-dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
+(H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (brief M4-E11f,
+header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
+limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
+dependency order (a balanced, undriven block takes no step), per block Z = null(J_b), neutral = left singular vectors
+of Z^T T Z within nu: unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
+accepted when the trapezoid energy change is negative (s doubles, or jumps to 1e3 s), else s quarters; carried loads
+at each iterate's static value while `carried_ready_` is false; dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
 `SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
 Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
 to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the
@@ -259,7 +263,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Transmissions | src/multibody_provider.cpp | 725 |
 | Constraints | src/multibody_provider.cpp | 891 |
 | Members, ropes and model changes | src/multibody_provider.cpp | 1139 |
-| Static start | src/static_start.cpp | 15 |
+| Static start | src/static_start.cpp | 167 |
 | Inputs and outputs | src/multibody_provider.cpp | 2644 |
 | Second-order tier hooks | src/multibody_provider.cpp | 3135 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |

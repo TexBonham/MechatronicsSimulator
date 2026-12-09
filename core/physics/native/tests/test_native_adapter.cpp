@@ -2242,8 +2242,12 @@ TEST_CASE("native adapter: after the hold and the solve a carried member starts 
     // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
     // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
     // (ENG-022): the carriage's term is 79 % of it. The carriage, undriven and unsprung on its prismatic joint, has
-    // nothing acting along it (the carried pair is one-way: the member sees the carriage, not the reverse), so the
-    // solve sets it aside and the second row has it exactly at its start, 0.35 m (ENG-054).
+    // nothing acting along it (the carried pair is one-way: the member's rows see the carriage, the carriage's row of
+    // the tangent is zero), so its axis is an unloaded neutral direction of the constrained tangent (static_start.hpp,
+    // Neutrality (e)): no step, and the second row has it exactly at its start, 0.35 m (ENG-054). The member's
+    // roller, named by the roller constraint, is not neutral in the loop rows' null space (it rides the chain's
+    // shortening) and moves with the chain: the deflection 300 rows later equals the second row's to 2e-9 (with the
+    // roller held at its start instead, the chain drifted 3.9e-8 m, brief M4-E11e).
     const CarriedBar bar;
     NativeAdapter adapter;
     Doc doc = bar.doc(1);

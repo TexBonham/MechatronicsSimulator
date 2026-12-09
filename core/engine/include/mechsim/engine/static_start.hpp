@@ -17,77 +17,120 @@ namespace mechsim::engine {
 // static state is the q at which r(q) is balanced by the loop constraints, joint limits and self-locking rows
 // (J^T lambda, lambda >= 0 on the unilateral rows), with v = 0.
 //
-// The iteration (brief M4-E11d). Each iterate is one backward Euler step from rest with the dampers dropped and a
-// pseudo step s on the static tangent: (H + s^2 K_h) w = s r(q), the provider's own constraint solve on w (loop rows
-// J w = 0, limits s_k w_k >= -gap / s, locks), dq = s w, i.e. (H / s^2 + K_h) dq = r + J^T Lambda / s: Newton on
-// K_t dq = r regularised by H / s^2. The tangent K_t = -dr/dq at v = 0 is K (the provider's springs, members,
-// transmissions, ropes, contact and welds, exact) plus K_g, the part K lacks (gravity's and the loaded elements'
-// geometric stiffness: a pendulum's m g L / 2, a hung payload's m g d), taken by central differences:
-// K_g = sym(D) - K, column i of D = (r(q (-) d e_i) - r(q (+) d e_i)) / (2 d), q (+) d e_i the engine's own
+// The iteration (briefs M4-E11d, M4-E11f). Each iterate is one backward Euler step from rest with the dampers dropped
+// and a pseudo step s on the static tangent, (H + s^2 K_t) w = s r(q) on the directions the active rows leave free,
+// dq = s w: Newton on K_t dq = r regularised by H / s^2. The tangent K_t = -dr/dq at v = 0 is the provider's exact K
+// plus K_g = D - K, the part K lacks (gravity's and the loaded elements' geometric stiffness: a pendulum's m g L / 2,
+// a hung payload's m g d), column i of D = (r(q (-) d e_i) - r(q (+) d e_i)) / (2 d), q (+) d e_i the engine's own
 // `integrate_positions` of the unit velocity e_i over d (on a quaternion joint the exponential map of a unit body
 // rate), fixed order, 2 n residual evaluations per tangent; d = cbrt(2^-52) = 6.06e-6 in m or rad for both kinds
 // (the central difference's error d^2 |r'''| / 6 + eps |r| / d is least at d = (3 eps)^(1/3) L for a residual
 // varying over L, and L is 1 m or 1 rad here: gravity, springs and the rope's geometry vary over metres and radians;
-// the tangent's relative error is then about d^2 / L^2 = 4e-11, which costs Newton nothing). K_h = K + the
-// non-negative part of K_g (its eigenvalues below zero set to zero): a direction of negative curvature (above a
-// pendulum's horizontal, or the free joint's body-frame term proportional to the net force, which vanishes at the
-// static state) is left to H / s^2, a gradient step, and H + s^2 K_h is always positive definite. The tangent is
-// refreshed at every accepted iterate (2 n + 1 evaluations) and reused by a rejected one (1 evaluation). The
-// regularisation does not move the converged point: dq = 0 exactly when the balanced residual
-// b = (H + s^2 K_h) w / s = r + J^T Lambda / s is zero, for every s and every matrix, so the fixed point is
-// r + J^T lambda = 0. s adapts, deterministically: an iterate is accepted when it lowers the potential energy by the
-// trapezoid rule along the step, dV = -(1/2)(b(q) + b(q'))^T dq < 0 (the line search); then s goes to its cap
-// `static_start_max_step` when the accepted step and the new iterate both dropped no negative curvature beyond
-// `static_start_curvature_ratio` of K_g's largest eigenvalue (Newton: H / s^2 is then 1e-6 H, a linear term
-// J / (s^2 k) per solve; the free joint's body-frame term is about the net force, so for a load hung at d it falls
-// below 1e-2 of m g d once the residual is below about 1e-2 d / 1 m of the scale), else doubles; a rejected one keeps q
-// and quarters s. s starts at `static_start_initial_step`, so the first iterates of a coordinate in negative curvature
-// move it by a fraction of its error and a large angle settles into its own basin. The limit rows carry the bound to
-// the iterate (s_k dq_k >= -gap); the rope taut set, contact set and lock rows are read afresh from each iterate's q.
-// No time enters: t stays the start time, and two calls on the same model and state give bit-identical results
-// (ENG-023).
+// the tangent's relative error is then about d^2 / L^2 = 4e-11, which costs Newton nothing). The tangent is
+// refreshed at every accepted iterate (2 n + 1 evaluations) and reused by a rejected one (1 evaluation).
 //
-// Stopping. The residual is measured per coordinate kind: |b_i| over the scale of its kind, the largest applied
-// generalized force max(|f_i(q0, 0)|, |c_i(q0, 0)|) at the start pose among the translational coordinates (N) for a
-// translational one, among the rotational ones (N m) for a rotational one (Planar: x, y translational, theta
-// rotational; Free: the angular three rotational). A kind on which nothing acts takes the other kind's scale (read
-// per metre of lever: 1 N m per N); nothing acting on either kind means the start pose is static (no solve). The
-// solve stops (i) at `static_start_target`, (ii) once the smallest residual is inside `static_start_tolerance` (the
-// spec tolerance, ENG-054), when it has not halved over `static_start_stall_window` consecutive solves counted from
-// that entry (stagnation: the round-off floor; Newton halves it every solve until the floor, and a linear
-// contraction slower than 2^(-1/4) = 0.84 per solve inside the tolerance also ends here, inside the tolerance),
-// (iii) at `static_start_iteration_cap` solves, or (iv) when s falls below `static_start_min_step`; the state
-// returned is the iterate with the smallest residual seen. Determinism: one platform repeats bit for bit (ENG-023);
-// across platforms only (ii) compares residuals at round-off, and either outcome is within the floor's effect,
-// inside the tolerance. Measured exits: the ENG-054 row. A residual still above the tolerance at the exit is a
+// Neutrality in the constrained tangent (brief M4-E11f), per iterate:
+// (a) Noise. nu = max |D_ij - D_ji| over the pairs whose true tangent is symmetric (every coordinate but a Free or
+//     Spherical joint's body-frame rotation, whose term in the net force is not symmetric away from equilibrium, and a
+//     carrying member's segments and roller, which depend one way on the carriage), floored at eps F / d (one unit of
+//     round-off of the larger scale F over d). Measured, not assumed: an exact potential gives D_ij = D_ji, so their
+//     difference is the difference's own error. T is K_t with every entry |T_ij| <= nu set to zero (an entry the
+//     difference cannot tell from zero; the tangent only steers the iteration, the fixed point is r's)). Measured on
+//     G16 at the rated load: nu = 2.6e-5 N/m, the round-off of the rope segments' 2.86e6 N/m entries (9e-12 of them).
+// (b) Rows. J stacks the enabled loop rows and the unilateral rows the provider's constraint solve takes as active at
+//     the iterate (a limit or lock row with a positive impulse on the system H + s^2 (K + sym(K_g)^+), or a bilateral
+//     lock), each with its target (a limit's s w_k = -max(gap, 0) / s, else 0).
+// (c) Blocks. The strongly connected sets of the dependency graph (row i depends on column j where T_ij or H_ij is
+//     non-zero; the coordinates of one row of J depend on each other), Tarjan's algorithm over the indices in order,
+//     solved in its completion order, every block after the blocks it depends on: a block's right-hand side takes the
+//     steps already found, (H + s^2 T)_{B,A} w_A, and no block sees the steps of the blocks that depend on it
+//     (block-triangular: exact for a one-way coupling, where the member's block depends on the carriage's and not the
+//     reverse). A block whose free residual (below) is within `static_start_target` on every coordinate, with no
+//     target and no step driving it, takes no step at all (exactly: it is already static to the solve's own target,
+//     and round-off elsewhere does not reach it); its residual is reported as it is.
+// (d) Reduce. Per block, Z spans null(J_b): a coordinate in no row is its own column of the identity, and the
+//     coordinates in the rows take the trailing m - rank columns of Q in the column-pivoted Householder QR of their
+//     part of J_b^T (rank tolerance eps max(m, rows) |R_11|, Eigen's ColPivHouseholderQR); the particular step
+//     w_p = J_b^+ c is the minimum-norm solution of the targets (complete orthogonal decomposition). K_r = Z^T T Z,
+//     r_r = Z^T r, the free residual Z r_r (the part no constraint force absorbs).
+// (e) Neutral. A reduced direction u is neutral when no motion changes the force along it, u^T K_r = 0: the left
+//     singular vectors of K_r with sigma <= nu, from the eigen-decomposition of K_r K_r^T. For a symmetric K_r these
+//     are its eigenvectors with |lambda| <= nu (the review's rule); a one-way coupling makes K_r unsymmetric (a
+//     member's row sees the carriage, the carriage's row is zero), and there the symmetric part's eigenvalue along the
+//     carriage is -c^2 / (4 k), not zero, while the left null vector is the carriage itself: the test is the singular
+//     value. A coordinate whose row of T is zero, in no row of J, with its residual within the tolerance, is such a
+//     direction on its own axis and is taken out before the blocks are formed (it ends == its start). The neutral
+//     subspace N (k directions) is unloaded when Z N N^T r_r is within the tolerance on every coordinate (its kind's
+//     scale): it takes a zero step. Otherwise the loaded direction l = N N^T r_r / |N^T r_r| (one direction: the
+//     residual's projection, independent of N's basis) keeps the regularised step (H / s^2 alone holds it: a free body
+//     under gravity falls until a limit row catches it, or the solve reaches the cap and is the "unsupported" error
+//     naming the coordinate with the largest share of l), and the k - 1 directions of N orthogonal to l take a zero
+//     step. A direction neutral at one iterate and loaded at a later one (a residual that arises through another
+//     coordinate's motion) is solved there, not refused.
+// (f) Step. W = Z P, P the non-neutral left singular vectors and l when loaded. The descent matrix is
+//     W^T H W + s^2 (W^T T W - C), C the negative part of sym(W^T K_g W) below -nu (eigenvalues and vectors), so a
+//     direction of negative curvature (above a pendulum's horizontal, the free joint's body-frame term, a member in
+//     compression) is left to H / s^2; the system is unsymmetric where T is (a one-way coupling enters as it is: the
+//     carriage's row has no member entry, so no force is manufactured on it), and its symmetric part
+//     W^T H W + s^2 (W^T sym(T) W - C) is positive definite, so it is regular. w = w_p + W y. Removing C and the
+//     neutral directions does not move the fixed point: dq = 0 exactly when W^T r = 0 with the targets met, and the
+//     unloaded neutral component is within the tolerance by its definition, so the fixed point is r + J^T lambda = 0
+//     to the tolerance. dq = s w satisfies J dq = s c to first order; `project_positions` (Gauss-Newton, minimum norm)
+//     restores the loop closures at second order before the next evaluation.
+// (g) Balance. b = (H w + s^2 (T w - W C y)) / s, plus the unloaded neutral residual (so the residual measured below is
+//     the whole force left), with b^T dq = s w^T S w > 0 along the step; an idle block reports its free residual.
+// Determinism: the blocks, Z and the decompositions are fixed functions of the matrices in a fixed order (one platform
+// repeats bit for bit, ENG-023). A sign or ordering ambiguity in an eigenvector or a null basis does not change the
+// step: w = w_p + W (W^T S W)^{-1} W^T (s r - S w_p) is unchanged by W -> W R for any invertible R, the projectors
+// N N^T and l l^T are unchanged by a sign flip or a rotation inside a degenerate eigenspace, and C = sum lambda v v^T
+// is unchanged by v -> -v; only round-off differs.
+//
+// s adapts, deterministically: an iterate is accepted when it lowers
+// the potential energy by the trapezoid rule along the step, dV = -(1/2)(b(q) + b(q'))^T dq < 0 (the line search); then
+// s goes to its cap `static_start_max_step` when the accepted step and the new iterate both dropped no negative
+// curvature beyond `static_start_curvature_ratio` of sym(W^T K_g W)'s largest eigenvalue (Newton: H / s^2 is then 1e-6
+// H), else doubles; a rejected one keeps q and quarters s. s starts at `static_start_initial_step`, so the first
+// iterates of a coordinate in negative curvature move it by a fraction of its error and a large angle settles into its
+// own basin. The rope taut set, contact set and lock rows are read afresh from each iterate's q. No time enters: t
+// stays the start time.
+//
+// Stopping. The residual is measured per coordinate kind: |b_i| over the scale of its kind, the
+// largest applied generalized force max(|f_i(q0, 0)|, |c_i(q0, 0)|) at the start pose among the translational
+// coordinates (N) for a translational one, among the rotational ones (N m) for a rotational one (Planar: x, y
+// translational, theta rotational; Free: the angular three rotational). A kind on which nothing acts takes the other
+// kind's scale (read per metre of lever: 1 N m per N); nothing acting on either kind means the start pose is static (no
+// solve). The solve stops (i) at `static_start_target`, (ii) once the smallest residual is inside
+// `static_start_tolerance` (the spec tolerance, ENG-054), when it has not halved over `static_start_stall_window`
+// consecutive solves counted from that entry (stagnation: the round-off floor; Newton halves it every solve until the
+// floor, and a linear contraction slower than 2^(-1/4) = 0.84 per solve inside the tolerance also ends here, inside the
+// tolerance), (iii) at `static_start_iteration_cap` solves, or (iv) when s falls below `static_start_min_step`; the
+// state returned is the iterate with the smallest residual seen. Determinism: one platform repeats bit for bit
+// (ENG-023); across platforms only (ii) compares residuals at round-off, and either outcome is within the floor's
+// effect, inside the tolerance. Measured exits: the ENG-054 row. A residual still above the tolerance at the exit is a
 // SolverNonConvergenceError, the state unchanged (invariant 7): "unsupported", naming the coordinate, what acts on it
-// and its tangent stiffness, when K_t(i, i) is at most the tolerance times the scale per metre or radian (no
-// stiffness holds it: a free body under gravity keeps lowering its energy at a constant residual and reaches the cap,
-// an error in a bounded number of solves, not a fall and not a hang), else "did not converge" with the largest
-// residual, its coordinate and its scale. At the converged point a coordinate whose limit row is active is set to its
-// bound exactly (the iterate lands there within round-off; a criterion reading "at least the bound" must see the
+// and its tangent stiffness, when the worst coordinate lies on a loaded neutral direction (the coordinate named is the
+// one with the largest share of that direction) or its T(i, i) is at most the tolerance times the scale per metre or
+// radian (no stiffness holds it: a free body under gravity keeps lowering its energy at a constant residual and
+// reaches the cap, an error in a bounded number of solves, not a fall and not a hang), else "did not converge" with the
+// largest residual, its coordinate and its scale. At the converged point a coordinate whose limit row is active is set
+// to its bound exactly (the iterate lands there within round-off; a criterion reading "at least the bound" must see the
 // bound itself).
-// Brief M4-E11e. K_g is symmetrised over its two-way couplings only: a one-way pair (one entry within the
-// difference noise 64 eps F / d, F the larger scale; the other not) is left out of both rows, so a carried load's
-// dependence on the carriage's position manufactures no force on the carriage. K_g's eigenvalues within the noise or
-// negative are set to zero (the clamp is on K_g: on K_t the free joint's body-frame term passes and a hung payload
-// did not converge). Set aside: a Revolute or Prismatic coordinate with no joint spring, no drive, whose body no
-// loop constraint names, with no residual at the start pose and no K coupling outside the set (a belt to an
-// undriven shaft keeps both in it) leaves the system for the whole solve and ends == its start
-// (`StaticStartResult::frozen`); its residual rising above the tolerance later is an error naming it.
 // Timing: a run's first step is held (`MultibodyProvider::hold`) and the solve runs at the second step's start, when
 // the first control tick's drives exist.
 struct StaticStartResult {
-    int iterations = 0;                // solves taken (0: nothing loaded, the start pose is the static state)
-    double largest_change = 0.0;       // largest coordinate change, start pose to static state, m or rad
-    Eigen::Index coordinate = -1;      // its velocity index (-1 when nothing moved)
-    double residual = 0.0;             // |b_i| of the coordinate with the largest relative residual, N or N m
-    double relative_residual = 0.0;    // max |b_i| / scale of its kind at the static state
-    double force_scale = 0.0;          // translational coordinates' scale, N (see Stopping)
-    double torque_scale = 0.0;         // rotational coordinates' scale, N m (see Stopping)
-    std::vector<double> residuals;     // max |b_i| / scale after each solve, in order
-    std::vector<Eigen::Index> frozen;  // velocity indices set aside as free of force; each ends == its start
-    bool stalled = false;              // the exit was stagnation inside the tolerance (ii), not the target (i)
+    int iterations = 0;                 // solves taken (0: nothing loaded, the start pose is the static state)
+    double largest_change = 0.0;        // largest coordinate change, start pose to static state, m or rad
+    Eigen::Index coordinate = -1;       // its velocity index (-1 when nothing moved)
+    double residual = 0.0;              // |b_i| of the coordinate with the largest relative residual, N or N m
+    double relative_residual = 0.0;     // max |b_i| / scale of its kind at the static state
+    double force_scale = 0.0;           // translational coordinates' scale, N (see Stopping)
+    double torque_scale = 0.0;          // rotational coordinates' scale, N m (see Stopping)
+    std::vector<double> residuals;      // max |b_i| / scale after each solve, in order
+    std::vector<Eigen::Index> neutral;  // coordinates that are an unloaded neutral direction alone at the static state
+    int neutral_directions = 0;         // unloaded neutral directions at the static state (zero step along each)
+    double noise = 0.0;                 // the measured difference noise at the start pose (see Neutrality)
+    int evaluations = 0;                // residual evaluations, tangents included
+    bool stalled = false;               // the exit was stagnation inside the tolerance (ii), not the target (i)
 };
 
 inline constexpr int static_start_iteration_cap = 400;
@@ -98,7 +141,6 @@ inline constexpr double static_start_max_step = 1e3;       // s
 inline constexpr double static_start_min_step = 1e-6;      // s
 inline constexpr int static_start_stall_window = 4;
 inline constexpr double static_start_curvature_ratio = 1e-2;
-inline constexpr double static_start_noise_factor = 64.0;
 inline constexpr double static_start_difference_step = 6.0554544523933395e-6;  // cbrt(2^-52), m or rad
 
 }  // namespace mechsim::engine
