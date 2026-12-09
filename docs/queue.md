@@ -72,9 +72,8 @@ over every active row, the bias re-evaluated at the coupled end state on steps w
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
 without an upper bound at 1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2
-does not start before they are ruled). M1 with M1b (wip/06-m1 aa5df4c: accepted, waits for the sixth integration
-head). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
-energy (E15b re-review); a TST row for the `long` label rule (E12a re-review); the stepper reading a pose change
+does not start before they are ruled). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
+energy (E15b re-review); the stepper reading a pose change
 without motion as speed (ruling 37); a cylinder-cap manifold; `-ffp-contract=off` stated as a compile option; the
 transmission tiers on the builder side (ruling 27). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
