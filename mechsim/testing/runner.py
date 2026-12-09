@@ -74,6 +74,7 @@ from mechsim.testing.schema import (
     DEFAULT_PHYSICS_ADAPTER,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
+    SLOW_PATH_SETTING,
     STATIC_START_SETTING,
     SUITE_FILE,
     Case,
@@ -338,6 +339,7 @@ def prepare(
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
     static_start = given_all.pop(STATIC_START_SETTING, None)
+    slow_path = given_all.pop(SLOW_PATH_SETTING, None)
     given, given_instances = split_instance_values(given_all)
     raw_case = _plain(case_path, "test case")
     written = _validate_case(raw_case, case_path)
@@ -351,6 +353,12 @@ def prepare(
         if not isinstance(physics, dict):
             physics = {}
         raw_case["physics"] = {**physics, "static_start": _static_start_value(static_start, case_path)}
+    if slow_path is not None:
+        signals = raw_case.get("signals")
+        if not isinstance(signals, dict):
+            signals = {}
+        names = [name.strip() for name in slow_path.split(",") if name.strip() != ""]
+        raw_case["signals"] = {**signals, "slow_path": names}
     design_path = designs_root / written.design.name / "design.yaml"
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
@@ -461,6 +469,7 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         physics_adapter=case.physics.adapter,
         physics_substeps=case.physics.substeps,
         physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
 
 
@@ -758,6 +767,7 @@ def run_case(
         integrity=integrity,
         physics_adapter=adapter,
         physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
     archive: Path | None = None
     identity: RunIdentity | None = None

@@ -1,6 +1,7 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
+#include <cstdint>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,6 +9,8 @@
 #include <vector>
 
 #include "bindings.hpp"
+#include "mechsim/kernel/physics_types.hpp"
+#include "mechsim/signals/component_base.hpp"
 #include "mechsim/signals/pin_binding.hpp"
 #include "mechsim/signals/power_rail.hpp"
 #include "mechsim/signals/signal_component.hpp"
@@ -76,11 +79,32 @@ public:
         }
     }
 
+    // Optional, as in C++: a Python component that asks physics for no joint drive and raises no approximation line
+    // defines neither; one that does is collected by the layer exactly as a built-in is (SIG-030).
+    [[nodiscard]] std::span<const kernel::JointDrive> joint_drives() const override {
+        const py::gil_scoped_acquire gil;
+        if (!static_cast<bool>(py::get_override(static_cast<const SignalComponent*>(this), "joint_drives"))) {
+            drives_.clear();
+            return drives_;
+        }
+        drives_ = call_override<std::vector<kernel::JointDrive>>(this, "joint_drives");
+        return drives_;
+    }
+
+    [[nodiscard]] std::vector<std::string> take_notes() override {
+        const py::gil_scoped_acquire gil;
+        if (!static_cast<bool>(py::get_override(static_cast<const SignalComponent*>(this), "take_notes"))) {
+            return {};
+        }
+        return call_override<std::vector<std::string>>(this, "take_notes");
+    }
+
 private:
     mutable std::string instance_;
     mutable std::vector<std::string> inputs_;
     mutable std::vector<std::string> outputs_;
     mutable std::vector<double> output_values_;
+    mutable std::vector<kernel::JointDrive> drives_;
 };
 
 // One tick of a component through the C++ interface, in the signals/CLAUDE.md order: sample, set_inputs,
@@ -190,6 +214,15 @@ void bind_components(py::module_& m) {
              })
         .def("take_notes", &SignalComponent::take_notes);
     m.attr("PythonSlowPathComponent") = m.attr("SignalComponent");
+
+    py::class_<signals::SignalRng>(m, "SignalRng",
+                                   "The child generator every built-in draws from (SIG-005); a slow-path component "
+                                   "seeds one from its ComponentClock.seed to draw the same stream (SIG-030).")
+        .def(py::init<std::uint64_t>(), py::arg("seed") = 0)
+        .def("next", &signals::SignalRng::next)
+        .def("uniform", &signals::SignalRng::uniform)
+        .def("gaussian", &signals::SignalRng::gaussian)
+        .def("state", &signals::SignalRng::state);
 
     py::class_<signals::NullSignalComponent, SignalComponent, py::smart_holder>(m, "NullSignalComponent")
         .def(py::init<std::string, std::vector<std::string>, std::vector<std::string>>(), py::arg("instance"),

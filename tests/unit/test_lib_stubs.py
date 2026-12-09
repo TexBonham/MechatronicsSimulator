@@ -111,15 +111,6 @@ def test_lib_008() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("LIB-009")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_009() -> None:
-    """A user-added component type written in Python shall run through the per-tick slow path without being compiled
-    into the core runtime.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("LIB-018")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_lib_018() -> None:

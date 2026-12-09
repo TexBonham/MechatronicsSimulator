@@ -69,6 +69,7 @@ types:
       temperature: "298.15 K"
     failure_modes: [stuck, noisy, dropped, forced_level]
     plugin:
+      python: mechsim.library.slow_path:LimitSwitch
       cpp: limit_switch
 parts:
   - name: microswitch_generic

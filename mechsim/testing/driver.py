@@ -48,6 +48,7 @@ class RunConfig:
     physics_adapter: str = "native"
     physics_substeps: int = 1
     physics_static_start: bool = False
+    signals_slow_path: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -206,6 +207,7 @@ class RunMetadata:
     integrity: IntegrityResults | None = None
     physics_adapter: str = "native"
     physics_static_start: bool = False
+    signals_slow_path: tuple[str, ...] = ()
 
 
 class Archiver(Protocol):

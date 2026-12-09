@@ -1416,6 +1416,21 @@
       "title": "SettleCriterion",
       "type": "object"
     },
+    "SignalSettings": {
+      "additionalProperties": false,
+      "description": "The run configuration's signals section (LIB-009): `slow_path` names catalog types that have both a\nC++ built-in and a Python class and should run as the Python class; empty, the default, runs every type with a\n`plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it.",
+      "properties": {
+        "slow_path": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Slow Path",
+          "type": "array"
+        }
+      },
+      "title": "SignalSettings",
+      "type": "object"
+    },
     "Slip": {
       "additionalProperties": false,
       "properties": {
@@ -1956,6 +1971,9 @@
       "minimum": 0,
       "title": "Seed",
       "type": "integer"
+    },
+    "signals": {
+      "$ref": "#/$defs/SignalSettings"
     },
     "sweeps": {
       "items": {

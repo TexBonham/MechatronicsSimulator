@@ -244,6 +244,7 @@ PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
 STATIC_START_SETTING = "physics.static_start"
+SLOW_PATH_SETTING = "signals.slow_path"
 
 
 def adapter_refusal(adapter: str) -> str | None:
@@ -278,6 +279,14 @@ class PhysicsSettings(StrictModel):
             if refusal is not None:
                 raise ValueError(refusal)
         return value
+
+
+class SignalSettings(StrictModel):
+    """The run configuration's signals section (LIB-009): `slow_path` names catalog types that have both a
+    C++ built-in and a Python class and should run as the Python class; empty, the default, runs every type with a
+    `plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it."""
+
+    slow_path: list[str] = Field(default_factory=list)
 
 
 class IntegritySettings(StrictModel):
@@ -897,6 +906,7 @@ class Case(StrictModel):
     seed: int = Field(ge=0, le=2**64 - 1)
     rates: Rates | None = None
     physics: PhysicsSettings = Field(default_factory=PhysicsSettings)
+    signals: SignalSettings = Field(default_factory=SignalSettings)
     integrity: IntegritySettings | None = None
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     parameters: dict[str, str] = Field(

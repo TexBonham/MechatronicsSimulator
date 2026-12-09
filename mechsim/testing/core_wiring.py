@@ -53,7 +53,9 @@ from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring
 from mechsim.design.chip import Chip, shipped_chips
-from mechsim.library.registry import default_registry
+from mechsim.library.plugin import PluginError, check_slow_path, resolve_signal_plugin
+from mechsim.library.registry import Registry, default_registry
+from mechsim.library.schema import ComponentType
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
@@ -805,9 +807,22 @@ def signal_layer(
     control_rate: Fraction | None = None,
     payloads: Sequence[str] = (),
     case_payload: str | None = None,
-) -> tuple[Any, dict[str, float], dict[str, str], int]:
-    """A brake that cannot be carried (on a transmission's driven joint, whose one drive is the transmission's,
-    PHY-034) ends the build with an error naming the brake and the joint (invariant 7, ruling 29)."""
+    registry: Registry | None = None,
+    slow_path: Sequence[str] = (),
+) -> tuple[Any, dict[str, float], dict[str, str], int, list[tuple[str, str]]]:
+    """Each instance runs as its type's plugin (LIB-009): the C++ built-in `plugin.cpp` names, or the Python class
+    of `plugin.python` when the type has no built-in or the run's `slow_path` names it; the Python class is called
+    as `cls(instance, params)` with the parameters the built-in would get, or the part's SI values for a type with no
+    built-in. The fifth value lists (instance, type) of every slow-path instance. `registry` is the run's catalog
+    (default the shipped one). A brake that cannot be carried (on a transmission's driven joint, whose one drive is
+    the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
+    ruling 29)."""
+    if registry is None:
+        registry = default_registry()
+    try:
+        check_slow_path(slow_path, registry)
+    except PluginError as error:
+        raise WiringError(str(error)) from error
     places, dofs = joint_places(model)
     chip = design_chip(build)
     wiring = build.wiring
@@ -840,7 +855,9 @@ def signal_layer(
             for port in DRIVER_TO_MOTOR:
                 connections.append(core.Connection(f"{source}.{port}", f"{destination}.{port}"))
             continue
-        if not coil and _signal_wire(instances[source], wire.source, instances[destination], wire.destination):
+        if not coil and _signal_wire(
+            instances[source], wire.source, instances[destination], wire.destination, registry
+        ):
             connections.append(core.Connection(wire.source, wire.destination))
     config.connections = connections
     externals: dict[str, float] = {}
@@ -885,21 +902,71 @@ def signal_layer(
                 raise WiringError(f"fault '{fault.kind}': unknown instance '{target}'")
             by_instance.setdefault(str(target), []).append(fault)
     specs, labels = _message_specs(build)
+    slow: list[tuple[str, str]] = []
     for instance in wiring.instances:
         if instance.type == OPERATOR_LINK_TYPE:
             layer.add_operator_link(core.make_operator_link(instance.name, specs, int(instance.parameters["baud"])))
             continue
         if instance.category not in STAGES:
             continue
-        component = core.make_signal_component(
-            core_type(instance),
-            instance.name,
-            component_parameters(instance, places, model, payloads, chip, case_payload),
+        component = _component(
+            instance,
+            registry,
+            slow_path,
+            lambda item: component_parameters(item, places, model, payloads, chip, case_payload),
         )
+        if isinstance(component, SlowPathMark):
+            slow.append((instance.name, instance.type))
+            component = component.component
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
         layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
-    return layer, externals, labels, dofs
+    return layer, externals, labels, dofs, slow
+
+
+def tier_parameters(kind: ComponentType, tier: str, values: Mapping[str, float | bool]) -> dict[str, float | bool]:
+    """The values a component at `tier` is built from: its tier's parameters and every lower tier's (invariant 6,
+    SIG-031). A part that also lists a higher tier's values leaves the lower tier's component unchanged."""
+    active = set(kind.tier_parameters(tier))
+    return {name: value for name, value in values.items() if name in active}
+
+
+@dataclass(frozen=True)
+class SlowPathMark:
+    """A component built from its Python class (the slow path)."""
+
+    component: Any
+
+
+def _component(
+    instance: InstanceWiring,
+    registry: Registry,
+    slow_path: Sequence[str],
+    parameters: Callable[[InstanceWiring], dict[str, Any]],
+) -> Any:
+    """The instance's component by the LIB-009 resolution rule, given only its part's tier's parameters (SIG-031);
+    a plugin that cannot be loaded or built is a WiringError naming the type, the module path and the cause."""
+    if not registry.has_type(instance.type):
+        return core.make_signal_component(core_type(instance), instance.name, parameters(instance))
+    kind = registry.component_type(instance.type)
+    if registry.has_part(instance.part):
+        tier = registry.part(instance.part).tier
+        instance = instance.model_copy(update={"parameters": tier_parameters(kind, tier, instance.parameters)})
+    try:
+        plugin = resolve_signal_plugin(kind, slow_path, core.SignalComponent)
+    except PluginError as error:
+        raise WiringError(str(error)) from error
+    if plugin.python is None:
+        return core.make_signal_component(core_type(instance), instance.name, parameters(instance))
+    params: dict[str, Any] = dict(instance.parameters)
+    if kind.plugin.cpp is not None:
+        params = parameters(instance)
+    try:
+        return SlowPathMark(plugin.python(instance.name, params))
+    except Exception as error:
+        raise WiringError(
+            f"type '{instance.type}': plugin.python '{plugin.path}': {type(error).__name__}: {error}"
+        ) from error
 
 
 # ===== Event and operator wiring ============================================
@@ -932,8 +999,9 @@ def design_chip(build: CoreBuild) -> Chip | None:
     return chips[build.chip.name]
 
 
-def _port_kind(instance: InstanceWiring, port: str) -> tuple[str, str] | None:
-    registry = default_registry()
+def _port_kind(instance: InstanceWiring, port: str, registry: Registry | None = None) -> tuple[str, str] | None:
+    if registry is None:
+        registry = default_registry()
     if not registry.has_type(instance.type):
         return None
     for pin in registry.component_type(instance.type).electrical.pins:
@@ -942,12 +1010,18 @@ def _port_kind(instance: InstanceWiring, port: str) -> tuple[str, str] | None:
     return None
 
 
-def _signal_wire(source: InstanceWiring, source_port: str, destination: InstanceWiring, destination_port: str) -> bool:
+def _signal_wire(
+    source: InstanceWiring,
+    source_port: str,
+    destination: InstanceWiring,
+    destination_port: str,
+    registry: Registry | None = None,
+) -> bool:
     """An output port wired to an input port, neither power nor ground: a signal-layer connection (DES-041)."""
     if source.category not in STAGES or destination.category not in STAGES:
         return False
-    out = _port_kind(source, source_port.split(".")[1])
-    into = _port_kind(destination, destination_port.split(".")[1])
+    out = _port_kind(source, source_port.split(".")[1], registry)
+    into = _port_kind(destination, destination_port.split(".")[1], registry)
     if out is None or into is None:
         return False
     if out[1] in SIGNAL_PORT_KINDS or into[1] in SIGNAL_PORT_KINDS:
