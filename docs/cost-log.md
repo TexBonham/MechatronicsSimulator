@@ -101,3 +101,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E14: face-contact manifold for boxes and hulls (wip/06-e14 2a97d34) | module-writer (opus), worktree | 333K | 100 calls; the light-payload failure remains (contact points switching on and off) |
 | 2026-12-09 | M4 review: E14 (accept with fixes; found the cause: the explicit Coulomb branch); invariant audit (two minors) | Fable review (general-purpose); invariant-auditor (sonnet) | 228K; 33K | 25 calls; 11 calls |
 | 2026-12-09 | M4-E12a2: second-order tier fix round (wip/06-e12 11e8af4); re-review (accept) | module-writer (opus), fresh; Fable review, resumed | 238K; ~41K | 96 calls; 5 calls |
+| 2026-12-09 | M4-C4b: carried-load check fix round (wip/06-c4 abe2760); re-review (accept, four minors) | module-writer (opus), resumed; Fable review, resumed | ~73K; ~33K | 32 calls; 7 calls |
+| 2026-12-09 | M4-E14b: frozen-rate contact friction, manifold review fixes (wip/06-e14 df9c2ba) | module-writer (opus), fresh | 254K | 78 calls; G16 at 0.05 to 1 kg now passes |
