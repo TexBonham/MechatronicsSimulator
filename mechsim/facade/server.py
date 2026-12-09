@@ -78,6 +78,7 @@ REQUEST_KINDS = frozenset(
 )
 Frame = str | bytes
 WEB_ROOT = Path(__file__).resolve().parents[2] / "web"
+FAVICON = "/favicon.ico"
 STATIC_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".js": "text/javascript; charset=utf-8",
@@ -507,7 +508,10 @@ def static_file(web_root: Path, request_path: str) -> Path | None:
 
 
 def static_response(web_root: Path, request_path: str) -> Response:
-    """200 with the file and its content type, or 404; never a file outside `web_root`."""
+    """200 with the file and its content type, 204 for the browser's own `/favicon.ico` request (the client has no
+    icon, and a 404 there is a console error in every session), or 404; never a file outside `web_root`."""
+    if unquote(urlsplit(request_path).path) == FAVICON:
+        return Response(HTTPStatus.NO_CONTENT.value, HTTPStatus.NO_CONTENT.phrase, Headers(), b"")
     found = static_file(web_root, request_path)
     if found is None:
         body = b"not found\n"

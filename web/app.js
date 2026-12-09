@@ -246,14 +246,18 @@ async function placeBodies(t) {
   view.render();
 }
 
-async function showCursor(cursor) {
-  state.cursor = cursor;
-  element("scrub").value = String(cursor.t);
+function showReadout(cursor) {
   let mode = "playing";
   if (cursor.paused) {
     mode = "paused";
   }
   element("cursor").textContent = `t = ${cursor.t} s  sample ${cursor.index + 1} of ${cursor.samples}  ${mode}`;
+}
+
+async function showCursor(cursor) {
+  state.cursor = cursor;
+  element("scrub").value = String(cursor.t);
+  showReadout(cursor);
   await placeBodies(cursor.t);
   probes.show(cursor.t);
   await readValue();
@@ -281,7 +285,11 @@ async function setPaused(paused) {
     return;
   }
   const cursor = await client.request({ kind: "pause", payload: { run_id: state.handle.run_id, paused } });
-  state.cursor = cursor;
+  // A pause sent beside a step or scrub can be answered after it; only the shown sample's mode is updated.
+  if (state.cursor === null || cursor.index === state.cursor.index) {
+    state.cursor = cursor;
+    showReadout(cursor);
+  }
 }
 
 function scrubFromSlider() {
@@ -393,6 +401,14 @@ client.onEvent((message) => {
     failure(new FacadeError(message.payload));
   }
 });
+
+// The browser test's read-only hook (`debug=1` in the page URL): what the scene drew and how many requests are open.
+if (new URL(window.location.href).searchParams.get("debug") === "1") {
+  window.__mechsimDebug = Object.freeze({
+    drawn: () => view.drawn(),
+    pending: () => client.pending.size + client.batchWaiters.length,
+  });
+}
 
 element("refresh").addEventListener("click", () => listDesigns().catch(failure));
 element("run").addEventListener("click", () => runCase().catch(failure));

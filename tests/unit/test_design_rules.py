@@ -366,8 +366,11 @@ def test_tip_over_errors_name_what_is_missing() -> None:
         _body(f"slider_{index}", 1.0, _joint(f"slide_{index}", "prismatic", limits=(0.0, 0.1)), "base")
         for index in range(9)
     ]
-    with pytest.raises(IntegrityError, match="9 limited joints"):
-        TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0)))
+    # Nine sliders over (0, 0.1) m sample their two limits each: 2^9 = 512 configurations, counted as configurations
+    # (brief M4-B3 minor 1): the cap at 512 passes, one below is the error.
+    TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0), "0 m", max_configurations=512))
+    with pytest.raises(IntegrityError, match="512 sampled configurations, more than max_configurations 511"):
+        TipOver().evaluate(_inputs(bodies=many, load=1.0), _tip((0.0, 0.0, 0.0), max_configurations=511))
     explicit = _tip((0.0, 0.0, 0.0), "0 m", configurations=[{"slide_0": "0.05 m"}])
     (row,) = TipOver().evaluate(_inputs(bodies=many, load=1.0), explicit)
     assert row.detail[0] == ("slide_0", 0.05)
@@ -381,7 +384,7 @@ def test_tip_over_errors_name_what_is_missing() -> None:
 
 @pytest.mark.req("INT-038")
 def test_rules_are_configured_with_a_severity_defaulting_to_fail() -> None:
-    assert sorted(RULES) == ["cantilever_ratio", "misalignment", "support_spacing", "tip_over"]
+    assert sorted(RULES) == ["cantilever_ratio", "clearance", "misalignment", "support_spacing", "tip_over"]
     config = parse_config({"schema_version": 1, "rules": [{"rule": "support_spacing"}]}, "test")
     ((rule, severity, parameters),) = config.rule_entries()
     assert (rule.name, severity) == ("support_spacing", "fail")
@@ -394,25 +397,41 @@ def test_rules_are_configured_with_a_severity_defaulting_to_fail() -> None:
 
 
 def _pendulum(root: Path, severity: str | None, offset: float = 0.3) -> Path:
-    # The pendulum's link frame is turned -90 degrees about z: link x is world -y (down), link y world x. A footprint in
-    # the link's plane x = 0.5 m spans world x from offset - 0.1 to offset + 0.1 and z -0.1 to 0.1; the link's centre of
-    # mass (link x 0.25 m) and the load there project to world x 0, outside it by offset - 0.1 when offset > 0.1.
+    # A stand (1 g at the pivot, world frame, a 1 cm box 0.5 m above it, clear of the link) fixed to the world carries
+    # the footprint: a tip-over base must be fixed to the world (brief M4-B3 minor 5). Gravity is -y, the support plane
+    # y = -0.5 m; the footprint spans world x from offset - 0.1 to offset + 0.1 and z -0.1 to 0.1. The link (turned -90
+    # degrees about z: link x is world -y) has its centre of mass and the load at link x 0.25 m, world (0, -0.25, 0),
+    # and the stand its own at the origin: all project to world x 0, outside the footprint by offset - 0.1 when
+    # offset > 0.1.
     folder = root / "pendulum"
     shutil.copytree(ROOT / "designs" / "pendulum", folder)
     design = folder / "design.yaml"
+    stand = (
+        "bodies:\n  - name: stand\n    material: aluminium_6063_t5_extrusion\n    process:\n      kind: extrusion\n"
+        "    geometry:\n      kind: primitives\n      shapes:\n        - shape: box\n"
+        "          position: [0 m, 0.5 m, 0 m]\n"
+        "          size: [0.01 m, 0.01 m, 0.01 m]\n    mass_properties:\n      mass: 1 g\n"
+        "      com: [0 m, 0 m, 0 m]\n      inertia:\n        ixx: 1e-9 kg*m**2\n        iyy: 1e-9 kg*m**2\n"
+        "        izz: 1e-9 kg*m**2\n"
+    )
+    stand_joint = (
+        "joints:\n  - name: stand_mount\n    type: fixed\n    parent: world\n    child: stand\n    placement:\n"
+        "      position: [0 m, 0 m, 0 m]\n"
+    )
+    text = design.read_text(encoding="utf-8").replace("bodies:\n", stand, 1).replace("joints:\n", stand_joint, 1)
     design.write_text(
-        design.read_text(encoding="utf-8")
+        text
         + "structural:\n  design_load:\n    rated_load: 1 kg\n    allowance: 0 percent\n"
         + "  accuracy_target: 1 cm\n  deflection_target: static\n",
         encoding="utf-8",
     )
     if severity is not None:
         corners = "\n".join(
-            f"        - [0.5 m, {offset + side!r} m, {depth!r} m]" for side in (-0.1, 0.1) for depth in (-0.1, 0.1)
+            f"        - [{offset + side!r} m, -0.5 m, {depth!r} m]" for side in (-0.1, 0.1) for depth in (-0.1, 0.1)
         )
         (folder / "integrity.yaml").write_text(
             "schema_version: 1\nrules:\n  - rule: tip_over\n"
-            f"    severity: {severity}\n    parameters:\n      base: link\n      footprint:\n{corners}\n"
+            f"    severity: {severity}\n    parameters:\n      base: stand\n      footprint:\n{corners}\n"
             "      payload_body: link\n      payload_point: [0.25 m, 0 m, 0 m]\n",
             encoding="utf-8",
         )
@@ -538,22 +557,45 @@ ARM = {"base": "base", "footprint": SQUARE, "payload_body": "arm", "payload_poin
 @pytest.mark.req("INT-018")
 def test_a_revolute_joint_whose_worst_margin_is_mid_range_is_never_read_high() -> None:
     # Base 1 kg at the centre, an arm of 1 kg turning about z with the 1 kg load both at 0.3 m: combined centre of mass
-    # 0.2 (cos t, sin t), margin 0.5 - 0.2 max(abs(cos t), abs(sin t)); over [-0.5, 0.5] rad the worst is 0.3 m at
-    # t = 0, mid-range. With 2 samples (the limits) the sampled margin is 0.5 - 0.2 cos 0.5; delta = 1 rad, the bound
-    # (m_s / M) r delta / 2 = (2 / 3) 0.3 0.5 = 0.1 m, so the value is below the true 0.3 m.
+    # 0.2 (cos t, sin t), margin 0.5 - 0.2 max(abs(cos t), abs(sin t)). Over [1, 2] rad the worst is 0.3 m at
+    # t = pi / 2, strictly inside and on no sample (brief M4-B3 minor 2: a range holding 0 samples its worst). With 2
+    # samples (the limits) the sampled margins are 0.5 - 0.2 sin 1 = 0.332 m and 0.5 - 0.2 sin 2 = 0.318 m, both above
+    # the true 0.3 m; delta = 1 rad, the bound (m_s / M) r delta / 2 = (2 / 3) 0.3 0.5 = 0.1 m, so the value is
+    # 0.5 - 0.2 sin 2 - 0.1 = 0.218 m: below the true worst and within the bound of it. With 9 samples (spacing
+    # 0.125 rad: 1.5 and 1.625 straddle pi / 2) the bound is (2 / 3) 0.3 0.0625 = 0.0125 m.
     true_worst = 0.3
     two = TipOverParameters.model_validate({**ARM, "samples_per_rotary_joint": 2})
-    (row,) = TipOver().evaluate(_inputs(bodies=_arm("revolute", (-0.5, 0.5)), load=1.0), two)
+    (row,) = TipOver().evaluate(_inputs(bodies=_arm("revolute", (1.0, 2.0)), load=1.0), two)
     detail = dict(row.detail)
+    print(f"arm over [1, 2] rad, 2 samples: true {true_worst!r} m, value {row.value!r} m")
+    assert detail["sampled_margin"] > true_worst
     assert abs(detail["between_samples_bound"] - 0.1) <= 1e-15
-    assert detail["sampled_margin"] <= 0.5 - 0.2 * math.cos(0.5) + 1e-15
+    assert abs(detail["sampled_margin"] - (0.5 - 0.2 * math.sin(2.0))) <= 1e-15
+    assert abs(row.value - (0.5 - 0.2 * math.sin(2.0) - 0.1)) <= 1e-15
     assert row.value <= true_worst
+    assert row.value >= true_worst - 0.1
     assert "delta / 2" in row.note
     (fine,) = TipOver().evaluate(
-        _inputs(bodies=_arm("revolute", (-0.5, 0.5)), load=1.0), TipOverParameters.model_validate(ARM)
+        _inputs(bodies=_arm("revolute", (1.0, 2.0)), load=1.0), TipOverParameters.model_validate(ARM)
     )
-    assert fine.value <= true_worst
-    assert abs(fine.value - (true_worst - 2.0 / 3.0 * 0.3 * 0.125 / 2.0)) <= 1e-15
+    fine_bound = 2.0 / 3.0 * 0.3 * 0.125 / 2.0
+    assert abs(dict(fine.detail)["between_samples_bound"] - fine_bound) <= 1e-15
+    assert true_worst - fine_bound <= fine.value <= true_worst
+    assert fine.value > row.value
+
+
+@pytest.mark.req("INT-018")
+def test_a_base_that_is_not_fixed_to_the_world_is_an_error_naming_it() -> None:
+    # Brief M4-B3 minor 5: a base on a moving joint carries its footprint between samples, which no bound covers.
+    turning = TipOverParameters.model_validate({**ARM, "base": "arm"})
+    with pytest.raises(
+        IntegrityError, match="base 'arm' is not fixed to the world through fixed joints \\(joint 'turn'"
+    ):
+        TipOver().evaluate(_inputs(bodies=_arm("revolute", (1.0, 2.0)), load=1.0), turning)
+    stacked = [*_arm("revolute", (1.0, 2.0)), _body("plate", 1.0, _joint("plate_mount", "fixed"), "arm")]
+    on_arm = TipOverParameters.model_validate({**ARM, "base": "plate"})
+    with pytest.raises(IntegrityError, match="base 'plate' is not fixed to the world"):
+        TipOver().evaluate(_inputs(bodies=stacked, load=1.0), on_arm)
 
 
 @pytest.mark.req("INT-018")

@@ -18,7 +18,7 @@ import pytest
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
-from mechsim.facade.server import FacadeServer, serve, static_file
+from mechsim.facade.server import FacadeServer, serve, static_file, static_response
 from mechsim.facade.service import Facade, FacadeServices
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -310,6 +310,19 @@ def test_the_route_maps_paths_to_files_under_web() -> None:
 )
 def test_the_route_refuses_traversal_absolute_and_unknown_paths(path: str) -> None:
     assert static_file(WEB, path) is None
+
+
+@pytest.mark.req("VIE-012")
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [("/favicon.ico", 204), ("/favicon.ico?token=abc", 204), ("/favicon.ico/", 404), ("/vendor/favicon.ico", 404)],
+)
+def test_the_route_answers_the_browser_icon_request_with_an_empty_204(path: str, status: int) -> None:
+    """The browser asks for /favicon.ico on its own; a 404 there is a console error in every session (brief M4-W)."""
+    response = static_response(WEB, path)
+    assert response.status_code == status
+    if status == 204:
+        assert response.body == b""
 
 
 @pytest.mark.req("VIE-012")
