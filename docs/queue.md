@@ -30,17 +30,18 @@ integration fixes (the tier 2 test documents' `rope_payloads` key; the traceabil
 min, g++ 50 min. Landing 3 (2026-12-09 04:25 UTC: `wip/06-land3` verified at 4caca24 by all
 three workflows, every job green, the new `python-browser` job among them): B3 with B3b and B3c (the clearance
 design rule, INT-016; B2's five minors), W (the browser client driven by Chromium against `mechsim serve`, 20
-tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+tests; the pause readout and favicon fixes; INV-020 pins four jobs). Landing 4 (5f3f5e6, 2026-12-09 13:20 UTC: `wip/06-land4` verified at 79f1e3e
+by all three workflows, every job green): Y with Yb and Yc (the Python slow path, LIB-009, KER-019, SIG-030;
+signal-layer tier additivity, SIG-031; `signals.slow_path`), E12a with E12a2 (the generalized-alpha tier, smooth
+part, ENG-055: the scheme, bilateral rows, Free joints by the SE(3) exponential; refuses every other element by
+name), C4 with C4b and C4c (the carried-load check over the travel and through the moment channel, ENG-052), E14
+with E14b and E14c (the face-contact manifold for boxes and hulls, ENG-016; contact friction with a frozen rate,
+ENG-020; hulls capped at 64 vertices), E11 with E11b to E11e (the static start, ENG-054, TST-048: an opt-in
+option, landed with its measured range and limits stated, ruling 34), and three integration fixes (two test
+expectations; a compiler-dependent EPA test). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 11:30 UTC): landing 4 (`wip/06-land4` at 9fcd322 = the round branch plus Y a9dab8e, E12a
-11e8af4, C4 fbd1275, E14 9e088e7 and E11 e948f3b, with two test expectations fixed on the merged head and the
-ENG-054 row corrected to the measured state, ruling 34; verified on the container: 600 of 600 fast C++ tests, unit
-and invariant tiers 4963 passed and 71 xfail, acceptance and reference fast tier with the browser test 214 passed
-and 12 xfail, lint, format, types, imports and traceability clean; the three workflows on that head are pending
-and land it). Landing 4's first CI pass found one compiler-dependent test (a pose on the edge
-of EPA's convergence errors with GCC and Clang and converges with MSVC): fixed on the integration head (79f1e3e),
-run pending. Writers running, each in its own worktree cut from the fourth integration head: E15 (the default
+In flight (2026-12-09 13:20 UTC): Writers running, each in its own worktree cut from the fourth integration head: E15 (the default
 tier's Free-joint update, ruling 33, wip/06-e15), E11f (static start: neutrality in the constrained tangent,
 wip/06-e11f, brief `m4-e11f.md`), E12b-fix (wip/06-e12b ceb2915 reviewed, ruling 35, brief `m4-e12b-fix.md`). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
