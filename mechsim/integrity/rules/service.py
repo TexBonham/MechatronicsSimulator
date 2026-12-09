@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
-from mechsim.integrity.rules.plugin import RuleRow, rule_inputs
+from mechsim.integrity.rules.plugin import NOT_JUDGED, RuleRow, rule_inputs
 
 if TYPE_CHECKING:
     from mechsim.builder.result import BuildResult
@@ -25,7 +25,10 @@ class RuleResult:
     row: RuleRow
 
     def line(self) -> str:
+        """The row's report line; a row the rule did not judge (quantity `not_judged`) is its note alone."""
         row = self.row
+        if row.quantity == NOT_JUDGED:
+            return row.note
         verdict = "within the limit"
         if row.flagged:
             verdict = f"FLAGGED ({self.severity})"
@@ -57,20 +60,27 @@ class RulesReport:
         return tuple(result.line() for result in self.results)
 
     def to_json(self) -> list[dict[str, Any]]:
+        """Every row as a JSON object; a not-judged row's value and limit are null."""
         return [
             {
                 "rule": result.rule,
                 "severity": result.severity,
                 "subject": result.row.subject,
                 "quantity": result.row.quantity,
-                "value": result.row.value,
-                "limit": result.row.limit,
+                "value": _json_number(result.row, result.row.value),
+                "limit": _json_number(result.row, result.row.limit),
                 "flagged": result.row.flagged,
                 "detail": dict(result.row.detail),
                 "note": result.row.note,
             }
             for result in self.results
         ]
+
+
+def _json_number(row: RuleRow, number: float) -> float | None:
+    if row.quantity == NOT_JUDGED:
+        return None
+    return number
 
 
 def evaluate_rules(config: IntegrityConfig, build: BuildResult) -> RulesReport | None:

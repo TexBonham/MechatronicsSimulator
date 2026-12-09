@@ -57,6 +57,7 @@ from pydantic import Field
 from mechsim.builder import mass
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.plugin import (
+    NOT_JUDGED,
     DesignRule,
     LengthQuantity,
     Pose,
@@ -392,14 +393,22 @@ def pair_size(a: WorldShape, b: WorldShape, generators: Sequence[Vector] = ()) -
 def _stalled(
     a: WorldShape, b: WorldShape, lower: float, upper: float, size: float, weights: tuple[float, ...]
 ) -> Separation:
+    limit = GJK_GAP_LIMIT * size
+    if lower <= 0.0:
+        if upper <= limit:
+            return Separation(0.0, True, weights, upper)
+        raise IntegrityError(
+            f"design rule clearance: the distance between {a.body!r} ({a.kind}) and {b.body!r} ({b.kind}) did not "
+            f"converge: no separation is proven and the distance may be up to {upper:.3g} m, above "
+            f"{GJK_GAP_LIMIT:g} of the pair's size {size:.6g} m"
+        )
     gap = upper - lower
-    if gap > GJK_GAP_LIMIT * size:
+    if gap > limit:
         raise IntegrityError(
             f"design rule clearance: the distance between {a.body!r} ({a.kind}) and {b.body!r} ({b.kind}) did not "
             f"converge: the bounds stay {gap:.3g} m apart, above {GJK_GAP_LIMIT:g} of the pair's size {size:.6g} m"
         )
-    core = max(lower, 0.0)
-    return Separation(core - a.rounding - b.rounding, False, weights, gap)
+    return Separation(lower - a.rounding - b.rounding, False, weights, gap)
 
 
 def _weights(simplex: Sequence[_Point], weights: Sequence[float], count: int) -> tuple[float, ...]:
@@ -494,9 +503,6 @@ class _Worst:
     value: float = math.inf
     detail: tuple[tuple[str, float], ...] = ()
     overlap: bool = False
-
-
-NOT_JUDGED = "not_judged"
 
 
 def _not_judged(subject: str, value: float, note: str) -> RuleRow:

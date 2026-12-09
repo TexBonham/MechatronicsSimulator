@@ -48,6 +48,9 @@ AngleQuantity = Annotated[float, _parser("dimensionless"), _QUANTITY_SCHEMA]
 LengthVector = Annotated[list[LengthQuantity], Field(min_length=3, max_length=3)]
 
 
+NOT_JUDGED = "not_judged"
+
+
 @dataclass(frozen=True)
 class RuleRow:
     """One rule result: subject (member, joint pair, design), quantity, value and limit (SI), flagged or not."""

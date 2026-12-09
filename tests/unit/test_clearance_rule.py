@@ -3,6 +3,7 @@ ranges."""
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import types
@@ -17,15 +18,15 @@ from mechsim.integrity.rules.clearance import (
     GJK_GAP_LIMIT,
     GJK_RELATIVE_TOLERANCE,
     GJK_TOLERANCE,
-    NOT_JUDGED,
     Clearance,
     ClearanceParameters,
     WorldShape,
+    _stalled,
     pair_size,
     separation,
 )
-from mechsim.integrity.rules.plugin import RuleInputs, RuleRow
-from mechsim.integrity.rules.service import rules_for_build
+from mechsim.integrity.rules.plugin import NOT_JUDGED, RuleInputs, RuleRow
+from mechsim.integrity.rules.service import RuleResult, RulesReport, rules_for_build
 from mechsim.physics.neutral import Body
 from mechsim.testing.core_driver import core_builder
 from mechsim.testing.runner import prepare
@@ -559,7 +560,7 @@ def test_near_contact_returns_the_lower_bound_and_its_gap() -> None:
 def test_a_sweep_through_contact_is_monotone_and_never_high() -> None:
     # Gaps from 1 m down to 1e-12 m, contact and penetration, for edges of 1 m, 10 m and 0.05 m. The value never
     # exceeds max(g, 0), is within max(tolerance, gap) below it, does not rise as g falls, and `overlap` is set for
-    # every g <= 0 and for no g above the stop tolerance (between 0 and the tolerance either reading is right).
+    # every g <= 0 and for no g above 1e-6 s (below it a stall that proves no separation reads as overlap).
     gaps = [10.0**-k for k in range(13)] + [0.0, -1e-12, -1e-9, -1e-6, -1e-3, -0.25]
     for size in (1.0, 10.0, 0.05):
         previous = math.inf
@@ -576,7 +577,7 @@ def test_a_sweep_through_contact_is_monotone_and_never_high() -> None:
             previous = found.distance
             if gap <= 0.0:
                 assert found.overlap
-            if gap > tolerance:
+            if gap > GJK_GAP_LIMIT * pair_size(*_boxes(size, gap)):
                 assert not found.overlap
 
 
@@ -588,6 +589,100 @@ def test_the_rule_reports_the_bounds_gap_near_contact() -> None:
     ]
     detail = dict(_rows(bodies)["left/right"].detail)
     assert 0.0 < detail["distance_bound_gap"] <= GJK_GAP_LIMIT * 1.5
+
+
+# ===== A stall with no proven separation ==================================
+# A stall whose lower bound is at or below zero proves no separation: it reads as `overlap` when abs(v), an upper bound
+# on the distance, is within 1e-6 s, else an error. The cost: an open gap below about 1e-6 s that the query cannot
+# resolve reads as overlap, never the other way, so the value is never read high.
+
+
+def _rotated_pair(kind: str, size: float, gap: float, rotation: np.ndarray) -> tuple[WorldShape, WorldShape]:
+    offset = np.array([size + gap, 0.2 * size, 0.1 * size])
+    if kind == "box":
+        half = (size / 2.0, size / 2.0, size / 2.0)
+        return _shape("box", rotation, np.zeros(3), half=half), _shape("box", rotation, rotation @ offset, half=half)
+    offset = np.array([size + gap, 0.0, 0.1 * size])
+    first = _shape("cylinder", rotation, np.zeros(3), radius=size / 2.0, half_length=size / 2.0)
+    return first, _shape("cylinder", rotation, rotation @ offset, radius=size / 2.0, half_length=size / 2.0)
+
+
+@pytest.mark.req("INT-016")
+def test_near_contact_stalls_never_error_and_never_miss_a_penetration() -> None:
+    # The reviewer's sweep: edges 0.05, 1 and 10 m, 12 orientations each (the first axis-aligned, the rest seeded),
+    # boxes face to face and cylinders side by side, gaps 3e-9 m to -1e-6 m: 792 queries.
+    rng = np.random.default_rng(3)
+    count = 0
+    for size in (0.05, 1.0, 10.0):
+        for trial in range(12):
+            rotation = np.eye(3)
+            if trial > 0:
+                q = rng.normal(size=4)
+                w, x, y, z = q / np.linalg.norm(q)
+                rotation = np.array(
+                    [
+                        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+                    ]
+                )
+            for kind in ("box", "cylinder"):
+                for gap in (3e-9, 1e-9, 5e-10, 2e-10, 1e-10, 0.0, -1e-10, -1e-9, -1e-8, -1e-7, -1e-6):
+                    a, b = _rotated_pair(kind, size, gap, rotation)
+                    found = separation(a, b)
+                    count += 1
+                    closed = max(gap, 0.0)
+                    tolerance = GJK_TOLERANCE + GJK_RELATIVE_TOLERANCE * pair_size(a, b)
+                    assert found.distance <= closed + ROUNDING * (pair_size(a, b) + closed)
+                    if gap < -tolerance:
+                        assert found.overlap
+                    if found.overlap:
+                        assert gap <= GJK_GAP_LIMIT * pair_size(a, b)
+    assert count == 792
+
+
+@pytest.mark.req("INT-016")
+def test_the_named_stalls_read_as_overlap() -> None:
+    # 1 m boxes 2e-10 m apart and 10 m boxes 1e-9 m apart (open gaps below 1e-6 s the query cannot resolve), and
+    # 10 m cylinders side by side penetrating by 1e-9 m: all read 0 with `overlap`.
+    for kind, size, gap in (("box", 1.0, 2e-10), ("box", 10.0, 1e-9), ("cylinder", 10.0, -1e-9)):
+        found = separation(*_rotated_pair(kind, size, gap, np.eye(3)))
+        assert found.overlap
+        assert found.distance == 0.0
+
+
+@pytest.mark.req("INT-016")
+def test_the_stall_guard_errors_only_beyond_the_gap_limit() -> None:
+    # No input found reaches the error (the sweep above, 3000 seeded random hull pairs with slivers and offsets to
+    # 1e7 m): the branch stays as a guard, exercised here directly with a pair of size 1 m.
+    a, b = _placed("box", (0.0, 0.0, 0.0), half=(0.5, 0.5, 0.5)), _placed("box", (2.0, 0.0, 0.0), half=(0.5, 0.5, 0.5))
+    assert _stalled(a, b, -1e-9, 1e-6, 1.0, ()).overlap
+    with pytest.raises(IntegrityError, match="no separation is proven"):
+        _stalled(a, b, 0.0, 2e-6, 1.0, ())
+    open_gap = _stalled(a, b, 0.5, 0.5 + 5e-7, 1.0, ())
+    assert not open_gap.overlap
+    assert open_gap.distance == 0.5
+    with pytest.raises(IntegrityError, match="the bounds stay"):
+        _stalled(a, b, 0.5, 0.5 + 2e-6, 1.0, ())
+
+
+@pytest.mark.req("INT-016")
+def test_a_not_judged_row_prints_its_note_and_writes_nulls() -> None:
+    rows = _all_rows(_family(), ignore=[["other", "base"]])
+    report = RulesReport(tuple(RuleResult("clearance", "INT-016", "fail", row) for row in rows))
+    lines = report.lines()
+    assert "clearance: base/other not judged: ignored by the design" in lines
+    assert "clearance: pairs joined directly by a joint not judged: 1" in lines
+    assert "clearance: world shapes not judged: 0" in lines
+    assert not any("nan" in line for line in lines)
+    assert report.failures() == ()
+    text = json.dumps(report.to_json(), allow_nan=False)
+    for entry in json.loads(text):
+        if entry["quantity"] == NOT_JUDGED:
+            assert entry["value"] is None
+            assert entry["limit"] is None
+        else:
+            assert isinstance(entry["value"], float)
 
 
 # ===== A flag from the between-samples bound alone =======================
@@ -662,6 +757,7 @@ def test_the_gantry_clearances() -> None:
     )
     skipped = [result for result in report.results if result.rule == "clearance" and result.row.quantity == NOT_JUDGED]
     hook_lines = [line for line in report.lines() if "not judged: ignored by the design" in line]
+    assert "clearance: frame/hook not judged: ignored by the design" in report.lines()
     assert len(hook_lines) == 7
     assert all("hook" in line for line in hook_lines)
     assert any("pairs joined directly by a joint not judged:" in line for line in report.lines())
