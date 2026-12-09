@@ -117,6 +117,35 @@ void place_pair(const LumpedBeam& beam, double s, const std::vector<Eigen::Matri
     pair.output.position = s;
     pair.output.node = static_cast<Eigen::Index>(k);
     pair.output.weight = (upper.x - s) / (upper.x - lower.x);
+
+    // The couple's stations (member_loads.hpp, The couple's share): station m on node m's body, m = 0 .. nodes - 2.
+    pair.couple_node = pair.output.node;
+    pair.couple_weight = pair.output.weight;
+    pair.couple_body_lower = pair.body_lower;
+    pair.couple_body_upper = pair.body_upper;
+    const std::size_t stations = nodes.size() - 1;
+    if (stations < 2) {
+        return;
+    }
+    const auto station = [&nodes, stations](std::size_t m) {
+        if (m == 0) {
+            return nodes.front().x;
+        }
+        if (m + 1 == stations) {
+            return nodes.back().x;
+        }
+        return 0.5 * (nodes[m].x + nodes[m + 1].x);
+    };
+    std::size_t c = 0;
+    while (c + 2 < stations && station(c + 1) <= s) {
+        ++c;
+    }
+    const double low = station(c);
+    const double high = station(c + 1);
+    pair.couple_node = static_cast<Eigen::Index>(c);
+    pair.couple_weight = (high - s) / (high - low);
+    pair.couple_body_lower = nodes[c].body;
+    pair.couple_body_upper = nodes[c + 1].body;
 }
 
 }  // namespace

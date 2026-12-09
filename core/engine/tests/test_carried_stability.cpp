@@ -557,6 +557,7 @@ struct PivotRig {
     double parent_mass = 1.0;
     double parent_inertia = 0.1;
     bool planar = false;
+    int segments = 1;
     std::vector<PivotLoad> loads{PivotLoad{}};
 };
 
@@ -569,6 +570,7 @@ struct PivotModel {
     double length = 1.0;
     double segment_mass = 0.0;
     double stiffness = 0.0;
+    double line_density = 0.0;
 };
 
 PivotModel pivot_model(const PivotRig& rig) {
@@ -584,12 +586,14 @@ PivotModel pivot_model(const PivotRig& rig) {
     parent.mass = rig.parent_mass;
     parent.inertia = rig.parent_inertia * Eigen::Matrix3d::Identity();
     out.model.bodies.push_back(parent);
-    mechsim::engine::BeamSpec spec = mechsim::engine::test::steel_bar(out.length, BeamEnds::Cantilever, 1);
+    mechsim::engine::BeamSpec spec =
+        mechsim::engine::test::steel_bar(out.length, BeamEnds::Cantilever, rig.segments);
     spec.node_damping = 0.0;
     static_cast<void>(mechsim::engine::add_lumped_beam(out.model, spec, 0));
     out.segment = static_cast<Eigen::Index>(out.model.bodies.size()) - 1;
     out.segment_mass = spec.density * spec.area * 0.5 * out.length;
-    out.stiffness = mechsim::engine::test::flexural_rigidity(spec) / out.length;
+    out.line_density = spec.density * spec.area;
+    out.stiffness = mechsim::engine::test::flexural_rigidity(spec) * static_cast<double>(rig.segments) / out.length;
     for (const PivotLoad& load : rig.loads) {
         Body carried;
         carried.parent = 0;
@@ -641,9 +645,11 @@ State pivot_start(const MultibodyProvider& provider, const PivotRig& rig, const 
 // foot's deflection per unit phi relative to the parent: s - L / 2 beyond the hinge (the tip's L / 2 times the lever
 // weight (s - L / 2) / (L / 2)), 0 before it (the nodes x = 0, the parent, and x = L / 2, the hinge, do not deflect).
 // K = k on phi. The lag: each carried body's reaction one step late, F_y = -m_c a_c,y at the foot and M_p,z = -I_c
-// theta'' (com at the foot), by the lever rule onto the nodes and the opposite on the parent; the force's generalized
-// force on phi is psi F_y, the moment's is the segment's share of it, 1 beyond the hinge and s / (L / 2) before it
-// (the rest lands on the parent itself and cancels): Q_phi = -sum (m_c psi a_c,y + I_c slope theta'')_{n-1}.
+// theta'' (com at the foot), the force by the lever rule onto the nodes and the moment by the couple's share
+// (member_loads.hpp, brief M4-E16) onto the stations x = 0 (the parent) and x = L (the segment), with the opposite on
+// the parent; the force's generalized force on phi is psi F_y, the moment's is the segment's share of it, s / L at
+// every s (the rest lands on the parent itself and cancels; the E7 rule gave the segment 1 beyond the hinge and
+// s / (L / 2) before it): Q_phi = -sum (m_c psi a_c,y + I_c slope theta'')_{n-1}.
 // The scheme: (M + h^2 K) a_n = Q(a_{n-1}) - K q_n - h K v_n, v_{n+1} = v_n + h a_n, q_{n+1} = q_n + h v_{n+1} on
 // (q, v, a_{n-1}). The rigid motions (no stiffness, no lag on their rows: the pair is internal) keep eigenvalues 1
 // (and 0), excluded; the elastic mode's roots are the rest.
@@ -689,10 +695,9 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::ve
         const double s = positions[i];
         const double inertia = load.inertia + inertia_floor;
         double psi = 0.0;
-        double slope = s / (0.5 * length);
+        const double slope = s / length;
         if (s >= 0.5 * length) {
             psi = s - (0.5 * length);
-            slope = 1.0;
         }
         const Eigen::RowVectorXd carried_y = row(1.0, s, 0.0);
         // A Translation joint leaves the body free to translate: its mass rides neither the parent nor the force
@@ -708,6 +713,73 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::ve
         out.lag.row(phi) -= riding * psi * carried_y;
         out.lag(phi, theta) -= inertia * slope;
     }
+    return out;
+}
+
+// The two-segment rig (brief M4-E16b): the same parent and one welded carried body, the member in two segments, l =
+// L / 2: springs at l / 2 and 3 l / 2 (coordinates phi_0, phi_1, after theta), segment 0 over [l / 2, 3 l / 2] (mass
+// rho A l, com at l, inertia m l^2 / 12), segment 1 over [3 l / 2, L] (rho A l / 2, com at 7 l / 4, m (l / 2)^2 / 12),
+// by lumped_beam's build. Transverse velocity of a point x on segment 0: x theta' + (x - l / 2) phi_0'; on segment 1
+// also + (x - 3 l / 2) phi_1'; turns theta' + phi_0' and theta' + phi_0' + phi_1'. Rows relative to the parent (its
+// rigid turn x theta' taken off): load nodes x = 0 (the parent), l / 2 (segment 0's origin), 3 l / 2 (segment 1's
+// origin, l phi_0) and L (its tip, (3 l / 2) phi_0 + (l / 2) phi_1); the force's psi is the lever rule between the
+// two nodes around s. The couple's stations (member_loads.hpp, The couple's share): X_0 = 0 on the parent (no row),
+// X_1 = l on segment 0 (turn row phi_0) and X_2 = L on segment 1 (phi_0 + phi_1), v_c = (X_{c+1} - s) / l on station
+// c's body and the rest on c + 1's, so the moment's generalized force is the turn rows interpolated by v at s; the E7
+// share used the force's lever weights on the two nodes' bodies instead. K = k on phi_0 and phi_1, k = E I / l; the
+// carried mass m_c psi psi^T; the lag rows -(m_c psi^T J_c + I_c slope^T turn), J_c = s theta' at the straight
+// configuration; the scheme and the radius as pivot_step's.
+PivotStep two_segment_step(const PivotRig& rig, const PivotModel& model, double s, bool station_share) {
+    const double length = model.length;
+    const double l = 0.5 * length;
+    const auto row = [](double theta, double first, double second) {
+        Eigen::RowVectorXd out(3);
+        out << theta, first, second;
+        return out;
+    };
+    const double m0 = model.line_density * l;
+    const double m1 = model.line_density * 0.5 * l;
+    const Eigen::RowVectorXd turn = row(1.0, 0.0, 0.0);
+    PivotStep out;
+    out.mass = rig.parent_inertia * turn.transpose() * turn;
+    const Eigen::RowVectorXd first_y = row(l, 0.5 * l, 0.0);
+    const Eigen::RowVectorXd first_turn = row(1.0, 1.0, 0.0);
+    out.mass += m0 * first_y.transpose() * first_y + (m0 * l * l / 12.0) * first_turn.transpose() * first_turn;
+    const Eigen::RowVectorXd second_y = row(1.75 * l, 1.25 * l, 0.25 * l);
+    const Eigen::RowVectorXd second_turn = row(1.0, 1.0, 1.0);
+    out.mass += m1 * second_y.transpose() * second_y +
+                (m1 * 0.25 * l * l / 12.0) * second_turn.transpose() * second_turn;
+    out.stiffness = Eigen::MatrixXd::Zero(3, 3);
+    out.stiffness(1, 1) = model.stiffness;
+    out.stiffness(2, 2) = model.stiffness;
+
+    const std::vector<double> node_x{0.0, 0.5 * l, 1.5 * l, length};
+    const std::vector<Eigen::RowVectorXd> node_rows{row(0.0, 0.0, 0.0), row(0.0, 0.0, 0.0), row(0.0, l, 0.0),
+                                                    row(0.0, 1.5 * l, 0.5 * l)};
+    const std::vector<Eigen::RowVectorXd> node_turns{row(0.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 1.0, 1.0),
+                                                     row(0.0, 1.0, 1.0)};
+    std::size_t k = 0;
+    while (k + 2 < node_x.size() && node_x[k + 1] <= s) {
+        ++k;
+    }
+    const double w = (node_x[k + 1] - s) / (node_x[k + 1] - node_x[k]);
+    const Eigen::RowVectorXd psi = w * node_rows[k] + (1.0 - w) * node_rows[k + 1];
+    Eigen::RowVectorXd slope = w * node_turns[k] + (1.0 - w) * node_turns[k + 1];
+    if (station_share) {
+        const std::vector<Eigen::RowVectorXd> station_turns{row(0.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 1.0, 1.0)};
+        std::size_t c = 0;
+        if (s >= l) {
+            c = 1;
+        }
+        const double v = (static_cast<double>(c + 1) * l - s) / l;
+        slope = v * station_turns[c] + (1.0 - v) * station_turns[c + 1];
+    }
+    const PivotLoad& load = rig.loads.front();
+    const double inertia = load.inertia + inertia_floor;
+    const Eigen::RowVectorXd carried_y = row(s, 0.0, 0.0);
+    out.mass += load.mass * carried_y.transpose() * carried_y + inertia * turn.transpose() * turn;
+    out.mass += load.mass * psi.transpose() * psi;
+    out.lag = -(load.mass * psi.transpose() * carried_y) - (inertia * slope.transpose() * turn);
     return out;
 }
 
@@ -891,14 +963,46 @@ TEST_CASE("carried moment channel: a parent free across the member and in rotati
 
 namespace {
 
-// The reviewer's case (M4-C4 review, item 2): on the revolute pivot, I_p 0.001573, m_c 0.1294, I_c 0.01492, the
-// radius is below 1 at the load nodes 0.5 and 1.0 and above it between them (1.0044 near s = 0.6).
+// The reviewer's case (M4-C4 review, item 2): on the revolute pivot, I_p 0.001573, m_c 0.1294, the radius below 1 at
+// the load nodes 0.5 and 1.0 and above it between them. The review's I_c 0.01492 did that under the E7 couple rule
+// (1.0044 near s = 0.6); under the couple's share (brief M4-E16) its radius rises monotonically to 0.99883 at the tip
+// node, so I_c is re-chosen on the test's own recurrence (pivot_step): at I_c 0.035 the radius is 0.99793 at 0.5 and
+// 0.99924 at 1.0, its peak 1.0069 near s = 0.632 (a scan of I_c in steps of 0.005: from 0.025 to 0.035 both nodes stay
+// below 1 with the peak above it, 0.040 puts the node 0.5 at 1.000001). The test asserts the same three facts.
+TEST_CASE("carried moment channel: a couple near an interior station on a two-segment member, against the test's own "
+          "recurrence", "[ENG-052]") {
+    // Brief M4-E16b. The lag's moment rows follow the couple's station share (member_loads.hpp, Moment channel): on
+    // the two-segment rig (two_segment_step) a carried inertia whose foot lies 0.05 L either side of the interior
+    // station X_1 = l = L / 2 gives the engine's published radius (no damping: the undamped one) against the test's
+    // own linear step built from the station share, 1e-9. The carried inertia, 2 kg m^2 on the 0.1 kg m^2 parent, makes
+    // the moment channel the larger part of the lag, so the share decides the radius: the E7 share (the force's lever
+    // weights, 0.6 and 0.4 of the turn rows at 0.45 L, 0.2 and 0.8 at 0.55 L, against the station share's 0.9 on
+    // segment 0 at 0.45 L and 0.9 and 0.1 at 0.55 L) is printed beside it and must differ by more than the tolerance.
+    for (const double s : {0.45, 0.55}) {
+        CAPTURE(s);
+        PivotRig rig;
+        rig.segments = 2;
+        rig.loads.front().offset = s;
+        rig.loads.front().inertia = 2.0;
+        const PivotModel model = pivot_model(rig);
+        const double radius = pivot_radius(two_segment_step(rig, model, s, true), step);
+        const double biased = pivot_radius(two_segment_step(rig, model, s, false), step);
+        MultibodyProvider provider(model.model, unrefused());
+        State state = pivot_start(provider, rig, model);
+        const CarriedLoadOutput c = first_step(provider, state);
+        std::printf("two-segment moment channel at s = %.2f: radius engine %.12f, own step %.12f, E7 share %.12f\n", s,
+                    c.lag_factor, radius, biased);
+        CHECK(std::abs(c.lag_factor - radius) <= 1e-9);
+        CHECK(std::abs(biased - radius) > 1e-6);
+    }
+}
+
 PivotRig between_nodes_rig(CarriedKind kind) {
     PivotRig rig;
     rig.parent_inertia = 0.001573;
     PivotLoad& load = rig.loads.front();
     load.mass = 0.1294;
-    load.inertia = 0.01492;
+    load.inertia = 0.035;
     load.offset = 0.5;
     load.kind = kind;
     if (kind == CarriedKind::Prismatic) {
@@ -996,7 +1100,7 @@ TEST_CASE("carried travel: two carriages are searched one at a time, the other a
     // joint's worst radius against the recurrence at its own worst s with the other at its start: 1e-9.
     PivotRig rig;
     rig.parent_inertia = 0.001573;
-    rig.loads = {PivotLoad{0.1294, 0.01492, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
+    rig.loads = {PivotLoad{0.1294, 0.035, 0.6, CarriedKind::Prismatic, 0.5, 1.0},
                  PivotLoad{0.02, 0.001, 0.9, CarriedKind::Prismatic, 0.5, 1.0}};
     const PivotModel model = pivot_model(rig);
     MultibodyProvider provider(model.model, unrefused());
@@ -1130,7 +1234,10 @@ TEST_CASE("carried travel: accepted fixtures step as before (state-stream hashes
     // compute_travel_floor's interval now read through foot_travel, the same expressions in the same order, so the
     // floor reads the same bits); the three hashes printed here were recorded on Linux x86-64 (GCC, debug preset)
     // with the engine sources of a122a41 and of 96dd405: 158f75e68481a32c, 2a2a77e4f7e220e6, 1aa5a2f0e045536e on
-    // both; and the suite's baseline archives stay byte-identical on CI.
+    // both; and the suite's baseline archives stay byte-identical on CI. Brief M4-E16 (the couple's share) changes the
+    // step where a carried couple is not zero: (a) and (b) carry none (the carriage's com on its origin, no load along
+    // the member) and keep their hashes; (c)'s swinging pendulum loads the trolley along the member at its 0.05 m
+    // offset, a couple, so its stream changes (4a99b03585e81ab2 on the same platform from E16 on).
     // (a) A standing carriage on a sliding parent (coupled: the travel is sampled), shipped form, under gravity.
     // (b) The moving carriage of brief M3-E7e: world parent, 0.2 m/s from 0.3 m, momentum form, h = 1e-4.
     // (c) A G15-like rig: a clamped-clamped 16-segment rail on a fixed parent (feed-forward, unchecked), a trolley

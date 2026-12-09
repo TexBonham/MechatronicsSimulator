@@ -11,6 +11,7 @@
 #include "beam_helpers.hpp"
 #include "mechsim/engine/integrator.hpp"
 #include "mechsim/engine/lumped_beam.hpp"
+#include "mechsim/engine/member_loads.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/state.hpp"
 #include "mechsim/engine/step_config.hpp"
@@ -194,6 +195,88 @@ inline double pinned_chain_member_max(int segments, double a, double length) {
         largest = std::max(largest, std::abs(pinned_chain_transfer(segments, a, (j + 0.5) * length / segments, length)));
     }
     return largest;
+}
+
+// The couple's rig (brief M4-E16): G15's rail_y span and section (aluminium, the X1a2 harness's numbers) simply
+// supported on the world, gravity on, a carried body welded to the world at (s, 0.05 m) with weight F = 60.215891 N
+// and its centre of mass `lever` along +x from its origin, so the member carries F along -y and the couple
+// C_z = -lever F at the foot s (M_p = (lever x) cross (-F y)). Node damping beta = 2 / omega, omega the loaded first
+// mode's one-mode estimate at mid-span (Settling above). Per step of backward Euler a mode with D = beta K has the
+// roots of (1 + h beta omega^2 + h^2 omega^2) z^2 - (2 + h beta omega^2) z + 1 = 0: complex ones of modulus
+// (1 + h beta omega^2 + h^2 omega^2)^(-1/2) (1 / (1 + 2 h / beta) for the critical mode), real ones below their limit
+// beta / (beta + h) as omega grows (the overdamped slow root; per unit time slower than e^(-t / beta)). So the
+// transient after n steps is below (1 + n) rho^n of the load's deflection, rho = beta / (beta + h) (1 + n for the
+// double root at the overdamped boundary); n is the smallest with (1 + n) rho^n <= `transient`.
+namespace couple_rig {
+constexpr double length = 0.5;
+constexpr double youngs = 69e9;
+constexpr double second_moment = 4.5162e-8;
+constexpr double density = 2690.0;
+constexpr double area = 2.853e-4;
+constexpr double gravity = 9.81;
+constexpr double force = 60.215891;
+constexpr double couple = 1.6560697;
+constexpr double step = 1e-3;
+constexpr double flexural = youngs * second_moment;
+constexpr double weight_per_length = density * area * gravity;
+}  // namespace couple_rig
+
+struct CoupleSettled {
+    std::vector<double> nodes;  // world y of every load node, root to tip, m
+    double midspan = 0.0;       // deflection at L / 2 along -y, m
+    double force = 0.0;         // published F_y
+    double moment = 0.0;        // published M_z
+};
+
+inline CoupleSettled settle_couple(int segments, double s, double lever, double h = couple_rig::step,
+                                   double transient = 1e-24) {
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -couple_rig::gravity, 0.0);
+    BeamSpec spec;
+    spec.youngs_modulus = couple_rig::youngs;
+    spec.area_moment = couple_rig::second_moment;
+    spec.density = couple_rig::density;
+    spec.area = couple_rig::area;
+    spec.length = couple_rig::length;
+    spec.segments = segments;
+    spec.ends = BeamEnds::SimplySupported;
+    const double mass = couple_rig::force / couple_rig::gravity;
+    const double member = couple_rig::density * couple_rig::area * couple_rig::length;
+    const double omega = std::sqrt(point_stiffness_factor(BeamEnds::SimplySupported) * couple_rig::flexural /
+                                   (couple_rig::length * couple_rig::length * couple_rig::length) /
+                                   (mass + (effective_mass_share(BeamEnds::SimplySupported) * member)));
+    const double beta = 2.0 / omega;
+    spec.node_damping = beta * couple_rig::flexural / (couple_rig::length / segments);
+    static_cast<void>(add_lumped_beam(model, spec, -1));
+    Body carried;
+    carried.parent = -1;
+    carried.joint.type = JointType::Fixed;
+    carried.joint.position = Eigen::Vector3d(s, 0.05, 0.0);
+    carried.mass = mass;
+    carried.com = Eigen::Vector3d(lever, 0.0, 0.0);
+    carried.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(carried);
+    model.members.back().carried.push_back(static_cast<Eigen::Index>(model.bodies.size()) - 1);
+    MultibodyProvider provider(model);
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    const double rho = beta / (beta + h);
+    int steps = 1;
+    while ((1.0 + steps) * std::pow(rho, steps) > transient) {
+        ++steps;
+    }
+    run_steps(provider, state, steps, h);
+    CoupleSettled out;
+    const LumpedBeam& beam = provider.model().members.front();
+    for (const LoadNode& node : load_nodes(beam)) {
+        BeamPoint point;
+        point.body = node.body;
+        point.point = node.point;
+        out.nodes.push_back(world_point(provider, state, point).y());
+    }
+    out.midspan = -point_height(provider, state, 0.5 * couple_rig::length);
+    out.force = provider.outputs().carried.front().force;
+    out.moment = provider.outputs().carried.front().moment;
+    return out;
 }
 
 // The largest collocated value over the chain's load nodes, divided by E I: C_max of the floor over the whole span.
