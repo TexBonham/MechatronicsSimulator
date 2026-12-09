@@ -20,7 +20,7 @@ from pydantic import Field, JsonValue, ValidationError
 from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
-from mechsim.facade.files import WRITABLE_KINDS, kind_of_text, validate_file
+from mechsim.facade.files import WRITABLE_KINDS, confine, kind_of_text, validate_file
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
 from mechsim.integrity.export import design_joints, load_case
@@ -618,13 +618,11 @@ class Facade:
         return ValidationResult(files=results)
 
     def _inside(self, path: Path, requirement: str = "FAC-017", field: str = "path") -> Path:
-        """`path` relative to the files root unless absolute, links resolved; outside the root `validation_failed`."""
+        """`path` relative to the files root unless absolute, links resolved; outside the root, on another drive, or
+        not resolvable at all: `validation_failed` (`files.confine`)."""
         root = self._services.files_root.resolve()
-        resolved = path
-        if not path.is_absolute():
-            resolved = root / path
-        resolved = resolved.resolve()
-        if not resolved.is_relative_to(root):
+        resolved = confine(root, path, Path.resolve)
+        if resolved is None:
             raise FacadeError("validation_failed", f"{path}: outside the files root {root}", requirement, field)
         return resolved
 
@@ -697,7 +695,7 @@ class Facade:
             previous = self._previous_design(target, out_path)
             try:
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(text, encoding="utf-8")
+                target.write_bytes(text.encode("utf-8"))
             except OSError as error:
                 raise FacadeError("not_found", f"{out_path}: {error}", "FAC-021", "out") from error
             if previous is not None:
@@ -870,11 +868,11 @@ class Facade:
             diff_text = _diff_text(entries)
         target.mkdir(parents=True, exist_ok=True)
         report = target / f"{run.score.name}_report.txt"
-        report.write_text(text, encoding="utf-8")
+        report.write_bytes(text.encode("utf-8"))
         markdown = report_markdown(run.score, run.diff)
         markdown_path: str | None = None
         if report_path is not None:
-            report_path.write_text(markdown, encoding="utf-8")
+            report_path.write_bytes(markdown.encode("utf-8"))
             markdown_path = str(report_path)
         written_baseline: str | None = None
         if baseline_path is not None:

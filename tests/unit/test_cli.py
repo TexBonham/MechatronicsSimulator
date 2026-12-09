@@ -427,7 +427,8 @@ def test_import_urdf_confines_paths_to_the_current_folder_unless_given_a_root(
     assert (code, out, err) == (EXIT_PASS, "wrote here.yaml\n", "")
     code, out, err = call(["import-urdf", "pendulum.urdf", "--out", "../escaped.yaml"])
     assert (code, out) == (EXIT_ERROR, "")
-    assert err.startswith("error: ../escaped.yaml: outside the files root ")
+    # The path is echoed in the platform's own spelling (..\\escaped.yaml on Windows); the root is the current folder.
+    assert err == f"error: {Path('../escaped.yaml')}: outside the files root {tmp_path.resolve()}\n"
     assert err.count("\n") == 1
     assert not (tmp_path.parent / "escaped.yaml").exists()
 
@@ -477,12 +478,18 @@ def test_fea_import_usage_and_path_errors_exit_2(tmp_path: Path) -> None:
     design = _cantilever(tmp_path / "design.yaml")
     result = _fea_result(tmp_path / "result.yaml", "1.0.0")
     assert call(["fea-import", str(result)])[0] == EXIT_ERROR
-    code, _out, err = call(["fea-import", str(result), "--design", str(tmp_path / "none.yaml"), "--files-root", "/"])
+    # The root is given so both inputs lie under it on any platform (a root of "/" is the working folder's drive on
+    # Windows, which need not hold the temporary folder): the missing design is reached, not the confinement.
+    root = ["--files-root", str(tmp_path)]
+    code, _out, err = call(["fea-import", str(result), "--design", str(tmp_path / "none.yaml"), *root])
     assert code == EXIT_ERROR
     assert err == f"error: --design {tmp_path / 'none.yaml'}: no such file\n"
-    code, _out, err = call(["fea-import", str(result), "--design", str(design), "--files-root", str(tmp_path / "x")])
+    # Under another root the result is refused first, with the confinement message (FAC-022). Another drive is the same
+    # refusal: test_facade_service's Windows anchor cases.
+    elsewhere = tmp_path / "x"
+    code, _out, err = call(["fea-import", str(result), "--design", str(design), "--files-root", str(elsewhere)])
     assert code == EXIT_ERROR
-    assert "outside the files root" in err
+    assert err == f"error: {result}: outside the files root {elsewhere.resolve()}\n"
 
 
 def _beam_elsewhere(root: Path, name: str, integrity: str | None) -> tuple[Path, Path]:

@@ -6,15 +6,17 @@ import ast
 import hashlib
 import json
 import math
+import ntpath
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
 
 from mechsim.facade.decimate import bucket_select, decimate
+from mechsim.facade.files import confine
 from mechsim.facade.live import Batch, LiveDriver, Subscription
 from mechsim.facade.service import Facade, FacadeError, FacadeServices
 from mechsim.record.archive import write_archive
@@ -735,6 +737,51 @@ def test_import_urdf_writes_the_module_output_and_answers_name_version_and_statu
     assert (tmp_path / "pendulum.yaml").read_bytes() == (tmp_path / "module.yaml").read_bytes()
 
 
+def _crlf_text_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`Path.write_text` as on Windows: without an explicit `newline` every LF is written as os.linesep, CRLF."""
+    original = Path.write_text
+
+    def write_text(
+        self: Path, data: str, encoding: str | None = None, errors: str | None = None, newline: str | None = None
+    ) -> int:
+        if newline is None:
+            newline = "\r\n"
+        return original(self, data, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "write_text", write_text)
+
+
+@pytest.mark.req("FAC-021", "FAC-017", "DES-021")
+def test_every_file_the_facade_writes_is_lf_where_text_mode_writes_crlf(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ruling 18: a file the tool writes fresh is LF on every platform. Under a CRLF text mode the facade's import is
+    # still the module's bytes (which write newline="\n"), with no CR; a failed overwrite restores the previous bytes
+    # CRLF and all; write_file keeps the client's text byte for byte, LF or CRLF.
+    from mechsim.design.urdf import import_urdf
+
+    _crlf_text_mode(monkeypatch)
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    facade = _files_facade(tmp_path)
+    facade.import_urdf(Path("pendulum.urdf"), Path("pendulum.yaml"), URDF_MATERIAL, "extrusion")
+    import_urdf(tmp_path / "pendulum.urdf", tmp_path / "module.yaml", URDF_MATERIAL, "extrusion")
+    written = (tmp_path / "pendulum.yaml").read_bytes()
+    assert b"\r" not in written
+    assert written == (tmp_path / "module.yaml").read_bytes()
+    design = tmp_path / "design.yaml"
+    crlf = (ROOT / "designs" / "pendulum" / "design.yaml").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+    design.write_bytes(crlf)
+    with pytest.raises(FacadeError, match="material"):
+        facade.import_urdf(Path("pendulum.urdf"), Path("design.yaml"), None, "extrusion")
+    assert design.read_bytes() == crlf
+    lf_text = crlf.decode("utf-8").replace("\r\n", "\n")
+    facade.write_file(Path("design.yaml"), lf_text)
+    assert design.read_bytes() == lf_text.encode("utf-8")
+    assert b"\r" not in design.read_bytes()
+    facade.write_file(Path("design.yaml"), crlf.decode("utf-8"))
+    assert design.read_bytes() == crlf
+
+
 @pytest.mark.req("FAC-021", "DES-021", "DES-037")
 def test_import_urdf_reports_a_draft_with_its_open_geometry_and_missing_material_and_process(tmp_path: Path) -> None:
     (tmp_path / "two.urdf").write_text(DRAFT_URDF, encoding="utf-8")
@@ -916,8 +963,10 @@ def test_a_refused_import_makes_no_folder_and_writes_no_file(tmp_path: Path) -> 
 def test_a_mesh_outside_the_files_root_is_refused_before_it_is_looked_for(tmp_path: Path, reference: str) -> None:
     root = tmp_path / "root"
     root.mkdir()
-    # A folder named like a scheme: `a://../..` is a path through it to the root's parent, not a scheme to skip.
-    (root / "a:").mkdir()
+    # A folder named like a scheme: `a://../..` is a path through it to the root's parent, not a scheme to skip. Where
+    # `a:` is a drive (Windows) no such folder can exist; the reference is then the drive a:, outside the root, refused.
+    if Path("a:").drive == "":
+        (root / "a:").mkdir()
     (tmp_path / "outside").mkdir()
     reference = reference.format(outside=tmp_path / "outside")
     (tmp_path / "outside" / "arm.stl").write_bytes(b"")
@@ -931,6 +980,67 @@ def test_a_mesh_outside_the_files_root_is_refused_before_it_is_looked_for(tmp_pa
         "urdf",
     )
     assert not (root / "two.yaml").exists()
+
+
+def _windows_resolve(path: PureWindowsPath) -> PureWindowsPath:
+    """Resolution on a Windows filesystem with no links: an absolute path normalized; drive-relative and missing drives
+    raise as `Path.resolve` does there (WinError 3, "The system cannot find the path specified")."""
+    if not path.is_absolute() or path.drive.lower() == "a:":
+        raise FileNotFoundError(3, "The system cannot find the path specified", path.drive)
+    return PureWindowsPath(ntpath.normpath(str(path)))
+
+
+@pytest.mark.req("FAC-017", "FAC-021", "FAC-022")
+@pytest.mark.parametrize(
+    ("reference", "inside"),
+    [
+        ("model\\arm.stl", "C:\\files\\model\\arm.stl"),
+        ("C:/files/model/../arm.stl", "C:\\files\\arm.stl"),
+        ("D:\\files\\arm.stl", None),
+        ("d:arm.stl", None),
+        ("a://../../outside/arm.stl", None),
+        ("a:", None),
+        ("\\\\server\\share\\files\\arm.stl", None),
+        ("..\\outside\\arm.stl", None),
+    ],
+)
+def test_a_path_under_another_windows_anchor_or_that_cannot_be_resolved_is_outside(
+    reference: str, inside: str | None
+) -> None:
+    # Pure Windows path logic, so the drive rules hold on any host: the files root is C:\files; another drive, a
+    # drive-relative path (joining it onto the root keeps its own drive), a share, or a resolution that raises is
+    # outside, never an error that escapes.
+    root = PureWindowsPath("C:\\files")
+    found = confine(root, PureWindowsPath(reference), _windows_resolve)
+    if inside is None:
+        assert found is None
+    else:
+        assert found == PureWindowsPath(inside)
+
+
+@pytest.mark.req("FAC-021")
+def test_a_path_whose_resolution_raises_is_refused_as_outside_the_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What Windows does to `a://../..` (WinError 3 out of Path.resolve), simulated on this host for one output path: the
+    # facade answers the confinement refusal (FAC-021), not the OSError.
+    (tmp_path / "pendulum.urdf").write_bytes(URDF_FIXTURE.read_bytes())
+    original = Path.resolve
+
+    def resolve(self: Path, strict: bool = False) -> Path:
+        if self.name == "unreachable.yaml":
+            raise FileNotFoundError(3, "The system cannot find the path specified", "a:")
+        return original(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    with pytest.raises(FacadeError, match=r"unreachable\.yaml: outside the files root") as raised:
+        _files_facade(tmp_path).import_urdf(Path("pendulum.urdf"), Path("unreachable.yaml"), URDF_MATERIAL, "extrusion")
+    assert (raised.value.code, raised.value.requirement_id, raised.value.field) == (
+        "validation_failed",
+        "FAC-021",
+        "out",
+    )
+    assert not (tmp_path / "unreachable.yaml").exists()
 
 
 @pytest.mark.req("FAC-021", "DES-021")

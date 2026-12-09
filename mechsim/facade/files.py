@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 from pydantic import ValidationError
@@ -28,6 +28,23 @@ from mechsim.testing.schema import ROOT, CaseError, load_test_case, validate_sui
 
 MATERIALS_DIR = (ROOT / "mechsim" / "materials" / "data").resolve()
 WRITABLE_KINDS = ("design", "case")
+
+
+def confine[P: PurePath](root: P, path: P, resolve: Callable[[P], P]) -> P | None:
+    """`path` (relative to the resolved `root` unless absolute) resolved by `resolve`, or None when it lies outside
+    `root` (FAC-017, FAC-021, FAC-022): under another anchor (a Windows drive or share, or a drive-relative `a:x`, which
+    joining onto the root does not anchor there), or when resolving it raises `OSError` (on Windows a drive that does
+    not exist): a path that cannot be resolved is never inside."""
+    candidate = path
+    if not path.is_absolute():
+        candidate = root / path
+    try:
+        resolved = resolve(candidate)
+    except OSError:
+        return None
+    if not resolved.is_relative_to(root):
+        return None
+    return resolved
 
 
 def kind_of_text(path: Path, text: str) -> str | None:
