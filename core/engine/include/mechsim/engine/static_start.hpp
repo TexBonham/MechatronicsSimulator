@@ -67,18 +67,27 @@ namespace mechsim::engine {
 // residual, its coordinate and its scale. At the converged point a coordinate whose limit row is active is set to its
 // bound exactly (the iterate lands there within round-off; a criterion reading "at least the bound" must see the
 // bound itself).
+// Brief M4-E11e. K_g is symmetrised over its two-way couplings only: a one-way pair (one entry within the
+// difference noise 64 eps F / d, F the larger scale; the other not) is left out of both rows, so a carried load's
+// dependence on the carriage's position manufactures no force on the carriage. K_g's eigenvalues within the noise or
+// negative are set to zero (the clamp is on K_g: on K_t the free joint's body-frame term passes and a hung payload
+// did not converge). Set aside: a Revolute or Prismatic coordinate with no joint spring, no drive, whose body no
+// loop constraint names, with no residual at the start pose and no K coupling outside the set (a belt to an
+// undriven shaft keeps both in it) leaves the system for the whole solve and ends == its start
+// (`StaticStartResult::frozen`); its residual rising above the tolerance later is an error naming it.
 // Timing: a run's first step is held (`MultibodyProvider::hold`) and the solve runs at the second step's start, when
 // the first control tick's drives exist.
 struct StaticStartResult {
-    int iterations = 0;              // solves taken (0: nothing loaded, the start pose is the static state)
-    double largest_change = 0.0;     // largest coordinate change, start pose to static state, m or rad
-    Eigen::Index coordinate = -1;    // its velocity index (-1 when nothing moved)
-    double residual = 0.0;           // |b_i| of the coordinate with the largest relative residual, N or N m
-    double relative_residual = 0.0;  // max |b_i| / scale of its kind at the static state
-    double force_scale = 0.0;        // translational coordinates' scale, N (see Stopping)
-    double torque_scale = 0.0;       // rotational coordinates' scale, N m (see Stopping)
-    std::vector<double> residuals;   // max |b_i| / scale after each solve, in order
-    bool stalled = false;            // the exit was stagnation inside the tolerance (ii), not the target (i)
+    int iterations = 0;                // solves taken (0: nothing loaded, the start pose is the static state)
+    double largest_change = 0.0;       // largest coordinate change, start pose to static state, m or rad
+    Eigen::Index coordinate = -1;      // its velocity index (-1 when nothing moved)
+    double residual = 0.0;             // |b_i| of the coordinate with the largest relative residual, N or N m
+    double relative_residual = 0.0;    // max |b_i| / scale of its kind at the static state
+    double force_scale = 0.0;          // translational coordinates' scale, N (see Stopping)
+    double torque_scale = 0.0;         // rotational coordinates' scale, N m (see Stopping)
+    std::vector<double> residuals;     // max |b_i| / scale after each solve, in order
+    std::vector<Eigen::Index> frozen;  // velocity indices set aside as free of force; each ends == its start
+    bool stalled = false;              // the exit was stagnation inside the tolerance (ii), not the target (i)
 };
 
 inline constexpr int static_start_iteration_cap = 400;
@@ -89,6 +98,7 @@ inline constexpr double static_start_max_step = 1e3;       // s
 inline constexpr double static_start_min_step = 1e-6;      // s
 inline constexpr int static_start_stall_window = 4;
 inline constexpr double static_start_curvature_ratio = 1e-2;
+inline constexpr double static_start_noise_factor = 64.0;
 inline constexpr double static_start_difference_step = 6.0554544523933395e-6;  // cbrt(2^-52), m or rad
 
 }  // namespace mechsim::engine

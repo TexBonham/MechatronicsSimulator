@@ -224,8 +224,8 @@ private:
     void add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     struct RopePoint;
     struct StaticTrial;
-    [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step,
-                                           const Eigen::MatrixXd& tangent);
+    [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step, const Eigen::MatrixXd& raw,
+                                           double noise, const std::vector<bool>& frozen);
     [[nodiscard]] Eigen::VectorXd static_residual(double t, const Eigen::VectorXd& q) const;
     [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q);
     [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;

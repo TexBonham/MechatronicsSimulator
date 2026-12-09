@@ -2241,7 +2241,9 @@ TEST_CASE("native adapter: after the hold and the solve a carried member starts 
     // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). A dropped carried load would
     // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
     // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
-    // (ENG-022): the carriage's term is 79 % of it.
+    // (ENG-022): the carriage's term is 79 % of it. The carriage, undriven and unsprung on its prismatic joint, has
+    // nothing acting along it (the carried pair is one-way: the member sees the carriage, not the reverse), so the
+    // solve sets it aside and the second row has it exactly at its start, 0.35 m (ENG-054).
     const CarriedBar bar;
     NativeAdapter adapter;
     Doc doc = bar.doc(1);
@@ -2252,16 +2254,22 @@ TEST_CASE("native adapter: after the hold and the solve a carried member starts 
     adapter.step();
     REQUIRE(adapter.static_start_record()->applied);
     const double second = adapter.carried_record()->members.at(0).deflection;
+    const double carriage_x = adapter.outputs().joint_positions[0];
     for (int n = 0; n < 300; ++n) {
         adapter.step();
     }
     const double later = adapter.carried_record()->members.at(0).deflection;
+    std::printf("  carried bar: carriage 300 rows later %.17g m, speed %.3e m/s\n", adapter.outputs().joint_positions[0],
+                adapter.outputs().bodies[0].linear_velocity[0]);
     const double a = 0.35;
     const double continuum = (bar.carriage * g * a * a * (1.0 - a) * (1.0 - a) / (3.0 * bar.ei)) +
                              (bar.rho_a * g * a * (1.0 - (2.0 * a * a) + (a * a * a)) / (24.0 * bar.ei));
     std::printf("  carried bar: held row %.6e m, second row %.15g m, 300 rows later %.15g m, continuum %.6e m\n", held,
                 second, later, continuum);
+    std::printf("  carried bar: %d solves, residual %.3e, coordinate %s\n", adapter.static_start_record()->iterations,
+                adapter.static_start_record()->residual, adapter.static_start_record()->coordinate.c_str());
     CHECK_THAT(second, WithinRel(continuum, 0.02));
+    CHECK(carriage_x == 0.35);
     CHECK_THAT(later, WithinRel(second, 2e-9));
 }
 

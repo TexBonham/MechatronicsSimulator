@@ -197,8 +197,9 @@ TEST_CASE("static_start: a pendulum started at an angle settles hanging (the reg
     // once K_t is positive: phi' = phi - sin(phi) / (cos(phi) + lambda / A) with lambda = J / s^2, so
     // phi' = (lambda / (A + lambda)) phi + phi^3 / 3 + O(phi^5). With s at its cap 1e3 s, lambda / A = (1/3) 1e-6 /
     // 4.905 = 6.8e-8; in relative residuals rho = A sin(phi) / scale (scale = A cos 0.3 < A) the step gives
-    // rho' <= 6.8e-8 rho + rho^3 / 3 <= rho^2 + 1e-7 rho for rho <= 1e-2: asserted on the last iterates above the
-    // target, and at most 10 solves from 0.3 rad (the K-only gradient phase above the horizontal, then Newton).
+    // rho' <= 6.8e-8 rho + rho^3 / 3 (lambda / (A + lambda) = 6.796e-8; (scale / A)^2 <= 1): asserted on the last two
+    // pairs (measured 1.239e-2 -> 5.785e-7 -> 3.922e-14, the last at the bound's linear term, 0.3 % under it), and
+    // at most 10 solves from 0.3 rad (the gradient phase above the horizontal, then Newton).
     // Near the bottom the torque is k_g (theta + pi / 2), so
     // the angle error is the residual over k_g = m g L / 2 = 4.905 N m, the scale itself (the start torque
     // m g L / 2 cos 0.3 is below it only by cos 0.3): a residual within 1e-9 of the scale puts the angle within
@@ -220,12 +221,12 @@ TEST_CASE("static_start: a pendulum started at an angle settles hanging (the reg
     REQUIRE(result.iterations <= 10);
     const std::size_t n = result.residuals.size();
     REQUIRE(n >= 3);
-    for (std::size_t k = n - 2; k + 1 < n; ++k) {
-        const double before = result.residuals[k - 1];
-        const double after = result.residuals[k];
-        if (before <= 1e-2 && after > mechsim::engine::static_start_target) {
-            REQUIRE(after <= (before * before) + (1e-7 * before));
-        }
+    for (std::size_t k = n - 3; k + 1 < n; ++k) {
+        const double before = result.residuals[k];
+        const double after = result.residuals[k + 1];
+        std::printf("  Newton pair: %.4e -> %.4e, bound %.4e\n", before, after,
+                    (6.8e-8 * before) + (before * before * before / 3.0));
+        REQUIRE(after <= (6.8e-8 * before) + (before * before * before / 3.0));
     }
     REQUIRE(close(state.q[0], -std::acos(0.0), rel));
     REQUIRE(result.iterations < mechsim::engine::static_start_iteration_cap);
@@ -312,6 +313,34 @@ TEST_CASE("static_start: the converged point does not depend on the regularisati
         angles.push_back(state.q[0]);
     }
     REQUIRE(std::abs(angles[0] - angles[1]) <= 2e-9);
+}
+
+TEST_CASE("static_start: a coordinate free of force is set aside and ends exactly at its start", "[ENG-054]") {
+    // A sprung slider (k = 100 N/m, 2 kg, gravity -z) beside a rod on a revolute about z, its center on the joint's
+    // plane: gravity along the axis gives no torque about it, no spring and no drive act, so nothing acts on the
+    // shaft and nothing can arise (its row of the difference tangent is zero to the difference noise,
+    // 64 eps F / d). The rule (ENG-054): it is set aside for the whole solve and ends == its start, 0.4 rad, while
+    // the slider settles at -m g / k to 1e-9.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    Body slider;
+    slider.name = "slider";
+    slider.parent = -1;
+    slider.joint.type = JointType::Prismatic;
+    slider.joint.axis = Eigen::Vector3d::UnitZ();
+    slider.joint.stiffness = Eigen::VectorXd::Constant(1, 100.0);
+    slider.joint.rest = Eigen::VectorXd::Zero(1);
+    slider.mass = 2.0;
+    model.bodies.push_back(slider);
+    model.bodies.push_back(rod("shaft", -1, Eigen::Vector3d(1.0, 0.0, 0.0), 0.3, 0.5));
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    state.q[1] = 0.4;
+    const StaticStartResult result = provider.static_start(state);
+    REQUIRE(result.frozen.size() == 1);
+    REQUIRE(result.frozen[0] == 1);
+    REQUIRE(state.q[1] == 0.4);
+    REQUIRE(close(state.q[0], -2.0 * g / 100.0, rel));
 }
 
 TEST_CASE("static_start: a solve that runs out of solves reports the residual, its coordinate and its scale",
