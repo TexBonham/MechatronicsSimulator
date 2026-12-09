@@ -22,6 +22,7 @@ from ruamel.yaml.comments import CommentedMap
 
 from mechsim.design.schema import QUANTITY_PATTERN, Design, DesignError, OpenValue, load_design, yaml_loader
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "fea_result.json"
@@ -165,15 +166,6 @@ def _block(entry: FeaMemberResult, version: str) -> CommentedMap:
     return block
 
 
-def newline_style(content: bytes) -> str:
-    """The design file's line ending, kept on write-back (INT-034): CRLF when its first line ends so, else LF; a file
-    with mixed endings is written back in its first line's style."""
-    first = content.find(b"\n")
-    if first > 0 and content[first - 1 : first] == b"\r":
-        return "\r\n"
-    return "\n"
-
-
 def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
     """Write each result member's calibration into the design file (INT-034); returns the members written. A
     version mismatch, a member the design lacks or holds rigid, or an open calibration is a `FeaImportError` and
@@ -185,7 +177,6 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
         raise FeaImportError(str(error)) from error
     _check(result, design, result_path, design_path)
     original = design_path.read_bytes()
-    newline = newline_style(original)
     loader = yaml_loader()
     loader.width = UNWRAPPED
     data = loader.load(original.decode("utf-8").replace("\r\n", "\n"))
@@ -203,7 +194,7 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
             flexible["calibration"] = block
     buffer = _Text()
     loader.dump(data, buffer)
-    design_path.write_bytes(buffer.text.replace("\n", newline).encode("utf-8"))
+    write_back(design_path, buffer.text)
     try:
         load_design(design_path)
     except DesignError as error:
@@ -254,7 +245,7 @@ def main(argv: list[str] | None = None, out: TextIO | None = None, err: TextIO |
             return 0
         return 2
     if arguments.write_schema:
-        SCHEMA_PATH.write_bytes(schema_text().encode("utf-8"))
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     if arguments.result is None and arguments.design is None:
         stdout.write(schema_text())

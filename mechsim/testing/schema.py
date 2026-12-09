@@ -57,6 +57,7 @@ from mechsim.design.schema import (
 )
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_fresh
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schemas" / "test_case.json"
@@ -1442,9 +1443,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.write_schema or arguments.write_suite_schema:
         if arguments.write_schema:
-            SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+            write_fresh(SCHEMA_PATH, schema_text())
         if arguments.write_suite_schema:
-            SUITE_SCHEMA_PATH.write_text(suite_schema_text(), encoding="utf-8")
+            write_fresh(SUITE_SCHEMA_PATH, suite_schema_text())
         return 0
     if len(arguments.validate) > 0:
         status = 0

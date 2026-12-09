@@ -30,6 +30,7 @@ from mechsim.materials.schema import (
     yaml_loader,
 )
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_fresh
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "material_overrides.json"
 DESIGN_FIELD = "materials.overrides"
@@ -190,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-schema", action="store_true", help=f"write {SCHEMA_PATH}")
     arguments = parser.parse_args(argv)
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     sys.stdout.write(schema_text())
     return 0

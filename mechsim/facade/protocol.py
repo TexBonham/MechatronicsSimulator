@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 from pydantic import Field, JsonValue, TypeAdapter, field_validator, model_validator
 
 from mechsim.schema_base import StrictModel
+from mechsim.textfiles import write_fresh
 
 PROTOCOL_VERSION = 1
 FLOAT64_SIZE = 8
@@ -503,7 +504,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not arguments.write_schema:
         parser.print_help()
         return 2
-    SCHEMA_PATH.write_text(render_schema(), encoding="utf-8")
+    write_fresh(SCHEMA_PATH, render_schema())
     return 0
 
 

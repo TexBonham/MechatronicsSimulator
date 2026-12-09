@@ -414,6 +414,15 @@ def test_a_light_bracket_holding_a_heavy_block_holds_it_within_the_static_figure
     print(f"bracket sag: derived {sag:.6e} m, final {bracket[-1]:.6e} m, largest {bracket.max():.6e} m")
     print(f"block drop: derived {drop:.6e} m, final {block[-1]:.6e} m, largest {block.max():.6e} m")
     print(f"weld force: static {static:.9g} N, peak {forces.max():.9g} N, final {forces[-1]:.9g} N")
+    # The drop is first order in the weld's rotation theta_0 = m_b g d / (I w^2) = 1.19e-6 rad. Exactly, the gravity
+    # torque is m_b g d cos(theta) and the block falls d sin(theta) more than the weld point: for a rotational spring
+    # linear in theta, theta = theta_0 cos(theta) = theta_0 - theta_0^3 / 2 and d sin(theta) = d theta_0 - (2/3) d
+    # theta_0^3 (-(1/2) or -(5/8) d theta_0^3 for a spring in sin(theta) or 2 sin(theta / 2)). The neglected term is
+    # at most d theta_0^3 = 3.4e-19 m, six orders below 1e-12 m (INT-030). The sag has no such term: the weld force
+    # is M g at any rotation.
+    theta = (drop - sag) / ARM
+    print(f"weld rotation {theta:.6e} rad, neglected term at most {ARM * theta**3:.3e} m")
+    assert ARM * theta**3 < 1e-12
     assert bracket[-1] == pytest.approx(sag, abs=1e-12)
     assert block[-1] == pytest.approx(drop, abs=1e-12)
     assert np.all(block <= drop + 1e-9)

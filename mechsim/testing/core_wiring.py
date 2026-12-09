@@ -60,6 +60,7 @@ from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT
+from mechsim.textfiles import write_fresh
 
 STAGES: dict[str, Any] = {
     "power": core.Stage.power,
@@ -682,7 +683,7 @@ def shared_build(directory: Path, build: Callable[[], str]) -> str:
         session = ""
         if _BUILD_SESSION:
             session = _BUILD_SESSION[0]
-        stamp.write_text(f"{session}\n{library}\n", encoding="utf-8")
+        write_fresh(stamp, f"{session}\n{library}\n")
         return library
 
 
