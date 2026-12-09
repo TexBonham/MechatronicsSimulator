@@ -57,9 +57,15 @@ instructions against 4.69 M before P2b; a read of a never-computed factorisation
 dc3e995 and reachable only from a test, fixed): landing 7 (`wip/06-land7` = landing 6's head plus P2b and P2c and the
 adapter contract's section index; verified on the container: 635 of 635 fast C++ tests in 120 s against 273 s on
 landing 5's head, unit and invariant tiers 5044 passed and 68 xfail, acceptance and reference fast tier 215
-passed and 11 xfail, lint, format, types, imports and traceability clean; pushed, workflows pending). X1a (the gantry on the milestone 4 physics: static start on every case, air in the
-environment, the payload's clearance from the upright, release reference designs, ACC-038; wip/06-x1, cut from
-561432e: writer running; X1b, the one baseline regeneration, follows). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+passed and 11 xfail, lint, format, types, imports and traceability clean; pushed, workflows pending). X1a (the gantry on the milestone 4 physics, wip/06-x1 9ca752c: in review. Every gantry case
+on the static start, its evaluation start moved from 1 s to 2 to 70 ms by the measured first-tick transient; the
+rope's peak in the first 0.1 s falls to the static load (G16 72.4 to 46.6 N, G15 88.4 to 54.1 N); air at 1.204
+kg/m^3 with placeholder drag data (G12's swing moves in the fourth digit, settle still failing: ACC-026 stays a
+strict expected failure); the hang point moved 3 cm in +y to clear G7's worst swing (13.7 mm), no frame-payload
+contact remains; the reference designs are release designs; ACC-038 compares the stepper model with its catalog
+curve, 75 to 600 rpm within 0.0012 N m, 900 rpm a strict expected failure. One status change: G15's
+`settled_deflection_rail_y` fails, its closed-form target assuming the load at the trolley's joint, now 3 cm away:
+the target is to be re-derived, not moved. X1b, the one baseline regeneration, follows the review). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
 about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
