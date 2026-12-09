@@ -57,6 +57,7 @@ from mechsim.physics.native.translate import (
     driven_mode_lines,
     efficiency_damping_lines,
     member_node_names,
+    static_start_lines,
     steps_before,
 )
 from mechsim.physics.neutral import PhysicsModel
@@ -113,6 +114,7 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
+    tier_approximations,
     work_directory,
 )
 from mechsim.testing.driver import (
@@ -492,6 +494,7 @@ class CoreDriver:
         subscribers: Sequence[Callable[[Any], None]] = (),
         designs_root: Path = DESIGNS_ROOT,
         tier1: Tier1Service | None = None,
+        registry: Registry | None = None,
     ) -> None:
         """`subscribers` receive each row as the kernel writes it (REC-019); one that raises is a recorder error,
         which ends the scoring as a run error and lands in the archive metadata (invariant 7). The physics adapter is
@@ -500,6 +503,8 @@ class CoreDriver:
         (`integrity.tier1.design_folder`); `designs_root` serves only a design not loaded from a file; `tier1` replaces
         that lookup (a `Tier1Service` with its own configuration)."""
         self._subscribers = tuple(subscribers)
+        self._registry = registry
+        self.slow_path: list[tuple[str, str, int]] = []
         self._tier1: Tier1Service = Tier1Service(designs_root)
         if tier1 is not None:
             self._tier1 = tier1
@@ -670,7 +675,9 @@ class CoreDriver:
         step = float(1 / config.physics_rate)
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
-        prepared_native = prepare_native_model(model, self._starts, step, payloads, config.physics_substeps)
+        prepared_native = prepare_native_model(
+            model, self._starts, step, payloads, config.physics_substeps, static_start=config.physics_static_start
+        )
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
@@ -708,6 +715,7 @@ class CoreDriver:
         decay_record = adapter.scheme_decay_record()
         efficiency_record = adapter.efficiency_damping_record()
         carried_record = adapter.carried_record()
+        static_record = adapter.static_start_record()
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
@@ -793,6 +801,11 @@ class CoreDriver:
         if end.at_tick is not None and end.at_tick <= end.max_tick:
             reason = "end_time"
         notes: tuple[str, ...] = fitting_lines
+        if static_record is not None:
+            notes = (*notes, *static_start_lines(static_record.values()))
+        if len(self.slow_path) > 0:
+            period = int(config.base_rate / config.physics_rate)
+            notes = (*notes, slow_path_line(self.slow_path, -(-int(report.ticks) // period)))
         if tier1 is not None and self.integrity_trace is not None:
             notes = (*notes, *trace_notes(tier1.limits, self.integrity_trace))
         if report.end_reason == core.EndReason.party_state:
@@ -985,7 +998,7 @@ class CoreDriver:
             raise DriverError("run before load")
         seeds = dict(config.module_seeds)
         try:
-            layer, externals, labels, _ = signal_layer(
+            layer, externals, labels, _, self.slow_path = signal_layer(
                 build,
                 model,
                 config.physics_rate,
@@ -995,7 +1008,10 @@ class CoreDriver:
                 config.control_rate,
                 payloads,
                 self._case_payload(),
+                self._registry,
+                config.signals_slow_path,
             )
+            self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
             firmware = build.design.firmware
             if firmware is not None and config.control_rate is not None:
@@ -1184,6 +1200,8 @@ class RecordArchiver:
             design_file=design_file,
             test_case_file=_case_file(metadata.case_hash, self._candidates()),
             physics_adapter=metadata.physics_adapter,
+            physics_static_start=metadata.physics_static_start,
+            signals_slow_path=metadata.signals_slow_path,
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"
@@ -1255,6 +1273,16 @@ def _rope_snap_gate(model: PhysicsModel, integrity: IntegrityConfig | None) -> t
 
 
 # ===== Services =========================================================
+def slow_path_line(instances: Sequence[tuple[str, str, int]], layer_steps: int) -> str:
+    """The report line of a run with slow-path components (LIB-009): each instance, its type and the calls into
+    Python the layer makes on it per layer step (`python_calls`: the layer methods its class defines in Python), and
+    their total over the run's layer steps."""
+    names = ", ".join(f"{instance} ({kind}, {calls} per step)" for instance, kind, calls in instances)
+    total = sum(calls for _, _, calls in instances) * layer_steps
+    return (
+        f"slow path: {len(instances)} component(s) on the Python tier: {names}; {total} calls into Python over "
+        f"{layer_steps} layer steps"
+    )
 
 
 def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registry: Registry | None = None) -> CoreBuild:
@@ -1283,7 +1311,7 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
     if registry is not None:
         builder = partial(core_builder, registry=registry)
     return Services(
-        driver=partial(CoreDriver, designs_root=designs_root),
+        driver=partial(CoreDriver, designs_root=designs_root, registry=registry),
         builder=builder,
         registry=registry,
         archiver=RecordArchiver(designs_root),

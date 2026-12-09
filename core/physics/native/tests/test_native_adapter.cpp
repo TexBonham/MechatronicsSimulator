@@ -72,6 +72,7 @@ struct Doc {
     int substeps = 0;  // 0: the key is left out (one engine step per adapter step)
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
     std::string snap_start;        // empty: rope_snap_evaluation_start left out (the snap from 0)
+    std::string static_start;      // empty: static_start left out (no static start, ENG-054)
 
     [[nodiscard]] std::string text() const {
         std::string list;
@@ -92,7 +93,7 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + "}";
+               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + "}";
     }
 
     [[nodiscard]] std::string rope_payloads_key() const {
@@ -114,6 +115,13 @@ struct Doc {
             return "";
         }
         return R"(, "carried_evaluation_start": )" + evaluation_start;
+    }
+
+    [[nodiscard]] std::string static_start_key() const {
+        if (static_start.empty()) {
+            return "";
+        }
+        return R"(, "static_start": )" + static_start;
     }
 
     [[nodiscard]] std::string snap_key() const {
@@ -2034,4 +2042,98 @@ TEST_CASE("native adapter: every body index in the document is range-checked wit
                        R"("position": [0, 0, 0], "orientation": [1, 0, 0, 0], "radius": 0.1, "length": 0, )"
                        R"("size": [0, 0, 0], "vertices": [], "material": "steel"}]})";
     refused(geometry, "geometry body");
+}
+
+// ===== Static start (PHY-038; ENG-054) =====================================
+
+TEST_CASE("native adapter: a requested static start moves the first step's start to the static state",
+          "[PHY-038][ENG-054]") {
+    // Slider m along +z on a joint spring k about 0 under gravity -z: the static state is q = -m g / k at v = 0, and
+    // the step from it is its own fixed point (f = c), so after the first step the coordinate is -m g / k to the
+    // spec's 1e-9 and the speed is the residual's, below 1e-9 sqrt(g m / k) (oracle 1 in the engine's reference).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.static_start = "true";
+    load(adapter, doc);
+    const auto record = adapter.static_start_record();
+    CHECK(record->requested);
+    CHECK_FALSE(record->applied);
+    adapter.step();
+    CHECK(record->applied);
+    CHECK(record->iterations > 0);
+    CHECK_THAT(record->largest_change, WithinRel(m * g / k, 1e-9));
+    CHECK_THAT(record->coordinate, Catch::Matchers::ContainsSubstring("slider"));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    CHECK(std::abs(adapter.outputs().bodies[0].linear_velocity[2]) < 1e-9 * std::sqrt(g * m / k));
+    const int solves = record->iterations;
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: the static start holds the first tick's drive as a spring about its rest",
+          "[PHY-038][PHY-034][ENG-054][ENG-051]") {
+    // No model spring; the first tick's drive (rest r, K) is the only stiffness: K (r - q) = m g, q = r - m g / K.
+    const double m = 1.5;
+    const double stiffness = 300.0;
+    const double rest = 0.02;
+    NativeAdapter adapter;
+    Doc doc = slider(m);
+    doc.static_start = "true";
+    load(adapter, doc);
+    drive(adapter, rest, stiffness, 1.0);
+    adapter.step();
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(rest - m * g / stiffness, 1e-9));
+}
+
+TEST_CASE("native adapter: static_start false steps bit-identically to a document without the key",
+          "[PHY-038][ENG-054]") {
+    // Oracle 7: without the request nothing changes, bit for bit, over 1000 steps of a sprung slider released at its
+    // spring's rest (the oscillation the static start would remove).
+    std::vector<double> absent;
+    std::vector<double> off;
+    for (std::vector<double>* out : {&absent, &off}) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", 1.0, "[100]", "[0.1]"));
+        if (out == &off) {
+            doc.static_start = "false";
+        }
+        load(adapter, doc);
+        for (int n = 0; n < 1000; ++n) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().bodies[0].linear_velocity[2]);
+        }
+        CHECK_FALSE(adapter.static_start_record()->requested);
+        CHECK_FALSE(adapter.static_start_record()->applied);
+    }
+    CHECK(absent == off);
+}
+
+TEST_CASE("native adapter: a static start with nothing holding a coordinate ends the run naming it",
+          "[PHY-038][PHY-009][ENG-054]") {
+    // Oracle 6 through the adapter: a free slider under gravity has no static state; the first step throws
+    // AdapterError naming the body, at step 0 (invariant 7).
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "true";
+    load(adapter, doc);
+    try {
+        adapter.step();
+        FAIL("the static start of a free slider must fail");
+    } catch (const AdapterError& error) {
+        const std::string what = error.what();
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("static start"));
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("slider"));
+    }
+}
+
+TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "1";
+    CHECK_THROWS_AS(load(adapter, doc), AdapterError);
 }

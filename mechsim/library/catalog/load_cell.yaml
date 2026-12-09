@@ -90,6 +90,7 @@ types:
       temperature: "298.15 K"
     failure_modes: [stuck, noisy, dropped]
     plugin:
+      python: mechsim.library.slow_path:LoadCell
       cpp: load_cell
 parts:
   - name: load_cell_5kg_generic

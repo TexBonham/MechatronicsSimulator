@@ -37,6 +37,7 @@ from mechsim.integrity.export import write_beside
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
+from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import format_errors
@@ -74,6 +75,8 @@ from mechsim.testing.schema import (
     DEFAULT_PHYSICS_ADAPTER,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
+    SLOW_PATH_SETTING,
+    STATIC_START_SETTING,
     SUITE_FILE,
     Case,
     DesignRef,
@@ -301,6 +304,14 @@ def apply_instance_overrides(
                 entries[name]["part"] = value
             else:
                 stored = registry.parameter_override(component.type, field_name, value)
+                part = str(entries[name].get("part", component.part))
+                if registry.has_part(part):
+                    problem = override_tier_problem(
+                        registry.component_type(component.type), part, registry.part(part).tier, field_name
+                    )
+                    if problem is not None:
+                        problems.append(f"{key}: instance {name!r}: {problem}")
+                        continue
                 overrides_data = entries[name].setdefault("overrides", {})
                 overrides_data[field_name] = stored
         except RegistryError as error:
@@ -312,6 +323,15 @@ def _binding_text(value: str | dict[str, str]) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True)
+
+
+def _static_start_value(text: str, case_path: Path) -> bool:
+    """`--set physics.static_start=` takes `true` or `false` exactly (TST-048); anything else names the field."""
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    raise RunnerError(f"{case_path}: {STATIC_START_SETTING}: {text!r} is not true or false")
 
 
 def prepare(
@@ -327,6 +347,8 @@ def prepare(
     first; each applied override is listed in the prepared bindings, so the archive records it."""
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
+    static_start = given_all.pop(STATIC_START_SETTING, None)
+    slow_path = given_all.pop(SLOW_PATH_SETTING, None)
     given, given_instances = split_instance_values(given_all)
     raw_case = _plain(case_path, "test case")
     written = _validate_case(raw_case, case_path)
@@ -335,6 +357,17 @@ def prepare(
         if not isinstance(physics, dict):
             physics = {}
         raw_case["physics"] = {**physics, "adapter": adapter}
+    if static_start is not None:
+        physics = raw_case.get("physics")
+        if not isinstance(physics, dict):
+            physics = {}
+        raw_case["physics"] = {**physics, "static_start": _static_start_value(static_start, case_path)}
+    if slow_path is not None:
+        signals = raw_case.get("signals")
+        if not isinstance(signals, dict):
+            signals = {}
+        names = [name.strip() for name in slow_path.split(",") if name.strip() != ""]
+        raw_case["signals"] = {**signals, "slow_path": names}
     design_path = designs_root / written.design.name / "design.yaml"
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
@@ -396,6 +429,15 @@ def prepare(
     if len(unresolved) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in unresolved))
     errors = cross_check(case, design)
+    if len(case.signals.slow_path) > 0:
+        if registry is None:
+            registry = default_registry()
+        instances = [
+            (component.type, registry.component_type(component.type).category)
+            for component in design.components
+            if registry.has_type(component.type)
+        ]
+        errors.extend(slow_path_problems(case.signals.slow_path, registry, instances))
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
@@ -444,6 +486,8 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         dry=dry,
         physics_adapter=case.physics.adapter,
         physics_substeps=case.physics.substeps,
+        physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
 
 
@@ -740,6 +784,8 @@ def run_case(
         variation=variant.variation,
         integrity=integrity,
         physics_adapter=adapter,
+        physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
     archive: Path | None = None
     identity: RunIdentity | None = None

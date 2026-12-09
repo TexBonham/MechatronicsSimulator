@@ -40,6 +40,7 @@ from pydantic_core import CoreSchema, core_schema
 from ruamel.yaml import YAML
 
 from mechsim.design.chip import Chip, PeripheralMode, shipped_chips
+from mechsim.library.plugin import override_tier_problem
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import ROPE_PARAMETERS, SECTION_PARAMETERS, QuantityParameter, dimensions_equal
 from mechsim.materials.database import MaterialSet
@@ -1555,7 +1556,13 @@ def _check_component(
         errors.append(f"{path}.part: part {component.part!r} is not of type {component.type!r}")
         return
     concrete: dict[str, str | bool] = {}
+    tier = registry.part(component.part).tier
     for key, value in component.overrides.items():
+        if key in {parameter.name for parameter in kind.parameters}:
+            problem = override_tier_problem(kind, component.part, tier, key)
+            if problem is not None:
+                errors.append(f"{path}.overrides.{key}: {problem}")
+                continue
         name = open_name(value)
         if name is None:
             concrete[key] = value

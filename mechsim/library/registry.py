@@ -119,11 +119,16 @@ def fastener_grade_name(grade: str, size: str) -> str:
     return f"iso898_{grade.strip().replace('.', '_')}_{size.strip().lower().replace('.', '_')}"
 
 
-def load_registry(directory: Path = CATALOG_DIR) -> Registry:
-    """Load every `*.yaml` catalog file in `directory` into one registry; a duplicate type or part name raises."""
-    files = sorted(directory.glob("*.yaml"))
-    if len(files) == 0:
-        raise RegistryError(f"{directory}: no catalog files")
+def load_registry(directory: Path = CATALOG_DIR, *extra: Path) -> Registry:
+    """Load every `*.yaml` catalog file in `directory`, then in each `extra` folder (a user's catalog beside the
+    shipped one, LIB-009), into one registry; a folder without catalog files or a duplicate type or part name
+    raises."""
+    files: list[Path] = []
+    for folder in (directory, *extra):
+        found = sorted(folder.glob("*.yaml"))
+        if len(found) == 0:
+            raise RegistryError(f"{folder}: no catalog files")
+        files.extend(found)
     types: dict[str, ComponentType] = {}
     type_files: dict[str, Path] = {}
     entries: dict[str, PartEntry] = {}

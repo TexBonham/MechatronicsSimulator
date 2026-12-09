@@ -1801,6 +1801,22 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
     }
 }
 
+std::vector<Vector6d> MultibodyProvider::static_carried_loads_at(const Eigen::VectorXd& q) const {
+    return static_carried_loads(kinematics(q, Eigen::VectorXd::Zero(nv_)));
+}
+
+std::string MultibodyProvider::coordinate_label(Eigen::Index dof) const {
+    for (Eigen::Index b = 0; b < count(model_.bodies.size()); ++b) {
+        const Eigen::Index first = at(v_offset_, b);
+        const Eigen::Index size = joint_velocities(at(model_.bodies, b).joint.type);
+        if (dof >= first && dof < first + size) {
+            return "body " + std::to_string(b) + " (" + at(model_.bodies, b).name + ") dof " +
+                   std::to_string(dof - first) + " (velocity index " + std::to_string(dof) + ")";
+        }
+    }
+    return "velocity index " + std::to_string(dof);
+}
+
 Eigen::VectorXd MultibodyProvider::carried_generalized_forces(const Eigen::VectorXd& q) const {
     if (q.size() != nq_) {
         throw InvalidModelError(0.0, "carried forces need q of the model's size");

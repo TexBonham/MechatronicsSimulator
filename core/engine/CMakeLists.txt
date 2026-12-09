@@ -21,6 +21,7 @@ add_library(mechsim_engine
     src/multibody_provider.cpp
     src/rope.cpp
     src/semi_implicit_euler.cpp
+    src/static_start.cpp
     src/transmission.cpp
 )
 add_library(mechsim::engine ALIAS mechsim_engine)
@@ -44,6 +45,7 @@ add_executable(mechsim_engine_tests
     tests/test_multibody_errors.cpp
     tests/test_rope.cpp
     tests/test_rope_taut.cpp
+    tests/test_static_start.cpp
     tests/test_integrator.cpp
     tests/test_step_config.cpp
     tests/test_transmission_locking.cpp
@@ -89,6 +91,7 @@ add_executable(mechsim_engine_reference
     tests/test_reference_members.cpp
     tests/test_reference_pendulum.cpp
     tests/test_reference_rope.cpp
+    tests/test_reference_static_start.cpp
 )
 target_link_libraries(mechsim_engine_reference PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_engine_reference PROPERTIES LABELS reference)

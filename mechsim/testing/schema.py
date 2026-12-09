@@ -243,6 +243,8 @@ DEFAULT_PHYSICS_ADAPTER: PhysicsAdapterName = NATIVE_ADAPTER
 PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
+STATIC_START_SETTING = "physics.static_start"
+SLOW_PATH_SETTING = "signals.slow_path"
 
 
 def adapter_refusal(adapter: str) -> str | None:
@@ -262,10 +264,12 @@ class PhysicsSettings(StrictModel):
     """The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only
     one since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming
     the retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the
-    control tick unchanged."""
+    control tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its
+    start pose; false, the default, leaves the start unchanged."""
 
     adapter: PhysicsAdapterName = DEFAULT_PHYSICS_ADAPTER
     substeps: int = Field(default=1, ge=1)
+    static_start: bool = False
 
     @field_validator("adapter", mode="before")
     @classmethod
@@ -275,6 +279,24 @@ class PhysicsSettings(StrictModel):
             if refusal is not None:
                 raise ValueError(refusal)
         return value
+
+
+class SignalSettings(StrictModel):
+    """The run configuration's signals section (LIB-009): `slow_path` names catalog types that have both a
+    C++ built-in and a Python class and should run as the Python class; empty, the default, runs every type with a
+    `plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it. A name given twice is
+    refused; the list is kept sorted, so two orders of one set are one run identity. That each name is the type of a
+    signal-layer instance with a `plugin.python` is checked against the design and catalog (`prepare`)."""
+
+    slow_path: list[str] = Field(default_factory=list)
+
+    @field_validator("slow_path")
+    @classmethod
+    def _sorted_once(cls, value: list[str]) -> list[str]:
+        repeated = sorted({name for name in value if value.count(name) > 1})
+        if len(repeated) > 0:
+            raise ValueError(f"type(s) named more than once: {', '.join(repeated)}")
+        return sorted(value)
 
 
 class IntegritySettings(StrictModel):
@@ -894,6 +916,7 @@ class Case(StrictModel):
     seed: int = Field(ge=0, le=2**64 - 1)
     rates: Rates | None = None
     physics: PhysicsSettings = Field(default_factory=PhysicsSettings)
+    signals: SignalSettings = Field(default_factory=SignalSettings)
     integrity: IntegritySettings | None = None
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     parameters: dict[str, str] = Field(
