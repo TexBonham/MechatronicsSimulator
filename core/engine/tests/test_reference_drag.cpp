@@ -250,9 +250,8 @@ TEST_CASE("drag reference: a rope hanging in a horizontal wind takes its static 
     // rope damping, leaving under exp(-13) delta of the start: the gap measured is the engine's equilibrium against
     // the closed form. Asserted 1e-7 rad on the bottom segment's angle and 1e-7 m on the bottom point, with the
     // speeds below 1e-6 m/s (settled); N = 1 also against the closed form sin t above. (The static start, ENG-054,
-    // does not take this load: the wind's drag on a turning segment is not a potential force, its tangent is not
-    // symmetric, and the solve reads the antisymmetry as difference noise; test_drag.cpp's static start case holds a
-    // conservative wind load.)
+    // is not used: it refuses a stiff rope under any side load, wind or dead force, for N = 2 and 4, its difference
+    // noise covering the segments' T / d; the adapter refuses rope drag in a wind under a static start by name.)
     const double bob_mass = 0.1;
     const double mu = 0.01;
     const double rest = 1.0;

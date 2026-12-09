@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
-#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <numbers>
@@ -41,9 +40,6 @@ namespace {
 
 constexpr double rho = 1.2;  // kg/m^3
 
-// rope_pendulum_hash(0.0) on the base commit 0f345fa (debug preset), before ENG-053.
-constexpr std::uint64_t recorded_rope_pendulum_hash = 7662616905088077720ULL;
-
 Drag area_drag(double coefficient, double area) {
     Drag drag;
     drag.shape = DragShape::Area;
@@ -72,29 +68,56 @@ void expect_model_error(const MultibodyModel& model, const std::string& text) {
     }
 }
 
-std::uint64_t mix(std::uint64_t hash, const Eigen::VectorXd& x) {
-    for (const double value : x) {
-        std::uint64_t bits = 0;
-        std::memcpy(&bits, &value, sizeof(bits));
-        hash = (hash ^ bits) * 1099511628211ULL;
-    }
-    return hash;
+bool same_bits(const Eigen::VectorXd& a, const Eigen::VectorXd& b) {
+    const std::size_t bytes = sizeof(double) * static_cast<std::size_t>(a.size());
+    return a.size() == b.size() && std::memcmp(a.data(), b.data(), bytes) == 0;
 }
 
-// The rope pendulum of rope_helpers (4 segments, 1 kg bob, rope 5 % of it, released at 0.3 rad) with attachment
-// damping: 1000 steps, every q and v folded into one FNV-1a hash.
-std::uint64_t rope_pendulum_hash(double air_density) {
-    auto pendulum = rope_pendulum(4, 1.0, 0.05, 0.3, 0.01);
-    pendulum.model.air_density = air_density;
-    MultibodyProvider provider(pendulum.model);
+// Steps each model 1000 steps from its neutral positions at rest (or from `start` when given) and returns the first
+// step at which q or v differ in any bit, or -1 when every step agrees.
+int first_difference(const MultibodyModel& a, const MultibodyModel& b, const Eigen::VectorXd& start) {
+    MultibodyProvider pa(a);
+    MultibodyProvider pb(b);
     SemiImplicitEuler integrator(StepConfig{});
-    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-    std::uint64_t hash = 1469598103934665603ULL;
-    for (int n = 0; n < 1000; ++n) {
-        provider.step(integrator, state);
-        hash = mix(mix(hash, state.q), state.v);
+    State sa{pa.neutral_positions(), Eigen::VectorXd::Zero(pa.velocity_size()), 0.0};
+    if (start.size() > 0) {
+        sa.v = start;
     }
-    return hash;
+    State sb = sa;
+    for (int n = 0; n < 1000; ++n) {
+        pa.step(integrator, sa);
+        pb.step(integrator, sb);
+        if (!same_bits(sa.q, sb.q) || !same_bits(sa.v, sb.v)) {
+            return n;
+        }
+    }
+    return -1;
+}
+
+// A bob hung from the world by a 4-segment rope placed at exactly its rest length, no gravity: every segment at its
+// rest length carries no tension, so nothing moves. With `drag` the bob (a box) and the rope carry drag data.
+MultibodyModel resting_chain(double air_density, bool drag) {
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.air_density = air_density;
+    const Eigen::Index bob = add_bob(model, Eigen::Vector3d(0.0, 0.0, -1.0), 1.0);
+    Rope rope;
+    rope.to_body = bob;
+    rope.segments = 4;
+    rope.axial_rigidity = 1e6;
+    rope.damping = 10.0;
+    rope.mass_per_length = 0.05;
+    rope.rest_length = 1.0;
+    if (drag) {
+        rope.drag_coefficient = 1.2;
+        rope.diameter = 0.003;
+        Body& body = model.bodies[static_cast<std::size_t>(bob)];
+        body.drag.shape = DragShape::Box;
+        body.drag.coefficient = 1.05;
+        body.drag.face_areas = Eigen::Vector3d(0.01, 0.01, 0.01);
+    }
+    static_cast<void>(add_rope(model, rope, Eigen::Vector3d::Zero(), Eigen::Vector3d(0.0, 0.0, -1.0)));
+    return model;
 }
 
 }  // namespace
@@ -342,13 +365,123 @@ TEST_CASE("drag: a rope moving along its own axis feels no drag", "[ENG-053]") {
 }
 
 TEST_CASE("drag: with no drag data the step is bit-identical, air density or not", "[ENG-053][INV-006]") {
-    // Invariant 6: add_drag_terms returns before touching the terms when no body or rope carries drag data, so a
-    // model with an air density and no drag data steps as the model without one. The recorded hash is the same
-    // fixture run on the commit before ENG-053 (0f345fa, debug preset), so the drag code changed no existing step.
-    const std::uint64_t still = rope_pendulum_hash(0.0);
-    CHECK(rope_pendulum_hash(rho) == still);
-    CAPTURE(still);
-    CHECK(still == recorded_rope_pendulum_hash);
+    // Invariant 6, compared side by side (nothing recorded, so it holds on every compiler of CI's matrix): the rope
+    // pendulum of rope_helpers (4 segments, 1 kg bob, rope 5 % of it, released at 0.3 rad, attachment damping) with no
+    // drag data steps bit for bit the same over 1000 steps whether the model states an air density or not
+    // (add_drag_terms returns before touching the terms when nothing carries drag data).
+    auto still = rope_pendulum(4, 1.0, 0.05, 0.3, 0.01);
+    auto dense = still;
+    dense.model.air_density = rho;
+    CHECK(first_difference(still.model, dense.model, Eigen::VectorXd()) == -1);
+}
+
+TEST_CASE("drag: drag data at zero relative velocity steps as the model without it", "[ENG-053][INV-006]") {
+    // A rope and a box bob with drag data, air density stated, still air, at rest throughout: u_s = 0 gives k = 0, so
+    // the drag adds nothing; over 1000 steps the state equals, bit for bit, the same chain without drag data and
+    // without an air density (the legal "no drag" form: drag data needs an air density).
+    const MultibodyModel plain = resting_chain(0.0, false);
+    const MultibodyModel dragged = resting_chain(rho, true);
+    CHECK(first_difference(plain, dragged, Eigen::VectorXd()) == -1);
+    MultibodyProvider provider(dragged);
+    SemiImplicitEuler integrator(StepConfig{});
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    for (int n = 0; n < 1000; ++n) {
+        provider.step(integrator, state);
+    }
+    CHECK(state.v.cwiseAbs().maxCoeff() == 0.0);
+}
+
+TEST_CASE("drag: a spinning free box's drag uses the projected area of its body-frame direction",
+          "[ENG-053][BLD-042]") {
+    // A sphere cannot see the body-to-world mapping of the projected area; a box can. A Free body turned by R (90 deg
+    // about x, then 90 deg about z), com off its origin, spinning about a tilted axis, no gravity, box face areas
+    // (0.06, 0.03, 0.02) in an identity drag frame. Its com velocity in the body frame is u_b, so the area is
+    // A = sum abs(u_b,i / abs(u_b)) A_i and, drag acting at the com with no torque, one step gives the drag-alone
+    // recursion abs(v_1) = abs(v_0) / (1 + c abs(v_0) h / m), c = (1/2) rho C_d A, along the same world direction
+    // (drag.hpp (2)). Asserted 1e-14 relative (a few eps of round-off in one step); the face area the world
+    // direction alone would give (0.02 for the world x component dominating here) differs by more than 10 percent.
+    const double mass = 3.0;
+    const Eigen::Vector3d areas(0.06, 0.03, 0.02);
+    const Eigen::Vector3d com(0.1, -0.05, 0.2);
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.air_density = rho;
+    Body body;
+    body.name = "box";
+    body.joint.type = JointType::Free;
+    body.mass = mass;
+    body.com = com;
+    body.inertia = Eigen::Vector3d(0.02, 0.03, 0.04).asDiagonal();
+    body.drag.shape = DragShape::Box;
+    body.drag.coefficient = 1.05;
+    body.drag.face_areas = areas;
+    model.bodies.push_back(body);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator(StepConfig{});
+    const double h = integrator.config().h;
+    const Eigen::Quaterniond turn =
+        Eigen::Quaterniond(Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitZ())) *
+        Eigen::Quaterniond(Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitX()));
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+    state.q[3] = turn.w();
+    state.q[4] = turn.x();
+    state.q[5] = turn.y();
+    state.q[6] = turn.z();
+    const Eigen::Vector3d omega(3.0, -2.0, 20.0);
+    const Eigen::Vector3d com_body(4.0, 1.0, -2.0);
+    state.v.head<3>() = omega;
+    state.v.tail<3>() = com_body - omega.cross(com);
+    const Eigen::Vector3d direction = com_body.normalized();
+    const double area = direction.cwiseAbs().dot(areas);
+    const double c = 0.5 * rho * 1.05 * area;
+    const Eigen::Vector3d w0 = mechsim::engine::test::point_velocity(provider.body_states(state.q, state.v)[0], com);
+    provider.step(integrator, state);
+    const Eigen::Vector3d w1 = mechsim::engine::test::point_velocity(provider.body_states(state.q, state.v)[0], com);
+    const double expected = w0.norm() / (1.0 + (c * w0.norm() * h / mass));
+    CAPTURE(w0.transpose(), w1.transpose(), expected, area);
+    CHECK(std::abs(w1.norm() - expected) <= 1e-14 * expected);
+    CHECK(w1.cross(w0).norm() <= 1e-14 * w0.norm() * w1.norm());
+    const Eigen::Vector3d world_direction = w0.normalized();
+    const double world_area = world_direction.cwiseAbs().dot(areas);
+    CHECK(std::abs(world_area - area) > 0.1 * area);
+}
+
+TEST_CASE("drag: a still-air static start with drag data solves bit-identically to one without", "[ENG-053][ENG-054]") {
+    // At v = 0 in still air the drag is zero, so a static start (which reads forces through evaluate at v = 0) sees
+    // the same residual and tangent with or without drag data: a 0.1 kg bob on a 2-segment rope (bob and rope with
+    // drag data, air density stated) lands on the same q, bit for bit, as the model without drag data or air density.
+    // (In a wind the static start refuses a side-loaded rope, ENG-054's limit; the adapter refuses it by name.)
+    const auto solve = [](bool drag) {
+        const double bob_mass = 0.1;
+        const double mu = 0.01;
+        const double axial = 1e6;
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -9.81);
+        const double hung = 1.0 + (9.81 * (bob_mass + (0.5 * mu)) / axial);
+        const Eigen::Index bob = add_bob(model, Eigen::Vector3d(0.0, 0.0, -hung), bob_mass);
+        Rope rope;
+        rope.to_body = bob;
+        rope.segments = 2;
+        rope.axial_rigidity = axial;
+        rope.damping = 10.0;
+        rope.mass_per_length = mu;
+        rope.rest_length = 1.0;
+        if (drag) {
+            model.air_density = rho;
+            rope.drag_coefficient = 1.2;
+            rope.diameter = 0.01;
+            model.bodies[static_cast<std::size_t>(bob)].drag = area_drag(1.05, 0.01);
+        }
+        static_cast<void>(add_rope(model, rope, Eigen::Vector3d::Zero(), Eigen::Vector3d(0.0, 0.0, -hung)));
+        MultibodyProvider provider(model);
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+        static_cast<void>(provider.static_start(state));
+        return state.q;
+    };
+    const Eigen::VectorXd plain = solve(false);
+    const Eigen::VectorXd dragged = solve(true);
+    CAPTURE(plain.transpose(), dragged.transpose());
+    CHECK(same_bits(plain, dragged));
 }
 
 TEST_CASE("drag: the static start holds a body against a steady wind", "[ENG-053][ENG-054]") {

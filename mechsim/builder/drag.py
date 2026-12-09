@@ -4,14 +4,16 @@ A body's drag comes from its declared shape: its geometry's one primitive (spher
 orientation in the body becomes the drag frame's). Sphere of radius r: A = pi r^2; box of edges (a, b, c): face areas
 (b c, a c, a b) normal to its x, y, z axes; cylinder of radius r and length l: diameter 2 r and length l along its z
 axis. An explicit `reference_area` gives a scalar area instead, and an explicit `drag_coefficient` wins over the shape's
-default. Default coefficients (BLD-042, proposed; the owner confirms at the gate): sphere 0.47, box 1.05 (the face-on
-cube's, used for every direction), cylinder 1.2 (long cylinder in cross flow); a rope segment 1.2 (a cylinder of the
-part's diameter in cross flow). Each derived coefficient gets a note giving the relative air speed range where it
-holds at the body's size: v = Re nu / L, nu = 1.5e-5 m^2/s (air near 20 C), L the shape's size (sphere and cylinder
-the diameter, box its longest edge, a scalar area its square root), Re the range below.
+default. Default coefficients (BLD-042): sphere 0.47, box 1.05 (the face-on cube's, used for every direction), cylinder
+1.2 (long cylinder in cross flow); a rope segment 1.2 (a cylinder of the part's diameter in cross flow). Each derived
+coefficient gets a note giving the relative air speed range where it holds at the body's size: v = Re nu / L, nu =
+1.5e-5 m^2/s (air near 20 C), L the shape's size (sphere and cylinder the diameter, box its longest edge, a scalar area
+its square root), Re the range below. The coefficients, the Reynolds ranges, the rope's 1.2 and nu are proposed; the
+owner confirms at the gate (ruling M4-5; candidate sources, not read, in `docs/gantry-team-inputs.md`). The drag acts at
+the centre of mass: no aerodynamic torque.
 
 The case payload (BLD-036) is a box of edge `payload.PAYLOAD_EDGE`: with the model's air density stated it gets the
-box's drag the same way (`payload_drag`).
+box's drag the same way (`payload_drag`, its note `payload_note`) unless the case's payload declares `drag: none`.
 """
 
 from __future__ import annotations
@@ -56,7 +58,8 @@ def _note(owner: str, kind: str, coefficient: float, size: float) -> str:
     return (
         f"{owner}: drag coefficient {coefficient:.3g} ({kind}, BLD-042) holds for Reynolds number {low:.0e} to "
         f"{high:.0e}: {slow:.3g} to {fast:.3g} m/s relative to the air at size {size:.3g} m (nu = "
-        f"{AIR_KINEMATIC_VISCOSITY:.1e} m^2/s); a run outside that range reads a different coefficient"
+        f"{AIR_KINEMATIC_VISCOSITY:.1e} m^2/s); a run outside that range reads a different coefficient; the drag "
+        "acts at the centre of mass (no aerodynamic torque)"
     )
 
 
@@ -167,12 +170,16 @@ def environment_entries(design: Design) -> dict[str, Any]:
 
 
 def missing_density(design: Design) -> list[str]:
-    """DES-048: drag data without the environment's air density is a build error naming each owner."""
+    """DES-048: drag data or a wind without the environment's air density is a build error naming each owner."""
     if design.environment.air_density is not None:
         return []
+    out: list[str] = []
+    if design.environment.wind is not None:
+        out.append("environment: wind is stated but no air_density (DES-048): the wind acts only through drag")
     owners = [f"body '{body.name}'" for body in design.bodies if body.drag is not None]
     owners += [f"rope '{rope.name}'" for rope in design.ropes if rope.drag is not None]
-    return [f"{owner} declares drag but the environment states no air_density (DES-048)" for owner in owners]
+    out += [f"{owner} declares drag but the environment states no air_density (DES-048)" for owner in owners]
+    return out
 
 
 def payload_drag(edge: float) -> dict[str, Any]:
@@ -184,3 +191,18 @@ def payload_drag(edge: float) -> dict[str, Any]:
         "face_areas": [face, face, face],
         "orientation": [1.0, 0.0, 0.0, 0.0],
     }
+
+
+def payload_note(name: str, edge: float) -> str:
+    """The run's note line for a case payload given box drag (BLD-036, BLD-042). The builder does not know the case's
+    speeds, so the note states the coefficient's speed range alone."""
+    low, high = REYNOLDS_RANGES["box"]
+    slow, fast = speed_range("box", edge)
+    return (
+        f"payload '{name}': box drag, coefficient {DEFAULT_COEFFICIENTS['box']:.3g} for every direction (the face-on "
+        f"cube's, BLD-042, proposed), projected area (abs(u_x) + abs(u_y) + abs(u_z)) a^2 for edge a = {edge:.3g} m, "
+        f"at the centre of mass (no aerodynamic torque); the coefficient holds for Reynolds number {low:.0e} to "
+        f"{high:.0e}, {slow:.3g} to {fast:.3g} m/s relative to the air (nu = {AIR_KINEMATIC_VISCOSITY:.1e} m^2/s): a "
+        "slower or faster payload reads a different coefficient; `drag: none` in the case's payload turns it off "
+        "(BLD-036)"
+    )

@@ -13,7 +13,8 @@ namespace mechsim::engine {
 // Law. A body or rope segment with drag data feels F = -c abs(u) u at its reference point, c = (1/2) rho C_d A, u the
 // point's velocity relative to the air (u = v - w, w the model's uniform wind; still air is w = 0) and rho the
 // model's air density. A body's reference point is its centre of mass and v the com's world velocity, J v with J the
-// point Jacobian (so a Free body's body-frame velocity coordinates enter only through J, whatever its spin).
+// point Jacobian (so a Free body's body-frame velocity coordinates enter only through J, whatever its spin). The
+// force acts at the com: no aerodynamic torque (no moment about the com, no rotational damping by the air).
 //
 // Implicit form. The step freezes the magnitude at the start: F = -k (J v_end - w), k = c(A(u_s)) abs(u_s), u_s the
 // start-of-step relative velocity. It adds k J^T J to D and -k J^T u_s to f, the form of joint friction (ENG-014) and

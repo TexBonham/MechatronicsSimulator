@@ -19,6 +19,7 @@ from mechsim.design.schema import Design, Rope, shipped_materials
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.translate import element_kinds, translate
 from mechsim.physics.neutral import PhysicsModel
+from mechsim.testing.schema import Payload as CasePayload
 from tests.unit.test_builder_support import PENDULUM, filled_gantry, gantry_data
 
 NU = 1.5e-5
@@ -161,7 +162,7 @@ def test_bld_042() -> None:
     assert _drag_notes(notes) == [
         "body 'link': drag coefficient 1.2 (cylinder, BLD-042) holds for Reynolds number 1e+03 to 2e+05: 0.75 to 150 "
         "m/s relative to the air at size 0.02 m (nu = 1.5e-05 m^2/s); a run outside that range reads a different "
-        "coefficient"
+        "coefficient; the drag acts at the centre of mass (no aerodynamic torque)"
     ]
     assert "drag" in element_kinds(model)
 
@@ -276,6 +277,61 @@ def test_bld_042_case_payload_takes_its_box_drag() -> None:
     assert drag.face_areas == (PAYLOAD_EDGE**2,) * 3
     still, _ = _physics(_pendulum_data())
     assert with_payload(still, "payload", "link", 1.0).bodies[-1].drag is None
+    assert with_payload(windy, "payload", "link", 1.0, drag=False).bodies[-1].drag is None
+    assert with_payload(windy, "payload", "link", 1.0, fixed=True, drag=False).bodies[-1].drag is None
+
+
+@pytest.mark.req("BLD-036")
+@pytest.mark.req("BLD-042")
+def test_bld_036_payload_drag_note_and_opt_out() -> None:
+    """The payload's drag is visible and controllable: one note line with the coefficient, the area rule, the com
+    (no aerodynamic torque) and the speed range Re nu / a = 1e4 * 1.5e-5 / 0.1 = 1.5 to 1e6 * 1.5e-5 / 0.1 = 150 m/s
+    (the range alone: the builder does not know the case's speeds); the case opts out with `drag: none`, only on an
+    attached payload."""
+    note = drag_build.payload_note("load", PAYLOAD_EDGE)
+    assert note.startswith("payload 'load': box drag, coefficient 1.05 for every direction")
+    assert "(abs(u_x) + abs(u_y) + abs(u_z)) a^2 for edge a = 0.1 m" in note
+    assert "no aerodynamic torque" in note
+    assert "1.5 to 150 m/s" in note
+    assert "`drag: none`" in note
+    assert drag_build.speed_range("box", PAYLOAD_EDGE) == pytest.approx((1.5, 150.0), rel=1e-12)
+    attached = CasePayload.model_validate({"attached": True, "body": "link", "mass": "1 kg", "drag": "none"})
+    assert attached.drag == "none"
+    assert CasePayload.model_validate({"attached": True, "body": "link", "mass": "1 kg"}).drag is None
+    for bad in (
+        {"attached": True, "body": "link", "mass": "1 kg", "drag": "box"},
+        {"attached": False, "drag": "none"},
+    ):
+        with pytest.raises(ValidationError):
+            CasePayload.model_validate(bad)
+
+
+@pytest.mark.req("BLD-042")
+def test_bld_042_payload_rope_drag_failures_and_notes_are_kept() -> None:
+    """A rope ending at a case payload takes the same drag path as the others: its default-coefficient note is in the
+    build's notes, and a part without a diameter is a build error naming the rope and the part."""
+    hung = build(_rope_data({}, to={"payload": "payload"}), default_registry(), shipped_materials())
+    assert any(note.startswith("rope 'test_rope': drag coefficient 1.2 (rope") for note in hung.notes)
+    registry = default_registry()
+    values = registry.part("rope_1_16in_7x19_304").values
+    diameter = values.pop("diameter")
+    try:
+        with pytest.raises(BuildError) as raised:
+            build(_rope_data({}, to={"payload": "payload"}), registry, shipped_materials())
+    finally:
+        values["diameter"] = diameter
+    assert raised.value.failures == [
+        "rope 'test_rope': drag needs the part's diameter (LIB-020) and part 'rope_1_16in_7x19_304' states none"
+    ]
+
+
+@pytest.mark.req("DES-048")
+def test_des_048_wind_without_air_density_is_a_build_error() -> None:
+    """A wind acts only through drag: stated without an air density it is a build error naming the field, never
+    silently dropped."""
+    assert _failures(_pendulum_data(wind=["1 m/s", "0 m/s", "0 m/s"])) == [
+        "environment: wind is stated but no air_density (DES-048): the wind acts only through drag"
+    ]
 
 
 # ===== Neutral model and translation (ENG-053) ===========================

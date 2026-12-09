@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -428,6 +430,28 @@ eng::Drag parse_drag(const json::Value& d, const std::string& body) {
     return drag;
 }
 
+// ENG-054 limit: the static start refuses a stiff rope under a side load (its geometric stiffness T / d reads within
+// the difference noise), so a rope's drag in a wind is refused by name here rather than as "no stiffness holds it".
+void refuse_static_start_rope_drag(const eng::MultibodyModel& model, const eng::Rope& rope, std::size_t index,
+                                   bool static_start) {
+    if (!static_start || !(rope.drag_coefficient > 0.0) || model.wind.isZero(0.0)) {
+        return;
+    }
+    const auto label = [&model](Eigen::Index body) {
+        if (body < 0) {
+            return std::string("world");
+        }
+        return "body '" + model.bodies[static_cast<std::size_t>(body)].name + "'";
+    };
+    std::ostringstream wind;
+    wind << std::setprecision(17) << "(" << model.wind.x() << ", " << model.wind.y() << ", " << model.wind.z()
+         << ") m/s";
+    throw AdapterError(0, "load: rope " + std::to_string(index) + " (from " + label(rope.from_body) + " to " +
+                              label(rope.to_body) + ") has air drag in the wind " + wind.str() +
+                              " and the run requests a static start: the static start does not hold a rope under a "
+                              "side load (ENG-054); drop the static start, the wind or the rope's drag (ENG-053)");
+}
+
 void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
     for (const json::Value& b : doc.at("bodies").array("bodies")) {
         eng::Body body;
@@ -721,6 +745,7 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                     rope.drag_coefficient = r.at("drag_coefficient").number("rope drag_coefficient");
                     rope.diameter = r.at("diameter").number("rope diameter");
                 }
+                refuse_static_start_rope_drag(model, rope, model.ropes.size(), e->static_start->requested);
                 const Eigen::Vector3d from_world = world(rope.from_body, rope.from_point);
                 const Eigen::Vector3d to_world = world(rope.to_body, rope.to_point);
                 eng::add_rope(model, rope, from_world, to_world);

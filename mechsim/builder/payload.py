@@ -21,7 +21,8 @@ would give the ENG-047 step response, at most 2 M g, under the taut-set rule of 
 to that point. The run never welds a rope payload.
 
 With the model's `air_density` stated (DES-048) the payload carries the drag of its box (BLD-042, `drag.payload_drag`:
-face areas PAYLOAD_EDGE^2, the box's default coefficient); without it, none.
+face areas PAYLOAD_EDGE^2, the box's default coefficient) unless `drag` is False (the case's `drag: none`, BLD-036);
+without an air density, none. The run notes it with `drag.payload_note`.
 """
 
 from __future__ import annotations
@@ -118,6 +119,7 @@ def with_payload(
     rope: Rope | None = None,
     starts: Mapping[str, float] | None = None,
     fitting_mass: float | None = None,
+    drag: bool = True,
 ) -> PhysicsModel:
     bodies = {body.name: body for body in model.bodies}
     if name in bodies:
@@ -131,7 +133,7 @@ def with_payload(
             raise BuildError(
                 [f"payload '{name}': rope '{rope.name}' needs a positive end fitting mass, got {fitting_mass}"]
             )
-        return _on_rope(model, name, carrier, mass, rope, starts, fitting_mass)
+        return _on_rope(model, name, carrier, mass, rope, starts, fitting_mass, drag)
     down = _down(model)
     origin, orientation = _pose(model, carrier)
     drop = _extent(bodies[carrier]) + PAYLOAD_EDGE / 2.0 + PAYLOAD_CLEARANCE
@@ -143,7 +145,7 @@ def with_payload(
         position = list(_q_rot(inverse, (drop * down[0], drop * down[1], drop * down[2])))
         parent = carrier
         joint = {"name": f"{name}_fixed", "type": "fixed"}
-    body = _box(name, mass, bodies[carrier], parent, joint, position, model.air_density is not None)
+    body = _box(name, mass, bodies[carrier], parent, joint, position, drag and model.air_density is not None)
     data = json.loads(model.model_dump_json())
     data["bodies"] = [*data["bodies"], body]
     return PhysicsModel.model_validate(data)
@@ -178,6 +180,7 @@ def _on_rope(
     rope: Rope,
     starts: Mapping[str, float] | None,
     fitting_mass: float,
+    drag: bool,
 ) -> PhysicsModel:
     if rope.to_body != name:
         raise BuildError([f"payload '{name}': rope '{rope.name}' ends at '{rope.to_body}', not at this payload"])
@@ -212,7 +215,7 @@ def _on_rope(
         "world",
         {"name": f"{name}_free", "type": "free"},
         centre,
-        model.air_density is not None,
+        drag and model.air_density is not None,
     )
     data = json.loads(model.model_dump_json())
     data["bodies"] = [*data["bodies"], fitting, body]

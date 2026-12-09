@@ -347,7 +347,7 @@
     },
     "BodyDrag": {
       "additionalProperties": false,
-      "description": "Air drag data (DES-049): absent fields are derived by the builder from the body's one primitive shape (BLD-042);\nan explicit `drag_coefficient` or `reference_area` wins over the shape's. Needs the environment's air density.",
+      "description": "Air drag data (DES-049): absent fields are derived by the builder from the body's one primitive shape (BLD-042);\nan explicit `drag_coefficient` or `reference_area` wins over the shape's. Needs the environment's air density. The\ndefault coefficients and their Reynolds ranges are proposed; the owner confirms at the gate (ruling M4-5).",
       "properties": {
         "drag_coefficient": {
           "anyOf": [
@@ -2354,7 +2354,7 @@
     },
     "RopeDrag": {
       "additionalProperties": false,
-      "description": "Air drag data of a rope (DES-049): each segment in cross flow at the part's diameter (LIB-020); the coefficient\ndefaults per BLD-042.",
+      "description": "Air drag data of a rope (DES-049): each segment in cross flow at the part's diameter (LIB-020); the coefficient\ndefaults per BLD-042 to 1.2, proposed; the owner confirms at the gate (ruling M4-5).",
       "properties": {
         "drag_coefficient": {
           "anyOf": [

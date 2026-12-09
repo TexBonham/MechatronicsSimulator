@@ -1151,14 +1151,15 @@ def _ropes(design: Design, registry: Registry, collector: Collector) -> list[dic
     return out
 
 
-def payload_ropes(design: Design, registry: Registry) -> tuple[Rope, ...]:
-    """The neutral rope of each design rope ending at a case payload, for the run to hang its payload on (BLD-032)."""
+def payload_ropes(design: Design, registry: Registry, collector: Collector) -> tuple[Rope, ...]:
+    """The neutral rope of each design rope ending at a case payload, for the run to hang its payload on (BLD-032);
+    its drag failures and notes go to `collector` (BLD-042)."""
     out: list[Rope] = []
     for rope in design.ropes:
         values = registry.part(rope.part).values
         element = structure.payload_rope_element(rope, values)
         if element is not None:
-            element.update(drag.rope_drag(rope, values, [], []))
+            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
             out.append(Rope.model_validate(element))
     return tuple(out)
 
