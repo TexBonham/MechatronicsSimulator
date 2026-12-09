@@ -783,7 +783,8 @@ TEST_CASE("a shaft leaving rest under a constant torque loses exactly its stated
         const double ratio = rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio;
         REQUIRE(ratio <= 1.0 + 1e-9);
         REQUIRE(rig.provider.outputs().rope_passes == 2);
-        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_force_change <= 1e-12);
+        const TransmissionOutput& out = rig.provider.outputs().transmissions.at(0);
+        REQUIRE(out.efficiency_loss_error <= 1e-12 * out.efficiency_loss_energy);
         if (k == 1 || k == 2 || k == 10 || k == 100) {
             REQUIRE(close(rig.state.v[0], k * rate, 1e-9));
         }
@@ -804,7 +805,7 @@ TEST_CASE("a shaft loaded below its efficiency loss creeps at omega_s tau / L", 
         REQUIRE(rig.state.v[0] < omega_s);
         REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio < 1.0);
         REQUIRE(rig.provider.outputs().rope_passes == 1);
-        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_force_change == 0.0);
+        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_loss_energy == 0.0);
     }
     REQUIRE(close(rig.state.v[0], 0.5 * omega_s, 1e-9));
 }
@@ -942,10 +943,11 @@ TEST_CASE("a shaft driving a compliant belt to a loaded mass pays the loss withi
     //   T omega' h - F_ext x'' h - dKE - dPE - (1/2) dv^T M dv - (1/2) k dE^2 = L_start abs(omega') h
     // exactly (PE = k E^2 / 2, E = n theta - x the stretch, (1/2) k dE^2 the scheme's elastic term), with L_start =
     // (1 / eta_f - 1) n abs(F_start) the loss the re-solve froze at the step's start force (the shaft drives: P < 0).
-    // The loss at the true force over the step lies between the start and end values, so against L_end = beta n
-    // abs(F_end) the balance differs by at most beta n abs(F_end - F_start) abs(omega') h per step: summed, the bound
-    // the engine's efficiency_force_change states. Asserted: the exact identity per step to 1e-9 of the drive work, and
-    // the sum against the end-force loss within the summed force-change bound.
+    // The engine publishes per step E_k = L_start abs(omega') h (the row never binds here) and the bound B_k = beta n
+    // abs(F_end - F_start) abs(omega') h (transmission.hpp (iv)). Asserted: the identity per step to 1e-9 of the drive
+    // work, both published values per step against these hand formulas from the recorded forces and rates, and the
+    // sums; the run's B / E is printed (the force changes by up to a quarter of itself in a step, the energy bound is
+    // a few hundredths of a percent of the loss).
     const Transmission t = lossy_belt();
     MultibodyModel model;
     model.gravity = Eigen::Vector3d::Zero();
@@ -967,7 +969,8 @@ TEST_CASE("a shaft driving a compliant belt to a loaded mass pays the loss withi
     double balance = 0.0;
     double end_loss = 0.0;
     double bound = 0.0;
-    double largest_change = 0.0;
+    double published_energy = 0.0;
+    double published_error = 0.0;
     for (int k = 0; k < 200; ++k) {
         const State before = state;
         provider.set_generalized_forces(Eigen::Vector2d(drive, -load));
@@ -983,18 +986,22 @@ TEST_CASE("a shaft driving a compliant belt to a loaded mass pays the loss withi
         const double kinetic = 0.5 * end_rate_j * (w * w - before.v[0] * before.v[0]) +
                                0.5 * (state.v[1] * state.v[1] - before.v[1] * before.v[1]);
         const double elastic = 0.5 * t.stiffness * (e1 * e1 - e0 * e0);
-        const double scheme = 0.5 * (end_rate_j * dv[0] * dv[0] + dv[1] * dv[1]) + 0.5 * t.stiffness * (e1 - e0) * (e1 - e0);
+        const double scheme =
+            0.5 * (end_rate_j * dv[0] * dv[0] + dv[1] * dv[1]) + 0.5 * t.stiffness * (e1 - e0) * (e1 - e0);
         const double paid = work - kinetic - elastic - scheme;
         REQUIRE(std::abs(paid - beta * n * std::abs(force) * w * h) <= 1e-9 * std::abs(drive * w * h));
         balance += paid;
         end_loss += beta * n * std::abs(out.force) * w * h;
         bound += beta * n * std::abs(out.force - force) * w * h;
-        largest_change = std::max(largest_change, out.efficiency_force_change);
-        REQUIRE(close(out.efficiency_force_change, std::abs(out.force - force) / std::abs(force), 1e-9));
+        REQUIRE(close(out.efficiency_loss_energy, beta * n * std::abs(force) * w * h, 1e-9));
+        REQUIRE(close(out.efficiency_loss_error, beta * n * std::abs(out.force - force) * w * h, 1e-9));
+        published_energy += out.efficiency_loss_energy;
+        published_error += out.efficiency_loss_error;
         force = out.force;
     }
-    std::printf("  coupled: loss paid %.12g J, at the end force %.12g J, bound %.6g J, largest force change %.4g\n",
-                balance, end_loss, bound, largest_change);
-    REQUIRE(largest_change > 0.0);
-    REQUIRE(std::abs(balance - end_loss) <= bound * (1.0 + 1e-9));
+    std::printf("  coupled: loss paid %.12g J (published %.12g), end force %.12g J, B %.6g J, B / E %.6g\n", balance,
+                published_energy, end_loss, bound, bound / balance);
+    REQUIRE(close(published_energy, balance, 1e-9));
+    REQUIRE(close(published_error, bound, 1e-9));
+    REQUIRE(bound > 0.0);
 }

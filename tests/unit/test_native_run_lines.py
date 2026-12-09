@@ -18,7 +18,7 @@ from mechsim import _core as core
 from mechsim.builder.structure import chain_layout
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import (
-    EFFICIENCY_FORCE_CHANGE_LIMIT,
+    EFFICIENCY_LOSS_ERROR_LIMIT,
     MODE_RESOLUTION,
     SLIP_VELOCITY,
     driven_mode_lines,
@@ -230,20 +230,26 @@ def _efficiency_record(efficiency: float, ticks: int = 30) -> list[tuple[int, fl
 
 
 @pytest.mark.req("ENG-056", "PHY-031")
-def test_a_belt_released_from_rest_states_its_largest_force_change_once() -> None:
-    # The release unloads the belt within a few steps, so a re-solved step sees its coupling force change by more than
-    # the limit: one line per transmission and run with the largest change and its time, inside the run. The value
-    # against its derivation is the engine adapter's test; here the record reaches the line through the binding.
+def test_a_belt_released_from_rest_states_its_loss_energy_bound_once() -> None:
+    # The release unloads the belt while the shaft spins up, so the summed bound B exceeds 0.05 of the loss energy E:
+    # one line, with both in joules and their ratio. The values against their derivation are the engine adapter's.
     values = _efficiency_record(0.95)
     assert len(values) == 1
-    index, change, time = values[0]
+    index, error, energy = values[0]
     assert index == 0
-    assert change > EFFICIENCY_FORCE_CHANGE_LIMIT
-    assert 0.0 < time <= 30 * H
+    assert energy > 0.0
+    assert error > EFFICIENCY_LOSS_ERROR_LIMIT * energy
     (line,) = efficiency_damping_lines(_driven_model(_belt(0.95), (0.0, 1.0, 0.0)), values)
-    assert line.startswith("transmission 'belt': efficiency loss taken at the step's start coupling force")
-    assert f"changed by up to {change:.4g} of itself within one step, at t = {time:.6g} s" in line
-    assert "flagged above 0.1" in line
+    assert line.startswith("transmission 'belt': efficiency loss taken at each step's start coupling force")
+    assert f"loss energy {energy:.6g} J from the evaluation start, wrong by at most {error:.6g} J" in line
+    assert f"({error / energy:.4g} of it;" in line
+
+
+@pytest.mark.req("ENG-056", "PHY-031")
+def test_a_bound_within_the_limit_states_no_line() -> None:
+    model = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
+    assert efficiency_damping_lines(model, [(0, 0.05, 1.0)]) == ()
+    assert len(efficiency_damping_lines(model, [(0, 0.0501, 1.0)])) == 1
 
 
 @pytest.mark.req("PHY-031")

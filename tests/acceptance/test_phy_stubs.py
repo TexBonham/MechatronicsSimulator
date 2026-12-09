@@ -409,19 +409,11 @@ def test_differential_rules_per_dimension() -> None:
 
 @pytest.mark.req("PHY-031", "ENG-056")
 @pytest.mark.long_run
-def test_g7_on_native_states_the_efficiency_force_change_once(case_runs: CaseRuns) -> None:
+def test_g7_on_native_states_no_efficiency_loss_line(case_runs: CaseRuns) -> None:
     """G7 on native: the engine re-solves the efficiency loss at the step's end rate (ENG-056) at the start-of-step
-    coupling force; the run states, at most once per transmission, the largest relative change of that force within
-    a re-solved step above 0.1 from the case's evaluation start, with its time (PHY-031)."""
+    coupling force; summed from the case's evaluation start, the bound on the loss energy that start force costs
+    stays within 0.05 of the loss energy on every belt, so the run states no efficiency line (PHY-031)."""
     result, driver = case_runs.get(ROOT / "test_cases" / "gantry" / "G7.yaml")
     assert result.report is not None
     assert not result.report.errored, result.report.error
-    lines = [line for line in driver.approximations if "efficiency loss taken at the step's start" in line]
-    for name in ("x_belt", "y_belt", "lift_belt"):
-        assert len([line for line in lines if line.startswith(f"transmission '{name}':")]) <= 1
-    for line in lines:
-        print(line)
-        found = re.search(r"changed by up to ([0-9.e+-]+) of itself within one step, at t = ([0-9.e+-]+) s", line)
-        assert found is not None
-        assert float(found.group(1)) > 0.1
-        assert float(found.group(2)) >= 1.0
+    assert [line for line in driver.approximations if "efficiency loss taken" in line] == []

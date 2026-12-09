@@ -85,11 +85,17 @@ namespace mechsim::engine {
 //       lambda / (h L) in [0, 1] for a re-solved transmission, r for one that stands (r of the final solve: for a
 //       transmission standing while another one re-solves the coupling can move its end rate, so no bound is claimed
 //       there), 0 without efficiency damping at the start.
-//       Force change: L is frozen at the start force F_0; over the step the force moves to F_1, and the loss at the
-//       true force differs by at most beta n abs(F_1 - F_0) abs(omega') h per step (between the end values for a
-//       force monotone over the step). Published as TransmissionOutput::efficiency_force_change = abs(F_1 - F_0) /
-//       max(abs(F_0), k efficiency_force_floor) for a re-solved transmission (0 otherwise); the native adapter states
-//       the run's largest above 0.1 from the evaluation start (PHY-031).
+//       Loss energy and its bound. A re-solved step applies the loss impulse h L - lambda (lambda the stop row's) at
+//       the end rate: energy E_k = (h L - lambda) abs(omega') = (1 - lambda / (h L)) L h abs(omega'), published as
+//       TransmissionOutput::efficiency_loss_energy. L = beta n abs(F_0) is frozen at the start force F_0 while the
+//       coupling force moves to F_1 over the step; the scheme's force is affine in the state within the step (K
+//       linear), so on the step's straight path the force lies between F_0 and F_1 and the loss torque the stated
+//       efficiency asks for, beta n abs(F), differs from L by at most beta n abs(F_1 - F_0). At the end rate, over h,
+//       the loss energy is therefore wrong by at most B_k = beta n abs(F_1 - F_0) abs(omega') h = L abs(F_1 - F_0) /
+//       abs(F_0) abs(omega') h (no floor: L = 0 when F_0 = 0, so such a step is never re-solved), published as
+//       efficiency_loss_error. The native adapter sums both per transmission from the evaluation start and states the
+//       sums when B > 0.05 E (PHY-031): a relative force change is large exactly where the force, and so the loss, is
+//       near zero, so the energy sum weighs it as it matters.
 //       Cost: a re-solved step is two solves (each with its rope taut-set passes); on G3 51.7 percent of the steps
 //       re-solve (12 922 of 25 000), since any loaded shaft above omega_s whose rate changes by more than 1e-9 does.
 //
@@ -165,10 +171,11 @@ struct TransmissionOutput {
     // step re-solved it as a torque, abs(omega_end) / max(abs(omega_start), omega_s) when the frozen damping stood; 0
     // when the step started with no efficiency damping; step() only.
     double efficiency_damping_ratio = 0.0;
-    // E9 (iv): in a step that re-solved this transmission, abs(F_end - F_start) / max(abs(F_start), k
-    // efficiency_force_floor), the change of the coupling force the loss L = beta n abs(F_start) was frozen at; 0
-    // otherwise; step() only.
-    double efficiency_force_change = 0.0;
+    // E9 (iv): in a step that re-solved this transmission, the loss energy applied, (h L - lambda) abs(omega_end) J,
+    // and the most it can be wrong because L used the start force, beta n abs(F_end - F_start) abs(omega_end) h J;
+    // 0 otherwise; step() only.
+    double efficiency_loss_energy = 0.0;
+    double efficiency_loss_error = 0.0;
 };
 
 // Coupling at one state, with the linearization the provider adds to f, K and D.
@@ -194,10 +201,6 @@ void validate_transmission_parameters(const Transmission& transmission, Eigen::I
 // coupling's lossless shaft torque `lossless` = -n F: beta = 1 / eta_f - 1 when the shaft drives the load (lossless *
 // direction < 0), 1 - eta_b when the load drives the shaft (> 0), 0 when F = 0 (ENG-056, (iv) above).
 [[nodiscard]] double efficiency_loss(const Transmission& transmission, double lossless, double direction);
-
-// The floor of TransmissionOutput::efficiency_force_change, as a stretch: the coupling force k times the engine's 1e-6 m
-// position resolution (the drift threshold), below which a relative force change is not meaningful.
-inline constexpr double efficiency_force_floor = 1e-6;
 
 // The band of (iv): a pass-1 rate ratio abs(omega_end) / max(abs(omega_start), omega_s) within this of 1 stands.
 inline constexpr double efficiency_ratio_band = 1e-9;

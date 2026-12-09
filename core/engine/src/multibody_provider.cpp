@@ -2622,10 +2622,12 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         if (at(loss_torque_, i).active) {
             TransmissionOutput& out = at(outputs_.transmissions, i);
             out.efficiency_damping_ratio = at(realised, i);
-            const double floor = efficiency_force_floor * at(model_.transmissions, i).stiffness;
+            const LossTorque& loss = at(loss_torque_, i);
             const double start_force = at(start_lossless, i) / -output_per_input(at(model_.transmissions, i));
-            out.efficiency_force_change =
-                std::abs(out.force - start_force) / std::max(std::abs(start_force), floor);
+            const double rate = std::abs(state.v[at(v_offset_, at(model_.transmissions, i).input_body)]);
+            out.efficiency_loss_energy = at(realised, i) * loss.loss * h * rate;
+            out.efficiency_loss_error =
+                loss.loss * std::abs(out.force - start_force) / std::abs(start_force) * rate * h;
             continue;
         }
         if (at(efficiency_damped, i) == 0) {

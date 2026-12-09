@@ -75,8 +75,9 @@ when any transmission damped at the start ends pass 1 with |omega| >= omega_s an
 start), no c, and a stop row s omega >= 0 with 0 <= lambda <= L h after the lock rows (`loss_rows_`, `loss_torque_`
 active only in step()); otherwise pass 1 bit for bit. `TransmissionOutput::efficiency_damping_ratio` = 1 - lambda /
 (L h) when re-solved, abs(omega_end) / max(abs(omega_start), omega_s) when it stands (0 without damping at the start).
-`efficiency_force_change` = abs(F_end - F_start) / max(abs(F_start), k `efficiency_force_floor` 1e-6 m) on re-solved
-steps (L is frozen at F_start). `outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step;
+`efficiency_loss_energy` = (h L - lambda) abs(omega_end) and `efficiency_loss_error` = beta n abs(F_end - F_start)
+abs(omega_end) h (J) on re-solved steps: the loss energy applied and its bound from L frozen at F_start (header (iv)).
+`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step;
 G3 re-solves 51.7 % of its steps (12 922 of 25 000).
 Self-locking screw (ruling 48): `lock_rows_` from `evaluate` (transmission order), scalar row s omega >= 0 after the
 limit rows in `solve_constraints`, absent when the shaft's own torque T (tau, body wrenches, drive and model joint

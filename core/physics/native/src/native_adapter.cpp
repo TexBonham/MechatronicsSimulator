@@ -354,7 +354,7 @@ struct NativeAdapter::Engine {
     std::vector<Eigen::Index> node_bodies;  // member chain bodies, published after the neutral bodies, in order
     std::vector<kernel::JointDrive> previous_drives;  // last tick's enabled drives: joint, end rest, K, D
     std::shared_ptr<DrivenSchemeDecayRecord> scheme_decay;       // joint order, largest over the run
-    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, force change above the limit (E9)
+    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, sums (E9)
     std::shared_ptr<CarriedRecord> carried;                      // per member, deflection and lag (ENG-052)
 };
 
@@ -1022,10 +1022,12 @@ void NativeAdapter::keep_scheme_decay(Engine& e) {
 }
 
 void NativeAdapter::keep_efficiency_damping(Engine& e) {
+    if (e.state.t < e.provider->config().carried_evaluation_start) {
+        return;
+    }
     const std::vector<eng::TransmissionOutput>& out = e.provider->outputs().transmissions;
     for (std::size_t t = 0; t < out.size(); ++t) {
-        const double ratio = out[t].efficiency_force_change;
-        if (!(ratio > kEfficiencyForceChangeLimit) || e.state.t < e.provider->config().carried_evaluation_start) {
+        if (out[t].efficiency_loss_energy == 0.0 && out[t].efficiency_loss_error == 0.0) {
             continue;
         }
         std::vector<EfficiencyDamping>& kept = e.efficiency_damping->values;
@@ -1033,10 +1035,8 @@ void NativeAdapter::keep_efficiency_damping(Engine& e) {
         if (at == kept.end() || at->transmission != t) {
             at = kept.insert(at, EfficiencyDamping{t, 0.0, 0.0});
         }
-        if (ratio > at->ratio) {
-            at->ratio = ratio;
-            at->time = e.state.t;
-        }
+        at->error += out[t].efficiency_loss_error;
+        at->energy += out[t].efficiency_loss_energy;
     }
 }
 
