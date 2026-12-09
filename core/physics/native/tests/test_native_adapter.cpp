@@ -2335,7 +2335,7 @@ TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
     CHECK_THROWS_AS(load(adapter, doc), AdapterError);
 }
 
-TEST_CASE("native adapter: a static start refuses a rope's drag in a wind by name", "[ENG-053][ENG-054]") {
+TEST_CASE("native adapter: a static start refuses a rope's or its hung body's drag in a wind by name", "[ENG-053][ENG-054]") {
     // ENG-054's limit: the static start does not hold a stiff rope under a side load, so a rope with drag in a wind
     // under a static start is refused at load, naming the rope and the wind (invariant 7), not left to the solve's
     // generic "no stiffness holds it". Still air, no request, or no rope drag: the document loads.
@@ -2372,6 +2372,27 @@ TEST_CASE("native adapter: a static start refuses a rope's drag in a wind by nam
             CHECK(what.find("rope 0 (from body 'fitting' to body 'load')") != std::string::npos);
             CHECK(what.find("wind (0.5, 0, 0) m/s") != std::string::npos);
             CHECK(what.find("static start") != std::string::npos);
+        }
+    }
+    {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        doc.bodies[1] = body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]");
+        doc.bodies[1].insert(doc.bodies[1].size() - 1,
+                             R"(, "drag": {"shape": "area", "coefficient": 1.05, "area": 0.01, )"
+                             R"("orientation": [1, 0, 0, 0]})");
+        doc.static_start = "true";
+        std::string text = doc.text();
+        text.pop_back();
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, text + R"(, "air_density": 1.2, "wind": [10, 0, 0]})");
+            FAIL("a rope-hung body's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load') has a hung body with air drag ('load') in "
+                            "the wind (10, 0, 0) m/s") != std::string::npos);
         }
     }
     for (const auto& [requested, wind, rope_drag] :

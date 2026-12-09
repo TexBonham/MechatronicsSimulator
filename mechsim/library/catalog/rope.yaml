@@ -79,7 +79,7 @@ parts:
       breaking_tension: "5 kN"
       rest_length: "0.3 m"
       end_fitting_mass: "1 g"
-      # The part's nominal size, proposed; the owner confirms at the gate (ruling M4-5).
+      # The part's nominal size, proposed, placeholder, not sourced; the owner confirms at the gate (ruling M4-5).
       diameter: "3 mm"
     placeholders: [axial_stiffness, damping, mass_per_length, breaking_tension, rest_length, end_fitting_mass, diameter]
   - name: rope_1_16in_7x19_304

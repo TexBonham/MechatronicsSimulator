@@ -740,7 +740,8 @@ class CatalogPartReference(_Strict):
 class BodyDrag(_Strict):
     """Air drag data (DES-049): absent fields are derived by the builder from the body's one primitive shape (BLD-042);
     an explicit `drag_coefficient` or `reference_area` wins over the shape's. Needs the environment's air density. The
-    default coefficients and their Reynolds ranges are proposed; the owner confirms at the gate (ruling M4-5)."""
+    default coefficients (sphere 0.47, box 1.05, cylinder 1.2), their Reynolds ranges and the air's kinematic viscosity
+    1.5e-5 m^2/s are proposed, placeholder, not sourced; the owner confirms at the gate (ruling M4-5)."""
 
     drag_coefficient: Fraction | None = None
     reference_area: Area | None = None
@@ -754,7 +755,8 @@ class BodyDrag(_Strict):
 
 class RopeDrag(_Strict):
     """Air drag data of a rope (DES-049): each segment in cross flow at the part's diameter (LIB-020); the coefficient
-    defaults per BLD-042 to 1.2, proposed; the owner confirms at the gate (ruling M4-5)."""
+    defaults per BLD-042 to 1.2 (Reynolds number 1e3 to 2e5, nu 1.5e-5 m^2/s), proposed, placeholder, not sourced;
+    the owner confirms at the gate (ruling M4-5)."""
 
     drag_coefficient: Fraction | None = None
 

@@ -8,9 +8,9 @@ default. Default coefficients (BLD-042): sphere 0.47, box 1.05 (the face-on cube
 1.2 (long cylinder in cross flow); a rope segment 1.2 (a cylinder of the part's diameter in cross flow). Each derived
 coefficient gets a note giving the relative air speed range where it holds at the body's size: v = Re nu / L, nu =
 1.5e-5 m^2/s (air near 20 C), L the shape's size (sphere and cylinder the diameter, box its longest edge, a scalar area
-its square root), Re the range below. The coefficients, the Reynolds ranges, the rope's 1.2 and nu are proposed; the
-owner confirms at the gate (ruling M4-5; candidate sources, not read, in `docs/gantry-team-inputs.md`). The drag acts at
-the centre of mass: no aerodynamic torque.
+its square root), Re the range below. The coefficients, the Reynolds ranges, the rope's 1.2 and nu are proposed,
+placeholder, not sourced; the owner confirms at the gate (ruling M4-5; candidate sources, not read, in
+`docs/gantry-team-inputs.md`). The drag acts at the centre of mass: no aerodynamic torque.
 
 The case payload (BLD-036) is a box of edge `payload.PAYLOAD_EDGE`: with the model's air density stated it gets the
 box's drag the same way (`payload_drag`, its note `payload_note`) unless the case's payload declares `drag: none`.
@@ -56,10 +56,10 @@ def _note(owner: str, kind: str, coefficient: float, size: float) -> str:
     low, high = REYNOLDS_RANGES[kind]
     slow, fast = speed_range(kind, size)
     return (
-        f"{owner}: drag coefficient {coefficient:.3g} ({kind}, BLD-042) holds for Reynolds number {low:.0e} to "
-        f"{high:.0e}: {slow:.3g} to {fast:.3g} m/s relative to the air at size {size:.3g} m (nu = "
-        f"{AIR_KINEMATIC_VISCOSITY:.1e} m^2/s); a run outside that range reads a different coefficient; the drag "
-        "acts at the centre of mass (no aerodynamic torque)"
+        f"{owner}: drag coefficient {coefficient:.3g} ({kind}, BLD-042; placeholder, not sourced) holds for Reynolds "
+        f"number {low:.0e} to {high:.0e}: {slow:.3g} to {fast:.3g} m/s relative to the air at size {size:.3g} m (nu = "
+        f"{AIR_KINEMATIC_VISCOSITY:.1e} m^2/s; the range and nu placeholder, not sourced); a run outside that range "
+        "reads a different coefficient; the drag acts at the centre of mass (no aerodynamic torque)"
     )
 
 
@@ -200,9 +200,9 @@ def payload_note(name: str, edge: float) -> str:
     slow, fast = speed_range("box", edge)
     return (
         f"payload '{name}': box drag, coefficient {DEFAULT_COEFFICIENTS['box']:.3g} for every direction (the face-on "
-        f"cube's, BLD-042, proposed), projected area (abs(u_x) + abs(u_y) + abs(u_z)) a^2 for edge a = {edge:.3g} m, "
-        f"at the centre of mass (no aerodynamic torque); the coefficient holds for Reynolds number {low:.0e} to "
-        f"{high:.0e}, {slow:.3g} to {fast:.3g} m/s relative to the air (nu = {AIR_KINEMATIC_VISCOSITY:.1e} m^2/s): a "
-        "slower or faster payload reads a different coefficient; `drag: none` in the case's payload turns it off "
-        "(BLD-036)"
+        "cube's, BLD-042; placeholder, not sourced), projected area (abs(u_x) + abs(u_y) + abs(u_z)) a^2 for edge "
+        f"a = {edge:.3g} m, at the centre of mass (no aerodynamic torque); the coefficient holds for Reynolds number "
+        f"{low:.0e} to {high:.0e}, {slow:.3g} to {fast:.3g} m/s relative to the air (nu = "
+        f"{AIR_KINEMATIC_VISCOSITY:.1e} m^2/s; the range and nu placeholder, not sourced): a slower or faster payload "
+        "reads a different coefficient; `drag: none` in the case's payload turns it off (BLD-036)"
     )

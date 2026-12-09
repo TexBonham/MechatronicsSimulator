@@ -431,10 +431,26 @@ eng::Drag parse_drag(const json::Value& d, const std::string& body) {
 }
 
 // ENG-054 limit: the static start refuses a stiff rope under a side load (its geometric stiffness T / d reads within
-// the difference noise), so a rope's drag in a wind is refused by name here rather than as "no stiffness holds it".
+// the difference noise), so drag in a wind on a rope or a body it hangs is refused by name here rather than as "no
+// stiffness holds it".
 void refuse_static_start_rope_drag(const eng::MultibodyModel& model, const eng::Rope& rope, std::size_t index,
                                    bool static_start) {
-    if (!static_start || !(rope.drag_coefficient > 0.0) || model.wind.isZero(0.0)) {
+    if (!static_start || model.wind.isZero(0.0)) {
+        return;
+    }
+    std::string what;
+    if (rope.drag_coefficient > 0.0) {
+        what = "air drag";
+    }
+    for (const Eigen::Index end : {rope.from_body, rope.to_body}) {
+        if (end >= 0 && model.bodies[static_cast<std::size_t>(end)].drag.shape != eng::DragShape::None) {
+            if (!what.empty()) {
+                what += " and ";
+            }
+            what += "a hung body with air drag ('" + model.bodies[static_cast<std::size_t>(end)].name + "')";
+        }
+    }
+    if (what.empty()) {
         return;
     }
     const auto label = [&model](Eigen::Index body) {
@@ -447,7 +463,7 @@ void refuse_static_start_rope_drag(const eng::MultibodyModel& model, const eng::
     wind << std::setprecision(17) << "(" << model.wind.x() << ", " << model.wind.y() << ", " << model.wind.z()
          << ") m/s";
     throw AdapterError(0, "load: rope " + std::to_string(index) + " (from " + label(rope.from_body) + " to " +
-                              label(rope.to_body) + ") has air drag in the wind " + wind.str() +
+                              label(rope.to_body) + ") has " + what + " in the wind " + wind.str() +
                               " and the run requests a static start: the static start does not hold a rope under a "
                               "side load (ENG-054); drop the static start, the wind or the rope's drag (ENG-053)");
 }

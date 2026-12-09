@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,6 +20,8 @@ from mechsim.design.schema import Design, Rope, shipped_materials
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.translate import element_kinds, translate
 from mechsim.physics.neutral import PhysicsModel
+from mechsim.testing.core_driver import CoreDriver, core_builder
+from mechsim.testing.runner import Services, run_case
 from mechsim.testing.schema import Payload as CasePayload
 from tests.unit.test_builder_support import PENDULUM, filled_gantry, gantry_data
 
@@ -160,9 +163,10 @@ def test_bld_042() -> None:
     assert (drag.area, drag.radius, drag.face_areas) == (None, None, None)
     assert drag_build.speed_range("cylinder", 0.02) == pytest.approx((1e3 * NU / 0.02, 2e5 * NU / 0.02), rel=1e-15)
     assert _drag_notes(notes) == [
-        "body 'link': drag coefficient 1.2 (cylinder, BLD-042) holds for Reynolds number 1e+03 to 2e+05: 0.75 to 150 "
-        "m/s relative to the air at size 0.02 m (nu = 1.5e-05 m^2/s); a run outside that range reads a different "
-        "coefficient; the drag acts at the centre of mass (no aerodynamic torque)"
+        "body 'link': drag coefficient 1.2 (cylinder, BLD-042; placeholder, not sourced) holds for Reynolds number "
+        "1e+03 to 2e+05: 0.75 to 150 m/s relative to the air at size 0.02 m (nu = 1.5e-05 m^2/s; the range and nu "
+        "placeholder, not sourced); a run outside that range reads a different coefficient; the drag acts at the "
+        "centre of mass (no aerodynamic torque)"
     ]
     assert "drag" in element_kinds(model)
 
@@ -392,3 +396,59 @@ def test_translation_writes_drag_only_when_present() -> None:
     assert any(line.startswith("air drag on body 'link'") for line in translation.report)
     plain = PhysicsModel.model_validate(_neutral(None, None))
     assert not any("air drag" in line for line in translate(plain).report)
+
+
+_PAYLOAD_CASE = """id: D1
+title: Pendulum carrying a payload in still air
+design:
+  name: pendulum
+  version: 0.1.0
+seed: 0
+initial_state:
+  joints: []
+  payload:
+    attached: true
+    body: link
+    mass: 1 kg{drag}
+end:
+  at: 0.01 s
+  max_duration: 1 s
+criteria:
+  - name: period
+    check: value
+    quantity: joint:pivot.position
+    statistic: period
+    comparison: within
+    target: 1.1596536 s
+    relative_limit: 0.1 percent
+"""
+
+
+def _payload_run(tmp_path: Path, drag: str) -> Any:
+    designs = tmp_path / "designs"
+    (designs / "pendulum").mkdir(parents=True)
+    data = _pendulum_data(air_density="1.2 kg/m**3")
+    with (designs / "pendulum" / "design.yaml").open("w", encoding="utf-8") as stream:
+        YAML(typ="safe", pure=True).dump(data, stream)
+    case = tmp_path / "D1.yaml"
+    case.write_text(_PAYLOAD_CASE.format(drag=drag), encoding="utf-8")
+    services = Services(lambda: CoreDriver(designs_root=designs), core_builder, None, designs_root=designs)
+    result: Any = run_case(case, services, None)
+    assert result.report is not None, result.score.error
+    assert not result.report.errored, result.report.error
+    return result.report
+
+
+@pytest.mark.req("TST-049")
+@pytest.mark.req("BLD-036")
+def test_tst_049_the_case_payload_drag_line_and_its_opt_out(tmp_path: Path) -> None:
+    """Through the driver, with the design's air density stated: an attached payload carries its box drag (the
+    translation's approximation line for the body) and the run's notes hold its payload_note line; with `drag: none`
+    both are absent."""
+    expected = drag_build.payload_note("payload", PAYLOAD_EDGE)
+    dragged = _payload_run(tmp_path / "with", "")
+    assert expected in dragged.notes
+    assert any(line.startswith("air drag on body 'payload'") for line in dragged.approximations)
+    plain = _payload_run(tmp_path / "without", "\n    drag: none")
+    assert not any(line.startswith("payload 'payload': box drag") for line in plain.notes)
+    assert not any(line.startswith("air drag on body 'payload'") for line in plain.approximations)
