@@ -130,9 +130,6 @@ public:
                          DynamicsTerms& terms) const override;
     void bilateral_rows(double t, const Eigen::VectorXd& q, BilateralRows& rows) const override;
     [[nodiscard]] std::vector<std::string> unilateral_elements() const override;
-    // integrate_positions with each Free joint moved by the exponential map on SE(3) of its body twist increment.
-    [[nodiscard]] Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
-                                                              double h) const override;
     void record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override;
     // Brief M4-E12b: the smooth class (evaluate without contact and joint friction; the predictor's evaluate_forces
     // the same); the unilateral rows: each joint limit (rigid, s e_k, target -max(gap, 0) / h, gap at the start), each
@@ -148,10 +145,13 @@ public:
     [[nodiscard]] int unilateral_pass_cap() const override;
     void record_unilateral(const UnilateralRows& rows, const Eigen::VectorXd& impulse, const Eigen::VectorXd& v_end,
                            double h) const override;
-    // Free joints: the end body twist in the start frame (Ad of the step's relative motion, R_rel = exp(phi^), phi
-    // the displacement's angular part, the translation V(phi) rho) and the translation's V(phi) (the SE(3) exponential).
-    void row_transport(const Eigen::VectorXd& q, const Eigen::VectorXd& displacement, Eigen::MatrixXd& velocity_map,
-                       Eigen::MatrixXd& position_map) const override;
+    // Free joints (brief M4-E12b-fix): B = blkdiag(I, E) on each Free joint's six velocities, E = R(q_n)^T R(q) from
+    // the relative quaternion (exactly I at q = q_n), z = (0, omega_b x E^T w_lin); positions p = p_n + R_n Delta_lin,
+    // R = R_n exp(Delta_ang^). Empty for a model without a Free joint.
+    void step_frame(const Eigen::VectorXd& q_n, const Eigen::VectorXd& q, const Eigen::VectorXd& w,
+                    Eigen::MatrixXd& frame, Eigen::VectorXd& rate) const override;
+    void step_frame_positions(const Eigen::VectorXd& q_n, const Eigen::VectorXd& increment,
+                              Eigen::VectorXd& q) const override;
     [[nodiscard]] bool static_start_applied(const State& state) const override;
     // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
     // while the state passed to the tier's first step equals it exactly (velocity zero).
@@ -448,6 +448,7 @@ private:
         Eigen::MatrixXd jacobian;  // G = J_b(p) - J_a(p), 3 x nv
         Eigen::Vector3d local = Eigen::Vector3d::Zero();  // the point in body a's frame (b's when a is the world)
         double reach = 0.0;  // a tenth of the moving geometry's half diagonal: points nearer are the same point
+                             // (a tuned reach, docs/spec/eng.md; a point jumping farther is two rows for that step)
     };
     // A point's identity within a step: the pair and its place on the moving body, matched within reach.
     struct TierKey {
@@ -460,6 +461,9 @@ private:
     mutable bool tier_smooth_ = false;
     mutable std::vector<ContactOutput> tier_contacts_;
     mutable std::vector<TierKey> tier_keys_;
+    // The start pose's points, collided once per step (evaluate_smooth clears them; keyed by the exact start q).
+    mutable std::vector<TierPoint> tier_start_points_;
+    mutable Eigen::VectorXd tier_start_q_;
 };
 
 }  // namespace mechsim::engine

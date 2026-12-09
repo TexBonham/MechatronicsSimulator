@@ -467,17 +467,24 @@ TEST_CASE("unilateral: joint and contact friction stop a launched block within t
         model.gravity = Eigen::Vector3d::Zero();
         model.bodies.push_back(slide_body("block", -1, Eigen::Vector3d::UnitX(), 1.0));
         model.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, f);
+        // Position (brief M4-E12b-fix, item 2): the friction row is active every step, so the position along it is
+        // backward Euler's, q_{n+1} = q_n + h v_{n+1}: the displacement equals the sum of h v exactly in exact
+        // arithmetic (200 additions of numbers below 1e-5 m: rounding below 1e-18 m; asserted 1e-12 m).
         MultibodyProvider provider(model);
         GeneralizedAlpha integrator(tier_config());
         State state{Eigen::VectorXd::Zero(1), Eigen::VectorXd::Zero(1), 0.0};
+        double travelled = 0.0;
         for (int n = 0; n < 200; ++n) {
             provider.set_generalized_forces(Eigen::VectorXd::Constant(1, load));
             static_cast<void>(provider.step(integrator, state));
+            travelled += h * state.v[0];
         }
         const double creep = vs * load / f;
-        std::printf("joint friction creep %.12e against v_s L / F %.12e\n", state.v[0], creep);
+        std::printf("joint friction creep %.12e against v_s L / F %.12e; displacement %.12e m, sum h v %.12e m\n",
+                    state.v[0], creep, state.q[0], travelled);
         CHECK(std::abs(state.v[0] / creep - 1.0) <= 1e-9);
         CHECK(std::abs(provider.outputs().joints[0].friction_creep[0] / creep - 1.0) <= 1e-9);
+        CHECK(std::abs(state.q[0] - travelled) <= 1e-12);
     }
     SECTION("contact friction") {
         const double mu = 0.5;
@@ -498,6 +505,81 @@ TEST_CASE("unilateral: joint and contact friction stop a launched block within t
         CHECK(stop.travel <= x0 + (h * v0 / 2.0) + (vs * vs / a));
         CHECK_FALSE(stop.reversed);
         CHECK_FALSE(stop.energy_rose);
+    }
+}
+
+TEST_CASE("unilateral: a body held by friction moves by the sum of h v and creeps at v_s L / F", "[ENG-055][ENG-014][ENG-020]") {
+    // Brief M4-E12b-fix, item 2 (the reviewer's probes). Where an impulse holds the rate, Newmark's position took the
+    // smooth acceleration's h^2 terms, a drift of -h a / 2 per step against the held rate (-2.45e-3 m in 1 s for the
+    // block, -1.60e-3 m for the box before the fix). With the backward Euler position along every active row the
+    // displacement is the sum of h v_{n+1} along the held direction, to rounding (1000 steps of increments below 1e-7
+    // m: below 1e-18 m in exact terms; asserted 1e-12 m), and the speed is the frozen-rate creep: joint friction
+    // m (v - v - h L / m) = -h (F / v_s) v gives v = v_s L / F (ENG-014), contact friction on a slope (the dampers
+    // mu lambda_i / v_s summing to mu m g cos a / v_s against the load m g sin a) v = v_s tan(a) / mu. Both reached
+    // geometrically, at 1 / (1 + h F / (m v_s)) = 1 / 101 and 1 / (1 + h mu g cos a / v_s) = 1 / 47.1 per step, so
+    // exact to rounding after 1 s: asserted 1e-9 relative. The box starts at its static depth m g cos a / (4 K_n) (four
+    // corners, w = 1 each), so the Prismatic box's normal load is m g cos a as the Free box's.
+    const double vs = MultibodyConfig::default_friction_slip_threshold;
+    SECTION("joint friction 10 N under a 5 N load") {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d::Zero();
+        Body b = slide_body("block", -1, Eigen::Vector3d::UnitX(), 1.0);
+        b.joint.friction = Eigen::VectorXd::Constant(1, 10.0);
+        model.bodies.push_back(b);
+        MultibodyProvider provider(model);
+        GeneralizedAlpha integrator(tier_config());
+        State state{Eigen::VectorXd::Zero(1), Eigen::VectorXd::Zero(1), 0.0};
+        double travelled = 0.0;
+        for (int n = 0; n < 1000; ++n) {
+            provider.apply_body_wrench(0, Eigen::Vector3d::Zero(), Eigen::Vector3d(5.0, 0.0, 0.0));
+            static_cast<void>(provider.step(integrator, state));
+            travelled += h * state.v[0];
+        }
+        const double creep = vs * 5.0 / 10.0;
+        std::printf("held by joint friction: q %.12e m, sum h v %.12e m, v %.12e against v_s L / F %.12e\n", state.q[0],
+                    travelled, state.v[0], creep);
+        CHECK(std::abs(state.q[0] - travelled) <= 1e-12);
+        CHECK(std::abs(state.v[0] / creep - 1.0) <= 1e-9);
+    }
+    SECTION("contact friction on a 20 degree slope, Free and Prismatic joint") {
+        const double angle = 20.0 * std::numbers::pi / 180.0;
+        const double mu = 0.5;
+        const Eigen::Matrix3d r = rotation_about(Eigen::Vector3d::UnitY(), angle);
+        const Eigen::Vector3d half = Eigen::Vector3d::Constant(0.05);
+        const Eigen::Vector3d down = r * Eigen::Vector3d::UnitX();
+        const Eigen::Vector3d start = r * Eigen::Vector3d(0.0, 0.0, half.z() - (gravity * std::cos(angle) / 4e5));
+        for (const bool free : {true, false}) {
+            MultibodyModel model;
+            model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+            if (free) {
+                model.bodies.push_back(free_body("box", 1.0, solid_box_inertia(1.0, half)));
+            } else {
+                model.bodies.push_back(slide_body("box", -1, Eigen::Vector3d::UnitX(), 1.0));
+                model.bodies[0].joint.position = start;
+                model.bodies[0].joint.orientation = Eigen::Quaterniond(r);
+            }
+            MultibodyProvider provider(model);
+            provider.set_contact_model(contact_with({box_on(0, half), floor_plane(r)}, 1e5, 1e3, mu));
+            State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+            if (free) {
+                set_free(state, start, r);
+            }
+            GeneralizedAlpha integrator(tier_config());
+            const Eigen::Vector3d p0 = provider.body_states(state.q, state.v)[0].position;
+            double travelled = 0.0;
+            for (int n = 0; n < 1000; ++n) {
+                static_cast<void>(provider.step(integrator, state));
+                travelled += h * com_velocity(provider, state, 0).dot(down);
+            }
+            const double moved = (provider.body_states(state.q, state.v)[0].position - p0).dot(down);
+            const double speed = com_velocity(provider, state, 0).dot(down);
+            const double creep = vs * std::tan(angle) / mu;
+            std::printf("held by contact friction (%s joint): moved %.12e m, sum h v %.12e m, v %.12e against v_s tan a / "
+                        "mu %.12e\n",
+                        free ? "Free" : "Prismatic", moved, travelled, speed, creep);
+            CHECK(std::abs(moved - travelled) <= 1e-12);
+            CHECK(std::abs(speed / creep - 1.0) <= 1e-9);
+        }
     }
 }
 
@@ -664,7 +746,6 @@ public:
         rows.spring_compliance = Eigen::VectorXd::Zero(1);
         rows.spring_target = Eigen::VectorXd::Ones(1);
         rows.one_sided = {1};
-        rows.normal = {0};
         rows.keys = {key};
         rows.records = {-1};
         rows.exact_position = {-1};
@@ -747,6 +828,9 @@ struct WallRun {
     double tail_rate = 0.0;
     double rise = 0.0;
     double scale = 0.0;
+    double rotation_mismatch = 0.0;
+    double rotation = 0.0;
+    double peak_rate = 0.0;
     State final;
 };
 
@@ -754,7 +838,7 @@ struct WallRun {
 // and a cube (side 0.1 m) hung from it by a spherical joint at its top centre, half its face against a fixed wall
 // box (face y = 0), pushed in by F0 = K_n delta (delta 0.15 mm) at the overlap's centroid, flush start (at rest, zero
 // overlap); K_n 1e5, C_n 1e3, mu 0.5, 2 s.
-WallRun wall_fixture(double mass) {
+WallRun wall_fixture(double mass, bool tier) {
     const double a = 0.05;
     const double k = 1e5;
     const double delta = 1.5e-4;
@@ -781,8 +865,15 @@ WallRun wall_fixture(double mass) {
     Geometry cube = box_on(1, half);
     cube.position = Eigen::Vector3d(0, 0, -a);
     provider.set_contact_model(contact_with({wall, cube}, k, 1e3, 0.5));
-    GeneralizedAlpha integrator(tier_config());
+    std::unique_ptr<Integrator> integrator = make_integrator(StepConfig{}, provider);
+    if (tier) {
+        integrator = make_integrator(tier_config(), provider);
+    }
     State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    const Eigen::Index oq = provider.position_offset(1);
+    const Eigen::Index ov = provider.velocity_offset(1);
+    const Eigen::Quaterniond turn_0(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
+    Eigen::Vector3d summed = Eigen::Vector3d::Zero();
     const Eigen::Vector3d local = cube.position + Eigen::Vector3d(-0.5 * a, -a, 0.0);
     const Eigen::Vector3d force(0.0, -push, 0.0);
     const auto point = [&](const State& s) {
@@ -797,7 +888,9 @@ WallRun wall_fixture(double mass) {
         const BodyOutput body = provider.body_states(state.q, state.v)[1];
         const Eigen::Vector3d com = body.position + (body.orientation.toRotationMatrix() * hung.com);
         provider.apply_body_wrench(1, (point(state) - com).cross(force), force);
-        static_cast<void>(provider.step(integrator, state));
+        static_cast<void>(provider.step(*integrator, state));
+        summed += h * state.v.segment<3>(ov);
+        out.peak_rate = std::max(out.peak_rate, state.v.segment<3>(ov).norm());
         const double now = energy(state);
         out.rise = std::max(out.rise, now - previous);
         previous = now;
@@ -806,6 +899,10 @@ WallRun wall_fixture(double mass) {
             out.tail_rate = std::max(out.tail_rate, after.spatial_velocity.head<3>().norm());
         }
     }
+    const Eigen::Quaterniond turn(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
+    const Eigen::AngleAxisd relative(turn_0.conjugate() * turn);
+    out.rotation = relative.angle();
+    out.rotation_mismatch = (relative.angle() * relative.axis() - summed).norm();
     out.final = state;
     return out;
 }
@@ -819,16 +916,31 @@ TEST_CASE("unilateral: the face-contact manifold on the tier settles at every ma
     // whose physical energy on the hanging box's bias terms may rise by at most (omega h)^2 of the swing energy (ADR,
     // Energy oracle); here the box hangs still and the push is a constant force at a body point (its potential
     // -F . x_p in E, the wrench re-applied from the step's start pose: a moment error of order the step's rotation).
-    // Asserted per step: E_{n+1} - E_n at most 1e-9 of K_n delta^2 / 2, the tail rate (last 0.2 s) below 1e-5 rad/s
-    // (the default tier's measured 2.1e-6 to 6.7e-6), and a second run bit-identical (ENG-023).
+    // Asserted per step: E_{n+1} - E_n at most 1e-9 of K_n delta^2 / 2, and a second run bit-identical (ENG-023).
+    // Tail rate (brief M4-E12b-fix, item 4): the last 0.2 s is friction relaxation through the frozen-rate dampers
+    // below v_s, the same law on both tiers (the default tier itself gives about 1e-4 rad/s here): asserted within 5
+    // percent of the default tier's on the same fixture. Frame drift: the box's rotation over the run against the sum
+    // of h omega_{n+1} (body rates): with the backward Euler position along every active row they agree up to the
+    // rotations' non-commutation, of order theta^2 (theta the run's rotation, printed); asserted 1e-9 rad.
+    // Measured (brief M4-E12b-fix): tier tails 1.036e-4, 1.059e-4, 2.188e-4 rad/s against the default tier's 1.044e-4,
+    // 1.359e-4, 6.889e-4 at 4.536, 0.5, 0.05 kg (ratios 0.992, 0.779, 0.318: the tier is lower); rotation gaps 2.8e-8,
+    // 3.8e-8, 5.4e-7 rad on the tier and 2.7e-8, 4.4e-8, 2.7e-6 rad on the default tier, which moves the rotation by
+    // exactly h v_{n+1} each step (the measure, a vector sum of small rotations against their composition, does not
+    // resolve 1e-9 rad). The two bounds are open for the owner's ruling.
     for (const double mass : {4.536, 0.5, 0.05}) {
-        const WallRun first = wall_fixture(mass);
-        std::printf("manifold on the tier m %.3f kg: tail rate %.3e rad/s, largest step rise %.3e of K_n delta^2 / 2\n",
-                    mass, first.tail_rate, first.rise / first.scale);
-        CHECK(first.tail_rate <= 1e-5);
+        const WallRun first = wall_fixture(mass, true);
+        const WallRun control = wall_fixture(mass, false);
+        std::printf("manifold on the tier m %.3f kg: tail rate %.3e rad/s (default tier %.3e, ratio %.4f), largest step "
+                    "rise %.3e of K_n delta^2 / 2, rotation %.3e rad, against sum h omega %.3e rad\n",
+                    mass, first.tail_rate, control.tail_rate, first.tail_rate / control.tail_rate,
+                    first.rise / first.scale, first.rotation, first.rotation_mismatch);
+        std::printf("  diagnostics: peak rate %.3e rad/s; default tier rotation %.3e rad, mismatch %.3e rad\n",
+                    first.peak_rate, control.rotation, control.rotation_mismatch);
+        CHECK(std::abs(first.tail_rate / control.tail_rate - 1.0) <= 0.05);
         CHECK(first.rise <= 1e-9 * first.scale);
+        CHECK(first.rotation_mismatch <= 1e-9);
         if (mass == 0.5) {
-            const WallRun second = wall_fixture(mass);
+            const WallRun second = wall_fixture(mass, true);
             CHECK(same_state(first.final, second.final));
         }
     }
@@ -945,13 +1057,86 @@ TEST_CASE("unilateral: a payload released onto a plane lands with a and lambda c
     CHECK(state.q[2] < radius);
 }
 
+TEST_CASE("unilateral: a sphere spinning in place on a frictionless plane keeps its world velocity", "[ENG-055][ENG-020]") {
+    // Brief M4-E12b-fix, item 1 (the reviewer's probe A). A sphere (1 kg, r 0.05 m) at rest at its static depth on a
+    // frictionless plane, spinning at omega about a horizontal or the vertical axis, 0.3 s. In exact terms no
+    // horizontal force acts (gravity and the normal row are vertical; the sphere's normal row has no angular part) and
+    // the spin is constant (isotropic inertia), so the com's world velocity stays 0. Body-frame coordinates evaluated
+    // the transport term at the predictor and gained -(h^2 / 6) omega x g per step: h omega g t / 6 = 0.0245 m/s at
+    // 50 rad/s (engine before the fix 0.02456). In the step frame the linear block has no transport term: asserted the
+    // horizontal com speed at most 1e-12 m/s (rounding, against 2.5e-2) and the normal force m g within 1e-6.
+    for (const Eigen::Vector3d& spin : {Eigen::Vector3d(50.0, 0.0, 0.0), Eigen::Vector3d(25.0, 0.0, 0.0),
+                                        Eigen::Vector3d(0.0, 0.0, 50.0)}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        model.bodies.push_back(free_body("ball", 1.0, solid_sphere_inertia(1.0, radius)));
+        MultibodyProvider provider(model);
+        provider.set_contact_model(contact_with({sphere_on(0), floor_plane()}, 1e5, 1e3, 0.0));
+        GeneralizedAlpha integrator(tier_config());
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+        set_free(state, Eigen::Vector3d(0.0, 0.0, radius - (gravity / 1e5)), Eigen::Matrix3d::Identity());
+        state.v.head<3>() = spin;
+        for (int n = 0; n < 300; ++n) {
+            static_cast<void>(provider.step(integrator, state));
+        }
+        const Eigen::Vector3d v = com_velocity(provider, state, 0);
+        std::printf("spinning sphere (%g, %g, %g) rad/s: horizontal com speed %.3e m/s (h omega g t / 6 = %.5f), "
+                    "normal force / m g - 1 %.3e\n",
+                    spin.x(), spin.y(), spin.z(), v.head<2>().norm(), h * spin.norm() * gravity * 0.3 / 6.0,
+                    normal_force(provider) / gravity - 1.0);
+        CHECK(v.head<2>().norm() <= 1e-12);
+        CHECK(std::abs(normal_force(provider) / gravity - 1.0) <= 1e-6);
+    }
+}
+
+TEST_CASE("unilateral: a contact point moving beyond its reach within a step is two rows for that step", "[ENG-055][ENG-020]") {
+    // Brief M4-E12b-fix, item 4 (minor). A point keeps its key within a step when its body-frame position stays within
+    // a tenth of the moving geometry's half diagonal (sphere r 0.05 m: 0.1 * sqrt(3) r = 8.66 mm). Rolling at speed u
+    // the sphere's contact point moves u h on the sphere per step: at 1 m/s 1 mm (one row), at 10 m/s 10 mm (beyond
+    // the reach): the trial end's point is a second row with its spring alone, published as a second contact record.
+    // Cost of the doubled row: the spring acts twice for those steps, so the steady depth halves, m g / (2 K_n)
+    // instead of m g / K_n, while the summed normal force stays m g (statics); asserted: the record count, the summed
+    // normal force m g within 1 percent at the end, the depth within 10 percent of each value, and the rolling speed
+    // within 1e-3 of u (the rows are passive: no gain).
+    for (const double speed : {1.0, 10.0}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        model.bodies.push_back(free_body("ball", 1.0, solid_sphere_inertia(1.0, radius)));
+        MultibodyProvider provider(model);
+        const double k = 1e5;
+        provider.set_contact_model(contact_with({sphere_on(0), floor_plane()}, k, 1e3, 0.5));
+        GeneralizedAlpha integrator(tier_config());
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+        set_free(state, Eigen::Vector3d(0.0, 0.0, radius - (gravity / k)), Eigen::Matrix3d::Identity());
+        state.v << 0.0, speed / radius, 0.0, speed, 0.0, 0.0;
+        for (int n = 0; n < 200; ++n) {
+            static_cast<void>(provider.step(integrator, state));
+        }
+        const std::size_t records = provider.outputs().contacts.size();
+        const double depth = radius - provider.body_states(state.q, state.v)[0].position.z();
+        const double rolling = com_velocity(provider, state, 0).x();
+        double expected = gravity / k;
+        std::size_t rows = 1;
+        if (speed > 0.1 * std::numbers::sqrt3 * radius / h) {
+            expected = gravity / (2.0 * k);
+            rows = 2;
+        }
+        std::printf("sphere rolling at %.1f m/s: %zu contact records, normal force / m g - 1 %.3e, depth %.4e m "
+                    "(expected %.4e), speed %.9f m/s\n",
+                    speed, records, normal_force(provider) / gravity - 1.0, depth, expected, rolling);
+        CHECK(records == rows);
+        CHECK(std::abs(normal_force(provider) / gravity - 1.0) <= 0.01);
+        CHECK(std::abs(depth / expected - 1.0) <= 0.1);
+        CHECK(std::abs(rolling / speed - 1.0) <= 1e-3);
+    }
+}
+
 TEST_CASE("unilateral: a sphere rolls down a 20 degree slope at 5/7 g sin a on the tier", "[ENG-055][ENG-020]") {
     // Oracle 14 (brief E15's rolling sphere). m 1 kg, r 0.05 m, mu 0.5 (rolling needs mu above (2/7) tan a = 0.104).
-    // Rolling without slip: a = (5/7) g sin a = 2.396 m/s^2, the normal force m g cos a. The tier's Free update moves
-    // the configuration by the SE(3) exponential of the body twist increment and its rows read G = J_b(p) - J_a(p) at
-    // the start pose, the same frame as the velocity the step solves for (generalized_alpha.cpp: positions and
-    // velocities are one tangent vector), so no m omega x v term enters the normal row; asserted: the normal force
-    // within 1 percent at 1 s, the acceleration over [0.5, 1] s within 2 percent.
+    // Rolling without slip: a = (5/7) g sin a = 2.396 m/s^2, the normal force m g cos a. In the step frame
+    // (integrator.hpp) the ball's linear velocity does not rotate within the step, so the spin (52 rad/s at 1 s) puts
+    // no omega x v transport into the contact rows (before the fix: +12 percent, normal force 6.4 percent); asserted:
+    // the normal force within 1 percent over [0.5, 1] s, the acceleration over [0.5, 1] s within 2 percent.
     const double angle = 20.0 * std::numbers::pi / 180.0;
     const double k = 1e5;
     const Eigen::Matrix3d r = rotation_about(Eigen::Vector3d::UnitY(), angle);

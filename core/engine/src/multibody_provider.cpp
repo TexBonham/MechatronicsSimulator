@@ -3233,49 +3233,6 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     return out;
 }
 
-namespace {
-
-// V(phi) = I + (1 - cos a) / a^2 phi^ + (a - sin a) / a^3 phi^2, a = |phi|, the left Jacobian of SO(3): the
-// translation of the SE(3) exponential is V(phi) rho. Below a = 1e-2 the coefficients are their series through a^4;
-// the first dropped terms, a^6 / 40320 and a^6 / 362880, are at most 2.5e-17, under double rounding, while the
-// closed forms there lose about eps / a^2 (2e-12 relative) to cancellation.
-Eigen::Matrix3d left_jacobian(const Eigen::Vector3d& phi) {
-    const double a = phi.norm();
-    const double a2 = a * a;
-    double first = 0.0;
-    double second = 0.0;
-    if (a < 1e-2) {
-        first = 0.5 - (a2 / 24.0) + (a2 * a2 / 720.0);
-        second = (1.0 / 6.0) - (a2 / 120.0) + (a2 * a2 / 5040.0);
-    } else {
-        first = (1.0 - std::cos(a)) / a2;
-        second = (a - std::sin(a)) / (a2 * a);
-    }
-    const Eigen::Matrix3d hat = spatial::skew(phi);
-    return Eigen::Matrix3d::Identity() + (first * hat) + (second * (hat * hat));
-}
-
-}  // namespace
-
-// The default tier's Free update moves the position with R(q_n) for the whole step, first order in the rotation
-// within the step; on the tier that error is h^2 omega x v / 2 per step, secular (brief M4-E12a2). The exponential
-// map of the body twist increment (omega, v) h is exact for a constant body twist.
-Eigen::VectorXd MultibodyProvider::integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
-                                                               double h) const {
-    Eigen::VectorXd out = integrate_positions(q, v, h);
-    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
-        if (at(model_.bodies, i).joint.type != JointType::Free) {
-            continue;
-        }
-        const Eigen::Index oq = at(q_offset_, i);
-        const Eigen::Index ov = at(v_offset_, i);
-        const Eigen::Matrix3d r = quaternion_at(q, oq + 3).toRotationMatrix();
-        out.segment<3>(oq) =
-            q.segment<3>(oq) + (r * (left_jacobian(h * v.segment<3>(ov)) * (h * v.segment<3>(ov + 3))));
-    }
-    return out;
-}
-
 void MultibodyProvider::record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda,
                                            double h) const {
     impulse_.clear();
@@ -3302,29 +3259,51 @@ constexpr std::int64_t tier_lock_key = std::int64_t{2} << 40;
 constexpr std::int64_t tier_friction_key = std::int64_t{3} << 40;
 constexpr std::int64_t tier_contact_key = std::int64_t{4} << 40;
 
-void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compliance, double target,
-              double spring_compliance, double spring_target, bool one_sided, bool normal, std::int64_t key,
-              std::int64_t record, const std::string& name) {
+// Rows are written into storage sized for the step's largest count (reserve_rows) and trimmed once (trim_rows): no
+// per-row reallocation.
+void reserve_rows(UnilateralRows& rows, Eigen::Index capacity, Eigen::Index nv) {
+    rows.jacobian.resize(capacity, nv);
+    rows.compliance.resize(capacity);
+    rows.target.resize(capacity);
+    rows.spring_compliance.resize(capacity);
+    rows.spring_target.resize(capacity);
+    rows.exact_value.resize(capacity);
+    rows.exact_rate.resize(capacity);
+    const auto n = static_cast<std::size_t>(capacity);
+    rows.one_sided.reserve(n);
+    rows.keys.reserve(n);
+    rows.records.reserve(n);
+    rows.exact_position.reserve(n);
+    rows.exact_velocity.reserve(n);
+    rows.names.reserve(n);
+}
+
+void trim_rows(UnilateralRows& rows) {
     const Eigen::Index m = rows.size();
-    rows.jacobian.conservativeResize(m + 1, row.size());
+    rows.jacobian.conservativeResize(m, rows.jacobian.cols());
+    rows.compliance.conservativeResize(m);
+    rows.target.conservativeResize(m);
+    rows.spring_compliance.conservativeResize(m);
+    rows.spring_target.conservativeResize(m);
+    rows.exact_value.conservativeResize(m);
+    rows.exact_rate.conservativeResize(m);
+}
+
+void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compliance, double target,
+              double spring_compliance, double spring_target, bool one_sided, std::int64_t key, std::int64_t record,
+              const std::string& name) {
+    const Eigen::Index m = rows.size();
     rows.jacobian.row(m) = row;
-    rows.compliance.conservativeResize(m + 1);
     rows.compliance[m] = compliance;
-    rows.target.conservativeResize(m + 1);
     rows.target[m] = target;
-    rows.spring_compliance.conservativeResize(m + 1);
     rows.spring_compliance[m] = spring_compliance;
-    rows.spring_target.conservativeResize(m + 1);
     rows.spring_target[m] = spring_target;
     rows.one_sided.push_back(static_cast<std::uint8_t>(one_sided));
-    rows.normal.push_back(static_cast<std::uint8_t>(normal));
     rows.keys.push_back(key);
     rows.records.push_back(record);
     rows.exact_position.push_back(-1);
-    rows.exact_value.conservativeResize(m + 1);
     rows.exact_value[m] = 0.0;
     rows.exact_velocity.push_back(-1);
-    rows.exact_rate.conservativeResize(m + 1);
     rows.exact_rate[m] = 0.0;
     rows.names.push_back(name);
 }
@@ -3351,6 +3330,8 @@ void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, cons
                                         DynamicsTerms& terms) const {
     tier_contacts_.clear();
     tier_keys_.clear();
+    tier_start_points_.clear();
+    tier_start_q_.resize(0);
     contact_cache_.clear();
     tier_smooth_ = true;
     try {
@@ -3458,9 +3439,33 @@ std::int64_t MultibodyProvider::tier_key(const TierPoint& point, const std::vect
 void MultibodyProvider::unilateral_rows(double t, const State& start, const Eigen::VectorXd& q_end,
                                         const Eigen::VectorXd& displacement, double h, UnilateralRows& rows) const {
     rows = UnilateralRows{};
-    rows.jacobian.resize(0, nv_);
     const Eigen::VectorXd& q = start.q;
     const Eigen::VectorXd& v = start.v;
+    if (tier_start_q_.size() != q.size() || !(tier_start_q_.array() == q.array()).all()) {
+        tier_start_points_ = tier_points(t, q);
+        tier_start_q_ = q;
+    }
+    std::vector<TierPoint> end_points;
+    Eigen::MatrixXd frame;
+    const bool trial = q_end.size() == nq_ && displacement.size() == nv_;
+    if (trial) {
+        end_points = tier_points(t, q_end);
+        Eigen::VectorXd rate;
+        step_frame(q, q_end, displacement, frame, rate);
+        if (frame.size() > 0) {
+            for (TierPoint& p : end_points) {
+                p.jacobian = p.jacobian * frame.transpose();
+            }
+        }
+    }
+    Eigen::Index friction_rows = 0;
+    for (Eigen::Index k = 0; k < nv_; ++k) {
+        if (friction_[k] > 0.0) {
+            ++friction_rows;
+        }
+    }
+    const auto points = static_cast<Eigen::Index>(tier_start_points_.size() + end_points.size());
+    reserve_rows(rows, count(limits_.size()) + count(lock_rows_.size()) + friction_rows + (3 * points), nv_);
     for (Eigen::Index r = 0; r < count(limits_.size()); ++r) {
         const LimitRow& row = at(limits_, r);
         const double gap = row.sign * (q[row.position] - row.bound);
@@ -3476,7 +3481,7 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
             side = "lower";
         }
         const double target = -std::max(gap, 0.0) / h;
-        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, target, 0.0, target, true, true,
+        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, target, 0.0, target, true,
                  tier_limit_key + r, -1,
                  "joint limit (" + side + ") of " + body_label(row.body) + at(model_.bodies, row.body).name);
         double end = q[row.position];
@@ -3488,7 +3493,7 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
     for (Eigen::Index r = 0; r < count(lock_rows_.size()); ++r) {
         const LockRow& row = at(lock_rows_, r);
         const Eigen::Index position = at(q_offset_, at(model_.transmissions, row.transmission).input_body);
-        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, !row.bilateral, true,
+        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, !row.bilateral,
                  tier_lock_key + r, -1, "self-locking lock row of transmission " + std::to_string(row.transmission));
         set_exact(rows, position, q[position], row.dof, 0.0);
     }
@@ -3497,7 +3502,7 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
             continue;
         }
         const double c = friction_[k] / std::max(std::abs(v[k]), config_.friction_slip_threshold);
-        push_row(rows, Eigen::RowVectorXd::Unit(nv_, k), 1.0 / (h * c), 0.0, 1.0 / (h * c), 0.0, false, false,
+        push_row(rows, Eigen::RowVectorXd::Unit(nv_, k), 1.0 / (h * c), 0.0, 1.0 / (h * c), 0.0, false,
                  tier_friction_key + k, -1, "joint friction of velocity index " + std::to_string(k));
     }
     std::vector<std::int64_t> started;
@@ -3544,7 +3549,7 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
                                  std::to_string(p.pair % count(contact_model_.geometries.size()));
         const double rate_gain = (h * stiffness) + damping;
         push_row(rows, c.normal.transpose() * p.jacobian, 1.0 / (h * rate_gain), stiffness * depth / rate_gain,
-                 1.0 / (h * h * stiffness), depth / h, true, true, key, index, name);
+                 1.0 / (h * h * stiffness), depth / h, true, key, index, name);
         const double mu = p.parameters.friction;
         if (!(lambda > 0.0) || !(mu > 0.0)) {
             return;
@@ -3552,19 +3557,18 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         const Eigen::Vector3d slip = u - (c.normal * un);
         const double d_f = mu * lambda / std::max(slip.norm(), contact_model_.slip_velocity);
         const auto [t1, t2] = tangents(c.normal);
-        push_row(rows, t1.transpose() * p.jacobian, 1.0 / (h * d_f), 0.0, 1.0 / (h * d_f), 0.0, false, false,
-                 key + 1, index, name + " (friction)");
-        push_row(rows, t2.transpose() * p.jacobian, 1.0 / (h * d_f), 0.0, 1.0 / (h * d_f), 0.0, false, false,
-                 key + 2, index, name + " (friction)");
+        push_row(rows, t1.transpose() * p.jacobian, 1.0 / (h * d_f), 0.0, 1.0 / (h * d_f), 0.0, false, key + 1,
+                 index, name + " (friction)");
+        push_row(rows, t2.transpose() * p.jacobian, 1.0 / (h * d_f), 0.0, 1.0 / (h * d_f), 0.0, false, key + 2,
+                 index, name + " (friction)");
     };
-    for (const TierPoint& p : tier_points(t, q)) {
+    for (const TierPoint& p : tier_start_points_) {
         add_point(p, v, true);
     }
-    if (q_end.size() == nq_ && displacement.size() == nv_) {
-        for (const TierPoint& p : tier_points(t, q_end)) {
-            add_point(p, displacement, false);
-        }
+    for (const TierPoint& p : end_points) {
+        add_point(p, displacement, false);
     }
+    trim_rows(rows);
 }
 
 int MultibodyProvider::unilateral_pass_cap() const { return config_.iteration_cap; }
@@ -3613,31 +3617,38 @@ void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eige
     }
 }
 
-void MultibodyProvider::row_transport(const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& displacement,
-                                      Eigen::MatrixXd& velocity_map, Eigen::MatrixXd& position_map) const {
-    velocity_map.resize(0, 0);
-    position_map.resize(0, 0);
+void MultibodyProvider::step_frame(const Eigen::VectorXd& q_n, const Eigen::VectorXd& q, const Eigen::VectorXd& w,
+                                   Eigen::MatrixXd& frame, Eigen::VectorXd& rate) const {
+    frame.resize(0, 0);
+    rate.resize(0);
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
         if (at(model_.bodies, i).joint.type != JointType::Free) {
             continue;
         }
-        if (velocity_map.size() == 0) {
-            velocity_map = Eigen::MatrixXd::Identity(nv_, nv_);
-            position_map = Eigen::MatrixXd::Identity(nv_, nv_);
+        if (frame.size() == 0) {
+            frame = Eigen::MatrixXd::Identity(nv_, nv_);
+            rate = Eigen::VectorXd::Zero(nv_);
         }
+        const Eigen::Index oq = at(q_offset_, i);
         const Eigen::Index ov = at(v_offset_, i);
-        const Eigen::Vector3d phi = displacement.segment<3>(ov);
-        const Eigen::Matrix3d r = Eigen::AngleAxisd(phi.norm(), phi.normalized()).toRotationMatrix();
-        Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
-        if (phi.norm() > 0.0) {
-            rotation = r;
+        const Eigen::Matrix3d e =
+            (quaternion_at(q_n, oq + 3).conjugate() * quaternion_at(q, oq + 3)).toRotationMatrix();
+        frame.block<3, 3>(ov + 3, ov + 3) = e;
+        rate.segment<3>(ov + 3) = w.segment<3>(ov).cross(e.transpose() * w.segment<3>(ov + 3));
+    }
+}
+
+void MultibodyProvider::step_frame_positions(const Eigen::VectorXd& q_n, const Eigen::VectorXd& increment,
+                                             Eigen::VectorXd& q) const {
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        if (at(model_.bodies, i).joint.type != JointType::Free) {
+            continue;
         }
-        const Eigen::Matrix3d v = left_jacobian(phi);
-        const Eigen::Vector3d travel = v * displacement.segment<3>(ov + 3);
-        velocity_map.block<3, 3>(ov, ov) = rotation;
-        velocity_map.block<3, 3>(ov + 3, ov + 3) = rotation;
-        velocity_map.block<3, 3>(ov + 3, ov) = spatial::skew(travel) * rotation;
-        position_map.block<3, 3>(ov + 3, ov + 3) = v;
+        const Eigen::Index oq = at(q_offset_, i);
+        const Eigen::Index ov = at(v_offset_, i);
+        const Eigen::Quaterniond r = quaternion_at(q_n, oq + 3);
+        q.segment<3>(oq) = q_n.segment<3>(oq) + (r.toRotationMatrix() * increment.segment<3>(ov + 3));
+        store_quaternion(q, oq + 3, rotate(r, increment.segment<3>(ov)));
     }
 }
 

@@ -21,9 +21,10 @@ struct BilateralRows {
 // over the step is compliance_i y_i + u_i = target_i: soft rows (a contact point's spring and damper, a friction
 // damper) with compliance > 0, rigid rows (a joint limit, the screw lock row) with 0. A one-sided row carries
 // y_i >= 0 and is in the step's set by the end state; a two-sided row (a friction damper, a bilateral lock row) is
-// always in it. Normal rows (contact normals, limits, the lock row) take the backward Euler position q_n + h v_{n+1}
-// through the mass-metric projection P. An active row with exact_position >= 0 sets q[exact_position] and
-// v[exact_velocity] to the values its law gives in exact arithmetic (a limit landing on its bound).
+// always in it. Along every active row the position is backward Euler's q_n + h v_{n+1} (the mass-metric projection P
+// over the whole set, brief M4-E12b-fix). Rows are in the step frame (DynamicsProvider::step_frame). An active row with
+// exact_position >= 0 sets q[exact_position] and v[exact_velocity] to the values its law gives in exact arithmetic (a
+// limit landing on its bound).
 struct UnilateralRows {
     Eigen::MatrixXd jacobian;                  // m x nv
     Eigen::VectorXd compliance;                // c, impulse to rate: s/kg or s/(kg m^2)
@@ -31,7 +32,6 @@ struct UnilateralRows {
     Eigen::VectorXd spring_compliance;         // the law without its damper (a row held through a two-cycle)
     Eigen::VectorXd spring_target;
     std::vector<std::uint8_t> one_sided;
-    std::vector<std::uint8_t> normal;
     std::vector<std::int64_t> keys;            // stable across the passes of one step
     std::vector<std::int64_t> records;         // the provider's own index for its outputs, -1 none
     std::vector<Eigen::Index> exact_position;  // q index or -1
@@ -103,15 +103,6 @@ public:
         rows.keys.clear();
     }
 
-    // The tier's configuration update: q advanced by the velocity increment v h, exact for a constant body velocity
-    // (the tier's predictor and its beta h^2 da correction). The default is integrate_positions, exact wherever that
-    // is; a provider whose integrate_positions is first order on a coordinate (the Free joint's translation)
-    // overrides it, so the default tier's integrate_positions stays untouched (invariant 6).
-    [[nodiscard]] virtual Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
-                                                                      double h) const {
-        return integrate_positions(q, v, h);
-    }
-
     // One name per element the model carries now that the tier does not carry yet (ropes, transmission efficiency
     // below one, carried joints: brief E12b2); empty when the tier carries the whole model.
     [[nodiscard]] virtual std::vector<std::string> unilateral_elements() const { return {}; }
@@ -123,25 +114,30 @@ public:
         evaluate(t, q, v, terms);
     }
 
-    // The candidate unilateral rows of a pass: every element at the step's start state, plus the contact points the
-    // trial end configuration q_end (the previous pass's end) penetrates; displacement is the tangent increment from
-    // the start to q_end (velocity space, so a point's start depth along the end's normal row g is d_end + g
-    // displacement). h is the step.
+    // The candidate unilateral rows of a pass, in the step frame: every element at the step's start state, plus the
+    // contact points the trial end configuration q_end (the previous pass's end) penetrates, their rows G B^T at q_end;
+    // displacement is the step-frame tangent increment from the start to q_end (so a point's start depth along the
+    // end's normal row g is d_end + g displacement). h is the step.
     virtual void unilateral_rows(double /*t*/, const State& /*start*/, const Eigen::VectorXd& /*q_end*/,
                                  const Eigen::VectorXd& /*displacement*/, double /*h*/, UnilateralRows& rows) const {
         rows = UnilateralRows{};
         rows.jacobian.resize(0, velocity_size());
     }
 
-    // The maps the rows' start-pose Jacobian G needs on manifold coordinates (brief M4-E12b, oracle 14): the row rate
-    // of the end velocity is G T v_{n+1} (T takes the end velocity's coordinates to the start's) and the row
-    // displacement of a tangent increment w applied from q is G V w (V the update's own linearisation). Empty (the
-    // default) means identity, exact on Euclidean coordinates.
-    virtual void row_transport(const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& /*displacement*/,
-                               Eigen::MatrixXd& velocity_map, Eigen::MatrixXd& position_map) const {
-        velocity_map.resize(0, 0);
-        position_map.resize(0, 0);
+    // The step frame (brief M4-E12b-fix, derivation in integrator.hpp): w = B v for the configuration q of a step that
+    // starts at q_n, and the transport term z of w' = B (v' + z) at q with step-frame velocity w. B is orthogonal and the
+    // identity at q_n. Empty frame (the default) means B = I and z = 0: no coordinate moves with the step frame.
+    virtual void step_frame(const Eigen::VectorXd& /*q_n*/, const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& /*w*/,
+                            Eigen::MatrixXd& frame, Eigen::VectorXd& rate) const {
+        frame.resize(0, 0);
+        rate.resize(0);
     }
+
+    // The step frame's configuration update: the coordinates of q that step_frame moves are set to q_n advanced by the
+    // step's whole tangent increment (in the step frame); every other coordinate is left as it is. The default does
+    // nothing.
+    virtual void step_frame_positions(const Eigen::VectorXd& /*q_n*/, const Eigen::VectorXd& /*increment*/,
+                                      Eigen::VectorXd& /*q*/) const {}
 
     // Solves of the active set within one step before SolverNonConvergenceError (ENG-047's cap).
     [[nodiscard]] virtual int unilateral_pass_cap() const { return 50; }

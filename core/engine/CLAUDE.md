@@ -30,9 +30,10 @@ defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
-`static_start_applied(state)` (false), `integrate_positions_on_tier(q, v, h)` (`integrate_positions`; the provider
-overrides it with the SE(3) exponential map for Free joints); E12b: `evaluate_smooth` (evaluate), `unilateral_rows`
-(none), `row_transport` (identity), `unilateral_pass_cap()` (50), `record_unilateral` (no-op).
+`static_start_applied(state)` (false); E12b: `evaluate_smooth` (evaluate), `unilateral_rows` (none),
+`unilateral_pass_cap()` (50), `record_unilateral` (no-op); E12b-fix: `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
+z = 0; the provider fills B = blkdiag(I, R_n^T R) and z = (0, omega x v_b) for Free joints) and
+`step_frame_positions(q_n, increment, q)` (no-op; Free joints from q_n: p_n + R_n Delta_lin, R_n exp(Delta_ang)).
 
 ## Step order
 
@@ -44,10 +45,13 @@ overrides it with the SE(3) exponential map for Free joints); E12b: `evaluate_sm
 ## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)
 
 Selected by `StepConfig::scheme`; `make_integrator` validates (rho_inf only 0.5 on the tier, refused on the default)
-and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step: full `evaluate` at
-(q_n, v_n); predictor q_p = integrate_on_tier(q_n, v_n + h a_n / 2, h), v_p = v_n + h a_n; `evaluate_forces` at the predictor;
-residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) by the Schur
-complement (COD, minimum norm); q = integrate_on_tier(q_p, beta h da, h) (SE(3) exponential for Free joints), v = v_p + gamma h da, a += da; `project_positions`;
+and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step in the step frame
+w = B v (Free joints' linear velocity in the body frame at t_n, header derivation; B = I without a Free joint): full
+`evaluate` at (q_n, v_n), F_w = (f - c) + M z; predictor q_p = integrate_positions(q_n, v_n + h a_n / 2, h) then
+`step_frame_positions`, v_p = v_n + h a_n; `evaluate_forces` at (q_p, B_p^T v_p), M_w = B M B^T, F_w = B (f - c + M z);
+residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) B_p^T by the
+Schur complement (COD, minimum norm); q = integrate_positions(q_p, beta h da, h), Free joints from q_n with the whole
+Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `project_positions`;
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
@@ -61,11 +65,13 @@ dampers mu lambda_start / max(|u_t|, v_s) per start-active point, points new at 
 active set by the end state (one-sided: kept while y >= 0, joined when b - u > 0), re-solved until two sets agree, a
 two-cycle holds the changed rows with their spring alone (`StepHealth::unilateral_two_cycles`), cap
 `unilateral_pass_cap()` (`iteration_cap`) then `SolverNonConvergenceError` naming the rows; coupled pass: LU of the
-smooth block, COD of the (mu, y) Schur complement; positions backward Euler along active normals (Pi), Newmark across;
-`row_transport` maps Free joints' end twist to the start frame (oracle 14); a rigid row sets its coordinate and rate
+smooth block (the smooth step's LU reused when K or P is zero), COD of the (mu, y) Schur complement; positions backward
+Euler along every active row (P, friction rows included; E12b-fix), Newmark across; rows in the step frame (end-pose
+points G B_e^T); a rigid row sets its coordinate and rate
 exactly; `record_unilateral` fills limit and lock impulses and `contacts` (end-state forces). Contact point identity
-within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`). Cost: two
-evaluations, one LU of S per step; plus per pass one collision at the start and one at the trial end and one dense LU.
+within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`; a point moving farther in a step is two rows for that step). Cost:
+two evaluations, one LU of S per step, one collision of the start pose per step (`tier_start_points_`); per pass one
+collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage.
 
 ## MultibodyProvider
 

@@ -1,6 +1,8 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
 #include <Eigen/LU>
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <cmath>
@@ -725,55 +727,74 @@ State run_steps(const MultibodyModel& model, State state, Integrator& integrator
 
 }  // namespace
 
-TEST_CASE("second_order: a free body's configuration is second order on the tier: SE(3) exponential map",
+TEST_CASE("second_order: a free body's configuration on the tier: exact straight line, second-order rotation",
           "[ENG-055][reference]") {
-    // Brief M4-E12a2, finding 1. Closed form: no force, so the world velocity R(t) v_b(t) stays R_0 v_b0 and
-    // p(T) = p_0 + T (u, 0, 0); omega is constant (isotropic inertia), R(T) = exp(omega T). The body-frame velocity
-    // obeys v_b' = -omega x v_b = lambda v_b (lambda = -i omega in the complex plane normal to omega).
-    // Error of the tier, derived from the scheme's maps (alpha_m 0, alpha_f 1/3, gamma 5/6, beta 4/9, z = lambda h,
-    // x = omega h): (v_b, a / lambda) steps by [[1 + gamma z, z (1 - gamma + gamma (1 - alpha_f) z)], [1, (1 -
-    // alpha_f) z]], trace 1 + 3 z / 2, determinant z / 2; its principal root mu = e^z (1 - (5 / 12) z^3 + z^4 / 4
-    // + ...) with a / lambda = v_b / (1 + z / 3 + ...). (i) Phase: the world velocity turns by (5 / 12) x^3 per step,
-    // (5 / 12) omega^3 h^2 t by time t; integrated, a position error normal to the track of
-    // (5 / 24) u omega^3 h^2 T^2. (ii) Per step, the increment R_n V(omega h) (h v_b + (h^2 / 2) a) composed with
-    // beta h^2 da (da = lambda^2 h v_b + ...) is h W (1 + (-1 / 4 + 4 / 9) lambda^2 h^2) = h W (1 - (7 / 36) x^2):
-    // along the track, (7 / 36) u omega^2 h^2 T over the run. Both are h^2: the error is
-    // u omega^2 h^2 T sqrt((5 omega T / 24)^2 + (7 / 36)^2) (2.092e-4 m at 1 ms), with terms of relative order x
-    // and the start's spurious root (z / 2, gone in a few steps) dropped: asserted at 1 ms within 5 percent above it.
-    // Order: the error falls by 4 per halving within 10 percent over 1, 0.5, 0.25, 0.125 ms. The default tier's
-    // first-order R(q_n) update gave h T u omega / 2 here (5.21e-3 m at 1 ms, reviewer's probe).
+    // Briefs M4-E12a2 (finding 1) and M4-E12b-fix (item 1). (a) Closed form: no force, so the world velocity R(t) v_b(t)
+    // stays R_0 v_b0 and p(T) = p_0 + T (u, 0, 0); omega is constant (isotropic inertia), R(T) = exp(omega T). In the
+    // step frame (integrator.hpp) the linear velocity w = R_n^T p' and F_w = B [(f - c) + M z] = 0 (the bias's
+    // m omega x v_b is the transport term z cancels), so a = 0, w is constant and p_n + R_n h w is the exact step:
+    // the error is rounding only (1000 to 8000 steps of 1e-3 m: below 1e-12 m). Before the step frame the body-twist
+    // coordinates gave the scheme's h^2 error u omega^2 h^2 T sqrt((5 omega T / 24)^2 + (7 / 36)^2) = 2.092e-4 m at 1
+    // ms (ratios 3.9989, 3.9994, 3.9997), and the default tier's first-order update 5.21e-3 m. (b) Order of the
+    // rotation, which the step frame leaves in body rates: a torque-free asymmetric body (I = diag(1, 2, 3) 1e-2 kg m^2,
+    // omega_0 (0.7, 1.5, -0.4) rad/s, moving at 1 m/s) over 2 s at h = 1, 0.5, 0.25, 0.125 ms: self-convergence of
+    // R(T), the differences between successive halvings falling by 4 within 10 percent (the reviewer's frame.py:
+    // 3.999), and its position a straight line to 1e-12 m.
     const MultibodyModel model = spinning_body();
     const MultibodyProvider shape(model);
     const double duration = 1.0;
     const Eigen::Vector3d exact(drift_speed * duration, 0.0, 0.0);
-    std::vector<double> errors;
     for (const double step : {1e-3, 5e-4, 2.5e-4, 1.25e-4}) {
         GeneralizedAlpha integrator(tier_config(step));
         const State end = run_steps(model, spinning_start(shape), integrator, duration);
-        errors.push_back((end.q.head<3>() - exact).norm());
+        const double error = (end.q.head<3>() - exact).norm();
         const Eigen::Quaterniond turn(end.q[3], end.q[4], end.q[5], end.q[6]);
         const Eigen::Quaterniond expected(Eigen::AngleAxisd(spin * duration, Eigen::Vector3d::UnitZ()));
+        WARN("ENG-055 free body (omega " << spin << " rad/s, u " << drift_speed << " m/s, 1 s) at h " << step
+                                         << " s: position error " << error << " m (body-twist form 2.092e-4 m at 1 ms)");
+        CHECK(error <= 1e-12);
         CHECK(turn.angularDistance(expected) <= 1e-9);
     }
-    const double lead = drift_speed * spin * spin * h * h * duration *
-                        std::hypot(5.0 * spin * duration / 24.0, 7.0 / 36.0);
-    WARN("ENG-055 free body (omega " << spin << " rad/s, u " << drift_speed << " m/s, 1 s): position error at 1, 0.5, "
-                                     << "0.25, 0.125 ms " << errors[0] << ", " << errors[1] << ", " << errors[2] << ", "
-                                     << errors[3] << " m; ratios " << errors[0] / errors[1] << ", " << errors[1] / errors[2]
-                                     << ", " << errors[2] / errors[3] << "; closed-form leading error at 1 ms " << lead << " m");
-    for (std::size_t k = 0; k + 1 < errors.size(); ++k) {
-        CHECK(std::abs(errors[k] / errors[k + 1] / 4.0 - 1.0) <= 0.1);
+    MultibodyModel top;
+    top.gravity = Eigen::Vector3d::Zero();
+    Body body;
+    body.name = "top";
+    body.joint.type = JointType::Free;
+    body.mass = 1.0;
+    body.inertia = Eigen::Vector3d(1e-2, 2e-2, 3e-2).asDiagonal();
+    top.bodies.push_back(body);
+    const MultibodyProvider top_shape(top);
+    std::vector<Eigen::Matrix3d> ends;
+    std::vector<double> lines;
+    for (const double step : {1e-3, 5e-4, 2.5e-4, 1.25e-4}) {
+        State start{top_shape.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+        start.v << 0.7, 1.5, -0.4, drift_speed, 0.0, 0.0;
+        GeneralizedAlpha integrator(tier_config(step));
+        const State end = run_steps(top, start, integrator, 2.0);
+        ends.emplace_back(Eigen::Quaterniond(end.q[3], end.q[4], end.q[5], end.q[6]).toRotationMatrix());
+        lines.push_back((end.q.head<3>() - Eigen::Vector3d(2.0 * drift_speed, 0.0, 0.0)).norm());
     }
-    CHECK(std::abs(errors[0] / lead - 1.0) <= 0.05);
+    std::vector<double> differences;
+    for (std::size_t k = 0; k + 1 < ends.size(); ++k) {
+        differences.push_back((ends[k] - ends[k + 1]).norm());
+    }
+    WARN("ENG-055 free asymmetric body, 2 s: |R_h - R_h/2| " << differences[0] << ", " << differences[1] << ", "
+                                                            << differences[2] << "; ratios "
+                                                            << differences[0] / differences[1] << ", "
+                                                            << differences[1] / differences[2] << "; straight-line error "
+                                                            << *std::max_element(lines.begin(), lines.end()) << " m");
+    CHECK(std::abs(differences[0] / differences[1] / 4.0 - 1.0) <= 0.1);
+    CHECK(std::abs(differences[1] / differences[2] / 4.0 - 1.0) <= 0.1);
+    CHECK(*std::max_element(lines.begin(), lines.end()) <= 1e-12);
 }
 
 TEST_CASE("second_order: a free spinning body's speed on the tier and on the default tier", "[ENG-055][ENG-003][reference]") {
-    // Brief M4-E12a2, finding 1, for the record. The default tier advances the body-frame velocity with the explicit
-    // bias: v_{n+1} = v_n - h omega x v_n, normal to v_n, so |v_{n+1}| = sqrt(1 + x^2) |v_n| exactly: after N steps
-    // (1 + x^2)^(N / 2) (x = omega h; 1.0513 at 10 rad/s, 1 ms, 1 s), asserted within 1 percent of the growth. The
-    // tier (the maps of the test above): |mu| = 1 + x^4 / 4 + O(x^6) per step, and the start (a_0 = lambda v_0
-    // exactly) puts v_0 (1 + z^2 / 18 + O(z^3)) on the principal root, so |v_N| / |v_0| = 1 - x^2 / 18 + N x^4 / 4
-    // (-3.06e-6 at 1 ms over 1 s), asserted within 5 percent of its departure from 1 (dropped terms O(x^4)).
+    // Briefs M4-E12a2 (finding 1, for the record) and M4-E12b-fix. The default tier advances the body-frame velocity
+    // with the explicit bias: v_{n+1} = v_n - h omega x v_n, normal to v_n, so |v_{n+1}| = sqrt(1 + x^2) |v_n| exactly:
+    // after N steps (1 + x^2)^(N / 2) (x = omega h; 1.0513 at 10 rad/s, 1 ms, 1 s), asserted within 1 percent of the
+    // growth. The tier carries the linear velocity in the step frame, where it is constant (a = 0, test above), and
+    // v_{n+1} = B_e^T w with B_e orthogonal: |v_N| = |v_0| to rounding (1000 steps: asserted 1e-12). Before the step
+    // frame the body-twist maps gave 1 - x^2 / 18 + N x^4 / 4 (-3.06e-6).
     const MultibodyModel model = spinning_body();
     const MultibodyProvider shape(model);
     const double duration = 1.0;
@@ -785,14 +806,13 @@ TEST_CASE("second_order: a free spinning body's speed on the tier and on the def
     const State euler_end = run_steps(model, spinning_start(shape), euler, duration);
     const double tier_ratio = tier_end.v.tail<3>().norm() / drift_speed;
     const double euler_ratio = euler_end.v.tail<3>().norm() / drift_speed;
-    const double tier_expected = 1.0 - (x * x / 18.0) + (steps * x * x * x * x / 4.0);
     const double euler_expected = std::pow(1.0 + (x * x), steps / 2.0);
-    WARN("ENG-055 free spinning body, 1 s at 1 ms: tier speed ratio less one " << tier_ratio - 1.0 << " (closed form "
-                                                                                 << tier_expected - 1.0 << "), default tier "
+    WARN("ENG-055 free spinning body, 1 s at 1 ms: tier speed ratio less one " << tier_ratio - 1.0
+                                                                                 << " (closed form 0), default tier "
                                                                                  << euler_ratio - 1.0
                                                                                  << " (closed form (1 + x^2)^(N / 2) - 1 = "
                                                                                  << euler_expected - 1.0 << ")");
-    CHECK(std::abs((tier_ratio - 1.0) / (tier_expected - 1.0) - 1.0) <= 0.05);
+    CHECK(std::abs(tier_ratio - 1.0) <= 1e-12);
     CHECK(std::abs((euler_ratio - 1.0) / (euler_expected - 1.0) - 1.0) <= 0.01);
 }
 
