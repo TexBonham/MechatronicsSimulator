@@ -29,8 +29,8 @@ e5cf2e8, E10 aa5e5cc and two integration fixes found by CI on the merged head: t
 `rope_payloads` key C2 made required, and the traceability matrix's line numbers; workflows pending); landing 3
 (`wip/06-land3` at 4caca24 = landing 2 plus B3 d97db6b and W c654ae8, both accepted; verified on the container: unit
 and invariant tiers 4921 passed and 74 xfail, acceptance and reference fast tier with the browser test 163 passed
-and 14 xfail, lint, format, types, imports and traceability clean; workflows pending); E11 (static start, wip/06-e11,
-cut from 7087346: writer running). The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
+and 14 xfail, lint, format, types, imports and traceability clean; workflows pending); E11 (static start, wip/06-e11
+db34665, fix round E11b running: ruling 26); E12a (wip/06-e12) and Y (wip/06-y), both cut from db34665, writers running. The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
@@ -144,6 +144,7 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 | 23 | Landing practice, amended. | The round branch takes bookkeeping commits while an integration branch is in CI, so a landing is a merge commit of the verified integration head, not a fast-forward; a writer whose base must hold an accepted brief is cut from the integration head before its workflows finish when the head is verified on the container. | coordinator |
 | 24 | W: the browser job needed INV-020's pinned job set extended; the test found two client defects. | INV-020 pins four jobs (`python-browser` added, its three steps pinned); the browser test skips where no browser is installed and fails under `MECHSIM_REQUIRE_BROWSER=1`; the pause readout and the late-pause guard are in the "Replay cursor" note, `/favicon.ico` answers 204. The manual checklist stays for what a person must judge (looks, colours, the camera). | planned default; INV-020 is a contract change for the owner |
 | 25 | B4: sourced stand-ins for the five rule limits (ruling M4-5). | Span 20 and cantilever 8 keep their values, cited from EN 1992-1-1 with the caveat that it is a concrete code; misalignment keeps 2 arcmin with the NSK ball-rail figure (0.69 arcmin as twist over 500 mm) recorded as the tighter reference, no V-wheel source found; clearance stays a placeholder (ISO 13854 gaps fit an optional reachable-gap rule only); tip-over gains a tilt-angle form, default 10 degrees (IEC 60950-1 clause 4.1), in a follow-up brief. | planned default; the owner decides at the gate |
+| 26 | E11: the static solve ran before the first control tick, when no drive is energised, so the gantry's lift settled onto its lower bound. | With `physics.static_start` the adapter's first step is a held step (the start pose at rest, time advancing); the solve runs at the start of the second step with the drives published at tick 0 as springs about their rests; a joint with a drive declared and none published is solved free and named in the report line; a coordinate on an active limit lands on the bound exactly; the first recorded row holds the start pose. A kernel-level initial exchange before t = 0 is the alternative, a kernel contract change, not taken. | planned default; the owner confirms at the gate |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 
