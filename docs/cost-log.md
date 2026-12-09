@@ -136,3 +136,19 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E13: air drag (wip/06-e13 4e5553a) | module-writer (opus), worktree | 368K | 138 calls |
 | 2026-12-09 | M4 review: E13 (accept with fixes, three majors); invariant audit (two labelling minors) | Fable review (general-purpose); invariant-auditor (sonnet) | 208K; 37K | 22 calls; 8 calls |
 | 2026-12-09 | M4-E13b: air drag fix round (wip/06-e13 89b2f58) | module-writer (opus), fresh | 215K | 84 calls |
+| 2026-12-09 | M4-E13c: air drag minors (wip/06-e13 2f46ca8; TST-050 renumbered by the coordinator, 67a300f); re-review (accept) | module-writer (opus), resumed; Fable review, resumed | ~19K; ~53K | 16 calls; 13 calls |
+| 2026-12-09 | Landing 6 assembly on wip/06-land6: E13, M1, A3 | inline | ~20K | coordinator |
+| 2026-12-09 | M4-P2b: default tier step cost (wip/06-p2b dc3e995; G3's step 29 percent fewer instructions, recordings byte-identical) | module-writer (opus), worktree | 328K | 146 calls |
+| 2026-12-09 | M4 review: P2b (accept; reproduced the byte identity and probed three uncovered cases) | Fable review (general-purpose) | 137K | 22 calls |
+| 2026-12-09 | Landing 6 integration fix (561432e: the adapter's element count); briefs P2c, X1a; review brief P2b | inline | ~25K | coordinator |
+| 2026-12-09 | M4-P2c: step cost follow-up (wip/06-p2b 1520de8; the adapter's forwarding, -5.7 percent more; an uninitialised read on provider copy found and fixed) | module-writer (opus), fresh | 180K | 51 calls |
+| 2026-12-09 | M4 re-review: P2c (accept) | Fable review, resumed | ~28K | about 6 calls |
+| 2026-12-09 | M4-X1a: the gantry on the milestone 4 physics (wip/06-x1 9ca752c; at its call cap; G15 pass to fail through the hang point's move) | module-writer (opus), worktree | 448K | 153 calls |
+| 2026-12-09 | Landing 7 assembly on wip/06-land7 (4f1130b): P2b, P2c; local verification | inline | ~10K | coordinator |
+| 2026-12-09 | M4 review: X1a (accept with fixes, three majors) | Fable review (general-purpose) | 191K | 23 calls |
+| 2026-12-09 | Landing 6 on the round branch (589f5cd): E13, M1, A3; queue | inline | ~10K | coordinator |
+| 2026-12-09 | M4-X1a2: gantry fix round (wip/06-x1 d684cf5; one evaluation start for every case; G15 no engine jump, target from the chain's own solution) | module-writer (opus), fresh | 348K | 132 calls |
+| 2026-12-09 | M4 re-review: X1a2 (accept with fixes; the carried couple's bias found) | Fable review, resumed | ~32K | 6 calls |
+| 2026-12-09 | Landing 7 on the round branch: P2b, P2c; queue | inline | ~8K | coordinator |
+| 2026-12-09 | M4-E16: the carried couple's share on a lumped member (wip/06-e16 1d2a970) | module-writer (opus), worktree | 413K | 145 calls |
+| 2026-12-09 | M4 review: E16 (accept with fixes; integrity clean samples, adapter line) | Fable review (general-purpose) | 134K | 18 calls |

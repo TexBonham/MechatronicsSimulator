@@ -46,11 +46,19 @@ struct CarriedMoment {
 };
 
 // The rule of rulings 71 and 75 (derivation and end conditions: mechsim/integrity/beam.py, section "Moment under a
-// carried load"; the same algorithm as its `row_reads`): loads sorted by s and grouped into clusters whose lever
-// segments differ by at most 2; per cluster the moment just left of its first load (line A through the clean samples
-// k - 1 and k, or a pinned root's start line) and just right of its last (line B through k + 2 and k + 3, or the end's
-// line). `bound` the largest U of a cluster the rule does not resolve (a couple among several loads, three or more
-// loads, a clamped root's stub), 0 when every cluster is exact.
+// carried load"; the same algorithm as its `row_reads`). Each load has one sample that is not clean, o: the engine
+// splits the couple between the stations X_0 = 0, X_m = (x_m + x_{m+1}) / 2, X_N = L (brief M4-E16), so for c the
+// largest with X_c <= s (at most N - 1) the spring at x_{c+1}, whose tributary [X_c, X_{c+1}] holds s, carries v_c C of
+// a couple the point load puts wholly on one side of it: o = c + 1 (k + 1 in the upper half [X_k, x_{k+1}) of the lever
+// segment, k in its lower half), and o = k + 1 for a force alone (a couple at or below couple_floor abs(F) L), whose
+// shares leave every sample clean. Loads sorted by s; a load starts a new cluster when every load from it on has o at
+// least 3 above the cluster's largest (o is not monotone in s: a couple in a segment's lower half sits one below a
+// force before it). Per cluster, with o_min .. o_max its off samples, the moment just left of its first load (line A
+// through the clean samples o_min - 2 and o_min - 1, or a pinned root's start line) and just right of its last (line B
+// through o_max + 1 and o_max + 2, or the end's line); exact on a statically determinate span against the continuum,
+// the chain's own moments on an indeterminate one. `bound` the largest U of a cluster the rule does not resolve (a
+// couple among several loads, three or more loads, a clamped root's stub: o_min = 1, where x = 0 misses the parent's
+// share), over [x_{o_min - 1}, x_{o_max + 1}], 0 when every cluster is exact.
 struct CarriedReads {
     std::vector<CarriedMoment> reads;
     double bound = 0.0;

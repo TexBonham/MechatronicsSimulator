@@ -42,36 +42,39 @@ expectations; a compiler-dependent EPA test). Landing 5 (f8756df, 2026-12-09 17:
 every job green): E15 with E15b (a consistent Free-joint update on the default tier, ENG-011: the linear velocity
 transported by the step's rotation, the position moved with the end rotation; shipped statuses unchanged), E11f
 with E11g (the static start's neutrality in the constrained tangent, ENG-054: G16 from 1 to 20 kg in 9 to 14
-solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Landing 6 (589f5cd, 2026-12-09 20:35 UTC: `wip/06-land6` verified at 561432e by all three workflows,
+every job green): E13 with E13b and E13c (air drag, ENG-053, DES-048, DES-049, BLD-042, TST-050; every default
+coefficient, Reynolds range and the rope diameter labelled placeholder, not sourced), M1 with M1b (line endings
+in every file writer through one helper, INV-021; the `long` label rule, TST-049; the I6 tolerance's derivation),
+A3 with A3b and A3c (ADR 0019, the Renode transport, Proposed), and two integration fixes. Landing 7 (2026-12-09 21:25 UTC: `wip/06-land7` verified at 4f1130b by all three workflows, every job
+green): P2b with P2c (the default tier's step cost: kinematics, rows and H memoised per state, factorisations
+reused when their matrix is unchanged, the adapter forwarding the factored solve; G3's step 4.69 M to 3.13 M
+instructions, recordings byte-identical; three slow tests labelled `long`). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 17:05 UTC): E13 (air drag, wip/06-e13 4e5553a: in review; the writer's notes: terminal speed to 13 digits against the closed
-form, the pendulum's decay slope 0.320129 against kappa 0.320000 with the scheme's own loss measured by a
-no-drag control run, a static start refuses a rope in a wind, the rope diameter and the default coefficients are
-not sourced, G12 cannot pass on drag alone as the plan derived). Writer running: P2b (the default tier's step
-cost, wip/06-p2b, cut from 4e5553a). A3 with A3b and A3c (ADR 0019, the Renode
-transport, wip/06-a3 986f889: reviewed, ready for the owner; waits for the sixth integration head. For the owner
-first: the two Renode-side peripheral models the pin map needs, the HX711 frame source and the I2C target that
-forwards writes, are not verified to be possible, and brief R1 checks them first; the proposed 60 minute CI gate
-for G1 to G4 has 1.4 to 1.7 times headroom on estimates; emulated and native results differ by up to half a
-control period of latency, on CTL-015's unset tolerance). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
-over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
-re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
-about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
-without an upper bound at 1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2
-does not start before they are ruled). M1 with M1b (wip/06-m1 aa5df4c: accepted, waits for the sixth integration
-head). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
-energy (E15b re-review); a TST row for the `long` label rule (E12a re-review); the stepper reading a pose change
-without motion as speed (ruling 37); a cylinder-cap manifold; `-ffp-contract=off` stated as a compile option; the
-transmission tiers on the builder side (ruling 27). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
-branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
-after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
-E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
-I6's tolerance minor, contract lines; after E11 and Y). Not yet written: E12b (unilateral elements, ropes and E10's
-loss on the tier), E12c (adapter, run configuration, approximation lines, suite references), P2b (engine step reuse:
-E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests still unlabelled for Windows
-debug: `physics_native` "drive vanishing at ten substeps" and two `integrity_tests`), X1, a tip-over tilt-angle form
-(report B4). Coordinator's lesson of record: after any edit on an integration head, run `python3
+In flight (2026-12-09 22:40 UTC): X1a and X1a2 (wip/06-x1 d684cf5, re-review accept with fixes): every gantry case
+on the static start with one evaluation start at 2 ms, before the lift brake's 30 ms release hands the load over at
+tick 33; air at 1.204 kg/m^3 with placeholder drag data; the hang point moved 3 cm in +y to clear G7's worst swing;
+release reference designs; ACC-038 reworded and open. G15's `settled_deflection_rail_y` target came from the lumped
+chain carrying the couple's bias; ruling 42 put that bias in the engine: E16 (wip/06-e16 1d2a970, cut from 4f1130b)
+splits a carried couple between the stations by the lever rule, X_m = m l; G15's configuration at eight segments
+5.14882e-5 m against the continuum's 5.22865e-5 m, -1.53 percent, second-order convergence, mirror 1.6e-16. Review:
+accept with fixes; E16b (integrity's clean samples in both tiers under the new share, the adapter's approximation
+line, a multi-segment couple test in C4's search, G16's safety factor attributed) running. Then landing 8 (E16 with
+X1a and X1a2), then X1b, the one baseline regeneration (G15 held out of the record until checked against the
+continuum within 2 percent; the mirror case; SIG-033 cites its test; TST-048 reworded: the evaluation starts at two
+physics steps, a later start only for a named warm-up and never across a designed event). E12b with three fix
+rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions over every active row,
+the bias re-evaluated at the coupled end state on steps with an active row, the active set re-read after that
+correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed; about 5 times the
+default tier's step cost with contacts active; one test red on purpose, U10, and one case without an upper bound at
+1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2 and E12c do not start before
+they are ruled). Owed small items, for a follow-up: a closed-form sphere-drop oracle for the contact entry energy
+(E15b re-review); the stepper reading a pose change without motion as speed (ruling 37); a cylinder-cap manifold;
+the static start on side-loaded ropes; `-ffp-contract=off` stated as a compile option; the transmission tiers on the
+builder side (ruling 27); a tip-over tilt-angle form (report B4); the line-ending sweep of test fixtures (M1). The
+container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+branches survived, background runs did not. Coordinator's lesson of record: after any edit on an integration head, run `python3
 tools/traceability.py` and the C++ tests of the package touched before pushing (landing 2 lost two CI cycles to
 that).
 
@@ -194,6 +197,7 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 | 39 | OPEN FOR THE OWNER, second part: the bound on the tier's residual swing for a light box held by frictionless contact (brief E12b-fix2, 83c44cb). The two-solve rule (the bias re-evaluated at the coupled end state on steps with an active row) removed the wrong tilt (0.052 rad to about 1e-7 rad at 1, 0.5, 0.25 ms). What remains is a pendulum swing about the wall normal, excited by the rule's residual in the landing transient: 3.48e-3, 2.60e-4, 2.45e-5 rad/s at 1, 0.5, 0.25 ms (order 3 or better), decaying 2.8 percent a period (the default tier 3.2 percent: neither damps it away); and an energy rise of 1.84e-12 J per step at 1 ms against a 1.1e-12 J bound (real, falling 370 times to 0.5 ms). The coordinator's bound (within a factor of 2 of the default tier's 3.6e-5 rad/s) compared two artefacts: the exact tail is zero. The writer met it only at 0.25 ms and left 1 ms with an order check alone; no bound was changed after that was found. | The reviewer's proposal: assert the amplitude not growing (3.82e-3 at 1 s, 3.02e-3 at 4 s), the swing's energy below a ruled fraction of the contact's elastic scale K_n delta^2 / 2 (measured 1.1e-6 of it at 1 ms), and order at least 3 in the step. The owner rules the fraction, or asks for the excitation to be removed first. | waiting for the owner |
 | 40 | M1 review (369a97f: accept with minor fixes): two writers were unclassified under ruling 18. | `Facade.write_file` writes the client's text verbatim (the client owns the file's bytes; the facade neither normalises nor preserves, so an LF save over a CRLF design makes it LF); CSV exports are LF like every fresh file (both writers set the csv module's line terminator to a newline; the coordinator's first reading, CRLF by the csv default, was wrong and the writer corrected it from the code). INV-021's scan is the first line and the per-writer unit cases the second; ruling 18's fixtures clause is not enforced in `tests/` (194 of 197 `write_text` calls pass no newline): a later sweep. New rows: INV-021, TST-049. | planned default; INV-021 and TST-049 are new rows for the owner |
 | 41 | E13 review (4e5553a: accept with fixes, three majors): the force law and every oracle were confirmed independently; G3 is byte-identical. The static start refuses a rope under any side load (a wind, or a dead 0.63 N push on the base commit too: the limit is the static start's, not drag's); the builder discarded a payload rope's drag failures and notes; the case payload's drag is implicit; no drag value is sourced; a recorded state hash would differ between compilers. | Fix round E13b: ENG-053 and ENG-054 state the static start's limit and rope drag in a wind under a static start is refused by name; the payload keeps its drag whenever the model states an air density (a payload is a body like any other), made visible by a report line and controllable by an explicit form in the case; `wind` without an air density is a build error; every default coefficient, Reynolds range and the rope diameter is labelled "placeholder, not sourced", with candidate sources listed for the gantry team as not read; the hash is replaced by a side-by-side comparison. Owed, its own brief under E11: the static start on side-loaded stiff ropes. | planned default; the payload's implicit drag is the owner's |
+| 42 | X1a2 and its re-review: G15's deflection is continuous in the carried foot's position (the hinges sit at (j + 1/2) l; the first review misplaced them), but ENG-052 puts a carried couple's share w_k C on the segment after node k, so the couple enters about half a segment past the foot: on rail_y with the payload hung 3 cm off the joint the engine reads 5.0864e-5 m, 4.0 percent below the same chain with the couple in the foot's own segment and 2.7 percent below the continuum, and a mirrored hang point gives 5.458e-5 m against 5.089e-5 m. | Fix the engine, do not record the bias as G15's target: brief E16 gives the couple a share that is continuous in s, mirror-symmetric and convergent to the continuum, with the force's lever rule unchanged; G15's target stays the continuum's closed form within its 2 percent band. X1b holds G15's rail_y entry out of the baseline until E16 lands. Also from the re-review: one evaluation start for every gantry case (2 ms, before the lift brake's handover at 33 ms, which is judged); ACC-038 stays open (the test checks the stepper model against its own table; it now cites SIG-033); TST-048 to say a later start is only for a named warm-up, never straddling a designed event. | planned default |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 

@@ -230,11 +230,52 @@ inline constexpr double carried_window_periods_max = 100.0;
 // on P), a pinned root's is the pin segment's origin (straight into the pin), a roller end's node at x = L is the
 // last segment's tip (straight into the roller), a free tip's is the tip itself.
 //
-// Lever rule. Nodes at x_0 = 0, the spring nodes (j + 1/2) l, and x_n = L. For x_k <= s <= x_{k+1}, l_k = x_{k+1} -
-// x_k: w_k = (x_{k+1} - s) / l_k, w_{k+1} = (s - x_k) / l_k; w_k F_y y at node k's point (statically equivalent
-// to F_y at p: w_k + w_{k+1} = 1 and w_k x_k + w_{k+1} x_{k+1} = s), w_k M_z z on node k's body. P gets the exact
-// opposite at the same points, so the pair is internal: zero net force and moment, and P receives the load
-// through the member's supports. A load at an end node of a supported end bends nothing.
+// Lever rule (the force). Nodes at x_0 = 0, the spring nodes (j + 1/2) l, and x_n = L. For x_k <= s <= x_{k+1},
+// l_k = x_{k+1} - x_k: w_k = (x_{k+1} - s) / l_k, w_{k+1} = (s - x_k) / l_k; w_k F_y y at node k's point
+// (statically equivalent to F_y at p: w_k + w_{k+1} = 1 and w_k x_k + w_{k+1} x_{k+1} = s); M_z by its own share,
+// next. P gets the exact opposite at the same points and bodies, so the pair is internal: zero net force and moment,
+// and P receives the load through the member's supports. A load at an end node of a supported end bends nothing.
+//
+// The couple's share (brief M4-E16, round 6 ruling 42). The chain is rigid segments joined by springs E I / l at the
+// hinges x_j = (j + 1/2) l, and spring j stands for the bending of its tributary [x_j - l / 2, x_j + l / 2] = [j l,
+// (j + 1) l] (the end ones reach the supports): its rotation is the integral of M / E I over it, so the consistent
+// spring moment is the tributary average of the continuum's bending moment M. A couple C_z at s puts a jump J =
+// -C_z into the sagging moment at s (x along the member, y across it, z = x cross y); a spring sees a couple on a
+// segment in full when the segment is on its root side and not at all otherwise (statics of the root-side part). The
+// tributary average of the jump at spring j is J times the part of the tributary beyond s: (x_t + l / 2 - s) / l at
+// the spring t whose tributary holds s, 1 past it, 0 before it. So the spring moments are the tributary averages
+// exactly when C is split by the lever rule between the stations X_m = m l (the tributary edges: the supports and the
+// segments' midpoints), each on the body holding it: for X_c <= s <= X_{c+1}, v_c = (X_{c+1} - s) / l of M_z z on
+// station c's body and 1 - v_c on station c + 1's (CarriedPair::couple_node, couple_weight). Station m's body is load
+// node m's: x = 0 the root node's (P for a clamped root: that share stays on P; the pin segment for a pinned one, which
+// passes it whole to spring 0), X_m = m l inside segment m - 1 (node m's body), X_N = L the last segment (the tip
+// node's). For a hand-built member: X_0 = x_0, X_m = (x_m + x_{m+1}) / 2, X_N = x_{N+1}. In virtual-work terms the
+// couple works on the chain's slope at s interpolated between the segments' rotations placed at their midpoints, as the
+// force works on the deflection interpolated between the node points. The rule before (E7: w_k M_z on node k's body,
+// the force's weights) put w_{k+1} C on the segment past node k + 1, so spring k + 1 missed w_{k+1} of a jump wholly on
+// its root side: the couple entered about l / 2 past the foot, and a mirrored load gave a different deflection.
+// Properties. (a) Continuous in s: v_c is piecewise linear and continuous (1 at X_c, 0 at X_{c+1}, where the next
+// interval starts at 1 on the same body), the force's weights likewise, so the pair and the settled deflection have no
+// jump at hinges or stations; between breakpoints the settled deflection is linear in s. (b) Mirror-symmetric: under
+// x -> L - x station m <-> N - m, node a <-> N + 1 - a, the pin segment [0, l / 2] <-> the last segment [L - l / 2, L],
+// and a couple's sense reverses: F at s with C_z and F at L - s with -C_z give mirrored spring moments, hence mirrored
+// deflections. (c) Exact in the limit, second order. On a statically determinate chain the deflection at x is sum_j
+// theta_j G(x, x_j), theta_j = M_j l / E I and G(x, xi) the deflection at x per unit kink at xi (exact for rigid
+// segments), against the continuum's (1 / E I) int M G dxi. When x is a station G is linear on every tributary, the
+// couple's linear part is integrated exactly, and the jump leaves one tributary's term (deflection along -y):
+//   e_C(x) = (C_z / (2 E I)) G'(x; x_t) (l^2 / 4 - delta^2),   delta = s - x_t,   G' = dG / dxi on tributary t,
+// zero at the stations, largest at a hinge, at most abs(C_z) l^2 max abs(G') / (8 E I): second order (at mid-span of a
+// pinned-pinned chain abs(G') = 1 / 2). (d) The force keeps the lever rule: its spring moments are the continuum's at
+// the hinges, M(x_j) (a force at a hinge has no arm there and the loads on either side keep their resultant and
+// moment), with no shift of position, and mirror-symmetric (the nodes are). Against the tributary average it differs
+// at spring t only, by F (l / 2 - abs(delta))^2 / (2 l), symmetric in delta: a lumping error of the midpoint rule, not
+// a bias, so it is unchanged. At mid-span of a pinned-pinned chain (N even, s_b = min(s, L - s), F along -y)
+//   e_F = (F / E I) (-s_b l^2 / 24 + (s_b / 4) (l / 2 - abs(delta))^2 + R),   abs(R) <= l^3 / (72 sqrt 3),
+// -F L l^2 / (48 E I) at mid-span (-1 / N^2 relative), and the chain's own weight w per length (each segment's at its
+// centre gives the point values at the hinges) -w L^2 l^2 / (192 E I) (-0.4 / N^2 relative): the whole chain is
+// second order. The pair's records follow the shares: the force's work, the carried mass (no rotary part) and the
+// quasi-static force compliance use w; the moment's work, its quasi-static compliance columns and the lag's moment
+// rows (Moment channel) use v.
 //
 // Timing. The load applied in step n is the reaction recorded by step n - 1 (computed at step n - 1's start state
 // with its accelerations and row impulses). Before the first step there is none: the reaction is computed from the
@@ -371,8 +412,9 @@ inline constexpr double carried_window_periods_max = 100.0;
 //   M_p,z = -L q''_{n-1},   L = sum over the subtree of z^T (I_b Jw_b + m_b [c_b - p]x J_b(c_b))
 // (I_b world-aligned about the body's com c_b, Jw_b its angular Jacobian; the arm term holds the subtree's offset
 // from the axis, so a carriage at height d above the member under an axial acceleration a_x puts -m d a_x on it).
-// By the lever rule (w_a M z on node a's body, the opposite on P) its generalized force is (R_P - R_n)^T L q''_{n-1},
-// R_P = z^T Jw_P, R_n = sum_a w_a z^T Jw_a. The lag per joint is now
+// By the couple's share (v_c M z on station c's body, the opposite on P) its generalized force is (R_P - R_n)^T L
+// q''_{n-1}, R_P = z^T Jw_P, R_n = sum_c v_c z^T Jw_c (brief M4-E16; E7 to C4 used the force's w_a on node a's body).
+// The lag per joint is now
 //   m_c (J_P - J_n)^T J_c + (R_P - R_n)^T L,   modal B_pq = m_c (lever phi_p)(J_c phi_q) + (turn phi_p)(L phi_q),
 // rank two per joint; r = B_pp, and the cubic, the boundary and the spectral radius keep their form. A joint is
 // checked when m_c J_P M^-1 J_P^T (across the member) or R_P M^-1 R_P^T (rotational_inverse_inertia) times the
@@ -381,7 +423,8 @@ inline constexpr double carried_window_periods_max = 100.0;
 // coordinate is a rigid mode, and a revolute carriage's elastic modes keep its joint row's angular momentum zero), and
 // the decision is the force channel's.
 // One mode and one parent rotation (A (ii)). theta the parent's turn about a pivot, u the member's modal coordinate
-// relative to the parent with deflection psi(x) u (psi(s) at the foot, slope psi'(s)), a carried body at distance d
+// relative to the parent with deflection psi(x) u (psi(s) at the foot by w; psi'(s) the segments' rotations
+// interpolated at s by v, the couple's share: s / L on the one-segment cantilever), a carried body at distance d
 // from the pivot with its com on the axis at the foot (mass m_c, inertia I_c about z). Then (J_P - J_n) = -psi(s) on
 // u, R_P - R_n = -psi'(s) on u, J_c = d on theta, L = I_c on theta (plus m_c d on theta times its height: zero here),
 // so with M = [I_th, c; c, mu] (mu with B), K = diag(0, k), the pair internal (Q_theta = 0)
@@ -391,8 +434,8 @@ inline constexpr double carried_window_periods_max = 100.0;
 // recursion: the same cubic with
 //   r_th = lambda c / (I_th mu - c^2),   x^2 = k h^2 I_th / (I_th mu - c^2),
 // growing exactly when r_th > (1 + x^2) / 2 or r_th < -(1 + x^2 / 4). Unlike the force channel's r, which B keeps within 1/2, the moment term
-// has no mass on the member's side: with I_th = I_0 + I_c, r_th -> psi'(s) c / mu as I_c grows, 0.86 on the
-// one-segment test rig, so a heavy carried rotary inertia on a light pivoting parent crosses the boundary and is
+// has no mass on the member's side: with I_th = I_0 + I_c, r_th -> psi'(s) c / mu as I_c grows, 0.64 on the
+// one-segment test rig (c / mu = 0.86, psi' = s / L = 0.75), so a heavy carried rotary inertia on a light pivoting parent crosses the boundary and is
 // refused. The engine's decision is this recursion on every mode together (lag_spectral_radius).
 // Travel (brief M4-C4, ruling 68, fix round M4-C4b). A carriage moves its foot point along the member, and the
 // decision is a linearisation at one configuration, so it is searched over the travel. The range per joint type:
@@ -410,6 +453,7 @@ inline constexpr double carried_window_periods_max = 100.0;
 // undamped radius found, refused above 1. Why not a proof: the radius between samples has no cheap bound (the rigid
 // modes sit at z = 1 in a Jordan block, and on a turning parent the carriage's position moves M, J_c and L, so r_p
 // is a ratio of polynomials in s; the review's one-segment pivot is below 1 at both nodes and 1.0044 at s = 0.59).
+// The couple's stations (the interior node intervals' midpoints, the ends) are grid samples (the eighth of sixteen).
 // What it can miss: a peak narrower than a sixteenth of a node interval, and, since only each interval's largest
 // grid sample is refined, a second peak in the same interval that is lower on the grid and higher in truth. Exact cases: one-way on a translating parent
 // the modes do not change with s and r_p(s) = -m_c (J_P phi_p) delta_p(s), affine between nodes, so each mode's r is
@@ -495,9 +539,14 @@ struct CarriedPair {
     Eigen::Vector3d axis_z = Eigen::Vector3d::UnitZ();       // member frame z, world
     double excursion = 0.0;  // distance of s outside [0, L], m (0 on the span)
     Eigen::Vector3d foot = Eigen::Vector3d::Zero();          // foot point p = r_root + s x (s unclamped), world, m
+    // The couple's share (The couple's share above): v_c M_z on the body of station c, 1 - v_c on that of c + 1.
+    Eigen::Index couple_node = 0;        // c: station c is load node c's body (0 = the root node)
+    double couple_weight = 1.0;          // v_c
+    Eigen::Index couple_body_lower = -1;
+    Eigen::Index couple_body_upper = -1;
 };
-// The lever rule and member frame at s (clamped to [0, L]) without a load: the nodes and weight of a carried joint
-// at a given position (the momentum form's previous position).
+// The lever rule, the couple's share and the member frame at s (clamped to [0, L]) without a load: the nodes and
+// weights of a carried joint at a given position (the momentum form's previous position, the travel's samples).
 [[nodiscard]] CarriedPair carried_pair_at(const LumpedBeam& beam, double s, const std::vector<Eigen::Matrix3d>& rotation,
                                           const std::vector<Eigen::Vector3d>& origin);
 [[nodiscard]] CarriedPair carried_pair(const LumpedBeam& beam, Eigen::Index carried,

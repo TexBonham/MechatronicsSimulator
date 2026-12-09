@@ -242,3 +242,141 @@ TEST_CASE("a disabled hinge publishes zero force on all five rows", "[ENG-033]")
     REQUIRE(provider.outputs().constraints[0].force.norm() == 0.0);
     REQUIRE(provider.outputs().constraints[0].rotational_error == 0.0);
 }
+
+TEST_CASE("a mass change between steps refreshes the reused mass matrix and the scheme decay's factor",
+          "[ENG-035][ENG-051]") {
+    // Brief M4-P2b: the provider keeps the kinematics, rows and H of recent states and the LLT that
+    // record_scheme_decay builds while H stays bitwise the same. A set_body_mass between steps must reach both: the
+    // step after it equals, bit for bit, the step of a fresh provider given the same mass at the same state, and its
+    // scheme decay (pi sqrt(K / H) h for a single driven DOF, ruling 44) differs from the unchanged model's.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -9.81, 0.0);
+    Body arm;
+    arm.parent = -1;
+    arm.joint.type = JointType::Revolute;
+    arm.joint.axis = Eigen::Vector3d::UnitZ();
+    arm.mass = 1.0;
+    arm.com = Eigen::Vector3d(0.5, 0.0, 0.0);
+    arm.inertia = 0.01 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(arm);
+    SemiImplicitEuler integrator(StepConfig{});
+    MultibodyProvider changed(model);
+    State state{changed.neutral_positions(), Eigen::VectorXd::Zero(1), 0.0};
+    for (int n = 0; n < 20; ++n) {
+        changed.set_joint_drive(0, 0, 0.3, 50.0, 0.5);
+        static_cast<void>(changed.step(integrator, state));
+    }
+    const State start = state;
+    MultibodyProvider unchanged(model);
+    MultibodyProvider fresh(model);
+    changed.set_body_mass(0, 3.0);
+    fresh.set_body_mass(0, 3.0);
+    State after_changed = start;
+    State after_unchanged = start;
+    State after_fresh = start;
+    for (MultibodyProvider* provider : {&changed, &unchanged, &fresh}) {
+        provider->set_joint_drive(0, 0, 0.3, 50.0, 0.5);
+    }
+    SemiImplicitEuler second(StepConfig{});
+    SemiImplicitEuler third(StepConfig{});
+    static_cast<void>(changed.step(integrator, after_changed));
+    static_cast<void>(unchanged.step(second, after_unchanged));
+    static_cast<void>(fresh.step(third, after_fresh));
+    CHECK(after_changed.q[0] == after_fresh.q[0]);
+    CHECK(after_changed.v[0] == after_fresh.v[0]);
+    CHECK(after_changed.v[0] != after_unchanged.v[0]);
+    const double decay_changed = changed.outputs().joints[0].scheme_decay[0];
+    const double decay_fresh = fresh.outputs().joints[0].scheme_decay[0];
+    const double decay_unchanged = unchanged.outputs().joints[0].scheme_decay[0];
+    CHECK(decay_changed == decay_fresh);
+    CHECK(decay_changed != decay_unchanged);
+    CHECK(decay_changed < decay_unchanged);
+}
+
+namespace {
+
+struct ChangeSteps {
+    State changed;
+    State fresh;
+    State unchanged;
+};
+
+// held_load stepped five times, then one step after the change from that state by the provider that stepped (its
+// kinematics memo holds the rows at the state, brief M4-P2b), by a fresh provider given the same change, and by an
+// unchanged provider.
+ChangeSteps step_after_change(bool release) {
+    MultibodyProvider changed(held_load());
+    SemiImplicitEuler integrator(StepConfig{});
+    State state = rest_state(changed);
+    for (int n = 0; n < 5; ++n) {
+        changed.step(integrator, state);
+    }
+    MultibodyProvider fresh(held_load());
+    MultibodyProvider unchanged(held_load());
+    if (release) {
+        changed.release_load(0);
+        fresh.release_load(0);
+    } else {
+        changed.disable_constraint(0);
+        fresh.disable_constraint(0);
+    }
+    ChangeSteps out{state, state, state};
+    SemiImplicitEuler second(StepConfig{});
+    SemiImplicitEuler third(StepConfig{});
+    changed.step(integrator, out.changed);
+    fresh.step(second, out.fresh);
+    unchanged.step(third, out.unchanged);
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("a constraint disabled between steps refreshes the reused constraint rows", "[ENG-033]") {
+    // Brief M4-P2c: disable_constraint clears the memo, so the step after it equals, bit for bit, a fresh provider's
+    // with the constraint disabled at the same state; the load then falls (v = -g h) where the held one stays.
+    const ChangeSteps steps = step_after_change(false);
+    CHECK(steps.changed.q[0] == steps.fresh.q[0]);
+    CHECK(steps.changed.v[0] == steps.fresh.v[0]);
+    CHECK(steps.changed.v[0] != steps.unchanged.v[0]);
+}
+
+TEST_CASE("a load released between steps refreshes the reused constraint rows", "[ENG-034]") {
+    // Brief M4-P2c: release_load of a constraint clears the memo as disable_constraint does.
+    const ChangeSteps steps = step_after_change(true);
+    CHECK(steps.changed.q[0] == steps.fresh.q[0]);
+    CHECK(steps.changed.v[0] == steps.fresh.v[0]);
+    CHECK(steps.changed.v[0] != steps.unchanged.v[0]);
+}
+
+TEST_CASE("a copied provider steps bit for bit like its original and a change to the copy stays in the copy",
+          "[ENG-023][ENG-033]") {
+    // Brief M4-P2c: a copy takes its own memo entries. Unchanged, the copy's next step equals the original's bit for
+    // bit; a disable on the copy reaches the copy's next step (a fresh provider's) and not the original's.
+    MultibodyProvider original(held_load());
+    SemiImplicitEuler integrator(StepConfig{});
+    State state = rest_state(original);
+    for (int n = 0; n < 5; ++n) {
+        original.step(integrator, state);
+    }
+    MultibodyProvider twin = original;
+    MultibodyProvider copy = original;
+    copy.disable_constraint(0);
+    MultibodyProvider fresh(held_load());
+    fresh.disable_constraint(0);
+    State after_original = state;
+    State after_twin = state;
+    State after_copy = state;
+    State after_fresh = state;
+    SemiImplicitEuler second(StepConfig{});
+    SemiImplicitEuler third(StepConfig{});
+    SemiImplicitEuler fourth(StepConfig{});
+    original.step(integrator, after_original);
+    twin.step(second, after_twin);
+    copy.step(third, after_copy);
+    fresh.step(fourth, after_fresh);
+    CHECK(after_twin.q[0] == after_original.q[0]);
+    CHECK(after_twin.v[0] == after_original.v[0]);
+    CHECK(after_copy.q[0] == after_fresh.q[0]);
+    CHECK(after_copy.v[0] == after_fresh.v[0]);
+    CHECK(after_original.v[0] != after_copy.v[0]);
+}

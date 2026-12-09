@@ -10,11 +10,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "bitwise_equal.hpp"
 #include "mechsim/engine/engine_error.hpp"
 
 namespace mechsim::engine {
@@ -478,6 +480,64 @@ MultibodyProvider::Kinematics MultibodyProvider::kinematics(const Eigen::VectorX
     return kin;
 }
 
+namespace {
+
+constexpr std::size_t kinematics_memo_capacity = 16;
+
+}  // namespace
+
+MultibodyProvider::KinematicsMemo::KinematicsMemo(const KinematicsMemo& other) {
+    entries.reserve(other.entries.size());
+    for (const std::shared_ptr<KinematicsEntry>& entry : other.entries) {
+        entries.push_back(std::make_shared<KinematicsEntry>(*entry));
+    }
+}
+
+MultibodyProvider::KinematicsMemo& MultibodyProvider::KinematicsMemo::operator=(const KinematicsMemo& other) {
+    if (this != &other) {
+        KinematicsMemo copy(other);
+        entries = std::move(copy.entries);
+    }
+    return *this;
+}
+
+std::shared_ptr<MultibodyProvider::KinematicsEntry> MultibodyProvider::kinematics_entry(const Eigen::VectorXd& q,
+                                                                                        const Eigen::VectorXd& v,
+                                                                                        bool positions_only) const {
+    for (auto it = kinematics_memo_.entries.begin(); it != kinematics_memo_.entries.end(); ++it) {
+        const KinematicsEntry& entry = **it;
+        if (detail::bitwise_equal(entry.q, q) && (positions_only || detail::bitwise_equal(entry.v, v))) {
+            std::shared_ptr<KinematicsEntry> found = *it;
+            kinematics_memo_.entries.erase(it);
+            kinematics_memo_.entries.push_back(found);
+            return found;
+        }
+    }
+    auto entry = std::make_shared<KinematicsEntry>();
+    entry->q = q;
+    entry->v = v;
+    entry->kin = std::make_shared<const Kinematics>(kinematics(q, v));
+    if (kinematics_memo_.entries.size() >= kinematics_memo_capacity) {
+        kinematics_memo_.entries.erase(kinematics_memo_.entries.begin());
+    }
+    kinematics_memo_.entries.push_back(entry);
+    return entry;
+}
+
+const std::vector<MultibodyProvider::ConstraintRows>& MultibodyProvider::entry_rows(KinematicsEntry& entry) const {
+    if (!entry.rows) {
+        entry.rows = std::make_shared<const std::vector<ConstraintRows>>(all_rows(*entry.kin));
+    }
+    return *entry.rows;
+}
+
+const Eigen::MatrixXd& MultibodyProvider::entry_mass(KinematicsEntry& entry) const {
+    if (!entry.mass) {
+        entry.mass = std::make_shared<const Eigen::MatrixXd>(mass_matrix(*entry.kin));
+    }
+    return *entry.mass;
+}
+
 // ===== Dynamics ==========================================================
 
 // Composite rigid body algorithm; the lower triangle is computed and mirrored so H is exactly symmetric.
@@ -571,8 +631,9 @@ std::vector<Vector6d> MultibodyProvider::applied_body_wrenches(const Kinematics&
 
 void MultibodyProvider::evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                  DynamicsTerms& terms) const {
-    const Kinematics kin = kinematics(q, v);
-    terms.mass = mass_matrix(kin);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
+    terms.mass = entry_mass(*entry);
     Vector6d base = Vector6d::Zero();
     base.tail<3>() = -model_.gravity;
     const std::vector<Vector6d> none(model_.bodies.size(), Vector6d::Zero());
@@ -841,7 +902,8 @@ TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, cons
             drive += -drive_stiffness_[in_v] * (q[in_q] - drive_rest_[in_v]) - drive_damping_[in_v] * v[in_v];
         }
         drive += joint_spring_forces(q, v)[in_v];
-        const Kinematics kin = kinematics(q, v);
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+        const Kinematics& kin = *entry->kin;
         std::vector<Vector6d> forces;
         drive -= inverse_dynamics(kin, Eigen::VectorXd::Zero(nv_), Vector6d::Zero(), applied_body_wrenches(kin), false,
                                   forces)[in_v];
@@ -1062,9 +1124,9 @@ std::vector<MultibodyProvider::ConstraintRows> MultibodyProvider::all_rows(const
 }
 
 std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::VectorXd& q) const {
-    const Kinematics kin = kinematics(q, Eigen::VectorXd::Zero(nv_));
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, Eigen::VectorXd::Zero(nv_), true);
     std::vector<ConstraintError> errors;
-    for (const ConstraintRows& rows : all_rows(kin)) {
+    for (const ConstraintRows& rows : entry_rows(*entry)) {
         errors.push_back(rows.error);
     }
     return errors;
@@ -1081,13 +1143,25 @@ std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::V
 // A start coordinate past its bound by more than the drift threshold is an invalid state, never moved silently.
 int MultibodyProvider::solve_constraints(double t, double h, const Eigen::VectorXd& q,
                                          const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
-    const int iterations = solve_constraint_rows(t, h, q, system, v);
+    const int iterations = solve_constraint_rows(t, h, q, system, nullptr, v);
     transport_free_velocities(h, v);
     return iterations;
 }
 
+int MultibodyProvider::solve_constraints_factored(double t, double h, const Eigen::VectorXd& q,
+                                                  const Eigen::MatrixXd& system,
+                                                  const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                                  Eigen::VectorXd& v) const {
+    const int iterations = solve_constraint_rows(t, h, q, system, &factor, v);
+    transport_free_velocities(h, v);
+    return iterations;
+}
+
+// factor: the integrator's LU of system when it hands one over (not owned); else the solve factors system itself.
 int MultibodyProvider::solve_constraint_rows(double t, double h, const Eigen::VectorXd& q,
-                                             const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
+                                             const Eigen::MatrixXd& system,
+                                             const Eigen::PartialPivLU<Eigen::MatrixXd>* factor,
+                                             Eigen::VectorXd& v) const {
     const Eigen::Index constraints = count(model_.constraints.size());
     impulse_.clear();
     limit_impulse_.assign(limits_.size(), 0.0);
@@ -1121,11 +1195,19 @@ int MultibodyProvider::solve_constraint_rows(double t, double h, const Eigen::Ve
     if (constraints == 0 && scalar.empty()) {
         return 0;
     }
-    const Eigen::PartialPivLU<Eigen::MatrixXd> lu(system);
-    std::vector<ConstraintRows> rows;
-    if (constraints > 0) {
-        rows = all_rows(kinematics(q, v));
+    std::optional<Eigen::PartialPivLU<Eigen::MatrixXd>> own;
+    if (factor == nullptr) {
+        own.emplace(system);
+        factor = &*own;
     }
+    const Eigen::PartialPivLU<Eigen::MatrixXd>& lu = *factor;
+    std::shared_ptr<const std::vector<ConstraintRows>> held = std::make_shared<const std::vector<ConstraintRows>>();
+    if (constraints > 0) {
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, true);
+        static_cast<void>(entry_rows(*entry));
+        held = entry->rows;
+    }
+    const std::vector<ConstraintRows>& rows = *held;
     std::vector<Eigen::MatrixXd> response;
     std::vector<Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>> block;
     for (const ConstraintRows& r : rows) {
@@ -1221,7 +1303,8 @@ double MultibodyProvider::project_positions(double t, Eigen::VectorXd& q, Eigen:
     }
     const Eigen::VectorXd zero = Eigen::VectorXd::Zero(nv_);
     for (int iteration = 0; iteration < config_.projection_iterations; ++iteration) {
-        const std::vector<ConstraintRows> rows = all_rows(kinematics(q, zero));
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, zero, true);
+        const std::vector<ConstraintRows>& rows = entry_rows(*entry);
         Eigen::Index total = 0;
         for (const ConstraintRows& r : rows) {
             total += r.jacobian.rows();
@@ -1456,7 +1539,8 @@ std::vector<std::vector<std::uint8_t>> MultibodyProvider::rope_length_set(const 
     if (model_.ropes.empty()) {
         return out;
     }
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const double l = at(rope_rest_, r) / at(model_.ropes, r).segments;
         std::vector<std::uint8_t> taut;
@@ -1597,12 +1681,19 @@ void MultibodyProvider::add_carried_wrenches(const Kinematics& kin, const std::v
         const Eigen::Index parent = at(model_.members, pair.output.member).parent;
         const double w_lower = pair.output.weight;
         const double w_upper = 1.0 - w_lower;
+        const double v_lower = pair.couple_weight;
+        const double v_upper = 1.0 - v_lower;
         const Eigen::Vector3d force = pair.output.force * pair.axis_y;
         const Eigen::Vector3d torque = pair.output.moment * pair.axis_z;
-        apply(pair.body_lower, pair.point_lower, w_lower * torque, w_lower * force);
-        apply(pair.body_upper, pair.point_upper, w_upper * torque, w_upper * force);
-        apply(parent, pair.point_lower, -w_lower * torque, -w_lower * force);
-        apply(parent, pair.point_upper, -w_upper * torque, -w_upper * force);
+        const Eigen::Vector3d none = Eigen::Vector3d::Zero();
+        apply(pair.body_lower, pair.point_lower, none, w_lower * force);
+        apply(pair.body_upper, pair.point_upper, none, w_upper * force);
+        apply(parent, pair.point_lower, none, -w_lower * force);
+        apply(parent, pair.point_upper, none, -w_upper * force);
+        apply(pair.couple_body_lower, pair.foot, v_lower * torque, none);
+        apply(pair.couple_body_upper, pair.foot, v_upper * torque, none);
+        apply(parent, pair.foot, -v_lower * torque, none);
+        apply(parent, pair.foot, -v_upper * torque, none);
     }
 }
 
@@ -1771,7 +1862,8 @@ void MultibodyProvider::prepare_carried(const State& before, double h) {
     if (carried_.empty()) {
         return;
     }
-    const Kinematics kin = kinematics(before.q, before.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+    const Kinematics& kin = *entry->kin;
     if (!carried_ready_) {
         member_validity_.assign(model_.members.size(), MemberOutput{});
         check_carried_stability(before, h);
@@ -1910,8 +2002,9 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
             const Eigen::RowVectorXd j_nodes = (w * y * point_jacobian(kin, pair.body_lower, pair.point_lower)) +
                                                ((1.0 - w) * y * point_jacobian(kin, pair.body_upper, pair.point_upper));
             const Eigen::RowVectorXd r_parent = z * angular_jacobian(kin, parent);
-            const Eigen::RowVectorXd r_nodes = (w * z * angular_jacobian(kin, pair.body_lower)) +
-                                               ((1.0 - w) * z * angular_jacobian(kin, pair.body_upper));
+            const double v = pair.couple_weight;
+            const Eigen::RowVectorXd r_nodes = (v * z * angular_jacobian(kin, pair.couple_body_lower)) +
+                                               ((1.0 - v) * z * angular_jacobian(kin, pair.couple_body_upper));
             double carried_mass = 0.0;
             double spin = 0.0;
             Eigen::RowVectorXd j_carried = Eigen::RowVectorXd::Zero(nv_);
@@ -2313,10 +2406,23 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
         return (wi * wj * matrix(ki, kj)) + (wi * (1.0 - wj) * matrix(ki, kj + 1)) +
                ((1.0 - wi) * wj * matrix(ki + 1, kj)) + ((1.0 - wi) * (1.0 - wj) * matrix(ki + 1, kj + 1));
     };
+    const auto weighted_moment = [](const Eigen::MatrixXd& matrix, const CarriedPair& i, const CarriedPair& j) {
+        const Eigen::Index ki = i.output.node;
+        const Eigen::Index cj = j.couple_node;
+        const double wi = i.output.weight;
+        const double vj = j.couple_weight;
+        return (wi * vj * matrix(ki, cj)) + (wi * (1.0 - vj) * matrix(ki, cj + 1)) +
+               ((1.0 - wi) * vj * matrix(ki + 1, cj)) + ((1.0 - wi) * (1.0 - vj) * matrix(ki + 1, cj + 1));
+    };
     const auto at_node = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
         const Eigen::Index kj = j.output.node;
         const double wj = j.output.weight;
         return (wj * matrix(a, kj)) + ((1.0 - wj) * matrix(a, kj + 1));
+    };
+    const auto at_node_moment = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
+        const Eigen::Index cj = j.couple_node;
+        const double vj = j.couple_weight;
+        return (vj * matrix(a, cj)) + ((1.0 - vj) * matrix(a, cj + 1));
     };
     for (Eigen::Index i = 0; i < count(pairs.size()); ++i) {
         const CarriedPair& pair = at(pairs, i);
@@ -2332,9 +2438,10 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
             ((1.0 - w) * y *
              (point_jacobian(kin, pair.body_upper, pair.point_upper) -
               point_jacobian(kin, beam.parent, pair.point_upper)));
+        const double v = pair.couple_weight;
         const Eigen::RowVectorXd lever_moment =
-            z * ((w * angular_jacobian(kin, pair.body_lower)) + ((1.0 - w) * angular_jacobian(kin, pair.body_upper)) -
-                 angular_jacobian(kin, beam.parent));
+            z * ((v * angular_jacobian(kin, pair.couple_body_lower)) +
+                 ((1.0 - v) * angular_jacobian(kin, pair.couple_body_upper)) - angular_jacobian(kin, beam.parent));
         running.carried_work +=
             h * ((pair.output.force * lever_force.dot(after.v)) + (pair.output.moment * lever_moment.dot(after.v)));
         running.carried_force = std::max(running.carried_force, std::abs(pair.output.force));
@@ -2348,7 +2455,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                 continue;
             }
             carried += (weighted(compliance.force, pair, other) * other.output.force) +
-                       (weighted(compliance.moment, pair, other) * other.output.moment);
+                       (weighted_moment(compliance.moment, pair, other) * other.output.moment);
         }
         running.quasi_static_deflection = std::max(running.quasi_static_deflection, std::abs(own_weight + carried));
         running.static_floor = std::max(running.static_floor, at(carried_travel_floor_, i));
@@ -2378,7 +2485,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                     continue;
                 }
                 carried += (at_node(compliance.force, a, other) * other.output.force) +
-                           (at_node(compliance.moment, a, other) * other.output.moment);
+                           (at_node_moment(compliance.moment, a, other) * other.output.moment);
             }
             running.relative_deflection =
                 std::max(running.relative_deflection, std::abs(at(deflection, a) - compliance.gravity[a]));
@@ -2472,7 +2579,8 @@ void MultibodyProvider::record_members_and_ropes(const State& before, const Stat
             outputs_.members.push_back(member_end_loads(beam, poses, outputs_.joints, outputs_.constraints));
         }
         if (!carried_.empty()) {
-            const Kinematics kin = kinematics(before.q, before.v);
+            const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+            const Kinematics& kin = *entry->kin;
             const std::vector<CarriedPair> pairs = carried_pairs(kin, carried_load_);
             for (const CarriedPair& pair : pairs) {
                 outputs_.carried.push_back(pair.output);
@@ -2571,7 +2679,8 @@ double MultibodyProvider::drive_omega_squared(Eigen::Index body, Eigen::Index do
 // state.
 void MultibodyProvider::record_scheme_decay(const State& after, double h) {
     const double g = model_.gravity.norm();
-    const Kinematics kin = kinematics(after.q, after.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(after.q, after.v, false);
+    const Kinematics& kin = *entry->kin;
     for (Eigen::Index r = 0; r < count(outputs_.ropes.size()); ++r) {
         RopeOutput& out = at(outputs_.ropes, r);
         double length = 0.0;
@@ -2586,8 +2695,13 @@ void MultibodyProvider::record_scheme_decay(const State& after, double h) {
     if (model_.transmissions.empty() && !driven) {
         return;
     }
-    const Eigen::MatrixXd inertia = mass_matrix(kin);
-    const Eigen::LLT<Eigen::MatrixXd> mass(inertia);
+    const Eigen::MatrixXd& inertia = entry_mass(*entry);
+    if (!scheme_llt_.has_value() || !detail::bitwise_equal(inertia, scheme_mass_)) {
+        scheme_mass_.resize(0, 0);
+        scheme_llt_.emplace(inertia);
+        scheme_mass_ = inertia;
+    }
+    const Eigen::LLT<Eigen::MatrixXd>& mass = *scheme_llt_;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()) && driven; ++i) {
         JointOutput& joint = at(outputs_.joints, i);
         const Eigen::Index ov = at(v_offset_, i);
@@ -2628,7 +2742,8 @@ std::vector<RopeOutput> MultibodyProvider::rope_states(const Eigen::VectorXd& q,
     if (q.size() != nq_ || v.size() != nv_) {
         throw InvalidModelError(0.0, "rope state needs q and v of the model's sizes");
     }
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<RopeOutput> out;
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         RopeOutput rope;
@@ -2693,6 +2808,7 @@ void MultibodyProvider::check_constraint_change(Eigen::Index constraint) const {
 void MultibodyProvider::disable_constraint(Eigen::Index constraint) {
     check_constraint_change(constraint);
     at(constraint_enabled_, constraint) = 0;
+    kinematics_memo_.entries.clear();
     pending_events_.push_back(change_event(ModelChange::ConstraintDisabled, constraint, -1, 0.0, outputs_.time));
 }
 
@@ -2711,6 +2827,7 @@ ModelChangeEvent MultibodyProvider::release_load(LoadSource source, Eigen::Index
     if (source == LoadSource::Constraint) {
         check_constraint_change(target);
         at(constraint_enabled_, target) = 0;
+        kinematics_memo_.entries.clear();
     } else if (source == LoadSource::Payload) {
         index = release_payload(target);
     } else {
@@ -2966,7 +3083,8 @@ std::vector<TransmissionOutput> MultibodyProvider::transmission_states(const Eig
 }
 
 std::vector<BodyOutput> MultibodyProvider::body_states(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const {
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<BodyOutput> out;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
         const Transform& x = at(kin.world, i);
@@ -3119,10 +3237,11 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
 }
 
 void MultibodyProvider::record_outputs(const State& before, const State& after, double h) {
-    const Kinematics kin = kinematics(before.q, before.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<Vector6d> external = applied_body_wrenches(kin);
     outputs_.constraints.clear();
-    const std::vector<ConstraintRows> rows = all_rows(kin);
+    const std::vector<ConstraintRows>& rows = entry_rows(*entry);
     for (Eigen::Index c = 0; c < count(rows.size()); ++c) {
         const LoopConstraint& lc = at(model_.constraints, c);
         const ConstraintRows& r = at(rows, c);
@@ -3257,6 +3376,7 @@ void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
     b.inertia *= total / b.mass;
     b.mass = total;
     at(inertia_, body) = spatial::inertia(b.mass, b.com, b.inertia);
+    kinematics_memo_.entries.clear();
     pending_events_.push_back({ModelChange::PayloadMass, body, -1, mass, 0.0, outputs_.time});
 }
 
