@@ -28,6 +28,8 @@ Implements `kernel::PhysicsAdapter` over `engine::MultibodyProvider` + `SemiImpl
 |---|---|
 | Joint spring change | -(K1 - K0)(q - rest0) + K1 offset, stiffness K1 - K0 |
 
+`solve_constraints_factored` is forwarded with the integrator's LU (`system` passes through unchanged; brief M4-P2c).
+
 Joint limits, joint friction and joint drives are the engine's (ENG-013, ENG-014, ENG-051; ruling 37): no adapter term.
 
 ## JSON reader (`src/json.hpp`)
@@ -39,15 +41,15 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 
 | Section | File | Line |
 |---|---|---|
-| Supported elements | src/native_adapter.cpp | 40 |
-| End supported elements | src/native_adapter.cpp | 67 |
-| Helpers | src/native_adapter.cpp | 71 |
-| Joint extras | src/native_adapter.cpp | 277 |
-| Engine | src/native_adapter.cpp | 364 |
-| Adapter | src/native_adapter.cpp | 461 |
-| Inputs | src/native_adapter.cpp | 940 |
-| Step and outputs | src/native_adapter.cpp | 1110 |
-| Mid-run changes | src/native_adapter.cpp | 1442 |
+| Supported elements | src/native_adapter.cpp | 41 |
+| End supported elements | src/native_adapter.cpp | 69 |
+| Helpers | src/native_adapter.cpp | 73 |
+| Joint extras | src/native_adapter.cpp | 279 |
+| Engine | src/native_adapter.cpp | 374 |
+| Adapter | src/native_adapter.cpp | 500 |
+| Inputs | src/native_adapter.cpp | 987 |
+| Step and outputs | src/native_adapter.cpp | 1157 |
+| Mid-run changes | src/native_adapter.cpp | 1488 |
 | Fixtures and helpers | tests/test_native_adapter.cpp | 33 |
 | Load and step | tests/test_native_adapter.cpp | 153 |
 | Joint drives (PHY-034) | tests/test_native_adapter.cpp | 232 |

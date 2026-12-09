@@ -4,6 +4,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -120,6 +121,9 @@ public:
                                                       double h) const override;
     int solve_constraints(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
                           Eigen::VectorXd& v) const override;
+    int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                                   const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                   Eigen::VectorXd& v) const override;
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override;
     // Second-order tier (ENG-055, ADR 0017): evaluate at (q, v) with the step's records restored afterwards; the
     // enabled loop constraints' non-zero rows (key 16 c + row); contact pairs, joint limits, the screw lock row,
@@ -221,6 +225,38 @@ public:
 
 private:
     [[nodiscard]] Kinematics kinematics(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    // Kinematics memo (brief M4-P2b): the kinematics at a state, and the constraint rows and the mass matrix at its
+    // q, are computed once and reused, keyed by bitwise equality of q and v (the tier's same_state idiom); the 16
+    // most recently used states are kept. Kinematics' world, up and subspace depend on q alone, so a caller that
+    // reads only those (rows) takes an entry with the same q and any v. Kinematics depends on q, v and the
+    // construction only; the rows also on constraint_enabled_ and the mass matrix on inertia_ and the body masses:
+    // their writers (disable_constraint, release_load of a constraint, set_body_mass) clear the memo.
+    struct KinematicsEntry {
+        Eigen::VectorXd q;
+        Eigen::VectorXd v;
+        std::shared_ptr<const Kinematics> kin;
+        std::shared_ptr<const std::vector<ConstraintRows>> rows;
+        std::shared_ptr<const Eigen::MatrixXd> mass;
+    };
+    [[nodiscard]] std::shared_ptr<KinematicsEntry> kinematics_entry(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                                    bool positions_only) const;
+    [[nodiscard]] const std::vector<ConstraintRows>& entry_rows(KinematicsEntry& entry) const;
+    [[nodiscard]] const Eigen::MatrixXd& entry_mass(KinematicsEntry& entry) const;
+    // A copied provider gets its own entries (brief M4-P2c), so the two never fill the same entry's rows or mass;
+    // the payloads already filled are immutable and stay shared. An entry holds what the original would compute at
+    // its key with the model as it stands, which the copy has the same, so copying changes no bits.
+    struct KinematicsMemo {
+        KinematicsMemo() = default;
+        KinematicsMemo(const KinematicsMemo& other);
+        KinematicsMemo& operator=(const KinematicsMemo& other);
+        KinematicsMemo(KinematicsMemo&& other) noexcept = default;
+        KinematicsMemo& operator=(KinematicsMemo&& other) noexcept = default;
+        ~KinematicsMemo() = default;
+        std::vector<std::shared_ptr<KinematicsEntry>> entries;
+    };
+    mutable KinematicsMemo kinematics_memo_;
+    int solve_constraint_rows(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                              const Eigen::PartialPivLU<Eigen::MatrixXd>* factor, Eigen::VectorXd& v) const;
     [[nodiscard]] Eigen::MatrixXd mass_matrix(const Kinematics& kin) const;
     Eigen::VectorXd inverse_dynamics(const Kinematics& kin, const Eigen::VectorXd& qdd,
                                      const spatial::Vector6d& base_acceleration,
@@ -252,8 +288,6 @@ private:
     };
     void record_free_transport(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void transport_free_velocities(double h, Eigen::VectorXd& v) const;
-    int solve_constraint_rows(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
-                              Eigen::VectorXd& v) const;
     struct RopePoint;
     struct StaticTrial;
     struct StaticSetup;
@@ -316,6 +350,12 @@ private:
     ModelChangeEvent release_load(LoadSource source, Eigen::Index target, double time);
     Eigen::Index release_payload(Eigen::Index body);
     void record_scheme_decay(const State& after, double h);
+    // record_scheme_decay's LLT of H at the end state, kept while the next end state's H is bitwise the same matrix:
+    // a configuration or mass change (set_body_mass, a carried mass) changes H and so refactors it (brief M4-P2b).
+    // Empty until the first factorisation: a default-constructed LLT leaves its info unset, which copying the
+    // provider would read (brief M4-P2c).
+    Eigen::MatrixXd scheme_mass_;
+    std::optional<Eigen::LLT<Eigen::MatrixXd>> scheme_llt_;
     void add_joint_friction(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     [[nodiscard]] Eigen::Index drive_index(Eigen::Index joint, Eigen::Index dof) const;
