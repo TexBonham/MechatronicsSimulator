@@ -125,3 +125,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 re-review: E15b (accept) | Fable review, resumed | ~75K | 12 calls |
 | 2026-12-09 | Landing 5 assembly on wip/06-land5 (0f345fa): E15, E11f; local verification; briefs E15b, E11g, E12b-fix, reviews E12b, E15; rulings 34 to 38 | inline | ~90K | coordinator |
 | 2026-12-09 | M4-E12b-fix2: the bias at the coupled end state (wip/06-e12b 83c44cb); re-review (accept with fixes; a second bound for the owner) | module-writer (opus), resumed; Fable review, resumed | ~52K; ~25K | 22 calls; 4 calls |
+| 2026-12-09 | M4-M1: line endings in file writers; minors (wip/06-m1 369a97f) | module-writer (opus), worktree | 181K | 66 calls |
