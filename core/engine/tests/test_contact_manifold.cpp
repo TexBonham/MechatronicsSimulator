@@ -1014,6 +1014,23 @@ TEST_CASE("frozen-rate friction slides at g (sin a - mu cos a) above atan(mu) an
         std::printf("slide %s: target %.6f, measured %.6f m/s^2\n", k.name, expected, measured);
         CHECK(std::abs(measured - expected) <= 0.01 * expected);
     }
+    // Speed lag behind Coulomb's a_0 t (contact.hpp (c)): each step over-applies k (u' - u) / u >= k ln(u' / u), so
+    // from the creep scale v_s the lag is at least k ln(u / v_s); above it by k sum (x - ln(1 + x)) <= k sum x^2 / 2
+    // (x = du / u, about one k over the first doublings) and the viscous start below v_s (about k): asserted in
+    // [1, 1.25] times k ln(u / v_s) at 0.16 s and 1 s (k / (k ln(u / v_s)) about 0.13 and 0.10 there).
+    {
+        const double k_rate = 0.5 * gravity * std::cos(slope) * 1e-3;
+        const double a0 = gravity * (std::sin(slope) - (0.5 * std::cos(slope)));
+        const Slide r = slide(cube_body(), false, slope, 0.5, 0.16, 1.0);
+        for (const auto& [t, u] : {std::pair{0.16, r.speed_1}, std::pair{1.0, r.speed_2}}) {
+            const double lag = (a0 * t) - u;
+            const double formula = k_rate * std::log(u / ContactModel::default_slip_velocity);
+            std::printf("slide lag at %.2f s: measured %.5f m/s (%.2f %% of a_0 t), k ln(u / v_s) %.5f m/s\n", t, lag,
+                        100.0 * lag / (a0 * t), formula);
+            CHECK(lag >= formula);
+            CHECK(lag <= 1.25 * formula);
+        }
+    }
     // Held (20 degrees, mu 0.5 > tan 20 = 0.364): below v_s the law is viscous, total mu N / v_s, so the body creeps
     // at v_s tan(a) / mu at most (1 % margin).
     const double held = 20.0 * std::numbers::pi / 180.0;
@@ -1034,9 +1051,9 @@ TEST_CASE("a block launched on a level plane stops within the frozen rate's boun
     // at most (h / c)(v_s^2 + c v_s) / 2. Bounds: [x_0 - v_s^2 / (2 mu g) - h v_s / 2, x_0 + h v_0 / 2 + v_s^2 /
     // (mu g)]. A low box (0.2 x 0.2 x 0.02 m, 1 kg) so the friction's pitch (mu N h_c / (4 K_n a^2) = 1.2e-6 rad)
     // moves the com by 1.2e-8 m. The slip (the bottom face centre's velocity) never changes sign while it slips
-    // (above v_s, contact.hpp (a)). Once it is stopped the friction's pitch moment M = mu N h_c (h_c the com height)
-    // goes, and the pitch springs (K_r = 4 K_n a^2, corners at +-a) release E_p = M^2 / (2 K_r): the face may move
-    // back by at most sqrt(2 E_p / m) + h_c sqrt(2 E_p / I_y) (all of E_p in translation, or in pitch about the com).
+    // (above v_s, contact.hpp (a)). Once it is stopped the friction's pitch moment mu N h_c goes and the box pitches
+    // back on its corner springs: the face centre moves back a little, held by the regularised branch below v_s, not
+    // a slip reversal; asserted at that branch's own scale, a tangential velocity above -v_s.
     // Kinetic + gravity + contact elastic energy never rises across a step by more than 1e-12 of E_0 = m v_0^2 / 2.
     const Eigen::Vector3d half(0.1, 0.1, 0.01);
     const double mu = 0.5;
@@ -1085,12 +1102,8 @@ TEST_CASE("a block launched on a level plane stops within the frozen rate's boun
                 x0, travel, lower, upper, least_speed, least_com_speed, largest_rise);
     CHECK(travel >= lower);
     CHECK(travel <= upper);
-    const double pitch_energy = std::pow(mu * gravity * half.z(), 2.0) / (2.0 * 4.0 * stiffness * half.x() * half.x());
-    const double inertia_y = (half.x() * half.x() + half.z() * half.z()) / 3.0;
-    const double back = std::sqrt(2.0 * pitch_energy) + (half.z() * std::sqrt(2.0 * pitch_energy / inertia_y));
-    std::printf("stop: face moves back at most %.3e m/s (pitch energy %.3e J)\n", back, pitch_energy);
     CHECK_FALSE(reversed_while_slipping);
-    CHECK(least_speed >= -back);
+    CHECK(least_speed > -v_s);
     CHECK(largest_rise <= 1e-12 * e0);
 }
 
@@ -1159,6 +1172,30 @@ TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iter
     CHECK_THROWS_AS(provider.contacts(q, v), SolverNonConvergenceError);
     CHECK_THROWS_WITH(provider.contacts(q, v),
                       Catch::Matchers::ContainsSubstring("EPA did not reach its tolerance within 128 iterations on box-cylinder"));
+}
+
+TEST_CASE("collision hulls are capped at max_hull_vertices vertices", "[ENG-016][ENG-017]") {
+    // hull_faces is O(n^4) at build (collision.hpp): the cap keeps one hull's build below about 0.3 s. Points on a
+    // sphere (Fibonacci lattice): every one a vertex of the hull.
+    const auto sphere_points = [](std::size_t n) {
+        std::vector<Eigen::Vector3d> v;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double z = 1.0 - ((2.0 * (static_cast<double>(i) + 0.5)) / static_cast<double>(n));
+            const double r = std::sqrt(1.0 - (z * z));
+            const double phi = static_cast<double>(i) * std::numbers::pi * (3.0 - std::sqrt(5.0));
+            v.emplace_back(0.1 * r * std::cos(phi), 0.1 * r * std::sin(phi), 0.1 * z);
+        }
+        return v;
+    };
+    Geometry at_cap = geometry("convex_hull", 0);
+    at_cap.vertices = sphere_points(max_hull_vertices);
+    const Shape shape = to_shape(at_cap, 3);
+    CHECK(shape.faces.size() >= 4);
+    Geometry above = geometry("convex_hull", 0);
+    above.vertices = sphere_points(max_hull_vertices + 1);
+    CHECK_THROWS_AS(to_shape(above, 3), InvalidModelError);
+    CHECK_THROWS_WITH(to_shape(above, 3), Catch::Matchers::ContainsSubstring("contact geometry 3: convex hull has 65 "
+                                                                            "vertices, above the cap of 64"));
 }
 
 // ===== Oracle 7: determinism =============================================

@@ -30,6 +30,10 @@ namespace mechsim::engine {
 //       (u_n - u_{n+1}) and the travel h sum u_{n+1} = (h / c)(v_0^2 / 2 + sum (u_n - u_{n+1})^2 / 2) with each
 //       decrement in (0, c]: in [x_0, x_0 (1 + mu g h / v_0)], x_0 = v_0^2 / (2 mu g); the tail below v_s adds at
 //       most v_s^2 / (mu g). Relative error at most mu g h / v_0: 0.49 % at v_0 = 1 m/s, mu 0.5, h 1 ms.
+//       Acceleration (a body speeding up while it slips, k = mu g cos(a) h on a slope): the step over-applies the
+//       force by its speed ratio, k u' / u against Coulomb's k, an extra k (u' - u) / u >= k ln(u' / u) per step, so
+//       from the creep scale v_s the speed lags Coulomb's by about k ln(u / v_s) (at least that): a cube at 35
+//       degrees, mu 0.5: 0.042 m/s (2.6 %) at 1 s, 13 % at 0.16 s; the acceleration over [0.5, 1] s is 0.36 % low.
 //   (d) Below v_s: D_f = mu lambda / v_s, the regularised form unchanged, bit for bit (the same expressions); a
 //       contact whose slip stays below v_s keeps the M2 law's bits (resting, held or rolling contacts). Above v_s the
 //       start force is the same value with different rounding (-(mu lambda / |u_t|) u_t against -mu lambda t).

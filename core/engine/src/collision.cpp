@@ -147,6 +147,11 @@ void validate_shape(const Shape& shape, const std::string& label) {
             if (shape.vertices.size() < 4) {
                 throw InvalidModelError(0.0, label + "convex hull needs at least four vertices");
             }
+            if (shape.vertices.size() > max_hull_vertices) {
+                throw InvalidModelError(0.0, label + "convex hull has " + std::to_string(shape.vertices.size()) +
+                                                 " vertices, above the cap of " + std::to_string(max_hull_vertices) +
+                                                 " (its face build is O(n^4))");
+            }
             double extent = 0.0;
             for (const Eigen::Vector3d& v : shape.vertices) {
                 if (!v.allFinite()) {

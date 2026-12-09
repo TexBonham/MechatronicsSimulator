@@ -2,6 +2,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -110,7 +111,7 @@ struct Aabb {
     Eigen::Vector3d max = Eigen::Vector3d::Zero();
 };
 
-// Validates sizes (finite, > 0; hull at least 4 finite vertices); throws InvalidModelError with `label` prefixed.
+// Validates sizes (finite, > 0; hull 4 to max_hull_vertices finite vertices); throws InvalidModelError with `label` prefixed.
 void validate_shape(const Shape& shape, const std::string& label);
 
 [[nodiscard]] Aabb bounds(const Shape& shape, const Pose& pose);  // plane: unbounded
@@ -126,7 +127,9 @@ void validate_shape(const Shape& shape, const std::string& label);
 // convex hull of its coplanar vertices); empty for other kinds and for a flat hull. A hull costs O(n^4) (every vertex
 // triple tested against every vertex), paid once per geometry by to_shape (model validation and set_contact_model):
 // measured on the debug build (-O1, sanitizers) for n points on a sphere, 1 ms at 8 vertices (12 faces), 19 ms at 32
-// (60), 3.7 s at 128 (252) (brief M4-E14b).
+// (60), 3.7 s at 128 (252) (brief M4-E14b), growing about as n^3.8: about 0.27 s at 64, near 15 minutes at 512.
+// validate_shape refuses a hull above max_hull_vertices (InvalidModelError naming the geometry and the cap).
+inline constexpr std::size_t max_hull_vertices = 64;
 [[nodiscard]] std::vector<PolytopeFace> polytope_faces(const Shape& shape);
 
 // Farthest point of the shape along a world direction (GJK support); the plane has none and throws.
