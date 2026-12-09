@@ -91,3 +91,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-Yc: spec notes (wip/06-y a9dab8e); Y accepted | module-writer (opus), resumed | ~3K | 4 calls |
 | 2026-12-09 | M4 review: E11 with E11b (accept with fixes, one major: the stopping rule) | Fable review (general-purpose) | 213K | 26 calls |
 | 2026-12-09 | Diagnosis: G16 at a light payload, read-only (report-g16-light.md); follow-up measurement in flight | general-purpose (opus) | 148K | 31 calls; box-box contact defect, payload rubbing the upright |
+| 2026-12-09 | M4-E12a: generalized-alpha tier, smooth part (wip/06-e12 9ac9e0d) | module-writer (opus), worktree; resumed after the container restart | 372K | 129 calls |
+| 2026-12-09 | G16 diagnosis follow-up: the rub's effect on five cases; G12 pair run inline | general-purpose (opus), resumed; inline | ~10K; ~10K | 7 calls |
