@@ -115,3 +115,12 @@ the swinging payload hits the upright's face; on the shipped design that episode
 1 cm gap covers a payload hanging still at home, not one swinging after a re-home: the design brief picks a
 clearance larger than the swing amplitude (a bigger gap, a home position further from the upright, or a hang
 point further from it).
+
+G12, run by the coordinator the same way (286 s a run): no status changes (the two settle criteria fail on both
+designs, as recorded since round 5). Shipped against gap: `move_swing_x` 0.012940 against 0.012446 rad,
+`move_swing_y` 0.010499 against 0.008911 rad, `move_settle_x` 5.204 against 5.160 s, `estop_swing_x` 0.045381
+against 0.047699 rad, `estop_settle_x` 7.5 s on both (did not settle in the window). Contact on the shipped
+design: frame and payload, 818 rows (748 with force) from 5.393 to 8.173 s, normal force at most 10.3 N (mean
+0.077 N), friction along the lift at most 3.5 N; none on the gap copy. So the rub ends before G12's moves and does
+not damp the swing: the swing values move by 4 to 15 percent because the payload starts the move from a slightly
+different state, not because friction acts during it.
