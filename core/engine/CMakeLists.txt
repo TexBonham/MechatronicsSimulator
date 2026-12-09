@@ -105,7 +105,7 @@ add_executable(mechsim_engine_reference
 target_link_libraries(mechsim_engine_reference PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_engine_reference PROPERTIES LABELS reference)
 # Reference tests over 20 s in debug carry `long` as well (the windows-debug rule of `.github/workflows/cpp.yml`,
-# step "Test windows-debug", and the label comment above, brief M4-P2a; no TST row states it). Catch's discovery
+# step "Test windows-debug", and the label comment above, brief M4-P2a; TST-049 states the rule). Catch's discovery
 # flattens a label list, so an include file read after the discovered tests sets both labels on these.
 set(MECHSIM_ENGINE_REFERENCE_LONG_TESTS
     "second_order: distance-row pendulum on the tier: period, amplitude, energy and drift over 20 periods"

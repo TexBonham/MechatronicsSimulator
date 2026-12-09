@@ -27,7 +27,9 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 ## DynamicsProvider hooks
 
 `position_size`, `velocity_size`, `evaluate(t, q, v, terms)`, `integrate_positions(q, v, h)` (pure);
-defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q, v) -> drift` (0),
+defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `solve_constraints_factored(t, h, q, system,
+factor, v)` (the integrator's LU of system handed over; default forwards to `solve_constraints`; a wrapping provider
+that does not forward it factors again), `project(q, v) -> drift` (0),
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
@@ -36,8 +38,10 @@ overrides it with the SE(3) exponential map for Free joints).
 
 ## Step order
 
-1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>`.
-2. `(H + hD + h^2 K) dv = h (f - (c - c_t)) - h^2 K v`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011, briefs
+1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>` (skipped
+   when that matrix is bitwise the last one that passed: same outcome; brief M4-P2b).
+2. `(H + hD + h^2 K) dv = h (f - (c - c_t)) - h^2 K v` by PartialPivLU, kept while the system matrix is bitwise unchanged
+   and handed to `solve_constraints_factored`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011, briefs
    M4-E15, M4-E15b: a Free root leaf's frame transport [m c x (omega x v_c); m omega x v_c], set by `evaluate`, empty
    unless a Free body moves; empty: the arithmetic is `h (f - c)` as before). The tier uses c whole.
 3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` the rows
@@ -99,6 +103,14 @@ impulse, force, errors; `contacts`; `payloads`), clears inputs.
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
+Step cost (brief M4-P2b, bit-identical reuse only): `kinematics_entry(q, v, positions_only)` memoises `kinematics` for
+the 16 most recently used states, keyed by bitwise q and v (positions-only callers, the constraint rows, match on q
+alone: world, up, subspace depend on q only), with the rows (`entry_rows`) and H (`entry_mass`) at that q filled
+lazily; persistent across steps, cleared by `set_body_mass`, `disable_constraint` and a constraint's `release_load`
+(the only writers of `inertia_`, the masses and `constraint_enabled_`). `record_scheme_decay` keeps its LLT
+(`scheme_llt_`) while H at the end state is bitwise the same (a mass or configuration change refactors).
+`solve_constraint_rows` takes the integrator's LU when handed one, else factors. Measurements in `docs/spec/eng.md`,
+Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
 `bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
 `mark_static_start(state)` records the state `static_start` returned for the tier's start rule.
@@ -272,17 +284,17 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 43 |
-| Construction | src/multibody_provider.cpp | 313 |
-| Kinematics | src/multibody_provider.cpp | 408 |
-| Dynamics | src/multibody_provider.cpp | 480 |
-| Transmissions | src/multibody_provider.cpp | 819 |
-| Constraints | src/multibody_provider.cpp | 998 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1253 |
+| Helpers | src/multibody_provider.cpp | 45 |
+| Construction | src/multibody_provider.cpp | 315 |
+| Kinematics | src/multibody_provider.cpp | 411 |
+| Dynamics | src/multibody_provider.cpp | 537 |
+| Transmissions | src/multibody_provider.cpp | 876 |
+| Constraints | src/multibody_provider.cpp | 1056 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1332 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 2758 |
-| Inputs and outputs | src/multibody_provider.cpp | 2857 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3359 |
+| Air drag | src/multibody_provider.cpp | 2849 |
+| Inputs and outputs | src/multibody_provider.cpp | 2948 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3453 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |

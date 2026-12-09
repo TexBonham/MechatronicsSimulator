@@ -1,6 +1,8 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <string>
 #include <utility>
 
@@ -27,6 +29,16 @@ void require_finite(const Eigen::VectorXd& x, double t, const std::string& name)
     if (!x.allFinite()) {
         throw NonFiniteStateError(t, name + " is not finite");
     }
+}
+
+bool same(const Eigen::MatrixXd& a, const Eigen::MatrixXd& b) {
+    if (a.rows() != b.rows() || a.cols() != b.cols()) {
+        return false;
+    }
+    if (a.size() == 0) {
+        return true;
+    }
+    return std::memcmp(a.data(), b.data(), static_cast<std::size_t>(a.size()) * sizeof(double)) == 0;
 }
 
 }  // namespace
@@ -72,9 +84,12 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
             throw InvalidModelError(t, "mass matrix is not symmetric");
         }
         const Eigen::MatrixXd lower = terms_.mass.selfadjointView<Eigen::Lower>();
-        const Eigen::LLT<Eigen::MatrixXd> mass_check(lower);
-        if (mass_check.info() != Eigen::Success) {
-            throw InvalidModelError(t, "mass matrix is not positive definite");
+        if (!same(lower, checked_mass_)) {
+            const Eigen::LLT<Eigen::MatrixXd> mass_check(lower);
+            if (mass_check.info() != Eigen::Success) {
+                throw InvalidModelError(t, "mass matrix is not positive definite");
+            }
+            checked_mass_ = lower;
         }
         const Eigen::MatrixXd system = lower + h * terms_.damping + (h * h) * terms_.stiffness;
         Eigen::VectorXd rhs;
@@ -83,10 +98,15 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
         } else {
             rhs = h * (terms_.force - (terms_.bias - terms_.transport)) - (h * h) * (terms_.stiffness * state.v);
         }
-        const Eigen::VectorXd dv = Eigen::PartialPivLU<Eigen::MatrixXd>(system).solve(rhs);
+        if (!same(system, factored_system_)) {
+            factored_system_.resize(0, 0);
+            factor_.compute(system);
+            factored_system_ = system;
+        }
+        const Eigen::VectorXd dv = factor_.solve(rhs);
         require_finite(dv, t, "velocity increment dv");
         v_new += dv;
-        iterations = provider.solve_constraints(t, h, state.q, system, v_new);
+        iterations = provider.solve_constraints_factored(t, h, state.q, system, factor_, v_new);
         require_finite(v_new, t, "constrained v");
     }
 

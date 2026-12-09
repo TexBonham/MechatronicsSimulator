@@ -176,6 +176,33 @@ engine's:
 | 17 | Evaluations per step (cost; wall time is printed, never asserted) | default tier 1, tier 2, exactly, over 100 steps | 2 | 1 and 2 |
 | 18 | Restarts: a repeated step against a foreign state (one with the last bit of t changed; one with v changed by 1e-12) | `StepHealth::scheme_restarts` 0 on the repeat, 1 on each foreign state; the first step's start not counted | | |
 
+## Step cost (brief M4-P2b; measurements, no requirement)
+
+The default tier's step reuses work only where the arithmetic and its order are unchanged, so every recording is
+byte-identical to the parent's (4e5553a): the integrator keeps the LLT positive-definiteness outcome and the LU of
+the system matrix while each matrix is bitwise the same and hands the LU to `solve_constraints_factored`; the
+provider memoises kinematics, constraint rows and H per state (bitwise q, v; cleared by the writers of masses and
+constraint enables) and keeps `record_scheme_decay`'s LLT while H at the end state is bitwise unchanged. Proof: the
+state and output stream of four fixtures (members with a carried joint, a drive and mid-run stiffness and mass
+changes; a four-bar loop; ropes with a 0.8 belt whose re-solve fires on 4 928 of 5 000 steps; a box tumbling on a
+box with friction) over 5 000 steps, old and new library from one driver, byte-equal; G3, G16 and P1 archives
+byte-equal data set by data set and attribute by attribute.
+
+Measured on the 4-core cloud container, release, 2026-12-09 (load 2 to 4; medians of three):
+
+| Quantity | Before | After | Change |
+|---|---:|---:|---:|
+| `MultibodyProvider::step`, G3 to 2 s (callgrind), instructions per step | 4.69 M | 3.32 M | -29 % |
+| `kernel.run` per tick, G3 to 2 s | 0.60 ms | 0.49 ms | -18 % |
+| G3 `kernel.run` / end to end | 13.2 s / 21.8 s | 9.8 s / 18.1 s | -26 % / -17 % |
+| G16 `kernel.run` / end to end | 27.5 s / 36.9 s | 24.0 s / 33.6 s | -13 % / -9 % |
+
+The adapter wraps the provider (`ExtendedProvider`, `core/physics/native/src/native_adapter.cpp`) without forwarding
+`solve_constraints_factored`, so through the adapter the constraint solve still factors the system again (about
+5.5 % of G3's step). Not done because they change bits: a low-rank update of the LU for the efficiency re-solve
+(it changes only the shaft's damping entry), carrying the end state's LU or H into the next step's different
+matrices, merged kinematics passes, LDLT for the positive-definiteness check.
+
 ## Open parameters
 
 | Parameter | Current value | Owed by |

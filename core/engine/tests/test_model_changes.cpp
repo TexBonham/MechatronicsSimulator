@@ -242,3 +242,53 @@ TEST_CASE("a disabled hinge publishes zero force on all five rows", "[ENG-033]")
     REQUIRE(provider.outputs().constraints[0].force.norm() == 0.0);
     REQUIRE(provider.outputs().constraints[0].rotational_error == 0.0);
 }
+
+TEST_CASE("a mass change between steps refreshes the reused mass matrix and the scheme decay's factor",
+          "[ENG-035][ENG-051]") {
+    // Brief M4-P2b: the provider keeps the kinematics, rows and H of recent states and the LLT that
+    // record_scheme_decay builds while H stays bitwise the same. A set_body_mass between steps must reach both: the
+    // step after it equals, bit for bit, the step of a fresh provider given the same mass at the same state, and its
+    // scheme decay (pi sqrt(K / H) h for a single driven DOF, ruling 44) differs from the unchanged model's.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, -9.81, 0.0);
+    Body arm;
+    arm.parent = -1;
+    arm.joint.type = JointType::Revolute;
+    arm.joint.axis = Eigen::Vector3d::UnitZ();
+    arm.mass = 1.0;
+    arm.com = Eigen::Vector3d(0.5, 0.0, 0.0);
+    arm.inertia = 0.01 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(arm);
+    SemiImplicitEuler integrator(StepConfig{});
+    MultibodyProvider changed(model);
+    State state{changed.neutral_positions(), Eigen::VectorXd::Zero(1), 0.0};
+    for (int n = 0; n < 20; ++n) {
+        changed.set_joint_drive(0, 0, 0.3, 50.0, 0.5);
+        static_cast<void>(changed.step(integrator, state));
+    }
+    const State start = state;
+    MultibodyProvider unchanged(model);
+    MultibodyProvider fresh(model);
+    changed.set_body_mass(0, 3.0);
+    fresh.set_body_mass(0, 3.0);
+    State after_changed = start;
+    State after_unchanged = start;
+    State after_fresh = start;
+    for (MultibodyProvider* provider : {&changed, &unchanged, &fresh}) {
+        provider->set_joint_drive(0, 0, 0.3, 50.0, 0.5);
+    }
+    SemiImplicitEuler second(StepConfig{});
+    SemiImplicitEuler third(StepConfig{});
+    static_cast<void>(changed.step(integrator, after_changed));
+    static_cast<void>(unchanged.step(second, after_unchanged));
+    static_cast<void>(fresh.step(third, after_fresh));
+    CHECK(after_changed.q[0] == after_fresh.q[0]);
+    CHECK(after_changed.v[0] == after_fresh.v[0]);
+    CHECK(after_changed.v[0] != after_unchanged.v[0]);
+    const double decay_changed = changed.outputs().joints[0].scheme_decay[0];
+    const double decay_fresh = fresh.outputs().joints[0].scheme_decay[0];
+    const double decay_unchanged = unchanged.outputs().joints[0].scheme_decay[0];
+    CHECK(decay_changed == decay_fresh);
+    CHECK(decay_changed != decay_unchanged);
+    CHECK(decay_changed < decay_unchanged);
+}
