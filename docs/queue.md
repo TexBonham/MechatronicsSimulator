@@ -45,8 +45,12 @@ with E11g (the static start's neutrality in the constrained tangent, ENG-054: G1
 solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 17:05 UTC): Writers running: E13 (air drag, wip/06-e13, cut from 0f345fa); A3 (ADR 0019, the Renode transport, a docs brief,
-wip/06-a3). Briefs written, not dispatched: P2b (the default tier's step cost, byte-identical recordings; after
+In flight (2026-12-09 17:05 UTC): Writer running: E13 (air drag, wip/06-e13, cut from 0f345fa). A3 with A3b and A3c (ADR 0019, the Renode
+transport, wip/06-a3 986f889: reviewed, ready for the owner; waits for the sixth integration head. For the owner
+first: the two Renode-side peripheral models the pin map needs, the HX711 frame source and the I2C target that
+forwards writes, are not verified to be possible, and brief R1 checks them first; the proposed 60 minute CI gate
+for G1 to G4 has 1.4 to 1.7 times headroom on estimates; emulated and native results differ by up to half a
+control period of latency, on CTL-015's unset tolerance). Briefs written, not dispatched: P2b (the default tier's step cost, byte-identical recordings; after
 E13 commits, since both edit the provider's step path). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
 over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
 re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;

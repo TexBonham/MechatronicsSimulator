@@ -132,3 +132,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Landing 5 on the round branch (f8756df): E15, E11f; queue | inline | ~10K | coordinator |
 | 2026-12-09 | M4-A3: ADR 0019, the Renode transport (wip/06-a3 345103b) | docs writer (general-purpose, opus), worktree | 151K | 30 calls |
 | 2026-12-09 | M4 review: A3, ADR 0019 (accept with fixes, six majors) | Fable review (general-purpose) | 152K | 20 calls |
+| 2026-12-09 | M4-A3b, A3c: ADR 0019 fix rounds (wip/06-a3 986f889); re-review (ready for the owner) | docs writer, resumed twice; Fable review, resumed | ~30K; ~23K | 9 + about 5 calls; 3 calls |
