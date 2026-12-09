@@ -1148,14 +1148,16 @@ TEST_CASE("a box tumbling to rest on a plane and on a box never gains energy", "
     }
 }
 
-TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iteration cap in a pose of the wall fixture", "[ENG-016]") {
+TEST_CASE("a cylinder cap flat on a box face at the wall fixture's pose resolves or ends in the named EPA error", "[ENG-016]") {
     // Brief M4-E14b oracle 6: the E14 writer's EPA cap, reproduced. The diagnosis fixture with the cube replaced by a
     // cylinder (radius 0.05, length 0.1, axis along y: its cap flat on the wall's face, overhanging its edge at x =
     // 0.05), 4.536 kg, rope, mu 0.5, at the pose after its first step (from the static overlap at 0.01 m/s): the cap
     // turned about 2e-5 rad from parallel to the face, 0.16 mm deep. EPA's support gain stays above its 1e-12 m
     // tolerance for 128 iterations there (with mu 0 or at rest the fixture's first poses do not reach the cap). An
-    // engine error is the designed outcome (ENG-016: cap exhaustion throws, never a dropped contact): asserted on its
-    // text.
+    // engine error is the designed outcome (ENG-016: cap exhaustion throws, never a dropped contact). The pose sits
+    // on the edge of EPA's convergence, so which side it falls on depends on the compiler's floating-point code:
+    // GCC and Clang on x86-64 reach the cap, MSVC converges (landing 4's Windows run). The test pins the two
+    // permitted outcomes: the named error, or a contact set that holds the penetration; never an empty set.
     MultibodyModel model;
     model.bodies.push_back(free_body("cylinder", 4.536, solid_box_inertia(4.536, cube_half)));
     MultibodyProvider provider(model);
@@ -1169,9 +1171,18 @@ TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iter
     q << 0.050000282505338119, 0.049841876282605162, -6.6402767967362163e-07, 0.99999999993241628,
         -9.6347975399822568e-06, -6.4993927885276512e-06, -3.0997703018041061e-07;
     const Eigen::VectorXd v = Eigen::VectorXd::Zero(6);
-    CHECK_THROWS_AS(provider.contacts(q, v), SolverNonConvergenceError);
-    CHECK_THROWS_WITH(provider.contacts(q, v),
-                      Catch::Matchers::ContainsSubstring("EPA did not reach its tolerance within 128 iterations on box-cylinder"));
+    bool threw = false;
+    std::size_t points = 0;
+    try {
+        points = provider.contacts(q, v).size();
+    } catch (const SolverNonConvergenceError& error) {
+        threw = true;
+        const std::string expected = "EPA did not reach its tolerance within 128 iterations on box-cylinder";
+        CHECK_THAT(error.what(), Catch::Matchers::ContainsSubstring(expected));
+    }
+    if (!threw) {
+        CHECK(points >= 1);
+    }
 }
 
 TEST_CASE("collision hulls are capped at max_hull_vertices vertices", "[ENG-016][ENG-017]") {
