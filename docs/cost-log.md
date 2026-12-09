@@ -93,3 +93,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Diagnosis: G16 at a light payload, read-only (report-g16-light.md); follow-up measurement in flight | general-purpose (opus) | 148K | 31 calls; box-box contact defect, payload rubbing the upright |
 | 2026-12-09 | M4-E12a: generalized-alpha tier, smooth part (wip/06-e12 9ac9e0d) | module-writer (opus), worktree; resumed after the container restart | 372K | 129 calls |
 | 2026-12-09 | G16 diagnosis follow-up: the rub's effect on five cases; G12 pair run inline | general-purpose (opus), resumed; inline | ~10K; ~10K | 7 calls |
+| 2026-12-09 | M4-E11c: static start fix round (wip/06-e11 d8dd805) | module-writer (opus), fresh | 198K | 62 calls |
+| 2026-12-09 | M4 review: E12a (accept with fixes, one blocker: Free joints on the tier); invariant audit clean | Fable review (general-purpose); invariant-auditor (sonnet) | 231K; 35K | 20 calls; 5 calls |
