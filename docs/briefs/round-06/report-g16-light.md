@@ -77,3 +77,41 @@ a 1 kg box it stays stable.
 
 Not determined: the growth law's eigenvalue and whether the taut-set flip adds to it at 0.5 kg; the cause of the
 free-body growth after release.
+
+## Follow-up: the rub's effect at the rated load (same agent, 2026-12-09)
+
+The shipped cases on the shipped design against a design copy whose only change is the frame's first box shape
+(the upright, 0.1 x 0.1 x 1.2 m): `position` `[0.05 m, 0 m, 0.6 m]` to `[0.05 m, -0.01 m, 0.6 m]`, so its face
+moves from y = 0.05 m to 0.04 m. In the five cases run, no pass or fail result changes and no scored value moves
+by more than 0.5 mm, 0.0007 N m or 5e-8 m. G12 was not run by the agent (over 3 minutes a run); the coordinator
+runs that pair separately.
+
+| Case | Criterion | Shipped | Gap |
+|---|---|---|---|
+| G16 | lifted | 0.300070 m | 0.300070 m |
+| G16 | torque_margin_lift_motor | 0.438539 N m at 7.927 s | 0.438468 N m at 7.927 s |
+| G16 | missed_steps_lift_motor | 0.000306 | 0.000306 |
+| G16 | torque_margin_x, y | 0.71769, 0.71841 N m | 0.71726, 0.71799 N m |
+| G16 | arrived_x, y | 0.400026, 0.250025 m | 0.400026, 0.250026 m |
+| G5 | lift_up_ignored | 5.2e-9 m | 4.6e-8 m |
+| G5 | lowered | 0.099692 m | 0.099692 m |
+| G6 | lift_stopped, set_down | 0.209079, 0.049987 m | the same |
+| G3 | final_x, final_y | 0.400025, 0.250025 m | identical |
+| G7 | hook_held | 2.238 mm | 2.236 mm |
+| G7 | resumed_x, resumed_y | 0.400029, 0.250017 m | 0.400027, 0.250028 m |
+
+Contact on the shipped design: frame and payload is the only pair in contact in any of these runs; G3 has none.
+
+| Case | Rows in contact (with force) | Span | Normal force, max and mean | Friction along the lift, max | Share of 44.5 N |
+|---|---|---|---|---|---|
+| G16 | 6148 (6054) | 5.38 to 15.17 s | 12.5, 0.019 N | 2.54 N | 5.7 percent |
+| G5 (1 kg payload) | 10791 (10618) | 5.38 to 26 s | 12.9, 0.008 N | 4.03 N | 9.1 percent |
+| G6 | 7446 (7382) | 5.38 to 16.29 s | 12.5, 0.016 N | 2.54 N | 5.7 percent |
+| G7 (2 kg payload) | 5470 (5341) | 5.38 to 22.21 s | 74.8, 0.15 N | 19.7 N | 44 percent |
+
+The rub is mostly a light touch (mean normal force 0.02 N or less, except G7). The gap copy is not contact-free
+in G7: 66 rows (34 with force) between 16.54 and 18.56 s, normal force up to 52.7 N: after G7's reset and re-home
+the swinging payload hits the upright's face; on the shipped design that episode peaks at 84.6 N at 16.38 s. A
+1 cm gap covers a payload hanging still at home, not one swinging after a re-home: the design brief picks a
+clearance larger than the swing amplitude (a bigger gap, a home position further from the upright, or a hang
+point further from it).
