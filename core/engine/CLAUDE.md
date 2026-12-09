@@ -6,10 +6,10 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 
 | Header | Holds |
 |---|---|
-| `step_config.hpp` | `StepConfig { h = 1e-3 s; symmetry_tolerance = 1e-12 }` (ENG-002, ENG-049) |
+| `step_config.hpp` | `StepConfig { h = 1e-3 s; symmetry_tolerance = 1e-12; scheme = BackwardEuler; rho_inf (optional) }` (ENG-002, ENG-049, ENG-055); `IntegratorScheme { BackwardEuler, GeneralizedAlpha }` |
 | `state.hpp` | `State { q; v; t }` |
-| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping }`, abstract `DynamicsProvider` |
-| `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError` |
+| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
+| `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `require_smooth_tier(provider, t)` |
 | `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step }` (ENG-026) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
@@ -28,6 +28,9 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 `position_size`, `velocity_size`, `evaluate(t, q, v, terms)`, `integrate_positions(q, v, h)` (pure);
 defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q, v) -> drift` (0),
 `project_positions(t, q, v)` (calls `project`).
+Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
+`bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
+`static_start_applied(state)` (false).
 
 ## Step order
 
@@ -35,6 +38,21 @@ defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q
 2. `(H + hD + h^2 K) dv = h (f - c) - h^2 K v`; `v += dv`.
 3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`.
 4. `q = integrate_positions(q, v, h)`; 5. `project_positions` -> drift; 6. commit, `t += h`. Throw leaves state as it was.
+
+## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)
+
+Selected by `StepConfig::scheme`; `make_integrator` validates (rho_inf only 0.5 on the tier, refused on the default)
+and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step: full `evaluate` at
+(q_n, v_n); predictor q_p = integrate(q_n, v_n + h a_n / 2, h), v_p = v_n + h a_n; `evaluate_forces` at the predictor;
+residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) by the Schur
+complement (COD, minimum norm); q = integrate(q_p, beta h da, h), v = v_p + gamma h da, a += da; `project_positions`;
+velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
+start state reuses it (rope passes, re-solve); any other state starts afresh (filtered a_0 = A^-1 (f - c - h K v_0),
+J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
+row's lambda drops. A unilateral element on the model (contact pair, joint limit, lock row, rope, efficiency below one)
+is `InvalidConfigError` each step until E12b; E12b hooks its coupled solve after the smooth saddle point, before the
+position update (`generalized_alpha.cpp`, the `solve_saddle` call on rows_p). Cost: two evaluations, rows at three
+configurations, one LU of S per step.
 
 ## MultibodyProvider
 
@@ -64,6 +82,9 @@ impulse, force, errors; `contacts`; `payloads`), clears inputs.
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
+Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
+`bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
+`mark_static_start(state)` records the state `static_start` returned for the tier's start rule.
 Transmissions: Revolute shaft to Prismatic or (gear) Revolute output; K, D += k, c a b^T in contact, a = [g_k, -1].
 Efficiency (ruling 47): gain n (1 + s_w alpha), s_w = min(|omega| / omega_s, 1), omega_s = `friction_slip_threshold`;
 explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and, in the step's first solve, the shaft
@@ -217,6 +238,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Members, ropes and model changes | src/multibody_provider.cpp | 1134 |
 | Static start | src/static_start.cpp | 15 |
 | Inputs and outputs | src/multibody_provider.cpp | 2430 |
+| Second-order tier hooks | src/multibody_provider.cpp | 2921 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
 | Loaded frequency and carried drive | tests/test_carried_validity.cpp | 465 |

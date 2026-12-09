@@ -2917,4 +2917,144 @@ Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
     throw InvalidModelError(0.0, body_label(body) + "has no weld to release");
 }
 
+
+// ===== Second-order tier hooks ===========================================
+
+// The tier's predictor evaluation (ADR 0017, Smooth solve): the caches the step's outputs read (contacts, payloads,
+// welds, lock and stop rows) stay as the start-of-step evaluate left them.
+void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                        DynamicsTerms& terms) const {
+    std::vector<ContactOutput> contacts = contact_cache_;
+    std::vector<PayloadOutput> payloads = payload_cache_;
+    std::vector<spatial::Vector6d> wrenches = attachment_wrench_;
+    std::vector<Eigen::Vector3d> points = attachment_point_;
+    std::vector<LockRow> locks = lock_rows_;
+    std::vector<LossRow> losses = loss_rows_;
+    try {
+        evaluate(t, q, v, terms);
+    } catch (...) {
+        contact_cache_ = std::move(contacts);
+        payload_cache_ = std::move(payloads);
+        attachment_wrench_ = std::move(wrenches);
+        attachment_point_ = std::move(points);
+        lock_rows_ = std::move(locks);
+        loss_rows_ = std::move(losses);
+        throw;
+    }
+    contact_cache_ = std::move(contacts);
+    payload_cache_ = std::move(payloads);
+    attachment_wrench_ = std::move(wrenches);
+    attachment_point_ = std::move(points);
+    lock_rows_ = std::move(locks);
+    loss_rows_ = std::move(losses);
+    terms.stiffness.resize(0, 0);
+    terms.damping.resize(0, 0);
+}
+
+// Rows that are identically zero (a point row normal to a planar mechanism, a disabled constraint) carry no
+// multiplier and would only make the Schur complement singular, so they are left out.
+void MultibodyProvider::bilateral_rows(double /*t*/, const Eigen::VectorXd& q, BilateralRows& rows) const {
+    rows.keys.clear();
+    const Eigen::Index constraints = count(model_.constraints.size());
+    if (constraints == 0) {
+        rows.jacobian.resize(0, nv_);
+        rows.residual.resize(0);
+        return;
+    }
+    const Kinematics kin = kinematics(q, Eigen::VectorXd::Zero(nv_));
+    std::vector<ConstraintRows> all;
+    Eigen::Index total = 0;
+    for (Eigen::Index c = 0; c < constraints; ++c) {
+        if (at(constraint_enabled_, c) == 0) {
+            all.emplace_back();
+            continue;
+        }
+        all.push_back(constraint_rows(kin, c));
+        total += all.back().jacobian.rows();
+    }
+    rows.jacobian.resize(total, nv_);
+    rows.residual.resize(total);
+    Eigen::Index next = 0;
+    for (Eigen::Index c = 0; c < constraints; ++c) {
+        const ConstraintRows& r = at(all, c);
+        for (Eigen::Index k = 0; k < r.jacobian.rows(); ++k) {
+            if ((r.jacobian.row(k).array() == 0.0).all()) {
+                continue;
+            }
+            rows.jacobian.row(next) = r.jacobian.row(k);
+            rows.residual[next] = r.error.residual[k];
+            rows.keys.push_back((16 * c) + k);
+            ++next;
+        }
+    }
+    rows.jacobian.conservativeResize(next, nv_);
+    rows.residual.conservativeResize(next);
+}
+
+std::vector<std::string> MultibodyProvider::unilateral_elements() const {
+    std::vector<std::string> out;
+    const std::vector<Geometry>& geometries = contact_model_.geometries;
+    for (std::size_t i = 0; i < geometries.size(); ++i) {
+        for (std::size_t j = i + 1; j < geometries.size(); ++j) {
+            const Geometry& ga = geometries[i];
+            const Geometry& gb = geometries[j];
+            if (ga.body == gb.body || excluded(contact_model_, ga.body, gb.body)) {
+                continue;
+            }
+            out.push_back("contact pair of geometry " + std::to_string(i) + " (body " + std::to_string(ga.body) +
+                          ") and geometry " + std::to_string(j) + " (body " + std::to_string(gb.body) + ")");
+        }
+    }
+    for (const LimitRow& row : limits_) {
+        std::string side = "upper";
+        if (row.sign > 0.0) {
+            side = "lower";
+        }
+        out.push_back("joint limit (" + side + ") of " + body_label(row.body) + at(model_.bodies, row.body).name);
+    }
+    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+        const Transmission& t = at(model_.transmissions, i);
+        if (t.self_locking) {
+            out.push_back("self-locking lock row of transmission " + std::to_string(i));
+        }
+        if (t.efficiency < 1.0 || t.back_efficiency < 1.0) {
+            out.push_back("efficiency loss of transmission " + std::to_string(i) + " (efficiency below one)");
+        }
+    }
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        out.push_back("rope " + std::to_string(r) + " (taut-set transitions)");
+    }
+    return out;
+}
+
+void MultibodyProvider::record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda,
+                                           double h) const {
+    impulse_.clear();
+    for (const LoopConstraint& c : model_.constraints) {
+        Eigen::Index size = 3;
+        if (c.type == ConstraintType::Hinge) {
+            size = 5;
+        }
+        impulse_.emplace_back(Eigen::VectorXd::Zero(size));
+    }
+    for (std::size_t i = 0; i < rows.keys.size(); ++i) {
+        const std::int64_t key = rows.keys[i];
+        at(impulse_, key / 16)[key % 16] = -lambda[static_cast<Eigen::Index>(i)] * h;
+    }
+    limit_impulse_.assign(limits_.size(), 0.0);
+    lock_impulse_.assign(lock_rows_.size(), 0.0);
+    loss_impulse_.assign(loss_rows_.size(), 0.0);
+}
+
+bool MultibodyProvider::static_start_applied(const State& state) const {
+    if (!static_start_state_.has_value()) {
+        return false;
+    }
+    const State& marked = *static_start_state_;
+    return state.t == marked.t && state.q.size() == marked.q.size() && state.v.size() == marked.v.size() &&
+           (state.q.array() == marked.q.array()).all() && (state.v.array() == 0.0).all();
+}
+
+void MultibodyProvider::mark_static_start(const State& state) { static_start_state_ = state; }
+
 }  // namespace mechsim::engine

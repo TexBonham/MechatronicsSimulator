@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/state.hpp"
 #include "mechsim/engine/step_config.hpp"
@@ -36,5 +40,80 @@ private:
     StepConfig config_;
     DynamicsTerms terms_;
 };
+
+// Chung and Hulbert (1993) in rho_inf: alpha_m = (2 rho - 1) / (rho + 1), alpha_f = rho / (rho + 1),
+// gamma = 1/2 - alpha_m + alpha_f, beta = (1 - alpha_m + alpha_f)^2 / 4; rho_inf 0.5 gives 0, 1/3, 5/6, 4/9.
+struct GeneralizedAlphaParameters {
+    double rho_inf = StepConfig::default_rho_inf;
+    double alpha_m = 0.0;
+    double alpha_f = 0.0;
+    double gamma = 0.0;
+    double beta = 0.0;
+
+    [[nodiscard]] static GeneralizedAlphaParameters from_rho_inf(double rho_inf);
+};
+
+// ADR 0017 option (b), the second-order tier (ENG-055), smooth part (brief M4-E12a). One step, from (q_n, v_n) and
+// the carried algorithmic acceleration a_n and bilateral multipliers lambda_n:
+//   predictor  q_p = q_n + h v_n + (h^2 / 2) a_n (integrate_positions(q_n, v_n + (h / 2) a_n, h) on a manifold),
+//              v_p = v_n + h a_n;
+//   residual   r = (1 - alpha_f)[M(q_p) a_n - (f - c)(q_p, v_p)] + alpha_f [M(q_n) a_n - (f - c)(q_n, v_n)
+//              + J(q_n)^T lambda_n];
+//   matrix     S = (1 - alpha_m) M(q_n) + (1 - alpha_f)(gamma h D_n + beta h^2 K_n);
+//   saddle     S da + (1 - alpha_f) J(q_p)^T lambda = -r, J(q_p) beta h^2 da = -phi(q_p), by the Schur complement
+//              J S^-1 J^T (minimum-norm on dependent rows);
+//   update     q_{n+1} = integrate_positions(q_p, beta h da, h) (= q_p + beta h^2 da on Euclidean coordinates),
+//              v_{n+1} = v_p + gamma h da, a_{n+1} = a_n + da, lambda_{n+1} = lambda;
+//   then the provider's position projection and the velocity projection onto J(q_{n+1}) v = 0 in the metric of
+//   M(q_n). The carried a and lambda belong to the state the last step ended on: a step from any other state
+//   (the first, or after the caller replaced the state) starts afresh: a_0 = A^-1 (f - c - h K v_0),
+//   A = M + h D + h^2 K, with J a_0 = -Jdot v_0 (central difference of J along v_0 over +-h) and lambda_0 from the
+//   same saddle point; after a static start (DynamicsProvider::static_start_applied) A = M and the h K v_0 term goes.
+//   A step repeated from the state the last step started from (rope passes, a re-solve) reuses that start's a and
+//   lambda. A unilateral element on the model is InvalidConfigError (until E12b, invariant 7).
+class GeneralizedAlpha final : public Integrator {
+public:
+    explicit GeneralizedAlpha(StepConfig config);
+
+    [[nodiscard]] const StepConfig& config() const noexcept override;
+    StepHealth step(const DynamicsProvider& provider, State& state) override;
+
+    [[nodiscard]] const GeneralizedAlphaParameters& parameters() const noexcept;
+    // The carried state after the last step: a (size nv) and the bilateral multipliers in the order of keys.
+    [[nodiscard]] const Eigen::VectorXd& acceleration() const noexcept;
+    [[nodiscard]] const Eigen::VectorXd& multipliers() const noexcept;
+    [[nodiscard]] const std::vector<std::int64_t>& multiplier_keys() const noexcept;
+    // Fresh starts taken so far (the start rule above).
+    [[nodiscard]] int starts() const noexcept;
+
+    struct Carried {
+        bool valid = false;
+        State state;
+        Eigen::VectorXd acceleration;
+        Eigen::VectorXd multipliers;
+        std::vector<std::int64_t> keys;
+    };
+
+private:
+    StepConfig config_;
+    GeneralizedAlphaParameters parameters_;
+    Carried start_;
+    Carried end_;
+    int starts_ = 0;
+    DynamicsTerms terms_;
+    DynamicsTerms predictor_;
+};
+
+// Throws InvalidConfigError when config's scheme fields are inconsistent: rho_inf set with backward_euler, or any
+// rho_inf other than StepConfig::default_rho_inf with generalized_alpha (ADR 0017, milestone 4).
+void validate_scheme(const StepConfig& config);
+
+// The configuration path: validate_scheme, then SemiImplicitEuler for backward_euler (bit-identical to constructing
+// it directly, invariant 6) or GeneralizedAlpha.
+[[nodiscard]] std::unique_ptr<Integrator> make_integrator(const StepConfig& config);
+
+// Throws InvalidConfigError at time t naming the first unilateral element of provider and the count of the rest
+// (the tier does not carry them until E12b); no-op for a smooth provider.
+void require_smooth_tier(const DynamicsProvider& provider, double t);
 
 }  // namespace mechsim::engine

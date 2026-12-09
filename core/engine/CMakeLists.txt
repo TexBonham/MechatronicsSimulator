@@ -20,6 +20,7 @@ add_library(mechsim_engine
     src/member_loads.cpp
     src/multibody_provider.cpp
     src/rope.cpp
+    src/generalized_alpha.cpp
     src/semi_implicit_euler.cpp
     src/static_start.cpp
     src/transmission.cpp
@@ -46,6 +47,7 @@ add_executable(mechsim_engine_tests
     tests/test_rope.cpp
     tests/test_rope_taut.cpp
     tests/test_static_start.cpp
+    tests/test_generalized_alpha.cpp
     tests/test_integrator.cpp
     tests/test_step_config.cpp
     tests/test_transmission_locking.cpp
@@ -91,7 +93,22 @@ add_executable(mechsim_engine_reference
     tests/test_reference_members.cpp
     tests/test_reference_pendulum.cpp
     tests/test_reference_rope.cpp
+    tests/test_reference_second_order.cpp
     tests/test_reference_static_start.cpp
 )
 target_link_libraries(mechsim_engine_reference PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_engine_reference PROPERTIES LABELS reference)
+# Reference tests over 20 s in debug carry `long` as well (TST-047's rule for Windows debug). Catch's discovery
+# flattens a label list, so an include file read after the discovered tests sets both labels on these.
+set(MECHSIM_ENGINE_REFERENCE_LONG_TESTS
+    "second_order: distance-row pendulum on the tier: period, amplitude, energy and drift over 20 periods"
+    "second_order: four-bar on the tier: second-order energy error within the bias bound, no secular growth"
+    "second_order: tree double pendulum on the tier: rise within the bias bound, no secular growth over 100 periods"
+)
+set(mechsim_engine_reference_long_file "${CMAKE_CURRENT_BINARY_DIR}/mechsim_engine_reference_long.cmake")
+file(WRITE "${mechsim_engine_reference_long_file}" "")
+foreach(name IN LISTS MECHSIM_ENGINE_REFERENCE_LONG_TESTS)
+    file(APPEND "${mechsim_engine_reference_long_file}"
+        "set_tests_properties([==[${name}]==] PROPERTIES LABELS \"reference;long\")\n")
+endforeach()
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${mechsim_engine_reference_long_file}")
