@@ -97,3 +97,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: E12a (accept with fixes, one blocker: Free joints on the tier); invariant audit clean | Fable review (general-purpose); invariant-auditor (sonnet) | 231K; 35K | 20 calls; 5 calls |
 | 2026-12-09 | M4-C4: carried-load check over the travel and the moment channel (wip/06-c4 96dd405) | module-writer (opus), worktree | 294K | 85 calls |
 | 2026-12-09 | M4 re-review: E11c (accept with fixes, one major: the solve fails above the overload limit) | Fable review, resumed | ~39K | 9 calls |
+| 2026-12-09 | M4 review: C4 (accept with fixes, four majors); invariant audit (one major, the same) | Fable review (general-purpose); invariant-auditor (sonnet) | 172K; 33K | 18 calls; 9 calls |
