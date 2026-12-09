@@ -6,6 +6,7 @@ report states the solve in one line, and the run identity and the archive record
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from fractions import Fraction
 from pathlib import Path
@@ -100,6 +101,22 @@ def test_the_document_carries_the_key_only_when_requested() -> None:
 
 
 @pytest.mark.req("PHY-038")
+@pytest.mark.req("TST-048")
+def test_an_unrequested_document_is_the_requested_one_without_the_key_byte_for_byte() -> None:
+    """Oracle 7's structural half: the identity with the behaviour before the option rests on the `hold` and the
+    solve being unreachable with the option off (the adapter steps only when the key is true) and on the document
+    keeping its bytes. Second code path: the requested document parsed, the key removed and serialised with the
+    translation's own settings must hash equal to the unrequested document (absent and false)."""
+    model = from_yaml(PENDULUM.read_text(encoding="utf-8"))
+    requested = json.loads(translate(model, static_start=True).text)
+    del requested["static_start"]
+    rebuilt = json.dumps(requested, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    expected = hashlib.sha256(rebuilt.encode("utf-8")).hexdigest()
+    for document in (translate(model).text, translate(model, static_start=False).text):
+        assert hashlib.sha256(document.encode("utf-8")).hexdigest() == expected
+
+
+@pytest.mark.req("PHY-038")
 def test_the_report_line_states_the_solve() -> None:
     assert static_start_lines((False, False, 0, 0.0, "", 0.0, ())) == ()
     assert static_start_lines((True, False, 0, 0.0, "", 0.0, ())) == ()
@@ -123,6 +140,7 @@ def test_a_requested_run_reports_one_static_start_line_and_an_unrequested_none()
 
 
 @pytest.mark.req("PHY-038")
+@pytest.mark.req("TST-048")
 def test_the_archive_records_a_static_start_and_reads_false_without_it(tmp_path: Path) -> None:
     rows = synthetic_rows(3, 10)
     for requested in (False, True):

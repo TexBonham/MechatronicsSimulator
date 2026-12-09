@@ -1224,7 +1224,6 @@ void NativeAdapter::step() {
                 e.last_health = provider.step(*e.integrator, e.state);
             }
         } catch (const eng::EngineError& error) {
-
             throw AdapterError(e.steps, "engine: " + error.cause());
         } catch (const std::exception& error) {
             throw AdapterError(e.steps, std::string("engine: ") + error.what());
