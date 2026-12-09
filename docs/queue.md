@@ -33,17 +33,14 @@ design rule, INT-016; B2's five minors), W (the browser client driven by Chromiu
 tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 10:40 UTC): the fourth integration head `wip/06-land4` (e251951, pushed for an early CI
-signal: the round branch plus Y a9dab8e, E12a 11e8af4, C4 fbd1275, E14 9e088e7, each accepted, and two test
-expectations fixed on the merged head; on the container: 592 of 592 fast C++ tests, the fast acceptance and
-reference tier 214 passed and 12 xfail, lint, types, imports, traceability clean; the unit and invariant tier 4960
-passed before the two fixes, which then pass). E11 (static start, wip/06-e11 e948f3b after five fix rounds: Newton
-on the full tangent converges on G16 from 1 to 20 kg; a one-way pair is dropped from the symmetrised tangent and an
-undriven, unsprung coordinate is frozen, but not when its body is named by a loop constraint, so on G16 the y axis
-still moves 0.24 micrometres, the y belt reads 0.029 N and the solve takes 176 passes; the writer is at its call
-cap; the reviewer is asked whether this lands as an opt-in option with stated limits and what the follow-up brief
-must build). Writers running, cut from e251951: E15 (the default tier's Free-joint update, ruling 33, wip/06-e15)
-and E12b (unilateral elements on the tier, wip/06-e12b). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+In flight (2026-12-09 11:30 UTC): landing 4 (`wip/06-land4` at 9fcd322 = the round branch plus Y a9dab8e, E12a
+11e8af4, C4 fbd1275, E14 9e088e7 and E11 e948f3b, with two test expectations fixed on the merged head and the
+ENG-054 row corrected to the measured state, ruling 34; verified on the container: 600 of 600 fast C++ tests, unit
+and invariant tiers 4963 passed and 71 xfail, acceptance and reference fast tier with the browser test 214 passed
+and 12 xfail, lint, format, types, imports and traceability clean; the three workflows on that head are pending
+and land it). Writers running, each in its own worktree cut from the fourth integration head: E15 (the default
+tier's Free-joint update, ruling 33, wip/06-e15), E12b (unilateral elements on the tier, wip/06-e12b), E11f
+(static start: neutrality in the constrained tangent, wip/06-e11f, brief `m4-e11f.md`). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
