@@ -60,6 +60,12 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | M4 review: E10 | Fable review (general-purpose) | 202K | 21 calls; accept with fixes, no blocker; rule re-derived independently |
 | 2026-12-08 | Invariant audit: E10 | invariant-auditor (sonnet) | 36K | 6 calls; clean |
 | 2026-12-08 | M4-P2a: payload digest in C++, block recording, Windows debug `long` label (wip/06-p2a d011c7f) | module-writer (opus), worktree; resumed once after the container restart | 305K | 116 calls; G3 about 51 s to 14 to 18 s, archives byte-identical |
-| 2026-12-09 | M4-I6: tier 2 buckling collapse and fastener break, with its follow-up (wip/06-i6 f37a63f, 9379360) | module-writer (opus), worktree; resumed once | 320K + pending | 126 calls + follow-up |
+| 2026-12-09 | M4-I6: tier 2 buckling collapse and fastener break, with its follow-up (wip/06-i6 f37a63f, 9379360) | module-writer (opus), worktree; resumed once | 356K | 126 + 40 calls |
 | 2026-12-09 | M4 review: P2a (accept); invariant audit clean | Fable review; invariant-auditor (sonnet) | 199K; 28K | 17 calls; 3 calls |
 | 2026-12-09 | M4-E10 fix round (wip/06-e10 e8e56d0); re-review (one major: the force-change line) | module-writer (opus), resumed; Fable review, resumed | ~41K; ~53K | 21 calls; 8 calls |
+| 2026-12-09 | M4-L1: integration fixes on the merged head (wip/06-land1 6518ef0); review (accept) | module-writer (opus), fresh; Fable review, resumed | 166K; ~36K | 50 calls; 9 calls |
+| 2026-12-09 | M4-E10 fix round 2 (4efbb00); final re-review (one blocker: a long-tier test) | module-writer (opus), resumed; Fable review, resumed | ~33K; ~29K | 15 calls; 8 calls |
+| 2026-12-09 | M4 review: I6; re-review after I6b (one major left) | Fable review (general-purpose), resumed once | 164K + ~48K | 26 + 8 calls |
+| 2026-12-09 | Invariant audit: I6 | invariant-auditor (sonnet) | 33K | 6 calls; clean |
+| 2026-12-09 | M4-I6b: tier 2 fix rounds (wip/06-i6 17a78e6, 32a27d9, e5cf2e8) | module-writer (opus), fresh in the I6 worktree; resumed twice | 368K | 136 + 18 calls |
+| 2026-12-09 | Landing 1 on the round branch (5a7b665): V, U, F, A2, B1, C2, G, D1, B2, L1; queue checkpoint | inline | ~40K | coordinator; three hand merges |

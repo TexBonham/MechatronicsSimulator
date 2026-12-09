@@ -11,29 +11,29 @@ in it; push permission for `round/**` and `wip/**`; no usage limit; implementati
 through the GitHub workflows, W-09). The hands-on test (`wip/06-human-test`) is the owner's to order and gates
 nothing. Briefs of record in `docs/briefs/round-06/`; worktrees `../MechatronicsSimulator-06-<letter>`.
 
-Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows with strict stubs; reviewed, one fix round); C1
-(c399e38: close-out, Python; reviewed, audit clean, one fix round). Reports filed: S, T, P1 (`report-s.md`,
-`report-t.md`, `report-p1.md`).
+Landed on the round branch: A1 (acacf91: 19 milestone 4 spec rows with strict stubs); C1 (c399e38: close-out,
+Python); landing 1 (5a7b665, 2026-12-09: the integration branch `wip/06-land1`, verified at 6518ef0 by all three
+workflows, every job green): V (CI short path for `wip/**`, superseded runs cancelled on `wip/**`, bookkeeping
+pushes skip CI, ctest at four jobs, pytest-xdist on all three Python jobs, the host build cache lock, the
+content-keyed run cache; TST-045 to 047), U (URDF import, ACC-035 converted), F (FEA load-case export and result
+import, INT-032 to 035), A2 (ADR 0017 and ADR 0018, Proposed), B1 with B1b (bearing life, bearing and fastener grade
+data, the ISO 281 and ISO 76 equivalent loads; LIB-038, 039, DES-054), C2 (stall on any loss of synchronism, the
+payload named by the document), G with D1 (imports through the facade, FAC-021, 022; a run's files from the run's own
+folders), B2 (build-time design rules, INT-014, 015, 017, 018, 038), L1 (integration fixes found by CI on the merged
+head: one stale stall expectation, one tier 1 fixture, the facade's writes as bytes and path confinement on
+Windows). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+(Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-Accepted by review and audit, merged on the integration branch `wip/06-land1` (2b4b018, pushed 2026-12-08 23:19 UTC;
-it lands on the round branch when its CI run is green on every job, W-09): V (CI short path for `wip/**`, superseded
-runs cancelled on `wip/**`, bookkeeping pushes skip CI, ctest at four jobs, pytest-xdist on all three Python jobs,
-the host build cache lock, the content-keyed run cache; TST-045 to 047), U (URDF import, ACC-035 converted), F (FEA
-load-case export and result import, INT-032 to 035), A2 (ADR 0017 and ADR 0018, Proposed), B1 with B1b (bearing life,
-bearing and fastener grade data, the ISO 281 and ISO 76 equivalent loads; LIB-038, 039, DES-054), C2 (stall on any
-loss of synchronism, the payload named by the document), G with D1 (imports through the facade, FAC-021, 022; a
-run's files from the run's own folders), B2 (build-time design rules, INT-014, 015, 017, 018, 038). Measured on the
-new CI: Linux Python fast tier 6 to 10 min, long tier 26 min, Windows Python 13 min, Windows C++ on the short path
-12 min, clang 31 min, g++ about 60 min.
-
-In flight (2026-12-08 23:20 UTC): E10 fix round (review: accept with fixes; wip/06-e10 2776e69 pushed), P2a
-(recording path and the Windows debug `long` label), I6 (tier 2 buckling collapse and fastener break). The container
-restarted once at about 23:15 UTC; files and branches survived, background runs did not. Briefs written, not
-dispatched: E11 (after E10), E13 (after E11), B3 clearance (after B2; it also takes B2's five re-review minors: the
-tip-over configuration cap counts joints not configurations, the mid-range revolute test never exercises the bound,
-"first order" undersells the bound, the finding says y_axis travel 0.18 of 0.5 m, a base inside a rotary subtree).
-Not yet written: E12 (against ADR 0017), P2b (engine step reuse; E10's re-solve fires on nearly every moving step),
-Y, W, C4 (ENG-052), X1.
+In flight (2026-12-09 01:30 UTC): E10c (last fix round of the efficiency loss; E10 accepted but for one acceptance
+test and three minors; wip/06-e10 pushed), I6 (tier 2 buckling collapse and fastener break: final re-review after two
+fix rounds; wip/06-i6 pushed). Accepted, waiting for landing 2: P2a (wip/06-p2a d011c7f: payload digest in C++,
+block recording, the Windows debug `long` label; G3 about 51 s to 14 to 18 s on the container, archives
+byte-identical). The container restarted twice (about 23:15 and 00:50 UTC); files and branches survived, background
+runs did not: long commands run in the foreground. Briefs written, not dispatched: E11 (after E10), E13 (after E11),
+B3 clearance (after B2; it also takes B2's five re-review minors). Not yet written: E12 (against ADR 0017), P2b
+(engine step reuse: E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests still
+unlabelled for Windows debug), Y, W, C4 (ENG-052), X1, and a line-ending sweep of every file writer (the suite's
+`--write-baseline` still writes in text mode, `mechsim/testing/baseline.py:242`).
 
 Results of record so far. E10: G7 `hook_held` and G9 `load_held` 1.847 to 2.2385 mm (predicted 2.25; the bridge held
 2.177, a 3 percent difference recorded as open); 31 of 99 baseline entries moved, no status changed. B1 on G15:
