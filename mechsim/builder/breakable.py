@@ -101,7 +101,10 @@ def _rotation(q: Sequence[float]) -> np.ndarray:
 
 def _point(model: PhysicsModel, body: str, local: Sequence[float]) -> np.ndarray:
     origin, turn = _pose(model, body)
-    return np.asarray(origin, dtype=np.float64) + _rotation(turn) @ np.asarray([float(v) for v in local], np.float64)
+    point: np.ndarray = np.asarray(origin, dtype=np.float64) + _rotation(turn) @ np.asarray(
+        [float(v) for v in local], np.float64
+    )
+    return point
 
 
 def _about(tensor: np.ndarray, mass: float, arm: np.ndarray) -> np.ndarray:
