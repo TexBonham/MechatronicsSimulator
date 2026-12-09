@@ -296,7 +296,7 @@ def test_the_service_needs_the_file_and_a_tier_1_check(tmp_path: Path) -> None:
     )
     setup = service(build, model, native)
     assert setup is not None
-    assert setup.yield_offset
+    assert setup.publishes_requests
     assert setup.approximations == (YIELD_RULE,)
     assert json.loads(setup.limits)["checks"]["yield_offset"] is True
 

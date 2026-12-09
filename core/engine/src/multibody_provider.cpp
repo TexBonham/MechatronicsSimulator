@@ -690,10 +690,18 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
         const Eigen::Matrix3d inertia = rp * payload.inertia * rp.transpose();
         Matrix6d k = Matrix6d::Zero();
         Matrix6d d = Matrix6d::Zero();
-        k.topLeftCorner<3, 3>() = w * w * inertia;
-        k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
-        d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
-        d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        if (a.gains.has_value()) {
+            const WeldGains& gains = *a.gains;
+            k.topLeftCorner<3, 3>() = rp * gains.rotational_stiffness * rp.transpose();
+            k.bottomRightCorner<3, 3>() = gains.stiffness * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = rp * gains.rotational_damping * rp.transpose();
+            d.bottomRightCorner<3, 3>() = gains.damping * Eigen::Matrix3d::Identity();
+        } else {
+            k.topLeftCorner<3, 3>() = w * w * inertia;
+            k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
+            d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        }
         Vector6d error;
         error << angle, offset;
         const Vector6d wrench = -k * error - d * rate;
@@ -2707,6 +2715,31 @@ void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
     pending_events_.push_back({ModelChange::PayloadMass, body, -1, mass, 0.0, outputs_.time});
 }
 
+namespace {
+
+bool symmetric_tensor(const Eigen::Matrix3d& m) {
+    return m.allFinite() && (m - m.transpose()).cwiseAbs().maxCoeff() <= 1e-12 * std::max(1.0, m.cwiseAbs().maxCoeff());
+}
+
+void check_gains(const WeldGains& gains) {
+    if (!std::isfinite(gains.stiffness) || !(gains.stiffness > 0.0) || !std::isfinite(gains.damping) ||
+        !(gains.damping >= 0.0)) {
+        throw InvalidModelError(0.0, "weld gains need finite stiffness > 0 and damping >= 0");
+    }
+    if (!symmetric_tensor(gains.rotational_stiffness) || !symmetric_tensor(gains.rotational_damping)) {
+        throw InvalidModelError(0.0, "weld gains need finite symmetric rotational tensors");
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> k(gains.rotational_stiffness, Eigen::EigenvaluesOnly);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> c(gains.rotational_damping, Eigen::EigenvaluesOnly);
+    if (!(k.eigenvalues().minCoeff() > 0.0) || !(c.eigenvalues().minCoeff() >= 0.0)) {
+        throw InvalidModelError(0.0,
+                                "weld gains need a positive definite rotational stiffness and a positive "
+                                "semidefinite rotational damping");
+    }
+}
+
+}  // namespace
+
 void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, bool attached,
                                        const Eigen::VectorXd& q, double frequency) {
     const Eigen::Index n = count(model_.bodies.size());
@@ -2752,6 +2785,17 @@ void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, 
         }
     }
     attachments_.push_back(a);
+}
+
+void MultibodyProvider::set_weld_gains(Eigen::Index body, const WeldGains& gains) {
+    check_gains(gains);
+    for (WeldAttachment& existing : attachments_) {
+        if (existing.body == body && existing.attached) {
+            existing.gains = gains;
+            return;
+        }
+    }
+    throw InvalidModelError(0.0, body_label(body) + "has no held weld to give gains");
 }
 
 const std::vector<WeldAttachment>& MultibodyProvider::attachments() const noexcept { return attachments_; }

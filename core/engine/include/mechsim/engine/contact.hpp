@@ -2,6 +2,7 @@
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -82,8 +83,18 @@ struct ContactForce {
 // enabled. Implicit 6-DOF spring-damper at the payload's center of mass, critically damped at `frequency`:
 // k = m w^2, c = 2 m w, rotational K = w^2 I_c, C = 2 w I_c (I_c about the com, world), w = 2 pi frequency. Static
 // sag g / w^2 (2.5e-7 m at 1 kHz); the weld force is exact at rest whatever w.
+// Explicit gains (`WeldGains`, a breakable fastening, INT-030): the weld takes k, c and the rotational tensors as
+// given instead (the builder's composite of everything the weld holds); the rotational tensors are in the payload's
+// body frame and turn with it, K_world = R K R^T, as I_c does; without them the weld is exactly the form above.
 // Milestone 3 scope (ruling 23): the penalty weld becomes a six-row fixed loop constraint with disable when the
 // clamped far end lands. Attach, release and mass change each list a ModelChangeEvent in the next step's outputs.
+struct WeldGains {
+    double stiffness = 0.0;                                          // N/m, finite > 0
+    double damping = 0.0;                                            // N s/m, finite >= 0
+    Eigen::Matrix3d rotational_stiffness = Eigen::Matrix3d::Zero();  // N m/rad, body frame, symmetric positive
+    Eigen::Matrix3d rotational_damping = Eigen::Matrix3d::Zero();    // N m s/rad, body frame, symmetric >= 0
+};
+
 struct WeldAttachment {
     static constexpr double default_frequency = 1000.0;  // Hz
 
@@ -93,6 +104,7 @@ struct WeldAttachment {
     Eigen::Vector3d position = Eigen::Vector3d::Zero();         // payload com in the carrier frame, m
     Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();     // payload body frame to carrier frame
     double frequency = default_frequency;                       // Hz, finite > 0
+    std::optional<WeldGains> gains;                             // explicit gains; empty: from mass and frequency
 };
 
 [[nodiscard]] double angular_frequency(const WeldAttachment& attachment);  // w = 2 pi frequency, rad/s

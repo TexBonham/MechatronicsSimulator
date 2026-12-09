@@ -223,7 +223,7 @@ TEST_CASE("a fastening under a ramping load crosses its rating at t*", "[INT-023
     // |F| = k t along (3, 4, 0) / 5; |F| > rating first at t > t* = rating / k.
     integrity::Limits limits;
     limits.fastener = true;
-    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 1, 250.0, std::nullopt});
+    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 1, 250.0, std::nullopt, std::nullopt, std::nullopt});
     const double t_star = 0.0075;
     const double rate = 250.0 / t_star;
     const auto load = [rate](double t) {
@@ -896,7 +896,7 @@ TEST_CASE("a value exactly at the limit is not a crossing and the next represent
     // equals the limit 250 N bit for bit on ticks 1 to 5 and is nextafter(250, +inf) from tick 6.
     integrity::Limits limits;
     limits.fastener = true;
-    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 0, 250.0, std::nullopt});
+    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 0, 250.0, std::nullopt, std::nullopt, std::nullopt});
     const double above = std::nextafter(250.0, 1e9);
     const auto load = [above](double t) {
         kernel::PhysicsOutputs out;
@@ -1115,7 +1115,7 @@ integrity::Limits held_member() {
     limits.stress = true;
     limits.fastener = true;
     limits.members.push_back(cantilever());
-    limits.fastenings.push_back(integrity::FasteningLimits{"mount", 1, 250.0, std::size_t{0}});
+    limits.fastenings.push_back(integrity::FasteningLimits{"mount", 1, 250.0, std::size_t{0}, std::nullopt, std::nullopt});
     return limits;
 }
 

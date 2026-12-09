@@ -27,6 +27,7 @@ import numpy as np
 
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
+from mechsim.builder.breakable import breakable_fastenings, weld_gains
 from mechsim.builder.payload import with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
@@ -655,6 +656,17 @@ class CoreDriver:
                 raise DriverError(str(failure)) from failure
             if not fixed:
                 payloads[name] = carrier
+        gains: dict[str, dict[str, Any]] = {}
+        if integrity is not None and len(integrity.fastener_break()) > 0:
+            try:
+                model, welds = breakable_fastenings(model, sorted(integrity.fastener_break()))
+                payloads.update(welds)
+                listed = integrity.fastener_break()
+                named = {str(item.body_b): str(item.name) for item in model.fastenings if str(item.name) in listed}
+                for welded in sorted(welds):
+                    gains[welded] = weld_gains(model, welded, payloads, self._heaviest_payload(), named.get(welded))
+            except BuildError as failure:
+                raise DriverError(str(failure)) from failure
         step = float(1 / config.physics_rate)
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
@@ -662,9 +674,16 @@ class CoreDriver:
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
+        if gains:
+            names = [str(body.name) for body in model.bodies]
+            for entry in document["payloads"]:
+                welded = names[int(entry["body"])]
+                if welded in gains:
+                    entry["weld"] = gains[welded]
         if self._evaluate_from() > 0.0:
             document["carried_evaluation_start"] = self._evaluate_from()
             document["rope_snap_evaluation_start"] = self._evaluate_from()
+        if gains or self._evaluate_from() > 0.0:
             prepared = core.PreparedModel(json.dumps(document), "", prepared_native.version)
         tier1 = self._tier1_setup(model, document)
         springs = self._first_springs(document)
@@ -684,7 +703,7 @@ class CoreDriver:
         signals = self._signals()
         if signals:
             party.inputs = ["signals.physics_inputs"]
-        if tier1 is not None and tier1.yield_offset:
+        if tier1 is not None and tier1.publishes_requests:
             party.model_requests = MODEL_REQUESTS
         decay_record = adapter.scheme_decay_record()
         efficiency_record = adapter.efficiency_damping_record()
@@ -908,6 +927,17 @@ class CoreDriver:
                 )
                 return value, line
         raise DriverError(f"rope '{rope}': not a rope of the design")
+
+    def _heaviest_payload(self) -> dict[str, float]:
+        """The case payload's heaviest mass over the run (its start mass and every payload change), which a
+        breakable fastening holding it is sized for (INT-030)."""
+        if self._payload is None:
+            return {}
+        heaviest = self._payload[2]
+        for fault in self._physics_faults:
+            if fault.kind == "payload_change":
+                heaviest = max(heaviest, float(dict(fault.parameters)["mass"]))
+        return {self._payload[0]: heaviest}
 
     def _payload_fixed(self) -> bool:
         """Ruling 24: a payload attached at t = 0 that no fault releases is a fixed child of its carrier; a released
