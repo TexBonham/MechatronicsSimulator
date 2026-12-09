@@ -59,7 +59,7 @@ proposed <value>)".
 | Parameter | Current value | Owed by |
 |---|---|---|
 | Native versus emulated cross-mode tolerance (CTL-015) | not set | owner |
-| Renode transport: External Control socket or pyrenode3 (CTL-016) | External Control C client, vendored, from a per-run Renode child process (ADR 0019, proposed) | owner, reviewing ADR 0019 |
+| Renode transport: External Control socket or pyrenode3 (CTL-016) | not set; C client library favored | milestone 4 ADR (C6) |
 | Brownout threshold source in the chip definition (CTL-013) | the chip file's `brownout_threshold` (`chips/<chip>/chip.yaml`), handed to the runtime as `NativeRuntimeConfig::brownout_threshold_v` (M2-B); the driver wiring is the integration wave's | owner, with chips/ |
 | STM32 part | not set | gantry team, after the peripheral smoke test |
 | Latency granularity (CTL-020) | whole control ticks: `ControllerPartyConfig::latency_ticks` (default 0) delays every published output, events and state codes with them, zeros before the first delayed output (M2-B); the FIFO is transport latency and is not flushed on freeze or brownout | owner, to confirm |

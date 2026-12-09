@@ -21,7 +21,7 @@ for them come with brief R1.
 | Item | Content |
 |---|---|
 | Platform description | The `.repl` the chip runs on, copied from the pinned Renode version (`tools/renode.lock`) with its source path recorded in the file; for the planned STM32 H7 default, `platforms/boards/stm32h7_renode_reference_platform.repl` |
-| Platform overlay | A second `.repl` adding what the stock platform lacks: the I2C register-image target that answers the firmware's bus transactions from the signal layer's devices, mapped at a system-bus address no firmware uses |
+| Platform overlay | A second `.repl` adding what the stock platform lacks: the I2C target that answers the firmware's bus transactions from a register image the runtime writes and logs the firmware's register writes, and the HX711 frame source on two GPIO lines, each with its image and log mapped at system-bus addresses no firmware uses; scripted or compiled peripheral models, pinned with the Renode version |
 | SVD | The part's register description, as for native mode |
 | Renode handles per pin | In the pin map: for each pin, the Renode peripheral and index the runtime addresses (GPIO port and line, ADC and channel, the encoder timer's A and B lines, the USART and its transmit data register address) |
 | Electrical facts | As above; `adc.resolution_bits` and `reference_voltage` also convert the signal layer's code to the voltage Renode is given |
