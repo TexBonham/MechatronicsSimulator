@@ -118,3 +118,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 review: E15 (accept with fixes); invariant audit (one minor) | Fable review (general-purpose); invariant-auditor (sonnet) | 197K; 36K | 23 calls; 3 calls |
 | 2026-12-09 | M4-E11f: static start: neutrality in the constrained tangent (wip/06-e11f 87cb724) | module-writer (opus), fresh, worktree | 413K | 148 calls; G16 from 1 to 20 kg in 9 to 14 solves, axes unmoved |
 | 2026-12-09 | M4 review: E11f (accept with minor fixes; fit for X1) | Fable review, resumed (the E11 reviewer) | ~54K | 10 calls |
+| 2026-12-09 | M4-E12b-fix: the step frame for Free joints; positions over every active row (wip/06-e12b ee9f14e; oracle 10 open for the owner) | module-writer (opus), fresh | 277K | 77 calls and a short resume |
+| 2026-12-09 | M4-E11g: static start minors (wip/06-e11f 16094e9); E11f accepted | module-writer (opus), fresh | 176K | 54 calls (cap 35 exceeded) |

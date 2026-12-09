@@ -42,8 +42,13 @@ expectations; a compiler-dependent EPA test). Reports filed since: B4, `report-g
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
 In flight (2026-12-09 13:20 UTC): Writers running, each in its own worktree cut from the fourth integration head: E15 (the default
-tier's Free-joint update, wip/06-e15 717bc2f: reviewed, fix round E15b running, ruling 36), E11f (static start: neutrality in the constrained tangent,
-wip/06-e11f 87cb724: reviewed, accept with minor fixes, ruling 37; E11g running), E12b-fix (wip/06-e12b ceb2915 reviewed, ruling 35, brief `m4-e12b-fix.md`). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+tier's Free-joint update, wip/06-e15 717bc2f: reviewed, fix round E15b running, ruling 36), E11f with E11g (static start: neutrality in the constrained tangent,
+wip/06-e11f 16094e9: accepted, ruling 37; waits for the fifth integration head), E12b-fix (wip/06-e12b ee9f14e, ruling 35: the step frame and the positions over every active row are built
+and measured; committed with oracle 10 failing as specified, its two bounds found ill-posed and OPEN FOR THE
+OWNER: the tier's rocking tail is lower than the default tier's, so a two-sided 5 percent band fails it, and the
+rotation measure cannot resolve 1e-9 rad even on the default tier; the writer's edit to one-sided bounds was
+blocked by the session's permission check and is not worked around; the branch does not land while red; in
+re-review meanwhile). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
