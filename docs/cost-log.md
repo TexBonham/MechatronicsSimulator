@@ -103,3 +103,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-E12a2: second-order tier fix round (wip/06-e12 11e8af4); re-review (accept) | module-writer (opus), fresh; Fable review, resumed | 238K; ~41K | 96 calls; 5 calls |
 | 2026-12-09 | M4-C4b: carried-load check fix round (wip/06-c4 abe2760); re-review (accept, four minors) | module-writer (opus), resumed; Fable review, resumed | ~73K; ~33K | 32 calls; 7 calls |
 | 2026-12-09 | M4-E14b: frozen-rate contact friction, manifold review fixes (wip/06-e14 df9c2ba) | module-writer (opus), fresh | 254K | 78 calls; G16 at 0.05 to 1 kg now passes |
+| 2026-12-09 | M4-E11d: static start with the full tangent (wip/06-e11 2ecc44b); final re-review (accept with fixes, one major: the undriven axes slide) | module-writer (opus), resumed; Fable review, resumed | ~96K; ~43K | 41 calls; 9 calls |
+| 2026-12-09 | M4-C4c: carried-load check minors (wip/06-c4 fbd1275); C4 accepted | module-writer (opus), resumed | ~15K | 12 calls |
+| 2026-12-09 | M4 re-review: E14b (accept with fixes; the default tier's Free update confirmed a defect) | Fable review, resumed | ~50K | 8 calls |
