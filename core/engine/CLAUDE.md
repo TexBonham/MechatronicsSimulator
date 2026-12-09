@@ -113,7 +113,12 @@ one step lagged, not in K, D or H. `outputs().carried` per carried joint; `Membe
 Lag stability (brief M3-E7b, header Stability): at the first step, modes of K, M on the loop null space; per joint
 `CarriedLoadOutput::inverse_inertia`, `lag_ratio`, `lag_omega_h`, `lag_factor` (damped spectral radius,
 `lag_spectral_radius`; one mode `lag_growth_factor`, boundary `lag_stability_boundary` = (1 + x^2) / 2); undamped
-radius > 1 refused (InvalidModelError, ruling 67); `MultibodyConfig::refuse_unstable_carried` is a test seam only.
+radius > 1 refused (InvalidModelError naming member, joint, s and radius, ruling 67); `MultibodyConfig::refuse_unstable_carried`
+is a test seam only. Moment channel and travel (brief M4-C4, header Moment channel, Travel): the lag adds (R_P - R_n)^T L
+(the subtree's angular momentum rate about the foot point), `rotational_inverse_inertia` published; a coupled prismatic
+joint along the member is re-linearised at its travel's ends and the load nodes between (others held at load),
+`CarriedLoadOutput::travel` {position, lag_ratio, lag_omega_h, lag_factor, radius (undamped), samples}; `foot_travel`
+(shared with the floor); `CarriedPair::foot` the foot point p.
 Work and validity (brief M3-E7c, ruling 69, header Work and validity): per carrying member `MemberOutput::carried_work`
 (cumulative h Q_n . v_{n+1}), `carried_force`/`peak_carried_force`, `quasi_static_deflection`/`peak_quasi_static`
 (node compliances and gravity deflection from the elastic modes at load, `member_compliance_`), `dynamic_ratio`,

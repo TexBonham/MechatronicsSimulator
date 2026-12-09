@@ -102,6 +102,7 @@ void place_pair(const LumpedBeam& beam, double s, const std::vector<Eigen::Matri
     const Eigen::Matrix3d root_rotation = parent_rotation * beam.orientation.toRotationMatrix();
     pair.axis_y = root_rotation.col(1);
     pair.axis_z = root_rotation.col(2);
+    pair.foot = placed_point(beam.parent, beam.position, rotation, origin) + (s * root_rotation.col(0));
     const std::vector<LoadNode> nodes = load_nodes(beam);
     std::size_t k = 0;
     while (k + 2 < nodes.size() && nodes[k + 1].x <= s) {
@@ -151,6 +152,7 @@ CarriedPair carried_pair(const LumpedBeam& beam, Eigen::Index carried, const std
     place_pair(beam, s, rotation, origin, pair);
     pair.excursion = excursion;
     const Eigen::Vector3d foot = root + (s_raw * axis_x);
+    pair.foot = foot;
     const Eigen::Vector3d force = load.tail<3>();
     const Eigen::Vector3d moment = load.head<3>() + (r_c - foot).cross(force);
 
