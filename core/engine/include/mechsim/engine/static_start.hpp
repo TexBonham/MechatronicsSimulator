@@ -36,23 +36,39 @@ namespace mechsim::engine {
 // iterate's q. No time enters: t stays the start time, and two calls on the same model and state give bit-identical
 // results (ENG-023).
 //
-// Stopping. Converged when the largest balanced residual component is at most `static_start_target` times the scale
-// (the largest component of f(q0, 0) and c(q0, 0) at the start pose, N or N m: the largest applied force), or, at the
-// round-off floor, when an iterate is rejected with the residual already within `static_start_tolerance` times the
-// scale (the spec tolerance, ENG-054). Otherwise, at `static_start_iteration_cap` solves or when s falls below
-// `static_start_min_step`, SolverNonConvergenceError naming the coordinate with the largest residual, the state
-// unchanged (invariant 7). At the converged point a coordinate whose limit row is active is set to its bound exactly
+// Stopping. The residual is measured per coordinate kind: |b_i| over the scale of its kind, the largest applied
+// generalized force max(|f_i(q0, 0)|, |c_i(q0, 0)|) at the start pose among the translational coordinates (N) for a
+// translational one, among the rotational ones (N m) for a rotational one (Planar: x, y translational, theta
+// rotational; Free: the angular three rotational). A kind on which nothing acts takes the other kind's scale (read
+// per metre of lever: 1 N m per N); nothing acting on either kind means the start pose is static (no solve). Reaching
+// `static_start_tolerance` (the spec tolerance, ENG-054) is necessary, not sufficient: the solve goes on while the
+// residual keeps falling and stops (i) at `static_start_target`, (ii) when, inside the tolerance, the best residual
+// has not halved over `static_start_stall_window` consecutive solves (stagnation: the round-off floor the arithmetic
+// gives), (iii) at `static_start_iteration_cap` solves, or (iv) when s falls below `static_start_min_step`. A window
+// rather than a single iterate because a coordinate K misses converges linearly (factor 1 - s^2 k_g / m, which the
+// adaptive s cycles through; a pendulum's accepted iterates can shrink the residual by less than 2 each well above
+// the floor), while Newton on the coordinates K holds reaches the floor in a few solves. Determinism: every test is
+// on values of one platform's arithmetic, so a run repeats bit for bit (ENG-023); across platforms only (ii) compares
+// residuals at round-off, and its outcome changes the exit state by at most the floor's effect (residual over
+// stiffness), within the tolerance either way; (i) ends the solve before (ii) wherever the floor is below 1e-13.
+// Measured exits (brief M4-E11c): pendulum rod from 0.3 rad, G3 and G16 at the start pose (the ENG-054 row). A
+// residual still above the tolerance at the exit is a SolverNonConvergenceError, the state unchanged (invariant 7):
+// "unsupported" naming the coordinate and what acts on it when its residual is at least half its first iterate's (a
+// free body under gravity keeps lowering its energy at a constant residual, so it reaches the cap: an error raised in
+// a bounded number of solves, not a fall and not a hang), else "did not converge" with the largest residual, its
+// coordinate and its scale. At the converged point a coordinate whose limit row is active is set to its bound exactly
 // (the iterate lands there within round-off; a criterion reading "at least the bound" must see the bound itself).
 // Timing: a run's first step is held (`MultibodyProvider::hold`) and the solve runs at the second step's start, when
-// the first control tick's drives exist. A coordinate whose force nothing holds (a free body under gravity) keeps
-// lowering its energy at a constant residual, so it reaches the cap: an error raised in a bounded number of solves, not
-// a fall (the state is restored) and not a hang.
+// the first control tick's drives exist.
 struct StaticStartResult {
-    int iterations = 0;            // solves taken (0: nothing loaded, the start pose is the static state)
-    double largest_change = 0.0;   // largest coordinate change, start pose to static state, m or rad
-    Eigen::Index coordinate = -1;  // its velocity index (-1 when nothing moved)
-    double residual = 0.0;         // largest balanced residual component at the static state, N or N m
-    double scale = 0.0;            // the largest applied force component at the start pose, N or N m
+    int iterations = 0;              // solves taken (0: nothing loaded, the start pose is the static state)
+    double largest_change = 0.0;     // largest coordinate change, start pose to static state, m or rad
+    Eigen::Index coordinate = -1;    // its velocity index (-1 when nothing moved)
+    double residual = 0.0;           // |b_i| of the coordinate with the largest relative residual, N or N m
+    double relative_residual = 0.0;  // max |b_i| / scale of its kind at the static state
+    double force_scale = 0.0;        // translational coordinates' scale, N (see Stopping)
+    double torque_scale = 0.0;       // rotational coordinates' scale, N m (see Stopping)
+    bool stalled = false;            // the exit was stagnation inside the tolerance (ii), not the target (i)
 };
 
 inline constexpr int static_start_iteration_cap = 400;
@@ -61,5 +77,6 @@ inline constexpr double static_start_target = 1e-13;
 inline constexpr double static_start_initial_step = 1e-2;  // s
 inline constexpr double static_start_max_step = 1e3;       // s
 inline constexpr double static_start_min_step = 1e-6;      // s
+inline constexpr int static_start_stall_window = 8;
 
 }  // namespace mechsim::engine

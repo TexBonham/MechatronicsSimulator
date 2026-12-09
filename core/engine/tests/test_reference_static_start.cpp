@@ -149,7 +149,8 @@ double peak_tension(MultibodyProvider& provider, State state, const Rig& rig, in
 TEST_CASE("static_start: a sprung mass starts at -m g / k and stays there", "[ENG-054][reference]") {
     // Oracle 1. Prismatic DOF along +z, joint spring k about 0, gravity -g z: r(q) = -k q - m g, zero at
     // q_s = -m g / k. K = k is exact, so each iterate contracts the error by m / (m + s^2 k) <= 1 / 101 at s >= 1 s:
-    // converged to the 1e-13 target in a handful of solves. At q_s with v = 0 the step's fixed point (f = c) holds,
+    // converged to the 1e-13 target in a handful of solves (exit (i), static_start.hpp: the rounding of q, 1e-16 of
+    // |q_s|, leaves k 1e-16 |q_s| = 1e-16 m g, below the target, so no round-off floor stops it first). At q_s with v = 0 the step's fixed point (f = c) holds,
     // so the next steps move only by the residual: |b| <= 1e-13 m g gives |q - q_s| <= 1e-13 m g / k and a speed
     // of at most omega 1e-13 m g / k = 1e-13 sqrt(g) sqrt(g m / k), about 3e-13 sqrt(g m / k), inside the
     // 1e-9 sqrt(g m / k) the brief asks.
@@ -199,7 +200,8 @@ TEST_CASE("static_start: a cantilever under its own weight starts at its chain's
     // order 1e-8 rad: the geometric nonlinearity (the moment arms shorten by theta^2 / 2) is 1e-16 relative, far below
     // the 1e-9 asserted. The continuum value w L^4 / (8 E I) must hold within the lumped chain's 2 % (ENG-038 row). At
     // the static state the step's fixed point holds; the elastic energy (1/2) sum k_i theta_i^2 then changes over 1000
-    // steps only by the residual's motion, about 1e-13 relative, asserted at 1e-9.
+    // steps only by the residual's motion, at most the exit residual relative (the 1e-13 target or the round-off
+    // floor below the spec's 1e-9, static_start.hpp), asserted at 1e-9.
     BeamSpec spec = steel_bar(1.0, BeamEnds::Cantilever, 16);
     spec.youngs_modulus *= 1e6;
     MultibodyModel model;
@@ -272,8 +274,9 @@ TEST_CASE("static_start: a rope below the carriage starts with each segment carr
     // m_s / 2 on the end bodies, ADR 0016) below oracle 3's carriage. Static balance node by node from the bottom:
     // segment k from the load end carries T_k = (M + m_s / 2 + k m_s) g (RopeOutput lists segments from the from end:
     // index i is k = N - 1 - i). At the static state with v = 0 the
-    // step's fixed point holds, so over the first 0.1 s the largest tension stays within the residual's effect,
-    // about 1e-12 relative, asserted at the brief's 1e-6. Unrequested (rope straight at rest length, belt unstretched,
+    // step's fixed point holds, so over the first 0.1 s the largest tension stays within the residual's effect, at
+    // most the exit residual relative (the 1e-13 target or the round-off floor below 1e-9, static_start.hpp),
+    // asserted at the brief's 1e-6. Unrequested (rope straight at rest length, belt unstretched,
     // drive at its rest), the system starts below its static stretch everywhere: undamped, every coordinate's time
     // mean is its static value, so the top segment's tension, starting at zero, must rise above T_{N-1}; the peak in
     // the first 0.1 s (several rope periods) is printed and asserted above the static value.

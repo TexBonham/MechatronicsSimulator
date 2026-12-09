@@ -2,7 +2,9 @@
 
 #include <Eigen/LU>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,6 +13,49 @@
 #include "mechsim/engine/multibody_provider.hpp"
 
 namespace mechsim::engine {
+
+namespace {
+
+std::string scientific(double value) {
+    std::array<char, 32> text{};
+    static_cast<void>(std::snprintf(text.data(), text.size(), "%.3e", value));
+    return std::string(text.data());
+}
+
+bool rotational_dof(JointType type, Eigen::Index dof) {
+    switch (type) {
+        case JointType::Revolute:
+        case JointType::Spherical:
+            return true;
+        case JointType::Planar:
+            return dof == 2;
+        case JointType::Free:
+            return dof < 3;
+        case JointType::Prismatic:
+        case JointType::Translation:
+        case JointType::Fixed:
+            return false;
+    }
+    return false;
+}
+
+std::vector<bool> rotational_coordinates(const MultibodyModel& model, const std::vector<Eigen::Index>& offset,
+                                         Eigen::Index nv) {
+    std::vector<bool> rotational(static_cast<std::size_t>(nv), false);
+    for (std::size_t b = 0; b < model.bodies.size(); ++b) {
+        const Eigen::Index first = offset[b];
+        Eigen::Index next = nv;
+        if (b + 1 < offset.size()) {
+            next = offset[b + 1];
+        }
+        for (Eigen::Index i = first; i < next && i < nv; ++i) {
+            rotational[static_cast<std::size_t>(i)] = rotational_dof(model.bodies[b].joint.type, i - first);
+        }
+    }
+    return rotational;
+}
+
+}  // namespace
 
 // ===== Static start ======================================================
 
@@ -57,20 +102,55 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         }
         DynamicsTerms start;
         evaluate(t, state.q, Eigen::VectorXd::Zero(nv_), start);
-        result.scale = std::max(start.force.cwiseAbs().maxCoeff(), start.bias.cwiseAbs().maxCoeff());
-        if (result.scale == 0.0) {
+        const std::vector<bool> rotational = rotational_coordinates(model_, v_offset_, nv_);
+        for (Eigen::Index i = 0; i < nv_; ++i) {
+            const double applied = std::max(std::abs(start.force[i]), std::abs(start.bias[i]));
+            if (rotational[static_cast<std::size_t>(i)]) {
+                result.torque_scale = std::max(result.torque_scale, applied);
+            } else {
+                result.force_scale = std::max(result.force_scale, applied);
+            }
+        }
+        if (result.force_scale == 0.0 && result.torque_scale == 0.0) {
             carried_load_ = saved_carried;
             state.v = Eigen::VectorXd::Zero(nv_);
             return result;
         }
+        if (result.force_scale == 0.0) {
+            result.force_scale = result.torque_scale;
+        }
+        if (result.torque_scale == 0.0) {
+            result.torque_scale = result.force_scale;
+        }
+        Eigen::VectorXd scale(nv_);
+        for (Eigen::Index i = 0; i < nv_; ++i) {
+            if (rotational[static_cast<std::size_t>(i)]) {
+                scale[i] = result.torque_scale;
+            } else {
+                scale[i] = result.force_scale;
+            }
+        }
+        const auto relative = [&scale](const StaticTrial& trial) {
+            return trial.balanced.cwiseAbs().cwiseQuotient(scale).maxCoeff();
+        };
         Eigen::VectorXd q = state.q;
         Eigen::VectorXd change = Eigen::VectorXd::Zero(nv_);
         double step = static_start_initial_step;
         StaticTrial current = static_trial(t, q, step);
         result.iterations = 1;
+        const Eigen::VectorXd first = current.balanced;
+        double anchor = relative(current);
+        double lowest = anchor;
+        Eigen::VectorXd lowest_q = q;
+        Eigen::VectorXd lowest_change = change;
+        StaticTrial lowest_trial = current;
+        int since_halved = 0;
         while (true) {
-            const double worst = current.balanced.cwiseAbs().maxCoeff();
-            if (worst <= static_start_target * result.scale || result.iterations >= static_start_iteration_cap) {
+            if (lowest <= static_start_target || result.iterations >= static_start_iteration_cap) {
+                break;
+            }
+            if (lowest <= static_start_tolerance && since_halved >= static_start_stall_window) {
+                result.stalled = true;
                 break;
             }
             Eigen::VectorXd candidate = integrate_positions(q, current.rate, current.step);
@@ -93,26 +173,56 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                 q = std::move(candidate);
                 current = std::move(next);
                 step = std::min(2.0 * step, static_start_max_step);
-                continue;
+            } else {
+                step /= 4.0;
+                if (step < static_start_min_step || result.iterations >= static_start_iteration_cap) {
+                    break;
+                }
+                current = static_trial(t, q, step);
+                ++result.iterations;
             }
-            if (worst <= static_start_tolerance * result.scale) {
-                break;
+            const double reached = relative(current);
+            if (reached < lowest) {
+                lowest = reached;
+                lowest_q = q;
+                lowest_change = change;
+                lowest_trial = current;
             }
-            step /= 4.0;
-            if (step < static_start_min_step || result.iterations >= static_start_iteration_cap) {
-                break;
+            if (reached <= 0.5 * anchor) {
+                anchor = reached;
+                since_halved = 0;
+            } else {
+                ++since_halved;
             }
-            current = static_trial(t, q, step);
-            ++result.iterations;
         }
+        q = std::move(lowest_q);
+        change = std::move(lowest_change);
+        current = std::move(lowest_trial);
         Eigen::Index worst_index = 0;
-        result.residual = current.balanced.cwiseAbs().maxCoeff(&worst_index);
-        if (result.residual > static_start_tolerance * result.scale) {
+        result.relative_residual = current.balanced.cwiseAbs().cwiseQuotient(scale).maxCoeff(&worst_index);
+        result.residual = std::abs(current.balanced[worst_index]);
+        if (result.relative_residual > static_start_tolerance) {
+            const std::size_t worst = static_cast<std::size_t>(worst_index);
+            std::string unit = "N";
+            if (rotational[worst]) {
+                unit = "N m";
+            }
+            const double residual = current.balanced[worst_index];
+            if (std::abs(residual) >= 0.5 * std::abs(first[worst_index])) {
+                throw SolverNonConvergenceError(
+                    t, "static start: " + coordinate_label(worst_index) +
+                           " is unsupported: " + scientific(start.force[worst_index]) + " " + unit + " applied and " +
+                           scientific(-start.bias[worst_index]) + " " + unit +
+                           " of gravity and bias act on it at the start pose, and after " +
+                           std::to_string(result.iterations) + " solves it still carries " + scientific(residual) +
+                           " " + unit + " that no stiffness, support or limit holds (ENG-054)");
+            }
             throw SolverNonConvergenceError(
                 t, "static start did not converge within " + std::to_string(result.iterations) +
-                       " solves: " + coordinate_label(worst_index) + " keeps an unbalanced generalized force of " +
-                       std::to_string(current.balanced[worst_index]) +
-                       " (N or N m) that no stiffness or support holds (ENG-054)");
+                       " solves: the largest residual is " + scientific(residual) + " " + unit + " on " +
+                       coordinate_label(worst_index) + ", " + scientific(result.relative_residual) + " of the scale " +
+                       scientific(scale[worst_index]) + " " + unit + " (tolerance " +
+                       scientific(static_start_tolerance) + ", ENG-054)");
         }
         static_cast<void>(static_trial(t, q, current.step));
         for (std::size_t r = 0; r < limits_.size(); ++r) {

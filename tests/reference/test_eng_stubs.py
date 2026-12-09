@@ -112,9 +112,10 @@ def test_eng_054() -> None:
     1 to 4; this is the end-to-end check through translation and the adapter): the first step is held, so the first
     row is the start angle exactly; the solve precedes the second step, and the pendulum's only static state in the
     start angle's basin is hanging, theta = 0, where gravity's torque m g (L / 2) sin(theta) vanishes. The solve
-    leaves a torque residual below 1e-9 of the largest applied force (ENG-054 row), m g (L / 2) sin(0.4) here, so the
-    angle is within 1e-9 sin(0.4) < 1e-9 rad of 0, and the step from rest at the static state stays there. Without
-    the request the rod starts at 0.4 rad and moves by g-scale h^2 per step only: within 1e-3 rad of 0.4."""
+    leaves a torque residual below 1e-9 of the rotational scale, the largest applied torque at the start pose
+    (ENG-054 row), m g (L / 2) sin(0.4) here, so the angle is within 1e-9 sin(0.4) < 1e-9 rad of 0, and the step
+    from rest at the static state stays there. Without the request the rod starts at 0.4 rad and moves by g-scale
+    h^2 per step only: within 1e-3 rad of 0.4."""
     held, requested = _pendulum_first_rows(True)
     _, unrequested = _pendulum_first_rows(False)
     print(f"static start: held {held!r}; theta target 0, measured {requested!r}; unrequested {unrequested!r}")
