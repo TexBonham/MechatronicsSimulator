@@ -35,7 +35,9 @@ tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports fil
 
 In flight (2026-12-09 07:30 UTC): E11 with E11b and E11c (static start, wip/06-e11 d8dd805: re-reviewed, accept
 with fixes, one major: ruling 30; fix round E11d running); Y with Yb and Yc (wip/06-y a9dab8e: accepted, lands
-with E11); E12a (wip/06-e12 9ac9e0d: fix round E12a2 running, ruling 29); C4 (wip/06-c4 96dd405: reviewed, accept
+with E11); E12a with E12a2 (wip/06-e12 11e8af4: accepted; three minors go on: `settle()` must accumulate the
+restart count (E12b), a two-sided check on the free-flight coefficient (E12b), a TST row for the `long` label rule
+(M1); brief E12b written, cut after E11, C4 and E14 are accepted); C4 (wip/06-c4 96dd405: reviewed, accept
 with fixes; fix round C4b running, ruling 31); E14 (wip/06-e14 2a97d34: reviewed, accept with fixes; fix round
 E14b running: frozen-rate contact friction, ruling 32, brief `m4-e14b.md`). Disk: fifteen landed worktrees were
 removed at about 06:00 UTC (their branches are merged and kept). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
