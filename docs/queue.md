@@ -27,14 +27,15 @@ Windows). Landing 2 (39cd9c2, 2026-12-09 04:05 UTC: `wip/06-land2` verified at
 with E10c (efficiency loss as a torque in one shared re-solve, ENG-056; the loss-energy bound line), and two
 integration fixes (the tier 2 test documents' `rope_payloads` key; the traceability matrix). Measured on CI at
 2c4b62d: Python fast 5 min (Linux) and 6 min (Windows), long tier 21 min, Windows C++ short path 17 min, clang 36
-min, g++ 50 min. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+min, g++ 50 min. Landing 3 (2026-12-09 04:25 UTC: `wip/06-land3` verified at 4caca24 by all
+three workflows, every job green, the new `python-browser` job among them): B3 with B3b and B3c (the clearance
+design rule, INT-016; B2's five minors), W (the browser client driven by Chromium against `mechsim serve`, 20
+tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 04:05 UTC): landing 3
-(`wip/06-land3` at 4caca24 = landing 2 plus B3 d97db6b and W c654ae8, both accepted; verified on the container: unit
-and invariant tiers 4921 passed and 74 xfail, acceptance and reference fast tier with the browser test 163 passed
-and 14 xfail, lint, format, types, imports and traceability clean; workflows pending); E11 (static start, wip/06-e11
-db34665, fix round E11b running: ruling 26); E12a (wip/06-e12) and Y (wip/06-y), both cut from db34665, writers running. The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
+In flight (2026-12-09 04:25 UTC): E11 (static start, wip/06-e11
+db34665, fix round E11b running: ruling 26); E12a (wip/06-e12, cut from db34665: writer running); Y (wip/06-y 4cd5b16, cut from db34665: reviewed, accept with
+fixes, fix round Yb running, brief `m4-yb.md`). The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
 branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
 after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
 E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
