@@ -110,3 +110,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | Landing 4 assembly on wip/06-land4 (Y, E12a, C4, E14 merged; E11 to follow); briefs E12b, E15, E14b, E11c, E12a2; rulings 28 to 33; disk cleanups | inline | ~120K | coordinator; four hand merges |
 | 2026-12-09 | M4-E11e: neutral coordinates, tangent minors (wip/06-e11 e948f3b; at its call cap, the y axis still moves 0.24 micrometres on G16) | module-writer (opus), resumed | ~62K | 26 calls (about 143 in all) |
 | 2026-12-09 | M4 re-review: E11e (land with stated limits; the follow-up's specification) | Fable review, resumed | ~33K | 8 calls |
+| 2026-12-09 | M4-E12b: unilateral elements on the generalized-alpha tier (wip/06-e12b ceb2915; three oracles committed failing: the Free joint's frame in the coupled solve) | module-writer (opus), worktree | 399K | 101 calls |
+| 2026-12-09 | Landing 4 on CI: merged E11, corrected ENG-054, fixed a compiler-dependent EPA test (wip/06-land4 79f1e3e); briefs E11f, review E12b | inline | ~60K | coordinator |
