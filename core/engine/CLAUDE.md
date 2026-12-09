@@ -166,8 +166,10 @@ and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on t
 `load_nodes` (x = 0: parent if clamped, pin segment if pinned; spring nodes; x = L: last segment tip); the couple by its
 share (brief M4-E16, header The couple's share): the lever rule between the stations X_m = m l (supports, segment
 midpoints) on load node m's body (`CarriedPair::couple_node`, `couple_weight`, `couple_body_lower/upper`), so each spring
-carries the tributary average of the continuum's moment (continuous, mirror-symmetric, second order; the moment's work,
-quasi-static compliance columns and the lag's moment rows use it, the force's records and the carried mass keep w);
+carries the tributary average of the couple's moment (the force's part differs at one spring by F (l / 2 -
+abs(delta))^2 / (2 l); continuous, mirror-symmetric, second order; the moment's work, quasi-static compliance columns
+and the lag's moment rows use it, the force's records and the carried mass keep w; integrity reads around the one
+spring it leaves off, brief M4-E16b);
 exact opposite on the parent at the same points and bodies, added in `applied_body_wrenches` (so `evaluate`, joint
 reactions and end loads see it). Explicit,
 one step lagged, not in K, D or H. `outputs().carried` per carried joint; `MemberOutput::carried_deflection` per member;

@@ -433,8 +433,10 @@ def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: li
         carried = ", ".join(f"'{name}'" for name in member.carries)
         report.append(
             f"lumped member '{member.name}': carries {carried} by load-path coupling (ENG-052, ruling 63): their "
-            "in-plane transverse force and bending moment reach the parent through the member's nodes (lever rule, "
-            "one step lagged); the carried bodies move with the parent and do not ride the deflected member, a "
+            "in-plane transverse force and bending moment reach the parent through the member's nodes, one step "
+            "lagged: the force by the lever rule between the load nodes, the moment by its share between the "
+            "stations (the supports and the segment midpoints), with the lumping error second order in the segment "
+            "length (brief M4-E16); the carried bodies move with the parent and do not ride the deflected member, a "
             "position error equal to the member's deflection at each carried body; their mass (each carried body "
             "and its tree descendants) loads the member's inertia at the foot point for its deflection motion, no "
             "added weight and no rotary inertia (brief M3-E7d, ruling 70 b), its momentum carried as a carriage "

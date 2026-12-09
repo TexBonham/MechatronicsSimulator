@@ -557,6 +557,7 @@ struct PivotRig {
     double parent_mass = 1.0;
     double parent_inertia = 0.1;
     bool planar = false;
+    int segments = 1;
     std::vector<PivotLoad> loads{PivotLoad{}};
 };
 
@@ -569,6 +570,7 @@ struct PivotModel {
     double length = 1.0;
     double segment_mass = 0.0;
     double stiffness = 0.0;
+    double line_density = 0.0;
 };
 
 PivotModel pivot_model(const PivotRig& rig) {
@@ -584,12 +586,14 @@ PivotModel pivot_model(const PivotRig& rig) {
     parent.mass = rig.parent_mass;
     parent.inertia = rig.parent_inertia * Eigen::Matrix3d::Identity();
     out.model.bodies.push_back(parent);
-    mechsim::engine::BeamSpec spec = mechsim::engine::test::steel_bar(out.length, BeamEnds::Cantilever, 1);
+    mechsim::engine::BeamSpec spec =
+        mechsim::engine::test::steel_bar(out.length, BeamEnds::Cantilever, rig.segments);
     spec.node_damping = 0.0;
     static_cast<void>(mechsim::engine::add_lumped_beam(out.model, spec, 0));
     out.segment = static_cast<Eigen::Index>(out.model.bodies.size()) - 1;
     out.segment_mass = spec.density * spec.area * 0.5 * out.length;
-    out.stiffness = mechsim::engine::test::flexural_rigidity(spec) / out.length;
+    out.line_density = spec.density * spec.area;
+    out.stiffness = mechsim::engine::test::flexural_rigidity(spec) * static_cast<double>(rig.segments) / out.length;
     for (const PivotLoad& load : rig.loads) {
         Body carried;
         carried.parent = 0;
@@ -709,6 +713,73 @@ PivotStep pivot_step(const PivotRig& rig, const PivotModel& model, const std::ve
         out.lag.row(phi) -= riding * psi * carried_y;
         out.lag(phi, theta) -= inertia * slope;
     }
+    return out;
+}
+
+// The two-segment rig (brief M4-E16b): the same parent and one welded carried body, the member in two segments, l =
+// L / 2: springs at l / 2 and 3 l / 2 (coordinates phi_0, phi_1, after theta), segment 0 over [l / 2, 3 l / 2] (mass
+// rho A l, com at l, inertia m l^2 / 12), segment 1 over [3 l / 2, L] (rho A l / 2, com at 7 l / 4, m (l / 2)^2 / 12),
+// by lumped_beam's build. Transverse velocity of a point x on segment 0: x theta' + (x - l / 2) phi_0'; on segment 1
+// also + (x - 3 l / 2) phi_1'; turns theta' + phi_0' and theta' + phi_0' + phi_1'. Rows relative to the parent (its
+// rigid turn x theta' taken off): load nodes x = 0 (the parent), l / 2 (segment 0's origin), 3 l / 2 (segment 1's
+// origin, l phi_0) and L (its tip, (3 l / 2) phi_0 + (l / 2) phi_1); the force's psi is the lever rule between the
+// two nodes around s. The couple's stations (member_loads.hpp, The couple's share): X_0 = 0 on the parent (no row),
+// X_1 = l on segment 0 (turn row phi_0) and X_2 = L on segment 1 (phi_0 + phi_1), v_c = (X_{c+1} - s) / l on station
+// c's body and the rest on c + 1's, so the moment's generalized force is the turn rows interpolated by v at s; the E7
+// share used the force's lever weights on the two nodes' bodies instead. K = k on phi_0 and phi_1, k = E I / l; the
+// carried mass m_c psi psi^T; the lag rows -(m_c psi^T J_c + I_c slope^T turn), J_c = s theta' at the straight
+// configuration; the scheme and the radius as pivot_step's.
+PivotStep two_segment_step(const PivotRig& rig, const PivotModel& model, double s, bool station_share) {
+    const double length = model.length;
+    const double l = 0.5 * length;
+    const auto row = [](double theta, double first, double second) {
+        Eigen::RowVectorXd out(3);
+        out << theta, first, second;
+        return out;
+    };
+    const double m0 = model.line_density * l;
+    const double m1 = model.line_density * 0.5 * l;
+    const Eigen::RowVectorXd turn = row(1.0, 0.0, 0.0);
+    PivotStep out;
+    out.mass = rig.parent_inertia * turn.transpose() * turn;
+    const Eigen::RowVectorXd first_y = row(l, 0.5 * l, 0.0);
+    const Eigen::RowVectorXd first_turn = row(1.0, 1.0, 0.0);
+    out.mass += m0 * first_y.transpose() * first_y + (m0 * l * l / 12.0) * first_turn.transpose() * first_turn;
+    const Eigen::RowVectorXd second_y = row(1.75 * l, 1.25 * l, 0.25 * l);
+    const Eigen::RowVectorXd second_turn = row(1.0, 1.0, 1.0);
+    out.mass += m1 * second_y.transpose() * second_y +
+                (m1 * 0.25 * l * l / 12.0) * second_turn.transpose() * second_turn;
+    out.stiffness = Eigen::MatrixXd::Zero(3, 3);
+    out.stiffness(1, 1) = model.stiffness;
+    out.stiffness(2, 2) = model.stiffness;
+
+    const std::vector<double> node_x{0.0, 0.5 * l, 1.5 * l, length};
+    const std::vector<Eigen::RowVectorXd> node_rows{row(0.0, 0.0, 0.0), row(0.0, 0.0, 0.0), row(0.0, l, 0.0),
+                                                    row(0.0, 1.5 * l, 0.5 * l)};
+    const std::vector<Eigen::RowVectorXd> node_turns{row(0.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 1.0, 1.0),
+                                                     row(0.0, 1.0, 1.0)};
+    std::size_t k = 0;
+    while (k + 2 < node_x.size() && node_x[k + 1] <= s) {
+        ++k;
+    }
+    const double w = (node_x[k + 1] - s) / (node_x[k + 1] - node_x[k]);
+    const Eigen::RowVectorXd psi = w * node_rows[k] + (1.0 - w) * node_rows[k + 1];
+    Eigen::RowVectorXd slope = w * node_turns[k] + (1.0 - w) * node_turns[k + 1];
+    if (station_share) {
+        const std::vector<Eigen::RowVectorXd> station_turns{row(0.0, 0.0, 0.0), row(0.0, 1.0, 0.0), row(0.0, 1.0, 1.0)};
+        std::size_t c = 0;
+        if (s >= l) {
+            c = 1;
+        }
+        const double v = (static_cast<double>(c + 1) * l - s) / l;
+        slope = v * station_turns[c] + (1.0 - v) * station_turns[c + 1];
+    }
+    const PivotLoad& load = rig.loads.front();
+    const double inertia = load.inertia + inertia_floor;
+    const Eigen::RowVectorXd carried_y = row(s, 0.0, 0.0);
+    out.mass += load.mass * carried_y.transpose() * carried_y + inertia * turn.transpose() * turn;
+    out.mass += load.mass * psi.transpose() * psi;
+    out.lag = -(load.mass * psi.transpose() * carried_y) - (inertia * slope.transpose() * turn);
     return out;
 }
 
@@ -898,6 +969,34 @@ namespace {
 // node, so I_c is re-chosen on the test's own recurrence (pivot_step): at I_c 0.035 the radius is 0.99793 at 0.5 and
 // 0.99924 at 1.0, its peak 1.0069 near s = 0.632 (a scan of I_c in steps of 0.005: from 0.025 to 0.035 both nodes stay
 // below 1 with the peak above it, 0.040 puts the node 0.5 at 1.000001). The test asserts the same three facts.
+TEST_CASE("carried moment channel: a couple near an interior station on a two-segment member, against the test's own "
+          "recurrence", "[ENG-052]") {
+    // Brief M4-E16b. The lag's moment rows follow the couple's station share (member_loads.hpp, Moment channel): on
+    // the two-segment rig (two_segment_step) a carried inertia whose foot lies 0.05 L either side of the interior
+    // station X_1 = l = L / 2 gives the engine's published radius (no damping: the undamped one) against the test's
+    // own linear step built from the station share, 1e-9. The carried inertia, 2 kg m^2 on the 0.1 kg m^2 parent, makes
+    // the moment channel the larger part of the lag, so the share decides the radius: the E7 share (the force's lever
+    // weights, 0.6 and 0.4 of the turn rows at 0.45 L, 0.2 and 0.8 at 0.55 L, against the station share's 0.9 on
+    // segment 0 at 0.45 L and 0.9 and 0.1 at 0.55 L) is printed beside it and must differ by more than the tolerance.
+    for (const double s : {0.45, 0.55}) {
+        CAPTURE(s);
+        PivotRig rig;
+        rig.segments = 2;
+        rig.loads.front().offset = s;
+        rig.loads.front().inertia = 2.0;
+        const PivotModel model = pivot_model(rig);
+        const double radius = pivot_radius(two_segment_step(rig, model, s, true), step);
+        const double biased = pivot_radius(two_segment_step(rig, model, s, false), step);
+        MultibodyProvider provider(model.model, unrefused());
+        State state = pivot_start(provider, rig, model);
+        const CarriedLoadOutput c = first_step(provider, state);
+        std::printf("two-segment moment channel at s = %.2f: radius engine %.12f, own step %.12f, E7 share %.12f\n", s,
+                    c.lag_factor, radius, biased);
+        CHECK(std::abs(c.lag_factor - radius) <= 1e-9);
+        CHECK(std::abs(biased - radius) > 1e-6);
+    }
+}
+
 PivotRig between_nodes_rig(CarriedKind kind) {
     PivotRig rig;
     rig.parent_inertia = 0.001573;
