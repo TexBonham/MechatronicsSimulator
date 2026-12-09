@@ -205,6 +205,24 @@ export class Replay {
     group.rotation.set(pose.roll, pose.pitch, pose.yaw, "ZYX");
   }
 
+  // Read-only state for the browser test (`debug=1`): per drawn body its object count, position, Euler angles and
+  // quaternion (w first) as last set, and whether the renderer holds a WebGL context.
+  drawn() {
+    const bodies = [];
+    for (const [name, group] of this.bodies) {
+      const q = group.quaternion;
+      bodies.push({
+        body: name,
+        objects: group.children.length,
+        position: [group.position.x, group.position.y, group.position.z],
+        rotation: [group.rotation.x, group.rotation.y, group.rotation.z],
+        order: group.rotation.order,
+        quaternion: [q.w, q.x, q.y, q.z],
+      });
+    }
+    return { context: this.renderer.getContext() !== null, frames: this.renderer.info.render.frame, bodies };
+  }
+
   render() {
     // Spherical is y-up; the scene is z-up, so its polar axis maps to z.
     const offset = new THREE.Vector3().setFromSpherical(this.orbit);

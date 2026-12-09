@@ -15,6 +15,8 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 
 - `@pytest.mark.req("ID")`: cites a requirement (registered in `pyproject.toml`)
 - `@pytest.mark.xfail(strict=True, reason="stub")`: marks a stub
+- `@pytest.mark.browser`: drives `web/` in a real Chromium (`acceptance/test_web_client_browser.py`, brief M4-W);
+  skips without a browser, so the python jobs skip it; `MECHSIM_REQUIRE_BROWSER=1` makes a missing browser a failure
 
 ## Stub conventions
 
