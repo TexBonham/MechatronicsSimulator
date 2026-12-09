@@ -78,3 +78,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4-B3b, B3c: clearance fix rounds (wip/06-b3 ce48655, d97db6b); two re-reviews (accept) | module-writer (opus), fresh then resumed; Fable review, resumed twice | 181K + ~18K; ~50K | 43 + 10 calls; 7 + about 6 calls |
 | 2026-12-09 | M4-W: browser client test (wip/06-w 4a0c7d3); CI job follow-up in flight | module-writer (opus), worktree | 196K | 59 calls |
 | 2026-12-09 | Landing 2 integration fix (wip/06-land2 2862510: the tier 2 test documents' rope_payloads key); briefs W, E12a, C4, Y, M1, B3b | inline | ~45K | coordinator; CI found it on Windows |
+| 2026-12-09 | M4-W follow-ups: CI job (403b47a), review minors (c654ae8) | module-writer (opus), resumed twice | ~8K + ~16K | 8 + 11 calls |
+| 2026-12-09 | M4 review: W (accept with fixes), re-review (accept); invariant audit (one minor) | Fable review (general-purpose), resumed once; invariant-auditor (sonnet) | 147K + ~10K; 29K | 12 + 3 calls; 4 calls |
+| 2026-12-09 | Landing 3 assembly on wip/06-land3 (4caca24): B3, W; traceability fix on landing 2; local verification; queue | inline | ~40K | coordinator; two hand merges |

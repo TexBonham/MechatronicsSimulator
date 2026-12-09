@@ -24,19 +24,23 @@ head: one stale stall expectation, one tier 1 fixture, the facade's writes as by
 Windows). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 02:35 UTC): landing 2 (`wip/06-land2` at 7087346 = the round branch plus P2a d011c7f, I6
-e5cf2e8 and E10 aa5e5cc, each accepted by its review; verified on the container: unit and invariant tiers 4891
-passed and 75 xfail, acceptance and reference fast tier 143 passed and 14 xfail, lint, format, types and imports
-clean; the three workflows on that head are pending and land it); B3 (clearance rule and B2's minors, wip/06-b3
-f5a8c51: in review); E11 (static start, wip/06-e11, cut from the landing 2 head: writer running). The container
-restarted three times (about 23:15, 00:50 and 02:27 UTC); files and branches survived, background runs did not: long
-commands run in the foreground. Briefs written, not dispatched: E13 (after E11 and B1). Not yet written: E12 (against
-ADR 0017), P2b (engine step reuse: E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests
-still unlabelled for Windows debug: `physics_native` "drive vanishing at ten substeps" and two `integrity_tests`), Y,
-W, C4 (ENG-052), X1, and a line-ending sweep of every file writer (the suite's `--write-baseline` still writes in
-text mode, `mechsim/testing/baseline.py:242`, `protocol.py:506`). Small follow-ups owed: I6's minors (the 1e-12
-tolerance needs its neglected second-order term stated; the comment formula at `test_integrity_break_run.py:398`; a
-rope whose far body is outside the broken subtree), `mechsim/facade/CLAUDE.md` should list `files.confine`.
+In flight (2026-12-09 03:40 UTC): landing 2 (`wip/06-land2` at 2c4b62d = the round branch plus P2a d011c7f, I6
+e5cf2e8, E10 aa5e5cc and two integration fixes found by CI on the merged head: the tier 2 test documents lacked the
+`rope_payloads` key C2 made required, and the traceability matrix's line numbers; workflows pending); landing 3
+(`wip/06-land3` at 4caca24 = landing 2 plus B3 d97db6b and W c654ae8, both accepted; verified on the container: unit
+and invariant tiers 4921 passed and 74 xfail, acceptance and reference fast tier with the browser test 163 passed
+and 14 xfail, lint, format, types, imports and traceability clean; workflows pending); E11 (static start, wip/06-e11,
+cut from 7087346: writer running). The container restarted three times (about 23:15, 00:50 and 02:27 UTC); files and
+branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
+after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
+E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
+I6's tolerance minor, contract lines; after E11 and Y). Not yet written: E12b (unilateral elements, ropes and E10's
+loss on the tier), E12c (adapter, run configuration, approximation lines, suite references), P2b (engine step reuse:
+E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests still unlabelled for Windows
+debug: `physics_native` "drive vanishing at ten substeps" and two `integrity_tests`), X1, a tip-over tilt-angle form
+(report B4). Coordinator's lesson of record: after any edit on an integration head, run `python3
+tools/traceability.py` and the C++ tests of the package touched before pushing (landing 2 lost two CI cycles to
+that).
 
 Results of record so far. E10: G7 `hook_held` and G9 `load_held` 1.847 to 2.2385 mm (predicted 2.25; the bridge held
 2.177, a 3 percent difference recorded as open); 31 of 99 baseline entries moved, no status changed. B1 on G15:
@@ -49,7 +53,14 @@ moved. P2a: G3 about 51 s to 14 to 20 s on the container, archives byte-identica
 collapse window is pinned at 0.98721 (pinned), 0.99679 (cantilever) and 0.94964 (clamped, N = 8) of the Euler load.
 B3 (not yet reviewed): the gantry's least clearances are frame/lift_carriage 0.0100 m, rail_x/y_motor_shaft 0.0284 m,
 frame/y_motor_shaft 0.0291 m, rail_x/lift_carriage 0.0447 m, frame/rail_y 0.0539 m, none flagged at 0 m; the hook's
-seven pairs are not judged (its swing joint has no limit).
+seven pairs are not judged (its swing joint has no limit); accepted after two fix rounds (the cylinder's support
+function was wrong off-axis; near-contact stalls now read as overlap below about 1e-6 of the pair's size; not-judged
+pairs print a line; contact exclusions are read; world shapes are not judged, stated). W: 20 browser tests in about
+35 s against a real `mechsim serve`; two client defects found and fixed (the readout said "playing" after Pause; a
+favicon 404 logged a console error every session); the `python-browser` job passed on GitHub in 3 minutes. B4
+(read-only research, `report-b4.md`): only the 10 degree tilt stability test and the ISO 13854 gaps were read at
+source; span and cantilever ratios are citable from a concrete code only; no V-wheel misalignment source; no design
+clearance source.
 
 Waiting for the owner (planned default applies meanwhile): the STM32 part (default the H7 reference platform; the
 team's NUCLEO-G474RE has no Renode platform); STEP import (default: out until ruled; the spike recommends an optional
@@ -57,7 +68,8 @@ extra); ADR 0017 and ADR 0018 (Proposed; look first at the energy oracle by forc
 TR-BDF2 as the alternative at fair rules); the contract changes of C2 (neutral `Rope.payload`, the engine document's
 required `rope_payloads`), G (two protocol request kinds, version kept at 1, one sentence added to ADR 0015) and V
 (INV-020's pinned pytest lines), I6 (the engine's `set_weld_gains`; an amendment to ADR 0010 for the two tier 2
-modes); the gantry findings (anchored or free-standing frame; the x wheels' axial load; a swing limit for the hook).
+modes); W (INV-020 pins a fourth job); the gantry findings (anchored or free-standing frame; the x wheels' axial load; a
+swing limit for the hook; the 0.0100 m gap between the frame and the lift carriage against a 25 mm finger gap).
 Rows a later brief must edit, from A1's review: ENG-003 and PHY-031 for ENG-055 (E12); `lib.md` "IMU interface",
 `sig.md` "IMU model", `des.md` peripheral-mode note and DES-029 for LIB-036, DES-052, DES-053 (K1, K2); ACC-026's
 tolerance text for ENG-053 (X1); LIB-020 rope diameter for BLD-042 (E13). Round 5's record follows.
@@ -128,8 +140,10 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 | 19 | Landing practice under W-09. | Accepted branches are merged on an integration branch (`wip/06-land<n>`), which is pushed; the three workflows green on that head land the batch on the round branch by fast-forward; writers whose base must contain an accepted brief are cut from the integration branch. | coordinator |
 | 20 | E10 reviews: the published per-step force-change line fired on sensor noise; G7's `y_belt` reads 0.052 against the 0.05 limit; 31 baseline entries moved. | The line is an energy bound (loss energy B against the coupling's elastic energy E, published above B > 0.05 E); the limit stays 0.05, never tuned to a case, and G7's one `y_belt` line is accepted and asserted as such; no baseline regeneration: `archive_sha256` is identity information that nothing compares, and no status changed. | planned default |
 | 21 | I6 reviews: a broken fastening's weld took its stiffness from the held body alone; the force bound of the break test. | A breakable fastening is a free body behind a releasable weld whose explicit gains come from the composite of the whole held subtree, lumped members and rope-hung loads included (`set_weld_gains`); the bracket-and-block force bound is 1.208 M g, derived in the row; the buckling collapse window is stated per end condition. The two modes are an amendment to ADR 0010 for the owner. | planned default; the owner reviews the amendment |
-| 22 | B3: the hook hangs on a spherical joint without limits, which the clearance rule cannot sample; the rule's inputs carry no contact model. | The hook's seven pairs are listed under `ignore` with the owed swing limit recorded for the gantry team; `contacts.exclusions` is not read, stated in the row (review to say whether that stands). | planned default; pending B3's review |
+| 22 | B3 and its reviews: the hook hangs on a spherical joint without limits, which the clearance rule cannot sample; near-contact queries stalled; ignored pairs were silent. | The hook's seven pairs are listed under `ignore` with the owed swing limit recorded for the gantry team, and every not-judged pair prints a line in the run's report; `contacts.exclusions` pairs are intended contacts and are not judged; world shapes are not judged (open: body against world clearance); a stalled query whose bound is at or below zero reads as overlap when within 1e-6 of the pair's size, so an unresolvable gap (up to about 3e-9 m on 10 m shapes) flags and never passes; a flag that comes from the between-samples bound alone says to sample finer. | planned default |
 | 23 | Landing practice, amended. | The round branch takes bookkeeping commits while an integration branch is in CI, so a landing is a merge commit of the verified integration head, not a fast-forward; a writer whose base must hold an accepted brief is cut from the integration head before its workflows finish when the head is verified on the container. | coordinator |
+| 24 | W: the browser job needed INV-020's pinned job set extended; the test found two client defects. | INV-020 pins four jobs (`python-browser` added, its three steps pinned); the browser test skips where no browser is installed and fails under `MECHSIM_REQUIRE_BROWSER=1`; the pause readout and the late-pause guard are in the "Replay cursor" note, `/favicon.ico` answers 204. The manual checklist stays for what a person must judge (looks, colours, the camera). | planned default; INV-020 is a contract change for the owner |
+| 25 | B4: sourced stand-ins for the five rule limits (ruling M4-5). | Span 20 and cantilever 8 keep their values, cited from EN 1992-1-1 with the caveat that it is a concrete code; misalignment keeps 2 arcmin with the NSK ball-rail figure (0.69 arcmin as twist over 500 mm) recorded as the tighter reference, no V-wheel source found; clearance stays a placeholder (ISO 13854 gaps fit an optional reachable-gap rule only); tip-over gains a tilt-angle form, default 10 degrees (IEC 60950-1 clause 4.1), in a follow-up brief. | planned default; the owner decides at the gate |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 
