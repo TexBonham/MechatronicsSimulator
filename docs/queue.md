@@ -46,11 +46,13 @@ e1cbecd and E11f with E11g 16094e9, both accepted; verified on the container: 61
 invariant tiers 4963 passed and 71 xfail, acceptance and reference fast tier 214 passed and 12 xfail, lint, format,
 types, imports, traceability clean; E15b's gantry comparison: G3 identical, G16 and G12 differing only in the
 recorded joint reaction, at most 2.6e-3 N, statuses equal; the three workflows on that head are pending and land
-it). Writers running, cut from 0f345fa: E13 (air drag, wip/06-e13) and M1 (line endings in every file writer, the
-I6 tolerance minor, a TST row for the `long` label rule, wip/06-m1). E12b with E12b-fix (wip/06-e12b ee9f14e: the tier's step frame and positions over every active row,
-confirmed by the reviewer's probes; a second fix round is running for the bias at the predictor rate; oracle 10 is
-committed red as specified and its replacement is OPEN FOR THE OWNER, ruling 38: the branch does not land until
-ruled). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
+it). Writer running, cut from 0f345fa: E13 (air drag, wip/06-e13). E12b with three fix rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions
+over every active row, the bias re-evaluated at the coupled end state on steps with an active row, the active set
+re-read after that correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed;
+about 5 times the default tier's step cost with contacts active; one test red on purpose, U10, and one case
+without an upper bound at 1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2
+does not start before they are ruled). M1 with M1b (wip/06-m1 aa5df4c: accepted, waits for the sixth integration
+head). Owed small items, for brief M1 or a follow-up: a closed-form sphere-drop oracle for the contact entry
 energy (E15b re-review); a TST row for the `long` label rule (E12a re-review); the stepper reading a pose change
 without motion as speed (ruling 37); a cylinder-cap manifold; `-ffp-contract=off` stated as a compile option; the
 transmission tiers on the builder side (ruling 27). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
