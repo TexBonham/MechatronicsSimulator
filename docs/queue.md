@@ -52,18 +52,14 @@ reused when their matrix is unchanged, the adapter forwarding the factored solve
 instructions, recordings byte-identical; three slow tests labelled `long`). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 22:40 UTC): X1a and X1a2 (wip/06-x1 d684cf5, re-review accept with fixes): every gantry case
-on the static start with one evaluation start at 2 ms, before the lift brake's 30 ms release hands the load over at
-tick 33; air at 1.204 kg/m^3 with placeholder drag data; the hang point moved 3 cm in +y to clear G7's worst swing;
-release reference designs; ACC-038 reworded and open. G15's `settled_deflection_rail_y` target came from the lumped
-chain carrying the couple's bias; ruling 42 put that bias in the engine: E16 (wip/06-e16 1d2a970, cut from 4f1130b)
-splits a carried couple between the stations by the lever rule, X_m = m l; G15's configuration at eight segments
-5.14882e-5 m against the continuum's 5.22865e-5 m, -1.53 percent, second-order convergence, mirror 1.6e-16. Review:
-accept with fixes; E16b (integrity's clean samples in both tiers under the new share, the adapter's approximation
-line, a multi-segment couple test in C4's search, G16's safety factor attributed) running. Then landing 8 (E16 with
-X1a and X1a2), then X1b, the one baseline regeneration (G15 held out of the record until checked against the
-continuum within 2 percent; the mirror case; SIG-033 cites its test; TST-048 reworded: the evaluation starts at two
-physics steps, a later start only for a named warm-up and never across a designed event). E12b with three fix
+Landing 8 (2026-12-10 00:10 UTC, f2f9ecd; wip/06-land8 df7687b, all nine CI jobs green): E16 with E16b (a carried
+couple split by the lever rule between the stations X_m = m l; integrity's carried-moment reads from the nearest
+clean samples each side of the foot in both tiers; rulings 42, 43). In flight: landing 9, the X1 series on
+wip/06-x1 (X1a, X1a2, X1b 245caa7, the review's spec fixes 3b34e62, three stale unit expectations ffd5514; reviewed,
+audited, verified locally; CI running): every gantry case on the static start from 2 ms, air, the 3 cm hang point,
+release reference designs, G15 on the continuum's peak (ruling 44), the mirror case, ACC-045 converted, the baseline
+regenerated whole (30 entries moved, no status change). Then the round 6 gate (briefs `gate-*.md`,
+`review-round6-gate.md`, `evidence-criteria-3-4.md`). E12b with three fix
 rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions over every active row,
 the bias re-evaluated at the coupled end state on steps with an active row, the active set re-read after that
 correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed; about 5 times the
