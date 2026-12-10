@@ -4,14 +4,14 @@ design:
 suite: gantry
 note: "placeholder-geometry: G1 to G16 on the native adapter, the default since M3-X2 (bridge values of record in bridge_baselines/,
   PHY-025; the native side of that comparison frozen as bridge_baselines/native_at_retirement.yaml, ruling 99 (c)); integrity
-  counts from the suite's one evaluation start, 1 s since M3-GV (README.md); G16 its nominal run (the sweep runs are not baselined);
-  the sourced replaceable parts of briefs M3-GV and M3-GV2 (2040 rails damped 0.02, StepperOnline motors, Gates GT2 belts
-  damped 0.01, 7x19 stainless rope, TAL220B cell with an HX711-class front end at the 2 Hz placeholder), G15's settled targets
-  re-derived on the 2040 section; regenerated whole by M4-E10 (efficiency loss at the step's end rate, ENG-056); regenerated
-  whole by M4-X1b (2026-12-09) on the milestone 4 physics: every case static from its first row with its evaluation start
-  at 2 ms (ENG-054, TST-048), air drag, the lift hung 3 cm off the trolley's centre, a carried couple shared between the stations
-  in the engine and integrity (ENG-052, INT-005), and G15's rail_y target the continuum's with the couple; no status changed,
-  README.md baseline note"
+  counts from the suite's one evaluation start, 1 s from M3-GV to M4-X1a, 2 ms since M4-X1a2 (README.md); G16 its nominal
+  run (the sweep runs are not baselined); the sourced replaceable parts of briefs M3-GV and M3-GV2 (2040 rails damped 0.02,
+  StepperOnline motors, Gates GT2 belts damped 0.01, 7x19 stainless rope, TAL220B cell with an HX711-class front end at the
+  2 Hz placeholder), G15's settled targets re-derived on the 2040 section; regenerated whole by M4-E10 (efficiency loss at
+  the step's end rate, ENG-056); regenerated whole by M4-X1b (2026-12-09) on the milestone 4 physics: every case static from
+  its first row with its evaluation start at 2 ms (ENG-054, TST-048), air drag, the lift hung 3 cm off the trolley's centre,
+  a carried couple shared between the stations in the engine and integrity (ENG-052, INT-005), and G15's rail_y target the
+  continuum's with the couple; no status changed, README.md baseline note"
 entries:
   - case: G1
     criterion: hold_band

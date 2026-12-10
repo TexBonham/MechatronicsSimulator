@@ -34,7 +34,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-08 | Invariant audit: U and F | invariant-auditor (sonnet) | 44K | 6 calls; U clean; F blocker (CLI imports integrity, FAC-001) |
 | 2026-12-08 | M4 review: U with F | Fable review (general-purpose) | 210K | 20 calls; both accept with fixes; F 2 blockers (CLI import, design_joints on the fake archive) |
 | 2026-12-08 | M4-A2 fix round 2 (wip/06-a2 8bcd290) | general-purpose (opus), resumed | ~84K | 27 calls |
-| 2026-12-08 | M4 review: B1 | Fable review (general-purpose) | pending usage | accept with fixes; 3 major (sharing rule, T4 mismatch, axial load not counted) |
+| 2026-12-08 | M4 review: B1 | Fable review (general-purpose) | not recorded (the notification's usage was not captured) | accept with fixes; 3 major (sharing rule, T4 mismatch, axial load not counted) |
 | 2026-12-08 | M4-C2: stall event, payload named by the document (wip/06-c2 5bf576e, 504d740) | module-writer (opus), worktree; one follow-up on resume | 259K + ~25K | 116 calls + follow-up |
 | 2026-12-08 | Invariant audit: C2 | invariant-auditor (sonnet) | 43K | 5 calls; clean |
 | 2026-12-08 | M4 re-review: U and F fix rounds, accept both | Fable review (general-purpose), resumed | ~24K | 7 calls |
@@ -162,3 +162,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-10 | Round 6 gate: reference tier read from CI on ffd5514 (no miss; CI prints no values, a local labelled run follows) | reference-validator (sonnet) | 41K | 10 calls |
 | 2026-12-10 | Round 6 gate: invariant audit of the round (bea459b..b6b98c7; no blocker, two minors) | invariant-auditor (opus) | 105K | 19 calls |
 | 2026-12-10 | Round 6 gate: local labelled reference run for printed values (73 of 73, Python 168); gate inputs | inline | ~15K | coordinator |
+| 2026-12-10 | Round 6 gate review (pass with owner confirmations; three doc fixes before the PR, applied by the coordinator) | Fable review (general-purpose) | 174K | 28 calls |

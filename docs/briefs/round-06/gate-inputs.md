@@ -54,8 +54,8 @@ FEA files, drag without data and an unstable carried-load search all end as erro
 groups tests by the fixture name `native_gantry` (test plumbing; an `xdist_group` mark would be cleaner); the
 staleness checks of `schemas/fea_result.json` and `schemas/integrity.json` and the validation of
 `designs/*/integrity.yaml` live in the unit tier, not the invariant tier. Open items: INV-004 and INV-014 (run-twice
-for every shipped design) are still strict expected failures, and nothing runs twice with `static_start` on or on the
-pendulum, rope or beam designs; the static start header promises agreement across platforms within tolerance, not
+for every shipped design) are still strict expected failures, and nothing runs twice on the pendulum, rope or beam
+designs (ACC-045 runs G1 twice on the static start: the audit's "nothing with `static_start`" is stale, gate review); the static start header promises agreement across platforms within tolerance, not
 bit identity (is invariant 4 per platform?); the second-order tier cannot be selected per run yet (E12c parked), so
 its additivity is not checkable on the branch; `mechsim/builder/drag.py:41` raises `TypeError` for an open value
 the pending scan should have caught.
