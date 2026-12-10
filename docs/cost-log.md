@@ -159,3 +159,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-09 | M4 invariant audit: X1 series (X1a, X1a2, X1b; no blocker or major; one R-18 minor, checked by the coordinator: only the perturbed-run text of ruling 62 changed, no tolerance moved) | invariant-auditor (sonnet) | 44K | 6 calls |
 | 2026-12-09 | M4 review: X1b (accept with fixes: the first-order node term unstated, ACC-045's seed leg; coordinator fixed both in the spec, 3b34e62) | Fable review, resumed | ~28K | 6 calls |
 | 2026-12-10 | Landing 9 verification on wip/06-x1: three stale unit expectations fixed (ffd5514), X1b review fixes (3b34e62), evidence table draft | inline | ~15K | coordinator |
+| 2026-12-10 | Round 6 gate: reference tier read from CI on ffd5514 (no miss; CI prints no values, a local labelled run follows) | reference-validator (sonnet) | 41K | 10 calls |
