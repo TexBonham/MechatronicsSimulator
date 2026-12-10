@@ -129,6 +129,7 @@ def test_des_049() -> None:
             "drag": {},
         }
     ]
+    del rope_data["environment"]["air_density"]
     with pytest.raises(BuildError) as raised:
         build(filled_gantry(rope_data), default_registry(), shipped_materials())
     assert "rope 'test_rope' declares drag but the environment states no air_density (DES-048)" in (
