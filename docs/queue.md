@@ -54,12 +54,13 @@ instructions, recordings byte-identical; three slow tests labelled `long`). Repo
 
 Landing 8 (2026-12-10 00:10 UTC, f2f9ecd; wip/06-land8 df7687b, all nine CI jobs green): E16 with E16b (a carried
 couple split by the lever rule between the stations X_m = m l; integrity's carried-moment reads from the nearest
-clean samples each side of the foot in both tiers; rulings 42, 43). In flight: landing 9, the X1 series on
-wip/06-x1 (X1a, X1a2, X1b 245caa7, the review's spec fixes 3b34e62, three stale unit expectations ffd5514; reviewed,
-audited, verified locally; CI running): every gantry case on the static start from 2 ms, air, the 3 cm hang point,
-release reference designs, G15 on the continuum's peak (ruling 44), the mirror case, ACC-045 converted, the baseline
-regenerated whole (30 entries moved, no status change). Then the round 6 gate (briefs `gate-*.md`,
-`review-round6-gate.md`, `evidence-criteria-3-4.md`). E12b with three fix
+clean samples each side of the foot in both tiers; rulings 42, 43). Landing 9 (2026-12-10, bc1ab0f; wip/06-x1 ffd5514, all nine CI jobs
+green, the round head differs from it only in docs): the X1 series (X1a, X1a2, X1b 245caa7, the review's spec fixes
+3b34e62, three stale unit expectations ffd5514): every gantry case on the static start from 2 ms, air, the 3 cm
+hang point, release reference designs, G15 on the continuum's peak (ruling 44), the mirror case, ACC-045 converted,
+the baseline regenerated whole (30 entries moved, no status change). Coordinator's lesson: a brief that edits a
+shipped design runs the whole unit tier once (three unit tests read the gantry design; the filtered runs missed
+them). In flight: the round 6 gate (briefs `gate-*.md`, `review-round6-gate.md`, `evidence-criteria-3-4.md`). E12b with three fix
 rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions over every active row,
 the bias re-evaluated at the coupled end state on steps with an active row, the active set re-read after that
 correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed; about 5 times the
