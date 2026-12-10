@@ -10,14 +10,37 @@ reference-labelled tests on both compilers (g++ sanitizer 1591.9 s proc, the slo
 141.5 s, rope in horizontal wind 62.6 s, carriage coasting 58.1 s). Python fast tier 5248 passed, 20 skipped, 79
 xfailed, 168 s; long tier 40 passed, 2 xfailed, 988 s; the run-twice invariant inside the fast tier, passed. CI
 prints no values (ctest without `--output-on-failure`/`-V`): printed values from a local labelled run follow below.
-Validator's minors: the second-order tier's reference test (`test_reference_second_order.cpp`) asserts without
-printing its target and measured values; the face-manifold closed-form test (`test_contact_manifold.cpp:106`) and
+Validator's minors: the face-manifold closed-form test (`test_contact_manifold.cpp:106`) and
 E10's efficiency-loss test carry no `reference` tag (ENG-016's and ENG-056's rows put them in the unit tier); two
 carried tests named `reference:` are tagged `[ENG-052]` only (`test_reference_carried.cpp:137`, `:380`).
 
 ## Reference tier, printed values (coordinator, local `ctest -L reference -V` on the debug preset, same code)
 
-PENDING
+73 of 73 reference-labelled tests passed (523.9 s real, 1306.7 s proc); Python `tests/reference` 168 passed, 3
+xfailed, 92 s. The second-order tier's reference test does print (Catch2 warnings, which the validator's printf
+count missed). Round 6's rows, closed form against measured:
+- ENG-054 static start: spring q -0.0981 against -0.0981 m (5 solves; fastest speed over 1000 steps 0, bound 3.13e-10);
+  cantilever tip -5.7643569580e-9 against the chain's -5.7643569580e-9 m (continuum -5.7756e-9; 3 solves); belt
+  carriage -3.5316e-4 and shaft -7.848e-3 exact (4 solves); rope segment tensions 9.85905 to 10.15335 N and the belt
+  29.8224 N to 1e-12, peak over 0.1 s 10.15335 N against the static (12 solves; unstarted 18.30 N).
+- ENG-053 air drag: terminal speed 12.786711852544 m/s exact at 1 and 4 ms; drag alone speed error 1.0e-15, distance
+  12.991566 against 12.993401 m; pendulum kappa 0.320129 against 0.320000 per cycle (scheme loss 8.3e-8 a cycle);
+  rope in wind bottom angle exact at N = 1, 2, 4 (0.320300096, 0.174499413, 0.089999974 rad).
+- ENG-052 carried loads and the couple (E16): pinned-pinned deflections equal the chain to 1e-15 and the continuum
+  within -1.56 to -3.07 % at N = 8 (-0.39, -0.52 and +0.91 % at 16), shears exact; couple convergence at s = L/3 second order
+  (error N^2 -2.17e-5, -1.82e-5, -1.99e-5, -1.91e-5 at N = 8 to 64, each within its stated value plus remainder bound);
+  G15's configuration at N = 8 5.1488167e-5 against the continuum's mid-span 5.2286539e-5 m (-1.527 %, the stated
+  error to 8e-11 m); continuity across a hinge or station 5.2e-10 m (bound 7.4e-10).
+- ENG-055 second-order tier: the oscillator's amplitude and frequency per period equal the amplification matrix's at
+  x = 0.01 to 1.3; spectral radius 0.501683 and 0.500078 at x = 1e4 and 1e6 (rho_inf 0.5); rigid and distance-row
+  pendulum periods within 1.24e-6 of target over 20 periods (ADR 1.23e-6, 1.24e-6), energy rise 0; Free body position
+  error ratios 3.999 per halving (second order); double pendulum rise 2.0e-7 and 2.8e-6 of the swing energy (bound
+  3.3e-5); cost 1.69 and 1.71 times the default tier's per step.
+- ENG-016 contacts: the manifold depths 0.1 and 0.05 m exact, normals within 4.1e-16 rad; sphere drop 9.81e-5 m exact;
+  incline at mu 0.1 0.735134 against 0.737392 m/s^2; rolling sphere 2.395320 against 2.396584 m/s^2.
+- Round 5's values unchanged: BLD-015 9.960937e-5 against 1e-4 m; BLD-017 142.828 against 143.810 rad/s; BLD-019
+  clamped-free 46.0761 against 46.1087, pinned-roller 128.714 against 129.429 rad/s; ENG-047 rope pendulum 2.006116
+  against 2.006077 s; ENG-042 buckling 1623.903 N lumped (Euler 1644.934 N).
 
 ## Invariant audit of the round (invariant-auditor, Opus; `git diff bea459b b6b98c7`, 373 files)
 

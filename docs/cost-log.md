@@ -161,3 +161,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-10 | Landing 9 verification on wip/06-x1: three stale unit expectations fixed (ffd5514), X1b review fixes (3b34e62), evidence table draft | inline | ~15K | coordinator |
 | 2026-12-10 | Round 6 gate: reference tier read from CI on ffd5514 (no miss; CI prints no values, a local labelled run follows) | reference-validator (sonnet) | 41K | 10 calls |
 | 2026-12-10 | Round 6 gate: invariant audit of the round (bea459b..b6b98c7; no blocker, two minors) | invariant-auditor (opus) | 105K | 19 calls |
+| 2026-12-10 | Round 6 gate: local labelled reference run for printed values (73 of 73, Python 168); gate inputs | inline | ~15K | coordinator |
