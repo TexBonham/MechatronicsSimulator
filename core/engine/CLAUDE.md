@@ -39,10 +39,9 @@ overrides it with the SE(3) exponential map for Free joints).
 ## Step order
 
 1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>` (skipped
-   when that matrix is bitwise the last one that passed: same outcome; brief M4-P2b).
+   when that matrix is bitwise the last one that passed: same outcome).
 2. `(H + hD + h^2 K) dv = h (f - (c - c_t)) - h^2 K v` by PartialPivLU, kept while the system matrix is bitwise unchanged
-   and handed to `solve_constraints_factored`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011, briefs
-   M4-E15, M4-E15b: a Free root leaf's frame transport [m c x (omega x v_c); m omega x v_c], set by `evaluate`, empty
+   and handed to `solve_constraints_factored`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011: a Free root leaf's frame transport [m c x (omega x v_c); m omega x v_c], set by `evaluate`, empty
    unless a Free body moves; empty: the arithmetic is `h (f - c)` as before). The tier uses c whole.
 3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` the rows
    (`solve_constraint_rows`), then `transport_free_velocities` sets v_c = exp(-omega^ h) v_c (records the change in
@@ -103,7 +102,7 @@ impulse, force, errors; `contacts`; `payloads`), clears inputs.
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
-Step cost (brief M4-P2b, bit-identical reuse only): `kinematics_entry(q, v, positions_only)` memoises `kinematics` for
+Step cost (bit-identical reuse only): `kinematics_entry(q, v, positions_only)` memoises `kinematics` for
 the 16 most recently used states, keyed by bitwise q and v (positions-only callers, the constraint rows, match on q
 alone: world, up, subspace depend on q only), with the rows (`entry_rows`) and H (`entry_mass`) at that q filled
 lazily; persistent across steps, cleared by `set_body_mass`, `disable_constraint` and a constraint's `release_load`
@@ -132,8 +131,7 @@ active only in step()); otherwise pass 1 bit for bit. `TransmissionOutput::effic
 abs(omega_end) h (J) on re-solved steps: the loss energy applied and its bound from L frozen at F_start (header (iv));
 beta_w = max of both losses for beta when F changes sign in the step, beta_w n (abs(F_start) + abs(dF)) abs(omega_end) h
 when the stop row is capped (ratio 0).
-`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step;
-G3 re-solves 51.7 % of its steps (12 922 of 25 000).
+`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step.
 Self-locking screw (ruling 48): `lock_rows_` from `evaluate` (transmission order), scalar row s omega >= 0 after the
 limit rows in `solve_constraints`, absent when the shaft's own torque T (tau, body wrenches, drive and model joint
 spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with F = 0 and T = 0 (ruling 55); `TransmissionOutput::lock_torque` = s lambda / h; Locked when P >= 0 and T L >= 0
@@ -265,8 +263,7 @@ N segments, spring E I / l at each segment midpoint. `BeamEnds`: Cantilever (cla
 SimplySupported (pin segment at the root, `pinned_root`; point constraint onto a prismatic roller at x = L),
 Clamped (ruling 16; clamped root, and the roller constraint becomes a Hinge about the beam x axis: point plus two
 rotation rows, so the far stub moves with the roller; the axial slide stays free). Clamped-clamped midspan chain value
-P L^3 / (192 E I) (1 - 4 / N^2): -6.25 % at N = 8, so the 2 % references run at N = 16 (-1.56 %); first mode
-+2.49 % at N = 8, +0.61 % at N = 16 (header derivation). `ConstraintOutput::torque` (world, on body_a) gives the
+P L^3 / (192 E I) (1 - 4 / N^2): the 2 % references run at N = 16 (header derivation). `ConstraintOutput::torque` (world, on body_a) gives the
 clamped end moment in `MemberOutput::end_moment`. Clamped needs N >= `BeamSpec::min_clamped_segments` (8, ruling 31),
 else InvalidModelError; twist and axial slide at the clamped end stay free until ruling 23's six-row constraint (M4).
 Euler buckling (ENG-042): N = 8 critical load (2N / L)^2 E I sin^2(pi / 2N) = 0.9872 P_Euler.
@@ -318,7 +315,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
-| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 103 |
+| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 104 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 190 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |

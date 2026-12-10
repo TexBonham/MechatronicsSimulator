@@ -4,7 +4,10 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
-Round 6 (milestone 4, first of two rounds) in flight on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
+Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confirmations; report below, "Round 6 gate
+report"); the round close and the PR to main wait for the owner (Next, item 1). Round 7 starts after that PR merges.
+
+Round 6 (milestone 4, first of two rounds) ran on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
 d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
 `docs/briefs/round-06/plan.md` (signed off 2026-12-08: milestone 4 over rounds 6 and 7; the owner's ten rulings are
 in it; push permission for `round/**` and `wip/**`; no usage limit; implementation in cloud sessions with testing
@@ -148,6 +151,61 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Round 6 gate report (coordinator, 2026-12-10)
+
+Fable gate review at b2c308b (code of ffd5514, all nine CI jobs green; `docs/briefs/round-06/review-round6-gate.md`,
+inputs in `gate-inputs.md`, criteria 3 and 4 in `evidence-criteria-3-4.md`): **pass with owner confirmations**, no
+code blocker. Reference tier: 73 of 73 labelled C++ tests on both compilers, debug-sanitize and release, Python
+reference 168 passed; printed values in the inputs. Opus invariant audit of the whole round (373 files): no blocker,
+every invariant holds on what was checked. The review's three documentation fixes before the PR were applied
+(16cc0ab: ENG-003 names the engine's step configuration, the run configuration's field is E12c's; the milestones M4
+row: criteria 3 and 4 rewritten as analytical checks, drag does not settle G12; the evidence table's URDF row and its
+"not shown" list).
+
+Scope: done: URDF import, FEA handoff, integrity (INT-013 to 018, 038, 029, 030), the close-out, the Python slow
+path, E9 proper (ENG-056), the static start (ENG-054), air drag (ENG-053), step performance, and the unplanned E14
+(face-contact manifold), E15 (consistent Free update), E16 (the carried couple's share), C4 (carried-load check).
+Partly done: the second-order tier is E12a only, engine-level (refuses contacts, limits, ropes, drag, friction,
+efficiency loss and carried joints); plan ruling 5's "used by the rope, belt and drag cases" is not delivered. The
+gantry after X1: all 16 cases static from 2 ms; G15 rail_y on the continuum's peak, +1.15 % of its 2 % band (a
+first-order node term, ruling 44); baseline 99 entries, 97 pass, 2 fail (G12's settle times); the 3 cm hang point
+removes every frame-payload contact, so no shipped case exercises the rub any more (unit and reference tests do).
+
+Round 7 carry: E12b, E12b2, E12c (ENG-055 and PHY-038 stubs; rulings 38, 39); ACC-026 (K4), ACC-038 and SIG-033 at
+900 rpm (ruling 37); DES-052, DES-053, LIB-036, CTL-008, 009, 010, 015, 016, 017, 019, 022; STEP (DES-017 to 020,
+022's STEP half, 023, LIB-028) on the owner's decision; ruling 43's stub narrowing; INV-004 and INV-014 (run-twice on
+every design); small items: cylinder-cap manifold, static start on side-loaded ropes, tip-over tilt form, fixture
+line-ending sweep, builder-side tier additivity (ruling 27), `mechsim/builder/drag.py:41`'s TypeError, the two
+untagged reference tests, the invariant-tier staleness checks for `fea_result.json`, `integrity.json` and
+`integrity.yaml`, an `xdist_group` mark in place of the fixture-name grouping (`tests/conftest.py:163`).
+
+### Owner confirmations for the round 6 gate (planned defaults apply until ruled)
+
+- Architecture (changes earlier behaviour): rulings 26 (static start with a held first step), 28 (face-contact
+  manifold), 32 (frozen-rate contact friction; moves every sliding contact), 33 and 36 (the default tier's Free-joint
+  update, rope-payload baselines moved; the explicit gyroscopic term open), 29 and 35 (the tier's Free joints), 42,
+  43, 44 (the couple's share, integrity's reads, G15's target), 12 and 20 (the efficiency re-solve, the 0.05 line), 41
+  (implicit payload drag), 27 (belts rigid with a compliant override). OPEN 38 and 39 block E12b's landing and
+  through it E12c and any use of the tier on contact, rope or drag cases.
+- Contracts and ADRs: ADRs 0017, 0018, 0019 (Proposed); 0017's amendment "onto every active row" (ruling 35, not yet in
+  its text); the ADR 0010 amendment (2026-12-08); the ADR 0015 version sentence; ADR 0016 still Proposed. Engine and
+  protocol: `rope_payloads` without a format bump (ruling 11); `import_urdf`, `fea_import`; `set_weld_gains`. Test and
+  CI rows: INV-020 (four jobs), INV-021, TST-045 to 050. Run configuration: `physics.static_start`,
+  `signals.slow_path`; archive root attributes `physics_static_start`, `signals_slow_path`. Schemas: design
+  `air_density`, `wind`, drag, `bearings`; new `fea_result.json` and `integrity.json`. Proposed tolerances: INT-013,
+  INT-032, INT-034, ACC-038. Waiting: the STM32 part (planned default the H7, report S); STEP (planned default out of
+  both rounds, report T).
+- Gantry team: the hang point and the upright; air density and ambient temperature; every drag coefficient and the
+  rope diameter; the four rule limits (ruling 25); the hook swing limit; anchoring (tip-over -0.0565 m); the x-wheel
+  axial load; G12's limits; the stepper curve's end at 900 rpm; the Simscape and Fusion matching tolerances.
+- Process: rulings 6, 7, 19, 23; the cloud landing practice (W-09 as run: local verification, then all nine CI jobs
+  on the pushed integration head); whether invariant 4 is per platform (the static start promises agreement across
+  platforms within tolerance, not bit identity).
+
+Usage: 159 rows, about 22.7M with the close (archived in `docs/cost-log-archive.md`) against the plan's 9M to 21M, central 14M:
+above the ceiling, mainly the four unplanned engine briefs (about 3.5M) and the E11 series (1.83M against at most
+1.1M); E12 used 1.91M with its unilateral half parked.
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
@@ -476,36 +534,17 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. Done 2026-11-18: PR #7 merged to main at d619725 (merge commit). Open: the owner's hands-on test on
-   `wip/06-human-test` (`docs/human-test.md` is the walkthrough); its findings go into the round 6 plan;
-   `round/06-milestone-4` is cut fresh from main after the test's fixes land.
-2. Round 6 and 7 plan (milestone 4): revision 2 in `docs/briefs/round-06/plan.md` carries the owner's rulings of
-   2026-12-08; nothing is dispatched before the owner's dispatch go-ahead. First on go-ahead: wave 0 (S, T, P1, A1, A2),
-   then V. It was assembled from the gate report's carry list and the close-out list below (two-way coupling moved out
-   by M4-6):
-   CAD import and FEA load export; the static start (belts and rails loaded at t = 0, ruling 87) so the evaluation start
-   can go; two-way coupling and the rope-hung payload's effect on the rail (rulings 65, 69, 70); the second-order
-   integrator tier (ruling 21) and E9 proper (the efficiency loss at the step's end rate by one re-solve); I2C and SPI
-   peripheral modes and the Renode transport (round 4 ruling 2, ADR C6); tier 2's buckling collapse and fastener break
-   (ADR 0010); bearing life and the build-time rules (ADR 0009); engine step performance (a 26 s gantry case runs in 80
-   to 110 s; the Windows debug test step, `-LE reference`, took 2 h 18 min on the landing commit against 44 to 84 min
-   on the four pushes before it, so the whole cpp run took 2 h 37 min: profile the unoptimised MSVC tests with it);
-   pytest-xdist for the long tier and the batch feeding the acceptance fixtures (W-08 d) at the first gate.
-3. Close-out list (small, owner's call whether before or inside round 6): SIG-033 stall event raised only on a tick with
-   no commanded microstep (a pull-out while stepping makes no event); SCO-031 `_span_start` at or before the first
-   sample; SCO-032 wording (a driver is required); TST-027 `--write-baseline` drops the baseline's note; the builder's
-   `rigid_members` option (no run selects it; delete or keep); two integrity docstrings naming the bridge
-   (`mechsim/integrity/inputs.py:135`, `checks/deflection.py:3`); the C++ include regex's positive firing case (PHY-011,
-   PHY-026); the run cache's content hash (ruling 97); the HX711 digital output's schema field; the payload's identity as
-   a document field and the two-rope release (ruling 84); ENG-052's moment channel and travel check (ruling 68).
-4. Owed by the gantry team, now with sourced stand-ins (`docs/gantry-team-inputs.md`, every row a value, a source and
-   a "replaceable" flag): the lift belt's overload (55 to 64 N against GT2 6 mm's 26 N working tension; 15 mm covers it);
-   the 17HS19 curve's 60 rpm point read by eye (the sizing result rests on it); the encoder, the rope end fitting, the
-   HX711 filter, stepper damping and max voltage, impact parameters and firmware timing still placeholders; the
-   printed-PETG rails the team named against the aluminium extrusion the suite now runs on; swing damping (G12's settle
-   fails without it); the 2 mm mismatch threshold that drives G10's timing.
-5. Owner confirmations from this close: all given 2026-11-17 (ADR 0004 and 0014 status, Decisions log row 51, ruling
-   73 (b) as amended, rulings 99 (b) and (c), W-08). Milestone 4 rulings M4-1 to M4-9 recorded below the gate report.
+1. The owner: the round 6 close commit (cost rows archived, contract files swept, this queue) and the PR from
+   `round/06-milestone-4` to main (merge commit, never rebase), on the owner's go-ahead; the confirmations above
+   (round 6 gate report), above all rulings 38 and 39 (E12b) and the STM32 part (R1).
+2. Round 7 (plan `docs/briefs/round-06/plan.md`, waves): cut `round/07-milestone-4` fresh from main after the round 6
+   PR merges. Wave 1: K1 (serial bus vocabulary, schema-author) and R1 (chip and target build, firmware-builder Opus,
+   on the H7 unless the owner rules the G474RE) side by side; then K2, K3, K4 (the signal line) with R2 beside them;
+   then R3, the G12 baseline entries after K4, and the milestone 4 gate. Briefs K1 and R1 are the next to write.
+3. On the owner's rulings 38 and 39: E12b's fix (the replacement bounds), its re-review and landing, then E12b2 and
+   E12c (the tier selectable per run, the adapter's run configuration, the approximation lines, the suite references);
+   ENG-003's run-configuration sentence follows E12c.
+4. Owed small items (round 7 or a follow-up): the round 7 carry list in the gate report above.
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 

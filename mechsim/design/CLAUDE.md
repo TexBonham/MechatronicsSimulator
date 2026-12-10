@@ -59,12 +59,12 @@ STEP importer (M4, waits on the STEP decision); physical wire properties (a late
 | Section | File | Line |
 |---|---|---|
 | Mass cross-check | cad.py | 134 |
-| Design document | urdf.py | 460 |
-| Open values | schema.py | 114 |
-| Bodies | schema.py | 267 |
-| Joints | schema.py | 784 |
-| Components | schema.py | 909 |
-| Power, environment, firmware, messages | schema.py | 996 |
-| Design | schema.py | 1258 |
-| Cross-reference checks | schema.py | 1316 |
-| Files and schema | schema.py | 1904 |
+| Design document | urdf.py | 462 |
+| Open values | schema.py | 115 |
+| Bodies | schema.py | 268 |
+| Joints | schema.py | 788 |
+| Components | schema.py | 913 |
+| Power, environment, firmware, messages | schema.py | 1000 |
+| Design | schema.py | 1262 |
+| Cross-reference checks | schema.py | 1320 |
+| Files and schema | schema.py | 1908 |

@@ -34,15 +34,15 @@ Regenerate after any model change: `uv run python -m mechsim.physics.neutral --w
 
 | Section | File | Line |
 |---|---|---|
-| Field types | neutral.py | 32 |
-| Run configuration | neutral.py | 183 |
-| Joints | neutral.py | 213 |
-| Bodies and collision shapes | neutral.py | 301 |
-| Constraints | neutral.py | 469 |
-| Contacts | neutral.py | 499 |
-| Lumped members | neutral.py | 524 |
-| Transmissions | neutral.py | 591 |
-| Ropes and fastenings | neutral.py | 642 |
-| Signals and structural members | neutral.py | 687 |
-| Physics model | neutral.py | 731 |
-| Files and schema | neutral.py | 910 |
+| Field types | neutral.py | 33 |
+| Run configuration | neutral.py | 184 |
+| Joints | neutral.py | 214 |
+| Bodies and collision shapes | neutral.py | 302 |
+| Constraints | neutral.py | 470 |
+| Contacts | neutral.py | 500 |
+| Lumped members | neutral.py | 525 |
+| Transmissions | neutral.py | 592 |
+| Ropes and fastenings | neutral.py | 643 |
+| Signals and structural members | neutral.py | 688 |
+| Physics model | neutral.py | 732 |
+| Files and schema | neutral.py | 911 |

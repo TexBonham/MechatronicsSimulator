@@ -70,18 +70,18 @@ Firmware owns `step_count[]`.
 | Outputs | app/gantry/gantry.c | 1028 |
 | Entry points | app/gantry/gantry.c | 1122 |
 | Helpers | tests/test_gantry.cpp | 11 |
-| G1 not homed | tests/test_gantry.cpp | 78 |
-| G2 homing | tests/test_gantry.cpp | 134 |
-| G3 moves | tests/test_gantry.cpp | 237 |
-| G4 workspace | tests/test_gantry.cpp | 393 |
-| Operator link | tests/test_gantry.cpp | 440 |
-| Queues and event log | tests/test_gantry.cpp | 513 |
-| Heartbeat, status, outputs | tests/test_gantry.cpp | 577 |
-| Lift axis | tests/test_gantry.cpp | 659 |
-| G5 and G6 overload | tests/test_gantry.cpp | 819 |
-| G7 E-stop and G9 power loss | tests/test_gantry.cpp | 937 |
-| G10 encoder mismatch and G11 limit trip | tests/test_gantry.cpp | 1083 |
-| G13 and G14 command policies | tests/test_gantry.cpp | 1274 |
+| G1 not homed | tests/test_gantry.cpp | 81 |
+| G2 homing | tests/test_gantry.cpp | 137 |
+| G3 moves | tests/test_gantry.cpp | 242 |
+| G4 workspace | tests/test_gantry.cpp | 398 |
+| Operator link | tests/test_gantry.cpp | 445 |
+| Queues and event log | tests/test_gantry.cpp | 518 |
+| Heartbeat, status, outputs | tests/test_gantry.cpp | 582 |
+| Lift axis | tests/test_gantry.cpp | 664 |
+| G5 and G6 overload | tests/test_gantry.cpp | 826 |
+| G7 E-stop and G9 power loss | tests/test_gantry.cpp | 946 |
+| G10 encoder mismatch and G11 limit trip | tests/test_gantry.cpp | 1092 |
+| G13 and G14 command policies | tests/test_gantry.cpp | 1287 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).
