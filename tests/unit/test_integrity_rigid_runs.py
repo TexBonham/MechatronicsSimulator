@@ -67,9 +67,9 @@ def test_the_same_case_on_the_native_adapter_evaluates_every_member(
 ) -> None:
     # The stub note needs a carried load inside rail_x's clamped root half segment, which G8 reaches only while
     # homing; the suite's evaluation start (`test_cases/gantry/README.md`, read from the case) may exclude it, so this
-    # copy judges from the release as the case did before the start was derived.
-    text = G8.read_text(encoding="utf-8").replace(f"integrity:\n  evaluate_from: {_evaluate_from()}\n", "")
-    assert "evaluate_from" not in text
+    # copy judges from the earliest start the case's static start allows, two physics steps (TST-048).
+    text = G8.read_text(encoding="utf-8").replace(f"  evaluate_from: {_evaluate_from()}\n", "  evaluate_from: 2 ms\n")
+    assert "  evaluate_from: 2 ms\n" in text
     case = tmp_path / "G8.yaml"
     case.write_text(text, encoding="utf-8")
     seen: list[RunInputs] = []

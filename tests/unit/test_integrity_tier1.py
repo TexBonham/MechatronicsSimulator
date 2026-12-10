@@ -496,10 +496,15 @@ def mount_config(rating: str = "1e-9 N") -> IntegrityConfig:
 
 
 def gantry_run(tmp_path: Path, adapter: str, tier1: IntegrityConfig | None, extra: str = "") -> tuple[Any, CoreDriver]:
-    path = G1
+    # Tier 1's events and halt, not the start: the copy drops G1's own evaluation start and runs without the static
+    # start (TST-048, `physics.static_start=false` below), as the case did before brief M4-X1a.
+    text = G1.read_text(encoding="utf-8")
+    text = text.replace(text[text.index("integrity:\n") : text.index("open_parameters:\n")], "")
+    path = tmp_path / "G1_tier1.yaml"
+    path.write_text(text, encoding="utf-8")
     if extra:
         path = tmp_path / G1.name
-        path.write_text(G1.read_text(encoding="utf-8").rstrip() + "\n" + extra + "\n", encoding="utf-8")
+        path.write_text(text.rstrip() + "\n" + extra + "\n", encoding="utf-8")
     drivers: list[CoreDriver] = []
 
     def factory() -> CoreDriver:
@@ -514,7 +519,7 @@ def gantry_run(tmp_path: Path, adapter: str, tier1: IntegrityConfig | None, extr
         return driver
 
     services = Services(factory, core_builder, None)
-    result = run_case(path, services, {"physics.adapter": adapter})
+    result = run_case(path, services, {"physics.adapter": adapter, "physics.static_start": "false"})
     assert result.report is not None
     assert not result.report.errored, result.report.error
     return result, drivers[0]
@@ -559,7 +564,9 @@ def archived_run(tmp_path: Path, tier1: IntegrityConfig, extra: str) -> Any:
     """A native gantry run with the archiver, its case written beside the archives the archiver searches."""
     path = tmp_path / "cases" / G1.name
     path.parent.mkdir()
-    path.write_text(G1.read_text(encoding="utf-8").rstrip() + "\n" + extra + "\n", encoding="utf-8")
+    text = G1.read_text(encoding="utf-8").replace("  static_start: true\n", "  static_start: false\n")
+    text = text.replace(text[text.index("integrity:\n") : text.index("open_parameters:\n")], "")
+    path.write_text(text.rstrip() + "\n" + extra + "\n", encoding="utf-8")
 
     def factory() -> CoreDriver:
         return ShortDriver(tier1=Tier1Service(config=tier1))
@@ -783,7 +790,9 @@ def stretched_rope_run(tmp_path: Path, tier1: IntegrityConfig) -> tuple[Any, Cor
     rope_snap is on (INT-031) and the bob oscillates on it when off."""
     root = tmp_path / "designs"
     (root / "rope_spring").mkdir(parents=True)
-    text = SPRING.read_text(encoding="utf-8").replace('default: "-1 m"', 'default: "-1.02 m"')
+    text = SPRING.read_text(encoding="utf-8")
+    assert text.count("position: [0 m, -1 m, 0 m]") == 1
+    text = text.replace("position: [0 m, -1 m, 0 m]", "position: [0 m, -1.02 m, 0 m]")
     (root / "rope_spring" / "design.yaml").write_text(text, encoding="utf-8")
     case = tmp_path / "S9.yaml"
     case.write_text(SNAP_CASE, encoding="utf-8")

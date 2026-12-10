@@ -3,22 +3,40 @@ milestone 2 shipped G1 to G11, G13 and G14 on the bridge, whose values of record
 `bridge_baselines/` (PHY-025); `suite.yaml` runs all of them; every open parameter has a placeholder default
 (DES-044) until the gantry team rules.
 
-## Evaluation start (TST-044, brief M3-X2)
+## Evaluation start (TST-044, TST-048, briefs M4-X1a, M4-X1a2)
 
-One start for every case, derived once and not adjusted to any result: a native run starts from straight rails and
-the release rings for a few loaded time constants of the slowest rail, so integrity results (peaks, safety factors,
-tier 1 crossings, the validity flag, rope snap) count from five of them, rounded up to a whole second. Stiffness-
-proportional damping gives zeta = beta omega / 2 for every mode, so a member stated zeta_0 at its unloaded first mode
-omega_0 and realised zeta_r on its loaded mode has omega_c = omega_0 zeta_r / zeta_0 and time constant tau = 1 /
-(zeta_r omega_c) = zeta_0 / (zeta_r^2 omega_0). Re-derived by brief M3-GV from the sourced 2040 rails (zeta_0 = 0.02),
-from the figures every run prints (the case payload on its rope is not counted, so every case prints the same):
-rail_x f_0 = 902.104 Hz (omega_0 = 5668.09 rad/s), zeta_r = 0.00565055 (carried 1.68236 kg), omega_c = 1601.39
-rad/s, tau = 0.1105 s; rail_y f_0 = 400.379 Hz (omega_0 = 2515.66 rad/s), zeta_r = 0.00822979 (carried 0.917467 kg),
-omega_c = 1035.17 rad/s, tau = 0.1174 s, now the slowest. Five tau = 0.587 s: `integrity.evaluate_from: 1 s` in G2 to
-G16. G1 ends at 2 s and could now carry it; it has no `evaluate_from` field and none is added (the start is edited only
-where it is a case field). Before brief M3-GV (placeholder PETG rails, zeta_0 = 0.01, rail_x f_0 = 49.6973 Hz, zeta_r =
-0.0042905, tau = 1.740 s) the start was 9 s. What a case loses: integrity during its first second is not judged (the
-release transient); homing, the moves and the stops all count. Motion criteria keep their own windows.
+Every case starts static (`physics.static_start: true`, ENG-054, TST-048; brief M4-X1a): the first recorded row (1 ms)
+holds the start pose, the static solve precedes the second step, and the belts, the rails and the rope start carrying
+their static loads instead of being released from unstretched and straight (round 5 rulings 86, 87, 91: G16's rope
+peaked at 72.4 N in its first 0.1 s against 44.5 N static).
+
+One rule for every case (brief M4-X1a2): `integrity.evaluate_from` is 2 ms, two physics steps, the earliest the static
+start allows, so every case is judged from before the lift brake's handover and judges the handover as part of the run.
+The handover is a designed event of the brake, not a transient of the model: the firmware releases the lift brake at
+2 ms and the brake's 30 ms `release_delay` (`mechsim/library/catalog/brake.yaml`, the placeholder brake_24v_generic)
+hands the load to the lift stepper at 33 ms, in every case but G1 (no driver is enabled and the brake is never
+released). Measured (brief M4-X1a2; each case's comment has its own): the lift motor's torque rises from a few mN m (the
+brake holding) to a peak at 35 ms and is near its static value by 45 ms, and the rope's tension dips and rings: without
+a payload 0.0003 -> 0.0278 N m; 1 kg (G5) 0.094 N m, the rope 9.812 -> 9.237 N (-5.9 %); 2 kg (G7, G9) 0.160 N m, -6.3
+%; the rated 4.536 kg (G6, G16) 0.328 N m, 44.500 -> 41.536 N (-6.7 %), then 46.570 N at 55 ms; G16's 17HS19-2004S1 lift
+member -13.4 % and +9.5 %; G12 (rated, 10 substeps) 0.435 N m, 44.500 -> 39.513 N (-11.2 %); the design load 5.2164 kg (G15) 0.493 N m, 51.175 ->
+45.420 N (-11.2 %), then 54.030 N (+5.6 %). The static start's residual is judged from 2 ms too: at the second step the
+coordinates jump to the solved pose (G16's lift shaft 6.64e-5 rad, 0.0021 step; 1.25e-4 rad on the 17HS19-2004S1) and
+the lift drive answers the jump, +0.71 % of its solved torque at 3 ms without a payload to +1.31 % at the design load,
+falling a decade in about 7 to 38 ms (brief M4-X1a's measurements, per case in its comment); G16 now counts the jump in
+its missed-step span. No criterion fails on the handover or the residual: re-run from 2 ms (every case, G16's sweep
+members included), every status is brief M4-X1a's; the only values that moved are G16's missed-step counts, whose span
+now starts at the rest at 2 ms (nominal lift -1.077e-4 -> -2.114e-3 step, x 7.38e-4 -> 5.1e-7, y 7.47e-4 -> 1.2e-7; the
+x and y 17HS19-2004S1 members alike; the lift member's 108.599 -> 108.595 steps lost, still the sizing result of record).
+Brief M4-X1a's starts (10 ms without a payload, 20 ms with 1 and 2 kg, 40 ms at the rated and design loads, 70 ms for
+G16) were one decade of the drive's answer, extrapolated to 34 to 62 ms, never observed: the 10 and 20 ms cases judged
+the handover and the 40 and 70 ms cases skipped its peak. Motion criteria keep their own windows; G15's deflection
+criteria keep their 8 s and 14 s windows.
+
+Before brief M4-X1a every case used one start, 1 s (9 s before brief M3-GV): five loaded time constants of the slowest
+rail's release from straight, derived from the sourced 2040 rails (zeta_0 = 0.02) and the figures every run prints:
+rail_x f_0 = 902.104 Hz, zeta_r = 0.00565055, tau = 0.1105 s; rail_y f_0 = 400.379 Hz, zeta_r = 0.00822979, tau = 1 /
+(zeta_r omega_c) = zeta_0 / (zeta_r^2 omega_0) = 0.1174 s, five tau = 0.587 s, rounded up.
 
 | Case | Requirements doc test | Criteria (spec rows) |
 |---|---|---|
@@ -36,11 +54,32 @@ release transient); homing, the moves and the stops all count. Motion criteria k
 | `G12.yaml` | Load swing after a fast move and after an E-stop at full speed (native, rated load on `payload_rope`, 100 microseconds) | peak swing within `swing_limit_angle` (ACC-025; the hook-to-payload swing angle, `swing:hook.payload.<axis>`, in the case and the test, against 2 a / g, 7 a / g and 2 a / g + v / sqrt(g L)); settle within `swing_settle_time` (ACC-026; fails on the model's zero swing damping, finding) |
 | `G13.yaml` | Lift command while moving | `lift 0.3` mid-move refused with `fault:busy` and a `refused` event, no lift steps, lift held, move arrives (ACC-027; reject policy is the firmware placeholder) |
 | `G14.yaml` | Fifty rapid-fire and conflicting commands | `no_overlap` on each driver's `motion_start`/`motion_end` (ACC-028, SCO-025); first move's interval within its cruise and slow-zone bounds (SCO-021); malformed refused |
-| `G15.yaml` | Maximum acceleration to mid-travel with the design load, then an E-stop with a swinging load (native, tier 1, no halt) | every member's safety factor at least `minimum_safety_factor` (ACC-029); node-pose deflection under 1 cm (ACC-030); no tier 1 crossing; load case exported; since brief M3-GV (2040 rails): safety factors 37.96 and 24.04, peaks 0.0164 and 0.0692 mm, dynamic ratios 1.011 and 1.131, neither flagged; the settled-deflection targets are the 2040 section's closed form since brief M3-GV2 (1.4541401e-5 and 5.2288134e-5 m, derived below; the placeholder section's 1.0976722e-3 and 7.384859e-4 m before), measured 1.45415e-5 and 5.22721e-5 m, pass |
+| `G15.yaml` | Maximum acceleration to mid-travel with the design load, then an E-stop with a swinging load (native, tier 1, no halt) | every member's safety factor at least `minimum_safety_factor` (ACC-029); node-pose deflection under 1 cm (ACC-030); no tier 1 crossing; load case exported; since brief M3-GV (2040 rails): safety factors 37.96 and 24.04, peaks 0.0164 and 0.0692 mm, dynamic ratios 1.011 and 1.131, neither flagged; the settled-deflection targets are the 2040 section's closed form since brief M3-GV2 (1.4541401e-5 and 5.2288134e-5 m, derived below; the placeholder section's 1.0976722e-3 and 7.384859e-4 m before), measured 1.45415e-5 and 5.22721e-5 m, pass; since brief M4-X1b rail_y's target is the closed form with the load as it hangs (the carried force and the 3 cm hang point's couple), the continuum's peak 5.2378018e-5 m (derived below), measured 5.29801e-5 m (+1.15 percent, the chain's lumping), pass; brief M4-X1a2's target, the chain under ENG-052's old couple share (5.0891843e-5 m), is history; the mirror case (lift in -y) reads within its derived bound |
 | `G16.yaml` | Motor sizing: NEMA 17 against NEMA 23 at the rated load | sweeps of `instance:<motor>.part` (LIB-017), one motor substituted per run, the nominal run all NEMA 23; ready, no `fault:encoder_mismatch`, lifted and arrived within 1 cm; torque margin (`torque_margin:<motor>`, SCO-032) and missed steps (`missed_steps:<motor>`, SCO-031) per motor in the report, margin minimum above 0 and final count 0 within a quarter step, checked by ACC-031 and ACC-032 against their derivations (briefs M3-X2e, M3-X2f): both judged from the last rest at or before the 9 s evaluation start to a final rest (rulings 91, 93), what precedes it on a before-span note per motor; on native 2026-11-14 every run passes: nominal lift NEMA 23 least margin +0.873 N m at 7.976 s, x +1.163, y +1.163; lift NEMA 17 +0.0499 N m at 7.792 s, its one step lost at 0.065 s in the start-up transient and its -0.123 N m at 0.022 s on the before-span note (rest at 6.048 s); x and y NEMA 17 +0.337 and +0.339 N m; no motor loses a step within the span). Since brief M3-GV (sourced StepperOnline parts, start 1 s): nominal 23HS22-2804S margins lift +0.4385 N m at 7.927 s, x +0.7177, y +0.7184, no step lost; the 17HS19-2004S1 on x and y passes; on the lift it fails its margin criterion, the sizing result of record (ruling 99 (d), G16's criteria untouched): pull-out at 7.43 s (margin -0.308 N m), 91.6 steps lost, `fault:encoder_mismatch`, not lifted, because the published curve dips to 0.30 N m at 60 rpm (read by eye) against about 0.33 N m of rated-load demand |
 
 Windows derive from the gantry team's values of 2026-11-11 (0.05 m/s^2, 0.1 m/s, 0.02 m/s homing, 10 cm homing travel,
 0.5 m workspace); each case header carries its derivation.
+
+## Static start, air drag and the hang point (brief M4-X1a)
+
+Every case starts static (above), the design states air (1.204 kg/m^3: payload box and rope drag, placeholders) and
+the lift hangs 3 cm off the trolley's centre in +y (design `lift_axis`; no frame-payload contact row remains: G16 had
+10341, G5 27406, G7 11573, G6 9813, G9 5011, G12 1190, G15 1082). Measured against the sixth integration head (the
+baseline is regenerated once by brief X1b): one status changes, G15 `settled_deflection_rail_y` pass -> fail (5.22723e-5
+-> 5.08644e-5 m against 5.2288134e-5 m within 2 percent): the closed-form target puts the carried load at the trolley's
+joint, the hang point now 3 cm along rail_y from it (a finding, `docs/gantry-team-inputs.md`; the target was not moved). Brief M4-X1a2 re-derived the target for the
+geometry on the chain the design builds (5.0891843e-5 m, measured 5.08644e-5 m), which encoded ENG-052's old couple
+share; since briefs M4-E16 and M4-X1b the target is the continuum's with the couple (below): 5.2378018e-5 m, measured
+5.29801e-5 m, pass.
+The rope's largest tension in the first 0.1 s falls to its static load: G16 and G6 72.43 -> 46.60 N (static 45.64 N),
+G12 77.47 -> 47.06 N, G15 88.43 -> 54.06 N, G7 and G9 31.40 -> 20.53 N, G5 15.52 -> 10.34 N. G12 (no rub, as the
+diagnosis's gap copy): `move_swing_x` 0.012794 -> 0.012440 rad, `move_swing_y` 0.010480 -> 0.008911, `estop_swing_x`
+0.045535 -> 0.047703, `move_settle_x` 5.199 -> 5.159 s, `estop_settle_x` not settled (fails kept). G16's before-span
+notes held only the start's transient at brief M4-X1a's 70 ms start (lift rest 0.07 s, x and y 0.059 s; NEMA 23 lift
+least margin 0.808 N m at 0.033 s, the handover, NEMA 17 lift 0.0456 N m, no step lost before the span); from brief
+M4-X1a2's 2 ms start the spans hold the handover and the notes only the first two rows (the lift's jump to the solved
+pose, 0.0021 step). G5 `lift_up_ignored` 0.86 -> 46 nm (pass). The
+largest belt efficiency ratio moves in the fourth digit (lift 0.07198 -> 0.07208); G1's lift line (0.3212) is gone.
 
 ## Sourced components (brief M3-GV, owner decision 4)
 
@@ -77,6 +116,68 @@ L^3 / (192 E I) = 1.4541401e-5 m (was 1.0976722e-3 m on the placeholder section)
 1.45415e-5 and 5.22721e-5 m (+0.001 and -0.03 percent). Static moments (P_c + P) L / 8 + w L^2 / 12 = 4.389 N m and
 (P_t + P) L / 4 + w L^2 / 8 = 7.762 N m, stresses M c / I with c = 0.02 m: 1.944 and 3.438 MPa.
 
+rail_y's settled target since brief M4-X1b (the hang point of brief M4-X1a, the couple's share of brief M4-E16). The
+lift carriage (0.32512 kg), the hook (0.08128 kg) and the payload chain (P) hang 3 cm along rail_y from the trolley's
+joint (the trolley, 0.508 kg, and the lift motor's shaft, 0.003067 kg, centred on it), so the joint carries F = P_t + P
+= 60.215891 N and a couple C = ((0.32512 + 0.08128) kg g + P) x 0.03 m = 1.6560697 N m about the member's z, C_z =
+-1.6560697 N m in the design's sense (the load sits toward the roller end). The target is the closed form on the
+section and supports, as for rail_x (round 5 ruling 99 (b)), with the load as it hangs, by superposition: the own
+weight, w x (L^3 - 2 L x^2 + x^3) / (24 E I); the force at s (b = L - s), F b x (L^2 - b^2 - x^2) / (6 L E I) left of
+s and its mirror right of it; and the couple, whose bending moment M(x) = C_z x / L left of the foot and C_z x / L -
+C_z right of it is integrated twice with zero deflection at both supports, u(x) = (1 / E I) int_0^L M(xi) G(x, xi)
+dxi, G(x, xi) = x (L - xi) / L for x <= xi and xi (L - x) / L beyond (exact by Gauss-Legendre on the pieces between 0,
+s, x and L). E I = 3116.178 N m^2, w = 7.528753 N/m. At s = 0.25 m the line peaks at x = 0.25816 m: 5.2378018e-5 m; at
+mid-span it reads 5.2288134e-5 m (the couple's line is antisymmetric about a mid-span foot and adds nothing there), at
+the nodes 0.21875 and 0.28125 m 5.05534e-5 and 5.16887e-5 m. At the foot the run measures, 0.250024 m: peak
+5.2376625e-5 m, mid-span 5.2286539e-5 m (E16's 5.2287e-5 m is this mid-span value; the peak lies 0.172 percent above
+it, the couple's shift of the peak). A second integration (the moment integrated twice on 2,000,001 points) gives
+5.2378026e-5 m. The target is the peak: the criterion reads the chain's largest node deflection (INT-006, the member's
+peak deflection), and BLD-019's calibration makes that reading, under a mid-span load, the continuum's mid-span
+deflection, the maximum of a symmetric line; so the reading stands for the continuum's maximum over the span, and that
+is the target, 5.2378018e-5 m (`G15.yaml`), the 2 percent band kept (ACC-030).
+
+The chain's own static solution under ENG-052's share (brief M4-E16's review script `chain.py` with the calibrated
+section, (E I)_c = 0.98437444 E I and w_c = 0.98434196 w, 8 segments; brief M4-X1a2's engine harness matched this sum
+within 5e-8 relative under the old share, and G15 below matches it): at s = 0.250024 m the largest node is 0.28125 m,
+5.2966801e-5 m (0.21875 m: 5.15820e-5 m; the station at mid-span 5.22744e-5 m); at 0.25 m 5.2967792e-5 m. Its lumping
+error against the continuum's peak is +1.127 percent. On the section's E I (uncalibrated) the mid-span station reads
+5.14882e-5 m, -1.53 percent from the mid-span value (E16's figure: the chain's -1 / N^2 with the force's and weight's
+terms), which the calibration removes (-0.02 percent); the couple tilts the rigid mid-span segment (the body between
+the hinges 0.21875 and 0.28125 m) by 2.2e-5 rad, so its node reads 6.92e-7 m (+1.32 percent of the mid-span value)
+above the station, where the continuum's peak sits 9.0e-8 m (+0.17 percent) above mid-span with zero slope: the node's
+excess is the tilt times l / 2, first order in the segment length. The largest node moves +4.1688e-7 m per N m of
+couple (E16's share). Measured in G15 (14 s to 15 s mean, foot 0.2500244 m, the window's mean couple 1.6900 N m as the
+y_axis reaction moment about x, 1.449 to 1.864 N m, the payload still swinging): 5.29801e-5 m; the chain at the
+window's couple, 5.2966801e-5 + 0.03397 x 4.1688e-7 = 5.29810e-5 m, -0.002 percent; +1.150 percent from the
+continuum's peak (inside 2 percent: the target holds) and +1.327 percent from its mid-span value. Before brief M4-E16
+the target was the chain's own solution under ENG-052's old share, which put the couple half a segment past the foot
+(brief M4-X1a2: 5.0891843e-5 m, measured 5.08644e-5 m, a load 3 cm off the joint read 4 percent low and its mirror 7
+percent apart, round 6 ruling 42): an engine bias encoded as a target, history since the share was fixed.
+
+The mirror case (`test_acc_030_mirrored_hang_point`, ACC-030 and ENG-052; brief M4-X1b). G15 again with the lift hung
+3 cm in -y instead of +y: a copy of the design in the test's folder with the hang point's sign flipped and the frame's
+two end-post boxes moved 6 cm in -y with it (at the reference pose the mirrored lift carriage overlaps a post, BLD-022,
+and at home the payload box would sit 3 cm inside it; moved, the posts keep the +y design's 3 cm; the frame is welded
+to the world and neither run records a contact). The case is G15's ended at 15 s with the E-stop dropped: part (a)
+alone carries the 14 s to 15 s window, and the run to 15 s is bit-identical to the full run's first 15 s (positions,
+member end moments and body poses compared, brief M4-X1b), so the test compares the full G15 run with the short mirror
+(about 2 minutes more). Mirrored loads give mirrored deflections under ENG-052's share, so the readings differ only by
+the asymmetries that remain, bounded before the mirror was run: (1) the payload's residual swing, the same in world
+coordinates in both runs, adds a window mean d to one offset and takes it from the other, so the mean couples differ
+in size by 2 d, and the mean of an oscillation over any window is at most its half range A (0.208 N m in G15's window);
+(2) the chain's slope K_C = 4.169e-7 m per N m; (3) both feet at the same s, 24 micrometres past mid-span, not at s and
+L - s, at a deflection slope of at most (F L^2 / 16 + abs(C) L / 4) / (E I)_c = 3.742e-4 m/m. Bound abs(u_+ - u_-) <=
+2 K_C A + 3.742e-4 abs(s_+ + s_- - L) (1.913e-7 m on the runs); and with the measured couples, abs(u_+ - u_- - K_C (abs(C_+) -
+abs(C_-))) <= 3.742e-4 abs(s_+ + s_- - L) (1.82e-8 m). Predicted from G15's window: couples 1.6900 and -(1.6561 -
+0.0340) = -1.6221 N m, difference 0.0680 x 4.169e-7 = 2.83e-8 m less the feet's 1.6e-9 m (the chain at 0.250024 m with
+either sign): 2.67e-8 m. Measured: 5.29801e-5 m (+y) and 5.29553e-5 m (-y), difference 2.484e-8 m (0.047
+percent of the reading, 13 percent of the bound); window couples 1.6900 and -1.6221 N m (half range 0.2075 N m), both
+feet 0.2500244 m, no contact row in either run; the couples' share 2.832e-8 m, residual -3.5e-9 m. ENG-052's old share
+put the two 7 percent apart (round 6 ruling 42).
+
+The static moment just past the foot rises to F L / 4 + C / 2 + w L^2 / 8 = 8.590 N m (3.804 MPa) from 7.762 N m: the
+ratio 1.107 is rail_y's safety factor's 24.02 -> 21.64 (1.110) of brief M4-X1a (21.599 under E16's share and reads, brief M4-X1b).
+
 Load cell chain. TAL220B 5 kg (1.0 mV/V rated output, 5 V excitation, ultimate overload 150 percent = 73.575 N)
 through an HX711-class front end (gain 128 or 64, 10 or 80 SPS; RATE high, 80 SPS, is chosen for the overload
 detection's latency). The cell gives 1.0e-3 x 5 V / 5 kg = 1e-3 V/kg; the firmware's 600 counts per kg on the
@@ -93,7 +194,7 @@ bound stays 0.1 + 0.0112 + 0.1 m = 21.1 cm; `G6.yaml` is unchanged.
 
 The acceptance checks of G2 to G16 read whole native runs of 30 to 130 s each and carry the `long_run` marker: CI
 runs them, the G16 sweep and the G1 to G16 batch (ACC-036) in the Linux `python-long` job only. The main Linux and
-Windows jobs run G1 (ACC-001, 002), G3 (run-twice determinism) and G8 (FW-025) end to end on native and the pendulum
+Windows jobs run G1 (ACC-001, 002; ACC-045 runs it four times, about 8 s, brief M4-X1b), G3 (run-twice determinism) and G8 (FW-025) end to end on native and the pendulum
 (the bridge's G7 run retired with it, ADR 0004). A case several test modules read runs once per session (`tests/conftest.py`).
 
 ## Native against the bridge (PHY-024, brief M3-X2d)
@@ -185,3 +286,57 @@ file's `note`; it is restored by hand.
 | G15 | `deflection_rail_x` 16.385 -> 16.410 um, `deflection_rail_y` 69.153 -> 69.200 um, safety factors 37.964 -> 37.911, 24.035 -> 24.018; settled values under 2e-11 m | the carriages' acceleration transients |
 | G1, G3, G10, G16 | `hold_band` 40.0635 -> 40.0632 um; finals within 2 nm; `slip_carriage_stopped` 20.43369 -> 20.43329 mm | start-up and stops on the x and y belts |
 
+
+Native baseline regenerated whole by brief M4-X1b (the milestone 4 physics: briefs M4-X1a, M4-X1a2, M4-E16, M4-E16b and
+this brief's G15 target). Prediction, written before the run, against the baseline of brief M4-E10, from brief M4-X1a's
+and M4-X1a2's per-case runs (the X1a2 head) and this brief's G15 run on the merged head: 99 entries, none added or
+removed, no status changed (G15 `settled_deflection_rail_y` stays pass: against brief M4-E10's stale target it read
+pass, against the new continuum target it reads pass; G12 `estop_settle_x` and `move_settle_x` stay fail); every run
+hash changes (the design's hang point and air, every case's static start and evaluation start).
+
+| Case | Entries predicted to move (M4-E10 baseline -> expected) | Cause |
+|---|---|---|
+| G1 | `hold_band` 40.063 -> 32.168 um, worst at 2 ms | static start: the jump to the solved pose at the second step (M4-X1a) |
+| G3 | `lift_travel_lower`, `_upper` 64.158 -> 65.302 um (+1.8 %) | static start and the hang point (M4-X1a) |
+| G5 | `lift_up_ignored` 5.2 -> 46 nm; `lowered` -23 um | the hang point (no rub on the upright) and the static start (M4-X1a) |
+| G6 | `lift_stopped` 209.079 -> 209.062 mm, `set_down` 49.987 -> 49.970 mm | static start, the rope starting at its static stretch (M4-X1a) |
+| G7, G9 | `hook_held` 2.2385 -> 2.2361 mm, `load_held` 2.2384 -> 2.2361 mm; `resumed_y` +12.6 um, `resumed_x` -1.1 um | static start, air and the hang point (M4-X1a) |
+| G12 | `estop_swing_x` 0.045381 -> 0.047703 rad (+5.1 %), `move_swing_x` 0.012940 -> 0.012440 (-3.9 %), `move_swing_y` 0.010499 -> 0.008911 (-15 %), `move_settle_x` 5.204 -> 5.159 s (fail kept) | air drag on the box and the rope, the static start (M4-X1a) |
+| G15 | `deflection_rail_x` 16.410 -> 16.462 um; `deflection_rail_y` 69.200 -> 70.438 um; `safety_factor_rail_x` 37.911 -> 37.822; `safety_factor_rail_y` 24.018 -> 21.599; `settled_deflection_rail_x` 14.5415 -> 14.5563 um; `settled_deflection_rail_y` 52.272 -> 52.980 um (pass) | the hang point's couple (M4-X1a: rail_y's factor to 21.644, the settled deflection to 50.864 um under ENG-052's old share) and the couple's share (M4-E16, M4-E16b: the settled value +4.2 %, the peak +4.2 %, the factors' reads), as measured in this brief's G15 run |
+| G16 | `lifted` -17.7 um, `arrived_x`, `_y` +0.3 um; missed steps lift 3.06e-4 -> -2.114e-3, x 5.67e-4 -> 5.1e-7, y 5.47e-4 -> 1.2e-7 step; torque margins -7e-5 (lift), -4.3e-4 (x), -4.2e-4 (y) N m | static start (M4-X1a); the span from the rest at 2 ms (M4-X1a2) |
+| every case with the lift hanging off the joint | values reading the hook's height or the carriage poses by at most a few micrometres beyond the rows above | the couple's share (M4-E16): rail_y's node deflection under the trolley moves about 2.1 um at mid-travel (50.86 -> 52.98 um) |
+
+Result (`mechsim suite test_cases/gantry/suite.yaml --write-baseline test_cases/gantry/baseline.yaml`, one run,
+2026-12-09, 751 s): 99 entries, none added or removed, no status changed; 30 entries moved, 69 changed only in run
+hashes. Every moved entry is in the table above, at the predicted value to the printed digits: the 24 outside G15
+equal brief M4-X1a2's per-case runs (static start, air, hang point, the 2 ms start), G1 brief M4-X1a's, and G15's six
+equal this brief's G15 run. Against brief M4-X1a2's runs the couple's share (M4-E16, M4-E16b) moved only G15's six
+structural entries: `settled_deflection_rail_y` 50.864 -> 52.980 um (fail -> pass: against M4-X1a's stale target it
+failed, against the continuum target it passes), `deflection_rail_y` 67.594 -> 70.438 um, `safety_factor_rail_y`
+21.644 -> 21.599, and on rail_x, which carries a couple of about 3 N m at the x_axis joint (rail_y and the x
+carriage's offsets), `settled_deflection_rail_x` 14.5442 -> 14.5563 um, `deflection_rail_x` 16.545 -> 16.462 um,
+`safety_factor_rail_x` 37.697 -> 37.822. The last row's predicted micrometre moves elsewhere did not happen: the
+carried bodies do not ride the deflected member (one-way coupling, ENG-052), so the couple's share changes the member
+readings and nothing the controller, the drives or the poses see. Not a status change and not a moved entry the table
+lacks; recorded here as the prediction's one miss. The invariant tier's baseline check passes; the file's `note` is
+kept by the writer and extended by hand.
+
+## Integrity under the couple's station share (briefs M4-E16b, M4-X1b; round 6 ruling 43)
+
+Two records from the regenerated runs. (a) G8's rail_x safety factor at the clamped root: 30.81 at 10.012 s (stress
+3.570 MPa) against 1.5, a pass; before brief M4-E16b 88.01 at 5.208 s. The stub bound governs it: at 10.012 s the x
+carriage's foot is 0.0252 m along rail_x, inside the first segment (l = 0.03125 m) and in its upper half [l / 2, l),
+which the stub bound U = abs(F) l / 2 + 2 abs(C) covers since station 0 became the parent (no clean sample left of a
+couple there); U reaches 5.744 N m in G8 (2.544 MPa of the 3.570 MPa; 2.642 N m before), so the read alone would
+give a higher factor. Ruling 43's optional narrowing (adding the known v_0 C back to sample 0) would lift it again.
+(b) G16's rail_y safety factor. On brief M4-E16's design and case (the lift at the trolley's centre, no static start;
+`git show ce2d8d9:` of `designs/gantry/` and `test_cases/gantry/G16.yaml`, run in scratch on the merged engine) it
+reproduces 30.118 (30.294 before brief M4-E16): the governing row is 19.029 s, the foot at 0.24436 m, in the lower
+half-segment between hinge 3 (0.21875 m) and station 4 (0.25 m), couple -0.388 N m about the bending axis (the
+y_axis reaction moment about x, the payload swinging), force 53.54 N. That is the half where E16 put the part (X_4 -
+s) / l = 0.090 of the couple beyond the foot on hinge 3's spring, which the old read took as clean: the read moved by
++0.048 N m (8.199 -> 8.247 N m, +0.58 percent), the couple's off share 0.035 N m plus the longer lines' own-weight
+over-read (at most 15 w l^2 / 8 = 0.055 N m, ruling 43). On this design (the lift 3 cm off, rated load) G16's rail_y
+factor is 27.487 at 20.511 s, foot 0.250020 m in the upper half-segment (station 4 to hinge 4, 0.28125 m), couple
+1.550 N m, force 53.55 N, where both shares put the couple on station 4's body (v = 0.9997) and the reads were already
+clean: 27.48673 before brief M4-E16 (brief M4-X1a2's run), 27.48672 after.

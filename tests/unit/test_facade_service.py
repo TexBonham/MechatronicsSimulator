@@ -713,7 +713,7 @@ def _files_facade(root: Path) -> Facade:
 def _cantilever(folder: Path, name: str = "design.yaml") -> Path:
     text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
     path = folder / name
-    path.write_text(text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     return path
 
 

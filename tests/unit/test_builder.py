@@ -493,10 +493,14 @@ def test_step_body_cross_checks_and_takes_the_hulls() -> None:
     )
     plane = "gravity entirely outside its bending plane"
     damping = "(DES-047, BLD-040, ruling 78)"
+    drag = "(no aerodynamic torque)"
     others = [
-        note for note in result.notes if "is an approximation" not in note and plane not in note and damping not in note
+        note
+        for note in result.notes
+        if "is an approximation" not in note and plane not in note and damping not in note and drag not in note
     ]
     assert others == [rope_note]
+    assert [note.split("'")[1] for note in result.notes if drag in note] == ["payload_rope"]
     assert [note.split("'")[1] for note in result.notes if damping in note] == ["rail_x", "rail_y"]
     approximations = [note for note in result.notes if "is an approximation" in note]
     assert [note.split("'")[1] for note in approximations] == ["rail_x", "rail_y"]

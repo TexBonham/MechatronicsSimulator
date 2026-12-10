@@ -22,6 +22,8 @@ design:
   version: 0.1.0
 controller_mode: native
 seed: 6
+physics:
+  static_start: true
 open_parameters:
   - name: homing_time
     dimension: "[time]"
@@ -71,7 +73,16 @@ end:
   at: 18 s
   max_duration: 18 s
 integrity:
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
+  # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover
+  # with the rest of the run: the firmware releases the brake at 2 ms and its 30 ms release_delay (brake.yaml) hands
+  # the load to the lift stepper at 33 ms; measured (brief M4-X1a2): the lift motor's torque 0.0041 -> 0.3282 N m at
+  # 35 ms, 0.3056 N m at 45 ms; the rope (rated 4.536 kg) 44.500 -> 41.536 N at 35 ms (-6.7 %), 46.570 N at 55 ms
+  # (+4.7 %). The static start's residual is judged from 2 ms too: the lift drive's answer to the jump to the solved
+  # pose, +1.260 % of its solved torque at 3 ms, 0.180 % at 30 ms (rated 4.536 kg) (brief M4-X1a). Was 40 ms (brief
+  # M4-X1a, one decade of that answer, extrapolated: it judged or skipped the handover's peak), 1 s before (README);
+  # no status changed.
+  evaluate_from: 2 ms
 criteria:
   - name: lift_stopped
     check: value

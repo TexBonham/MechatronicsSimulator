@@ -20,9 +20,11 @@
 # 78, placeholders fixed in advance), anchored at the unloaded mode and the build-time mass (ruling 80); every run
 # prints stated, build-time and run ratios on the masses the engine carries (brief M3-X1g item 6: tree-carried bodies
 # and the member chains on them, the payload on its rope never; rail_x 0.01 / 0.00429 / 0.00429, rail_y 0.01 /
-# 0.00724 / 0.00724; M3-X1f printed 0.00341 and 0.00375 counting the payload). The run
-# starts with the rails straight (no static start); integrity, the engine's validity flag and the deflection criteria
-# count from 8 s; since M3-X2 integrity and the validity flag count from the suite's one evaluation start, 9 s (1 s since brief M3-GV)
+# 0.00724 / 0.00724; M3-X1f printed 0.00341 and 0.00375 counting the payload). Until brief M4-X1a the run
+# started with the rails straight; since, it starts static (physics.static_start). Integrity, the engine's validity
+# flag and the deflection criteria counted from 8 s; since M3-X2 integrity and the validity flag count from the
+# suite's one evaluation start, 9 s (1 s from brief M3-GV; 40 ms from brief M4-X1a; 2 ms since brief M4-X1a2, derived
+# at `evaluate_from`)
 # (`integrity.evaluate_from`, TST-044; derivation in README.md), the deflection criteria keep their 8 s windows.
 #
 # Oracles (item 1 of brief M3-X1d; E I and w of the calibrated chains: rail_x 64.087 N m^2, 51.641 N/m, 16 segments
@@ -84,10 +86,20 @@ seed: 15
 physics:
   adapter: native
   substeps: 10
+  static_start: true
 integrity:
   halt_on_crossing: false
   design_load_carried: true
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
+  # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover
+  # with the rest of the run: the firmware releases the brake at 2 ms and its 30 ms release_delay (brake.yaml) hands
+  # the load to the lift stepper at 33 ms; measured (brief M4-X1a2): the lift motor's torque 0.0047 -> 0.4932 N m at
+  # 35 ms, 0.3466 N m at 45 ms; the rope (design load 5.2164 kg) 51.175 -> 45.420 N at 36 ms (-11.2 %), 54.030 N at 57
+  # ms (+5.6 %). The static start's residual is judged from 2 ms too: the lift drive's answer to the jump to the
+  # solved pose, +1.307 % of its solved torque at 3 ms, 0.223 % at 30 ms (5.2164 kg; no drop of the kind ruling 37
+  # records above the rated load) (brief M4-X1a). Was 40 ms (brief M4-X1a, one decade of that answer, extrapolated: it
+  # judged or skipped the handover's peak), 1 s before (README); no status changed.
+  evaluate_from: 2 ms
 open_parameters:
   - name: design_load_mass
     dimension: "[mass]"
@@ -184,6 +196,12 @@ criteria:
       start: 14 s
       end: 15 s
     comparison: within
-    # Closed form on the 2040 section (README, brief M3-GV2; 7.384859e-4 m on the placeholder section before).
-    target: 5.2288134e-5 m
+    # The closed form on the 2040 section, pinned-roller, with the load as it hangs (brief M4-X1b, derivation in
+    # README.md): own weight w, the force F = 60.215891 N and the couple C_z = -1.6560697 N m (the lift and the payload
+    # 3 cm along rail_y from the trolley's joint, brief M4-X1a) at mid-travel s = 0.25 m; the continuum's largest
+    # deflection over the span (at 0.25816 m; 5.2288134e-5 m at mid-span), the quantity the criterion's largest node
+    # deflection represents. Measured 5.29801e-5 m (+1.15 percent: the chain's lumping, README). Before: the
+    # calibrated chain under ENG-052's old couple share, 5.0891843e-5 m (brief M4-X1a2); the closed form with the load
+    # at the joint, 5.2288134e-5 m (brief M3-GV2); 7.384859e-4 m on the placeholder section.
+    target: 5.2378018e-5 m
     relative_limit: "0.02"
