@@ -106,6 +106,9 @@ Measured on the spike and phase 1 (2026-11-03) and round 4 (2026-11-11, marked p
 Round 5 (150 runs, 19.9M; rows in `docs/cost-log-archive.md`): module-writer brief median 231K (84K-364K, 55 runs), fix round
 on resume median 50K, Fable stage review median 128K (65K-183K), re-review median 50K, invariant audit median 30K; about
 360K per writer brief all in.
+Round 6 (159 runs, 22.7M; rows in the archive): module-writer brief median 255K (140K-448K, 39 runs), fix round on
+resume median 40K, Fable stage review median 186K (134K-266K; engine reviews rebuilding oracles 200K-270K),
+re-review median 44K, Sonnet invariant audit median 36K, Opus gate audit 105K (whole-round diff).
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -144,5 +147,5 @@ Decisions log rows in the architecture doc (1-51 at the round 5 close); ADRs in 
 |---|---|---|
 | designs and runs | web/app.js | 61 |
 | replay | web/app.js | 125 |
-| probes | web/app.js | 350 |
-| wiring | web/app.js | 381 |
+| probes | web/app.js | 358 |
+| wiring | web/app.js | 389 |

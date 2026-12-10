@@ -1,5 +1,9 @@
 # core/bindings: history
 
+## Round 6 close (2026-12-10)
+
+- Moved from `CLAUDE.md`: brief M3-X2i reference (provenance only).
+
 ## Round 5 (2026-11-16): round-close sweep
 
 - Moved from `CLAUDE.md` (MuJoCo bridge retired):

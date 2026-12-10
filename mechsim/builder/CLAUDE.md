@@ -68,12 +68,12 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   fastener entry (`fastener`, `<body>_<kind>[_<index>]`); `PhysicsModel.fastening_index(name)`. Not an element kind.
 - Ropes (BLD-032): a design rope with both ends on bodies becomes a neutral `Rope`; a `to` end at a case payload is
   a note, not an element, and is listed in `payload_ropes`; the native run hangs the case payload on it
-  (`with_payload(..., rope=, starts=)`, M3-X1a).
+  (`with_payload(..., rope=, starts=)`).
 - Reference tests: `tests/reference/lumped_beam_support.py` steps the built lumped member on `_engine` (tests only).
 
 ## Later
 
-Loops as constraints (BLD-004), clamped-clamped calibration layout; full coupling of a carried joint (riding the deflected member, milestone 4).
+Loops as constraints (BLD-004), clamped-clamped calibration layout.
 
 ## Section index
 
