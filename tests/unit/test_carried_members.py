@@ -179,6 +179,13 @@ def test_the_translation_writes_the_carried_body_index_and_the_approximation_lin
     names = [body["name"] for body in document["bodies"]]
     assert document["members"][0]["carried"] == [names.index("carriage")]
     assert any("carries 'carriage' by load-path coupling" in line for line in out.report)
+    (coupling,) = [line for line in out.report if "load-path coupling" in line]
+    assert (
+        "the force by the lever rule between the load nodes, the moment by its share between the stations (the "
+        "supports and the segment midpoints), with the lumping error second order in the segment length "
+        "(brief M4-E16)"
+    ) in coupling
+    assert "(lever rule, one step lagged)" not in coupling
     assert any("out-of-plane bending and torsion are rigid (ruling 65)" in line for line in out.report)
     plain = translate.translate(_physics(_design([])), step=1e-3)
     assert "carried" not in json.loads(plain.text)["members"][0]

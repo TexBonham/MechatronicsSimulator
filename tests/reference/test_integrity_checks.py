@@ -594,9 +594,10 @@ def test_strength_clamped_own_weight_peak_moment_is_w_l2_over_12_at_the_ends() -
 
 # ===== Moment under a carried load (rulings 71, 75) ========================
 #
-# The engine puts a carried load on the two lever nodes around its foot point s (`mechsim/integrity/beam.py`, section
-# "Moment under a carried load"): a force F and a couple C at s; every sample but the spring above s is clean, and the
-# moments just left and right of s are the clean lines A and B at s. The runs: the data-only bar of
+# The engine puts a carried load's force on the two lever nodes around its foot point s and its couple on the two
+# stations around it (`mechsim/integrity/beam.py`, section "Moment under a carried load"; brief M4-E16): a force F
+# and a couple C at s; every sample but the spring whose tributary holds s is clean, and the moments just left and
+# right of s are the clean lines A and B at s. The runs: the data-only bar of
 # `tests/unit/test_carried_members.py` (1 m, 20 mm square aluminium, pinned-roller or clamped-clamped, N = 8,
 # l = 0.125 m: springs at 0.0625 + 0.125 j) with its 40 mm cube carriage carried at a, the cube's centre offset by
 # e = 0.1 m along the member from the carriage's origin (its joint): the weight P = m g acts at a + e, which the engine
@@ -609,13 +610,17 @@ def test_strength_clamped_own_weight_peak_moment_is_w_l2_over_12_at_the_ends() -
 # own weight is 5 w L^4 / (384 E I) = 1.5e-6 m, and the geometric (second-order) part of the statics, the roller's
 # slide and the arms' change, is a few (delta / L)^2 = 2e-12 each, while the spring rotations (about 6e-7 rad) carry
 # quaternion rounding of 1e-16 / 6e-7 = 2e-10 relative: both below the 1e-9 of the oracle. Oracles:
-#   pinned-pinned, a in {0.1, 0.3125, 0.5, 0.77} (0.3125 on spring 2, 0.5 mid-segment, 0.77 in the last segment but
+#   pinned-pinned, a in {0.1, 0.3125, 0.5, 0.77} (0.1 in the lower half of [x_1, x_2], its off sample x_1 left of it;
+#     0.3125 on spring 2, off by K / 2; 0.5 a station, mid-segment; 0.77 in the upper half of the last segment but
 #     one, so line B is the end's line): M(a-) = P a b / L - K a / L and M(a+) = P a b / L + K b / L within 1e-9
-#     relative to P a b / L (the statics of the applied force and couple, R0 = (P b - K) / L);
+#     relative to P a b / L (the statics of the applied force and couple, R0 = (P b - K) / L; the span is statically
+#     determinate, so the clean samples are these and the rule's lumping error is zero);
 #   clamped-clamped, a = 0.5: M(a-) and M(a+) within 1e-9 of the chain's statics (statically indeterminate: M0, R0
-#     from the clamps' compatibility over the springs, sum_j M_j = 0 and sum_j x_j M_j = 0, the spring above a short of
-#     its torque share w K), and M(a+) - M(a-) = K; the continuum's M0, R0 (integral M dx = 0, integral x M dx = 0) is
-#     printed: the chain sits w K / N from it (K / 16 here), the couple share its spring above the load lacks;
+#     from the clamps' compatibility over the springs, sum_j M_j = 0 and sum_j x_j M_j = 0, each spring's share of the
+#     couple by the station rule), and M(a+) - M(a-) = K; the continuum's M0, R0 (integral M dx = 0, integral x M dx
+#     = 0) is printed: at a station the springs are the tributary averages of the couple's moment and the force's
+#     point values, and the chain sits within its second-order lumping error of the continuum (E7's biased share put it
+#     w K / N, K / 16 here, away);
 #   the two tiers on the total fields (own weight and carriage) within 1e-9, and tier 1's (s, F, C) from the poses
 #     and reactions against tier 2's within 1e-12.
 
@@ -777,17 +782,18 @@ def test_strength_carried_force_and_couple_read_both_sides_of_the_load_exactly(f
 
 
 def _clamped_chain(load: float, step: float, a: float, length: float, n: int) -> tuple[float, float]:
-    """The clamped-clamped chain's statics: M_j = M0 + R0 x_j - P (x_j - a)+ + K H(x_j - a) at the springs, the spring
-    above a short of its torque share w K (beam.py header); the clamps hold the chain's end slope sum_j M_j l / (E I)
-    and end deflection sum_j (L - x_j) M_j l / (E I) at zero, so sum_j M_j = 0 and sum_j x_j M_j = 0 give M0, R0."""
-    x = (np.arange(n) + 0.5) * length / n
-    nodes = np.concatenate(([0.0], x, [length]))
-    k = 0
-    while k + 2 < nodes.size and nodes[k + 1] <= a:
-        k += 1
+    """The clamped-clamped chain's statics: M_j = M0 + R0 x_j - P (x_j - a)+ + K s_j at the springs, s_j the part of
+    the couple left of spring j by the engine's station share (brief M4-E16, beam.py header): with c the station
+    interval [c l, (c + 1) l] holding a (c >= 1 here, so none of it stays on the parent), 0 before spring c, 1 past it
+    and v_c = ((c + 1) l - a) / l at it; the clamps hold the chain's end slope sum_j M_j l / (E I) and end deflection
+    sum_j (L - x_j) M_j l / (E I) at zero, so sum_j M_j = 0 and sum_j x_j M_j = 0 give M0, R0."""
+    segment = length / n
+    x = (np.arange(n) + 0.5) * segment
+    c = 0
+    while c + 1 < n and (c + 1) * segment <= a:
+        c += 1
     known = -load * np.clip(x - a, 0.0, None) + step * (x > a)
-    if k + 1 <= n:
-        known[k] = known[k] - (a - nodes[k]) / (nodes[k + 1] - nodes[k]) * step
+    known[c] = known[c] - step * float(x[c] > a) + ((c + 1) * segment - a) / segment * step
     matrix = np.asarray([[n, x.sum()], [x.sum(), (x * x).sum()]])
     start, slope = np.linalg.solve(matrix, -np.asarray([known.sum(), (x * known).sum()]))
     before = float(start + slope * a)
@@ -822,7 +828,7 @@ def test_strength_clamped_carried_force_and_couple_step_by_the_couple_exactly() 
     report("clamped carried load, step", step, right - left)
     continuum = _clamped_continuum(load, step, 0.5 * length, length)
     report(
-        "clamped carried load, M(a-) (continuum; the chain is off by w K / N, the share its spring lacks)",
+        "clamped carried load, M(a-) (continuum; the chain's second-order lumping error, brief M4-E16)",
         continuum[0],
         left,
     )
@@ -839,19 +845,25 @@ def test_strength_own_weight_and_a_carried_load_on_a_clamped_member_never_read_b
     fraction: float,
 ) -> None:
     """Brief M3-I5c. The clamped-clamped bar under its own weight and the carriage (total field, nothing subtracted).
-    The chain's exact moment from the clamp at x = 0, a clean sample (no load in the stub [0, l / 2]):
-    M(x) = M(0) + R0 x + sum F_i (x - c_i)+ + F (x - s)+ - C H(x - s), with the recorded M(0) = -M_z0 and R0 = F_y0,
+    The chain's exact moment from the clamp at x = 0:
+    M(x) = M(0) + R0 x + sum F_i (x - c_i)+ + F (x - s)+ - C H(x - s), with M(0) = -M_z0 + v_0 C and R0 = F_y0: the
+    recorded start is the member's side of the clamp, and the engine leaves the couple's share v_0 C = (l - s) / l C
+    on the parent (station 0 of a clamped root) when the foot lies within the first segment length (brief M4-E16;
+    from the right every cut left of s sees C, the member's x = 0 only (1 - v_0) C), so at 0.1 L (v_0 = 0.2) the
+    clamp's moment is the recorded one plus 0.2 C and elsewhere the recorded one (no force share in the stub:
+    s > l / 2),
     each node's weight F_i =
     -rho A g span_i at its centre (lumped_beam: node j spans [(j + 1/2) l, (j + 3/2) l], the last [(N - 1/2) l, L];
     the stub's weight is the parent's) and the carriage's F, C at s as the engine applies them (in the spring sense the
     step at s is -C: the carriage's weight P offset by +e gives C = -P e and M(s+) - M(s-) = +P e). Closure: this M(L)
     equals the recorded end moment (the statics' check on every sign). M is linear between those loads, so its peak
     magnitude is at 0, L, a node centre or s-/s+. The read is the strength check's moment: the largest magnitude over
-    the end samples, the springs and the rule's reads, plus its bound (zero here). It is at or above the exact peak
-    (the peak sits at a sample or under the load; a hogging under-read of line B needs a hogging extremum strictly
-    between samples, which only a couple's jump at s makes) and above it by at most 3 w l^2 (line B's sagging
-    over-read, beam.py header). Tolerance 1e-9 of the peak: settling e^-170, rounding 2e-10 (the carried tests'
-    header)."""
+    the end samples, the springs and the rule's reads, plus its bound. It is at or above the exact peak (the peak sits
+    at a sample or under the load; a hogging under-read of line B needs a hogging extremum strictly between samples,
+    which only a couple's jump at s makes) and above it by at most 3 w l^2 (line B's sagging over-read, beam.py header)
+    plus the bound: zero at 0.3125, 0.5 and 0.77 L; at 0.1 L the clamped root's stub (o = 1: x = 0 misses v_0 C),
+    U = abs(F) x_2 / 4 + abs(C) + abs(F) l / 8 + abs(C) over [0, x_2] (beam.py header), with one read, line B.
+    Tolerance 1e-9 of the peak: settling e^-170, rounding 2e-10 (the carried tests' header)."""
     from mechsim.integrity.beam import carried_at, carried_reads
 
     member_inputs, bodies, _ = _carried_bar(True, fraction, ("clamped", "clamped"))
@@ -867,7 +879,13 @@ def test_strength_own_weight_and_a_carried_load_on_a_clamped_member_never_read_b
     at, carried_force, carried_couple = float(s[-1, 0]), float(force[-1, 0]), float(couple[-1, 0])
     centres = [(j + 1.0) * segment for j in range(n - 1)] + [(n - 0.25) * segment]
     weights = [-w * segment] * (n - 1) + [-w * segment / 2.0]
-    start, slope = -float(loads.start_moment[-1, 2]), float(loads.start_force[-1, 1])
+    station = 0
+    while station + 1 < n and (station + 1) * segment <= at:
+        station += 1
+    parent_share = 0.0
+    if station == 0:
+        parent_share = (segment - at) / segment
+    start, slope = -float(loads.start_moment[-1, 2]) + parent_share * carried_couple, float(loads.start_force[-1, 1])
 
     def exact(x: float, after: bool) -> float:
         value = start + slope * x + carried_force * max(x - at, 0.0)
@@ -884,13 +902,18 @@ def test_strength_own_weight_and_a_carried_load_on_a_clamped_member_never_read_b
     points = [exact(0.0, False), exact(section.length, True), exact(at, False), exact(at, True)]
     points = points + [exact(centre, centre > at) for centre in centres]
     peak_exact = max(abs(value) for value in points)
-    samples = np.concatenate(([start], moments[-1], [closing]))
+    samples = np.concatenate(([-float(loads.start_moment[-1, 2])], moments[-1], [closing]))
     read = max(float(np.abs(samples).max()), float(np.abs(reads.values[-1][reads.found[-1]]).max()))
     read = read + float(reads.bound[-1])
     report(f"clamped own weight and carriage at {fraction} L, read against the chain's peak", peak_exact, read)
-    assert float(reads.bound[-1]) == 0.0
+    stub = 0.0
+    if station == 0:
+        stub = abs(carried_force) * 1.5 * segment / 4.0 + abs(carried_couple)
+        stub = stub + abs(carried_force) * segment / 8.0 + abs(carried_couple)
+        assert int(reads.found[-1].sum()) == 1
+    assert float(reads.bound[-1]) == pytest.approx(stub, rel=1e-12, abs=0.0)
     assert read >= peak_exact * (1.0 - EXACT)
-    assert read - peak_exact <= 3.0 * w * segment**2 + EXACT * peak_exact
+    assert read - peak_exact <= 3.0 * w * segment**2 + stub + EXACT * peak_exact
 
 
 @pytest.mark.req("INT-005", "INT-023")
@@ -1230,9 +1253,11 @@ def test_impact_on_a_pinned_member_reads_the_mid_span_peak() -> None:
 # by its weight P = 30 N and an axial push H at that height: the engine reroutes F . y = -P and the couple
 # C = ((r_c - p) x F) . z = -d H. Statics with a step +C in the spring-sense moment at a (the convention these
 # synthetic fields use): R_0 = P b / L - C / L, M(x) = R_0 x left of a, R_0 x - P (x - a) + C right of it; the spring
-# moments and end wrenches are these exactly except the spring above a (x_4), which lacks the share w_4 C (beam.py
-# header), and the node poses are built from them (quaternion rounding 1e-13 relative). The rule reads M(a-) from the
-# clean samples x_2, x_3 and M(a+) from x_5, x_6: exact, no bound. For the 400 N push the read is P a b / L + C b / L
+# moments and end wrenches are these exactly except the spring at the hinge x_{c+1} whose tributary [c l, (c + 1) l]
+# holds a, which has the couple's station share v_c C = ((c + 1) l - a) / l C on its left where the point couple puts
+# all of C or none (brief M4-E16, beam.py header), and the node poses are built from them (quaternion rounding 1e-13
+# relative). At a = 0.2 (upper half of [x_3, x_4], c = 3) the rule reads M(a-) from the clean samples x_2, x_3 and
+# M(a+) from x_5, x_6: exact, no bound. For the 400 N push the read is P a b / L + C b / L
 # = 7.2 + 1.2 = 8.4 N m (the I5 bound read 15.875, the plain samples 7.875). Two loads of opposite sign in one segment
 # (0.225 and 0.27 m, both in [x_4, x_5]) or in neighbouring segments (0.195 and 0.24 m): the moment between them is
 # linear, so lines A and B at the two loads give the peak exactly. Bounded clusters, the read at or above the true
@@ -1251,21 +1276,21 @@ def _carried_member(
     root: str = "pinned",
     start_mz: float = 0.0,
 ) -> tuple[MemberInputs, BodyPoses]:
-    """The chain whose springs carry `moment_at` (each carried couple's missing share at the spring above its load
-    taken off, the chain's own reading), with the carried bodies at their positions and loads; two identical rows."""
+    """The chain whose springs carry `moment_at` (each carried couple's station share at the spring whose tributary
+    holds its load in place of the point couple's, the chain's own reading), with the carried bodies at their
+    positions and loads; two identical rows."""
     n = _SPRINGS
     stiffness = MODULUS * I_Z / _SEGMENT
     where = (np.arange(n) + 0.5) * _SEGMENT
     samples = moment_at(where)
-    nodes = np.concatenate(([0.0], where, [LENGTH]))
     for position, force in carried:
         a = position[0]
         couple = position[1] * -force[0]
-        k = 0
-        while k + 2 < nodes.size and nodes[k + 1] <= a:
-            k += 1
-        if k + 1 <= n:
-            samples[k] = samples[k] - (a - nodes[k]) / (nodes[k + 1] - nodes[k]) * couple
+        c = 0
+        while c + 1 < n and (c + 1) * _SEGMENT <= a:
+            c += 1
+        share = ((c + 1) * _SEGMENT - a) / _SEGMENT
+        samples[c] = samples[c] - couple * float(where[c] > a) + share * couple
     angles = np.cumsum(samples / stiffness)
     count = n + 1 + len(carried)
     first = 1
@@ -1355,6 +1380,43 @@ def test_strength_carried_couple_reads_exactly_without_a_bound(push: float) -> N
 
 
 @pytest.mark.req("INT-005", "INT-023")
+@pytest.mark.parametrize("a", [0.02, 0.17, 0.1875, 0.2, 0.21875, 0.48])
+def test_strength_carried_couple_reads_the_continuum_in_either_half_of_a_segment(a: float) -> None:
+    """Brief M4-E16b. The station share leaves one sample off, o = c + 1, the spring whose tributary [c l, (c + 1) l]
+    holds a (beam.py header): 0.17 in the lower half (x_3, X_3) = (0.15625, 0.1875) has o = k = 3, so A runs through
+    x_1, x_2 and B through x_4, x_5 (the E7 lines through x_2, x_3 would carry the off sample's v_2 C = 0.28 C);
+    0.2 in the upper half (X_3, x_4) has o = k + 1 = 4; the station 0.1875 leaves every sample clean; the hinge x_4 =
+    0.21875 has its own sample off by C / 2; 0.02 (o = 1) reads the pin's start line and 0.48 (k = N, o = N) the end's
+    line. The span is statically determinate, so every clean sample is the continuum's moment and the reads are the
+    continuum's M(a-) = P a b / L - C a / L and M(a+) = P a b / L + C b / L (step +C in these fields): lumping error
+    zero, 1e-9 relative to P a b / L for the quaternion rounding (1e-13). The strength check's moment is the larger of
+    the two (the true peak, above every sample: no bound, no note), and tier 1 agrees."""
+    from mechsim.integrity.beam import carried_reads
+
+    d, load, push = 0.02, 30.0, 400.0
+    b = LENGTH - a
+    step = d * push
+    moment_at, start_fy, end_fy = _pinned_field([(a, load, step)])
+    member_inputs, bodies = _carried_member(moment_at, start_fy, end_fy, (((a, d, 0.0), (-push, -load, 0.0)),))
+    assert member_inputs.loads is not None
+    moments = node_moments(member_inputs, bodies)[0]
+    reads = carried_reads(member_inputs, member_inputs.loads, moments, bodies)
+    left, right = float(reads.values[-1, 0]), float(reads.values[-1, 1])
+    scale = load * a * b / LENGTH
+    report(f"carried couple at {a} m, M(a-)", scale - step * a / LENGTH, left)
+    report(f"carried couple at {a} m, M(a+)", scale + step * b / LENGTH, right)
+    assert bool(reads.found[-1].all())
+    assert float(reads.bound[-1]) == 0.0
+    assert left == pytest.approx(scale - step * a / LENGTH, abs=EXACT * scale)
+    assert right == pytest.approx(scale + step * b / LENGTH, abs=EXACT * scale)
+    measured, result = _strength_moment(member_inputs, bodies)
+    true = max(abs(scale - step * a / LENGTH), abs(scale + step * b / LENGTH))
+    assert measured == pytest.approx(true, rel=EXACT)
+    assert dict(result.rows[0].detail) == {}
+    _tiers_agree(member_inputs, bodies)
+
+
+@pytest.mark.req("INT-005", "INT-023")
 @pytest.mark.parametrize(("first", "second"), [(0.225, 0.27), (0.195, 0.24)])
 def test_strength_two_opposite_loads_read_exactly_by_the_chord(first: float, second: float) -> None:
     load1, load2 = 50.0, -20.0
@@ -1404,8 +1466,8 @@ def test_strength_unresolved_clusters_read_conservatively_within_the_bound(
 
 @pytest.mark.req("INT-005", "INT-023")
 def test_strength_a_load_in_a_clamped_roots_stub_is_bounded_with_the_stub_share() -> None:
-    """k = 0 under a clamped root: no clean line left of the load; one read (line B), U = abs(F) (x_2 - 0) / 4 +
-    abs(C) + abs(F) l / 8 + abs(C) (beam.py header)."""
+    """o = 1 under a clamped root (k = 0, or a couple within the first segment length): no clean line left of the
+    load; one read (line B), U = abs(F) (x_2 - 0) / 4 + abs(C) + abs(F) l / 8 + abs(C) (beam.py header)."""
     from mechsim.integrity.beam import STUB, row_reads
 
     x = np.concatenate(([0.0], (np.arange(_SPRINGS) + 0.5) * _SEGMENT, [LENGTH]))
@@ -1416,6 +1478,42 @@ def test_strength_a_load_in_a_clamped_roots_stub_is_bounded_with_the_stub_share(
     reads, bound, causes = row_reads(x, np.zeros(x.size), 0.0, 0.0, True, _SEGMENT, [(0.01, -50.0, 1.5)])
     assert len(reads) == 2
     assert bound == 0.0
+    # Brief M4-E16b: a couple at 0.05 in (x_1, X_1) = (0.03125, 0.0625) leaves v_0 C = 0.2 C on the parent (station 0 of
+    # a clamped root), so x = 0 is not clean and o = 1: the same stub bound over [0, x_2]; a force alone there (o = 2,
+    # its shares on nodes 1 and 2) reads both sides exactly.
+    reads, bound, causes = row_reads(x, np.zeros(x.size), 0.0, 0.0, False, _SEGMENT, [(0.05, -50.0, 1.5)])
+    assert len(reads) == 1
+    assert bound == pytest.approx(50.0 * x[2] / 4.0 + 1.5 + 50.0 * _SEGMENT / 8.0 + 1.5, rel=1e-15)
+    assert causes == {STUB}
+    reads, bound, causes = row_reads(x, np.zeros(x.size), 0.0, 0.0, False, _SEGMENT, [(0.05, -50.0, 0.0)])
+    assert len(reads) == 2
+    assert bound == 0.0
+
+
+@pytest.mark.req("INT-005", "INT-023")
+def test_strength_a_force_before_a_couple_in_one_lower_half_is_one_cluster_read_from_clean_samples() -> None:
+    """Brief M4-E16b, tier 1's case of the same name in `test_integrity_party.cpp`: L = 1 m, N = 8, l = 0.125 m, a force
+    P = 120 N at 0.45 and a couple C = 9 N m at 0.48, both in the lower half of [x_4, x_5] = [0.4375, 0.5625] (X_4 =
+    0.5). The force's o = k + 1 = 5, the couple's o = c + 1 = 4 (station interval [0.375, 0.5]): o is one lower for the
+    later load, so the cluster runs from o = 4 to 5 and reads line A through x_2, x_3 at 0.45 and line B through x_6,
+    x_7 at 0.48. The chain's samples by statics (pinned span, step -C at 0.48 in these fields, R0 = P b / L + C / L):
+    the point moment everywhere but spring 3 at x_4 = 0.4375, the hinge whose tributary holds 0.48, which has the share
+    v_3 C = 0.16 C of the couple on its left where the point couple puts none. Both reads exact (1e-12 on numbers of
+    one size); a couple in a cluster of two is bounded, U = P (x_6 - x_3) / 4 + C = 120 (0.375) / 4 + 9."""
+    from mechsim.integrity.beam import COUPLED, row_reads
+
+    length, n, load, couple = 1.0, 8, 120.0, 9.0
+    segment = length / n
+    x = np.concatenate(([0.0], (np.arange(n) + 0.5) * segment, [length]))
+    start = load * (length - 0.45) / length + couple / length
+    m = start * x - load * np.clip(x - 0.45, 0.0, None) - couple * (x > 0.48)
+    m[4] = m[4] - (0.5 - 0.48) / segment * couple
+    reads, bound, causes = row_reads(x, m, 0.0, 0.0, True, segment, [(0.48, 0.0, couple), (0.45, -load, 0.0)])
+    assert len(reads) == 2
+    assert reads[0][0] == pytest.approx(start * 0.45, abs=1e-12)
+    assert reads[1][0] == pytest.approx(start * 0.48 - load * 0.03 - couple, abs=1e-12)
+    assert bound == pytest.approx(load * 0.375 / 4.0 + couple, rel=1e-12)
+    assert causes == {COUPLED}
 
 
 @pytest.mark.req("INT-004", "INT-012")

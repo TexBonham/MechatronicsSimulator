@@ -1681,12 +1681,19 @@ void MultibodyProvider::add_carried_wrenches(const Kinematics& kin, const std::v
         const Eigen::Index parent = at(model_.members, pair.output.member).parent;
         const double w_lower = pair.output.weight;
         const double w_upper = 1.0 - w_lower;
+        const double v_lower = pair.couple_weight;
+        const double v_upper = 1.0 - v_lower;
         const Eigen::Vector3d force = pair.output.force * pair.axis_y;
         const Eigen::Vector3d torque = pair.output.moment * pair.axis_z;
-        apply(pair.body_lower, pair.point_lower, w_lower * torque, w_lower * force);
-        apply(pair.body_upper, pair.point_upper, w_upper * torque, w_upper * force);
-        apply(parent, pair.point_lower, -w_lower * torque, -w_lower * force);
-        apply(parent, pair.point_upper, -w_upper * torque, -w_upper * force);
+        const Eigen::Vector3d none = Eigen::Vector3d::Zero();
+        apply(pair.body_lower, pair.point_lower, none, w_lower * force);
+        apply(pair.body_upper, pair.point_upper, none, w_upper * force);
+        apply(parent, pair.point_lower, none, -w_lower * force);
+        apply(parent, pair.point_upper, none, -w_upper * force);
+        apply(pair.couple_body_lower, pair.foot, v_lower * torque, none);
+        apply(pair.couple_body_upper, pair.foot, v_upper * torque, none);
+        apply(parent, pair.foot, -v_lower * torque, none);
+        apply(parent, pair.foot, -v_upper * torque, none);
     }
 }
 
@@ -1995,8 +2002,9 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
             const Eigen::RowVectorXd j_nodes = (w * y * point_jacobian(kin, pair.body_lower, pair.point_lower)) +
                                                ((1.0 - w) * y * point_jacobian(kin, pair.body_upper, pair.point_upper));
             const Eigen::RowVectorXd r_parent = z * angular_jacobian(kin, parent);
-            const Eigen::RowVectorXd r_nodes = (w * z * angular_jacobian(kin, pair.body_lower)) +
-                                               ((1.0 - w) * z * angular_jacobian(kin, pair.body_upper));
+            const double v = pair.couple_weight;
+            const Eigen::RowVectorXd r_nodes = (v * z * angular_jacobian(kin, pair.couple_body_lower)) +
+                                               ((1.0 - v) * z * angular_jacobian(kin, pair.couple_body_upper));
             double carried_mass = 0.0;
             double spin = 0.0;
             Eigen::RowVectorXd j_carried = Eigen::RowVectorXd::Zero(nv_);
@@ -2398,10 +2406,23 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
         return (wi * wj * matrix(ki, kj)) + (wi * (1.0 - wj) * matrix(ki, kj + 1)) +
                ((1.0 - wi) * wj * matrix(ki + 1, kj)) + ((1.0 - wi) * (1.0 - wj) * matrix(ki + 1, kj + 1));
     };
+    const auto weighted_moment = [](const Eigen::MatrixXd& matrix, const CarriedPair& i, const CarriedPair& j) {
+        const Eigen::Index ki = i.output.node;
+        const Eigen::Index cj = j.couple_node;
+        const double wi = i.output.weight;
+        const double vj = j.couple_weight;
+        return (wi * vj * matrix(ki, cj)) + (wi * (1.0 - vj) * matrix(ki, cj + 1)) +
+               ((1.0 - wi) * vj * matrix(ki + 1, cj)) + ((1.0 - wi) * (1.0 - vj) * matrix(ki + 1, cj + 1));
+    };
     const auto at_node = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
         const Eigen::Index kj = j.output.node;
         const double wj = j.output.weight;
         return (wj * matrix(a, kj)) + ((1.0 - wj) * matrix(a, kj + 1));
+    };
+    const auto at_node_moment = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
+        const Eigen::Index cj = j.couple_node;
+        const double vj = j.couple_weight;
+        return (vj * matrix(a, cj)) + ((1.0 - vj) * matrix(a, cj + 1));
     };
     for (Eigen::Index i = 0; i < count(pairs.size()); ++i) {
         const CarriedPair& pair = at(pairs, i);
@@ -2417,9 +2438,10 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
             ((1.0 - w) * y *
              (point_jacobian(kin, pair.body_upper, pair.point_upper) -
               point_jacobian(kin, beam.parent, pair.point_upper)));
+        const double v = pair.couple_weight;
         const Eigen::RowVectorXd lever_moment =
-            z * ((w * angular_jacobian(kin, pair.body_lower)) + ((1.0 - w) * angular_jacobian(kin, pair.body_upper)) -
-                 angular_jacobian(kin, beam.parent));
+            z * ((v * angular_jacobian(kin, pair.couple_body_lower)) +
+                 ((1.0 - v) * angular_jacobian(kin, pair.couple_body_upper)) - angular_jacobian(kin, beam.parent));
         running.carried_work +=
             h * ((pair.output.force * lever_force.dot(after.v)) + (pair.output.moment * lever_moment.dot(after.v)));
         running.carried_force = std::max(running.carried_force, std::abs(pair.output.force));
@@ -2433,7 +2455,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                 continue;
             }
             carried += (weighted(compliance.force, pair, other) * other.output.force) +
-                       (weighted(compliance.moment, pair, other) * other.output.moment);
+                       (weighted_moment(compliance.moment, pair, other) * other.output.moment);
         }
         running.quasi_static_deflection = std::max(running.quasi_static_deflection, std::abs(own_weight + carried));
         running.static_floor = std::max(running.static_floor, at(carried_travel_floor_, i));
@@ -2463,7 +2485,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                     continue;
                 }
                 carried += (at_node(compliance.force, a, other) * other.output.force) +
-                           (at_node(compliance.moment, a, other) * other.output.moment);
+                           (at_node_moment(compliance.moment, a, other) * other.output.moment);
             }
             running.relative_deflection =
                 std::max(running.relative_deflection, std::abs(at(deflection, a) - compliance.gravity[a]));
