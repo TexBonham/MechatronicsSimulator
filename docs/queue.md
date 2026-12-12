@@ -24,8 +24,12 @@ wall, socket calls 25 to 120 microseconds, a full gantry tick 3.2 to 3.8 ms, the
 emulated predicted at 7.5 to 12.5 minutes against the 60-minute job, so no batching lever; the licence record (MIT,
 Antmicro), the client vendored, the include rule) and Part B 851c285 (the runtime's lifecycle, start-up script with the
 seed first, load checks, lockstep, the time, startup and one-tick checks, board flags, freeze, reset, brownout;
-CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, `m4-r2b.md`): the client's failure modes
-(ruling 19), the pin map with a callback barrier, buses and frames, wiring and CTL-022. For the owner: ADR 0019
+CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, 383K, cap): the client patched (ruling 19: errors returned, receive timeouts,
+`MSG_NOSIGNAL`; killed, closed and stalled Renode each a `ControllerError` with the host alive and no orphan) and Part C,
+the pin map with a callback barrier (CTL-034, CTL-035); found: the encoder wrap crash (ruling 22), the ADC at whole
+millivolts (within 10 codes at 16 bits), UART receive paced by the baud rate; R2's Renode tests now skip without Renode.
+R2c (fresh, `m4-r2c.md`, on R2's branch with landing 4 merged, aef0922): ruling 22, Part D (buses, frames), Part E
+(wiring, CTL-022, G1 to G4 emulated against native). Parts A to C in review (Fable, `review-m4-r2.md`). For the owner: ADR 0019
 decision 6's measured row (proposed by R2). Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
 a burst of at least 40 kHz, margin 75 microseconds at 64 kHz; the reviewer confirms the writer); the copied MIT
 platform file's notice at the licence gate; no SVD vendored (none ships with Renode, the one found has no licence
@@ -374,6 +378,7 @@ Briefs of record in `docs/briefs/round-07/`.
 | 19 | R2: the pinned External Control socket client calls `exit(EXIT_FAILURE)` on a socket error, blocks forever on a clean close and sends without `MSG_NOSIGNAL`, so a lost Renode kills or hangs the host process (invariant 7); options: patch the client, or a helper process per run | Patch the vendored client locally, minimally (an error return, receive timeouts, `MSG_NOSIGNAL`), the patch file and each change listed beside the licence record; each failure mode tested as a `ControllerError` (R2b) | planned default; the owner confirms the deviation from ADR 0019 decision 5 (vendored unchanged) at the gate |
 | 20 | K3 review: the canonical coupling digest (`canonical.cpp`, the Python oracle) leaves out every bus and frame field of the pin inputs and outputs, so REC-028's run-twice coverage of the co-simulation traffic is not met for buses and frames | Add the fields to both canonical forms now (K3c), regenerating the 99 gantry baseline digests with no measured value moving; the canonical form's change goes to the owner at the gate | planned default; for the owner |
 | 21 | E12b2 re-review: taut-throughout ropes on the tier break ADR 0017's elastic energy class when a light node turns within a step (6.5e-7 of E_0 at 1 ms on a kicked swing against 1e-9; one committed taut-to-taut step of 1.5 to 2.0 percent of E_0 before the refusal) | Taut-throughout ropes stay carried on the tier with the finding recorded (U37, not met, open); E12c publishes an approximation line for a rope on the tier; the owner chooses at the gate: a stated bound, iterating the smooth class (removes the rise in the writer's probe), or every rope on the default tier until E12's gate. No case runs on the tier until E12c | planned default; for the owner |
+| 22 | R2b: Renode 1.17.1's STM32 timer throws when an encoder count goes below 0 or past the auto-reload, ending Renode and the run; the H7 board layer starts its counters at 0, so the gantry's first homing move would end an emulated run | The board layer starts its encoder timers at mid-scale (0x8000): the deltas it reports are unchanged; +-32767 counts is +-0.55 m at 60000 counts per metre against 0.5 m of travel; a count past the range still ends the run by name (R2c) | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
