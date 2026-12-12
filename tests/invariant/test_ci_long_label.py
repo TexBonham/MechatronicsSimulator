@@ -13,7 +13,7 @@ from ruamel.yaml import YAML
 from mechsim.testing.schema import ROOT
 
 ENGINE = ROOT / "core" / "engine"
-WORKFLOWS = ("cpp", "python", "firmware")
+WORKFLOWS = ("cpp", "python", "firmware", "emulated")
 WINDOWS_DEBUG = 'ctest --preset windows-debug -LE "reference|long" --parallel 4'
 
 

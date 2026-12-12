@@ -210,6 +210,18 @@ renode_error_t *renode_disconnect(renode_t **renode);
 renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking);
 
 /**
+ * @brief The use of the process-wide callback table (mechsim patch 0002).
+ *
+ * Every connection's callbacks share one table, guarded by a mutex. A connection's entries are released when
+ * renode_disconnect() or renode_disconnect_ex() closes it; a registration while every entry is held returns an
+ * `ERR_FATAL` error, as in the release.
+ *
+ * @param[out] in_use - the entries held by open connections
+ * @param[out] capacity - the table's size
+ */
+void renode_callback_table_usage(int32_t *in_use, int32_t *capacity);
+
+/**
  * @brief The function running a Renode script, such as a `.resc` file, which can create machines.
  *
  * The function returns after the script has run. A relative path is looked up in the working directory of Renode

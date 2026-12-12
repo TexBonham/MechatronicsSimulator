@@ -33,6 +33,7 @@
 
 #include "mechsim/signals/component_base.hpp"
 #include "mechsim_board.h"
+#include "callback_table.hpp"
 #include "renode_api.h"
 #include "step_tally.hpp"
 
@@ -1901,6 +1902,12 @@ std::uint64_t RenodeControllerRuntime::virtual_time_us() const {
         throw ControllerError("virtual_time_us() before load()");
     }
     return session_->now_us();
+}
+
+detail::CallbackTableUse detail::renode_callback_table_use() {
+    CallbackTableUse use;
+    renode_callback_table_usage(&use.in_use, &use.capacity);
+    return use;
 }
 
 std::int64_t RenodeControllerRuntime::renode_pid() const noexcept {
