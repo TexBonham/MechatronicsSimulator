@@ -9,7 +9,7 @@ Renode version pinned in `tools/renode.lock` (1.17.1).
 | `models/` | The two peripheral models in C#, compiled by Renode at load (Renode's scripted peripheral is a bus peripheral only); register layouts in each file's header comment |
 | `smoke/` | Overlay feasibility check (ADR 0019 decision 0): test firmware, client, `run_feasibility.sh <renode dir> <client source dir>`; not run by CI (R3 adds the job). Results: `docs/briefs/round-07/report-r1-feasibility.md` |
 | SVD | Not here: the Renode release ships none; ST's STM32H753 SVD carries no licence notice where it was found (follow-up) |
-| `chip.yaml` | Follow-up: written against brief K1's schema when K1 lands |
+| `chip.yaml` | The chip file on K1's schema (`chips/README.md`): the pins below, one mode each, with their Renode handles; I2C1 with its 1 MHz limit; the platform and overlay; status `placeholder` until the SVD lands. Check: `uv run python -m mechsim.design.chip --validate chips/stm32h7/chip.yaml` |
 
 ## Pin assignment (board layer `firmware/board/stm32h7/`)
 
@@ -31,10 +31,12 @@ External Control client takes is R2's to confirm).
 | `adc_sample[0..3]` | PC0 to PC3 | adc_input | ADC1 INP10 to INP13, 16-bit | `adcM1S2` channel 10 to 13 |
 | `adc_sample[4..15]` | none | | | read 0 |
 | `uart_tx`, `uart_rx` | PA9, PA10 | uart_tx, uart_rx, AF7 | USART1 | `usart1`; TDR 0x40011028 |
-| I2C bus (R1b, header 3.0) | PB8 SCL, PB9 SDA | AF4 | I2C1 | `i2c1`, target `mechsimI2CTarget` |
-| HX711 frame (R1b, header 3.0) | PE2 PD_SCK, PE3 DOUT | GPIO out, in | GPIOE | `mechsimHx711` input 0, output 0 |
+| bus `MECHSIM_H7_I2C_BUS` (default 0; FW-050, FW-051) | PB8 SCL, PB9 SDA | i2c_scl, i2c_sda, AF4, open drain | I2C1, at most 1 MHz (Fast-mode Plus), built at `MECHSIM_H7_I2C_HZ` (default 400 kHz) | `mechsimI2CTarget` (on `i2c1`) |
+| frame channel `MECHSIM_H7_FRAME_CHANNEL` (default 0; FW-052) | PE2 PD_SCK, PE3 DOUT | digital_output, digital_input | GPIOE, BSRR and IDR | `mechsimHx711` input 0 (PD_SCK), output 0 (DOUT) |
 
-The encoder pins each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
+A counter pin's handle in `chip.yaml` is the GPIO port and line the runtime drives, which the platform routes to the
+timer (`chips/README.md` describes it as the timer and 0 or 1; R2 confirms which the client needs). The encoder pins
+each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
 TIM5, so TIM2 uses PA15 and PB3). The counter is 16-bit on every encoder timer (ARR 0xFFFF; `counter_bits` 16). Pins
 the reference platform already uses are avoided: LEDs PD13 to PD15, PB1, PB4, PC7, PC8; buttons PG7 to PG10.
 
