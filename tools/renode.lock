@@ -1,0 +1,11 @@
+# Pinned Renode release for emulated-controller mode (ADR 0019 decisions 1 and 7). Created by brief R1 (round 7);
+# owned by brief R2 from then on. CI and the runtime check the version; the archive's SHA-256 is checked on download.
+version = "1.17.1"
+build = "1.17.1+20261123gite91f8232b"
+url = "https://builds.renode.io/renode-1.17.1.linux-portable.tar.gz"
+sha256 = "ac94177678f0ad8f76f0a95bb1b8ad666b448d9a71545b1a06c80b3a847f8d9c"
+size_bytes = 72753449
+# The same release's sources, for the External Control client (tools/external_control_client).
+source_url = "https://builds.renode.io/renode_1.17.1_source.tar.xz"
+source_sha256 = "e361d45b7e7ffa68f714b5bccacd40709896c617cf037540cad3f6ae5fa25a81"
+source_size_bytes = 375889076

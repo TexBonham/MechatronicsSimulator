@@ -1,0 +1,12 @@
+// Mechsim overlay on platforms/boards/stm32h7_renode_reference_platform.repl (ADR 0019 decisions 0 and 3).
+// Load models/MechsimI2CTarget.cs and models/MechsimHX711.cs with the monitor's include before this file.
+// Both regions sit at 0x5F000000, an address the H7 memory map leaves reserved and no firmware uses.
+
+mechsimI2CTarget: Mechsim.I2CTarget @ sysbus <0x5F000000, +0x1000>
+    controller: i2c1
+
+mechsimHx711: Mechsim.HX711FrameSource @ sysbus <0x5F001000, +0x100>
+    -> gpioPortE@3
+
+gpioPortE:
+    2 -> mechsimHx711@0
