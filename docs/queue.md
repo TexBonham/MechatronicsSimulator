@@ -42,8 +42,14 @@ tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling
 4736355 and c7f3789, 439K): Part C (E10's loss on the tier: a capped stop row, at most one re-solve per step, a
 slip-offset defect in `evaluate_forces` fixed; tier bounds proposed for U29 to U33, T4) and Part D (carried joints on
 fixed parents; moving parents refused by name: the lagged load is a negative damping the tier cannot offset), D3
-handed off; oracle 8 bit-identical; core 676 of 676. In review (Fable, `review-m4-e12b2.md`; Sonnet audit beside it);
-then E12c.
+handed off; oracle 8 bit-identical; core 676 of 676. Review (Fable, 249K): accept with fixes. Blocker:
+an oblique slack-to-taut rope transition blows up on the tier with no error (U23's rope with 0.5 m/s sideways: 2e12 J
+from 10 J; the ADR's oracle 7 is a vertical drop, met). Majors: a first step's efficiency re-solve reuses a stale start
+(a permanent rate shortfall; the reviewer's three-line fix makes U29 exact), and no oracle can see Part D's momentum
+form (D3 to build, sized to see it). The default tier confirmed bit-identical against f37391a's engine on four
+fixtures. B3's 0.855 derived (the straight start's transverse modes). Audit (Sonnet, 64K): two minors. Fix round
+(fresh, `m4-e12b2-fix.md`) in flight; its fallback for the rope blocker is ADR 0017's own rule (a rope transition on
+the tier ends the run by name; rope-transition cases stay on the default tier). Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036

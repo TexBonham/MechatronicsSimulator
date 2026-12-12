@@ -47,3 +47,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2 brief (`round-07/m4-r2.md`), ADR 0019 decisions read | inline | ~30K | |
 | 2026-12-12 | E12b2b Parts C and D, loss and carried joints on the tier (`m4-e12b2b.md`; 4736355, c7f3789) | module-writer (fresh) | 439K | 123 calls; D3 handed off |
 | 2026-12-12 | E12b2 review brief (`round-07/review-m4-e12b2.md`) | inline | ~8K | |
+| 2026-12-12 | E12b2 review: accept with fixes; blocker, the oblique rope transition | Fable review | 249K | 33 calls |
+| 2026-12-12 | E12b2 invariant audit: two minors | invariant-auditor (Sonnet) | 64K | 12 calls |
+| 2026-12-12 | E12b2 fix brief (`round-07/m4-e12b2-fix.md`) | inline | ~12K | fresh writer |
