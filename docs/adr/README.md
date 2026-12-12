@@ -21,10 +21,10 @@ Decisions log.
 | [0013](0013-own-engine-integrator.md) | Own-engine integrator | Accepted; later tier opened by ADR 0017 (2026-12-08) | P2 (own-engine half) |
 | [0014](0014-mujoco-bridge-split.md) | MuJoCo bridge split: Python translation, C++ stepping | Accepted; MuJoCo half retired 2026-11-15 | refines R-11, ADR 0004 |
 | [0015](0015-facade-protocol.md) | Facade protocol: JSON over WebSocket, binary series frames | Accepted | R-16 (protocol), FAC-018 to FAC-020 |
-| [0016](0016-rope-model.md) | Rope model: lumped chain with unilateral tension, slack, length change and snap | Proposed | P4; round 5 ruling 2 |
-| [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces and loop rows, backward Euler impulse for unilateral ones, selected per run | Proposed | round 5 ruling 21; M4-6 |
-| [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Proposed | round 4 ruling 2; M4-4 |
-| [0019](0019-renode-transport.md) | Renode transport: External Control C client from a per-run Renode child process, kernel-owned lockstep, pin map, faults, Linux-only CI | Proposed (owner reviews) | C6; M4-3 |
+| [0016](0016-rope-model.md) | Rope model: lumped chain with unilateral tension, slack, length change and snap | Accepted (owner 2026-12-12) | P4; round 5 ruling 2 |
+| [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces and loop rows, backward Euler impulse for unilateral ones, selected per run | Accepted (owner 2026-12-12); amended 2026-12-12 (ruling 35) | round 5 ruling 21; M4-6 |
+| [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Accepted (owner 2026-12-12) | round 4 ruling 2; M4-4 |
+| [0019](0019-renode-transport.md) | Renode transport: External Control C client from a per-run Renode child process, kernel-owned lockstep, pin map, faults, Linux-only CI | Accepted (owner 2026-12-12; the H7 part) | C6; M4-3 |
 
 To add an ADR, copy `0000-template.md` to the next free number with a short slug and fill every section. Add a row to
 the table above and a row to the Decisions log in the architecture doc, marking "Changes doc" Yes where the ADR

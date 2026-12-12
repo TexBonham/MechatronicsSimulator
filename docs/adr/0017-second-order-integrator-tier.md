@@ -1,7 +1,7 @@
 # ADR 0017: Second-order integrator tier
 
 Date: 2026-12-08
-Status: Proposed (owner reviews; round 6 plan ruling 5)
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35)
 Closes rulings: round 5 ruling 21 (the scoped milestone 4 item), M4-6 (second-order tier); opens ADR 0013's reserved
 "Later tier"
 Supersedes: none (adds a tier beside ADR 0013 option A, which stays the default; invariant 6)
@@ -110,7 +110,7 @@ that solve is coupled with a backward Euler impulse for the unilateral elements.
 | Bilateral rows (loop closures and every always-active row) | Inside the smooth solve at the end state, multipliers weighted like the other forces (Arnold and Bruls 2007): S da + (1 - alpha_f) J(q_p)^T lambda = -r, J(q_p) beta h^2 da = -phi(q_p); then the post-step position projection, then a velocity projection onto J v = 0 in the mass metric (both as today). The saddle-point system is symmetric with S symmetric; it is solved through the Schur complement J S^-1 J^T that the block solver already forms. Carried: `a` and lambda. Measured: distance-row pendulum above; four-bar energy rise second order (Comparison). Without the weighting (the multiplier unweighted, old constraint force carried in `a`) the distance-row pendulum loses 6.4e-2 of its amplitude at 1 ms and 3.3e-2 at 0.5 ms [loopvar.py] |
 | Bias without a Jacobian | S carries no bias Jacobian, so it stays symmetric and needs no finite differences. A bias mode of frequency omega_b (x_b = omega_b h) then lags. Its loss per period is pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3] x_b^3, (pi / 3) x_b^3 at rho_inf 0.5. Its spectral radius first exceeds 1 at x_b 1.31 at rho_inf 0, 0.5 (1.245 at 0.6). Checked against the amplification matrix at x_b 0.01 to 0.3: 1.047e-6 against 1.047e-6 at 0.01, 2.667e-2 against 2.827e-2 at 0.3 [lag.py]. Rule: an approximation line where the formula's loss per period exceeds 1e-3 (x_b above 0.0985 at rho_inf 0.5, 0.107 at 0.6); refusal (InvalidConfigError) above half the stability bound (x_b 0.655 at 0.5, 0.62 at 0.6). The gravity part is read at the start pose from the eigenvalues of M^-1 dg/dq over the tree coordinates. It misses gravity modes closed through a loop, which live on the constrained manifold, and pose changes during the run; the velocity part (h times the largest joint angular rate) is published at the run's end and flagged by the same loss formula |
 | Unilateral elements | Soft contact, joint limits, the screw lock row, and rope segments whose state differs between the start and the end of the step (transitions). Each is first order and L-stable at the step's end, its active set read from the end state and re-solved until two agree (ENG-047's rule and cap; a damper only in a step that starts active, a two-cycle keeps the spring alone, ruling 89) |
-| Coupled solve (steps with an active unilateral element) | Unknowns: the smooth da and the unilateral impulse dv. Positions: q_{n+1} = q_p + beta h^2 da + h dv + P (q_n + h v_s - q_s), with P the mass-metric projection onto the active normals. Along an active normal the position is therefore backward Euler's q_n + h v_{n+1}; elsewhere it is Newmark's. Velocities: v_{n+1} = v_p + gamma h da + dv. The smooth balance sees the end state through K and D; the impulse M dv = h F_u(q_{n+1}, v_{n+1}) is linearised. One linear system: a dense LU on the active rows' Schur complement over the smooth LLT. `a` = a_n + da, never dv. Rigid limits and the lock row are the stiff limit of the same rule: row target s v >= -max(gap, 0) / h on the backward Euler normal position, so the landing is on the bound with no projection |
+| Coupled solve (steps with an active unilateral element) | Unknowns: the smooth da and the unilateral impulse dv. Positions: q_{n+1} = q_p + beta h^2 da + h dv + P (q_n + h v_s - q_s), with P the mass-metric projection onto every active row, friction rows included (amended 2026-12-12). Along an active row the position is therefore backward Euler's q_n + h v_{n+1}; elsewhere it is Newmark's. Velocities: v_{n+1} = v_p + gamma h da + dv. The smooth balance sees the end state through K and D; the impulse M dv = h F_u(q_{n+1}, v_{n+1}) is linearised. One linear system: a dense LU on the active rows' Schur complement over the smooth LLT. `a` = a_n + da, never dv. Rigid limits and the lock row are the stiff limit of the same rule: row target s v >= -max(gap, 0) / h on the backward Euler normal position, so the landing is on the bound with no projection |
 | Why coupled, not split | A split (smooth solve, then a separate correction) gains energy when a stiff smooth spring couples to a body in contact: a two-body drop (smooth spring x_s 0.1 to 100 on a contact at x_c 1 to 100) rises to 3.0e3 times 2 m g H with the correction's matrix holding the smooth stiffness, 3.7e3 without; coupled, 0 [contact2.py] |
 | Rest on soft contact (finding 2) | With the backward Euler normal position, a body at rest on soft contact stays at v = 0 with the spring carrying its full weight: one coordinate exactly 0 and 1.000000; two coordinates (a 30 degree incline held by a horizontal spring) max v 3.3e-13 h g from a static start, load 1.000000 [final.py]. The earlier position share h dv left v = -h g / 2 at rest |
 | Rope taut set on the tier | Segments taut at both the start and the end are smooth (in S), so the swing through the geometric stiffness keeps second order; transitions are unilateral (above). Measured on one coordinate only (check17g.py); the multibody gate is E12's rope-transition oracle |
@@ -142,6 +142,15 @@ that solve is coupled with a backward Euler impulse for the unilateral elements.
   first-order contact and limits (as on the default tier).
 - Determinism (invariant 4): fixed operation sequence, no convergence loop beyond the existing capped constraint and
   taut-set solves and E10's single re-solve.
+
+## Amendment 2026-12-12: positions projected over every active row (round 6 ruling 35)
+
+The E12b review found that with the projection onto the active normals alone a friction-held body drifts by
+-h a / 2 per step, because only the normal rows took the backward Euler position. The Coupled solve row's
+projection P therefore runs over every active row, friction rows included. In the same fix round a Free joint's
+linear velocity is carried in the step frame (the body frame at t_n) for the whole step, with the transport term
+added to the force and one configuration update from q_n. Owner confirmed at the round 6 gate, 2026-12-12; brief
+E12b-fix, `docs/queue.md` round 6 ruling 35.
 
 ## Open items
 - What was run on one or two coordinates only: rope transitions under the coupled rule (one coordinate); soft-contact
