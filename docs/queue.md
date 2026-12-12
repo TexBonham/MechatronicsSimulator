@@ -41,8 +41,17 @@ firmware's first tick, CTL-029); CTL-022 (G1 twice emulated, byte-identical); CT
 passes in both modes, the differences 1 ms (G2, G3, G4: the startup hold delays a command sent at 0 s by one tick) and
 3.5e-8 m (G3's lift travel); the four emulated in 333 s against R2's predicted 450 to 750 s; the kernel time in
 `ControllerError` (CTL-019). For the owner: CTL-015's tolerance; the one-tick startup hold; ADR 0019 edits (the startup
-hold, the image settings as cache variables, the measured 333 s, Renode ignoring the USART FIFO enable). R2c and R2d in
-review (Fable, `review-m4-r2cd.md`; a Sonnet audit of the whole R2 series beside it). Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
+hold, the image settings as cache variables, the measured 333 s, Renode ignoring the USART FIFO enable). Review of R2c and R2d
+(Fable, 220K): accept with fixes, no defect in the runtime, the signal layer or the wiring (28 of 28 Renode tests with
+the images built; G2 emulated twice byte-identical); three text fixes applied by the coordinator on landing 6
+(8062f3c: CTL-015's pin-output half a strict stub owed to the owner's tolerance; CTL-024 I2C only, SPI refused;
+`frame_word` carries the pending HX711 word in a native run). Audit (Sonnet, 36K): no finding. Landing 6
+(`wip/07-land6` = round head + R2 to R2d + the fixes): lint set, mypy, firmware host 140 of 140; CI running. For R3:
+the ctest label `-L renode` (names do not contain it), a C++ `MECHSIM_REQUIRE_RENODE` or a fail-on-skip rule, the
+`stm32h7` test preset missing for `locked_build.sh firmware stm32h7`, arm-none-eabi and ninja on the runner, G2 run
+twice in the job, an assertion that the archive's `controller_mode` is emulated, the client's callback table. For the
+owner: the chip-specific constants in `core_wiring.py` (Renode names, the H7 machine and vector offset, the `MECHSIM_H7_*`
+settings): a second chip would need code, against invariant 3; acceptable for milestone 4 if recorded. Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
 wrong after a reset in two of four quadrature phases (fix: reset the phase), the Renode test target and the probe
 firmware not building on Windows; the patch reverses byte for byte; ruling 18 holds with about four times headroom
 (step callbacks cost nothing measurable). For R3 and the owner: the client's process-wide callback table (never
