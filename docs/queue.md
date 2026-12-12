@@ -38,8 +38,12 @@ cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minor
 major shown to fail on a mutant. Landing 2 (`wip/07-land2` f37391a = landing 1 + E12b): CI green on all nine jobs, merged.
 E12b2 (`wip/07-e12b2` 1df7841, 437K, cap): Parts A (air drag) and B (ropes) on the tier, oracles met (the rope drop
 gate's largest rise 4.9e-16 of E_0 over 24 runs; the taut swing's period error falling by 4 per halving; the default
-tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling 17. E12b2b (fresh, `m4-e12b2b.md`):
-Parts C (E10's loss) and D (carried joints); E12b2's review covers A to D; then E12c.
+tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling 17. E12b2b (fresh, `m4-e12b2b.md`,
+4736355 and c7f3789, 439K): Part C (E10's loss on the tier: a capped stop row, at most one re-solve per step, a
+slip-offset defect in `evaluate_forces` fixed; tier bounds proposed for U29 to U33, T4) and Part D (carried joints on
+fixed parents; moving parents refused by name: the lagged load is a negative damping the tier cannot offset), D3
+handed off; oracle 8 bit-identical; core 676 of 676. In review (Fable, `review-m4-e12b2.md`; Sonnet audit beside it);
+then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036

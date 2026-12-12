@@ -45,3 +45,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b2 Parts A and B, drag and ropes on the tier (`m4-e12b2.md`, 1df7841) | module-writer | 437K | 124 calls; cap, handoff |
 | 2026-12-12 | K3 merge of landing 3; briefs K3b, E12b2b | inline | ~15K | |
 | 2026-12-12 | R2 brief (`round-07/m4-r2.md`), ADR 0019 decisions read | inline | ~30K | |
+| 2026-12-12 | E12b2b Parts C and D, loss and carried joints on the tier (`m4-e12b2b.md`; 4736355, c7f3789) | module-writer (fresh) | 439K | 123 calls; D3 handed off |
+| 2026-12-12 | E12b2 review brief (`round-07/review-m4-e12b2.md`) | inline | ~8K | |
