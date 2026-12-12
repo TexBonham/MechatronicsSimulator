@@ -97,3 +97,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K4c re-review (resumed): accept, two rulings | Fable review | 237K | 18 calls; resume of a probe-heavy transcript |
 | 2026-12-12 | Landing 8 built (K4 series on landing 6; README and baseline conflicts) | inline | ~20K | |
 | 2026-12-12 | K4b and K4c invariant audit: no finding | invariant-auditor (Sonnet) | 39K | 8 calls |
+| 2026-12-12 | E12c review: accept with fixes (sanitizer build, four untested behaviours) | Fable review | 232K | 70 calls |
+| 2026-12-12 | E12c fix brief (`round-07/m4-e12c-fix.md`) | inline | ~8K | fresh writer |
+| 2026-12-12 | R3b: the R3 review's fixes (8cbac2e) | module-writer (fresh, Opus) | 224K | 56 calls |
+| 2026-12-12 | R3b close-test fix (48a56c5), landing 7 rebuilt (c41e8cf) | inline | ~10K | |
