@@ -68,3 +68,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2c brief, R2 review brief, R2 branch merge of landing 4 | inline | ~15K | |
 | 2026-12-12 | Landing 5: Windows C4459 fix (bc0c6d8) | inline | ~5K | MSVC flags a parameter hiding a global; g++ and clang do not |
 | 2026-12-12 | R2 Parts A to C review: accept with fixes (three majors folded into R2c) | Fable review | 247K | 46 calls |
+| 2026-12-12 | K4 anti-sway policy (`m4-k4.md`; 747d318, 8f58383, 55cd45a) | firmware-builder (Opus) | 417K | 124 calls |
+| 2026-12-12 | K4 review brief (`round-07/review-m4-k4.md`) | inline | ~8K | |

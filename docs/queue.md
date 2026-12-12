@@ -129,7 +129,15 @@ equal on every dataset with noise on; the digest's bus and frame fields (ruling 
 and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
 run-twice counts asserted within five sigma; minors. Re-review (fresh, 109K): accept. Landing 4 (`wip/07-land4` e2c76ef = round head +
 K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI green on all nine jobs; merged.
-K4 (`m4-k4.md`, `wip/07-k4` from landing 4) in flight: the anti-sway policy, predicted first (saturated rate feedback
+K4 done (`wip/07-k4` 747d318, 8f58383, 55cd45a; 417K): the prediction committed first (L 0.37 m, gain L omega_0 for
+zeta 0.5, the Coulomb decrement and a linear tail; theta_0 measured on G12: x 0.0124, y 0.0052, E-stop 0.0477 rad; the
+x settle predicted 0.145 s); measured: G12 `move_settle_x` 5.159 s (fail) to 0 s, back in the band about 0.2 s after
+arrival (formula 0.21 s); ACC-026 split, the move half converted with FW-033, the E-stop half a strict expected failure
+(the rail cut: the swing keeps only the scheme's loss, about 1232 s; a gantry-team row); two deviations recorded (rate
+feedback only after each axis's profile ends; a hold hand-over for G16); the baseline regenerated, one status change.
+One acceptance failure left: G7's efficiency-loss share now 0.0648 against ruling 20's recorded 0.052 plus or minus
+0.01 (the policy moves the cart after G7's moves): to re-derive spec first. In review (Fable, `review-m4-k4.md`; Sonnet
+audit beside it). The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
 Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
