@@ -515,18 +515,15 @@ TEST_CASE("drag: the static start holds a body against a steady wind", "[ENG-053
     CHECK(solve(0.0) == 0.0);
 }
 
-TEST_CASE("drag: the second-order tier refuses drag by name", "[ENG-053][ENG-055]") {
+TEST_CASE("drag: the second-order tier carries a body's drag (brief M4-E12b2)", "[ENG-053][ENG-055]") {
+    // The refusal of brief M4-E12a is lifted for bodies; the tier's drag oracles are in
+    // test_generalized_alpha_elements.cpp.
     const MultibodyProvider provider(point_model(1.0, area_drag(1.0, 0.1)));
     StepConfig config;
     config.scheme = IntegratorScheme::GeneralizedAlpha;
     config.rho_inf = 0.5;
-    try {
-        static_cast<void>(mechsim::engine::make_integrator(config, provider));
-        FAIL("no InvalidConfigError for drag on the tier");
-    } catch (const InvalidConfigError& error) {
-        CAPTURE(error.cause());
-        CHECK(error.cause().find("air drag of body 0: bob") != std::string::npos);
-    }
+    CHECK(provider.unilateral_elements().empty());
+    CHECK_NOTHROW(mechsim::engine::make_integrator(config, provider));
 }
 
 TEST_CASE("energy: with drag and no drive or input the energy never rises", "[ENG-053]") {

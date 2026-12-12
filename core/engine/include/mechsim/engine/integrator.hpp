@@ -134,6 +134,7 @@ public:
 
     struct Carried {
         bool valid = false;
+        bool fresh = false;  // from the start rule this step (no class-change force applies)
         State state;
         Eigen::VectorXd acceleration;
         Eigen::VectorXd multipliers;

@@ -10,7 +10,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `state.hpp` | `State { q; v; t }` |
 | `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
-| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5) |
+| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes, class_changes }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5, E12b2) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
@@ -34,7 +34,7 @@ that does not forward it factors again), `project(q, v) -> drift` (0),
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
 `static_start_applied(state)` (false); E12b: `evaluate_smooth` (evaluate), `unilateral_rows` (none),
-`unilateral_pass_cap()` (50), `record_unilateral` (no-op); E12b-fix: `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
+`unilateral_pass_cap()` (50), `record_unilateral` (no-op); E12b2: `smooth_class_changed(start)` (false); E12b-fix: `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
 z = 0; the provider fills B = blkdiag(I, R_n^T R) and z = (0, omega x v_b) for Free joints) and
 `step_frame_positions(q_n, increment, q)` (no-op; Free joints from q_n: p_n + R_n Delta_lin, R_n exp(Delta_ang)).
 
@@ -65,7 +65,7 @@ Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `pro
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. An element the tier does not carry yet (rope, efficiency below one, carried joint, air drag:
+row's lambda drops. An element the tier does not carry yet (efficiency below one, carried joint:
 `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
@@ -86,6 +86,11 @@ step whose accepted set has an active row takes one more `evaluate_forces` at th
 solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
 E12b-fix3: `factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
 is read again after the correction and a changed set continues the loop (later passes corrected), same cap.
+E12b2: ropes (`tier_rope_classes`: smooth = taut at the start, in step()'s end set and not held; every other segment a
+row g = -n^T (J_b - J_a), c = 1 / (h^2 k), b = (d - l) / h, key 5 << 40 + (r << 20) + s; `tier_evaluate` swaps the
+smooth set into the mutable `rope_set_` around evaluate); any revisited set closes a cycle (history since the reset);
+an empty set is the smooth step; a class change at a step's start (`smooth_class_changed`) takes the start rule's a
+(`StepHealth::class_changes`, not a restart).
 E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
 `check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 
@@ -110,7 +115,8 @@ negative or non-finite: InvalidModelError naming the owner), `wind`; `Body::drag
 (both or neither). `add_drag_terms` after the ropes: k = c(A(u_s)) abs(u_s), f -= k J^T u_s, D += k J^T J at the com
 (J the point Jacobian: world com velocity, a Free body included); a rope segment's cross flow at its mid point, J_m =
 (J_a + J_b) / 2, D += k J_m^T P J_m. Recorded reactions take the start-of-step drag (`drag_cache_`). Static start reads
-it through `evaluate` (wind only). Tier: refused by name ("air drag of ...").
+it through `evaluate` (wind only). Tier (brief M4-E12b2): the law at each evaluation point, D the tangent (`add_drag_tangent`
+in `evaluate_smooth`: + k J^T u_hat u_hat^T J; rope segments + k J_m^T r_hat r_hat^T J_m).
 Joint friction (ENG-014, ruling 38): `Joint.friction` per DOF (Revolute, Prismatic, Planar), `add_joint_friction`:
 c = F / max(|v_start|, `friction_slip_threshold`), f -= c v, D += c; creep v_s L / F published as `friction_creep`.
 Drive (ENG-051, ruling 42): `set_joint_drive(joint, dof, rest, stiffness, damping)` stores `drive_*_` per DOF, added

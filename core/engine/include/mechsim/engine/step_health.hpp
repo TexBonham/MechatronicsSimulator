@@ -19,6 +19,9 @@ struct StepHealth {
     // generalized_alpha (brief M4-E12b-fix5): the coupled solves taken after the bias correction changed the set
     // (included in unilateral_passes; 0 when the set read at the corrected end agreed)
     int unilateral_corrected_passes = 0;
+    // generalized_alpha (brief M4-E12b2): 1 when the step took the start rule's a because an element changed class
+    // at its start (a rope segment between the smooth class and a row), else 0; not a restart
+    int class_changes = 0;
 };
 
 }  // namespace mechsim::engine

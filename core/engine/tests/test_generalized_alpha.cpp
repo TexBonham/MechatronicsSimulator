@@ -329,10 +329,16 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
         const MultibodyProvider lossless(model);
         CHECK(lossless.unilateral_elements().empty());
     }
-    SECTION("rope") {
-        const mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
-        MultibodyProvider provider(rope.model);
-        expect_refusal(provider, "rope 0");
+    SECTION("rope and its drag are carried (brief M4-E12b2)") {
+        mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
+        const MultibodyProvider provider(rope.model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
+        rope.model.air_density = 1.2;
+        rope.model.ropes[0].drag_coefficient = 1.2;
+        rope.model.ropes[0].diameter = 0.01;
+        const MultibodyProvider dragged(rope.model);
+        CHECK(dragged.unilateral_elements().empty());
     }
     SECTION("carried joint (ENG-052: lag and momentum form not re-derived for the tier)") {
         const mechsim::engine::test::CarriedRig rig =
@@ -352,9 +358,27 @@ TEST_CASE("generalized_alpha: the configuration path with the model refuses an e
     // Finding 4b of brief M4-E12a2: an element the model holds at configuration is refused by
     // make_integrator(config, provider) before any step; one that appears mid-run (a rope's model change) is
     // refused by the step's own check, as before (the section "rope" above).
-    const mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
-    const MultibodyProvider limited(rope.model);
-    expect_configuration_refusal(limited, "rope 0");
+    MultibodyModel belt_model;
+    belt_model.gravity = Eigen::Vector3d::Zero();
+    Body shaft;
+    shaft.name = "shaft";
+    shaft.joint.type = JointType::Revolute;
+    shaft.mass = 0.1;
+    shaft.inertia = 1e-4 * Eigen::Matrix3d::Identity();
+    belt_model.bodies.push_back(shaft);
+    Body carriage;
+    carriage.name = "carriage";
+    carriage.joint.type = JointType::Prismatic;
+    carriage.mass = 1.0;
+    belt_model.bodies.push_back(carriage);
+    Transmission belt;
+    belt.input_body = 0;
+    belt.output_body = 1;
+    belt.ratio = 0.01;
+    belt.efficiency = 0.9;
+    belt_model.transmissions.push_back(belt);
+    const MultibodyProvider limited(belt_model);
+    expect_configuration_refusal(limited, "efficiency loss of transmission 0");
     const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, limited);
     CHECK(dynamic_cast<SemiImplicitEuler*>(euler.get()) != nullptr);
     const MultibodyProvider smooth(oscillator(1.0, 100.0, 0.0));

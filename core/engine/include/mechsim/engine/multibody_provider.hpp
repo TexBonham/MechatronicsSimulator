@@ -157,6 +157,8 @@ public:
     void step_frame_positions(const Eigen::VectorXd& q_n, const Eigen::VectorXd& increment,
                               Eigen::VectorXd& q) const override;
     [[nodiscard]] bool static_start_applied(const State& state) const override;
+    // Brief M4-E12b2: a rope segment's class (smooth or row) differs from the previous step's last solve.
+    [[nodiscard]] bool smooth_class_changed(const State& start) const override;
     // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
     // while the state passed to the tier's first step equals it exactly (velocity zero).
     void mark_static_start(const State& state);
@@ -442,7 +444,9 @@ private:
     std::vector<std::uint8_t> rope_attached_;       // per rope, to_body attachment held
     std::vector<double> rope_held_tension_;         // per rope, RopeOutput::held_tension
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
-    std::vector<std::vector<std::uint8_t>> rope_set_;
+    // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
+    // M4-E12b2, Part B); the default tier's code never writes it from a const member.
+    mutable std::vector<std::vector<std::uint8_t>> rope_set_;
     bool rope_set_active_ = false;
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
@@ -524,6 +528,21 @@ private:
         std::int64_t key = 0;
     };
     [[nodiscard]] std::vector<TierPoint> tier_points(double t, const Eigen::VectorXd& q) const;
+    // The tier's drag tangent (brief M4-E12b2 Part A): adds k J^T u_hat u_hat^T J per body and rope segment to D.
+    void add_drag_tangent(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    // The tier's rope classes (brief M4-E12b2 Part B): a segment is smooth when taut at the step's start, in the
+    // taut set step() read from the end (rope_set_) and not held; every other segment is a unilateral row. Held: a
+    // segment smooth in an earlier solve from the same start that ended slack stays a row for the rest of the step.
+    void tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    void tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    mutable double tier_rope_time_ = 0.0;
+    mutable Eigen::VectorXd tier_rope_q_;
+    mutable Eigen::VectorXd tier_rope_v_;
+    mutable std::vector<std::vector<std::uint8_t>> tier_rope_start_;
+    mutable std::vector<std::vector<std::uint8_t>> tier_rope_held_;
+    mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
+    // The previous step's start and the classes of its last solve, kept when a new start resets the above.
+    mutable std::vector<std::vector<std::uint8_t>> tier_rope_previous_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;
     mutable std::vector<ContactOutput> tier_contacts_;

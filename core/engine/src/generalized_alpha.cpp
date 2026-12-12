@@ -454,6 +454,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     int passes = 0;
     int two_cycles = 0;
     int corrected_passes = 0;
+    int class_changes = 0;
     Eigen::LLT<Eigen::MatrixXd> mass_llt;
     if (nv == 0) {
         q_new = provider.integrate_positions(state.q, v_new, h);
@@ -480,11 +481,9 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         provider.bilateral_rows(t, state.q, rows_n);
         check_rows(rows_n, nv, t);
 
-        if (end_.valid && same_state(state, end_.state)) {
-            start = end_;
-        } else if (start_.valid && same_state(state, start_.state)) {
-            start = start_;
-        } else {
+        // The start rule (filtered a_0 = A^-1 (f - c - h K v_0), J a_0 = -Jdot v_0; after a static start a_0 = M^-1
+        // (f - c)), for a foreign state and for a step whose smooth class changed (brief M4-E12b2).
+        const auto start_rule = [&]() {
             const bool balanced = provider.static_start_applied(state);
             Eigen::MatrixXd system = mass;
             Eigen::VectorXd rhs = net;
@@ -506,13 +505,24 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             }
             const SaddleSolution first =
                 solve_saddle(Eigen::PartialPivLU<Eigen::MatrixXd>(system), rows_n.jacobian, 1.0, rhs, drift_rate);
-            start.valid = true;
-            start.state = state;
-            start.acceleration = first.primal;
-            start.multipliers = first.multipliers;
-            start.keys = rows_n.keys;
-            require_finite(start.acceleration, t, "start acceleration a_0");
-            require_finite(start.multipliers, t, "start multipliers lambda_0");
+            Carried out;
+            out.valid = true;
+            out.fresh = true;
+            out.state = state;
+            out.acceleration = first.primal;
+            out.multipliers = first.multipliers;
+            out.keys = rows_n.keys;
+            require_finite(out.acceleration, t, "start acceleration a_0");
+            require_finite(out.multipliers, t, "start multipliers lambda_0");
+            return out;
+        };
+        if (end_.valid && same_state(state, end_.state)) {
+            start = end_;
+            start.fresh = false;
+        } else if (start_.valid && same_state(state, start_.state)) {
+            start = start_;
+        } else {
+            start = start_rule();
             ++starts_;
             if (end_.valid) {
                 restarted = 1;
@@ -520,8 +530,18 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             }
         }
         start_ = start;
-        const Eigen::VectorXd& a_n = start.acceleration;
-        const Eigen::VectorXd lambda_n = align(start.multipliers, start.keys, rows_n.keys);
+        // Brief M4-E12b2: an element that changed class at this step's start (a rope segment between the smooth
+        // class and a row) is a force jump the carried a does not hold, and the end velocity takes (1 - gamma) h of
+        // a stale a; on a light rope node that is the segment's tension over the node's mass. The step then takes the
+        // start rule's a and lambda (filtered: never raising energy, oracle 8), not counted as a restart: the state
+        // is the last step's end and a transition step is first order (its rows are backward Euler) in any case.
+        Carried carried = start;
+        if (!start.fresh && provider.smooth_class_changed(state)) {
+            carried = start_rule();
+            ++class_changes;
+        }
+        const Eigen::VectorXd& a_n = carried.acceleration;
+        const Eigen::VectorXd lambda_n = align(carried.multipliers, carried.keys, rows_n.keys);
 
         const Eigen::VectorXd predicted = h * (state.v + (0.5 * h) * a_n);
         Eigen::VectorXd q_p = provider.integrate_positions(state.q, state.v + (0.5 * h) * a_n, h);
@@ -571,6 +591,13 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         a_new = a_n + da;
         lambda_new = solved.multipliers;
         keys_new = rows_p.keys;
+        Solution smooth;
+        smooth.q = q_new;
+        smooth.v = v_new;
+        smooth.a = a_new;
+        smooth.multipliers = lambda_new;
+        smooth.impulse = Eigen::VectorXd::Zero(0);
+        smooth.increment = (p.beta * h) * da;
 
         // Brief M4-E12b, the active set (ADR 0017, Unilateral elements; ENG-047's rule): the smooth step above is
         // pass 0 with no row. Each pass reads the candidates at the start and at the current end state; a one-sided
@@ -583,9 +610,8 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         UnilateralRows current;
         Eigen::VectorXd impulse = Eigen::VectorXd::Zero(0);
         std::vector<std::int64_t> current_set;
-        std::vector<std::int64_t> earlier_set;
+        std::vector<std::vector<std::int64_t>> history;
         std::vector<std::int64_t> spring_only;
-        bool have_earlier = false;
         const int cap = provider.unilateral_pass_cap();
         // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): the smooth forces
         // linearised once more about a pass's end state (q_1, v_1, Delta_1) and the same set solved again with the
@@ -655,7 +681,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                 correcting = true;
                 // Brief M4-E12b-fix5: the uncorrected passes' sets are not the corrected iteration's history; a
                 // corrected re-read that drops the row joined in the last pass is a changed set, not a two-cycle.
-                have_earlier = false;
+                history.clear();
                 const Solution pass = correct(current, current_factors, q_new, v_new, displacement);
                 require_size(pass.q, nq, t, "integrated q");
                 require_finite(pass.v, t, "v of the corrected pass");
@@ -668,16 +694,24 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                 displacement = predicted + h * pass.increment;
                 continue;
             }
-            if (have_earlier && next_set == earlier_set) {
+            // Brief M4-E12b2: a set seen at any earlier pass since the history's reset closes a cycle (two sets:
+            // ruling 89's two-cycle; a chain of rope rows also cycles through three); a revisited set repeats its
+            // continuation exactly, so without the hold the loop would only reach the cap. Held: every row that
+            // changed within the cycle (in some of its sets and not in all), with its spring alone.
+            const auto seen = std::find(history.begin(), history.end(), next_set);
+            if (seen != history.end()) {
                 ++two_cycles;
-                for (const std::int64_t key : current_set) {
-                    if (!contains(next_set, key)) {
-                        spring_only.push_back(key);
-                    }
-                }
-                for (const std::int64_t key : next_set) {
-                    if (!contains(current_set, key)) {
-                        spring_only.push_back(key);
+                std::vector<std::vector<std::int64_t>> cycle(seen, history.end());
+                cycle.push_back(current_set);
+                for (const std::vector<std::int64_t>& set : cycle) {
+                    for (const std::int64_t key : set) {
+                        const bool everywhere = std::all_of(cycle.begin(), cycle.end(),
+                                                            [key](const std::vector<std::int64_t>& other) {
+                                                                return contains(other, key);
+                                                            });
+                        if (!everywhere && !contains(spring_only, key)) {
+                            spring_only.push_back(key);
+                        }
                     }
                 }
                 for (std::size_t k = 0; k < candidates.keys.size(); ++k) {
@@ -693,10 +727,16 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                                                        std::to_string(cap) + " passes: " +
                                                        changed_names(candidates, current_set, next_set));
             }
-            Factors factors = factor(coupling, next);
-            Solution pass = solve(coupling, next, factors);
-            if (correcting && next.size() > 0) {
-                pass = correct(next, factors, pass.q, pass.v, predicted + h * pass.increment);
+            // An empty set (every row left; possible after the correction, whose re-read starts a fresh history) is
+            // the smooth step itself: no factorisation of zero rows.
+            Factors factors;
+            Solution pass = smooth;
+            if (next.size() > 0) {
+                factors = factor(coupling, next);
+                pass = solve(coupling, next, factors);
+                if (correcting) {
+                    pass = correct(next, factors, pass.q, pass.v, predicted + h * pass.increment);
+                }
             }
             current_factors = std::move(factors);
             require_size(pass.q, nq, t, "integrated q");
@@ -709,9 +749,8 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             impulse = pass.impulse;
             displacement = predicted + h * pass.increment;
             current = std::move(next);
-            earlier_set = std::move(current_set);
+            history.push_back(std::move(current_set));
             current_set = std::move(next_set);
-            have_earlier = true;
             ++passes;
             if (correcting) {
                 ++corrected_passes;
@@ -765,6 +804,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     health.unilateral_passes = passes;
     health.unilateral_two_cycles = two_cycles;
     health.unilateral_corrected_passes = corrected_passes;
+    health.class_changes = class_changes;
     return health;
 }
 

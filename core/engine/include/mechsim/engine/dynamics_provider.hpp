@@ -164,6 +164,10 @@ public:
     virtual void record_unilateral(const UnilateralRows& /*rows*/, const Eigen::VectorXd& /*impulse*/,
                                    const Eigen::VectorXd& /*v_end*/, double /*h*/) const {}
 
+    // Brief M4-E12b2: true when an element's class (smooth or a unilateral row) at this step's start differs from
+    // the class it had in the previous step's last solve; the tier then takes the start rule's a. Default: never.
+    [[nodiscard]] virtual bool smooth_class_changed(const State& /*start*/) const { return false; }
+
     // True when state is the static equilibrium the provider's static start produced (ENG-054); the tier then
     // starts from the smooth balance a_0 = M^-1 (f - c) instead of the filtered start.
     [[nodiscard]] virtual bool static_start_applied(const State& /*state*/) const { return false; }
