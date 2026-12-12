@@ -132,6 +132,7 @@ UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
 _LIBRARIES: dict[tuple[str, int, str], str] = {}
+_TARGET_IMAGES: dict[tuple[str | int, ...], str] = {}
 
 
 # ===== Errors and runner state ==============================================
@@ -995,32 +996,48 @@ def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> lis
     return problems
 
 
+def target_settings(build: CoreBuild) -> list[str]:
+    """The H7 board layer's cache settings from the design's bindings (FW-050 to FW-052): the bus index and I2C clock
+    of its I2C bus, the frame channel; passed as CMake cache variables (`firmware/board/stm32h7/board.cmake`), never
+    as `CMAKE_C_FLAGS`, which would replace the preset's CPU flags."""
+    settings: list[str] = []
+    for bus in build.wiring.buses:
+        settings += [f"-DMECHSIM_H7_I2C_BUS={bus.index}", f"-DMECHSIM_H7_I2C_HZ={round(bus.clock)}"]
+    for frame in build.wiring.frame_devices:
+        settings.append(f"-DMECHSIM_H7_FRAME_CHANNEL={frame.channel}")
+    return settings
+
+
 def _target_image(build: CoreBuild, tick_hz: int) -> Path:
-    """The firmware tree built for the target preset with the design's bus, frame and clock defines (ADR 0019
-    decision 1, CTL-008): `<work>/stm32h7/<app>.elf`."""
+    """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
+    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, tick rate, target and settings, built by
+    one process at a time and reused inside a build session as the host library is (`shared_build`, TST-045)."""
     firmware = build.design.firmware
     if firmware is None or build.chip is None:
         raise WiringError("the design has no firmware")
     tree = ROOT / str(firmware.path)
-    out = NATIVE_BUILD_DIR / "target" / FIRMWARE_TARGET_PRESET
-    defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF"]
-    c_defines: list[str] = []
-    for bus in build.wiring.buses:
-        c_defines += [f"-DMECHSIM_H7_I2C_BUS={bus.index}u", f"-DMECHSIM_H7_I2C_HZ={int(bus.clock)}u"]
-    for frame in build.wiring.frame_devices:
-        c_defines.append(f"-DMECHSIM_H7_FRAME_CHANNEL={frame.channel}u")
-    if c_defines:
-        defines.append("-DCMAKE_C_FLAGS=" + " ".join(c_defines))
-    configure = ["cmake", "--preset", FIRMWARE_TARGET_PRESET, "-S", str(tree), "-B", str(out), *defines]
-    build_cmd = ["cmake", "--build", str(out), "--target", f"{app_target(build)}_image"]
-    for command in (configure, build_cmd):
-        done = subprocess.run(command, capture_output=True, text=True, check=False)
-        if done.returncode != 0:
-            raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
-    image = out / f"{app_target(build)}.elf"
-    if not image.is_file():
-        raise WiringError(f"target firmware build made no image at {image}")
-    return image
+    target = app_target(build)
+    settings = target_settings(build)
+    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
+    out = NATIVE_BUILD_DIR / "target" / f"{FIRMWARE_TARGET_PRESET}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
+    key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
+
+    def make() -> str:
+        defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
+        configure = ["cmake", "--preset", FIRMWARE_TARGET_PRESET, "-S", str(tree), "-B", str(out), *defines]
+        build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
+        for command in (configure, build_cmd):
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
+        image = out / f"{target}.elf"
+        if not image.is_file():
+            raise WiringError(f"target firmware build made no image at {image}")
+        return str(image)
+
+    if key not in _TARGET_IMAGES:
+        _TARGET_IMAGES[key] = shared_build(out, make)
+    return Path(_TARGET_IMAGES[key])
 
 
 def emulated_runtime(
@@ -1077,7 +1094,9 @@ def emulated_runtime(
         made.slot = slot
         made.channel = channel
         made.peripheral = entry.peripheral
-        made.index = entry.index
+        made.index = 0
+        if entry.index is not None:
+            made.index = entry.index
         return made
 
     for binding in build.chip.bindings:

@@ -379,6 +379,17 @@ def _pin_inputs() -> Any:
     pins.frame_ready = [1, 0, 1, 0]
     pins.frame_value = [-(2**31), 2**31 - 1, -1, 8388607]
     pins.frame_read_done = [0, 1, 0, 1]
+    images = []
+    for index in range(4):
+        image = core.BusImage()
+        image.bus = 3 - index
+        image.device = 127 - index
+        image.nack = index % 2
+        image.registers = [(index * 53 + byte) % 256 for byte in range(256)]
+        images.append(image)
+    pins.bus_image = images
+    pins.bus_image_count = 4
+    pins.frame_word = [8388607, -8388608, -1, 1]
     return pins
 
 
@@ -413,6 +424,18 @@ def _pin_outputs() -> Any:
     pins.frame_read = [25, 26, 27, 0]
     pins.peripheral_epoch = 2**32 - 1
     pins.peripheral_reset_cause = core.PeripheralResetCause.brownout
+    log = []
+    for index in range(64):
+        entry = core.BusLogEntry()
+        entry.bus = index % 4
+        entry.device = 127 - index
+        entry.reg = 255 - index
+        entry.read = index % 2
+        entry.count = 28 - index % 28
+        entry.data = [(index * 41 + byte) % 256 for byte in range(28)]
+        log.append(entry)
+    pins.bus_log = log
+    pins.bus_log_count = 64
     return pins
 
 
@@ -471,10 +494,13 @@ def test_canonical_text_of_every_payload_type_is_the_old_text() -> None:
         assert payload_digest(value) == oracle_digest(value)
 
 
-# The pin payloads' fields in canonical (name) order, REC-028's stated order (M4-K3c): the serial bus and frame
-# channel traffic crosses the coupling in these, so run-twice sees it only if each one reaches the digest.
+# The pin payloads' fields in canonical (name) order, REC-028's stated order (M4-K3c, M4-R2d): the serial bus and
+# frame channel traffic crosses the coupling in these, emulated mode's register images, conversion words and bus log
+# included, so run-twice sees it only if each one reaches the digest.
 PIN_INPUT_FIELDS = (
     "adc_sample",
+    "bus_image",
+    "bus_image_count",
     "bus_refused_bus",
     "bus_refused_count",
     "bus_refused_device",
@@ -486,10 +512,13 @@ PIN_INPUT_FIELDS = (
     "frame_read_done",
     "frame_ready",
     "frame_value",
+    "frame_word",
     "uart_rx",
     "uart_rx_count",
 )
 PIN_OUTPUT_FIELDS = (
+    "bus_log",
+    "bus_log_count",
     "bus_request",
     "bus_request_count",
     "digital_out",
@@ -508,6 +537,8 @@ PIN_OUTPUT_FIELDS = (
 )
 BUS_REPLY_FIELDS = ("bus", "device", "read", "read_count", "status", "tag")
 BUS_REQUEST_FIELDS = ("bus", "device", "read_count", "tag", "write", "write_count")
+BUS_IMAGE_FIELDS = ("bus", "device", "nack", "registers")
+BUS_LOG_FIELDS = ("bus", "count", "data", "device", "read", "reg")
 
 
 def _fields(value: Any) -> tuple[str, ...]:
@@ -548,14 +579,17 @@ def test_a_change_in_any_pin_input_field_changes_the_digest(make: Any, fields: t
     for name in fields:
         value = make()
         current = getattr(value, name)
-        if name == "bus_reply":
-            for field in BUS_REPLY_FIELDS:
-                for index in (0, 7):
+        if name in ("bus_reply", "bus_image"):
+            item_fields: tuple[str, ...] = BUS_REPLY_FIELDS
+            if name == "bus_image":
+                item_fields = BUS_IMAGE_FIELDS
+            for field in item_fields:
+                for index in (0, len(current) - 1):
                     item = make()
-                    replies = item.bus_reply
-                    assert _fields(replies[index]) == BUS_REPLY_FIELDS
-                    replies[index] = _with(replies[index], field, _changed(getattr(replies[index], field)))
-                    item.bus_reply = replies
+                    entries = getattr(item, name)
+                    assert _fields(entries[index]) == item_fields
+                    entries[index] = _with(entries[index], field, _changed(getattr(entries[index], field)))
+                    setattr(item, name, entries)
                     assert payload_digest(item) != digest, (name, index, field)
                     assert core.canonical_payload_text(item) == oracle_text(item)
             continue
@@ -575,11 +609,13 @@ def test_a_change_in_any_pin_output_field_changes_the_digest(make: Any, fields: 
     assert _fields(base) == fields
     digest = payload_digest(base)
     for name in fields:
-        if name in ("bus_request", "event_log"):
+        if name in ("bus_request", "event_log", "bus_log"):
             for index in (0, len(getattr(base, name)) - 1):
                 item_fields: tuple[str, ...] = BUS_REQUEST_FIELDS
                 if name == "event_log":
                     item_fields = ("arg", "code")
+                if name == "bus_log":
+                    item_fields = BUS_LOG_FIELDS
                 for field in item_fields:
                     value = make()
                     items = getattr(value, name)

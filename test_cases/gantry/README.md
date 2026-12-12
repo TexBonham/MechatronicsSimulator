@@ -384,3 +384,13 @@ delay and sample rate (BLD-035), which the shipped parts set to 0, 0 and 1 kHz, 
 Compared entry by entry with brief M4-K3b's file: 99 entries, none added or removed, no status, measured value, limit,
 worst time or run id changed; every archive digest changed (99 of 99, the digest's new fields) and every design hash
 (99 of 99, the corrected overload counts in the `load_amp` comment); no case hash changed.
+
+## Baseline with emulated mode's pin fields in the coupling digest (brief M4-R2d)
+
+Regenerated whole once by brief M4-R2d on 86fcb2e plus its own changes (`mechsim suite test_cases/gantry
+--write-baseline`, one run, 2026-12-12, 866 s on a shared machine), written canonically with the note kept and
+extended. One change reaches the archives: the pin payloads' canonical text (REC-028) now holds emulated mode's
+fields (`bus_image`, `bus_image_count` and `frame_word` in the inputs, `bus_log` and `bus_log_count` in the outputs),
+which cross the coupling in an emulated run and stay at their defaults in a native one, so every coupling digest of the
+pin payloads changed. Compared entry by entry with brief M4-K3c's file: 99 entries, none added or removed, no status,
+measured value, limit, worst time, run id or design hash changed; every archive digest changed (99 of 99).
