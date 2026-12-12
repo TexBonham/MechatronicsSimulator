@@ -49,7 +49,7 @@ gantry_imu_events receive_read(gantry_imu& imu, std::uint8_t status, const std::
     return gantry_imu_receive(&imu, &inputs);
 }
 
-// Init, then the first tick's three requests answered OK with zero data.
+// Init, then the first tick's four requests answered OK, the read with the zero data of a part not yet sampling.
 gantry_imu configured_imu()
 {
     gantry_imu imu{};
@@ -57,10 +57,12 @@ gantry_imu configured_imu()
     mechsim_board_outputs out = empty_outputs();
     gantry_imu_request(&imu, &out);
     mechsim_board_inputs inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
     add_reply(inputs, GANTRY_IMU_TAG_CTRL1_XL, MECHSIM_BUS_OK);
     add_reply(inputs, GANTRY_IMU_TAG_CTRL2_G, MECHSIM_BUS_OK);
     add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 0});
     REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 0U);
     return imu;
 }
 
@@ -76,7 +78,8 @@ void require_read_request(const mechsim_bus_request& request)
 
 }  // namespace
 
-TEST_CASE("IMU: the first tick writes CTRL1_XL and CTRL2_G, then issues the 12-byte burst read", "[FW-060][FW-032]")
+TEST_CASE("IMU: the first tick writes CTRL3_C (BDU), CTRL1_XL and CTRL2_G, then issues the 12-byte burst read",
+    "[FW-060][FW-032]")
 {
     STATIC_REQUIRE(GANTRY_IMU_ADDRESS == 0x6A);
     STATIC_REQUIRE(GANTRY_IMU_BUS == 0);
@@ -85,10 +88,11 @@ TEST_CASE("IMU: the first tick writes CTRL1_XL and CTRL2_G, then issues the 12-b
     REQUIRE(imu.valid == 0U);
     mechsim_board_outputs out = empty_outputs();
     gantry_imu_request(&imu, &out);
-    REQUIRE(out.bus_request_count == 3U);
-    const std::uint8_t expected[2][2] = {{0x10U, 0x68U}, {0x11U, 0x60U}};
-    const std::uint16_t tags[2] = {GANTRY_IMU_TAG_CTRL1_XL, GANTRY_IMU_TAG_CTRL2_G};
-    for (std::uint32_t index = 0U; index < 2U; ++index) {
+    REQUIRE(out.bus_request_count == 4U);
+    // CTRL3_C 0x44: BDU (bit 6) and IF_INC (bit 2, kept).
+    const std::uint8_t expected[3][2] = {{0x12U, 0x44U}, {0x10U, 0x68U}, {0x11U, 0x60U}};
+    const std::uint16_t tags[3] = {GANTRY_IMU_TAG_CTRL3_C, GANTRY_IMU_TAG_CTRL1_XL, GANTRY_IMU_TAG_CTRL2_G};
+    for (std::uint32_t index = 0U; index < 3U; ++index) {
         REQUIRE(out.bus_request[index].bus == GANTRY_IMU_BUS);
         REQUIRE(out.bus_request[index].device == GANTRY_IMU_ADDRESS);
         REQUIRE(out.bus_request[index].write_count == 2U);
@@ -97,7 +101,7 @@ TEST_CASE("IMU: the first tick writes CTRL1_XL and CTRL2_G, then issues the 12-b
         REQUIRE(out.bus_request[index].write[1] == expected[index][1]);
         REQUIRE(out.bus_request[index].tag == tags[index]);
     }
-    require_read_request(out.bus_request[2]);
+    require_read_request(out.bus_request[3]);
 }
 
 TEST_CASE("IMU: no read is issued while one is outstanding, and the configuration is not repeated", "[FW-060]")
@@ -184,7 +188,9 @@ TEST_CASE("IMU: a success between failures restarts the count", "[FW-060]")
     }
 }
 
-TEST_CASE("IMU: the first success after a fault recovers it and sends the configuration again", "[FW-060]")
+TEST_CASE("IMU: the first success after a fault recovers it and holds the values invalid until the configuration is "
+          "acknowledged",
+    "[FW-060]")
 {
     gantry_imu imu = configured_imu();
     for (std::uint32_t failure = 0U; failure < GANTRY_IMU_FAULT_REPLIES; ++failure) {
@@ -196,16 +202,91 @@ TEST_CASE("IMU: the first success after a fault recovers it and sends the config
     REQUIRE(events.code[0] == GANTRY_EVENT_IMU_RECOVERED);
     REQUIRE(events.arg[0] == 0U);
     REQUIRE(imu.faulted == 0U);
-    REQUIRE(imu.valid == 1U);
+    REQUIRE(imu.valid == 0U);
+    REQUIRE(imu.gyro_urad_s[0] == 0);
     mechsim_board_outputs out = empty_outputs();
     gantry_imu_request(&imu, &out);
-    REQUIRE(out.bus_request_count == 3U);
-    REQUIRE(out.bus_request[0].tag == GANTRY_IMU_TAG_CTRL1_XL);
-    REQUIRE(out.bus_request[1].tag == GANTRY_IMU_TAG_CTRL2_G);
-    require_read_request(out.bus_request[2]);
+    REQUIRE(out.bus_request_count == 4U);
+    REQUIRE(out.bus_request[0].tag == GANTRY_IMU_TAG_CTRL3_C);
+    REQUIRE(out.bus_request[1].tag == GANTRY_IMU_TAG_CTRL1_XL);
+    REQUIRE(out.bus_request[2].tag == GANTRY_IMU_TAG_CTRL2_G);
+    require_read_request(out.bus_request[3]);
+    mechsim_board_inputs inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {10, 0, 0, 0, 0, 0});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    inputs = mechsim_board_inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL1_XL, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL2_G, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {10, 0, 0, 0, 0, 0});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 1U);
+    REQUIRE(std::fabs(imu.gyro_urad_s[0] - (10 * gyro_lsb_urad_s)) < 1.0);
 }
 
-TEST_CASE("IMU: a failed configuration write is sent again once both writes are answered", "[FW-060]")
+TEST_CASE("IMU: an all-zero burst is no sample before the part samples and a lost configuration after", "[FW-060]")
+{
+    gantry_imu imu = configured_imu();
+    REQUIRE(receive_read(imu, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 0}).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    mechsim_board_outputs out = empty_outputs();
+    gantry_imu_request(&imu, &out);
+    REQUIRE(out.bus_request_count == 1U);
+    require_read_request(out.bus_request[0]);
+    REQUIRE(receive_read(imu, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 8197}).count == 0U);
+    REQUIRE(imu.valid == 1U);
+    REQUIRE(receive_read(imu, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 0}).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    REQUIRE(imu.accel_um_s2[2] == 0);
+    out = empty_outputs();
+    gantry_imu_request(&imu, &out);
+    REQUIRE(out.bus_request_count == 4U);
+    REQUIRE(out.bus_request[0].tag == GANTRY_IMU_TAG_CTRL3_C);
+    mechsim_board_inputs inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL1_XL, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL2_G, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 0});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    out = empty_outputs();
+    gantry_imu_request(&imu, &out);
+    REQUIRE(out.bus_request_count == 1U);
+    REQUIRE(receive_read(imu, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 8197}).count == 0U);
+    REQUIRE(imu.valid == 1U);
+}
+
+TEST_CASE("IMU: values stay invalid while a configuration write is pending or unanswered", "[FW-060]")
+{
+    gantry_imu imu{};
+    gantry_imu_init(&imu);
+    mechsim_board_outputs out = empty_outputs();
+    gantry_imu_request(&imu, &out);
+    mechsim_board_inputs inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {1, 2, 3, 4, 5, 8197});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    inputs = mechsim_board_inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL1_XL, MECHSIM_BUS_NACK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL2_G, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {1, 2, 3, 4, 5, 8197});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 0U);
+    out = empty_outputs();
+    gantry_imu_request(&imu, &out);
+    REQUIRE(out.bus_request_count == 4U);
+    inputs = mechsim_board_inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL1_XL, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL2_G, MECHSIM_BUS_OK);
+    add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {1, 2, 3, 4, 5, 8197});
+    REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
+    REQUIRE(imu.valid == 1U);
+}
+
+TEST_CASE("IMU: a failed configuration write is sent again once all three writes are answered", "[FW-060]")
 {
     gantry_imu imu{};
     gantry_imu_init(&imu);
@@ -218,16 +299,18 @@ TEST_CASE("IMU: a failed configuration write is sent again once both writes are 
     gantry_imu_request(&imu, &out);
     REQUIRE(out.bus_request_count == 0U);
     inputs = mechsim_board_inputs{};
+    add_reply(inputs, GANTRY_IMU_TAG_CTRL3_C, MECHSIM_BUS_OK);
     inputs.bus_refused_tag[0] = GANTRY_IMU_TAG_CTRL2_G;
     inputs.bus_refused_count = 1U;
     add_reply(inputs, GANTRY_IMU_TAG_READ, MECHSIM_BUS_OK, {0, 0, 0, 0, 0, 0});
     REQUIRE(gantry_imu_receive(&imu, &inputs).count == 0U);
     out = empty_outputs();
     gantry_imu_request(&imu, &out);
-    REQUIRE(out.bus_request_count == 3U);
-    REQUIRE(out.bus_request[0].write[0] == 0x10U);
-    REQUIRE(out.bus_request[1].write[0] == 0x11U);
-    require_read_request(out.bus_request[2]);
+    REQUIRE(out.bus_request_count == 4U);
+    REQUIRE(out.bus_request[0].write[0] == 0x12U);
+    REQUIRE(out.bus_request[1].write[0] == 0x10U);
+    REQUIRE(out.bus_request[2].write[0] == 0x11U);
+    require_read_request(out.bus_request[3]);
 }
 
 TEST_CASE("IMU: replies to another device, bus or tag are not the IMU's", "[FW-060]")
@@ -266,7 +349,14 @@ TEST_CASE("IMU: requests are appended after others and never past the eight slot
     out.bus_request_count = 6U;
     imu.read_outstanding = 0U;
     gantry_imu_request(&imu, &out);
+    REQUIRE(out.bus_request_count == 7U);
+    REQUIRE(imu.configure == 1U);
+    out = empty_outputs();
+    out.bus_request_count = 5U;
+    imu.read_outstanding = 0U;
+    gantry_imu_request(&imu, &out);
     REQUIRE(out.bus_request_count == 8U);
+    REQUIRE(out.bus_request[5].tag == GANTRY_IMU_TAG_CTRL3_C);
     REQUIRE(out.bus_request[6].tag == GANTRY_IMU_TAG_CTRL1_XL);
     REQUIRE(out.bus_request[7].tag == GANTRY_IMU_TAG_CTRL2_G);
     REQUIRE(imu.read_outstanding == 0U);
@@ -283,7 +373,7 @@ TEST_CASE("IMU: the gantry configures the part and reads it every tick through t
 {
     Plant plant(0, 0, 0);
     mechsim_board_outputs out = plant.tick();
-    REQUIRE(out.bus_request_count == 3U);
+    REQUIRE(out.bus_request_count == 4U);
     for (int tick = 0; tick < 20; ++tick) {
         out = plant.tick();
         REQUIRE(out.bus_request_count == 1U);
@@ -291,7 +381,8 @@ TEST_CASE("IMU: the gantry configures the part and reads it every tick through t
     }
     REQUIRE(plant.imu_registers[0x10] == 0x68U);
     REQUIRE(plant.imu_registers[0x11] == 0x60U);
-    REQUIRE(plant.bus_requests.size() == 22U);
+    REQUIRE(plant.imu_registers[0x12] == 0x44U);
+    REQUIRE(plant.bus_requests.size() == 23U);
     REQUIRE(plant.take_events().empty());
 }
 
@@ -312,7 +403,7 @@ TEST_CASE("IMU: a silent IMU logs one fault, leaves the gantry working, and reco
     mechsim_board_outputs out = plant.tick();
     const std::vector<Event> events = plant.take_events();
     REQUIRE(has_event(events, GANTRY_EVENT_IMU_RECOVERED, 0U));
-    REQUIRE(out.bus_request_count == 3U);
+    REQUIRE(out.bus_request_count == 4U);
     plant.tick();
     REQUIRE(plant.imu_registers[0x10] == 0x68U);
 }

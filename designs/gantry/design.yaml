@@ -1234,6 +1234,7 @@ firmware:
     7: {name: motion_end, argument: axis}
     8: {name: imu_fault, argument: number}
     9: {name: imu_recovered, argument: none}
+    10: {name: sway_offset_limit, argument: axis}
 operator_messages:
   - name: target
     label: target (x, y)
