@@ -15,3 +15,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R1 invariant audit: no finding | invariant-auditor (Sonnet) | 38K | 5 calls |
 | 2026-12-12 | R1 fix round on resume (7f1c8c9) | firmware-builder (Opus) | 358K | 13 calls; resumed on an 88-call transcript |
 | 2026-12-12 | R1 re-review on resume: accept | Fable review | 203K | 4 calls; resumed |
+| 2026-12-12 | E12b fix round 4 (`m4-e12b-fix4.md`; 238a815 merge, d37299c) | module-writer | 287K | 85 calls |
+| 2026-12-12 | E12b fix 3 and 4 review brief (`round-07/review-m4-e12b-fix34.md`) | inline | ~8K | fresh reviewer per the resume lesson |
