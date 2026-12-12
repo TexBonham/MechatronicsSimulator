@@ -72,6 +72,9 @@ mechsim_fw_add_app(mechsim_fw_app)
 set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c)
 mechsim_fw_add_app(mechsim_fw_gantry ${MECHSIM_FW_GANTRY_SOURCES})
 
+# The emulated runtime's pin map probe (core/controller/renode/tests): inputs mapped to outputs, no design.
+mechsim_fw_add_app(mechsim_fw_renode_probe ${MECHSIM_FW_APP_ROOT}/probe/renode_probe.c)
+
 if(MECHSIM_FW_BUILD_TESTS)
     enable_language(CXX)
     enable_testing()

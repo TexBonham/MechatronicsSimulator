@@ -37,7 +37,8 @@ struct RenodeLock {
 [[nodiscard]] std::optional<std::uint64_t> elf_symbol_address(const std::filesystem::path& elf, const std::string& name);
 
 // One board interface channel's Renode handle from the chip file (chips/README.md, Emulated mode): the peripheral's
-// name in the platform (under sysbus) and the line or channel index.
+// name in the platform (under sysbus) and the line or channel index. A counter_delta channel has two, the encoder's A
+// line then its B line; a step_count channel names the axis's step line; a UART names the USART (index unused).
 struct RenodePinHandle {
     PinSlot slot = PinSlot::digital_in;
     std::size_t channel = 0;
@@ -64,12 +65,16 @@ struct RenodeRuntimeConfig {
     // Wall clock: the longest wait for any one reply from Renode, run_for's included; past it the connection is
     // failed and the run ends (round 7 ruling 19). Every timeout is positive and at most an hour.
     double reply_timeout_s = 10.0;
+    // Wall clock: the wait after run_for for the step and direction callbacks of the period (decision 3's barrier).
+    double callback_timeout_s = 1.0;
     std::uint64_t run_seed = 0;                 // Renode's seed is derived from it (invariant 4)
     // The board layer's blocks (board interface 3.0); unset: the ELF's symbols mechsim_board_constants and
     // mechsim_board_debug.
     std::optional<std::uint64_t> constant_block_address;
     std::optional<std::uint64_t> debug_block_address;
     std::optional<double> brownout_threshold_v;  // chip's brownout_threshold; unset is a ControllerConfigError
+    std::uint32_t adc_resolution_bits = 16;      // chip's adc.resolution_bits
+    std::optional<double> adc_reference_v;       // chip's adc.reference_voltage; needed when an ADC channel is bound
     ChannelMap channels;                         // builder's channel table (CTL-006), direction and enable per axis
     std::vector<RenodePinHandle> pins;           // every bound channel's handle; a bound channel without one is refused
 };

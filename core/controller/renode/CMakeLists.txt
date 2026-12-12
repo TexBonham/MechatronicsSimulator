@@ -39,4 +39,6 @@ target_link_libraries(mechsim_controller_renode_tests
 target_compile_definitions(mechsim_controller_renode_tests PRIVATE
     MECHSIM_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
     MECHSIM_TEST_RENODE_WORK="${CMAKE_CURRENT_BINARY_DIR}/renode_work")
+# The tests also reach src/step_tally.hpp (no client types): the step accounting has no conforming image to drive it.
+target_include_directories(mechsim_controller_renode_tests PRIVATE src)
 catch_discover_tests(mechsim_controller_renode_tests PROPERTIES LABELS renode)

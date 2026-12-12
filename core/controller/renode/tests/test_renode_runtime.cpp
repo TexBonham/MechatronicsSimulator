@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <signal.h>
 
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +18,7 @@
 
 #include "mechsim/controller/renode_controller_runtime.hpp"
 #include "mechsim/signals/component_base.hpp"
+#include "step_tally.hpp"
 
 namespace fs = std::filesystem;
 using Catch::Matchers::ContainsSubstring;
@@ -83,15 +86,15 @@ RenodeRuntimeConfig base_config(const std::string& work) {
     return config;
 }
 
-// Skips with one reason when the run has no Renode or no target image (the emulated CI job sets both).
-bool renode_ready() {
+// Skips with one reason when the run has no Renode or no target image (the emulated CI job sets both). Called as a
+// statement: a SKIP inside an assertion macro is a failure under CATCH_CONFIG_FAST_COMPILE.
+void skip_without_renode() {
     if (renode_path().empty()) {
         SKIP("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
     }
     if (!fs::is_regular_file(stub_elf())) {
         SKIP("no stm32h7 target image at " + stub_elf().string() + ": build the firmware's stm32h7 preset");
     }
-    return true;
 }
 
 mechsim::pins::PowerRail live_rail() {
@@ -188,12 +191,12 @@ TEST_CASE("the configuration is checked before Renode starts", "[CTL-008][CTL-00
         RenodeControllerRuntime runtime(config);
         CHECK_THROWS_WITH(runtime.load(image), ContainsSubstring("signal limit on digital_in channel 3 has no Renode"));
     }
-    SECTION("a slot this runtime does not wire yet") {
+    SECTION("an encoder with one line") {
         RenodeRuntimeConfig config = base_config("config");
         config.channels.add(ChannelAssignment{"encoder_a", PinSlot::counter_delta, 0});
         config.pins.push_back(RenodePinHandle{PinSlot::counter_delta, 0, "gpioPortA", 15});
         RenodeControllerRuntime runtime(config);
-        CHECK_THROWS_WITH(runtime.load(image), ContainsSubstring("counter_delta is not wired"));
+        CHECK_THROWS_WITH(runtime.load(image), ContainsSubstring("needs the encoder's A and B lines, 1 Renode handle"));
     }
     SECTION("a handle beyond its slot") {
         RenodeRuntimeConfig config = base_config("config");
@@ -237,7 +240,7 @@ TEST_CASE("ELF symbols locate the board layer's blocks", "[FW-037][CTL-028]") {
 // ===== With Renode ======================================================================================================
 
 TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel tick", "[CTL-008][CTL-016][CTL-018][CTL-028][CTL-029][CTL-030][FW-034][FW-037]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     RenodeControllerRuntime runtime(base_config("lockstep"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
     std::ifstream script(runtime.session_dir() / "start.resc");
@@ -259,7 +262,7 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
 }
 
 TEST_CASE("freeze advances no virtual time and publishes held levels", "[CTL-008][CTL-011]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     RenodeControllerRuntime runtime(base_config("freeze"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
     runtime.reset(live_rail());
@@ -284,7 +287,7 @@ TEST_CASE("freeze advances no virtual time and publishes held levels", "[CTL-008
 }
 
 TEST_CASE("reset and brownout restart the firmware without moving virtual time back", "[CTL-008][CTL-012][CTL-013][CTL-029][CTL-030]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     RenodeControllerRuntime runtime(base_config("reset"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
     runtime.reset(live_rail());
@@ -318,7 +321,7 @@ TEST_CASE("reset and brownout restart the firmware without moving virtual time b
 }
 
 TEST_CASE("two emulated runs with one seed are identical", "[CTL-022][CTL-033]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     const auto run = [](const std::string& work, std::uint64_t seed) {
         RenodeRuntimeConfig config = base_config(work);
         config.run_seed = seed;
@@ -389,7 +392,7 @@ void check_report(const std::string& message) {
 }  // namespace
 
 TEST_CASE("Renode killed while the runtime waits for run_for is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     std::int64_t pid = -1;
     {
         RenodeRuntimeConfig config = base_config("killed");
@@ -426,7 +429,7 @@ TEST_CASE("Renode killed while the runtime waits for run_for is a ControllerErro
 }
 
 TEST_CASE("Renode closing the connection itself is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     std::int64_t pid = -1;
     {
         RenodeControllerRuntime runtime(base_config("closed"));
@@ -446,8 +449,10 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         REQUIRE(failure.has_value());
         INFO(failure->message);
         CHECK(seconds < 30.0);
-        // Renode, disposing, refuses the next request, closes the connection or has exited by then: each is named.
+        // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
+        // stands still), closes the connection or has exited by then: each is named.
         const bool named = failure->message.find("Renode closed the connection") != std::string::npos ||
+                           failure->message.find("expected one tick per period") != std::string::npos ||
                            failure->message.find("Socket reception error") != std::string::npos ||
                            failure->message.find("while disposing") != std::string::npos ||
                            failure->message.find("Renode exited") != std::string::npos ||
@@ -459,7 +464,7 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
 }
 
 TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
-    REQUIRE(renode_ready());
+    skip_without_renode();
     std::int64_t pid = -1;
     double teardown = 0.0;
     {
@@ -492,4 +497,317 @@ TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the hos
     // The stopped child is continued, terminated and reaped within the runtime's grace period (2 s) and a margin.
     CHECK(teardown < 5.0);
     CHECK(process_group_gone(pid));
+}
+
+// ===== Pin map (ADR 0019 decision 3) ====================================================================================
+
+namespace {
+
+constexpr std::uint8_t probe_event_tick = 1;
+constexpr std::uint8_t probe_event_counter = 2;
+constexpr std::uint8_t probe_event_adc0 = 3;
+constexpr std::uint8_t probe_event_adc1 = 4;
+
+// firmware/app/probe/renode_probe.c, built by the stm32h7 preset.
+fs::path probe_elf() {
+    const char* path = std::getenv("MECHSIM_RENODE_PROBE_ELF");
+    if (path != nullptr) {
+        return {path};
+    }
+    return source_root / "firmware" / "build" / "stm32h7" / "mechsim_fw_renode_probe.elf";
+}
+
+void skip_without_probe() {
+    if (renode_path().empty()) {
+        SKIP("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
+    }
+    if (!fs::is_regular_file(probe_elf())) {
+        SKIP("no probe image at " + probe_elf().string() + ": build the firmware's stm32h7 preset");
+    }
+}
+
+// The probe's channels on the H7's pins (chips/stm32h7/chip.yaml).
+RenodeRuntimeConfig probe_config(const std::string& work) {
+    RenodeRuntimeConfig config = base_config(work);
+    config.channels = mechsim::controller::ChannelMap{};
+    config.pins.clear();
+    config.channels.add(ChannelAssignment{"parity", PinSlot::digital_out, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::digital_out, 0, "gpioPortJ", 0});
+    for (std::size_t line = 1; line <= 3; ++line) {
+        config.channels.add(ChannelAssignment{"out" + std::to_string(line), PinSlot::digital_out, line});
+        config.pins.push_back(RenodePinHandle{PinSlot::digital_out, line, "gpioPortJ", static_cast<std::int32_t>(line)});
+    }
+    for (std::size_t line = 1; line <= 8; ++line) {
+        config.channels.add(ChannelAssignment{"in" + std::to_string(line), PinSlot::digital_in, line});
+        config.pins.push_back(RenodePinHandle{PinSlot::digital_in, line, "gpioPortF", static_cast<std::int32_t>(line)});
+    }
+    config.channels.add(ChannelAssignment{"step0", PinSlot::step_count, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::step_count, 0, "gpioPortK", 0});
+    config.channels.add(ChannelAssignment{"step1", PinSlot::step_count, 1});
+    config.pins.push_back(RenodePinHandle{PinSlot::step_count, 1, "gpioPortK", 1});
+    config.channels.assign_axis(0, mechsim::controller::AxisChannels{1, 3});
+    config.channels.assign_axis(1, mechsim::controller::AxisChannels{2, 3});
+    config.channels.add(ChannelAssignment{"encoder", PinSlot::counter_delta, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::counter_delta, 0, "gpioPortA", 15});
+    config.pins.push_back(RenodePinHandle{PinSlot::counter_delta, 0, "gpioPortB", 3});
+    config.channels.add(ChannelAssignment{"adc0", PinSlot::adc_sample, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::adc_sample, 0, "adcM1S2", 10});
+    config.channels.add(ChannelAssignment{"adc1", PinSlot::adc_sample, 1});
+    config.pins.push_back(RenodePinHandle{PinSlot::adc_sample, 1, "adcM1S2", 11});
+    config.adc_resolution_bits = 16;
+    config.adc_reference_v = 3.3;
+    config.channels.add(ChannelAssignment{"rx", PinSlot::uart_rx, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::uart_rx, 0, "usart1", 0});
+    config.channels.add(ChannelAssignment{"tx", PinSlot::uart_tx, 0});
+    config.pins.push_back(RenodePinHandle{PinSlot::uart_tx, 0, "usart1", 0});
+    return config;
+}
+
+std::optional<std::uint16_t> event_arg(const PinOutputs& outputs, std::uint8_t code) {
+    for (std::size_t i = 0; i < outputs.event_count; ++i) {
+        if (outputs.event_log.at(i).code == code) {
+            return outputs.event_log.at(i).arg;
+        }
+    }
+    return std::nullopt;
+}
+
+// Loads the probe, resets it and runs until its first tick (zero outputs before it, CTL-029).
+void start_probe(RenodeControllerRuntime& runtime) {
+    runtime.load(FirmwareImage{probe_elf().string(), tick_hz});
+    runtime.reset(live_rail());
+    PinOutputs outputs;
+    runtime.tick(PinInputs{}, outputs);
+    REQUIRE(runtime.armed());
+    REQUIRE(event_arg(outputs, probe_event_tick) == std::uint16_t{1});
+}
+
+}  // namespace
+
+TEST_CASE("step edges are signed by the last direction level; both signs in one period are caught", "[CTL-035]") {
+    using mechsim::controller::detail::StepTally;
+    StepTally tally;
+    tally.step(true);
+    tally.step(false);
+    tally.direction(true);
+    tally.step(true);
+    CHECK(tally.edges() == 2);
+    CHECK(tally.low() == 1);
+    CHECK(tally.high() == 1);
+    CHECK(tally.mixed());
+    tally.next_period();
+    CHECK(tally.edges() == 0);
+    tally.step(true);
+    CHECK(tally.high() == 1);
+    CHECK_FALSE(tally.mixed());
+    tally.restart();
+    tally.step(true);
+    CHECK(tally.low() == 1);
+}
+
+TEST_CASE("quadrature phases follow Gray-code order both ways", "[CTL-009][CTL-035][FW-039]") {
+    using mechsim::controller::detail::Quadrature;
+    // Renode's x4 encoder mode counts up on A rising with B low: A, B, A, B toggles forward from (0, 0).
+    Quadrature forward;
+    const std::vector<bool> toggles_a{true, false, true, false, true};
+    const std::vector<std::pair<bool, bool>> levels{{true, false}, {true, true}, {false, true}, {false, false}, {true, false}};
+    for (std::size_t i = 0; i < toggles_a.size(); ++i) {
+        CHECK(forward.next_toggles_a(true) == toggles_a[i]);
+        forward.advance(true);
+        CHECK(std::pair{forward.a(), forward.b()} == levels[i]);
+    }
+    Quadrature reverse;
+    const std::vector<bool> reverse_toggles_a{false, true, false, true};
+    const std::vector<std::pair<bool, bool>> reverse_levels{{false, true}, {true, true}, {true, false}, {false, false}};
+    for (std::size_t i = 0; i < reverse_toggles_a.size(); ++i) {
+        CHECK(reverse.next_toggles_a(false) == reverse_toggles_a[i]);
+        reverse.advance(false);
+        CHECK(std::pair{reverse.a(), reverse.b()} == reverse_levels[i]);
+    }
+}
+
+TEST_CASE("an encoder needs both lines and an ADC needs the chip's reference, refused at load", "[CTL-032][CTL-035]") {
+    RenodeRuntimeConfig one_line = probe_config("refuse-encoder");
+    std::erase_if(one_line.pins, [](const RenodePinHandle& pin) {
+        return pin.slot == PinSlot::counter_delta && pin.peripheral == "gpioPortB";
+    });
+    RenodeControllerRuntime encoder(one_line);
+    REQUIRE_THROWS_MATCHES(encoder.load(FirmwareImage{probe_elf().string(), tick_hz}), ControllerConfigError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("needs the encoder's A and B lines")));
+    RenodeRuntimeConfig no_reference = probe_config("refuse-adc");
+    no_reference.adc_reference_v.reset();
+    RenodeControllerRuntime adc(no_reference);
+    REQUIRE_THROWS_MATCHES(adc.load(FirmwareImage{probe_elf().string(), tick_hz}), ControllerConfigError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("ADC reference voltage")));
+    RenodeRuntimeConfig no_callbacks = probe_config("refuse-timeout");
+    no_callbacks.callback_timeout_s = 0.0;
+    RenodeControllerRuntime timeout(no_callbacks);
+    REQUIRE_THROWS_MATCHES(timeout.load(FirmwareImage{probe_elf().string(), tick_hz}), ControllerConfigError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("callback timeout")));
+}
+
+TEST_CASE("encoder edges reach the firmware's count exactly, up to the 16-bit limit per tick", "[CTL-009][CTL-035][FW-039]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("encoder"));
+    start_probe(runtime);
+    // The timer starts at 0 and stays inside [0, 65535]: Renode 1.17.1 cannot wrap it (next case).
+    const std::vector<std::int32_t> deltas{12, -5, 1, -1, 0, 32767, -32767, 7};
+    PinOutputs outputs;
+    PinInputs inputs;
+    for (const std::int32_t delta : deltas) {
+        inputs.counter_delta[0] = delta;
+        runtime.tick(inputs, outputs);
+        const std::optional<std::uint16_t> seen = event_arg(outputs, probe_event_counter);
+        REQUIRE(seen.has_value());
+        INFO("delta " << delta);
+        CHECK(static_cast<std::int16_t>(*seen) == delta);
+    }
+    inputs.counter_delta[0] = 32768;
+    REQUIRE_THROWS_MATCHES(runtime.tick(inputs, outputs), ControllerError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("beyond the 16-bit encoder timer's 32767")));
+}
+
+TEST_CASE("an encoder count past the timer's wrap ends the run: Renode 1.17.1's timer throws", "[CTL-034][CTL-035][FW-039]") {
+    skip_without_probe();
+    std::int64_t pid = -1;
+    {
+        RenodeControllerRuntime runtime(probe_config("encoder-wrap"));
+        start_probe(runtime);
+        pid = runtime.renode_pid();
+        // STM32_Timer.HandleEncoderMode sets Value - 1 at 0 (and Value + 1 at ARR), which LimitTimer rejects with an
+        // unhandled ArgumentException that ends Renode: the run ends with a ControllerError, the host alive.
+        PinInputs inputs;
+        inputs.counter_delta[0] = -1;
+        PinOutputs outputs;
+        const auto failure = [&runtime, &inputs, &outputs]() -> std::optional<std::string> {
+            try {
+                for (int i = 0; i < 3; ++i) {
+                    runtime.tick(inputs, outputs);
+                }
+            } catch (const ControllerError& error) {
+                return std::string(error.what());
+            }
+            return std::nullopt;
+        }();
+        REQUIRE(failure.has_value());
+        std::printf("encoder wrap on Renode 1.17.1: %s\n", failure->substr(0, failure->find('\n')).c_str());
+        CHECK_THAT(*failure, ContainsSubstring("Renode log tail:"));
+    }
+    CHECK(process_group_gone(pid));
+}
+
+TEST_CASE("step pulses counted by callbacks after the barrier, with their direction", "[CTL-009][CTL-035][FW-035]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("steps"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    // Axis 0: digital_in[1..3] is the count, digital_in[4] the direction; axis 1: digital_in[6..7], direction [5].
+    for (std::uint32_t pattern = 0; pattern < 32; ++pattern) {
+        PinInputs inputs;
+        const std::uint32_t count0 = pattern % 8U;
+        const std::uint8_t direction0 = static_cast<std::uint8_t>((pattern / 8U) % 2U);
+        const std::uint32_t count1 = (pattern / 2U) % 4U;
+        const std::uint8_t direction1 = static_cast<std::uint8_t>((pattern / 16U) % 2U);
+        inputs.digital_in[1] = static_cast<std::uint8_t>(count0 & 1U);
+        inputs.digital_in[2] = static_cast<std::uint8_t>((count0 >> 1U) & 1U);
+        inputs.digital_in[3] = static_cast<std::uint8_t>((count0 >> 2U) & 1U);
+        inputs.digital_in[4] = direction0;
+        inputs.digital_in[5] = direction1;
+        inputs.digital_in[6] = static_cast<std::uint8_t>(count1 & 1U);
+        inputs.digital_in[7] = static_cast<std::uint8_t>((count1 >> 1U) & 1U);
+        runtime.tick(inputs, outputs);
+        INFO("pattern " << pattern);
+        CHECK(outputs.step_count[0] == count0);
+        CHECK(outputs.direction[0] == direction0);
+        CHECK(outputs.step_count[1] == count1);
+        CHECK(outputs.direction[1] == direction1);
+    }
+}
+
+TEST_CASE("ADC codes reach the firmware within the millivolt the Renode ADC path keeps", "[CTL-009][CTL-035]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("adc"));
+    start_probe(runtime);
+    // Bound (docs/spec/ctl.md, CTL-035): the runtime sends k * Vref / (2^16 - 1) rounded to whole millivolts, Renode
+    // converts round(mV / (Vref in mV) * (2^16 - 1)); the millivolt rounding moves at most 0.5 mV, which is
+    // 0.5 * 65535 / 3300 = 9.93 codes, and Renode's own rounding half a code more: |read - k| <= 10. Codes on whole
+    // millivolts (0 and 65535 at 3.3 V) come back exactly.
+    const std::vector<std::uint16_t> codes{0, 1, 9, 10, 20, 32767, 32768, 65525, 65534, 65535};
+    PinOutputs outputs;
+    PinInputs inputs;
+    for (const std::uint16_t code : codes) {
+        inputs.adc_sample[0] = code;
+        inputs.adc_sample[1] = static_cast<std::uint16_t>(65535U - code);
+        runtime.tick(inputs, outputs);
+        const std::optional<std::uint16_t> read0 = event_arg(outputs, probe_event_adc0);
+        const std::optional<std::uint16_t> read1 = event_arg(outputs, probe_event_adc1);
+        REQUIRE(read0.has_value());
+        REQUIRE(read1.has_value());
+        const int error0 = static_cast<int>(*read0) - static_cast<int>(code);
+        const int error1 = static_cast<int>(*read1) - static_cast<int>(65535U - code);
+        std::printf("ADC code %u: read %u (error %d), complement read %u (error %d), bound 10\n",
+                    static_cast<unsigned>(code), static_cast<unsigned>(*read0), error0, static_cast<unsigned>(*read1),
+                    error1);
+        CHECK(std::abs(error0) <= 10);
+        CHECK(std::abs(error1) <= 10);
+        if (code == 0 || code == 65535) {
+            CHECK(error0 == 0);
+            CHECK(error1 == 0);
+        }
+    }
+}
+
+TEST_CASE("UART bytes go in through WriteChar and come out through the file backend; 512 per run", "[CTL-009][CTL-035]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("uart"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    PinInputs inputs;
+    const std::string sent = "G1 home\n";
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+        inputs.uart_rx.at(i) = static_cast<std::uint8_t>(sent[i]);
+    }
+    inputs.uart_rx_count = static_cast<std::uint16_t>(sent.size());
+    std::string echoed;
+    runtime.tick(inputs, outputs);
+    echoed.append(reinterpret_cast<const char*>(outputs.uart_tx.data()), outputs.uart_tx_count);
+    // The USART receives at its baud rate, so the echo can span periods: collect a few.
+    for (int i = 0; i < 20 && echoed.size() < sent.size(); ++i) {
+        runtime.tick(PinInputs{}, outputs);
+        echoed.append(reinterpret_cast<const char*>(outputs.uart_tx.data()), outputs.uart_tx_count);
+    }
+    CHECK(echoed == sent);
+    // 512 bytes per run: 8 now, then 63 batches of 8 is 512, and one byte more is refused by name.
+    PinInputs batch;
+    batch.uart_rx_count = 8;
+    for (int i = 0; i < 63; ++i) {
+        runtime.tick(batch, outputs);
+    }
+    PinInputs one;
+    one.uart_rx_count = 1;
+    REQUIRE_THROWS_MATCHES(runtime.tick(one, outputs), ControllerError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("above the emulated runtime's 512 per run")));
+}
+
+TEST_CASE("a firmware fault ends the run naming the fault record", "[CTL-031][FW-038]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("fault"));
+    start_probe(runtime);
+    PinInputs inputs;
+    inputs.digital_in[8] = 1;
+    PinOutputs outputs;
+    try {
+        runtime.tick(inputs, outputs);
+        FAIL("the probe's trap did not end the run");
+    } catch (const ControllerError& error) {
+        const std::string message = error.what();
+        INFO(message);
+        const bool kind = message.find("firmware HardFault") != std::string::npos ||
+                          message.find("firmware UsageFault") != std::string::npos;
+        CHECK(kind);
+        for (const char* field : {"CFSR 0x", "HFSR 0x", "MMFAR 0x", "BFAR 0x", "stacked PC 0x", "LR 0x", "xPSR 0x",
+                                  "after 2 periods", "Renode log tail:"}) {
+            CHECK_THAT(message, ContainsSubstring(field));
+        }
+    }
 }

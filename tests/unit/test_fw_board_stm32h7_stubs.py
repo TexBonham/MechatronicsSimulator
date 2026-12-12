@@ -1,51 +1,21 @@
-"""Unit tier stubs for the STM32 H7 board layer (FW-034 to FW-039, FW-050 to FW-052) that need the image running on
-Renode; the host checks of the same rows are Catch2 cases in firmware/tests/test_board_stm32h7.cpp. Strict xfail until
-converted."""
+"""Unit tier stubs for the STM32 H7 board layer (FW-050 to FW-052) that need the image running on Renode; the host
+checks of the same rows are Catch2 cases in firmware/tests/test_board_stm32h7.cpp. Strict xfail until converted. FW-034,
+FW-035, FW-037 and FW-038 run on Renode in core/controller/renode/tests/test_renode_runtime.cpp (label
+renode)."""
 
 import pytest
 
 
-@pytest.mark.req("FW-034")
-@pytest.mark.xfail(
-    strict=True, reason="stub: needs the gantry image on Renode; R2 reads the tick phase and one tick per period"
-)
-def test_h7_tick_phase_and_one_tick_per_period_on_renode() -> None:
-    raise NotImplementedError
-
-
-@pytest.mark.req("FW-035")
+@pytest.mark.req("FW-039")
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "stub: needs step callbacks from Renode; R2 checks direction before the first edge and the burst inside "
-        "the period"
+        "stub: counts within [0, 65535] are exact on Renode (test_renode_runtime.cpp); across the 16-bit wrap Renode "
+        "1.17.1's STM32 timer throws (LimitTimer rejects Value - 1 at 0 and Value + 1 at ARR) and the run ends: the "
+        "owner or R3 decides (a board layer starting the timers at mid-scale, or a fixed Renode)"
     ),
 )
-def test_h7_step_burst_inside_window_on_renode() -> None:
-    raise NotImplementedError
-
-
-@pytest.mark.req("FW-037")
-@pytest.mark.xfail(
-    strict=True, reason="stub: needs the runtime's sysbus reads of the blocks at load and per period (R2)"
-)
-def test_h7_blocks_read_by_runtime_on_renode() -> None:
-    raise NotImplementedError
-
-
-@pytest.mark.req("FW-038")
-@pytest.mark.xfail(
-    strict=True, reason="stub: needs a forced fault on Renode and the runtime's ControllerError (R2, R3)"
-)
-def test_h7_fault_record_on_forced_fault() -> None:
-    raise NotImplementedError
-
-
-@pytest.mark.req("FW-039")
-@pytest.mark.xfail(
-    strict=True, reason="stub: needs quadrature edges from the runtime; R2's exact-count exit criterion across the wrap"
-)
-def test_h7_encoder_count_exact_on_renode() -> None:
+def test_h7_encoder_count_exact_across_the_wrap_on_renode() -> None:
     raise NotImplementedError
 
 

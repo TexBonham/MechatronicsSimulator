@@ -15,6 +15,7 @@
 #include <csignal>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +33,7 @@
 #include "mechsim/signals/component_base.hpp"
 #include "mechsim_board.h"
 #include "renode_api.h"
+#include "step_tally.hpp"
 
 extern char** environ;  // NOLINT(readability-redundant-declaration): POSIX declares it nowhere else portably
 
@@ -49,6 +51,13 @@ constexpr std::uint64_t seed_mask = 0x7FFFFFFFULL;
 constexpr int terminate_grace_ms = 2000;
 constexpr int poll_interval_ms = 50;
 constexpr double max_timeout_s = 3600.0;
+// A 16-bit encoder timer tells a count change apart from its wrap only within half its range (FW-039).
+constexpr std::int32_t encoder_delta_limit = 32767;
+// UART bytes received over one run: each byte is one Monitor WriteChar, about 0.85 ms of wall time (ADR 0019
+// decision 3, R2's measurement).
+constexpr std::size_t uart_rx_bytes_per_run = 512;
+constexpr std::uint32_t adc_max_bits = 16;
+constexpr double microvolts_per_millivolt = 1000.0;
 
 void check_voltage(double voltage) {
     if (!std::isfinite(voltage) || voltage < 0.0) {
@@ -393,6 +402,11 @@ std::int64_t period_us_of(const kernel::Rate& rate) {
 
 std::atomic<std::uint64_t> session_counter{0};
 
+struct AxisPulses {
+    std::uint32_t count = 0;
+    bool high = false;  // the direction level the callbacks signed the pulses with
+};
+
 }  // namespace
 
 // ===== Free functions ==================================================================================================
@@ -579,6 +593,16 @@ public:
     // Forget what was applied and seen, so the next period starts as after a cold start.
     void restart() {
         applied_.clear();
+        applied_adc_.clear();
+        for (Encoder& encoder : encoders_) {
+            encoder.redrive = true;
+        }
+        {
+            const std::lock_guard<std::mutex> lock(tally_lock_);
+            for (detail::StepTally& tally : tallies_) {
+                tally.restart();
+            }
+        }
         armed_ = false;
         startup_periods_ = 0;
         last_tick_ = 0;
@@ -590,6 +614,9 @@ public:
     void period(const PinInputs& inputs, PinOutputs& outputs) {
         check_alive();
         apply_inputs(inputs);
+        apply_counts(inputs);
+        apply_adc(inputs);
+        apply_uart_rx(inputs);
         const auto started = std::chrono::steady_clock::now();
         check(renode_run_for(renode_, period_), "run_for");
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -612,11 +639,20 @@ public:
         mechsim_board_debug_block debug{};
         std::memcpy(&debug, words.data(), sizeof(debug));
         check_debug(debug);
+        const std::array<AxisPulses, stepper_channels> pulses = await_steps(debug);
+        const std::string transmitted = read_uart_tx();
         outputs = PinOutputs{};
         if (!armed_) {
             return;
         }
         read_levels(outputs);
+        publish_steps(pulses, outputs);
+        if (transmitted.size() > uart_buffer_bytes) {
+            fail("UART transmit: " + std::to_string(transmitted.size()) + " bytes in one period, above " +
+                 std::to_string(uart_buffer_bytes));
+        }
+        std::memcpy(outputs.uart_tx.data(), transmitted.data(), transmitted.size());
+        outputs.uart_tx_count = static_cast<std::uint16_t>(transmitted.size());
         outputs.state_code = debug.state_code;
         outputs.fault_code = debug.fault_code;
         outputs.event_count = debug.event_count;
@@ -690,6 +726,12 @@ private:
         }
         for (const std::string& name : config_.unregister_peripherals) {
             start << "machine UnregisterFromParent " << name << "\n";
+        }
+        for (const RenodePinHandle& pin : config_.pins) {
+            if (pin.slot == PinSlot::uart_tx) {
+                uart_tx_file_ = session_dir_ / ("uart-" + pin.peripheral + ".tx");
+                start << "sysbus." << pin.peripheral << " CreateFileBackend @" << uart_tx_file_.string() << " true\n";
+            }
         }
         start << "macro reset\n\"\"\"\n    sysbus LoadELF @" << elf.string() << "\n";
         if (config_.vector_table_offset.has_value()) {
@@ -782,14 +824,77 @@ private:
         return handle;
     }
 
+    renode_adc_t* adc(const std::string& peripheral) {
+        const auto found = adcs_.find(peripheral);
+        if (found != adcs_.end()) {
+            return found->second;
+        }
+        renode_adc_t* handle = nullptr;
+        configured(renode_get_adc(machine_, ("sysbus." + peripheral).c_str(), &handle), "ADC peripheral " + peripheral);
+        adcs_.emplace(peripheral, handle);
+        return handle;
+    }
+
     void bind_pins() {
+        std::map<std::size_t, std::vector<const RenodePinHandle*>> counters;
         for (const RenodePinHandle& pin : config_.pins) {
             if (pin.slot == PinSlot::digital_in) {
                 digital_in_.emplace_back(pin.channel, gpio(pin.peripheral), pin.index);
             } else if (pin.slot == PinSlot::digital_out) {
                 digital_out_.emplace_back(pin.channel, gpio(pin.peripheral), pin.index);
+            } else if (pin.slot == PinSlot::counter_delta) {
+                counters[pin.channel].push_back(&pin);
+            } else if (pin.slot == PinSlot::adc_sample) {
+                adc_in_.push_back(AdcInput{pin.channel, adc(pin.peripheral), pin.index});
+            } else if (pin.slot == PinSlot::uart_rx) {
+                uart_rx_peripheral_ = pin.peripheral;
+            } else if (pin.slot == PinSlot::step_count) {
+                watch_line(pin, pin.channel, false);
+                step_axes_.push_back(pin.channel);
             }
         }
+        for (const auto& [channel, lines] : counters) {
+            Encoder encoder;
+            encoder.channel = channel;
+            encoder.a = Line{gpio(lines.at(0)->peripheral), lines.at(0)->index};
+            encoder.b = Line{gpio(lines.at(1)->peripheral), lines.at(1)->index};
+            encoders_.push_back(encoder);
+        }
+        for (const std::size_t axis : step_axes_) {
+            const std::optional<AxisChannels> channels = config_.channels.axis(axis);
+            if (!channels.has_value()) {
+                continue;
+            }
+            for (const RenodePinHandle& pin : config_.pins) {
+                if (pin.slot == PinSlot::digital_out && pin.channel == channels->dir_channel) {
+                    watch_line(pin, axis, true);
+                    direction_channels_[axis] = pin.channel;
+                }
+            }
+        }
+    }
+
+    void watch_line(const RenodePinHandle& pin, std::size_t axis, bool direction) {
+        watches_.push_back(LineWatch{this, axis, direction});
+        configured(renode_register_gpio_state_change_callback(gpio(pin.peripheral), pin.index, &watches_.back(),
+                                                              &RenodeSession::on_line),
+                   "change callback on " + pin.peripheral + " line " + std::to_string(pin.index));
+    }
+
+    // Runs on the client's handler thread, in the order Renode queued the changes.
+    static void on_line(void* user, renode_gpio_event_data_t* event) {
+        auto* watch = static_cast<LineWatch*>(user);
+        RenodeSession& session = *watch->session;
+        {
+            const std::lock_guard<std::mutex> lock(session.tally_lock_);
+            detail::StepTally& tally = session.tallies_.at(watch->axis);
+            if (watch->direction) {
+                tally.direction(event->state);
+            } else {
+                tally.step(event->state);
+            }
+        }
+        session.tally_changed_.notify_all();
     }
 
     // ===== Pins ============================================================================================================
@@ -803,6 +908,158 @@ private:
             }
             check(renode_set_gpio_state(handle, index, level), "digital input");
             applied_[channel] = level;
+        }
+    }
+
+    // Quadrature edges in Gray-code order, one line change per count, before run_for (decision 3, FW-039).
+    void apply_counts(const PinInputs& inputs) {
+        for (Encoder& encoder : encoders_) {
+            if (encoder.redrive) {
+                check(renode_set_gpio_state(encoder.a.gpio, encoder.a.index, encoder.quadrature.a()), "encoder line A");
+                check(renode_set_gpio_state(encoder.b.gpio, encoder.b.index, encoder.quadrature.b()), "encoder line B");
+                encoder.redrive = false;
+            }
+            const std::int32_t delta = inputs.counter_delta.at(encoder.channel);
+            if (delta > encoder_delta_limit || delta < -encoder_delta_limit) {
+                fail("counter_delta channel " + std::to_string(encoder.channel) + ": " + std::to_string(delta) +
+                     " counts in one tick, beyond the 16-bit encoder timer's " + std::to_string(encoder_delta_limit) +
+                     " (FW-039)");
+            }
+            const bool forward = delta > 0;
+            for (std::int64_t left = std::abs(static_cast<std::int64_t>(delta)); left > 0; --left) {
+                const bool toggles_a = encoder.quadrature.next_toggles_a(forward);
+                encoder.quadrature.advance(forward);
+                if (toggles_a) {
+                    check(renode_set_gpio_state(encoder.a.gpio, encoder.a.index, encoder.quadrature.a()),
+                          "encoder line A");
+                } else {
+                    check(renode_set_gpio_state(encoder.b.gpio, encoder.b.index, encoder.quadrature.b()),
+                          "encoder line B");
+                }
+            }
+        }
+    }
+
+    // The voltage at the code's centre, k * Vref / (2^n - 1), rounded to whole millivolts: Renode's ADC path takes
+    // microvolts and keeps whole millivolts (VoltageSample / 1000 in integers), so a code lands within
+    // (2^n - 1) / (2 Vref in mV) + 1/2 codes of k (CTL-035).
+    void apply_adc(const PinInputs& inputs) {
+        for (const AdcInput& input : adc_in_) {
+            const std::uint16_t code = inputs.adc_sample.at(input.channel);
+            const auto applied = applied_adc_.find(input.channel);
+            if (applied != applied_adc_.end() && applied->second == code) {
+                continue;
+            }
+            const std::uint32_t full_scale = (1U << config_.adc_resolution_bits) - 1U;
+            if (code > full_scale) {
+                fail("adc_sample channel " + std::to_string(input.channel) + ": code " + std::to_string(code) +
+                     " above the " + std::to_string(config_.adc_resolution_bits) + "-bit full scale " +
+                     std::to_string(full_scale));
+            }
+            const double reference_mv = *config_.adc_reference_v * microvolts_per_millivolt;
+            const double millivolts = std::round(static_cast<double>(code) * reference_mv / static_cast<double>(full_scale));
+            check(renode_set_adc_channel_value(input.adc, input.index,
+                                               static_cast<std::uint32_t>(millivolts * microvolts_per_millivolt)),
+                  "ADC input");
+            applied_adc_[input.channel] = code;
+        }
+    }
+
+    // Received bytes through the USART's WriteChar while paused (decision 3).
+    void apply_uart_rx(const PinInputs& inputs) {
+        if (inputs.uart_rx_count == 0) {
+            return;
+        }
+        if (uart_rx_peripheral_.empty()) {
+            fail("UART receive: " + std::to_string(inputs.uart_rx_count) + " bytes for a USART with no Renode handle");
+        }
+        uart_rx_total_ += inputs.uart_rx_count;
+        if (uart_rx_total_ > uart_rx_bytes_per_run) {
+            fail("UART receive: " + std::to_string(uart_rx_total_) + " bytes in this run, above the emulated runtime's " +
+                 std::to_string(uart_rx_bytes_per_run) + " per run (ADR 0019 decision 3)");
+        }
+        const fs::path script = session_dir_ / "uart-rx.resc";
+        {
+            std::ofstream out(script, std::ios::trunc);
+            out << "mach set \"" << config_.machine_name << "\"\n";
+            for (std::size_t i = 0; i < inputs.uart_rx_count; ++i) {
+                out << "sysbus." << uart_rx_peripheral_ << " WriteChar " << hex(inputs.uart_rx.at(i)) << "\n";
+            }
+        }
+        check(renode_run_script(renode_, script.c_str()), "UART receive");
+    }
+
+    // Bytes the USART sent during the period, from its file backend.
+    std::string read_uart_tx() {
+        if (uart_tx_file_.empty()) {
+            return {};
+        }
+        std::ifstream in(uart_tx_file_, std::ios::binary);
+        if (!in) {
+            return {};
+        }
+        in.seekg(static_cast<std::streamoff>(uart_tx_offset_));
+        std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        uart_tx_offset_ += bytes.size();
+        return bytes;
+    }
+
+    // The barrier (decision 3): callbacks have no ordering against run_for's return, so wait, bounded in wall time,
+    // until each bound axis has counted the rising edges the debug block says the board layer emitted.
+    std::array<AxisPulses, stepper_channels> await_steps(const mechsim_board_debug_block& debug) {
+        std::array<AxisPulses, stepper_channels> pulses{};
+        if (step_axes_.empty()) {
+            return pulses;
+        }
+        std::unique_lock<std::mutex> lock(tally_lock_);
+        const auto counted = [this, &debug] {
+            return std::all_of(step_axes_.begin(), step_axes_.end(), [this, &debug](std::size_t axis) {
+                return tallies_.at(axis).edges() >= debug.emitted_pulses[axis];
+            });
+        };
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                                  std::chrono::duration<double>(config_.callback_timeout_s));
+        if (!tally_changed_.wait_until(lock, deadline, counted)) {
+            std::string missing;
+            for (const std::size_t axis : step_axes_) {
+                missing += " axis " + std::to_string(axis) + ": " + std::to_string(tallies_.at(axis).edges()) + " of " +
+                           std::to_string(debug.emitted_pulses[axis]) + ";";
+            }
+            fail("step pulse callbacks incomplete after " + std::to_string(config_.callback_timeout_s) + " s:" + missing);
+        }
+        for (const std::size_t axis : step_axes_) {
+            detail::StepTally& tally = tallies_.at(axis);
+            if (tally.edges() != debug.emitted_pulses[axis]) {
+                fail("axis " + std::to_string(axis) + ": " + std::to_string(tally.edges()) +
+                     " rising step edges counted, the board layer emitted " +
+                     std::to_string(debug.emitted_pulses[axis]) + " in this period");
+            }
+            if (tally.mixed()) {
+                fail("axis " + std::to_string(axis) + " stepped both ways in one period: " + std::to_string(tally.high()) +
+                     " pulses with direction high, " + std::to_string(tally.low()) + " low");
+            }
+            pulses.at(axis) = AxisPulses{tally.edges(), tally.high() > 0U};
+            tally.next_period();
+        }
+        return pulses;
+    }
+
+    // Pulses with the direction their callbacks signed them with, which must be the level the period ends at.
+    void publish_steps(const std::array<AxisPulses, stepper_channels>& pulses, PinOutputs& outputs) const {
+        for (const std::size_t axis : step_axes_) {
+            const AxisPulses& axis_pulses = pulses.at(axis);
+            outputs.step_count.at(axis) = axis_pulses.count;
+            const auto direction = direction_channels_.find(axis);
+            if (axis_pulses.count == 0 || direction == direction_channels_.end()) {
+                continue;
+            }
+            const bool level = outputs.digital_out.at(direction->second) != 0;
+            if (level != axis_pulses.high) {
+                fail("axis " + std::to_string(axis) + ": pulses signed by direction level " +
+                     std::to_string(static_cast<int>(axis_pulses.high)) + ", the period ends at level " +
+                     std::to_string(static_cast<int>(level)));
+            }
         }
     }
 
@@ -927,6 +1184,16 @@ private:
     std::uint16_t port_ = 0;
     std::mutex connection_lock_;
     std::string connection_failure_;
+    // Step and direction callbacks (the client's handler thread) and the barrier; kept until the connection is closed.
+    struct LineWatch {
+        RenodeSession* session = nullptr;
+        std::size_t axis = 0;
+        bool direction = false;
+    };
+    std::mutex tally_lock_;
+    std::condition_variable tally_changed_;
+    std::array<detail::StepTally, stepper_channels> tallies_{};
+    std::deque<LineWatch> watches_;
     // The client's handles, freed and the connection closed before the child ends (members go in reverse order);
     // closing a failed connection returns at once (patch 0001).
     struct Handles {
@@ -934,6 +1201,7 @@ private:
         renode_machine_t* machine = nullptr;
         renode_bus_context_t* sysbus = nullptr;
         std::map<std::string, renode_gpio_t*> gpios;
+        std::map<std::string, renode_adc_t*> adcs;
 
         Handles() = default;
         Handles(const Handles&) = delete;
@@ -941,6 +1209,9 @@ private:
         Handles(Handles&&) = delete;
         Handles& operator=(Handles&&) = delete;
         ~Handles() {
+            for (auto& entry : adcs) {
+                std::free(entry.second);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): malloc'd by the client
+            }
             for (auto& entry : gpios) {
                 std::free(entry.second);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): malloc'd by the client
             }
@@ -961,10 +1232,36 @@ private:
     renode_machine_t*& machine_ = handles_.machine;
     renode_bus_context_t*& sysbus_ = handles_.sysbus;
     std::map<std::string, renode_gpio_t*>& gpios_ = handles_.gpios;
+    std::map<std::string, renode_adc_t*>& adcs_ = handles_.adcs;
     renode_time_t period_ = 0;
     std::vector<std::tuple<std::size_t, renode_gpio_t*, std::int32_t>> digital_in_;
     std::vector<std::tuple<std::size_t, renode_gpio_t*, std::int32_t>> digital_out_;
     std::map<std::size_t, bool> applied_;
+    struct Line {
+        renode_gpio_t* gpio = nullptr;
+        std::int32_t index = 0;
+    };
+    struct Encoder {
+        std::size_t channel = 0;
+        Line a;
+        Line b;
+        detail::Quadrature quadrature;
+        bool redrive = true;  // after a reset, drive both lines to the phase before the next edge
+    };
+    struct AdcInput {
+        std::size_t channel = 0;
+        renode_adc_t* adc = nullptr;
+        std::int32_t index = 0;
+    };
+    std::vector<Encoder> encoders_;
+    std::vector<AdcInput> adc_in_;
+    std::map<std::size_t, std::uint16_t> applied_adc_;
+    std::vector<std::size_t> step_axes_;
+    std::map<std::size_t, std::size_t> direction_channels_;  // axis -> digital_out channel
+    std::string uart_rx_peripheral_;
+    std::size_t uart_rx_total_ = 0;
+    fs::path uart_tx_file_;
+    std::uint64_t uart_tx_offset_ = 0;
     std::uint64_t expected_us_ = 0;
     std::uint64_t periods_ = 0;
     std::uint64_t rebases_ = 0;
@@ -991,10 +1288,11 @@ void check_config(const RenodeRuntimeConfig& config) {
     if (config.pinned_build.empty()) {
         throw ControllerConfigError("emulated mode: no pinned Renode build (tools/renode.lock)");
     }
-    const std::array<std::pair<double, const char*>, 3> timeouts{{
+    const std::array<std::pair<double, const char*>, 4> timeouts{{
         {config.connect_timeout_s, "connect timeout"},
         {config.run_for_timeout_s, "run_for timeout"},
         {config.reply_timeout_s, "reply timeout"},
+        {config.callback_timeout_s, "callback timeout"},
     }};
     for (const auto& [seconds, name] : timeouts) {
         if (!std::isfinite(seconds) || seconds <= 0.0 || seconds > max_timeout_s) {
@@ -1025,9 +1323,22 @@ void check_config(const RenodeRuntimeConfig& config) {
                                         " channel " + std::to_string(entry.channel) +
                                         " has no Renode handle in the chip file");
         }
-        if (entry.slot != PinSlot::digital_in && entry.slot != PinSlot::digital_out) {
-            throw ControllerConfigError("emulated mode: signal " + entry.signal + " on " + pin_name(entry.slot) +
-                                        " is not wired by this runtime yet (ADR 0019 decision 3, brief R2b)");
+        const auto handles = std::count_if(config.pins.begin(), config.pins.end(), [&entry](const RenodePinHandle& pin) {
+            return pin.slot == entry.slot && pin.channel == entry.channel;
+        });
+        if (entry.slot == PinSlot::counter_delta && handles != 2) {
+            throw ControllerConfigError("emulated mode: signal " + entry.signal + " on counter_delta channel " +
+                                        std::to_string(entry.channel) + " needs the encoder's A and B lines, " +
+                                        std::to_string(handles) + " Renode handle(s) given");
+        }
+        if (entry.slot == PinSlot::adc_sample) {
+            const bool reference = config.adc_reference_v.has_value() && std::isfinite(*config.adc_reference_v) &&
+                                   *config.adc_reference_v > 0.0;
+            if (!reference || config.adc_resolution_bits == 0 || config.adc_resolution_bits > adc_max_bits) {
+                throw ControllerConfigError("emulated mode: signal " + entry.signal +
+                                            " on adc_sample needs the chip's ADC reference voltage and a resolution "
+                                            "of 1 to 16 bits");
+            }
         }
     }
 }
@@ -1107,9 +1418,6 @@ void RenodeControllerRuntime::tick(const PinInputs& inputs, PinOutputs& outputs)
     if (frozen_) {
         outputs = held_levels(last_outputs_);
         return;
-    }
-    if (inputs.uart_rx_count > 0) {
-        throw ControllerError("emulated controller: UART receive is not wired yet (ADR 0019 decision 3, brief R2b)");
     }
     PinOutputs published;
     session_->period(inputs, published);
