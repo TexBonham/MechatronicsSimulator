@@ -104,7 +104,7 @@ on the integration head (bc0c6d8); CI green on all nine jobs; merged.
 E12c (`m4-e12c.md`, `wip/07-e12c` from 98c80e5) in flight: `physics.integrator` and `physics.rho_inf`, the adapter
 (PHY-038, ENG-055, ENG-003's sentence), the tier's approximation lines (with ruling 21's rope line, the class-change
 line and the default tier's contact-activation line), ACC-037, the drag references and G12 on the tier or the refusal
-that keeps it off. Coordinator's lesson: a new parameter or local in an engine test that
+that keeps it off. Done (module-writer, 428K, 182 calls; aef95b8, cb8e4eb, pushed): the fields in `RunIdentity` and the archive's root attributes on the tier only, run id unchanged; PHY-039's lines (smooth modes from the amplification matrix, the bias line pi/3 x_b^3 with a refusal above x_b 0.6547, class changes, U37's rope line, the default tier's contact line); ACC-037 on the tier at 1 ms (period +3.90e-5, amplitude +4.42e-5); drag references on both tiers; G12 refused by the tier at load (a carried joint whose member's parent moves) and kept on backward Euler; no baseline entry moves. In review (Fable, `review-m4-e12c.md`) and audit (Sonnet). For the owner: ADR 0017's "determinism key" wording, the contact line's mass (G1's motor shafts flagged by their own mass). Coordinator's lesson: a new parameter or local in an engine test that
 shares a name with a test helper's global fails only the Windows job. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
