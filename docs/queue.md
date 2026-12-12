@@ -210,7 +210,7 @@ untagged reference tests, the invariant-tier staleness checks for `fea_result.js
 ### Owner answers (2026-12-12)
 
 - Ruling 38: the reviewer's replacement bounds, all three. Ruling 39: option A with the fraction 1e-5 (coordinator's
-  default). E12b finishes in round 7 on these bounds (brief E12b-fix3), then E12b2 and E12c.
+  default). E12b finishes in round 7 on these bounds (brief E12b-fix4), then E12b2 and E12c.
 - The STM32 part: the H7 Renode reference platform (ADR 0019, milestones M4 row). R1 builds for it.
 - STEP import: milestone 5, as the optional extra `mechsim[cad]` (report T); DES-017 to DES-020, DES-023 and LIB-028
   moved to M5; DES-022's STEP half with them.
@@ -224,6 +224,17 @@ untagged reference tests, the invariant-tier staleness checks for `fea_result.js
 Usage: 159 rows, about 22.7M with the close (archived in `docs/cost-log-archive.md`) against the plan's 9M to 21M, central 14M:
 above the ceiling, mainly the four unplanned engine briefs (about 3.5M) and the E11 series (1.83M against at most
 1.1M); E12 used 1.91M with its unilateral half parked.
+
+## Round 7 rulings (coordinator, for the owner's confirmation at the milestone 4 gate; planned defaults apply)
+
+Briefs of record in `docs/briefs/round-07/`.
+
+| # | Question | Ruling | Status |
+|---|---|---|---|
+| 1 | ADR 0019 has R2 create `tools/renode.lock`, but R1's feasibility check (decision 0) must run on the pinned release | R1 pins a tagged Renode release and creates the lock; R2 reruns S's smoke test on it and owns the file from then on | planned default |
+| 2 | LIB-036 withdraws the IMU's analog stand-in, but the C++ `Imu` component reads its analog parameters | K1 adds the serial IMU part (ST LSM6DSO) beside the analog type; the withdrawal is K2's, with the `SerialDevice` facet; LIB-036's stub stays strict for that clause | planned default |
+| 3 | The chip file's emulated-mode fields (`chips/README.md`) and the bus modes both live in `mechsim/design/chip.py` | K1 owns `chip.py` for both; R1 writes the H7 pin table in `chips/stm32h7/README.md` and `chip.yaml` against K1's schema once K1 lands | planned default |
+| 4 | The constant and debug blocks belong in `board_interface/mechsim_board.h` 3.0, which K2 owns | R1 defines them in `firmware/board/stm32h7/` with ADR 0019's names; K2 moves the declarations into the header (one contract change for the owner); the bus and frame fields over the HAL follow K2 as R1b | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
@@ -555,9 +566,9 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 1. The owner: merge PR #8 (`round/06-milestone-4` to main, merge commit, never rebase); then the coordinator cuts
    `round/07-milestone-4` from main and merges `wip/07-coord` (this record) into it. Open: the gyroscopic term (ruling 36).
 2. Round 7 (plan `docs/briefs/round-06/plan.md`, waves). Wave 1, now: K1 (serial bus vocabulary, schema-author) and R1
-   (chip and target build for the H7, firmware-builder Opus) side by side, with E12b-fix3 beside them; then K2, K3, K4
+   (chip and target build for the H7, firmware-builder Opus) side by side, with E12b-fix4 beside them; then K2, K3, K4
    (the signal line) with R2 beside them; then R3, the G12 baseline entries after K4, and the milestone 4 gate.
-3. E12b-fix3 (rulings 38 and 39: the replacement bounds), the re-review of fix rounds 3 and 4, the landing; then E12b2
+3. E12b-fix4 (rulings 38 and 39: the replacement bounds, the round 6 head merged), the re-review of fix rounds 3 and 4, the landing; then E12b2
    and E12c (the tier selectable per run, the adapter's run configuration, the approximation lines, the suite
    references); ENG-003's run-configuration sentence follows E12c.
 5. After the milestone 4 gate: milestone 5's plan (owner 2026-12-12), with STEP import as the optional extra.
