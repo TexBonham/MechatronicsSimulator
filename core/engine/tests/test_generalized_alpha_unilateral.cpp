@@ -627,9 +627,11 @@ namespace {
 constexpr double screw_mass = 5.0;
 constexpr double screw_k = 1e6;
 
+constexpr double screw_eta = 0.4;
+
 // test_transmission_locking.cpp's self-locking screw (lead 4 mm, k 1e6 N/m, critical coupling damping on the 5 kg
-// carriage) with efficiency 1 both ways: efficiency below one is refused on the tier until E12b2.
-MultibodyModel lossless_screw(double inertia) {
+// carriage) with its real efficiencies, 0.4 forward and 0.3 back (brief M4-E12b2 Part C lifts the refusal).
+MultibodyModel lossy_screw(double inertia) {
     MultibodyModel model;
     model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
     Body shaft;
@@ -646,6 +648,8 @@ MultibodyModel lossless_screw(double inertia) {
     t.output_body = 1;
     t.ratio = 4e-3;
     t.self_locking = true;
+    t.efficiency = screw_eta;
+    t.back_efficiency = 0.3;
     t.stiffness = screw_k;
     t.damping = 2.0 * std::sqrt(screw_k * screw_mass);
     model.transmissions.push_back(t);
@@ -655,28 +659,31 @@ MultibodyModel lossless_screw(double inertia) {
 }  // namespace
 
 TEST_CASE("unilateral: the self-locking screw holds on the tier and lifts as on the default tier", "[ENG-055][ENG-044]") {
-    // Oracle 8. Hold: zero drive, the load torque back-drives the shaft and the rigid one-sided lock row (target 0, a
-    // normal row) binds: omega = 0 and theta = theta_n exactly every step (the row's exact end values); the row torque
-    // tends to n m g as the critically damped carriage settles (1e-9 after 10 s on the default tier; asserted 1e-6
-    // after 2 s on both). Lift: T = 2 n m g for 0.5 s from the static stretch: the lock row is absent (T L > 0) and the
-    // shaft follows theta = alpha t^2 / 2, alpha = (T - n m g) / (J + n^2 m) (the carriage, at 447 rad/s, follows
+    // Oracle 8 (U8), with the screw's real efficiency since brief M4-E12b2 Part C. Hold: zero drive, the load torque
+    // back-drives the shaft and the rigid one-sided lock row (target 0, a normal row) binds: omega = 0 and theta =
+    // theta_n exactly every step (the row's exact end values); the row torque tends to n m g as the critically damped
+    // carriage settles (1e-9 after 10 s on the default tier; asserted 1e-6 after 2 s on both); at rest the efficiency
+    // damper stands (no re-solve). Lift: T = 2 n m g / eta_f for 0.5 s from the static stretch: the lock row is
+    // inactive (omega > 0), the loss re-solved as the torque (1 / eta_f - 1) n F, and the shaft follows theta =
+    // alpha t^2 / 2, alpha = (T - n m g / eta_f) / (J + n^2 m / eta_f) (the carriage, at 447 rad/s, follows
     // quasi-statically). Backward Euler's positions sum to alpha h^2 N (N + 1) / 2, high by 1 / N = 0.2 percent at
     // N = 500; Newmark's are exact for constant acceleration. Asserted: each tier within 0.5 percent of the closed
     // form, the difference printed.
     const double j = 1e-2;
-    const double n = output_per_input(lossless_screw(j).transmissions[0]);
+    const double n = output_per_input(lossy_screw(j).transmissions[0]);
     std::vector<double> lifted;
     for (const bool tier : {false, true}) {
-        MultibodyProvider provider(lossless_screw(j));
+        MultibodyProvider provider(lossy_screw(j));
         std::unique_ptr<Integrator> integrator = make_integrator(StepConfig{}, provider);
         if (tier) {
             integrator = make_integrator(tier_config(), provider);
         }
         State state{provider.neutral_positions(), Eigen::VectorXd::Zero(2), 0.0};
         for (int i = 0; i < 2000; ++i) {
-            static_cast<void>(provider.step(*integrator, state));
+            const StepHealth health = provider.step(*integrator, state);
             REQUIRE(state.q[0] == 0.0);
             REQUIRE(state.v[0] == 0.0);
+            REQUIRE(health.efficiency_resolves == 0);
         }
         const double torque = provider.outputs().transmissions.at(0).lock_torque;
         std::printf("lock hold tier %d: row torque %.12e against n m g %.12e\n", static_cast<int>(tier), torque,
@@ -688,12 +695,13 @@ TEST_CASE("unilateral: the self-locking screw holds on the tier and lifts as on 
         if (tier) {
             fresh = make_integrator(tier_config(), provider);
         }
-        const double drive = 2.0 * n * screw_mass * gravity;
+        const double drive = 2.0 * n * screw_mass * gravity / screw_eta;
         for (int i = 0; i < 500; ++i) {
             provider.set_shaft_torque(0, drive);
-            static_cast<void>(provider.step(*fresh, lift));
+            const StepHealth health = provider.step(*fresh, lift);
+            REQUIRE(health.efficiency_resolves <= 1);
         }
-        const double alpha = (drive - (n * screw_mass * gravity)) / (j + (n * n * screw_mass));
+        const double alpha = (drive - (n * screw_mass * gravity / screw_eta)) / (j + (n * n * screw_mass / screw_eta));
         const double target = 0.5 * alpha * 0.25;
         std::printf("lock lift tier %d: theta %.9f rad against %.9f (%.3e)\n", static_cast<int>(tier), lift.q[0],
                     target, lift.q[0] / target - 1.0);

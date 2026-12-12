@@ -3173,6 +3173,7 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         }
         if (resolve) {
             passes += settle();
+            health.efficiency_resolves = 1;
         }
     } catch (...) {
         state = before;
@@ -3486,20 +3487,35 @@ Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
 // ===== Second-order tier hooks ===========================================
 
 // The tier's predictor evaluation (ADR 0017, Smooth solve): the caches the step's outputs read (contacts, payloads,
-// welds, lock and stop rows) stay as the start-of-step evaluate left them.
+// welds, lock and stop rows) stay as the start-of-step evaluate left them. A slipping transmission's offset is the
+// default tier's end-of-step update read at q, s_n + sigma n (theta - theta_n) (brief M4-E12b2 Part C): K's b =
+// [n_eff, -1] linearises the force about that offset; frozen at s_n the stretch at q_p would take the shaft's whole n
+// (on E10's slip-1 fixture a force change of k n h omega, 2 N per rad/s against its 10 N).
 void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                         DynamicsTerms& terms) const {
+    const std::vector<double> offsets = slip_offset_;
+    if (tier_step_q_.size() == q.size()) {
+        for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+            const Transmission& transmission = at(model_.transmissions, i);
+            const Eigen::Index in_q = at(q_offset_, transmission.input_body);
+            at(slip_offset_, i) +=
+                at(slip_, i) * output_per_input(transmission) * (q[in_q] - tier_step_q_[in_q]);
+        }
+    }
     std::vector<ContactOutput> contacts = contact_cache_;
     std::vector<PayloadOutput> payloads = payload_cache_;
     std::vector<spatial::Vector6d> wrenches = attachment_wrench_;
     std::vector<Eigen::Vector3d> points = attachment_point_;
     std::vector<LockRow> locks = lock_rows_;
     std::vector<LossRow> losses = loss_rows_;
+    std::vector<DragRecord> drags = drag_cache_;
     tier_smooth_ = true;
     try {
-        evaluate(t, q, v, terms);
+        tier_evaluate(t, q, v, terms);
     } catch (...) {
         tier_smooth_ = false;
+        slip_offset_ = offsets;
+        drag_cache_ = std::move(drags);
         contact_cache_ = std::move(contacts);
         payload_cache_ = std::move(payloads);
         attachment_wrench_ = std::move(wrenches);
@@ -3509,12 +3525,15 @@ void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, cons
         throw;
     }
     tier_smooth_ = false;
+    slip_offset_ = offsets;
+    drag_cache_ = std::move(drags);
     contact_cache_ = std::move(contacts);
     payload_cache_ = std::move(payloads);
     attachment_wrench_ = std::move(wrenches);
     attachment_point_ = std::move(points);
     lock_rows_ = std::move(locks);
     loss_rows_ = std::move(losses);
+    add_carried_tier_terms(q, v, terms, false);
     terms.stiffness.resize(0, 0);
     terms.damping.resize(0, 0);
 }
@@ -3561,23 +3580,36 @@ void MultibodyProvider::bilateral_rows(double /*t*/, const Eigen::VectorXd& q, B
 
 std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     std::vector<std::string> out;
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
-        const Transmission& t = at(model_.transmissions, i);
-        if (t.efficiency < 1.0 || t.back_efficiency < 1.0) {
-            out.push_back("efficiency loss of transmission " + std::to_string(i) + " (efficiency below one)");
-        }
-    }
-    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
-        out.push_back("rope " + std::to_string(r) + " (taut-set transitions)");
-    }
-    for (const std::string& owner : drag_owners()) {
-        out.push_back("air drag of " + owner);
-    }
     for (const CarriedJoint& joint : carried_) {
+        if (carried_parent_fixed(joint)) {
+            continue;
+        }
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
-                      at(model_.bodies, joint.body).name + "; lag and momentum form not re-derived for the tier)");
+                      at(model_.bodies, joint.body).name +
+                      "; its member's parent moves: the lagged load is not damped on the tier, Part D)");
     }
     return out;
+}
+
+// Brief M4-E12b2 Part D, the lag on the tier. The load applied in step n is the reaction recorded by step n - 1
+// (member_loads.hpp, Timing); where the parent can move in the bending plane the lag feeds back through the modes, u''
+// - r u''_{n-1} + omega^2 u = 0 (Stability), which to leading order in h is (1 - r) u'' + r h u''' + omega^2 u = 0,
+// with u''' = -omega^2 u' / (1 - r) on the mode: a negative damping growing the mode by r x^2 / (2 (1 - r)^2) per
+// step, x = omega h. Backward Euler's own loss, x^2 / (2 (1 - r)) per step at the mode's frequency, offsets it while
+// r < 1/2, which the carried mass guarantees (the
+// default tier's check); the tier has no first-order loss at low frequency (rho -> 1 as x -> 0), so any r > 0 grows
+// there. A carried joint whose member's parent can move (any joint but Fixed up to the world) is therefore refused on
+// the tier by name; on a parent fixed in space J_P = 0, r = 0, the pair is feed-forward (gravity, applied loads) and
+// the check of prepare_carried has nothing to decide, as on the default tier.
+bool MultibodyProvider::carried_parent_fixed(const CarriedJoint& joint) const {
+    Eigen::Index body = at(model_.members, joint.member).parent;
+    while (body >= 0) {
+        if (at(model_.bodies, body).joint.type != JointType::Fixed) {
+            return false;
+        }
+        body = at(model_.bodies, body).parent;
+    }
+    return true;
 }
 
 void MultibodyProvider::record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda,
@@ -3605,6 +3637,7 @@ constexpr std::int64_t tier_limit_key = std::int64_t{1} << 40;
 constexpr std::int64_t tier_lock_key = std::int64_t{2} << 40;
 constexpr std::int64_t tier_friction_key = std::int64_t{3} << 40;
 constexpr std::int64_t tier_contact_key = std::int64_t{4} << 40;
+constexpr std::int64_t tier_loss_key = std::int64_t{6} << 40;
 
 // Rows are written into storage sized for the step's largest count (reserve_rows) and trimmed once (trim_rows): no
 // per-row reallocation.
@@ -3616,6 +3649,7 @@ void reserve_rows(UnilateralRows& rows, Eigen::Index capacity, Eigen::Index nv) 
     rows.spring_target.resize(capacity);
     rows.exact_value.resize(capacity);
     rows.exact_rate.resize(capacity);
+    rows.upper.resize(capacity);
     const auto n = static_cast<std::size_t>(capacity);
     rows.one_sided.reserve(n);
     rows.keys.reserve(n);
@@ -3634,6 +3668,7 @@ void trim_rows(UnilateralRows& rows) {
     rows.spring_target.conservativeResize(m);
     rows.exact_value.conservativeResize(m);
     rows.exact_rate.conservativeResize(m);
+    rows.upper.conservativeResize(m);
 }
 
 void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compliance, double target,
@@ -3652,6 +3687,7 @@ void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compli
     rows.exact_value[m] = 0.0;
     rows.exact_velocity.push_back(-1);
     rows.exact_rate[m] = 0.0;
+    rows.upper[m] = std::numeric_limits<double>::infinity();
     rows.names.push_back(name);
 }
 
@@ -3679,15 +3715,271 @@ void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, cons
     tier_keys_.clear();
     tier_start_points_.clear();
     tier_start_q_.resize(0);
+    const bool same_start = t == tier_step_t_ && tier_step_q_.size() == q.size() && tier_step_v_.size() == v.size() &&
+                            (tier_step_q_.array() == q.array()).all() && (tier_step_v_.array() == v.array()).all();
+    if (!same_start) {
+        tier_loss_changed_ = tier_loss_acted_;
+    }
+    tier_step_t_ = t;
+    tier_step_q_ = q;
+    tier_step_v_ = v;
     contact_cache_.clear();
+    tier_rope_classes(t, q, v);
     tier_smooth_ = true;
     try {
-        evaluate(t, q, v, terms);
+        tier_evaluate(t, q, v, terms);
     } catch (...) {
         tier_smooth_ = false;
         throw;
     }
     tier_smooth_ = false;
+    add_drag_tangent(q, v, terms);
+    add_carried_tier_terms(q, v, terms, true);
+}
+
+// Ropes on the tier (brief M4-E12b2 Part B, ADR 0017 "Rope taut set on the tier"; brief M4-E12b2-fix). A segment
+// taut at the step's start is smooth: its law's force at each evaluation point, its stiffness k n n^T + (T / d)(I -
+// n n^T) and damper in K and D, so the swing through the geometric stiffness keeps second order. A slack segment
+// carries nothing. A segment whose taut state in the set step() read from the end (rope_set_) differs from its state
+// at the start changes class within the step, and the tier does not carry that: the run ends with an error naming
+// the rope, the segment and the step's start time (invariant 7; ADR 0017's own rule, "until it passes, rope-transition
+// cases stay on the default tier"). Why (brief M4-E12b2-fix, B1): an oblique slack-to-taut transition on a light node
+// rings the unresolved axial mode (x = omega h of order 100 per node) at the tier's high-frequency radius rho_inf per
+// step, sign alternating, so segments change class step after step; a row frozen at the start direction misses the
+// lengthening of a node that turns, |Delta_perp|^2 / (2 d), and the smooth class's single linearisation misses k
+// |Delta_perp|^2 / (2 d) of force; the energy each injects outgrows the damping and the run blows up silently. Backward
+// Euler's 1 / (1 + x^2) removes the same misses on the default tier.
+void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const {
+    if (model_.ropes.empty()) {
+        tier_rope_smooth_.clear();
+        return;
+    }
+    tier_rope_smooth_ = rope_length_set(q, v);
+    if (!rope_set_active_ || rope_set_.size() != tier_rope_smooth_.size()) {
+        return;
+    }
+    for (Eigen::Index r = 0; r < count(tier_rope_smooth_.size()); ++r) {
+        const std::vector<std::uint8_t>& start = at(tier_rope_smooth_, r);
+        const std::vector<std::uint8_t>& end = at(rope_set_, r);
+        for (Eigen::Index s = 0; s < count(start.size()) && s < count(end.size()); ++s) {
+            if (s == at(model_.ropes, r).segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
+            }
+            if (at(start, s) == at(end, s)) {
+                continue;
+            }
+            std::string change = "from taut to slack";
+            if (at(start, s) == 0) {
+                change = "from slack to taut";
+            }
+            throw InvalidConfigError(t, "rope " + std::to_string(r) + " segment " + std::to_string(s) + " goes " +
+                                            change +
+                                            " in the step from this time: the second-order tier does not carry a rope "
+                                            "segment changing class (ADR 0017: rope-transition cases run on the "
+                                            "default tier; brief M4-E12b2-fix)");
+        }
+    }
+}
+
+// E10's stop row (brief M4-E12b2 Part C): a step whose accepted solve's stop row acted realised the loss torque as L - y
+// / h (y = L h at the cap: none), while the residual, and so the carried a, held the whole -s L; the next step's pass 1
+// has the loss back as the frozen damper, a force jump the carried a does not hold (generalized_alpha.cpp, the start
+// rule's a on such a step). On the coast's stop the carried a is -L / J at a shaft held at rest, and without the start
+// rule's a the next steps alternate between a = -L_f / J and +L_b / J, each a re-solve whose stop row binds (a shaft
+// held at rest that re-solves every step; the default tier's stands). A rope segment never changes class on the tier
+// (tier_rope_classes).
+bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const { return tier_loss_changed_; }
+
+// evaluate with the tier's smooth rope set in place of step()'s taut set, restored afterwards; without the default
+// tier's discrete momentum form (the tier's own is add_carried_tier_terms).
+void MultibodyProvider::tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                      DynamicsTerms& terms) const {
+    const bool momentum = carried_momentum_active_;
+    carried_momentum_active_ = false;
+    if (model_.ropes.empty() || !rope_set_active_ || tier_rope_smooth_.size() != rope_set_.size()) {
+        try {
+            evaluate(t, q, v, terms);
+        } catch (...) {
+            carried_momentum_active_ = momentum;
+            throw;
+        }
+        carried_momentum_active_ = momentum;
+        return;
+    }
+    std::vector<std::vector<std::uint8_t>> saved = tier_rope_smooth_;
+    std::swap(saved, rope_set_);
+    try {
+        evaluate(t, q, v, terms);
+    } catch (...) {
+        rope_set_ = std::move(saved);
+        carried_momentum_active_ = momentum;
+        throw;
+    }
+    rope_set_ = std::move(saved);
+    carried_momentum_active_ = momentum;
+}
+
+// The pair's generalized force at a given lever position (the joint's rerouted force F y and couple M z), as
+// add_carried_wrenches applies it: Q = J^T of the wrenches on the load nodes, the stations' bodies and the parent.
+Eigen::VectorXd MultibodyProvider::tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
+                                                   double moment) const {
+    std::vector<Vector6d> wrenches(model_.bodies.size(), Vector6d::Zero());
+    const auto apply = [&](Eigen::Index body, const Eigen::Vector3d& point, const Eigen::Vector3d& torque,
+                           const Eigen::Vector3d& value) {
+        if (body >= 0) {
+            at(wrenches, body) += to_body(at(kin.world, body), point, torque, value);
+        }
+    };
+    const Eigen::Index parent = at(model_.members, pair.output.member).parent;
+    const Eigen::Vector3d f = force * pair.axis_y;
+    const Eigen::Vector3d m = moment * pair.axis_z;
+    const Eigen::Vector3d none = Eigen::Vector3d::Zero();
+    const double w = pair.output.weight;
+    const double c = pair.couple_weight;
+    apply(pair.body_lower, pair.point_lower, none, w * f);
+    apply(pair.body_upper, pair.point_upper, none, (1.0 - w) * f);
+    apply(parent, pair.point_lower, none, -w * f);
+    apply(parent, pair.point_upper, none, -(1.0 - w) * f);
+    apply(pair.couple_body_lower, pair.foot, c * m, none);
+    apply(pair.couple_body_upper, pair.foot, (1.0 - c) * m, none);
+    apply(parent, pair.foot, -c * m, none);
+    apply(parent, pair.foot, -(1.0 - c) * m, none);
+    std::vector<Vector6d> forces;
+    return -inverse_dynamics(kin, Eigen::VectorXd::Zero(nv_), Vector6d::Zero(), wrenches, false, forces);
+}
+
+// Carried joints on the tier (ENG-052, brief M4-E12b2 Part D; member_loads.hpp for the share and the carried mass).
+// Load: evaluate applies the lagged reaction (F along y, M about z, constant over the step) by E16's lever rule at
+// the configuration it is evaluated at, so the residual holds it at s and the nodes of each evaluation point. K: the
+// share's derivative in q through s. Within a node interval w and v_c are linear in s, so dQ/ds is the central
+// difference of Q at s -+ delta (exact inside an interval, the mean slope at a node or station), and s = (r_c -
+// r_root) . x moves with the carriage only (the parent is fixed on the tier: J_P = 0), ds/dq = x^T J_C(r_c): K +=
+// -dQ/ds (ds/dq), rank one per joint. M_p = M + (r_c - p) x F does not change with s (r_c and p move together along
+// x). Left out, each an O(h^2) force error at most (the end position differs from the predictor's by beta h^2 da):
+// the dead load's geometric stiffness through the node Jacobians (as the engine leaves out gravity's) and the
+// lumped kinks of w at nodes. Momentum form: the carried mass B = m_c G^T G (G the lever-weighted deflection-rate
+// row at s) is in M at every evaluation point; a carriage travelling along the member changes B, and the momentum
+// form of ruling 73 adds the force -B' v, B' = (dB/ds) s', dB/ds = m_c (G_s^T G + G^T G_s), G_s = dG/ds (G linear in s
+// inside an interval: the same central difference), s' = (ds/dq) v. The default tier's discrete form -(B_n -
+// B'_{n-1}) v_n / h is its backward difference (first order); taken at the predictor it would span two steps, so
+// tier_evaluate leaves it out and the continuous form is added here at each evaluation point, its tangent in D:
+// m_c [(G_s^T G + G^T G_s) s' + (G_s^T G v + G^T G_s v)(ds/dq)]. It needs no previous position, so it acts from the
+// first step of a travel (the default tier's from the second).
+void MultibodyProvider::add_carried_tier_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                               DynamicsTerms& terms, bool jacobians) const {
+    if (carried_.empty()) {
+        return;
+    }
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
+    const std::vector<CarriedPair> pairs = carried_pairs(kin, carried_load_);
+    const bool momentum = config_.carried_momentum && config_.carried_added_mass;
+    for (Eigen::Index i = 0; i < count(pairs.size()); ++i) {
+        const CarriedPair& pair = at(pairs, i);
+        const CarriedJoint& joint = at(carried_, i);
+        const double length = at(model_.members, joint.member).length;
+        const double delta = 1e-6 * length;
+        const double s = pair.output.position;
+        const double above = std::min(s + delta, length);
+        const double below = std::max(s - delta, 0.0);
+        const CarriedPair upper = carried_pair_at_position(kin, i, above);
+        const CarriedPair lower = carried_pair_at_position(kin, i, below);
+        const Eigen::Vector3d axis = pair.axis_y.cross(pair.axis_z);
+        const Eigen::Vector3d origin = at(kin.world, joint.body).translation;
+        const Eigen::RowVectorXd rate = axis.transpose() * point_jacobian(kin, joint.body, origin);
+        if (jacobians) {
+            const Eigen::VectorXd slope =
+                (tier_pair_force(kin, upper, pair.output.force, pair.output.moment) -
+                 tier_pair_force(kin, lower, pair.output.force, pair.output.moment)) /
+                (above - below);
+            terms.stiffness.noalias() -= slope * rate;
+        }
+        if (!momentum) {
+            continue;
+        }
+        const Eigen::RowVectorXd g = carried_rate_row(kin, pair);
+        const Eigen::RowVectorXd g_s = (carried_rate_row(kin, upper) - carried_rate_row(kin, lower)) / (above - below);
+        const double mass = carried_mass(i);
+        const double travel = rate.dot(v);
+        const Eigen::VectorXd change = mass * ((g_s.transpose() * g.dot(v)) + (g.transpose() * g_s.dot(v)));
+        terms.force -= travel * change;
+        if (jacobians) {
+            terms.damping.noalias() += (mass * travel) * ((g_s.transpose() * g) + (g.transpose() * g_s));
+            terms.damping.noalias() += change * rate;
+        }
+    }
+}
+
+// Air drag on the tier (ENG-053, brief M4-E12b2 Part A). The law F = -c A(u_hat) abs(u) u, c = rho C_d / 2, is a
+// smooth velocity-dependent force. Residual: evaluate's drag -k J^T u with k = c A(u_hat) abs(u) taken at the point it
+// is evaluated at is the law itself there (the frozen magnitude is frozen at that point), so the residual holds the
+// quadratic drag at (q_n, v_n) and at the predictor (q_p, v_p), the evaluation points of the smooth solve. D: the
+// solve linearises the end force about the predictor, F(v_{n+1}) = F(v_p) + dF/dv (v_{n+1} - v_p), v_{n+1} - v_p =
+// gamma h da; the default tier's k J^T J is the secant of the frozen magnitude, the law's tangent with A held is
+// -dF/dv = k J^T (I + u_hat u_hat^T) J (zero at u = 0, continuous), so k J^T u_hat u_hat^T J is added here (a rope
+// segment's cross flow r = P (J_m v - w): k J_m^T (P + r_hat r_hat^T) J_m, P r_hat = r_hat). Left out, each an O(h^2)
+// force error at most, so the step stays second order (a force error e in a_{n+1} moves v by gamma h e per step):
+// D taken at (q_n, v_n), not at the predictor (it changes by O(h) over the step, times gamma h da = O(h^2): O(h^3));
+// the projected area's own derivative in u_hat for Box and Cylinder (u (grad A)^T P / abs(u) times O(h^2); Sphere
+// and Area exact); the derivative in q of J and of a rope's P (the end position differs from the predictor's by
+// beta h^2 da = O(h^3)). Payload (round 6 ruling 41): the default tier makes a payload's drag implicit through the
+// frozen magnitude acting on v_{n+1}; on the tier every smooth force reaches the end state through S, whose D holds
+// the tangent above, so the payload's drag needs nothing of its own: it is a body's drag like any other.
+void MultibodyProvider::add_drag_tangent(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                         DynamicsTerms& terms) const {
+    const double rho = model_.air_density;
+    if (!(rho > 0.0)) {
+        return;
+    }
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
+    const Eigen::Vector3d& wind = model_.wind;
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Body& body = at(model_.bodies, i);
+        if (body.drag.shape == DragShape::None) {
+            continue;
+        }
+        const Transform& x = at(kin.world, i);
+        const Eigen::MatrixXd j = point_jacobian(kin, i, world_point(x, body.com));
+        const Eigen::Vector3d relative = (j * v) - wind;
+        const double speed = relative.norm();
+        if (!(speed > 0.0)) {
+            continue;
+        }
+        const Eigen::Vector3d unit = relative / speed;
+        const Eigen::Vector3d direction = body.drag.orientation.conjugate() * (x.rotation * unit);
+        const double k = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
+        const Eigen::RowVectorXd along = unit.transpose() * j;
+        terms.damping += k * (along.transpose() * along);
+    }
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const Rope& rope = at(model_.ropes, r);
+        if (!(rope.drag_coefficient > 0.0)) {
+            continue;
+        }
+        const std::vector<RopePoint> points = rope_points(kin, r, true);
+        const double l = at(rope_rest_, r) / rope.segments;
+        for (Eigen::Index s = 0; s < rope.segments; ++s) {
+            if (s == rope.segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
+            }
+            const RopePoint& a = at(points, s);
+            const RopePoint& b = at(points, s + 1);
+            Eigen::Vector3d n = b.position - a.position;
+            if (n.norm() > 0.0) {
+                n.normalize();
+            }
+            const Eigen::Vector3d relative =
+                (Eigen::Matrix3d::Identity() - (n * n.transpose())) * ((0.5 * (a.velocity + b.velocity)) - wind);
+            const double speed = relative.norm();
+            if (!(speed > 0.0)) {
+                continue;
+            }
+            const double k = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
+            const Eigen::RowVectorXd along = (relative / speed).transpose() * (0.5 * (a.jacobian + b.jacobian));
+            terms.damping += k * (along.transpose() * along);
+        }
+    }
 }
 
 std::vector<MultibodyProvider::TierPoint> MultibodyProvider::tier_points(double t, const Eigen::VectorXd& q) const {
@@ -3812,7 +4104,9 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         }
     }
     const auto points = static_cast<Eigen::Index>(tier_start_points_.size() + end_points.size());
-    reserve_rows(rows, count(limits_.size()) + count(lock_rows_.size()) + friction_rows + (3 * points), nv_);
+    reserve_rows(rows,
+                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows + (3 * points),
+                 nv_);
     for (Eigen::Index r = 0; r < count(limits_.size()); ++r) {
         const LimitRow& row = at(limits_, r);
         const double gap = row.sign * (q[row.position] - row.bound);
@@ -3843,6 +4137,17 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, !row.bilateral,
                  tier_lock_key + r, -1, "self-locking lock row of transmission " + std::to_string(row.transmission));
         set_exact(rows, position, q[position], row.dof, 0.0);
+    }
+    // E10's stop row on the re-solve (ENG-056, transmission.hpp (iv), brief M4-E12b2 Part C): s omega_end >= 0 with
+    // 0 <= y <= L h, rigid; holding its rate it stops the shaft where it starts (theta_n, omega 0 exactly, backward
+    // Euler along the row), at its cap it cancels the step's loss torque.
+    for (Eigen::Index r = 0; r < count(loss_rows_.size()); ++r) {
+        const LossRow& row = at(loss_rows_, r);
+        const Eigen::Index position = at(q_offset_, at(model_.transmissions, row.transmission).input_body);
+        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, true,
+                 tier_loss_key + r, -1, "efficiency loss stop row of transmission " + std::to_string(row.transmission));
+        set_exact(rows, position, q[position], row.dof, 0.0);
+        rows.upper[rows.size() - 1] = row.loss * h;
     }
     for (Eigen::Index k = 0; k < nv_; ++k) {
         if (!(friction_[k] > 0.0)) {
@@ -3923,12 +4228,20 @@ int MultibodyProvider::unilateral_pass_cap() const { return config_.iteration_ca
 void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eigen::VectorXd& impulse,
                                           const Eigen::VectorXd& v_end, double h) const {
     contact_cache_.clear();
+    tier_loss_acted_ = false;
     std::vector<Eigen::Vector3d> force(tier_contacts_.size(), Eigen::Vector3d::Zero());
     std::vector<std::uint8_t> used(tier_contacts_.size(), 0);
     std::vector<double> depth(tier_contacts_.size(), 0.0);
     for (Eigen::Index i = 0; i < rows.size(); ++i) {
         const std::int64_t key = at(rows.keys, i);
         const double y = impulse[i];
+        if (key >= tier_loss_key) {
+            at(loss_impulse_, key - tier_loss_key) = y;
+            if (y > 0.0) {
+                tier_loss_acted_ = true;
+            }
+            continue;
+        }
         if (key >= tier_contact_key) {
             const auto record = static_cast<std::size_t>(at(rows.records, i));
             const Eigen::RowVectorXd row = rows.jacobian.row(i);

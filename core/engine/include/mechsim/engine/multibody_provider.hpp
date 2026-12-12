@@ -157,6 +157,8 @@ public:
     void step_frame_positions(const Eigen::VectorXd& q_n, const Eigen::VectorXd& increment,
                               Eigen::VectorXd& q) const override;
     [[nodiscard]] bool static_start_applied(const State& state) const override;
+    // Brief M4-E12b2: a rope segment's class (smooth or row) differs from the previous step's last solve.
+    [[nodiscard]] bool smooth_class_changed(const State& start) const override;
     // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
     // while the state passed to the tier's first step equals it exactly (velocity zero).
     void mark_static_start(const State& state);
@@ -435,14 +437,17 @@ private:
     std::vector<spatial::Vector6d> wrench_;  // world-aligned [torque; force] at the center of mass
     std::vector<double> shaft_torque_;       // per transmission, cleared each step
     std::vector<double> slip_;               // per transmission, persistent
-    std::vector<double> slip_offset_;        // s per transmission, advanced by step()
+    // s per transmission, advanced by step(); the tier's evaluate_forces shifts it within a step (restored)
+    mutable std::vector<double> slip_offset_;
     MultibodyOutputs outputs_;
     std::vector<std::uint8_t> constraint_enabled_;  // per constraint, persistent (ENG-033)
     std::vector<double> rope_rest_;                 // per rope, current rest length, m
     std::vector<std::uint8_t> rope_attached_;       // per rope, to_body attachment held
     std::vector<double> rope_held_tension_;         // per rope, RopeOutput::held_tension
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
-    std::vector<std::vector<std::uint8_t>> rope_set_;
+    // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
+    // M4-E12b2, Part B); the default tier's code never writes it from a const member.
+    mutable std::vector<std::vector<std::uint8_t>> rope_set_;
     bool rope_set_active_ = false;
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
@@ -481,7 +486,7 @@ private:
     std::vector<double> carried_previous_position_;
     std::vector<double> carried_start_position_;  // s at this step's start, from prepare_carried
     bool carried_has_previous_ = false;
-    bool carried_momentum_active_ = false;
+    mutable bool carried_momentum_active_ = false;  // the tier's tier_evaluate clears it around evaluate (restored)
     double carried_step_ = 0.0;  // h of the step in progress, s
     std::vector<MemberOutput> member_validity_;  // the running fields of MemberOutput, per member
     // Written by the const step hooks for step(); single-threaded by ENG-023.
@@ -524,6 +529,21 @@ private:
         std::int64_t key = 0;
     };
     [[nodiscard]] std::vector<TierPoint> tier_points(double t, const Eigen::VectorXd& q) const;
+    // The tier's drag tangent (brief M4-E12b2 Part A): adds k J^T u_hat u_hat^T J per body and rope segment to D.
+    void add_drag_tangent(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    // The tier's rope classes (brief M4-E12b2 Part B, M4-E12b2-fix): a segment taut at the step's start is smooth, a
+    // slack one carries nothing; a segment whose state in the taut set step() read from the end (rope_set_) differs
+    // from its start state is InvalidConfigError naming the rope, the segment and the time.
+    void tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    void tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    // The tier's carried-joint terms (brief M4-E12b2 Part D): the lever-rule share's derivative in q through s in K,
+    // and the continuous momentum form -B' v with its tangent in D (jacobians false: the force only).
+    void add_carried_tier_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms,
+                                bool jacobians) const;
+    [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
+                                                  double moment) const;
+    [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
+    mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;
     mutable std::vector<ContactOutput> tier_contacts_;
@@ -531,6 +551,15 @@ private:
     // The start pose's points, collided once per step (evaluate_smooth clears them; keyed by the exact start q).
     mutable std::vector<TierPoint> tier_start_points_;
     mutable Eigen::VectorXd tier_start_q_;
+    // The start of the tier's step in progress (evaluate_smooth): evaluate_forces moves a slipping transmission's
+    // offset with the shaft from its q (brief M4-E12b2 Part C).
+    mutable double tier_step_t_ = 0.0;
+    mutable Eigen::VectorXd tier_step_q_;
+    mutable Eigen::VectorXd tier_step_v_;
+    // E10's stop row on the tier (Part C): it acted (impulse > 0) in the last recorded solve; latched per step start
+    // as a class change for the next step (smooth_class_changed).
+    mutable bool tier_loss_acted_ = false;
+    mutable bool tier_loss_changed_ = false;
     mutable std::vector<FreeTransport> free_transport_;         // from the last evaluate, per Free root leaf
     mutable Eigen::VectorXd free_carry_;   // v change by the last carry (empty: none since the last evaluate)
     mutable bool free_split_ = false;      // solve_constraints ran on the last evaluate (the default tier's step)

@@ -134,6 +134,7 @@ public:
 
     struct Carried {
         bool valid = false;
+        bool fresh = false;  // from the start rule this step (no class-change force applies)
         State state;
         Eigen::VectorXd acceleration;
         Eigen::VectorXd multipliers;
@@ -180,8 +181,10 @@ private:
         Eigen::PartialPivLU<Eigen::MatrixXd> coupled_lu;
         bool smooth_block = true;
         Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> schur;
+        std::vector<std::uint8_t> capped;  // per row: impulse fixed at its upper bound (brief M4-E12b2 Part C)
     };
-    [[nodiscard]] Factors factor(const Coupling& c, const UnilateralRows& rows) const;
+    [[nodiscard]] Factors factor(const Coupling& c, const UnilateralRows& rows,
+                                 const std::vector<std::uint8_t>& capped) const;
     [[nodiscard]] Solution solve(const Coupling& c, const UnilateralRows& rows, const Factors& f) const;
 
     StepConfig config_;
