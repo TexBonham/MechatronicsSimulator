@@ -825,19 +825,20 @@ TEST_CASE("unilateral: the active set settles within the cap, holds a two-cycle'
 namespace {
 
 struct WallRun {
-    double tail_rate = 0.0;
+    std::vector<double> tail;
+    std::vector<double> gap;
     double rise = 0.0;
     double scale = 0.0;
-    double rotation_mismatch = 0.0;
-    double rotation = 0.0;
-    double peak_rate = 0.0;
     State final;
 };
 
 // test_contact_manifold.cpp's guide fixture (brief M4-E14): a carrier on a prismatic guide along y (the box's mass)
 // and a cube (side 0.1 m) hung from it by a spherical joint at its top centre, half its face against a fixed wall
 // box (face y = 0), pushed in by F0 = K_n delta (delta 0.15 mm) at the overlap's centroid, flush start (at rest, zero
-// overlap); K_n 1e5, C_n 1e3, mu 0.5, 2 s.
+// overlap); K_n 1e5, C_n 1e3, mu 0.5, 2 s. Per step: the tail (the box's angular rate), the largest rise of E (the
+// push's potential included) and the rotation gap: the angle between the box's rotation and the rotation composed
+// step by step as R_{n+1} = R_n exp(h omega_{n+1}^) from the step's own end body rates, with the engine's quaternion
+// arithmetic (rotate() in multibody_provider.cpp: right product with the axis-angle quaternion, then normalized).
 WallRun wall_fixture(double mass, bool tier) {
     const double a = 0.05;
     const double k = 1e5;
@@ -872,8 +873,7 @@ WallRun wall_fixture(double mass, bool tier) {
     State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
     const Eigen::Index oq = provider.position_offset(1);
     const Eigen::Index ov = provider.velocity_offset(1);
-    const Eigen::Quaterniond turn_0(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
-    Eigen::Vector3d summed = Eigen::Vector3d::Zero();
+    Eigen::Quaterniond composed(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
     const Eigen::Vector3d local = cube.position + Eigen::Vector3d(-0.5 * a, -a, 0.0);
     const Eigen::Vector3d force(0.0, -push, 0.0);
     const auto point = [&](const State& s) {
@@ -889,56 +889,110 @@ WallRun wall_fixture(double mass, bool tier) {
         const Eigen::Vector3d com = body.position + (body.orientation.toRotationMatrix() * hung.com);
         provider.apply_body_wrench(1, (point(state) - com).cross(force), force);
         static_cast<void>(provider.step(*integrator, state));
-        summed += h * state.v.segment<3>(ov);
-        out.peak_rate = std::max(out.peak_rate, state.v.segment<3>(ov).norm());
+        const Eigen::Vector3d turn = h * state.v.segment<3>(ov);
+        if (turn.norm() > 0.0) {
+            composed = (composed * Eigen::Quaterniond(Eigen::AngleAxisd(turn.norm(), turn / turn.norm()))).normalized();
+        }
+        const Eigen::Quaterniond rotation(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
+        out.gap.push_back(Eigen::AngleAxisd(composed.conjugate() * rotation).angle());
         const double now = energy(state);
         out.rise = std::max(out.rise, now - previous);
         previous = now;
-        if (i >= 1800) {
-            const BodyOutput after = provider.body_states(state.q, state.v)[1];
-            out.tail_rate = std::max(out.tail_rate, after.spatial_velocity.head<3>().norm());
-        }
+        out.tail.push_back(provider.body_states(state.q, state.v)[1].spatial_velocity.head<3>().norm());
     }
-    const Eigen::Quaterniond turn(state.q[oq], state.q[oq + 1], state.q[oq + 2], state.q[oq + 3]);
-    const Eigen::AngleAxisd relative(turn_0.conjugate() * turn);
-    out.rotation = relative.angle();
-    out.rotation_mismatch = (relative.angle() * relative.axis() - summed).norm();
     out.final = state;
     return out;
+}
+
+// Sample i of a run at step h_run is at t = (i + 1) h_run; the largest sample in (from, to].
+double window_peak(const std::vector<double>& series, double h_run, double from, double to) {
+    double peak = 0.0;
+    for (std::size_t i = 0; i < series.size(); ++i) {
+        const double t = static_cast<double>(i + 1) * h_run;
+        if (t > from + 0.5 * h_run && t <= to + 0.5 * h_run) {
+            peak = std::max(peak, series[i]);
+        }
+    }
+    return peak;
+}
+
+// Least-squares slope of log(series) against t over (from, to]: the tail's decay rate is minus this slope.
+double log_slope(const std::vector<double>& series, double h_run, double from, double to) {
+    double n = 0.0;
+    double st = 0.0;
+    double sy = 0.0;
+    double stt = 0.0;
+    double sty = 0.0;
+    for (std::size_t i = 0; i < series.size(); ++i) {
+        const double t = static_cast<double>(i + 1) * h_run;
+        if (t > from + 0.5 * h_run && t <= to + 0.5 * h_run) {
+            const double y = std::log(series[i]);
+            n += 1.0;
+            st += t;
+            sy += y;
+            stt += t * t;
+            sty += t * y;
+        }
+    }
+    return (n * sty - st * sy) / (n * stt - st * st);
 }
 
 }  // namespace
 
 TEST_CASE("unilateral: the face-contact manifold on the tier settles at every mass and repeats bit for bit",
           "[ENG-055][ENG-020][ENG-023]") {
-    // Oracles 10 and 12. The set per step (normal springs, dampers from steps that start active, frozen tangential
-    // dampers, the rigid joint and loop terms of the tree) is passive and the smooth part is generalized-alpha's,
-    // whose physical energy on the hanging box's bias terms may rise by at most (omega h)^2 of the swing energy (ADR,
-    // Energy oracle); here the box hangs still and the push is a constant force at a body point (its potential
-    // -F . x_p in E, the wrench re-applied from the step's start pose: a moment error of order the step's rotation).
-    // Asserted per step: E_{n+1} - E_n at most 1e-9 of K_n delta^2 / 2, and a second run bit-identical (ENG-023).
-    // Tail rate (brief M4-E12b-fix, item 4): the last 0.2 s is friction relaxation through the frozen-rate dampers
-    // below v_s, the same law on both tiers (the default tier itself gives about 1e-4 rad/s here): asserted within 5
-    // percent of the default tier's on the same fixture. Frame drift: the box's rotation over the run against the sum
-    // of h omega_{n+1} (body rates): with the backward Euler position along every active row they agree up to the
-    // rotations' non-commutation, of order theta^2 (theta the run's rotation, printed); asserted 1e-9 rad.
-    // Measured (brief M4-E12b-fix): tier tails 1.036e-4, 1.059e-4, 2.188e-4 rad/s against the default tier's 1.044e-4,
-    // 1.359e-4, 6.889e-4 at 4.536, 0.5, 0.05 kg (ratios 0.992, 0.779, 0.318: the tier is lower); rotation gaps 2.8e-8,
-    // 3.8e-8, 5.4e-7 rad on the tier and 2.7e-8, 4.4e-8, 2.7e-6 rad on the default tier, which moves the rotation by
-    // exactly h v_{n+1} each step (the measure, a vector sum of small rotations against their composition, does not
-    // resolve 1e-9 rad). The two bounds are open for the owner's ruling.
+    // Oracles 10 and 12 on round 6 ruling 38 (owner, 2026-12-12). Both tiers damp the rocking tail with the same
+    // element, the stick-regime friction damper D_f = mu lambda / v_s against the contact's restoring moment, so the
+    // tail is the landing transient's leftover rotation decaying at that element's rate: the rate is physical and
+    // shared, a ratio of tails is not. Asserted at 4.536, 0.5 and 0.05 kg:
+    // - decay rate: tail(t) = |omega(t)| (the box's angular rate, each step); over (1.8, 2] s fit log tail = c - r t by
+    //   least squares (r = minus the slope); the tier's r within 5 percent of the default tier's on the same fixture;
+    // - envelope: the tail is not oscillatory (no sample rises over [1, 2] s on either tier), so the envelope is the
+    //   tail itself, asserted per sample: every step's tail in (1, 2] s below the step's before;
+    // - stick regime: the tail over (1.8, 2] s below v_s / a = 1e-4 / 0.05 = 2e-3 rad/s. A rate omega moves the face's
+    //   points against the wall at up to omega times their lever about the rocking axis, the fixture's half side a; the
+    //   frozen damper is the stick-regime element (rate D_f, the one both tiers share) only while that speed is below
+    //   the slip speed v_s, so a tail decaying at the shared rate is below v_s / a;
+    // - energy: per step E_{n+1} - E_n at most 1e-9 of K_n delta^2 / 2 (the set per step is passive; the push is a
+    //   constant force at a body point, its potential -F . x_p in E);
+    // - rotation: the gap to the step-by-step composition of exp(h omega_{n+1}^) (wall_fixture). The default tier moves
+    //   its rotation by exactly that product each step, so its gap is rounding: at most 1e-15 rad over the run (this
+    //   proves the reference). The tier's Newmark position differs from it by O(h^2 alpha) per step while the
+    //   rotation accelerates, and by nothing along the active rows (backward Euler there, brief M4-E12b-fix): its gap
+    //   grows by at most 1e-7 rad over [1, 2] s (the drift before brief M4-E12b-fix was 3.8e-3 rad).
+    // ENG-023: a second run at 0.5 kg is bit-identical.
+    // Measured (merged round 6 head, brief M4-E12b-fix4; the same digits as before the merge): rates 0.5040, 0.4956,
+    // 0.5053 1/s against the default tier's 0.5038, 0.4932, 0.5106; no rising sample; tails 1.036e-4, 1.062e-4,
+    // 2.214e-4 rad/s; rise 0; default tier gap 0; tier gap 2.4e-9, 1.9e-8, 2.6e-6 rad at 1 s, growth -6.6e-13,
+    // -2.6e-12, -6.4e-11 rad over [1, 2] s.
     for (const double mass : {4.536, 0.5, 0.05}) {
         const WallRun first = wall_fixture(mass, true);
         const WallRun control = wall_fixture(mass, false);
-        std::printf("manifold on the tier m %.3f kg: tail rate %.3e rad/s (default tier %.3e, ratio %.4f), largest step "
-                    "rise %.3e of K_n delta^2 / 2, rotation %.3e rad, against sum h omega %.3e rad\n",
-                    mass, first.tail_rate, control.tail_rate, first.tail_rate / control.tail_rate,
-                    first.rise / first.scale, first.rotation, first.rotation_mismatch);
-        std::printf("  diagnostics: peak rate %.3e rad/s; default tier rotation %.3e rad, mismatch %.3e rad\n",
-                    first.peak_rate, control.rotation, control.rotation_mismatch);
-        CHECK(std::abs(first.tail_rate / control.tail_rate - 1.0) <= 0.05);
+        const double rate = -log_slope(first.tail, h, 1.8, 2.0);
+        const double control_rate = -log_slope(control.tail, h, 1.8, 2.0);
+        const double tail = window_peak(first.tail, h, 1.8, 2.0);
+        const double gap_1 = first.gap[999];
+        const double gap_growth = window_peak(first.gap, h, 1.0, 2.0) - gap_1;
+        const double control_gap = window_peak(control.gap, h, 0.0, 2.0);
+        std::printf("manifold on the tier m %.3f kg: decay rate %.4f 1/s (default tier %.4f, ratio %.4f); tail %.3e rad/s "
+                    "(default %.3e, v_s / a 2e-3); largest step rise %.3e of K_n delta^2 / 2 (default %.3e)\n",
+                    mass, rate, control_rate, rate / control_rate, tail, window_peak(control.tail, h, 1.8, 2.0),
+                    first.rise / first.scale, control.rise / control.scale);
+        std::printf("  rotation gap: tier %.3e rad at 1 s, %.3e at 2 s, growth over [1, 2] s %.3e; default tier largest "
+                    "%.3e rad\n",
+                    gap_1, first.gap[1999], gap_growth, control_gap);
+        bool falling = true;
+        for (std::size_t i = 1000; i < 2000; ++i) {
+            if (first.tail[i] >= first.tail[i - 1]) {
+                falling = false;
+            }
+        }
+        CHECK(falling);
+        CHECK(std::abs(rate / control_rate - 1.0) <= 0.05);
+        CHECK(tail <= 1e-4 / 0.05);
         CHECK(first.rise <= 1e-9 * first.scale);
-        CHECK(first.rotation_mismatch <= 1e-9);
+        CHECK(control_gap <= 1e-15);
+        CHECK(gap_growth <= 1e-7);
         if (mass == 0.5) {
             const WallRun second = wall_fixture(mass, true);
             CHECK(same_state(first.final, second.final));
@@ -954,12 +1008,14 @@ struct LightRun {
     double rise = 0.0;
     double scale = 0.0;
     double excess = 0.0;
+    std::vector<double> swing;
 };
 
-// The guide fixture (wall_fixture) at 0.05 kg with friction mu, at step h_run on either tier: theta_y = 2 q_y of the
-// spherical joint's quaternion averaged over [1, 2] s, the largest joint rate over the last tenth, the largest
-// per-step rise of E (wall_fixture's energy, the push's potential included).
-LightRun light_box(double mu, double h_run, bool tier) {
+// The guide fixture (wall_fixture) at 0.05 kg with friction mu, at step h_run on either tier, for the given duration:
+// theta_y = 2 q_y of the spherical joint's quaternion averaged over [1, 2] s, the tail (the largest joint rate norm)
+// over (1.8, 2] s, the largest per-step rise of E (wall_fixture's energy, the push's potential included) over the
+// first 2 s, and per step the swing rate |omega_y| (body rate about the wall normal y).
+LightRun light_box(double mu, double h_run, bool tier, double duration) {
     const double a = 0.05;
     const double mass = 0.05;
     const double k = 1e5;
@@ -1001,7 +1057,10 @@ LightRun light_box(double mu, double h_run, bool tier) {
     const auto energy = [&](const State& s) { return total_energy(provider, s) - force.dot(point(s)); };
     LightRun out;
     out.scale = 0.5 * k * delta * delta;
-    const int steps = static_cast<int>(std::lround(2.0 / h_run));
+    const int steps = static_cast<int>(std::lround(duration / h_run));
+    const int one = static_cast<int>(std::lround(1.0 / h_run));
+    const int two = static_cast<int>(std::lround(2.0 / h_run));
+    const int tail_from = static_cast<int>(std::lround(1.8 / h_run));
     double previous = energy(state);
     int counted = 0;
     for (int i = 0; i < steps; ++i) {
@@ -1014,16 +1073,19 @@ LightRun light_box(double mu, double h_run, bool tier) {
         provider.evaluate(state.t, state.q, state.v, terms);
         const double kinetic = 0.5 * state.v.dot(terms.mass.selfadjointView<Eigen::Lower>() * state.v);
         const double turn = h_run * state.v.segment<3>(1).norm();
-        out.rise = std::max(out.rise, now - previous);
-        out.excess = std::max(out.excess, now - previous - (turn * turn * kinetic) - (1e-9 * out.scale));
+        if (i < two) {
+            out.rise = std::max(out.rise, now - previous);
+            out.excess = std::max(out.excess, now - previous - (turn * turn * kinetic) - (1e-9 * out.scale));
+        }
         previous = now;
-        if (i >= steps / 2) {
+        if (i >= one && i < two) {
             out.mean_tilt += 2.0 * state.q[3];
             ++counted;
         }
-        if (i >= steps * 9 / 10) {
+        if (i >= tail_from && i < two) {
             out.tail_rate = std::max(out.tail_rate, state.v.segment<3>(1).norm());
         }
+        out.swing.push_back(std::abs(state.v[2]));
     }
     out.mean_tilt /= counted;
     return out;
@@ -1033,51 +1095,74 @@ LightRun light_box(double mu, double h_run, bool tier) {
 
 TEST_CASE("unilateral: a light box held by contact keeps the default tier's balance: the bias at the coupled end state",
           "[ENG-055][ENG-020]") {
-    // Brief M4-E12b-fix2 (reviewer's case H). The 0.05 kg box of the guide fixture without friction: the impulse holds
-    // the box against the wall, so its end rate is near zero while the predictor's rate h a_n is not; the bias
-    // evaluated there (gyroscopic omega x I omega of the non-isotropic box) was a torque on a held body: theta_y sat at
-    // a mean of 5.19e-2, 1.30e-2, 3.25e-3 rad at h = 1, 0.5, 0.25 ms (a consistent but wrong balance, second order in
-    // h), tail 0.648 rad/s against the default tier's 3.6e-5. The pushed box's static balance has theta_y = 0 (the
-    // default tier's mean is -8.2e-7 rad, its own O(h) error). With the forces re-linearised at the coupled end state
-    // (integrator.hpp) the balance is the end state's. Asserted:
-    // - the mean theta_y over [1, 2] s below 1e-6 rad at h = 1, 0.5, 0.25 ms (all three, not a 16-per-halving fall);
-    // - the tail: one correction leaves the bias error at O(h omega) of the first one, which was O(h^2) (the offset's
-    //   order), so O(h^3): the tail falls by at least 8 per halving; within a factor 2 of the default tier's only from
-    //   0.25 ms (1 ms: 3.5e-3 against 3.6e-5 rad/s, measured residual, not iterated, brief M4-E12b-fix2);
+    // Brief M4-E12b-fix2 (reviewer's case H), bounds on round 6 ruling 39 (owner, 2026-12-12, option A, fraction
+    // 1e-5). The 0.05 kg box of the guide fixture without friction: the impulse holds the box against the wall, so its
+    // end rate is near zero while the predictor's rate h a_n is not; the bias evaluated there (gyroscopic
+    // omega x I omega of the non-isotropic box) was a torque on a held body: theta_y sat at a mean of 5.19e-2, 1.30e-2,
+    // 3.25e-3 rad at h = 1, 0.5, 0.25 ms (a consistent but wrong balance, second order in h). The pushed box's static
+    // balance has theta_y = 0. With the forces re-linearised at the coupled end state (integrator.hpp) the balance is
+    // the end state's; one correction leaves the bias error at O(h omega) of the first one, which was O(h^2), so the
+    // residual that excites the frictionless swing in the landing transient is O(h^3) (a known item, spec row U18).
+    // Asserted:
+    // - the mean theta_y over [1, 2] s below 1e-6 rad at h = 1, 0.5, 0.25 ms;
+    // - the swing about the wall normal y does not grow. Without friction nothing in the contact resists it (the face
+    //   turns in its own plane, the normal forces have no moment about y): the box swings as a physical pendulum about
+    //   the spherical joint, I = I_cm,yy + m a^2 = m (2a)^2 / 6 + m a^2 = (5/3) m a^2, restoring m g a, so its period is
+    //   P = 2 pi sqrt(5 a / (3 g)) = 0.579 s. The envelope at T is the largest |omega_y| over (T - P, T] (two peaks of
+    //   |omega_y| per period). At 1 ms the run goes to 4 s and the envelope at 4 s is at most that at 1 s; at 0.5 and
+    //   0.25 ms (2 s runs) the envelope at 2 s is at most that at 1 s;
+    // - the swing's energy E_s = I omega_s^2 / 2, with I the box's moment of inertia about the swing axis y through
+    //   the joint (the pivot it swings about, above) and omega_s the largest envelope over (1 s - P, end], below 1e-5 of
+    //   the contact's elastic scale K_n delta^2 / 2 (delta = 0.15 mm, the static compression under the push F0 =
+    //   K_n delta) at all three step sizes;
+    // - the tail (largest joint rate over (1.8, 2] s) falls by at least 8 per halving (O(h^3));
     // - energy: per step E_{n+1} - E_n at most the ADR's bias bound (omega h)^2 of the kinetic energy plus 1e-9 of
-    //   K_n delta^2 / 2 for rounding (E_0 = 0 at the flush start, so a relative bound has no scale), at 0.5 and 0.25 ms;
-    //   at 1 ms the residual bias error of the tail above rises 1.6e-9 of K_n delta^2 / 2 (7e-13 J above the bound,
-    //   measured residual): asserted O(h^3) like the tail, the largest rise falling by at least 8 to 0.5 ms;
-    // - mu 0.5: the tier's mean tilt and tail no larger than before this fix's change (U10's fixture at 0.05 kg).
-    const LightRun control = light_box(0.0, 1e-3, false);
+    //   K_n delta^2 / 2 for rounding (E_0 = 0 at the flush start, so a relative bound has no scale), at 0.5 and 0.25 ms
+    //   and for mu 0.5 at 1 ms; the 1 ms rise (the residual's work, reported, not bounded) falls by at least 8 to 0.5 ms.
+    // Measured (merged round 6 head, brief M4-E12b-fix4; the same digits as before the merge): theta_y -1.5e-7,
+    // 2.5e-7, 9.1e-8 rad; envelope 3.825e-3 -> 3.020e-3 rad/s (1 to 4 s, 1 ms), 2.816e-4 -> 2.602e-4, 2.524e-5 ->
+    // 2.447e-5 (1 to 2 s); E_s 1.36e-6, 7.3e-9, 5.9e-11 of K_n delta^2 / 2; tails 3.48e-3, 2.60e-4, 2.45e-5 rad/s;
+    // 1 ms rise 1.84e-12 J, 0.5 ms 4.95e-15 J.
+    const double a = 0.05;
+    const double period = 2.0 * std::numbers::pi * std::sqrt(5.0 * a / (3.0 * gravity));
+    const double inertia = (5.0 / 3.0) * 0.05 * a * a;
+    const LightRun control = light_box(0.0, 1e-3, false, 2.0);
     std::vector<double> tails;
     std::vector<double> rises;
     for (const double step : {1e-3, 5e-4, 2.5e-4}) {
-        const LightRun run = light_box(0.0, step, true);
+        double duration = 2.0;
+        if (step == 1e-3) {
+            duration = 4.0;
+        }
+        const LightRun run = light_box(0.0, step, true, duration);
         tails.push_back(run.tail_rate);
         std::printf("light box mu 0, h %.2e s: mean theta_y %.3e rad (default tier at 1 ms %.3e); tail %.3e rad/s "
-                    "(default %.3e); largest step rise %.3e of K_n delta^2 / 2, above the bias bound %.3e J\n",
-                    step, run.mean_tilt, control.mean_tilt, run.tail_rate, control.tail_rate, run.rise / run.scale,
-                    run.excess);
+                    "(default %.3e); largest step rise %.3e J, %.3e of K_n delta^2 / 2, above the bias bound %.3e J\n",
+                    step, run.mean_tilt, control.mean_tilt, run.tail_rate, control.tail_rate, run.rise,
+                    run.rise / run.scale, run.excess);
+        const double envelope_1 = window_peak(run.swing, step, 1.0 - period, 1.0);
+        const double envelope_end = window_peak(run.swing, step, duration - period, duration);
+        const double omega_s = window_peak(run.swing, step, 1.0 - period, duration);
+        const double swing_energy = 0.5 * inertia * omega_s * omega_s;
+        std::printf("  swing envelope %.3e rad/s at 1 s, %.3e at %.0f s; E_s %.3e J, %.3e of K_n delta^2 / 2 (with the "
+                    "tail for omega_s %.3e)\n",
+                    envelope_1, envelope_end, duration, swing_energy, swing_energy / run.scale,
+                    0.5 * inertia * run.tail_rate * run.tail_rate / run.scale);
+        CHECK(envelope_end <= envelope_1);
+        CHECK(swing_energy <= 1e-5 * run.scale);
         rises.push_back(run.rise);
         CHECK(std::abs(run.mean_tilt) <= 1e-6);
         if (step < 1e-3) {
             CHECK(run.excess <= 0.0);
         }
-        if (step == 2.5e-4) {
-            CHECK(run.tail_rate <= 2.0 * control.tail_rate);
-        }
     }
-    // Order checks only (at least 3 between 1 ms and 0.5 ms: a fall by 8 per halving), not bounds: a larger 1 ms tail
-    // or rise passes them more easily.
-    // 1 ms has no upper bound on the tail or the energy rise until the owner rules: measured tail 3.48e-3 rad/s; rise
-    // 1.84e-12 J per step against the bias bound's 1.1e-12 J, a real excess within the reviewer's estimate of the
-    // frozen push's accounting error F a (h omega)^2 = 9e-12 J, falling 370 times to 0.5 ms.
     CHECK(tails[0] >= 8.0 * tails[1]);
     CHECK(tails[1] >= 8.0 * tails[2]);
     CHECK(rises[0] >= 8.0 * rises[1]);
-    const LightRun held = light_box(0.5, 1e-3, true);
-    std::printf("light box mu 0.5, 1 ms: mean theta_y %.3e rad; tail %.3e rad/s\n", held.mean_tilt, held.tail_rate);
+    const LightRun held = light_box(0.5, 1e-3, true, 2.0);
+    std::printf("light box mu 0.5, 1 ms: mean theta_y %.3e rad; tail %.3e rad/s; largest step rise above the bias bound "
+                "%.3e J\n",
+                held.mean_tilt, held.tail_rate, held.excess);
     CHECK(held.excess <= 0.0);
 }
 
