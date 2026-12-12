@@ -211,7 +211,7 @@ void ControllerParty::drop(const PinInputs& deliveries, kernel::SimTime t) {
                                              "dropped reply bus " + std::to_string(reply.bus) + " device " +
                                                  std::to_string(reply.device) + " tag " + std::to_string(reply.tag) +
                                                  cause,
-                                             config_.name, "bus"});
+                                             config_.name, "bus_dropped"});
     }
     for (std::size_t index = 0; index < deliveries.bus_refused_count; ++index) {
         pending_events_.push_back(FaultEvent{t,
@@ -219,12 +219,12 @@ void ControllerParty::drop(const PinInputs& deliveries, kernel::SimTime t) {
                                                  std::to_string(deliveries.bus_refused_bus.at(index)) + " device " +
                                                  std::to_string(deliveries.bus_refused_device.at(index)) + " tag " +
                                                  std::to_string(deliveries.bus_refused_tag.at(index)) + cause,
-                                             config_.name, "bus"});
+                                             config_.name, "bus_dropped"});
     }
     for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
         if (deliveries.frame_read_done.at(channel) != 0U) {
-            pending_events_.push_back(
-                FaultEvent{t, "dropped frame read channel " + std::to_string(channel) + cause, config_.name, "bus"});
+            pending_events_.push_back(FaultEvent{t, "dropped frame read channel " + std::to_string(channel) + cause,
+                                                 config_.name, "bus_dropped"});
         }
     }
 }

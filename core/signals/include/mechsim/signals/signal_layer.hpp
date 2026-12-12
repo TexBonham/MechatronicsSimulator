@@ -233,6 +233,7 @@ private:
     void write_pin_inputs(bool consumed);
     void start_buses();
     void step_buses(kernel::SimTime t, bool first);
+    void check_controller_requests() const;
     void power_devices();
     void latch_devices();
     void step_frames(bool first);

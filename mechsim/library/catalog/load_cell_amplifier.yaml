@@ -96,9 +96,10 @@ parts:
       RATE 0, 80 SPS at RATE DVDD; output settling time 400 ms at 10 SPS and 50 ms at 80 SPS, four conversion periods
       at either rate), "Serial Interface" and Table 3 (25 PD_SCK pulses select channel A gain 128, 26 channel B gain
       32, 27 channel A gain 64, for the next conversion), "Reset and Power-Down" and Fig. 3 (PD_SCK high for longer
-      than 60 us powers the part down). Not published, kept as placeholders: the digital filter's bandwidth (the
-      datasheet does not describe the filter; 2 Hz is ruling 35's placeholder), output_full_scale (the placeholder
-      chip's 3.3 V ADC reference), mass, supply_current, and the frame's power_up_selection (see its reason).
+      than 60 us powers the part down; "After a reset or power-down event, input selection is default to Channel A
+      with a gain of 128", the frame's power_up_selection 25). Not published, kept as placeholders: the digital
+      filter's bandwidth (the datasheet does not describe the filter; 2 Hz is ruling 35's placeholder),
+      output_full_scale (the placeholder chip's 3.3 V ADC reference), mass and supply_current.
     values:
       mass: "5 g"
       gain: "128"
@@ -124,7 +125,3 @@ parts:
       power_up_selection: 25
       settling_conversions: 4
       power_down_time: "60 us"
-      placeholders:
-        power_up_selection: >-
-          V2.0's "Reset and Power-Down" states that the part returns from power-down to its last selection but not
-          the selection after power-on reset; 25 (channel A, gain 128) is ADR 0018's until a datasheet states it

@@ -447,6 +447,27 @@ def test_a_clock_above_the_chip_limit_for_its_peripheral_is_rejected(
 
 @pytest.mark.req("DES-053")
 @pytest.mark.parametrize(
+    ("clock", "message"),
+    [
+        ("400 kHz", None),
+        ("399999 Hz", None),
+        ("400000.5 Hz", "buses[0].clock: 400000.5 Hz is not a whole number of hertz"),
+        ("250000.75 Hz", "buses[0].clock: 250000.75 Hz is not a whole number of hertz"),
+    ],
+)
+def test_a_fractional_bus_clock_is_rejected_at_design_load(clock: str, message: str | None) -> None:
+    # Bus time is counted in whole clocks against the controller's ticks (SIG-042), so the wiring reads the clock as an
+    # integer; a fractional one is a design error at load beside DES-053's others, not a failure at run wiring.
+    data = bus_design()
+    data["buses"][0]["clock"] = clock
+    if message is None:
+        assert accepted(data).buses[0].clock == round(accepted(data).buses[0].clock)
+        return
+    rejected(data, message)
+
+
+@pytest.mark.req("DES-053")
+@pytest.mark.parametrize(
     "value", ["0 Hz", "-1 Hz", "400", "400 m", 400, True, "", "${bus_clock}"], ids=lambda value: repr(value)
 )
 def test_a_bus_clock_is_a_positive_frequency_with_its_unit(value: Any) -> None:

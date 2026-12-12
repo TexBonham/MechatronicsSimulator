@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -192,6 +193,17 @@ std::int16_t word_at(const BusReply& reply, std::size_t offset) {
 
 std::int64_t raw_of(double value, double lsb) {
     return std::clamp<std::int64_t>(std::llround(value / lsb), -32768, 32767);
+}
+
+// The message of the SignalRunError an action throws, empty when it throws none.
+template <typename Action>
+std::string run_error(const Action& action) {
+    try {
+        action();
+    } catch (const SignalRunError& error) {
+        return error.what();
+    }
+    return {};
 }
 
 bool has_event(const std::vector<RecordedEvent>& events, const std::string& kind, const std::string& part) {
@@ -383,6 +395,92 @@ TEST_CASE("A device's state returns to reset values only when its own rail drops
     CHECK(rig.replies()[0].read.at(0) == 0x00);
 }
 
+TEST_CASE("A layer that binds no bus answers every request ERROR at the next tick, dropping none",
+          "[SIG-040][SIG-042]") {
+    // No bus and no frame binding at 1 kHz: the hub still runs, so each request, on any bus index, answers ERROR
+    // (ADR 0018: a bus index the design does not bind) in the controller's next tick, and is recorded. Five ticks of
+    // two requests give ten ERROR replies, no refusal (two outstanding at a time, under 8).
+    SignalLayerConfig config;
+    config.rate = Rate(1000);
+    SignalLayer layer(config);
+    layer.start(Rate(1000));
+    layer.step(SimTime(0), Duration(1));
+    std::size_t errors = 0;
+    std::size_t recorded = 0;
+    for (std::int64_t k = 1; k <= 5; ++k) {
+        BusRequest other = request({0x0F}, 1, static_cast<std::uint16_t>(100 + k));
+        other.bus = 3;
+        layer.set_pin_outputs(issue({request({0x0F}, 1, static_cast<std::uint16_t>(k)), other}));
+        layer.step(SimTime(k), Duration(1));
+        const auto& inputs = layer.pin_inputs();
+        CHECK(inputs.bus_reply_count == 2);
+        CHECK(inputs.bus_refused_count == 0);
+        for (std::size_t index = 0; index < inputs.bus_reply_count; ++index) {
+            if (inputs.bus_reply.at(index).status == mechsim::pins::bus_error) {
+                ++errors;
+            }
+        }
+        TickRecord row;
+        layer.record(row);
+        recorded += static_cast<std::size_t>(std::ranges::count_if(row.events, [](const RecordedEvent& event) {
+            return event.kind == "bus_transaction" && event.detail.find("status error") != std::string::npos;
+        }));
+    }
+    CHECK(errors == 10);
+    CHECK(recorded == 10);
+    // A frame read on a channel the design does not bind ends the run naming the channel (round 7 ruling 13).
+    PinOutputs read;
+    read.frame_read.at(2) = 25;
+    layer.set_pin_outputs(read);
+    const std::string message = run_error([&layer] { layer.step(SimTime(6), Duration(1)); });
+    CHECK(message.find("frame_read 2 is 25") != std::string::npos);
+    CHECK(message.find("no frame device on channel 2") != std::string::npos);
+}
+
+TEST_CASE("Without a bound bus a controller the hub cannot clock ends the run on a request", "[SIG-040]") {
+    // A controller faster than the layer, or of a rate that is not whole hertz, gives the hub no integer tick; with
+    // nothing bound the layer starts, and a request ends the run rather than vanish (invariant 7). Base rate 2000:
+    // the layer's period is 2 base ticks, the controllers' 1 (2 kHz) and 3 (2000 / 3 Hz).
+    for (const Rate& controller : {Rate(2000), Rate(2000, 3)}) {
+        SignalLayerConfig config;
+        config.rate = Rate(1000);
+        config.controller_rate = controller;
+        SignalLayer layer(config);
+        layer.start(Rate(2000));
+        layer.step(SimTime(0), Duration(2));
+        layer.step(SimTime(2), Duration(2));
+        layer.set_pin_outputs(issue({request({0x0F}, 1, 1)}));
+        const std::string message = run_error([&layer] { layer.step(SimTime(4), Duration(2)); });
+        CHECK(message.find("controller issued 1 bus requests") != std::string::npos);
+    }
+}
+
+TEST_CASE("Write and read counts past the board interface's sizes end the run naming the bus request's field",
+          "[SIG-040]") {
+    // ADR 0018 "Contract errors": write_count 0 to 16, read_count 0 to 32. 16 and 32 run; 17 and 33 end the run
+    // before the hub copies a byte, naming the request's field and value (invariant 7).
+    const auto issue_counts = [](std::uint8_t write, std::uint8_t read) {
+        BusRequest r = request({0x10}, read, 1);
+        r.write_count = write;
+        const ImuRig rig;
+        rig.start();
+        rig.step(0);
+        return run_error([&rig, &r] { rig.step(1, issue({request({0x0F}, 1, 0), r})); });
+    };
+    CHECK(issue_counts(16, 0).empty());
+    CHECK(issue_counts(0, 32).empty());
+    CHECK(issue_counts(17, 0).find("bus_request[1].write_count is 17, over 16") != std::string::npos);
+    CHECK(issue_counts(0, 33).find("bus_request[1].read_count is 33, over 32") != std::string::npos);
+    CHECK(issue_counts(200, 0).find("write_count is 200") != std::string::npos);
+    CHECK(issue_counts(0, 255).find("read_count is 255") != std::string::npos);
+    PinOutputs many;
+    many.bus_request_count = 9;
+    const ImuRig rig;
+    rig.start();
+    rig.step(0);
+    CHECK(run_error([&rig, &many] { rig.step(1, many); }).find("bus_request_count is 9, over 8") != std::string::npos);
+}
+
 TEST_CASE("Buses need a whole-hertz controller no faster than the layer; a faster layer is noted (ruling 9)",
           "[SIG-040]") {
     const auto config = [](const Rate& layer, const Rate& controller) {
@@ -474,6 +572,49 @@ TEST_CASE("The HX711 frame channel runs on the amplifier's input at its selectio
     CHECK_THROWS_AS(layer.step(SimTime(27), Duration(1)), SignalRunError);
 }
 
+TEST_CASE("The amplifier's offset reaches the frame word at every selection (SIG-043)", "[SIG-043]") {
+    // The converter sees gain times the lagged differential input plus the amplifier's offset (added after the gain,
+    // as on its analog output): 0.01 V at a constant input with a 2 mV offset. Conversion 1 at selection 25 (channel
+    // A, gain 128): round((0.01 x 128 + 0.002) / 2.5 x 2^23) = round(0.5128 x 8388608) = round(4301678.18) =
+    // 4301678, not the offset-free 4294967; conversion 2 at selection 26 (channel B, no input): round(0.002 / 2.5 x
+    // 2^23) = round(6710.89) = 6711, not 0. The amplifier type declares no failure mode, so the offset is the
+    // amplifier's own term that reaches the word.
+    SignalLayerConfig config;
+    config.rate = Rate(1000);
+    config.externals = {ExternalInput{"amp.signal_in", 0.01}};
+    config.bindings.add_frame(FrameBinding{"amp", 0, 80, 1, "PC0", "PC1"});
+    FrameDeviceSpec spec;
+    spec.component = "amp";
+    spec.part = "avia_hx711_class";
+    spec.avdd = 5.0;
+    config.frame_devices.push_back(spec);
+    SignalLayer layer(config);
+    AmplifierParams amp;
+    amp.gain = 128.0;
+    amp.offset = 0.002;
+    amp.output_full_scale = 3.3;
+    amp.bandwidth = 2.0;
+    layer.add_component(std::make_unique<LoadCellAmplifier>("amp", amp), Stage::front_end);
+    layer.start(Rate(1000));
+    for (std::int64_t k = 0; k <= 26; ++k) {
+        PinOutputs out;
+        if (k == 14) {
+            out.frame_read.at(0) = 26;
+        }
+        if (k == 26) {
+            out.frame_read.at(0) = 25;
+        }
+        layer.set_pin_outputs(out);
+        layer.step(SimTime(k), Duration(1));
+        if (k == 14) {
+            CHECK(layer.pin_inputs().frame_value.at(0) == 4301678);
+        }
+        if (k == 26) {
+            CHECK(layer.pin_inputs().frame_value.at(0) == 6711);
+        }
+    }
+}
+
 // ===== Bus faults ===========================================================
 
 TEST_CASE("Bus faults: no acknowledge, stuck bus and corrupted bytes in their windows", "[SIG-041]") {
@@ -534,9 +675,9 @@ TEST_CASE("Bus faults: no acknowledge, stuck bus and corrupted bytes in their wi
 
 TEST_CASE("Corruption draws come from the seeded child generator: two runs record the same bytes",
           "[SIG-041][INV-004]") {
-    // Fraction 0.5 over 12-byte reads: the replaced bytes and their masks depend only on the run seed and the
-    // component (derive_child_seed(seed, "imu/bus_corrupt")), so two layers built alike agree byte for byte and
-    // event for event, and a different run seed changes them.
+    // Fraction 0.5 over 12-byte reads: the replaced bytes and their masks depend only on the run seed, the
+    // component and the window (derive_child_seed(seed, "imu/bus_corrupt/0")), so two layers built alike agree byte
+    // for byte and event for event, and a different run seed changes them.
     const auto run = [](std::uint64_t seed) {
         const ImuRig rig(400'000, seed);
         FailureInjection corrupt;
@@ -565,4 +706,53 @@ TEST_CASE("Corruption draws come from the seeded child generator: two runs recor
     const std::vector<std::string> first = run(5);
     CHECK(first == run(5));
     CHECK(first != run(6));
+}
+
+TEST_CASE("Two bus corruption windows on one component draw from their own generators", "[SIG-041][INV-004]") {
+    // Windows [1, 6) and [6, 11) at fraction 0.5. A 12-byte read from WHO_AM_I issued at tick k - 1 (layer step k)
+    // starts at t_{k-1} on an idle 400 kHz bus and is delivered at step k: steps 2 to 6 fall in window 0, 7 to 11 in
+    // window 1. Nothing is written, so every reply's true bytes are 0x6C then eleven 0x00 (CTRL1_XL, CTRL2_G and the
+    // unmapped 0x12 to 0x1A, ruling 5). Each window's generator is SignalRng(derive_child_seed(11, "imu/bus_corrupt/"
+    // + its index)): per byte one uniform draw, and when it is below 0.5 a second draw x giving the mask 1 + x mod
+    // 255 (SIG-041). One generator for both windows would repeat window 0's bytes in window 1.
+    const ImuRig rig;
+    for (const std::int64_t start : {1, 6}) {
+        FailureInjection corrupt;
+        corrupt.mode = FailureMode::bus_corrupt;
+        corrupt.start = SimTime(start);
+        corrupt.end = SimTime(start + 5);
+        corrupt.fraction = 0.5;
+        rig.layer->inject_bus_fault("imu", corrupt);
+    }
+    rig.start();
+    rig.step(0);
+    rig.step(1);
+    std::array<std::vector<std::uint8_t>, 2> measured;
+    for (std::int64_t k = 2; k <= 11; ++k) {
+        rig.step(k, issue({request({0x0F}, 12, static_cast<std::uint16_t>(k))}));
+        REQUIRE(rig.replies().size() == 1);
+        const BusReply reply = rig.replies()[0];
+        measured.at(static_cast<std::size_t>((k - 2) / 5))
+            .insert(measured.at(static_cast<std::size_t>((k - 2) / 5)).end(), reply.read.begin(),
+                    reply.read.begin() + 12);
+    }
+    for (std::size_t window = 0; window < 2; ++window) {
+        SignalRng rng(derive_child_seed(11, "imu/bus_corrupt/" + std::to_string(window)));
+        std::vector<std::uint8_t> expected;
+        for (std::size_t reply = 0; reply < 5; ++reply) {
+            for (std::size_t index = 0; index < 12; ++index) {
+                std::uint8_t byte = 0x00;
+                if (index == 0) {
+                    byte = 0x6C;
+                }
+                if (rng.uniform() < 0.5) {
+                    byte = static_cast<std::uint8_t>(byte ^ static_cast<std::uint8_t>(1U + (rng.next() % 255U)));
+                }
+                expected.push_back(byte);
+            }
+        }
+        INFO("window " << window);
+        CHECK(measured.at(window) == expected);
+    }
+    CHECK(measured[0] != measured[1]);
 }

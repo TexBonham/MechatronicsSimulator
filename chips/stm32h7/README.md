@@ -51,3 +51,7 @@ of virtual time, Renode quantum 100 microseconds. Renode's SysTick counts RELOAD
 counts RELOAD + 1; the board layer loads the period itself (64000 at 1 kHz), so it is Renode-only: on silicon each tick
 would run one cycle long and a tick would be lost about every 64 s. Constant block at 0x08000400, debug block at 0x20000000
 (`firmware/board/stm32h7/board_blocks.h`).
+
+Probes of record (the debug block's tick and burst cycles, the board flags) run an image built by the `stm32h7` preset,
+at its flags (`-O2 -g`, fw.md Open parameters), never one built by hand at other flags: R1b's `-O2` probe hid an `-O0`
+preset image whose every tick ran over e = T/10 (round 7 ruling 14).

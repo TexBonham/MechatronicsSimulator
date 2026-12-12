@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,6 +28,17 @@ std::int64_t transaction_clocks(BusKind kind, std::int64_t write_count, std::int
         clocks += (9 * (1 + read_count)) + 1;
     }
     return clocks + 1;
+}
+
+std::int64_t nack_clocks(BusKind kind, std::int64_t write_count, std::int64_t read_count,
+                         std::optional<std::int64_t> byte) {
+    if (kind == BusKind::spi) {
+        return transaction_clocks(kind, write_count, read_count);
+    }
+    if (!byte.has_value()) {
+        return 1 + 9 + 1;
+    }
+    return 1 + (9 * (*byte + 2)) + 1;
 }
 
 std::int64_t delivery_tick(std::int64_t end_clock_scaled, std::int64_t clock_hz) {
@@ -348,6 +360,7 @@ DeviceReply SerialDevice::transfer(BusKind kind, std::span<const std::uint8_t> w
         for (std::size_t index = data_from; index < write.size(); ++index) {
             if (!write_byte(pointer_, write[index], step)) {
                 reply.status = pins::bus_nack;
+                reply.nack_byte = index;
                 return reply;
             }
             pointer_ = static_cast<std::uint8_t>(pointer_ + 1U);
@@ -463,10 +476,13 @@ void SerialBusHub::add_fault(const BusFault& fault) {
                                     std::to_string(fault.device));
         }
     }
-    const bool fraction_ok = fault.fraction >= 0.0 && fault.fraction <= 1.0;
+    bool fraction_ok = fault.fraction >= 0.0 && fault.fraction <= 1.0;
+    if (fault.mode == FailureMode::bus_corrupt) {
+        fraction_ok = fault.fraction > 0.0 && fault.fraction <= 1.0;
+    }
     if (fault.end <= fault.start || !fraction_ok) {
         throw SignalConfigError("serial bus fault on '" + bus->config.name +
-                                "': needs end after start and a fraction in [0, 1]");
+                                "': needs end after start and a fraction in [0, 1] ((0, 1] for bus_corrupt)");
     }
     for (const ActiveFault& other : faults_) {
         const bool same_target = other.fault.mode == fault.mode && other.fault.bus == fault.bus &&
@@ -544,52 +560,71 @@ bool SerialBusHub::completes_before(const Pending& a, const Pending& b) const {
     return a.sequence < b.sequence;
 }
 
-void SerialBusHub::execute(Pending& pending, std::int64_t step) {
-    pending.executed = true;
+void SerialBusHub::execute(Pending& pending, std::int64_t next) {
     pins::BusReply& reply = pending.reply;
     reply.tag = pending.request.tag;
     reply.bus = pending.request.bus;
     reply.device = pending.request.device;
     reply.read_count = 0;
     if (pending.bus >= buses_.size()) {
+        pending.executed = true;
+        pending.start = pending.release_tick;
+        pending.end = pending.release_tick;
         reply.status = pins::bus_error;
         record(pending, "");
         return;
     }
     Bus& bus = buses_[pending.bus];
+    const std::int64_t clock = bus.config.clock_hz;
+    pending.start = std::max(pending.release_tick * clock, bus.free_at);
+    if (pending.start >= next * clock) {
+        return;
+    }
+    pending.executed = true;
+    const BusKind kind = bus.config.kind;
+    const std::int64_t write_count = pending.request.write_count;
+    const std::int64_t read_count = pending.request.read_count;
+    std::int64_t clocks = transaction_clocks(kind, write_count, read_count);
     if (fault_for(FailureMode::bus_stuck, pending) != nullptr) {
         reply.status = pins::bus_error;
-        record(pending, "");
-        return;
-    }
-    reply.status = pins::bus_nack;
-    if (fault_for(FailureMode::bus_nack, pending) != nullptr) {
-        record(pending, "");
-        return;
-    }
-    for (Attached& attached : bus.devices) {
-        if (attached.address != pending.request.device) {
-            continue;
-        }
-        const std::span<const std::uint8_t> write(pending.request.write.data(), pending.request.write_count);
-        const DeviceReply answer = attached.device->transfer(bus.config.kind, write, pending.request.read_count, step);
-        reply.status = answer.status;
-        if (answer.status == pins::bus_ok) {
-            reply.read_count = pending.request.read_count;
-            std::ranges::copy(answer.read, reply.read.begin());
-        }
-    }
-    ActiveFault* corrupt = fault_for(FailureMode::bus_corrupt, pending);
-    if (corrupt != nullptr && reply.status == pins::bus_ok) {
-        for (std::size_t index = 0; index < reply.read_count; ++index) {
-            if (corrupt->rng.uniform() >= corrupt->fault.fraction) {
+    } else if (fault_for(FailureMode::bus_nack, pending) != nullptr) {
+        reply.status = pins::bus_nack;
+        clocks = nack_clocks(kind, write_count, read_count, std::nullopt);
+    } else {
+        reply.status = pins::bus_nack;
+        std::optional<std::int64_t> nacked;
+        for (Attached& attached : bus.devices) {
+            if (attached.address != pending.request.device) {
                 continue;
             }
-            const auto mask = static_cast<std::uint8_t>(1U + (corrupt->rng.next() % 255U));
-            reply.read.at(index) = static_cast<std::uint8_t>(reply.read.at(index) ^ mask);
-            pending.corrupted.push_back(static_cast<std::uint8_t>(index));
+            const std::span<const std::uint8_t> write(pending.request.write.data(), pending.request.write_count);
+            const DeviceReply answer = attached.device->transfer(kind, write, pending.request.read_count, next);
+            reply.status = answer.status;
+            if (answer.status == pins::bus_ok) {
+                reply.read_count = pending.request.read_count;
+                std::ranges::copy(answer.read, reply.read.begin());
+            }
+            if (answer.nack_byte.has_value()) {
+                nacked = static_cast<std::int64_t>(*answer.nack_byte);
+            }
+        }
+        if (reply.status == pins::bus_nack) {
+            clocks = nack_clocks(kind, write_count, read_count, nacked);
+        }
+        ActiveFault* corrupt = fault_for(FailureMode::bus_corrupt, pending);
+        if (corrupt != nullptr && reply.status == pins::bus_ok) {
+            for (std::size_t index = 0; index < reply.read_count; ++index) {
+                if (corrupt->rng.uniform() >= corrupt->fault.fraction) {
+                    continue;
+                }
+                const auto mask = static_cast<std::uint8_t>(1U + (corrupt->rng.next() % 255U));
+                reply.read.at(index) = static_cast<std::uint8_t>(reply.read.at(index) ^ mask);
+                pending.corrupted.push_back(static_cast<std::uint8_t>(index));
+            }
         }
     }
+    pending.end = pending.start + (clocks * tick_hz_);
+    bus.free_at = pending.end;
     record(pending, "");
 }
 
@@ -635,22 +670,13 @@ void SerialBusHub::step(std::int64_t tick, std::span<const pins::BusRequest> req
                 pending.bus = index;
             }
         }
-        if (pending.bus < buses_.size()) {
-            Bus& bus = buses_[pending.bus];
-            const std::int64_t release = tick * bus.config.clock_hz;
-            pending.start = std::max(release, bus.free_at);
-            const std::int64_t clocks = transaction_clocks(bus.config.kind, request.write_count, request.read_count);
-            pending.end = pending.start + (clocks * tick_hz_);
-            bus.free_at = pending.end;
-        } else {
-            pending.start = tick;
-            pending.end = tick;
-        }
         pending_.push_back(pending);
     }
+    // In request order, so each bus's transactions start one after another; one not started leaves every later one
+    // on its bus unstarted too, since the bus stays busy past t_next.
     const std::int64_t next = tick + 1;
     for (Pending& pending : pending_) {
-        if (!pending.executed && pending.start < next * clock_of(pending)) {
+        if (!pending.executed) {
             execute(pending, next);
         }
     }

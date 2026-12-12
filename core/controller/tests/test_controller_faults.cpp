@@ -544,7 +544,7 @@ std::vector<std::uint16_t> request_tags(const PinOutputs& outputs) {
 std::vector<std::string> bus_events(const Harness& h) {
     std::vector<std::string> details;
     for (const RecordedEvent& event : h.events) {
-        if (event.kind == "bus") {
+        if (event.kind == "bus_dropped") {
             CHECK(event.source == "controller");
             details.push_back(std::to_string(event.time.count()) + " " + event.detail);
         }

@@ -3,10 +3,12 @@
 // ADR 0018's rules; times are integers (bus clocks scaled by the tick rate), never floating point.
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -19,9 +21,13 @@
 
 using mechsim::pins::BusRequest;
 using mechsim::pins::PinInputs;
+using mechsim::signals::BusFault;
 using mechsim::signals::BusKind;
+using mechsim::signals::BusTransactionRecord;
+using mechsim::signals::FailureMode;
 using mechsim::signals::FrameChannel;
 using mechsim::signals::FrameWords;
+using mechsim::signals::nack_clocks;
 using mechsim::signals::RegisterKind;
 using mechsim::signals::SerialBusConfig;
 using mechsim::signals::SerialBusHub;
@@ -30,6 +36,7 @@ using mechsim::signals::SerialDeviceMap;
 using mechsim::signals::SerialRegister;
 using mechsim::signals::SignalConfigError;
 using mechsim::signals::transaction_clocks;
+using mechsim::signals::WritePolicy;
 
 namespace {
 
@@ -131,6 +138,85 @@ TEST_CASE("Transaction clocks follow ADR 0018's capacity rule", "[SIG-042]") {
     CHECK(transaction_clocks(BusKind::spi, 0, 0) == 2);
 }
 
+TEST_CASE("A bus transaction ending on a byte not acknowledged takes the clocks up to that byte", "[SIG-042]") {
+    // I2C address NACK: START 1, the address byte with its acknowledge 9, STOP 1 = 11, whatever w and r.
+    // A written byte i not acknowledged: START, the address and the write bytes 0 to i, 9 each, STOP:
+    // 1 + 9 (i + 2) + 1; i = 0 (the register address) is 20; i = 1 of a 2-byte write is 29, the full write's
+    // transaction_clocks (the last byte NACKed ends where an acknowledged one would). SPI has no acknowledge, so the
+    // master clocks the whole transaction: 8 (w + r) + 2.
+    CHECK(nack_clocks(BusKind::i2c, 1, 14, std::nullopt) == 11);
+    CHECK(nack_clocks(BusKind::i2c, 0, 0, std::nullopt) == 11);
+    CHECK(nack_clocks(BusKind::i2c, 1, 14, 0) == 20);
+    CHECK(nack_clocks(BusKind::i2c, 2, 0, 1) == 29);
+    CHECK(nack_clocks(BusKind::i2c, 2, 0, 1) == transaction_clocks(BusKind::i2c, 2, 0));
+    CHECK(nack_clocks(BusKind::i2c, 3, 0, 1) == 29);
+    CHECK(nack_clocks(BusKind::spi, 1, 14, std::nullopt) == 122);
+}
+
+TEST_CASE("NACKed transactions end early on the bus; acknowledged and stuck ones keep their full length",
+          "[SIG-042][SIG-041]") {
+    // One 100 kHz bus, all released at t_0 = 0, in request order. Units of 1 / (f tick_hz) s, one clock = tick_hz.
+    // 1: address 0x10, no device: address NACK, 11 clocks, [0, 11).
+    // 2: a 3-byte write to WHO_AM_I (0x0F, read-only) on a NACK-policy device: byte 1 not acknowledged, 29 clocks
+    //    (the full 3-byte write would be 9 * 4 + 1 + 1 = 38), [11, 40).
+    // 3: WHO_AM_I read at 0x6B under a bus_nack fault: address NACK, 11 clocks, [40, 51).
+    // 4: WHO_AM_I read at 0x6A, acknowledged: 39 clocks, [51, 90).
+    // All end by 0.9 ms, before t_1 (100 clocks): all four delivered at tick 1. Under bus_stuck the same requests take
+    // their full lengths, 39 + 38 + 39 + 39 = 155 clocks: two end by t_1 (39, 77), the third starts at 77 and ends at
+    // 116, the fourth starts at 116 (after t_1, so it executes in tick 1's step) and ends at 155; both arrive at tick
+    // 2. The stuck window [0, 1) ms holds the first three starts, which answer ERROR.
+    SerialDeviceMap strict_map = lsm6dso_map();
+    strict_map.write_policy = WritePolicy::nack;
+    SerialDevice lenient(lsm6dso_map(), imu_outputs);
+    SerialDevice strict(strict_map, imu_outputs);
+    SerialDevice faulted(lsm6dso_map(), imu_outputs);
+    const std::vector<BusRequest> requests{request(0, 0x10, {0x0F}, 1, 1), request(0, 0x6C, {0x0F, 0x00, 0x00}, 0, 2),
+                                           request(0, 0x6B, {0x0F}, 1, 3), request(0, 0x6A, {0x0F}, 1, 4)};
+    const auto run = [&](FailureMode mode) {
+        SerialBusHub hub(tick_hz);
+        hub.add_bus(SerialBusConfig{"slow", BusKind::i2c, 0, 100'000});
+        hub.attach(0, 0x6A, lenient, "imu");
+        hub.attach(0, 0x6C, strict, "strict");
+        hub.attach(0, 0x6B, faulted, "faulted");
+        BusFault fault;
+        fault.mode = mode;
+        fault.bus = 0;
+        fault.device = 0x6B;
+        fault.start = 0;
+        fault.end = 1;
+        hub.add_fault(fault);
+        std::vector<std::uint8_t> delivered;
+        PinInputs inputs;
+        hub.step(0, requests, inputs);
+        delivered.push_back(inputs.bus_reply_count);
+        hub.step(1, {}, inputs);
+        delivered.push_back(inputs.bus_reply_count);
+        return std::make_pair(delivered, hub.take_records());
+    };
+    const auto [nack_delivered, nacked] = run(FailureMode::bus_nack);
+    CHECK(nack_delivered == std::vector<std::uint8_t>{4, 0});
+    REQUIRE(nacked.size() == 4);
+    const std::vector<std::pair<std::int64_t, std::int64_t>> spans{{0, 11}, {11, 40}, {40, 51}, {51, 90}};
+    const std::vector<std::uint8_t> statuses{mechsim::pins::bus_nack, mechsim::pins::bus_nack, mechsim::pins::bus_nack,
+                                             mechsim::pins::bus_ok};
+    for (std::size_t index = 0; index < nacked.size(); ++index) {
+        INFO("request " << index + 1);
+        CHECK(nacked[index].start_scaled == spans[index].first * tick_hz);
+        CHECK(nacked[index].end_scaled == spans[index].second * tick_hz);
+        CHECK(nacked[index].status == statuses[index]);
+    }
+    const auto [stuck_delivered, stuck] = run(FailureMode::bus_stuck);
+    CHECK(stuck_delivered == std::vector<std::uint8_t>{2, 2});
+    REQUIRE(stuck.size() == 4);
+    CHECK(stuck[3].start_scaled == 116 * tick_hz);
+    CHECK(stuck[3].end_scaled == 155 * tick_hz);
+    // The window [0, 1) ms holds the first three starts; the fourth starts at 1.16 ms, outside it, and is answered.
+    CHECK(stuck[0].status == mechsim::pins::bus_error);
+    CHECK(stuck[1].status == mechsim::pins::bus_error);
+    CHECK(stuck[2].status == mechsim::pins::bus_error);
+    CHECK(stuck[3].status == mechsim::pins::bus_ok);
+}
+
 TEST_CASE("A reply is delivered at the first tick starting at or after its transaction's end", "[SIG-042]") {
     // Released at t_k (k = 5); end = 156 clocks later. In units of 1 / (f tick_hz) s, t_k = k f and the transaction
     // lasts 156 tick_hz, so delivery is the least m with m f >= k f + 156 tick_hz, i.e. k + ceil(156000 / f):
@@ -211,14 +297,15 @@ TEST_CASE("Buses run in parallel; replies arrive in completion order; unbound bu
     CHECK_THROWS_AS(hub.add_bus(SerialBusConfig{"again", BusKind::i2c, 1, 100'000}), SignalConfigError);
     CHECK_THROWS_AS(hub.add_bus(SerialBusConfig{"five", BusKind::i2c, 4, 100'000}), SignalConfigError);
     // Slow: WHO_AM_I (39 clocks at 100 kHz, 0.39 ms); fast: SPI read of 1 byte (8 * 2 + 2 = 18 clocks, 18 us);
-    // a request on unbound bus 3 answers ERROR; address 0x10 on bus 1 has no device: NACK after 29 clocks.
+    // a request on unbound bus 3 answers ERROR; address 0x10 on bus 1 has no device: an address NACK after 11 clocks
+    // (SIG-042).
     const std::vector<BusRequest> requests{request(1, 0x6A, {0x0F}, 1, 1), request(2, 0, {0x8F}, 1, 2),
                                            request(3, 0x6A, {0x0F}, 1, 3), request(1, 0x10, {0x10, 0x40}, 0, 4)};
     PinInputs inputs;
     hub.step(0, requests, inputs);
     REQUIRE(inputs.bus_reply_count == 4);
     // Completion order: the unbound bus at t = 0 (ERROR at once), SPI at 18 us, I2C at 390 us, then the NACK at
-    // 390 + 290 us.
+    // 390 + 110 us.
     CHECK(inputs.bus_reply.at(0).tag == 3);
     CHECK(inputs.bus_reply.at(0).status == mechsim::pins::bus_error);
     CHECK(inputs.bus_reply.at(1).tag == 2);
@@ -228,6 +315,16 @@ TEST_CASE("Buses run in parallel; replies arrive in completion order; unbound bu
     CHECK(inputs.bus_reply.at(3).tag == 4);
     CHECK(inputs.bus_reply.at(3).status == mechsim::pins::bus_nack);
     CHECK(inputs.bus_reply.at(3).read_count == 0);
+    // A corruption fraction is in (0, 1] (SIG-041): 0 is refused, 1 accepted.
+    BusFault corrupt;
+    corrupt.mode = FailureMode::bus_corrupt;
+    corrupt.bus = 1;
+    corrupt.device = 0x6A;
+    corrupt.start = 0;
+    corrupt.end = 5;
+    CHECK_THROWS_AS(hub.add_fault(corrupt), SignalConfigError);
+    corrupt.fraction = 1.0;
+    CHECK_NOTHROW(hub.add_fault(corrupt));
 }
 
 // ===== Register-map device ==================================================
@@ -409,6 +506,34 @@ TEST_CASE("A frame read delivers the unread word, or the last one again when not
     CHECK(mechsim::signals::hx711_word(0.5 * 5.0 / 128.0, 128.0, 5.0) == 8388607);
     CHECK(mechsim::signals::hx711_word(-0.5 * 5.0 / 128.0, 128.0, 5.0) == -8388608);
     CHECK(mechsim::signals::hx711_word(0.0, 128.0, 5.0) == 0);
+    CHECK(mechsim::signals::hx711_code(0.01 * 128.0, 5.0) == mechsim::signals::hx711_word(0.01, 128.0, 5.0));
     CHECK_THROWS_AS(FrameChannel(0, 1, tick_hz), SignalConfigError);
     CHECK_THROWS_AS(FrameChannel(80, 1, tick_hz, 24), SignalConfigError);
+}
+
+TEST_CASE("After the rail returns the first frame conversion completes one conversion period later", "[SIG-043]") {
+    // 80 SPS at 1 kHz: from power-up, conversion m completes at 12.5 m ms (ready at ticks 13, 25). The rail drops
+    // before tick 30 and returns before tick 40, the first tick the channel steps powered again: conversions count
+    // from k0 = 40, so the first completes at 40 + 12.5 ms and reads ready at tick ceil(52.5) = 53, the next at 65
+    // (40 + 25), and none between 40 and 52 (before the fix one completed at once, at tick 40).
+    FrameChannel channel(80, 1, tick_hz);
+    std::vector<std::int64_t> ready;
+    std::uint8_t read = 0;
+    for (std::int64_t k = 1; k <= 66; ++k) {
+        if (k == 30) {
+            channel.power(false);
+        }
+        if (k == 40) {
+            channel.power(true);
+        }
+        const FrameWords words{static_cast<std::int32_t>(k), 0, 0};
+        channel.step(k, read, words, words);
+        read = 0;
+        if (channel.ready() == 1U) {
+            ready.push_back(k);
+            read = 25;
+        }
+    }
+    CHECK(ready == std::vector<std::int64_t>{13, 25, 53, 65});
+    CHECK(channel.selection() == 25);
 }

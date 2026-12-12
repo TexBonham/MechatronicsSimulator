@@ -46,8 +46,9 @@ struct ControllerPartyConfig {
 // read-done flags in a step's pin inputs reach the firmware only on a step where it is ticked. On a frozen step or a
 // skipped slow-down step they wait and are delivered, in completion order, at the next step where it runs. A reset,
 // or a brownout that holds the controller, resets the controller's own peripherals: the waiting deliveries and every
-// delivery that arrives while it is held are dropped, each a row event (source the party, kind "bus"), and the
-// published PinOutputs::peripheral_epoch counts up so the signal layer drops the transactions in flight.
+// delivery that arrives while it is held are dropped, each a row event (source the party, kind "bus_dropped", the
+// signal layer's kind for its drops), and the published PinOutputs::peripheral_epoch counts up so the signal layer
+// drops the transactions in flight.
 class ControllerParty final : public kernel::Party {
 public:
     // Throws std::invalid_argument on a null runtime.

@@ -1884,6 +1884,10 @@ def _check_buses(design: Design, registry: Registry, errors: list[str]) -> None:
         if bus.index in indices:
             errors.append(f"{where}.index: bus index {bus.index} is used twice, first at {indices[bus.index]}")
         indices.setdefault(bus.index, where)
+        if bus.clock != round(bus.clock):
+            errors.append(
+                f"{where}.clock: {bus.clock} Hz is not a whole number of hertz (bus time counts whole clocks, SIG-042)"
+            )
         selects: dict[int, str] = {}
         select_pins: dict[str, str] = {}
         addresses: dict[int, str] = {}

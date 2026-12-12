@@ -67,4 +67,12 @@ double LoadCellAmplifier::input_voltage() const noexcept {
     return input_;
 }
 
+double LoadCellAmplifier::converter_voltage(bool channel_a, double gain) const noexcept {
+    double differential = 0.0;
+    if (channel_a) {
+        differential = input_;
+    }
+    return (differential * gain) + params_.offset;
+}
+
 }  // namespace mechsim::signals

@@ -41,10 +41,11 @@ A chip used in emulated mode holds, beside `chip.yaml`, what Renode needs to run
 (brief K1, all optional, so a chip for native mode only is written as before): `platform_description` (the `.repl`,
 already required, `placeholder` until written), `platform_overlay` (the overlay `.repl`, a file in the chip folder or
 `placeholder`), and per pin `renode`, a map from each of the pin's modes to its Renode handle `{peripheral, index}`:
-the peripheral's name in the platform (for example `gpioPortA`, `adc1`, `timer2`, `usart1`) and the index the runtime
-passes with it (the GPIO line, the ADC channel, the encoder timer's input line, 0 for A and 1 for B; none for a USART,
-which ADR 0019 decision 3 reaches by its file backend and `WriteChar`, so its transmit data register address is not
-needed). A mode with no handle is refused by name when emulated mode is asked for (R2's check).
+the peripheral's name in the platform (for example `gpioPortA`, `adc1`, `usart1`) and the index the runtime passes
+with it (the GPIO line, the ADC channel; for an encoder input the GPIO port and line, which the platform routes to the
+timer's input, as `stm32h7/chip.yaml` has it; none for a USART, which ADR 0019 decision 3 reaches by its file backend
+and `WriteChar`, so its transmit data register address is not needed). A mode with no handle is refused by name when
+emulated mode is asked for (R2's check).
 
 ```yaml
 platform_overlay: mechsim_overlay.repl
