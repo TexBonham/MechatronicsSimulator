@@ -335,7 +335,7 @@ TEST_CASE("tier rope B1: a rope segment changing class ends the run on the tier,
         const std::size_t at = run.cause.find(named);
         REQUIRE(at != std::string::npos);
         const Eigen::Index segment = std::stol(run.cause.substr(at + named.size()));
-        MultibodyProvider shape(model);
+        const MultibodyProvider shape(model);
         CHECK(segment_stretch(shape, run.state, segment) < 0.0);
         CHECK(run.cause.find("from slack to taut") != std::string::npos);
 

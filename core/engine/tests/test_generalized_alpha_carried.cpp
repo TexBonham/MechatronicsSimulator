@@ -192,7 +192,7 @@ MomentumRig momentum_rig() {
     MultibodyProvider provider(out.rig.model);
     out.start = start_state(provider, out.rig.carriage, 0.32);
     static_cast<void>(provider.static_start(out.start));
-    MultibodyProvider meter(out.rig.model);
+    const MultibodyProvider meter(out.rig.model);
     DynamicsTerms terms;
     meter.evaluate(0.0, out.start.q, out.start.v, terms);
     BilateralRows rows;

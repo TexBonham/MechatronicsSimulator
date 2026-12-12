@@ -112,7 +112,6 @@ void end_rate_inputs(MultibodyProvider& provider, const State& state, double tau
 }
 
 constexpr double loss_forward = (1.0 / 0.9 - 1.0) * end_n * end_f;
-constexpr double loss_backward = (1.0 - 0.8) * end_n * end_f;
 
 }  // namespace
 
