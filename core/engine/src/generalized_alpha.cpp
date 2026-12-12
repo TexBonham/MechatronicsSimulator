@@ -117,7 +117,7 @@ SaddleSolution solve_saddle(const Eigen::PartialPivLU<Eigen::MatrixXd>& lu, cons
 }
 
 
-void check_unilateral(const UnilateralRows& rows, Eigen::Index nv, double t) {
+void check_unilateral(const UnilateralRows& rows, Eigen::Index nq, Eigen::Index nv, double t) {
     const Eigen::Index m = rows.size();
     const auto n = static_cast<std::size_t>(m);
     if (rows.jacobian.rows() != m || rows.jacobian.cols() != nv || rows.compliance.size() != m ||
@@ -130,6 +130,13 @@ void check_unilateral(const UnilateralRows& rows, Eigen::Index nv, double t) {
     if (!rows.jacobian.allFinite() || !rows.compliance.allFinite() || !rows.target.allFinite() ||
         !rows.spring_compliance.allFinite() || !rows.spring_target.allFinite()) {
         throw NonFiniteStateError(t, "unilateral rows are not finite");
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+        const Eigen::Index position = rows.exact_position[k];
+        const Eigen::Index velocity = rows.exact_velocity[k];
+        if (position < -1 || position >= nq || velocity < -1 || velocity >= nv) {
+            throw InvalidModelError(t, "unilateral row " + rows.names[k] + " has an exact index out of range");
+        }
     }
 }
 
@@ -446,6 +453,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     int restarted = 0;
     int passes = 0;
     int two_cycles = 0;
+    int corrected_passes = 0;
     Eigen::LLT<Eigen::MatrixXd> mass_llt;
     if (nv == 0) {
         q_new = provider.integrate_positions(state.q, v_new, h);
@@ -615,7 +623,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         for (;;) {
             UnilateralRows candidates;
             provider.unilateral_rows(t, state, q_new, displacement, h, candidates);
-            check_unilateral(candidates, nv, t);
+            check_unilateral(candidates, nq, nv, t);
             std::vector<std::uint8_t> active(candidates.keys.size(), 0);
             for (Eigen::Index i = 0; i < candidates.size(); ++i) {
                 const auto k = static_cast<std::size_t>(i);
@@ -645,6 +653,9 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                     break;
                 }
                 correcting = true;
+                // Brief M4-E12b-fix5: the uncorrected passes' sets are not the corrected iteration's history; a
+                // corrected re-read that drops the row joined in the last pass is a changed set, not a two-cycle.
+                have_earlier = false;
                 const Solution pass = correct(current, current_factors, q_new, v_new, displacement);
                 require_size(pass.q, nq, t, "integrated q");
                 require_finite(pass.v, t, "v of the corrected pass");
@@ -702,6 +713,9 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             current_set = std::move(next_set);
             have_earlier = true;
             ++passes;
+            if (correcting) {
+                ++corrected_passes;
+            }
         }
         provider.record_multipliers(rows_p, lambda_new, h);
         provider.record_unilateral(current, impulse, v_new, h);
@@ -750,6 +764,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     health.scheme_restarts = restarted;
     health.unilateral_passes = passes;
     health.unilateral_two_cycles = two_cycles;
+    health.unilateral_corrected_passes = corrected_passes;
     return health;
 }
 

@@ -16,6 +16,9 @@ struct StepHealth {
     // active: the smooth step stood), and the two-cycles whose rows were held with their spring alone (ruling 89)
     int unilateral_passes = 0;
     int unilateral_two_cycles = 0;
+    // generalized_alpha (brief M4-E12b-fix5): the coupled solves taken after the bias correction changed the set
+    // (included in unilateral_passes; 0 when the set read at the corrected end agreed)
+    int unilateral_corrected_passes = 0;
 };
 
 }  // namespace mechsim::engine

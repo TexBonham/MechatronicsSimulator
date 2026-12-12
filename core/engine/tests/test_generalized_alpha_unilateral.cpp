@@ -574,9 +574,13 @@ TEST_CASE("unilateral: a body held by friction moves by the sum of h v and creep
             const double moved = (provider.body_states(state.q, state.v)[0].position - p0).dot(down);
             const double speed = com_velocity(provider, state, 0).dot(down);
             const double creep = vs * std::tan(angle) / mu;
+            std::string joint = "Prismatic";
+            if (free) {
+                joint = "Free";
+            }
             std::printf("held by contact friction (%s joint): moved %.12e m, sum h v %.12e m, v %.12e against v_s tan a / "
                         "mu %.12e\n",
-                        free ? "Free" : "Prismatic", moved, travelled, speed, creep);
+                        joint.c_str(), moved, travelled, speed, creep);
             CHECK(std::abs(moved - travelled) <= 1e-12);
             CHECK(std::abs(speed / creep - 1.0) <= 1e-9);
         }
@@ -706,10 +710,12 @@ namespace {
 
 // One coordinate of unit mass, no force. Mode Cycle: one rigid one-sided row u >= 1 that is a candidate only while
 // the trial displacement is at most 0.5 h (it leaves the candidates once it acts: a two-cycle). Mode Drift: a fresh
-// key on every call with target u >= k on the k-th call, always violated (a set that never repeats: the cap).
+// key on every call with target u >= k on the k-th call, always violated (a set that never repeats: the cap). Modes
+// ExtraKey, PositionIndex, VelocityIndex: the Cycle row made malformed (a second key for its one Jacobian row; an
+// exact q index, or v index, equal to the coordinate count).
 class MockProvider final : public DynamicsProvider {
 public:
-    enum class Mode : std::uint8_t { Cycle, Drift };
+    enum class Mode : std::uint8_t { Cycle, Drift, ExtraKey, PositionIndex, VelocityIndex };
     explicit MockProvider(Mode mode) : mode_(mode) {}
     [[nodiscard]] Eigen::Index position_size() const override { return 1; }
     [[nodiscard]] Eigen::Index velocity_size() const override { return 1; }
@@ -753,6 +759,15 @@ public:
         rows.exact_velocity = {-1};
         rows.exact_rate = Eigen::VectorXd::Zero(1);
         rows.names = {"mock row " + std::to_string(key)};
+        if (mode_ == Mode::ExtraKey) {
+            rows.keys.push_back(8);
+        }
+        if (mode_ == Mode::PositionIndex) {
+            rows.exact_position = {1};
+        }
+        if (mode_ == Mode::VelocityIndex) {
+            rows.exact_velocity = {1};
+        }
     }
 
 private:
@@ -761,6 +776,22 @@ private:
 };
 
 }  // namespace
+
+TEST_CASE("unilateral: a provider's malformed rows are an InvalidModelError, the state unchanged", "[ENG-055][ENG-025]") {
+    // Brief M4-E12b-fix5 (invariant 7): the integrator indexes the rows by their key count and writes the exact
+    // coordinates and rates at the given indices, so a key count other than the Jacobian's rows, or an exact index
+    // outside [-1, n), is refused before any use, not undefined behaviour.
+    for (const MockProvider::Mode mode :
+         {MockProvider::Mode::ExtraKey, MockProvider::Mode::PositionIndex, MockProvider::Mode::VelocityIndex}) {
+        const MockProvider provider(mode);
+        GeneralizedAlpha integrator(tier_config());
+        State state{Eigen::VectorXd::Zero(1), Eigen::VectorXd::Zero(1), 0.0};
+        CHECK_THROWS_AS(integrator.step(provider, state), InvalidModelError);
+        CHECK(state.q[0] == 0.0);
+        CHECK(state.v[0] == 0.0);
+        CHECK(state.t == 0.0);
+    }
+}
 
 TEST_CASE("unilateral: the active set settles within the cap, holds a two-cycle's row with its spring, and names the "
           "element at the cap",
@@ -959,7 +990,10 @@ TEST_CASE("unilateral: the face-contact manifold on the tier settles at every ma
     //   its rotation by exactly that product each step, so its gap is rounding: at most 1e-15 rad over the run (this
     //   proves the reference). The tier's Newmark position differs from it by O(h^2 alpha) per step while the
     //   rotation accelerates, and by nothing along the active rows (backward Euler there, brief M4-E12b-fix): its gap
-    //   grows by at most 1e-7 rad over [1, 2] s (the drift before brief M4-E12b-fix was 3.8e-3 rad).
+    //   grows by at most 1e-7 rad over [1, 2] s (the drift before brief M4-E12b-fix was 3.8e-3 rad). The growth is the
+    //   largest gap over (1, 2] s minus the gap at 1 s: the most the gap rises above its 1 s value within the window,
+    //   which is what the bound limits; for a falling gap it is the first step's change (negative), not the change
+    //   over the window (gap at 2 s minus gap at 1 s, printed beside it).
     // ENG-023: a second run at 0.5 kg is bit-identical.
     // Measured (merged round 6 head, brief M4-E12b-fix4; the same digits as before the merge): rates 0.5040, 0.4956,
     // 0.5053 1/s against the default tier's 0.5038, 0.4932, 0.5106; no rising sample; tails 1.036e-4, 1.062e-4,
@@ -978,9 +1012,9 @@ TEST_CASE("unilateral: the face-contact manifold on the tier settles at every ma
                     "(default %.3e, v_s / a 2e-3); largest step rise %.3e of K_n delta^2 / 2 (default %.3e)\n",
                     mass, rate, control_rate, rate / control_rate, tail, window_peak(control.tail, h, 1.8, 2.0),
                     first.rise / first.scale, control.rise / control.scale);
-        std::printf("  rotation gap: tier %.3e rad at 1 s, %.3e at 2 s, growth over [1, 2] s %.3e; default tier largest "
-                    "%.3e rad\n",
-                    gap_1, first.gap[1999], gap_growth, control_gap);
+        std::printf("  rotation gap: tier %.3e rad at 1 s, %.3e at 2 s (change %.3e), growth over [1, 2] s %.3e; default "
+                    "tier largest %.3e rad\n",
+                    gap_1, first.gap[1999], first.gap[1999] - gap_1, gap_growth, control_gap);
         bool falling = true;
         for (std::size_t i = 1000; i < 2000; ++i) {
             if (first.tail[i] >= first.tail[i - 1]) {
@@ -1166,45 +1200,81 @@ TEST_CASE("unilateral: a light box held by contact keeps the default tier's bala
     CHECK(held.excess <= 0.0);
 }
 
+namespace {
+
+struct PlateRun {
+    int contact_steps = 0;
+    int several_passes = 0;
+    int changed_after_correction = 0;
+    int two_cycles = 0;
+    double least = 0.0;
+};
+
+// A flat box (half 0.1, 0.05, 0.02 m) dropped spinning onto a plane on the tier, K_n 1e5 N/m, C_n 1e3 N s/m, 1 s;
+// the tilt is about the axis (1, 0.4, 0), the rates are the body rates at the start.
+PlateRun spinning_plate(double mass, double mu, double height, double tilt, const Eigen::Vector3d& rates) {
+    const Eigen::Vector3d half(0.1, 0.05, 0.02);
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    model.bodies.push_back(free_body("plate", mass, solid_box_inertia(mass, half)));
+    MultibodyProvider provider(model);
+    provider.set_contact_model(contact_with({box_on(0, half), floor_plane()}, 1e5, 1e3, mu));
+    GeneralizedAlpha integrator(tier_config());
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
+    set_free(state, Eigen::Vector3d(0.0, 0.0, height), rotation_about(Eigen::Vector3d(1.0, 0.4, 0.0), tilt));
+    state.v << rates, Eigen::Vector3d::Zero();
+    PlateRun run;
+    for (int n = 0; n < 1000; ++n) {
+        const StepHealth health = provider.step(integrator, state);
+        if (health.unilateral_passes > 1) {
+            ++run.several_passes;
+        }
+        if (health.unilateral_corrected_passes > 0) {
+            ++run.changed_after_correction;
+        }
+        run.two_cycles += health.unilateral_two_cycles;
+        if (!provider.outputs().contacts.empty()) {
+            ++run.contact_steps;
+        }
+        for (const ContactOutput& c : provider.outputs().contacts) {
+            run.least = std::min(run.least, -c.force.dot(c.normal));
+        }
+    }
+    return run;
+}
+
+}  // namespace
+
 TEST_CASE("unilateral: the set is read again after the bias correction: no negative normal impulse is recorded",
           "[ENG-055][ENG-020]") {
-    // Brief M4-E12b-fix3. The bias correction (integrator.hpp) changes the end state of an accepted pass; a one-sided
-    // row whose corrected impulse would be negative (a corner the corrected gyroscopic term lifts) must leave the set
-    // as in the active-set loop (ENG-047's rule: kept while y >= 0), never stay with a pulling impulse. A flat box
-    // (half 0.1, 0.05, 0.02 m, 1 kg) dropped spinning at 20 rad/s about a tilted axis onto a plane, mu 0 and 0.5, 1 s:
-    // corners touch and leave every few steps while the spin's gyroscopic term changes sign. Asserted: every recorded
-    // contact's normal force -F . n >= 0 at every step (exact: y >= 0 for every one-sided row in the accepted set).
-    const Eigen::Vector3d half(0.1, 0.05, 0.02);
+    // Briefs M4-E12b-fix3 and fix5. The bias correction (integrator.hpp) changes the end state of an accepted pass; a
+    // one-sided row whose corrected impulse would be negative (a corner the corrected gyroscopic term lifts) must leave
+    // the set as in the active-set loop (ENG-047's rule: kept while y >= 0), never stay with a pulling impulse, and a
+    // set changed there continues the loop with its own two-cycle history. Bound: a contact record's normal force is
+    // y / h of a row in the accepted set, and the loop accepts a one-sided row with y < 0 only when it holds the row
+    // on its spring alone through a two-cycle (ruling 89, whatever the sign of y); so on a run without a two-cycle
+    // every recorded normal force -F . n >= 0 exactly, and the two-cycle count (0) is asserted with it.
+    // Fixtures: a 1 kg plate dropped from 0.08 m, tilted 0.3 rad, spinning at (4, 2, 20) rad/s, mu 0 and 0.5, where the
+    // set never changes after the correction; and the review's plate 18 (0.05 kg, 0.134564 m, 0.719775 rad,
+    // (-44.1396, 6.1128, 42.9192) rad/s, mu 0), where it does: at least one step whose set changed after the
+    // correction is asserted, so the oracle exercises the re-read it names (without it, fix round 2's step, this plate
+    // records -1.405e-2 N; with the uncorrected passes' history kept, one two-cycle).
     for (const double mu : {0.0, 0.5}) {
-        MultibodyModel model;
-        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
-        model.bodies.push_back(free_body("plate", 1.0, solid_box_inertia(1.0, half)));
-        MultibodyProvider provider(model);
-        provider.set_contact_model(contact_with({box_on(0, half), floor_plane()}, 1e5, 1e3, mu));
-        GeneralizedAlpha integrator(tier_config());
-        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(6), 0.0};
-        set_free(state, Eigen::Vector3d(0.0, 0.0, 0.08), rotation_about(Eigen::Vector3d(1.0, 0.4, 0.0), 0.3));
-        state.v << 4.0, 2.0, 20.0, 0.0, 0.0, 0.0;
-        double least = 0.0;
-        int contact_steps = 0;
-        int changed = 0;
-        for (int n = 0; n < 1000; ++n) {
-            const StepHealth health = provider.step(integrator, state);
-            if (health.unilateral_passes > 1) {
-                ++changed;
-            }
-            if (!provider.outputs().contacts.empty()) {
-                ++contact_steps;
-            }
-            for (const ContactOutput& c : provider.outputs().contacts) {
-                least = std::min(least, -c.force.dot(c.normal));
-            }
-        }
-        std::printf("spinning plate mu %.1f: %d steps in contact, %d with more than one pass, least normal force %.3e N\n",
-                    mu, contact_steps, changed, least);
-        CHECK(contact_steps > 0);
-        CHECK(least >= 0.0);
+        const PlateRun run = spinning_plate(1.0, mu, 0.08, 0.3, Eigen::Vector3d(4.0, 2.0, 20.0));
+        std::printf("spinning plate 1 kg mu %.1f: %d steps in contact, %d with more than one pass, %d with the set "
+                    "changed after the correction, %d two-cycles, least normal force %.3e N\n",
+                    mu, run.contact_steps, run.several_passes, run.changed_after_correction, run.two_cycles, run.least);
+        CHECK(run.contact_steps > 0);
+        CHECK(run.two_cycles == 0);
+        CHECK(run.least >= 0.0);
     }
+    const PlateRun light = spinning_plate(0.05, 0.0, 0.134564, 0.719775, Eigen::Vector3d(-44.1396, 6.1128, 42.9192));
+    std::printf("spinning plate 0.05 kg mu 0: %d steps in contact, %d with more than one pass, %d with the set changed "
+                "after the correction, %d two-cycles, least normal force %.3e N\n",
+                light.contact_steps, light.several_passes, light.changed_after_correction, light.two_cycles, light.least);
+    CHECK(light.changed_after_correction >= 1);
+    CHECK(light.two_cycles == 0);
+    CHECK(light.least >= 0.0);
 }
 
 TEST_CASE("unilateral: a box tumbling to rest on a plane with friction never rises above its start energy",
