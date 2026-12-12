@@ -75,3 +75,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2d brief (`round-07/m4-r2d.md`) | inline | ~8K | fresh writer |
 | 2026-12-12 | K4 review: accept with fixes, four majors | Fable review | 238K | 41 calls |
 | 2026-12-12 | K4b brief (`round-07/m4-k4b.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | E12c brief (`round-07/m4-e12c.md`) | inline | ~10K | |
