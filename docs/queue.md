@@ -105,7 +105,11 @@ receive noise, delay or sample rate (`core_wiring.py` never called `_fidelity` f
 switch noise was always dead); the coupling digest leaves out the bus and frame fields (ruling 20). Audit (Sonnet, 43K):
 one style minor. For the owner on ruling 16: the 21.1 cm bound was itself rounded down from its own worst case 21.118 cm
 (ruling 35), and K3's 21.25 cm counts two 80 Hz samplers where the HX711 is the only one (one sampler: 112.8 ms,
-21.13 cm). K3c (fresh, `m4-k3c.md`) in flight: the wiring fix, `test_phy_023` sharpened, the digest fields, minors.
+21.13 cm). K3c (fresh, 208K; a9d6820, 2e5859e, 8a308d3): joint sensors now receive noise, delay and rate (no shipped value
+moves: G1 and G3 identical); `test_phy_023` passes with its assert naming the datasets that must differ, the two paths
+equal on every dataset with noise on; the digest's bus and frame fields (ruling 20; the writer added `peripheral_epoch`
+and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
+run-twice counts asserted within five sigma; minors. Re-review fresh and narrow in flight; then landing 4.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
