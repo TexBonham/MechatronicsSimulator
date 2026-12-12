@@ -417,3 +417,23 @@ the policy's offset was still returning (the filtered policy read 0.396579 m the
 policy (0.05197 with it compiled out), the rise the policy's stepping in READY after the homings and the lift, where
 the lightly loaded y belt's force changes sign within steps; K4's unfiltered policy read 0.0648. Every archive digest
 changed (the firmware).
+
+Native baseline regenerated whole by brief M4-K4c (the anti-sway rate notched at the payload's 2.955 Hz pitch, the hold's
+quiet test and release on a third stage, the learned zero-rate offset limited to 3 dps, FW-033; one `mechsim suite
+test_cases/gantry/suite.yaml --write-baseline` run, canonical as written): 99 entries, none added or removed, no status
+moved. Values moved, each by the notched policy: with the pitch no longer in its rate it steps less in READY after the
+homings and the lift and after each move, and its hold engages once the swing is quiet (G12 x 2.447 s and y 1.919 s
+after their arrivals, G16 x 2.455 s and y 1.935 s), holding the cart wherever it is within the 2 mm band instead of
+creeping on. G12 `move_swing_x` 0.013540 -> 0.013517 rad (12.887 -> 12.883 s) and `move_swing_y` 0.010388 -> 0.010157
+rad (8.632 -> 8.616 s, still in the first ramp: the swing state the policy leaves in READY between 5.3 s and 8 s),
+`estop_swing_x` 0.052265 -> 0.052013 rad (a different swing at the press). G7 `resumed_x` 0.399679 -> 0.398216 m and
+`resumed_y` 0.250173 -> 0.249341 m at 34 s, and G16 `arrived_x` 0.398935 -> 0.398575 m and `arrived_y` 0.249538 ->
+0.249550 m at 26 s: held within the 2 mm band, earlier; G16's x motor now at rest at its end (`missed_steps_x_motor`
+3.9e-5 -> 1.7e-8 steps; `_y_motor` and `_lift_motor` by under 1e-8 steps), its torque margins by under 0.0042 N m (x
+0.716025 -> 0.713277 at 16.947 s, y 0.716295 -> 0.712176 at 16.962 s, lift by 9e-6), `lifted` by 3e-9 m. G15's six
+entries (rail_x safety factor 37.872 -> 37.833, rail_y 21.727 -> 21.749; deflections by under 1e-7 m: the carriage's
+position at the load); G5 `lift_up_ignored` 6.7e-9 -> 1.9e-8 m (18.025 -> 18.076 s), `lowered`, G6 `lift_stopped`,
+`set_down` by under 1e-8 m; G7 `hook_held` 2.2382 -> 2.2371 mm and G9 `load_held` 2.2384 -> 2.2371 mm (the hook's
+swing state at the drop). G7's y-belt efficiency share (not a baseline entry) reads 0.06267 (E 0.0432079 J, B
+0.00270797 J), inside K4b's window and re-recorded once in phy.md's Open parameters as its centre (the policy's stepping
+in READY, changed by the notch and the hold). Every archive digest changed (the firmware).
