@@ -489,8 +489,9 @@ TEST_CASE("tier rope B5: a rope case twice is bit-identical", "[ENG-047][ENG-055
 TEST_CASE("tier oracle 8: the default tier is bit-identical with the tier's elements compiled in", "[ENG-055]") {
     // ADR 0017 reference oracle 8 (invariant 6): 1000 state vectors of fixtures with a rope (and its drag and a body's
     // drag), a lossy transmission and a carried joint, stepped through make_integrator(backward_euler, provider)
-    // against SemiImplicitEuler constructed directly: the E12b2 diff touches no default-tier path (spec, Second-order
-    // tier: what bit identity rests on), so every state is equal bit for bit.
+    // against SemiImplicitEuler constructed directly: the configuration path selects the default tier unchanged and
+    // the tier's code beside it does not touch it, so every state is equal bit for bit. One binary cannot see a
+    // default-tier change a diff makes; that cross-commit check is done at review (spec, U28).
     std::vector<MultibodyModel> models;
     mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(4, 1.0, 0.01, 0.3, 0.0);
     rope.model.air_density = air;

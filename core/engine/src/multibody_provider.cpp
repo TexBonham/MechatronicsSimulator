@@ -3593,9 +3593,10 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
 
 // Brief M4-E12b2 Part D, the lag on the tier. The load applied in step n is the reaction recorded by step n - 1
 // (member_loads.hpp, Timing); where the parent can move in the bending plane the lag feeds back through the modes, u''
-// - r u''_{n-1} + omega^2 u = 0 (Stability), which to leading order in h is (1 - r) u'' - r h omega^2 u' + omega^2 u =
-// 0 (u''' = -omega^2 u' on the mode): a negative damping growing the mode by r x^2 / (2 (1 - r)) per step, x = omega
-// h. Backward Euler's own loss, x^2 / 2 per step, offsets it while r < 1/2, which the carried mass guarantees (the
+// - r u''_{n-1} + omega^2 u = 0 (Stability), which to leading order in h is (1 - r) u'' + r h u''' + omega^2 u = 0,
+// with u''' = -omega^2 u' / (1 - r) on the mode: a negative damping growing the mode by r x^2 / (2 (1 - r)^2) per
+// step, x = omega h. Backward Euler's own loss, x^2 / (2 (1 - r)) per step at the mode's frequency, offsets it while
+// r < 1/2, which the carried mass guarantees (the
 // default tier's check); the tier has no first-order loss at low frequency (rho -> 1 as x -> 0), so any r > 0 grows
 // there. A carried joint whose member's parent can move (any joint but Fixed up to the world) is therefore refused on
 // the tier by name; on a parent fixed in space J_P = 0, r = 0, the pair is feed-forward (gravity, applied loads) and
