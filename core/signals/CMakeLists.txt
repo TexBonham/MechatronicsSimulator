@@ -29,6 +29,7 @@ add_executable(mechsim_signals_tests
     tests/test_signal_layer.cpp
     tests/test_m2_components.cpp
     tests/test_serial_bus.cpp
+    tests/test_serial_layer.cpp
 )
 target_link_libraries(mechsim_signals_tests PRIVATE mechsim_signals mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_signals_tests)

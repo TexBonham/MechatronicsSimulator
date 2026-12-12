@@ -5,9 +5,12 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "mechsim/pins/pins.hpp"
+#include "mechsim/signals/component_base.hpp"
+#include "mechsim/signals/signal_component.hpp"
 
 // Serial buses in the signal layer (ADR 0018; SIG-042 timing and capacity, SIG-044 the device facet): the
 // register-map device facet, the per-bus clock arithmetic, and the hub that applies the capacity invariant across
@@ -80,11 +83,19 @@ struct ScaleTable {
     std::vector<ScaleCode> codes;
 };
 
+// How an SPI transaction's first byte reads or writes, part data (round 7 ruling 8): the bit that marks a read, the
+// level it has for a read, and the register address in the other bits (the LSM6DSO: bit 7 set reads).
+struct SpiAccess {
+    unsigned read_bit = 7;
+    bool read_level = true;
+};
+
 struct SerialDeviceMap {
     std::vector<SerialRegister> registers;
     std::vector<RateTable> rates;
     std::vector<ScaleTable> scales;
     WritePolicy write_policy = WritePolicy::acknowledge;
+    std::optional<SpiAccess> spi;  // none: the part is refused on an SPI bus
 };
 
 struct DeviceReply {
@@ -112,13 +123,18 @@ public:
     // Layer steps per second, numerator and denominator (the layer's rate); called before the first latch.
     void set_layer_rate(std::int64_t numerator, std::int64_t denominator);
     // One bus transaction executed at layer step `step`: I2C writes the register pointer then data, and reads from
-    // the pointer; SPI's first byte is the register address with bit 7 set for a read of the bytes after it.
+    // the pointer; SPI's first byte is the register address with the map's read bit (`spi`) marking a read of the
+    // bytes after it, else a write of the rest. An SPI transaction to a map without `spi` answers ERROR.
     [[nodiscard]] DeviceReply transfer(BusKind kind, std::span<const std::uint8_t> write, std::size_t read_count,
                                        std::int64_t step);
     // Latches the samples due by layer step `step` from the owner's published outputs (parallel to `outputs`).
     void latch(std::int64_t step, std::span<const double> published);
     void power(bool on);
     [[nodiscard]] bool powered() const noexcept;
+    [[nodiscard]] bool speaks_spi() const noexcept;
+    // The rate a rate table has selected, in Hz: 0 while powered off, at its power-down code or at a code it does not
+    // list.
+    [[nodiscard]] double selected_rate_hz(std::string_view table) const;
     // Current byte at an address as a read would return it, without the read's side effects (tests).
     [[nodiscard]] std::uint8_t peek(std::uint8_t address) const;
 
@@ -146,6 +162,20 @@ private:
     bool powered_ = true;
 };
 
+// A component whose published sample depends on its device's selections (the output data rate sets the serial IMU's
+// noise bandwidth, SIG-045): the layer calls select() with its device before each sensor stage at a controller tick.
+class SerialSensor {
+public:
+    SerialSensor() = default;
+    SerialSensor(const SerialSensor&) = default;
+    SerialSensor& operator=(const SerialSensor&) = default;
+    SerialSensor(SerialSensor&&) = default;
+    SerialSensor& operator=(SerialSensor&&) = default;
+    virtual ~SerialSensor() = default;
+
+    virtual void select(const SerialDevice& device) = 0;
+};
+
 struct SerialBusConfig {
     std::string name;
     BusKind kind = BusKind::i2c;
@@ -165,6 +195,19 @@ struct BusTransactionRecord {
     std::int64_t start_scaled = 0;  // bus clocks times the tick rate
     std::int64_t end_scaled = 0;
     std::string cause;  // empty when executed; else why it was dropped
+    std::vector<std::uint8_t> corrupted;  // bus_corrupt: the indices of the reply bytes replaced
+};
+
+// A bus fault window (ADR 0018 "Fault modes", SIG-041) in base ticks of the kernel. bus_stuck acts on a bus, bus_nack
+// and bus_corrupt on one device of it; a transaction belongs to the window when its start lies in [start, end).
+struct BusFault {
+    FailureMode mode = FailureMode::bus_nack;
+    std::uint8_t bus = 0;
+    std::uint8_t device = 0;  // ignored for bus_stuck
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    double fraction = 0.0;    // bus_corrupt: probability that a reply byte is replaced
+    std::uint64_t seed = 0;   // bus_corrupt: the child generator's seed
 };
 
 // All bound buses of one controller (SIG-042). Each controller tick: requests issued at tick k are released
@@ -183,8 +226,17 @@ public:
 
     // Throws SignalConfigError on a duplicate index, an index above 3 or a clock <= 0.
     void add_bus(SerialBusConfig config);
-    // Throws SignalConfigError on an unknown bus or a device already at that address. The device is not owned.
+    // Throws SignalConfigError on an unknown bus, a device already at that address, or a device without SPI access
+    // data on an SPI bus (round 7 ruling 8). The device is not owned.
     void attach(std::uint8_t bus, std::uint8_t address, SerialDevice& device, std::string component);
+    // The controller tick's length in kernel base ticks, for the fault windows (default 1).
+    void set_base_period(std::int64_t base_ticks_per_tick);
+    // Throws SignalConfigError on a mode other than the three bus modes, an unbound bus, bus_nack or bus_corrupt at
+    // an address with no device, a fraction outside [0, 1], end <= start, or a window overlapping one of the same mode
+    // on the same target. A stuck transaction answers ERROR after its full clock time without reaching the device; a
+    // NACKed one answers NACK without reaching it; a corrupted reply has each read byte, with probability fraction,
+    // replaced by itself XOR a byte drawn uniformly from 1 to 255 (two draws per byte replaced, one per byte kept).
+    void add_fault(const BusFault& fault);
 
     // Tick k's requests, then the transactions starting before t_{k+1} execute and the replies ending by t_{k+1} are
     // written into `inputs` (bus_reply, bus_refused_*) for tick k + 1.
@@ -215,9 +267,16 @@ private:
         std::int64_t end = 0;
         bool executed = false;
         pins::BusReply reply;
+        std::vector<std::uint8_t> corrupted;
+    };
+
+    struct ActiveFault {
+        BusFault fault;
+        SignalRng rng;
     };
 
     [[nodiscard]] Bus* find_bus(std::uint8_t index);
+    [[nodiscard]] ActiveFault* fault_for(FailureMode mode, const Pending& pending);
     void execute(Pending& pending, std::int64_t step);
     [[nodiscard]] bool completes_before(const Pending& a, const Pending& b) const;
     [[nodiscard]] std::int64_t clock_of(const Pending& pending) const;
@@ -228,6 +287,8 @@ private:
     std::vector<Pending> pending_;
     std::uint64_t sequence_ = 0;
     std::vector<BusTransactionRecord> records_;
+    std::int64_t base_period_ = 1;
+    std::vector<ActiveFault> faults_;
 };
 
 }  // namespace mechsim::signals

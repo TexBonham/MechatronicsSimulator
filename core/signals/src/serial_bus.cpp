@@ -7,6 +7,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -323,18 +324,26 @@ DeviceReply SerialDevice::transfer(BusKind kind, std::span<const std::uint8_t> w
         reply.status = pins::bus_nack;
         return reply;
     }
+    if (kind == BusKind::spi && !map_.spi.has_value()) {
+        reply.status = pins::bus_error;
+        return reply;
+    }
     std::size_t data_from = 0;
     bool reads = read_count > 0;
+    bool writes = true;
     if (!write.empty()) {
         if (kind == BusKind::spi) {
-            pointer_ = static_cast<std::uint8_t>(write[0] & 0x7FU);
-            reads = reads && (write[0] & 0x80U) != 0U;
+            const auto read_mask = static_cast<std::uint8_t>(1U << map_.spi->read_bit);
+            const bool marked = (write[0] & read_mask) != 0U;
+            const bool is_read = marked == map_.spi->read_level;
+            pointer_ = static_cast<std::uint8_t>(write[0] & static_cast<std::uint8_t>(~read_mask));
+            reads = reads && is_read;
+            writes = !is_read;
         } else {
             pointer_ = write[0];
         }
         data_from = 1;
     }
-    const bool writes = kind == BusKind::i2c || write.empty() || (write[0] & 0x80U) == 0U;
     if (writes) {
         for (std::size_t index = data_from; index < write.size(); ++index) {
             if (!write_byte(pointer_, write[index], step)) {
@@ -363,6 +372,28 @@ void SerialDevice::power(bool on) {
 
 bool SerialDevice::powered() const noexcept {
     return powered_;
+}
+
+bool SerialDevice::speaks_spi() const noexcept {
+    return map_.spi.has_value();
+}
+
+double SerialDevice::selected_rate_hz(std::string_view table) const {
+    if (!powered_) {
+        return 0.0;
+    }
+    for (std::size_t index = 0; index < map_.rates.size(); ++index) {
+        const RateTable& rates = map_.rates[index];
+        if (rates.name != table || rate_states_[index].code == rates.power_down) {
+            continue;
+        }
+        for (const RateCode& code : rates.codes) {
+            if (code.code == rate_states_[index].code) {
+                return static_cast<double>(code.millihertz) / 1000.0;
+            }
+        }
+    }
+    return 0.0;
 }
 
 // ===== SerialBusHub =========================================================
@@ -399,7 +430,73 @@ void SerialBusHub::attach(std::uint8_t bus, std::uint8_t address, SerialDevice& 
                                     attached.component + "' share address " + std::to_string(address));
         }
     }
+    if (found->config.kind == BusKind::spi && !device.speaks_spi()) {
+        throw SignalConfigError("serial bus '" + found->config.name + "': '" + component +
+                                "' declares no SPI access (read bit), so it cannot sit on an SPI bus");
+    }
     found->devices.push_back(Attached{address, &device, std::move(component)});
+}
+
+void SerialBusHub::set_base_period(std::int64_t base_ticks_per_tick) {
+    if (base_ticks_per_tick <= 0) {
+        throw SignalConfigError("serial buses: the base period must be positive");
+    }
+    base_period_ = base_ticks_per_tick;
+}
+
+void SerialBusHub::add_fault(const BusFault& fault) {
+    const bool bus_mode = fault.mode == FailureMode::bus_nack || fault.mode == FailureMode::bus_stuck ||
+                          fault.mode == FailureMode::bus_corrupt;
+    if (!bus_mode) {
+        throw SignalConfigError("serial buses: a fault of another mode than bus_nack, bus_stuck or bus_corrupt");
+    }
+    const Bus* bus = find_bus(fault.bus);
+    if (bus == nullptr) {
+        throw SignalConfigError("serial bus fault: bus index " + std::to_string(fault.bus) + " is not bound");
+    }
+    const bool device_fault = fault.mode != FailureMode::bus_stuck;
+    if (device_fault) {
+        const bool known = std::ranges::any_of(bus->devices,
+                                               [&fault](const Attached& a) { return a.address == fault.device; });
+        if (!known) {
+            throw SignalConfigError("serial bus fault on '" + bus->config.name + "': no device at address " +
+                                    std::to_string(fault.device));
+        }
+    }
+    const bool fraction_ok = fault.fraction >= 0.0 && fault.fraction <= 1.0;
+    if (fault.end <= fault.start || !fraction_ok) {
+        throw SignalConfigError("serial bus fault on '" + bus->config.name +
+                                "': needs end after start and a fraction in [0, 1]");
+    }
+    for (const ActiveFault& other : faults_) {
+        const bool same_target = other.fault.mode == fault.mode && other.fault.bus == fault.bus &&
+                                 (!device_fault || other.fault.device == fault.device);
+        if (same_target && other.fault.start < fault.end && fault.start < other.fault.end) {
+            throw SignalConfigError("serial bus fault on '" + bus->config.name + "': two overlapping windows");
+        }
+    }
+    faults_.push_back(ActiveFault{fault, SignalRng(fault.seed)});
+}
+
+SerialBusHub::ActiveFault* SerialBusHub::fault_for(FailureMode mode, const Pending& pending) {
+    if (pending.bus >= buses_.size()) {
+        return nullptr;
+    }
+    const std::int64_t clock = buses_[pending.bus].config.clock_hz;
+    const std::int64_t at = pending.start * base_period_;
+    for (ActiveFault& active : faults_) {
+        const BusFault& fault = active.fault;
+        if (fault.mode != mode || fault.bus != pending.request.bus) {
+            continue;
+        }
+        if (mode != FailureMode::bus_stuck && fault.device != pending.request.device) {
+            continue;
+        }
+        if (at >= fault.start * clock && at < fault.end * clock) {
+            return &active;
+        }
+    }
+    return nullptr;
 }
 
 SerialBusHub::Bus* SerialBusHub::find_bus(std::uint8_t index) {
@@ -460,7 +557,16 @@ void SerialBusHub::execute(Pending& pending, std::int64_t step) {
         return;
     }
     Bus& bus = buses_[pending.bus];
+    if (fault_for(FailureMode::bus_stuck, pending) != nullptr) {
+        reply.status = pins::bus_error;
+        record(pending, "");
+        return;
+    }
     reply.status = pins::bus_nack;
+    if (fault_for(FailureMode::bus_nack, pending) != nullptr) {
+        record(pending, "");
+        return;
+    }
     for (Attached& attached : bus.devices) {
         if (attached.address != pending.request.device) {
             continue;
@@ -471,6 +577,17 @@ void SerialBusHub::execute(Pending& pending, std::int64_t step) {
         if (answer.status == pins::bus_ok) {
             reply.read_count = pending.request.read_count;
             std::ranges::copy(answer.read, reply.read.begin());
+        }
+    }
+    ActiveFault* corrupt = fault_for(FailureMode::bus_corrupt, pending);
+    if (corrupt != nullptr && reply.status == pins::bus_ok) {
+        for (std::size_t index = 0; index < reply.read_count; ++index) {
+            if (corrupt->rng.uniform() >= corrupt->fault.fraction) {
+                continue;
+            }
+            const auto mask = static_cast<std::uint8_t>(1U + (corrupt->rng.next() % 255U));
+            reply.read.at(index) = static_cast<std::uint8_t>(reply.read.at(index) ^ mask);
+            pending.corrupted.push_back(static_cast<std::uint8_t>(index));
         }
     }
     record(pending, "");
@@ -488,6 +605,7 @@ void SerialBusHub::record(const Pending& pending, const std::string& cause) {
     row.start_scaled = pending.start;
     row.end_scaled = pending.end;
     row.cause = cause;
+    row.corrupted = pending.corrupted;
     records_.push_back(row);
 }
 

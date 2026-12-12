@@ -19,7 +19,6 @@ SHIPPED_TYPES = [
     "fastener_grade",
     "flexible_beam",
     "hook",
-    "imu",
     "incremental_encoder",
     "lead_screw",
     "limit_switch",
@@ -75,7 +74,7 @@ def test_default_registry_is_loaded_once() -> None:
     [
         ("load_cell", "load_cell_5kg_generic", "sensor"),
         ("load_cell_amplifier", "load_cell_amplifier_generic", "front_end"),
-        ("imu", "imu_6axis_generic", "sensor"),
+        ("serial_imu", "st_lsm6dso", "sensor"),
         ("brake", "brake_24v_generic", "safety"),
     ],
 )

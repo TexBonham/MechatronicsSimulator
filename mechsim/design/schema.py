@@ -963,7 +963,6 @@ SENSES_FIELDS: dict[str, tuple[str, ...]] = {
 SENSES_REQUIRED: dict[str, tuple[str, ...]] = {"limit_switch": ("position", "actuate_above")}
 SENSES_TARGETS: dict[str, tuple[str, ...]] = {
     "load_cell": ("joint", "payload", "joint_reaction"),
-    "imu": ("body",),
     "serial_imu": ("body",),
 }
 SENSES_DEFAULT_TARGETS: tuple[str, ...] = ("joint",)

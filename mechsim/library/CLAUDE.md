@@ -25,7 +25,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 | Facets | name parameters by reference (mass, pin voltage/current ratings, absolute maximums, holding torque) |
 | `Pin` | name, direction (input, output, bidirectional, power_in, power_out, ground), signal_kind; the pins are the ports design wiring connects (DES-041) |
 | `PartEntry` | a part as written: `values` unit strings or bools (file schema); optional `serial_device`, `frame_device` |
-| `SerialDevice` | LIB-036, ADR 0018: `interfaces` (i2c, spi), `write_policy` (acknowledge default, nack), `registers` (discriminator `kind`: `constant` value, `control` reset + `fields` {name, low_bit, bits}, `status` reset + `ready_bits` {bit, rate}, `data` reset + output + rate + scale; each name, address 0..255, width 1..4, byte_order little default, signed false default), `rates` (`RateTable` field `register.field`, power_down, codes to rate), `scales` (`ScaleTable` field, codes to `lsb` quantity string), `placeholders` (register to reason); `register(name)`. Required on every part of a type with `serial`, refused on others; lsb parsed with the outputs' dimension into `CatalogPart.serial_scales` (table to code to SI LSB) |
+| `SerialDevice` | LIB-036, ADR 0018: `interfaces` (i2c, spi), `write_policy` (acknowledge default, nack), `spi` (`SpiAccess` read_bit 0..7, read_level 0/1; required with the spi interface, refused without it, ruling 8), `registers` (discriminator `kind`: `constant` value, `control` reset + `fields` {name, low_bit, bits}, `status` reset + `ready_bits` {bit, rate}, `data` reset + output + rate + scale; each name, address 0..255, width 1..4, byte_order little default, signed false default), `rates` (`RateTable` field `register.field`, power_down, codes to rate), `scales` (`ScaleTable` field, codes to `lsb` quantity string), `placeholders` (register to reason); `register(name)`. Required on every part of a type with `serial`, refused on others; lsb parsed with the outputs' dimension into `CatalogPart.serial_scales` (table to code to SI LSB) |
 | `FrameDevice` | LIB-037: word_bits 1..32, signed, data_rates (Hz), selections {pulses > word_bits, channel A-Z, gain}, power_up_selection (a selection's pulses), settling_conversions, power_down_time, placeholders (field to reason); front_end parts only |
 | `CatalogPart` | resolved part, SI floats; only via `CatalogPart.resolve(entry, type, overrides=None)`; carries `serial_device`, `serial_scales`, `frame_device` |
 | `CatalogFile.resolved_parts()` | every part resolved at file validation; `component_type(name)` lookup |
@@ -44,8 +44,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 - Safety types `estop_relay` and `watchdog` both carry a `heartbeat` input port; `watchdog` has `timeout` and gates its
   rail through `contact_in`/`contact_out` (LIB-019 watchdog half).
 - Milestone 2 types (LIB-019, LIB-025, LIB-027): `load_cell` (sensor; `overload_limit` is the force absolute maximum;
-  tiers ideal, nonlinear), `load_cell_amplifier` (front_end; `out` binds to an adc_input pin), `imu` (sensor; analog
-  output per axis until a serial peripheral mode exists), `brake` (safety; `brake_torque` is the holding torque; the
+  tiers ideal, nonlinear), `load_cell_amplifier` (front_end; `out` binds to an adc_input pin), the analog `imu` withdrawn (LIB-036; `serial_imu` in its place), `brake` (safety; `brake_torque` is the holding torque; the
   joint it acts on is design data, `acts_on`, owed). C++ plugins for them owed by brief A2.
 - Milestone 3 structural types (LIB-020, LIB-030): `flexible_beam` (category body; `SECTION_PARAMETERS` area,
   second_moment, length, elastic_modulus, density; mass from geometry; a design body takes the section by naming the
@@ -58,8 +57,8 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   `FASTENER_GRADE_PARAMETERS`: proof_load, ultimate_load, stress_area, pitch; ISO 898-1 classes 4.6 to 12.9, M3 to
   M10). Plugins point at the integrity checks that read them.
 - Milestone 4 serial data (LIB-036, LIB-037, ADR 0018): `serial_imu` (sensor, `serial_imu.yaml`; noise and gyro_noise
-  are densities; `sample_rate` the highest output data rate; plugin `cpp: serial_imu` arrives with K2) and its part
-  `st_lsm6dso` (DS12140 Rev 3); the analog `imu` stays until K2. `avia_hx711_class` carries the HX711 `frame_device`.
+  are densities; `sample_rate` the highest output data rate; plugin `cpp: serial_imu`, SIG-045) and its part
+  `st_lsm6dso` (DS12140 Rev 3); the analog `imu` is withdrawn. `avia_hx711_class` carries the HX711 `frame_device`.
 
 ## Section index
 

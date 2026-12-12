@@ -553,13 +553,23 @@ class ScaleTable(StrictModel):
     codes: list[ScaleCode] = Field(min_length=1)
 
 
+class SpiAccess(StrictModel):
+    """How an SPI transaction's first byte reads or writes (round 7 ruling 8): the bit that marks a read and its level
+    for a read; the register address is the byte with that bit cleared (the LSM6DSO: bit 7 set reads)."""
+
+    read_bit: int = Field(ge=0, le=7)
+    read_level: Literal[0, 1] = 1
+
+
 class SerialDevice(StrictModel):
     """A part's register map (LIB-036, ADR 0018 "Serial device interface"): the interfaces it speaks, what it does
-    with a write to a read-only or unmapped register (`acknowledge` and ignore, or `nack`), its registers, and its
-    rate and full-scale tables. `placeholders` maps a register to why its values are not from the datasheet."""
+    with a write to a read-only or unmapped register (`acknowledge` and ignore, or `nack`), its SPI access convention
+    (`spi`, required with the `spi` interface and refused without it, ruling 8), its registers, and its rate and
+    full-scale tables. `placeholders` maps a register to why its values are not from the datasheet."""
 
     interfaces: list[Literal["i2c", "spi"]] = Field(min_length=1)
     write_policy: Literal["acknowledge", "nack"] = "acknowledge"
+    spi: SpiAccess | None = None
     registers: list[Register] = Field(min_length=1)
     rates: list[RateTable] = Field(default_factory=list)
     scales: list[ScaleTable] = Field(default_factory=list)
@@ -575,6 +585,10 @@ class SerialDevice(StrictModel):
     def _consistent(self) -> SerialDevice:
         errors: list[str] = []
         _unique(list(self.interfaces), "serial interface")
+        if "spi" in self.interfaces and self.spi is None:
+            errors.append("interface spi needs `spi` (the read bit and its level, ruling 8)")
+        if "spi" not in self.interfaces and self.spi is not None:
+            errors.append("`spi` is given but the part does not speak spi")
         _unique([register.name for register in self.registers], "register")
         _unique([table.name for table in self.rates] + [table.name for table in self.scales], "rate or scale table")
         ordered = sorted(self.registers, key=lambda register: register.address)

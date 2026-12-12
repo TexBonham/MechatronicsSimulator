@@ -35,6 +35,9 @@ public:
     void sample(const PhysicalState& state) override;
     void latch_outputs() override;
     [[nodiscard]] double voltage() const noexcept;  // the filtered output voltage y of the last step
+    // The same first-order lag applied to signal_in alone, before gain, offset and clamp: the differential input a
+    // frame device converts at its selected gain (SIG-043).
+    [[nodiscard]] double input_voltage() const noexcept;
 
 private:
     void on_start() override;
@@ -43,6 +46,7 @@ private:
     double alpha_ = 1.0;
     bool primed_ = false;
     double y_ = 0.0;
+    double input_ = 0.0;
 };
 
 }  // namespace mechsim::signals

@@ -1,6 +1,6 @@
 # Six-axis IMU read over I2C or SPI (LIB-036, ADR 0018 "Serial device interface"): the register map, its output-data-rate
-# and full-scale tables, reset values and write policy are part data (`serial_device`). The analog `imu` type stays
-# beside it until brief K2 moves the signal layer onto this one.
+# and full-scale tables, reset values, write policy and SPI read bit are part data (`serial_device`). It replaced the
+# analog `imu` stand-in (withdrawn in brief K2b, LIB-036).
 types:
   - name: serial_imu
     version: 1.0.0
@@ -141,6 +141,11 @@ parts:
     serial_device:
       interfaces: [i2c, spi]
       write_policy: acknowledge
+      # The datasheet's SPI read and write: the first bit clocked out (bit 7 of the first byte) is RW, 1 to read; the
+      # other seven bits are the register address (round 7 ruling 8).
+      spi:
+        read_bit: 7
+        read_level: 1
       registers:
         - name: who_am_i
           address: 0x0F

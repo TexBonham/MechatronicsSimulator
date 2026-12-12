@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "mechsim/signals/component_base.hpp"
+#include "mechsim/signals/serial_bus.hpp"
 
 namespace mechsim::signals {
 
@@ -184,27 +185,36 @@ private:
     bool noted_ = false;
 };
 
-// Catalog type imu (ruling 2 placeholder: one analog output per axis carrying the SI value itself, no volts).
-struct ImuParams {
+// Catalog type serial_imu (LIB-036): the six outputs a serial IMU's data registers report (SIG-045).
+struct SerialImuParams {
     std::size_t body = 0;
     kernel::Vec3 gravity{0.0, 0.0, -9.81};  // m/s^2, world frame (the model's gravity)
-    double accel_range = 0.0;               // m/s^2, > 0, clamps each axis to +-range
-    double gyro_range = 0.0;                // rad/s, > 0
-    double resolution = 0.0;                // m/s^2, round to nearest; 0 = none
+    double resolution = 0.0;                // m/s^2, the accelerometer LSB at power-up; round to nearest; 0 = none
     double gyro_resolution = 0.0;           // rad/s
-    double gyro_noise = 0.0;                // rad/s; fidelity.noise is the accelerometer's, m/s^2
-    SensorFidelity fidelity;
+    double noise_density = 0.0;             // m/s^2 / sqrt(Hz), the accelerometer's
+    double gyro_noise_density = 0.0;        // rad/s / sqrt(Hz)
+    double delay = 0.0;                     // s
+    std::string accel_rate;                 // the device's rate table that gates the accelerometer outputs
+    std::string gyro_rate;                  // and the gyroscope's
 };
 
-// Outputs accel_x, accel_y, accel_z (m/s^2), gyro_x, gyro_y, gyro_z (rad/s), an analog SampledSensor (LIB-019).
-// Specific force f = R^T (a - g), a = (v_n - v_{n-1}) / layer period from the body's world linear velocity (a = 0 at
-// the first step), R the body's orientation; gyro = R^T omega_world. Noise (fidelity.noise on the accelerometer,
-// gyro_noise on the gyro; a noisy fault's magnitude on all six in their own units), then clamp to range, then round
-// to resolution.
-class Imu final : public SampledSensor {
+// Outputs accel_x, accel_y, accel_z (m/s^2), gyro_x, gyro_y, gyro_z (rad/s), an analog SampledSensor sampled every
+// layer step: the device facet latches them at the output data rate the firmware selects (SIG-044). Specific force
+// f = R^T (a - g), a = (v_n - v_{n-1}) / layer period from the body's world linear velocity (a = 0 at the first step),
+// R the body's orientation; gyro = R^T omega_world. Noise: the catalog gives densities; the standard deviation is the
+// density times sqrt(B), B = ODR / 2 the band of the output samples at the output data rate its device has selected
+// (0 while powered down: no draw); a noisy fault's magnitude adds on all six in their own units; then delay, then
+// rounding to the resolution. No range clamp here: the data registers saturate at their width (SIG-044).
+class SerialImu final : public SampledSensor, public SerialSensor {
 public:
-    // Throws SignalConfigError on a non-positive range, a negative resolution or noise, or a non-finite gravity.
-    Imu(std::string instance, ImuParams params);
+    // Throws SignalConfigError on a negative resolution or noise density, or a non-finite gravity.
+    SerialImu(std::string instance, SerialImuParams params);
+
+    // Output data rates in Hz (0: powered down) setting the noise bandwidths.
+    void set_output_data_rates(double accel_hz, double gyro_hz);
+    void select(const SerialDevice& device) override;
+    // The standard deviation of quantity 0 to 5 at the selected rates.
+    [[nodiscard]] double noise_deviation(std::size_t quantity) const;
 
 private:
     void measure(const PhysicalState& state, std::span<double> quantities) override;
@@ -212,7 +222,9 @@ private:
     [[nodiscard]] double part_noise(std::size_t quantity) const override;
     void on_sensor_start() override;
 
-    ImuParams params_;
+    SerialImuParams params_;
+    double accel_hz_ = 0.0;
+    double gyro_hz_ = 0.0;
     bool primed_ = false;
     kernel::Vec3 last_velocity_{};
 };

@@ -93,6 +93,13 @@ std::string unit_of(PeripheralMode mode) {
         case PeripheralMode::uart_rx:
         case PeripheralMode::uart_tx:
             return "byte";
+        case PeripheralMode::i2c_scl:
+        case PeripheralMode::i2c_sda:
+        case PeripheralMode::spi_sck:
+        case PeripheralMode::spi_mosi:
+        case PeripheralMode::spi_miso:
+        case PeripheralMode::spi_cs:
+            return "1";
     }
     return "1";
 }
@@ -101,6 +108,24 @@ std::string format_number(double value) {
     std::array<char, 32> buffer{};
     const std::to_chars_result result = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
     return {buffer.data(), result.ptr};
+}
+
+std::string status_name(std::uint8_t status) {
+    if (status == pins::bus_ok) {
+        return "ok";
+    }
+    if (status == pins::bus_nack) {
+        return "nack";
+    }
+    return "error";
+}
+
+std::string short_name(std::string_view output) {
+    const std::size_t dot = output.find('.');
+    if (dot == std::string_view::npos) {
+        return std::string(output);
+    }
+    return std::string(output.substr(dot + 1));
 }
 
 bool ends_with_stalled(std::string_view name) noexcept {
@@ -377,6 +402,286 @@ void SignalLayer::start(const kernel::Rate& base_rate) {
     physics_inputs_.generalized_forces.assign(config_.velocity_dofs, 0.0);
     period_seconds_ = kernel::to_seconds(period, base_rate);
     controller_period_ = kernel::period_in_ticks(config_.controller_rate.value_or(config_.rate), base_rate).count();
+    if (!config_.bindings.buses().empty() || !config_.bindings.frames().empty()) {
+        if (controller_period_ < period.count()) {
+            throw SignalConfigError("serial buses and frame devices need a controller no faster than the signal layer");
+        }
+        const kernel::Rate controller = config_.controller_rate.value_or(config_.rate);
+        if (controller.denominator() != 1) {
+            throw SignalConfigError("serial buses and frame devices need a whole-hertz controller rate");
+        }
+        controller_hz_ = controller.numerator();
+        if (controller_period_ > period.count()) {
+            start_notes_.push_back("serial devices latch their registers and execute transactions at the controller's " +
+                                   std::to_string(controller_hz_) +
+                                   " Hz ticks, coarser than the signal layer's step (round 7 ruling 9)");
+        }
+    }
+    start_buses();
+}
+
+// ===== Buses =======================================================================================================
+void SignalLayer::start_buses() {
+    const std::span<const BusBinding> buses = config_.bindings.buses();
+    const std::span<const FrameBinding> frames = config_.bindings.frames();
+    const auto entry_of = [this](const std::string& component) {
+        for (std::size_t index = 0; index < entries_.size(); ++index) {
+            if (entries_[index].component->instance_name() == component) {
+                return index;
+            }
+        }
+        throw SignalConfigError("'" + component + "' is bound as a serial or frame device but is no component");
+    };
+    const auto rail_of = [this](const std::string& rail) {
+        std::optional<std::size_t> found;
+        if (rail.empty()) {
+            return found;
+        }
+        for (std::size_t index = 0; index < rails_.size(); ++index) {
+            if (rails_[index].name == rail) {
+                found = index;
+            }
+        }
+        if (!found.has_value()) {
+            throw SignalConfigError("device rail '" + rail + "' is not a rail of the layer");
+        }
+        return found;
+    };
+    for (const SerialDeviceSpec& spec : config_.serial_devices) {
+        const bool bound = std::ranges::any_of(buses, [&spec](const BusBinding& bus) {
+            return std::ranges::any_of(bus.devices, [&spec](const BusDevice& d) { return d.component == spec.component; });
+        });
+        if (!bound) {
+            throw SignalConfigError("serial device '" + spec.component + "' is on no bound bus");
+        }
+    }
+    for (const FrameDeviceSpec& spec : config_.frame_devices) {
+        if (!std::ranges::any_of(frames, [&spec](const FrameBinding& f) { return f.component == spec.component; })) {
+            throw SignalConfigError("frame device '" + spec.component + "' has no frame binding");
+        }
+    }
+    if (buses.empty() && frames.empty()) {
+        if (!bus_faults_.empty()) {
+            throw SignalConfigError("bus fault on '" + bus_faults_.front().first + "': the design binds no bus");
+        }
+        return;
+    }
+    hub_ = std::make_unique<SerialBusHub>(controller_hz_);
+    hub_->set_base_period(controller_period_);
+    std::map<std::string, std::pair<std::uint8_t, std::uint8_t>, std::less<>> placed;
+    for (const BusBinding& bus : buses) {
+        hub_->add_bus(SerialBusConfig{bus.name, bus.kind, bus.index, bus.clock_hz});
+        for (const BusDevice& device : bus.devices) {
+            const auto spec = std::ranges::find_if(config_.serial_devices, [&device](const SerialDeviceSpec& item) {
+                return item.component == device.component;
+            });
+            if (spec == config_.serial_devices.end()) {
+                throw SignalConfigError("bus '" + bus.name + "': device '" + device.component + "' has no register map");
+            }
+            const std::size_t entry = entry_of(device.component);
+            std::vector<std::string> outputs;
+            for (const std::string& output : entries_[entry].component->outputs()) {
+                outputs.push_back(short_name(output));
+            }
+            SerialSlot slot{entry, std::make_unique<SerialDevice>(spec->map, outputs), rail_of(spec->rail),
+                            dynamic_cast<SerialSensor*>(entries_[entry].component.get())};
+            slot.device->set_layer_rate(controller_hz_, 1);
+            hub_->attach(bus.index, device.address, *slot.device, device.component);
+            placed.emplace(device.component, std::make_pair(bus.index, device.address));
+            serial_.push_back(std::move(slot));
+        }
+    }
+    for (const FrameBinding& binding : frames) {
+        const auto spec = std::ranges::find_if(config_.frame_devices, [&binding](const FrameDeviceSpec& item) {
+            return item.component == binding.component;
+        });
+        if (spec == config_.frame_devices.end()) {
+            throw SignalConfigError("frame device '" + binding.component + "' has no part data");
+        }
+        const std::size_t entry = entry_of(binding.component);
+        const auto* amplifier = dynamic_cast<const LoadCellAmplifier*>(entries_[entry].component.get());
+        if (amplifier == nullptr || !(spec->avdd > 0.0)) {
+            throw SignalConfigError("frame device '" + binding.component +
+                                    "' must be a load-cell amplifier with a positive AVDD");
+        }
+        FrameSlot slot{entry,
+                       binding.channel,
+                       *spec,
+                       std::make_unique<FrameChannel>(binding.rate_num, binding.rate_den, controller_hz_,
+                                                      spec->power_up_selection),
+                       rail_of(spec->rail),
+                       amplifier,
+                       {}};
+        if (spec->settling_conversions > 0) {
+            start_notes_.push_back(binding.component + " (" + spec->part + "): the settling after a gain or channel change (" +
+                                   std::to_string(spec->settling_conversions) +
+                                   " conversions) is not modelled; conversions arrive at the new selection from the "
+                                   "first (round 7 ruling 6)");
+        }
+        frames_.push_back(std::move(slot));
+    }
+    for (const auto& [target, injection] : bus_faults_) {
+        BusFault fault;
+        fault.mode = injection.mode;
+        fault.start = injection.start.count();
+        fault.end = injection.end.count();
+        fault.fraction = injection.fraction;
+        if (injection.mode == FailureMode::bus_stuck) {
+            const auto bus = std::ranges::find_if(buses, [&target](const BusBinding& b) { return b.name == target; });
+            if (bus == buses.end()) {
+                throw SignalConfigError("bus_stuck on '" + target + "': not a bound bus");
+            }
+            fault.bus = bus->index;
+        } else {
+            const auto found = placed.find(target);
+            if (found == placed.end()) {
+                throw SignalConfigError("bus fault on '" + target + "': not a bus-bound component");
+            }
+            fault.bus = found->second.first;
+            fault.device = found->second.second;
+            fault.seed = derive_child_seed(config_.seed, target + "/bus_corrupt");
+        }
+        hub_->add_fault(fault);
+    }
+}
+
+void SignalLayer::step_buses(kernel::SimTime t, bool first) {
+    if (pin_outputs_.peripheral_epoch != peripheral_epoch_) {
+        peripheral_epoch_ = pin_outputs_.peripheral_epoch;
+        std::string cause = "reset";
+        if (pin_outputs_.peripheral_reset_cause == pins::PeripheralResetCause::brownout) {
+            cause = "brownout";
+        }
+        if (hub_ != nullptr) {
+            hub_->drop_all(cause);
+        }
+        for (FrameSlot& slot : frames_) {
+            slot.frame->controller_reset();
+        }
+        record_transactions(t);
+    }
+    if (first || hub_ == nullptr) {
+        return;
+    }
+    if (pin_outputs_.bus_request_count > pins::bus_transactions) {
+        throw SignalRunError("controller issued " + std::to_string(pin_outputs_.bus_request_count) +
+                             " bus requests in one tick, over 8");
+    }
+    const std::span<const pins::BusRequest> requests(pin_outputs_.bus_request.data(), pin_outputs_.bus_request_count);
+    hub_->step(consumer_tick_ - 1, requests, bus_inputs_);
+    for (const SerialSlot& slot : serial_) {
+        if (slot.sensor != nullptr) {
+            slot.sensor->select(*slot.device);
+        }
+    }
+}
+
+void SignalLayer::power_devices() {
+    for (SerialSlot& slot : serial_) {
+        if (slot.rail.has_value()) {
+            slot.device->power(rails_[*slot.rail].on);
+            if (slot.sensor != nullptr) {
+                slot.sensor->select(*slot.device);
+            }
+        }
+    }
+    for (FrameSlot& slot : frames_) {
+        if (slot.rail.has_value()) {
+            slot.frame->power(rails_[*slot.rail].on);
+        }
+    }
+}
+
+void SignalLayer::latch_devices() {
+    for (SerialSlot& slot : serial_) {
+        slot.device->latch(consumer_tick_, entries_[slot.entry].component->output_values());
+    }
+}
+
+void SignalLayer::step_frames(bool first) {
+    for (FrameSlot& slot : frames_) {
+        FrameWords now{};
+        for (std::size_t index = 0; index < now.size(); ++index) {
+            double volts = 0.0;
+            if (slot.spec.channel_a.at(index)) {
+                volts = slot.amplifier->input_voltage();
+            }
+            now.at(index) = hx711_word(volts, slot.spec.gains.at(index), slot.spec.avdd);
+        }
+        if (!first) {
+            const std::uint8_t code = pin_outputs_.frame_read.at(slot.channel);
+            const bool known = code == 0 || (code >= frame_selection_first && code <= frame_selection_last);
+            if (!known) {
+                throw SignalRunError("controller frame_read " + std::to_string(slot.channel) + " is " +
+                                     std::to_string(code) + ", not 0, 25, 26 or 27");
+            }
+            slot.frame->step(consumer_tick_, code, slot.previous, now);
+        }
+        slot.previous = now;
+        bus_inputs_.frame_ready.at(slot.channel) = slot.frame->ready();
+        bus_inputs_.frame_value.at(slot.channel) = slot.frame->value();
+        bus_inputs_.frame_read_done.at(slot.channel) = slot.frame->read_done();
+    }
+}
+
+void SignalLayer::record_transactions(kernel::SimTime t) {
+    if (hub_ == nullptr) {
+        return;
+    }
+    for (const BusTransactionRecord& record : hub_->take_records()) {
+        std::string bus_name = "bus " + std::to_string(record.bus);
+        std::int64_t clock = 1;
+        for (const BusBinding& bus : config_.bindings.buses()) {
+            if (bus.index == record.bus) {
+                bus_name = bus.name;
+                clock = bus.clock_hz;
+            }
+        }
+        std::string detail = "device " + std::to_string(record.device) + " tag " + std::to_string(record.tag) +
+                             " write " + std::to_string(record.write_count) + " read " +
+                             std::to_string(record.read_count);
+        if (!record.cause.empty()) {
+            event(t, bus_name, "bus_dropped", detail + " cause " + record.cause);
+            continue;
+        }
+        const auto scale = static_cast<double>(clock) * static_cast<double>(controller_hz_);
+        detail += " status " + status_name(record.status) + " start " +
+                  format_number(static_cast<double>(record.start_scaled) / scale) + " s end " +
+                  format_number(static_cast<double>(record.end_scaled) / scale) + " s";
+        if (!record.corrupted.empty()) {
+            detail += " corrupt";
+            for (std::size_t index = 0; index < record.corrupted.size(); ++index) {
+                std::string separator = ",";
+                if (index == 0) {
+                    separator = " ";
+                }
+                detail += separator + std::to_string(record.corrupted[index]);
+            }
+        }
+        event(t, bus_name, "bus_transaction", std::move(detail));
+    }
+}
+
+void SignalLayer::inject_bus_fault(std::string_view target, const FailureInjection& injection) {
+    if (started_) {
+        throw std::invalid_argument("signal layer: bus fault injected after start");
+    }
+    validate_injection(injection);
+    const bool bus_mode = injection.mode == FailureMode::bus_nack || injection.mode == FailureMode::bus_stuck ||
+                          injection.mode == FailureMode::bus_corrupt;
+    if (!bus_mode) {
+        throw std::invalid_argument("signal layer: '" + std::string(target) + "' gets a fault that is not a bus fault");
+    }
+    bus_faults_.emplace_back(std::string(target), injection);
+}
+
+const SerialDevice* SignalLayer::serial_device(std::string_view component) const {
+    for (const SerialSlot& slot : serial_) {
+        if (entries_[slot.entry].component->instance_name() == component) {
+            return slot.device.get();
+        }
+    }
+    return nullptr;
 }
 
 // The controller steps after the layer within a tick, so it has consumed what the layer published at its last step,
@@ -591,6 +896,15 @@ void SignalLayer::write_pin_inputs(bool consumed) {
         pin_inputs_.uart_rx = held.uart_rx;
         pin_inputs_.uart_rx_count = held.uart_rx_count;
     }
+    pin_inputs_.bus_reply = bus_inputs_.bus_reply;
+    pin_inputs_.bus_reply_count = bus_inputs_.bus_reply_count;
+    pin_inputs_.bus_refused_tag = bus_inputs_.bus_refused_tag;
+    pin_inputs_.bus_refused_count = bus_inputs_.bus_refused_count;
+    pin_inputs_.bus_refused_bus = bus_inputs_.bus_refused_bus;
+    pin_inputs_.bus_refused_device = bus_inputs_.bus_refused_device;
+    pin_inputs_.frame_ready = bus_inputs_.frame_ready;
+    pin_inputs_.frame_value = bus_inputs_.frame_value;
+    pin_inputs_.frame_read_done = bus_inputs_.frame_read_done;
     for (const ResolvedSlot& slot : slots_) {
         const double value = bus_[slot.bus];
         switch (slot.field) {
@@ -639,8 +953,20 @@ void SignalLayer::step(kernel::SimTime t, kernel::Duration /*dt*/) {
     events_.clear();
     step_status_.clear();
     const bool controller_stepped = controller_stepped_before(t);
+    const bool first = !last_step_.has_value();
     last_step_ = t;
     read_pin_outputs(controller_stepped);
+    if (first) {
+        for (std::string& line : start_notes_) {
+            event(t, config_.name, "approximation", std::move(line));
+        }
+        start_notes_.clear();
+    }
+    const bool bus_tick = controller_stepped && controller_hz_ > 0;
+    if (bus_tick) {
+        consumer_tick_ = (t.count() + controller_period_ - 1) / controller_period_;
+        step_buses(t, first);
+    }
     if (link_ != nullptr) {
         for (StatusMessage& status : link_->take_status()) {
             std::string detail = status.label;
@@ -664,8 +990,16 @@ void SignalLayer::step(kernel::SimTime t, kernel::Duration /*dt*/) {
     apportion_drive_torques();
     run_stage(Stage::power, t);
     update_rails(t);
+    power_devices();
     run_stage(Stage::sensor, t);
+    if (bus_tick) {
+        latch_devices();
+    }
     run_stage(Stage::front_end, t);
+    if (bus_tick) {
+        step_frames(first);
+        record_transactions(t);
+    }
     run_stage(Stage::driver, t);
     run_stage(Stage::actuator, t);
     write_pin_inputs(controller_stepped);

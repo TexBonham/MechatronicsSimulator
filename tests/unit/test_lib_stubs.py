@@ -30,23 +30,15 @@ BUILTIN_PARAMETERS: dict[str, dict[str, str]] = {
         )
     },
     "load_cell_amplifier": {name: name for name in ("gain", "offset", "output_full_scale", "bandwidth")},
-    "imu": {
-        name: name
-        for name in (
-            "accel_range",
-            "gyro_range",
-            "resolution",
-            "gyro_resolution",
-            "noise",
-            "gyro_noise",
-            "delay",
-            "sample_rate",
-        )
-    },
+    "serial_imu": {name: name for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay")},
     "watchdog": {name: name for name in ("timeout", "cutoff_delay", "manual_reset")},
     "brake": {name: name for name in ("brake_torque", "engage_delay", "release_delay", "power_off_engaged")},
 }
-PLACEMENT: dict[str, dict[str, Any]] = {"load_cell": {"payload": 0}, "imu": {"body": 0}, "brake": {"joint": 0}}
+PLACEMENT: dict[str, dict[str, Any]] = {
+    "load_cell": {"payload": 0},
+    "serial_imu": {"body": 0, "accel_rate": "accel_rate", "gyro_rate": "gyro_rate"},
+    "brake": {"joint": 0},
+}
 
 
 def built_in(part_name: str) -> Any:
@@ -71,7 +63,7 @@ def built_in(part_name: str) -> Any:
         ("load_cell_5kg_generic", ["part.signal"]),
         ("load_cell_amplifier_generic", ["part.out"]),
         (
-            "imu_6axis_generic",
+            "st_lsm6dso",
             ["part.accel_x", "part.accel_y", "part.accel_z", "part.gyro_x", "part.gyro_y", "part.gyro_z"],
         ),
         ("watchdog_24v_generic", ["part.tripped", "part.contact_closed"]),
@@ -220,10 +212,13 @@ def test_lib_031() -> None:
 
 
 @pytest.mark.req("LIB-036")
-@pytest.mark.xfail(
-    strict=True,
-    reason="K2: the C++ Imu component (core/signals/src/sensors.cpp) still reads the analog stand-in's parameters",
-)
+@pytest.mark.req("LIB-019")
 def test_lib_036_analog_stand_in_is_withdrawn() -> None:
-    """The IMU's analog stand-in is withdrawn (LIB-036's last clause, brief K2)."""
-    raise NotImplementedError
+    """The IMU's analog stand-in is withdrawn (LIB-036's last clause, brief K2b): no `imu` type or part in the shipped
+    catalog, no `imu` built-in in the core, and the serial IMU builds the six outputs in its place."""
+    registry = default_registry()
+    assert not registry.has_type("imu")
+    assert not registry.has_part("imu_6axis_generic")
+    with pytest.raises(ValueError, match="unknown built-in component type 'imu'"):
+        core.make_signal_component("imu", "part", {})
+    assert registry.component_type("serial_imu").plugin.cpp == "serial_imu"

@@ -39,6 +39,7 @@ void LoadCellAmplifier::on_start() {
     alpha_ = 1.0 - std::exp(-2.0 * std::numbers::pi * params_.bandwidth * period_seconds());
     primed_ = false;
     y_ = 0.0;
+    input_ = 0.0;
 }
 
 void LoadCellAmplifier::sample(const PhysicalState& /*state*/) {}
@@ -48,8 +49,10 @@ void LoadCellAmplifier::latch_outputs() {
     if (!primed_) {
         primed_ = true;
         y_ = x;
+        input_ = input(0);
     } else {
         y_ += alpha_ * (x - y_);
+        input_ += alpha_ * (input(0) - input_);
     }
     const double top = std::ldexp(1.0, static_cast<int>(params_.adc.bits)) - 1.0;
     const double counts = std::clamp(std::round(y_ / params_.adc.reference * top), 0.0, top);
@@ -58,6 +61,10 @@ void LoadCellAmplifier::latch_outputs() {
 
 double LoadCellAmplifier::voltage() const noexcept {
     return y_;
+}
+
+double LoadCellAmplifier::input_voltage() const noexcept {
+    return input_;
 }
 
 }  // namespace mechsim::signals

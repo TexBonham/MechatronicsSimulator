@@ -56,6 +56,7 @@ SerialRegister data_register(const std::string& name, std::uint8_t address, cons
 SerialDeviceMap lsm6dso_map(mechsim::signals::WritePolicy policy = mechsim::signals::WritePolicy::acknowledge) {
     SerialDeviceMap map;
     map.write_policy = policy;
+    map.spi = mechsim::signals::SpiAccess{7, true};
     SerialRegister who;
     who.name = "who_am_i";
     who.address = 0x0F;
