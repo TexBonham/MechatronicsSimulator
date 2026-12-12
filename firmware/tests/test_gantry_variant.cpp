@@ -149,7 +149,7 @@ TEST_CASE("G5: a queued lift up is refused with overload when it would start und
     plant.home();
     plant.tick("target 0.05 0\n");
     REQUIRE(plant.tick("lift 0.02\n").fault_code == GANTRY_FAULT_NONE);
-    plant.load_adc = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
+    plant.load_word = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
     mechsim_board_outputs out = plant.last;
     while (out.state_code == GANTRY_STATE_MOVING) {
         out = plant.tick();
@@ -173,7 +173,8 @@ TEST_CASE("G13: a lift while a lift is stopping for an overload is refused as bu
     for (int tick = 0; tick < 200; ++tick) {
         plant.tick();
     }
-    plant.load_adc = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
+    plant.load_word = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
+    plant.tick();
     plant.tick();
     REQUIRE(plant.tick().fault_code == GANTRY_FAULT_OVERLOAD);
     mechsim_board_outputs out = plant.tick("lift 0\n");

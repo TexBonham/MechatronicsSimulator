@@ -55,6 +55,9 @@ void write(std::string& out, const kernel::JointDrive& value);
 void write(std::string& out, const kernel::PhysicsInputs& value);
 void write(std::string& out, const kernel::ModelChangeRequest& value);
 void write(std::string& out, const kernel::ModelChangeRequests& value);
+void write(std::string& out, pins::PeripheralResetCause value);
+void write(std::string& out, const pins::BusRequest& value);
+void write(std::string& out, const pins::BusReply& value);
 void write(std::string& out, const pins::PinInputs& value);
 void write(std::string& out, const pins::EventLogEntry& value);
 void write(std::string& out, const pins::PinOutputs& value);
@@ -364,11 +367,44 @@ void write(std::string& out, const kernel::ModelChangeRequests& value) {
     Object(out).field("requests", value.requests).field("sequence", value.sequence);
 }
 
+void write(std::string& out, pins::PeripheralResetCause value) {
+    write_enum(out, value);
+}
+
+void write(std::string& out, const pins::BusRequest& value) {
+    Object(out)
+        .field("bus", value.bus)
+        .field("device", value.device)
+        .field("read_count", value.read_count)
+        .field("tag", value.tag)
+        .field("write", value.write)
+        .field("write_count", value.write_count);
+}
+
+void write(std::string& out, const pins::BusReply& value) {
+    Object(out)
+        .field("bus", value.bus)
+        .field("device", value.device)
+        .field("read", value.read)
+        .field("read_count", value.read_count)
+        .field("status", value.status)
+        .field("tag", value.tag);
+}
+
 void write(std::string& out, const pins::PinInputs& value) {
     Object(out)
         .field("adc_sample", value.adc_sample)
+        .field("bus_refused_bus", value.bus_refused_bus)
+        .field("bus_refused_count", value.bus_refused_count)
+        .field("bus_refused_device", value.bus_refused_device)
+        .field("bus_refused_tag", value.bus_refused_tag)
+        .field("bus_reply", value.bus_reply)
+        .field("bus_reply_count", value.bus_reply_count)
         .field("counter_delta", value.counter_delta)
         .field("digital_in", value.digital_in)
+        .field("frame_read_done", value.frame_read_done)
+        .field("frame_ready", value.frame_ready)
+        .field("frame_value", value.frame_value)
         .field("uart_rx", value.uart_rx)
         .field("uart_rx_count", value.uart_rx_count);
 }
@@ -379,12 +415,17 @@ void write(std::string& out, const pins::EventLogEntry& value) {
 
 void write(std::string& out, const pins::PinOutputs& value) {
     Object(out)
+        .field("bus_request", value.bus_request)
+        .field("bus_request_count", value.bus_request_count)
         .field("digital_out", value.digital_out)
         .field("direction", value.direction)
         .field("enable", value.enable)
         .field("event_count", value.event_count)
         .field("event_log", value.event_log)
         .field("fault_code", value.fault_code)
+        .field("frame_read", value.frame_read)
+        .field("peripheral_epoch", value.peripheral_epoch)
+        .field("peripheral_reset_cause", value.peripheral_reset_cause)
         .field("state_code", value.state_code)
         .field("step_count", value.step_count)
         .field("uart_tx", value.uart_tx)

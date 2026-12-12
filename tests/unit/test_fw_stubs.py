@@ -31,10 +31,3 @@ def test_fw_007() -> None:
 def test_fw_008() -> None:
     """The host and arm-none-eabi presets shall use identical warning flags, with warnings as errors."""
     raise NotImplementedError
-
-
-@pytest.mark.req("FW-032")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_fw_032() -> None:
-    """The firmware reads the IMU over its serial bus through the board interface only."""
-    raise NotImplementedError

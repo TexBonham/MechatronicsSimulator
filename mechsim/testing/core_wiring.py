@@ -512,6 +512,7 @@ def component_parameters(
             raise WiringError(f"sensor '{instance.name}': senses unknown joint '{senses.joint}'")
         place = places[senses.joint]
         params: dict[str, Any] = {"coordinate": _coordinate(place, instance.name)}
+        _fidelity(values, params)
         if instance.type == "limit_switch":
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
