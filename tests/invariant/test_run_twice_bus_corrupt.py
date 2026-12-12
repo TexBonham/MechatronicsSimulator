@@ -7,8 +7,10 @@ corrupted bytes differ: SIG-041 seeds each window's generator by its index among
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -81,10 +83,17 @@ def test_inv_004_gantry_bus_corrupt_run_twice_gives_identical_archives(tmp_path:
       [n0, n1) of ticks holds n1 - n0 = 200 reads.
     - SIG-041: a read belongs to a window when its start lies in [start, end); outside the windows no byte is
       replaced.
-    - Each read byte is replaced with probability 1/2, one independent draw per byte, so a window's replaced-byte
-      pattern is 2400 fair bits: a window with none has probability 2^-2400, and two windows drawing independent
-      sequences give the same pattern with probability 2^-2400. Had the two windows shared one seed they would draw
-      the same sequence over the same 200 reads of 12 bytes, and the patterns would be equal; so the patterns differ.
+    - Each read byte is replaced with probability p = 1/2, one independent draw per byte, so a window's replaced-byte
+      count over n = 200 x 12 = 2400 bytes is binomial(n, p): mean n p = 1200, sigma sqrt(n p (1 - p)) =
+      sqrt(600) = 24.49. The check is five sigma, |count - 1200| <= 122.47, so 1078 to 1322 (strictly within 1077
+      and 1323); a correct generator fails it with probability about 5.7e-7 per window (two-sided normal tail at
+      five sigma), while a generator that skips the window, replaces every byte or draws with the wrong fraction
+      lands far outside it.
+    - Two windows drawing independent sequences give the same 2400-bit pattern with probability 2^-2400. Had the two
+      windows shared one seed they would draw the same sequence over the same 200 reads of 12 bytes, and the
+      patterns would be equal; so the patterns differ.
+    - The archives' identity covers the reply bytes themselves: the pin inputs' digest holds each tick's bus replies
+      (REC-028, M4-K3c), so a corrupted byte that differed between the runs would differ in the digest data set.
     """
     case = _corrupt_case(tmp_path / "case")
     services = core_services()
@@ -115,6 +124,11 @@ def test_inv_004_gantry_bus_corrupt_run_twice_gives_identical_archives(tmp_path:
     )
     assert len(first_window) == FIRST[1] - FIRST[0]
     assert len(second_window) == SECOND[1] - SECOND[0]
-    assert replaced[0] > 0
-    assert replaced[1] > 0
+    trials = BURST_READ * (FIRST[1] - FIRST[0])
+    probability = float(Fraction(FRACTION))
+    mean = trials * probability
+    sigma = math.sqrt(trials * probability * (1.0 - probability))
+    print(f"replaced-byte bound: {mean} +- 5 x {sigma:.4f} = [{mean - 5.0 * sigma:.2f}, {mean + 5.0 * sigma:.2f}]")
+    assert abs(replaced[0] - mean) <= 5.0 * sigma, replaced
+    assert abs(replaced[1] - mean) <= 5.0 * sigma, replaced
     assert first_window != second_window

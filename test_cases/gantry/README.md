@@ -372,3 +372,15 @@ before the merge gave G6 the same values to the printed digits. G5's decisions a
 before its commands, so its entries are unchanged. Every entry's design hash changed (48ac7a46 -> 42e633ce, brief
 M4-K3's design edit) and with it every archive digest (99 of 99); G6's two case hashes changed (ruling 16's note in
 `G6.yaml`); no run id changed.
+
+## Baseline with the serial traffic in the coupling digest (brief M4-K3c)
+
+Regenerated whole once by brief M4-K3c on 0e53e04 plus its own changes (`mechsim suite test_cases/gantry
+--write-baseline`, one run, 2026-12-12, 778 s), written canonically with the note kept and extended. Two changes reach
+the archives: the pin payloads' canonical text (REC-028) now holds the serial bus and frame channel fields
+(`bus_reply`, `bus_refused_*`, `frame_*`, `bus_request`, `frame_read`, the peripheral epoch and reset cause), so every
+coupling digest of a run on the buses changed; and the limit switches and encoders now receive their parts' noise,
+delay and sample rate (BLD-035), which the shipped parts set to 0, 0 and 1 kHz, the identity at the 1 kHz tick.
+Compared entry by entry with brief M4-K3b's file: 99 entries, none added or removed, no status, measured value, limit,
+worst time or run id changed; every archive digest changed (99 of 99, the digest's new fields) and every design hash
+(99 of 99, the corrected overload counts in the `load_amp` comment); no case hash changed.
