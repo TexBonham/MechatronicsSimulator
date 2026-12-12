@@ -69,7 +69,10 @@ Re-review (fresh, 207K): accept; the fallback has no silent path (both direction
 the step commits); M1 exact; the default tier bit-identical against f37391a on four fixtures; U36's floor is the
 rig's start transient, not the model (the balance is second order with the seam off); taut ropes on the tier break
 the energy class (ruling 21, U37). The coordinator applied the two spec corrections (ea67f0e). Landing 5
-(`wip/07-land5` 19e1e4a = landing 4 + E12b2): lint set and mypy clean; CI running. Then E12c.
+(`wip/07-land5` = landing 4 + E12b2): lint set and mypy clean; CI red on 19e1e4a in `cpp-windows` only (MSVC C4459,
+warnings as errors: two test parameters named `gravity` hide `rope_helpers.hpp`'s; g++ and clang do not warn), renamed
+on the integration head (bc0c6d8), CI rerunning. Coordinator's lesson: a new parameter or local in an engine test that
+shares a name with a test helper's global fails only the Windows job. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036

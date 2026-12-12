@@ -66,3 +66,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b2 re-review wording (ea67f0e: U37, U36), landing 5 built on landing 4 | inline | ~10K | |
 | 2026-12-12 | R2b client patch and pin map (`m4-r2b.md`; 4a82d5e, 9fa4c82, e0bc414) | module-writer (fresh) | 383K | 148 calls; cap |
 | 2026-12-12 | R2c brief, R2 review brief, R2 branch merge of landing 4 | inline | ~15K | |
+| 2026-12-12 | Landing 5: Windows C4459 fix (bc0c6d8) | inline | ~5K | MSVC flags a parameter hiding a global; g++ and clang do not |
