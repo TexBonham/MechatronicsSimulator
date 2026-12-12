@@ -36,7 +36,9 @@ cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minor
 `m4-e12b-fix5.md`, b5613bd, 217K): the history reset, a counter of passes after the correction, U19's plate 18
 (fails with fix round 3's re-read removed: -1.405e-2 N), the minors; re-review fresh and narrow (107K, cap 20): accept, each
 major shown to fail on a mutant. Landing 2 (`wip/07-land2` f37391a = landing 1 + E12b): CI green on all nine jobs, merged.
-E12b2 (`m4-e12b2.md`, `wip/07-e12b2` from landing 2) in flight; then E12c. Found and sized by the review, for E12c's approximation lines and the owner: the DEFAULT
+E12b2 (`m4-e12b2.md`, `wip/07-e12b2` from landing 2) in flight; then E12c.
+R1b (`m4-r1b.md`, `wip/07-r1b` = round head + K2 Part A 05a7c2c; FW rows from FW-050) in flight beside K2b and
+E12b2; it lands after the K1, K2, K2b group. Found and sized by the review, for E12c's approximation lines and the owner: the DEFAULT
 tier's first-order contact activation gives a one-step energy rise on entry (points entering during a step carry
 no force that step; at most w K_n (h u)^2 / 2 per point, K_n h^2 / m_eff of the approach energy: 3.86 of
 K_n delta^2 / 2 on a 0.05 kg flush landing, none at 0.5 kg or at 0.25 ms; with the gantry's K_n 1e5 N/m and 1 ms it
