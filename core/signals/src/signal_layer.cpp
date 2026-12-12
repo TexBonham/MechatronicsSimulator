@@ -402,16 +402,19 @@ void SignalLayer::start(const kernel::Rate& base_rate) {
     physics_inputs_.generalized_forces.assign(config_.velocity_dofs, 0.0);
     period_seconds_ = kernel::to_seconds(period, base_rate);
     controller_period_ = kernel::period_in_ticks(config_.controller_rate.value_or(config_.rate), base_rate).count();
-    if (!config_.bindings.buses().empty() || !config_.bindings.frames().empty()) {
-        if (controller_period_ < period.count()) {
-            throw SignalConfigError("serial buses and frame devices need a controller no faster than the signal layer");
-        }
-        const kernel::Rate controller = config_.controller_rate.value_or(config_.rate);
-        if (controller.denominator() != 1) {
-            throw SignalConfigError("serial buses and frame devices need a whole-hertz controller rate");
-        }
+    const kernel::Rate controller = config_.controller_rate.value_or(config_.rate);
+    const bool bound = !config_.bindings.buses().empty() || !config_.bindings.frames().empty();
+    if (bound && controller_period_ < period.count()) {
+        throw SignalConfigError("serial buses and frame devices need a controller no faster than the signal layer");
+    }
+    if (bound && controller.denominator() != 1) {
+        throw SignalConfigError("serial buses and frame devices need a whole-hertz controller rate");
+    }
+    // The hub answers a bus index the design does not bind with ERROR, so it runs on every layer whose controller it
+    // can clock, bound or not (SIG-040); on any other a request ends the run (check_controller_requests).
+    if (controller_period_ >= period.count() && controller.denominator() == 1) {
         controller_hz_ = controller.numerator();
-        if (controller_period_ > period.count()) {
+        if (bound && controller_period_ > period.count()) {
             start_notes_.push_back("serial devices latch their registers and execute transactions at the controller's " +
                                    std::to_string(controller_hz_) +
                                    " Hz ticks, coarser than the signal layer's step (round 7 ruling 9)");
@@ -460,10 +463,10 @@ void SignalLayer::start_buses() {
             throw SignalConfigError("frame device '" + spec.component + "' has no frame binding");
         }
     }
-    if (buses.empty() && frames.empty()) {
-        if (!bus_faults_.empty()) {
-            throw SignalConfigError("bus fault on '" + bus_faults_.front().first + "': the design binds no bus");
-        }
+    if (buses.empty() && !bus_faults_.empty()) {
+        throw SignalConfigError("bus fault on '" + bus_faults_.front().first + "': the design binds no bus");
+    }
+    if (controller_hz_ == 0) {
         return;
     }
     hub_ = std::make_unique<SerialBusHub>(controller_hz_);
@@ -513,13 +516,15 @@ void SignalLayer::start_buses() {
                        amplifier,
                        {}};
         if (spec->settling_conversions > 0) {
-            start_notes_.push_back(binding.component + " (" + spec->part + "): the settling after a gain or channel change (" +
+            start_notes_.push_back(binding.component + " (" + spec->part +
+                                   "): the settling after power-up or a gain or channel change (" +
                                    std::to_string(spec->settling_conversions) +
                                    " conversions) is not modelled; conversions arrive at the new selection from the "
                                    "first (round 7 ruling 6)");
         }
         frames_.push_back(std::move(slot));
     }
+    std::map<std::string, std::size_t, std::less<>> corrupt_windows;
     for (const auto& [target, injection] : bus_faults_) {
         BusFault fault;
         fault.mode = injection.mode;
@@ -539,7 +544,10 @@ void SignalLayer::start_buses() {
             }
             fault.bus = found->second.first;
             fault.device = found->second.second;
-            fault.seed = derive_child_seed(config_.seed, target + "/bus_corrupt");
+            if (injection.mode == FailureMode::bus_corrupt) {
+                const std::size_t window = corrupt_windows[target]++;
+                fault.seed = derive_child_seed(config_.seed, target + "/bus_corrupt/" + std::to_string(window));
+            }
         }
         hub_->add_fault(fault);
     }
@@ -563,16 +571,49 @@ void SignalLayer::step_buses(kernel::SimTime t, bool first) {
     if (first || hub_ == nullptr) {
         return;
     }
-    if (pin_outputs_.bus_request_count > pins::bus_transactions) {
-        throw SignalRunError("controller issued " + std::to_string(pin_outputs_.bus_request_count) +
-                             " bus requests in one tick, over 8");
-    }
     const std::span<const pins::BusRequest> requests(pin_outputs_.bus_request.data(), pin_outputs_.bus_request_count);
     hub_->step(consumer_tick_ - 1, requests, bus_inputs_);
     for (const SerialSlot& slot : serial_) {
         if (slot.sensor != nullptr) {
             slot.sensor->select(*slot.device);
         }
+    }
+}
+
+// The sizes the board interface cannot express on a target end the run naming the field and its value (ADR 0018
+// "Contract errors", invariant 7), before the hub reads a byte of the request.
+void SignalLayer::check_controller_requests() const {
+    const std::size_t count = pin_outputs_.bus_request_count;
+    if (count > pins::bus_transactions) {
+        throw SignalRunError("controller bus_request_count is " + std::to_string(count) + ", over " +
+                             std::to_string(pins::bus_transactions));
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        const pins::BusRequest& request = pin_outputs_.bus_request.at(index);
+        const std::string field = "controller bus_request[" + std::to_string(index) + "].";
+        if (request.write_count > pins::bus_write_bytes) {
+            throw SignalRunError(field + "write_count is " + std::to_string(request.write_count) + ", over " +
+                                 std::to_string(pins::bus_write_bytes));
+        }
+        if (request.read_count > pins::bus_read_bytes) {
+            throw SignalRunError(field + "read_count is " + std::to_string(request.read_count) + ", over " +
+                                 std::to_string(pins::bus_read_bytes));
+        }
+    }
+    for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
+        const std::uint8_t code = pin_outputs_.frame_read.at(channel);
+        const bool bound =
+            std::ranges::any_of(frames_, [channel](const FrameSlot& slot) { return slot.channel == channel; });
+        if (code != 0U && !bound) {
+            throw SignalRunError("controller frame_read " + std::to_string(channel) + " is " + std::to_string(code) +
+                                 ", but the design binds no frame device on channel " + std::to_string(channel) +
+                                 " (round 7 ruling 13)");
+        }
+    }
+    if (count > 0 && hub_ == nullptr) {
+        throw SignalRunError("controller issued " + std::to_string(count) +
+                             " bus requests, which no bus can answer: the design binds none and its controller is not "
+                             "a whole-hertz rate no faster than the signal layer (SIG-040)");
     }
 }
 
@@ -602,11 +643,9 @@ void SignalLayer::step_frames(bool first) {
     for (FrameSlot& slot : frames_) {
         FrameWords now{};
         for (std::size_t index = 0; index < now.size(); ++index) {
-            double volts = 0.0;
-            if (slot.spec.channel_a.at(index)) {
-                volts = slot.amplifier->input_voltage();
-            }
-            now.at(index) = hx711_word(volts, slot.spec.gains.at(index), slot.spec.avdd);
+            const double volts =
+                slot.amplifier->converter_voltage(slot.spec.channel_a.at(index), slot.spec.gains.at(index));
+            now.at(index) = hx711_code(volts, slot.spec.avdd);
         }
         if (!first) {
             const std::uint8_t code = pin_outputs_.frame_read.at(slot.channel);
@@ -961,6 +1000,9 @@ void SignalLayer::step(kernel::SimTime t, kernel::Duration /*dt*/) {
             event(t, config_.name, "approximation", std::move(line));
         }
         start_notes_.clear();
+    }
+    if (controller_stepped && !first) {
+        check_controller_requests();
     }
     const bool bus_tick = controller_stepped && controller_hz_ > 0;
     if (bus_tick) {

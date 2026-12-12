@@ -28,6 +28,11 @@ void FrameChannel::step(std::int64_t tick, std::uint8_t read_code, const FrameWo
     if (!powered_) {
         return;
     }
+    if (restarted_) {
+        restarted_ = false;
+        anchor_ = tick;
+        completed_ = 0;
+    }
     if (read_code != 0U) {
         if (unread_) {
             value_ = pending_word_;
@@ -36,10 +41,11 @@ void FrameChannel::step(std::int64_t tick, std::uint8_t read_code, const FrameWo
         read_done_ = 1;
         selection_ = read_code;
     }
-    // Conversions completed by t_tick: the largest m with m * tick_hz * rate_den <= tick * rate_num.
-    const std::int64_t due = (tick * rate_num_) / (tick_hz_ * rate_den_);
+    // Conversions completed by t_tick: the largest m with m * tick_hz * rate_den <= (tick - anchor) * rate_num.
+    const std::int64_t elapsed = tick - anchor_;
+    const std::int64_t due = (elapsed * rate_num_) / (tick_hz_ * rate_den_);
     if (due > completed_) {
-        const bool on_boundary = due * tick_hz_ * rate_den_ == tick * rate_num_;
+        const bool on_boundary = due * tick_hz_ * rate_den_ == elapsed * rate_num_;
         const auto slot = static_cast<std::size_t>(selection_ - frame_selection_first);
         if (on_boundary) {
             pending_word_ = current.at(slot);
@@ -84,14 +90,19 @@ void FrameChannel::power(bool on) {
         selection_ = power_up_;
         unread_ = false;
         pending_word_ = 0;
+        restarted_ = true;
     }
     powered_ = on;
 }
 
-std::int32_t hx711_word(double volts, double gain, double avdd) {
+std::int32_t hx711_code(double converter_volts, double avdd) {
     constexpr double full = 8388608.0;
-    const double scaled = std::round(volts * gain / (0.5 * avdd) * full);
+    const double scaled = std::round(converter_volts / (0.5 * avdd) * full);
     return static_cast<std::int32_t>(std::clamp(scaled, -full, full - 1.0));
+}
+
+std::int32_t hx711_word(double volts, double gain, double avdd) {
+    return hx711_code(volts * gain, avdd);
 }
 
 }  // namespace mechsim::signals

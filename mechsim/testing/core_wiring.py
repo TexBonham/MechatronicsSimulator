@@ -660,12 +660,6 @@ def serial_device_data(part: CatalogPart) -> dict[str, Any]:
     return {"write_policy": device.write_policy, "spi": spi, "registers": registers, "rates": rates, "scales": scales}
 
 
-def _whole_hertz(value: float, what: str) -> int:
-    if value != round(value):
-        raise WiringError(f"{what}: clock {value} Hz is not a whole number of hertz")
-    return round(value)
-
-
 def _device_rail(instance: InstanceWiring) -> str:
     if len(instance.rails) == 0:
         return ""
@@ -684,7 +678,7 @@ def bus_bindings(
         binding.name = bus.name
         binding.kind = getattr(core.BusKind, bus.kind)
         binding.index = bus.index
-        binding.clock_hz = _whole_hertz(bus.clock, f"bus '{bus.name}'")
+        binding.clock_hz = round(bus.clock)
         binding.pins = [core.BusPin(pin.pin, getattr(core.PeripheralMode, pin.mode)) for pin in bus.pins]
         binding.devices = [core.BusDevice(device.component, device.address) for device in bus.devices]
         table.add_bus(binding)

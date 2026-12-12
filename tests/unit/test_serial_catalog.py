@@ -90,7 +90,7 @@ def test_the_lsm6dso_register_map_is_the_datasheets() -> None:
     assert serial is not None
     assert serial.interfaces == ["i2c", "spi"]
     assert serial.write_policy == "acknowledge"
-    expected = {"who_am_i": 0x0F, "ctrl1_xl": 0x10, "ctrl2_g": 0x11, "status_reg": 0x1E}
+    expected = {"who_am_i": 0x0F, "ctrl1_xl": 0x10, "ctrl2_g": 0x11, "ctrl3_c": 0x12, "status_reg": 0x1E}
     expected.update({"outx_g": 0x22, "outy_g": 0x24, "outz_g": 0x26, "outx_a": 0x28, "outy_a": 0x2A, "outz_a": 0x2C})
     assert {item.name: item.address for item in serial.registers} == expected
     who = serial.register("who_am_i")
@@ -109,6 +109,29 @@ def test_the_lsm6dso_register_map_is_the_datasheets() -> None:
         assert name in serial.placeholders
     status = serial.register("status_reg")
     assert [(item.bit, item.rate) for item in status.ready_bits] == [(0, "accel_rate"), (1, "gyro_rate")]
+
+
+@pytest.mark.req("LIB-036")
+def test_ctrl3_c_resets_to_0x04_with_the_datasheets_writable_fields() -> None:
+    # DS12140 Rev 3, Table 20 (CTRL3_C, 12h, default 00000100) and Tables 49 and 50: BOOT 7, BDU 6, H_LACTIVE 5,
+    # PP_OD 4, SIM 3, IF_INC 2 (default 1), bit 1 fixed 0, SW_RESET 0. BOOT and SW_RESET clear themselves on the part,
+    # so they are no stored field and read 0, as the part's do once done; the reset value 0x04 is IF_INC set, which a
+    # driver reading CTRL3_C sees in both modes (Renode's model holds the same default).
+    part = default_registry().part("st_lsm6dso")
+    serial = part.serial_device
+    assert serial is not None
+    assert part.source is not None
+    assert "9.14 CTRL3_C" in part.source
+    ctrl3 = serial.register("ctrl3_c")
+    assert (ctrl3.kind, ctrl3.address, ctrl3.width, ctrl3.reset) == ("control", 0x12, 1, 0x04)
+    fields = {(field.name, field.low_bit, field.bits) for field in ctrl3.fields}
+    assert fields == {("bdu", 6, 1), ("h_lactive", 5, 1), ("pp_od", 4, 1), ("sim", 3, 1), ("if_inc", 2, 1)}
+    writable = 0
+    for _name, low_bit, bits in fields:
+        writable |= ((1 << bits) - 1) << low_bit
+    assert writable == 0b0111_1100
+    assert ctrl3.reset & ~writable == 0
+    assert "ctrl3_c" not in serial.placeholders
 
 
 @pytest.mark.req("LIB-036")
@@ -501,8 +524,12 @@ def test_the_hx711_declares_its_frame_output() -> None:
         (26, "B", 32.0),
         (27, "A", 64.0),
     ]
+    # "Reset and Power-Down": "After a reset or power-down event, input selection is default to Channel A with a gain
+    # of 128", so the power-up selection 25 is sourced, no placeholder.
     assert facet.power_up_selection == 25
-    assert "power_up_selection" in facet.placeholders
+    assert facet.placeholders == {}
+    assert part.source is not None
+    assert "input selection is default to Channel A" in part.source
     assert facet.power_down_time == pytest.approx(60e-6)
     settling = {10.0: 0.400, 80.0: 0.050}
     for rate in facet.data_rates:

@@ -22,6 +22,13 @@ namespace mechsim::signals {
 // plus 9 (1 + r) + 1 when r > 0, plus 1; SPI 8 (w + r) + 2.
 [[nodiscard]] std::int64_t transaction_clocks(BusKind kind, std::int64_t write_count, std::int64_t read_count);
 
+// Clocks of a transaction that ends on a byte not acknowledged (SIG-042): on I2C an address NACK (no device, an
+// unpowered one, or a bus_nack fault; `byte` none) ends after START, the address byte with its acknowledge and STOP,
+// 1 + 9 + 1; a written byte not acknowledged (`byte`, its index in the write bytes) ends after it, 1 + 9 (byte + 2)
+// + 1. SPI has no acknowledge, so its master clocks the whole transaction: transaction_clocks.
+[[nodiscard]] std::int64_t nack_clocks(BusKind kind, std::int64_t write_count, std::int64_t read_count,
+                                       std::optional<std::int64_t> byte);
+
 // The first controller tick starting at or after a transaction that ends end_clock bus clocks after t = 0, the bus
 // at clock_hz and the ticks at tick_hz: the least k with k * clock_hz >= end_clock * tick_hz (integers, no ties lost).
 [[nodiscard]] std::int64_t delivery_tick(std::int64_t end_clock_scaled, std::int64_t clock_hz);
@@ -100,6 +107,7 @@ struct SerialDeviceMap {
 struct DeviceReply {
     std::uint8_t status = pins::bus_ok;
     std::vector<std::uint8_t> read;
+    std::optional<std::size_t> nack_byte;  // NACK of a written byte: its index in the write bytes; none: the address
 };
 
 // The SerialDevice facet (SIG-044): answers bus transactions from its register map. Data registers report the
@@ -216,8 +224,9 @@ struct BusFault {
 // parallel. Times are integers in units of 1 / (clock_hz * tick_hz) s, so t_k = k * clock_hz. A transaction executes
 // against its device at the layer step whose controller tick interval [t_{m-1}, t_m) holds its start, before that
 // step's latch, and is delivered at the first tick m with t_m >= its end, at least one tick after its request, in
-// completion order (end time, then bus index, then request order). A bus index the design does not bind answers
-// ERROR at once; an address with no device, or a device without power, answers NACK.
+// completion order (end time, then bus index, then request order). Its length is fixed when it executes: the full
+// transaction_clocks, or nack_clocks when it ends on a byte not acknowledged. A bus index the design does not bind
+// answers ERROR at once; an address with no device, or a device without power, answers NACK.
 class SerialBusHub {
 public:
     // Throws SignalConfigError on a tick rate <= 0.
@@ -231,10 +240,11 @@ public:
     // The controller tick's length in kernel base ticks, for the fault windows (default 1).
     void set_base_period(std::int64_t base_ticks_per_tick);
     // Throws SignalConfigError on a mode other than the three bus modes, an unbound bus, bus_nack or bus_corrupt at
-    // an address with no device, a fraction outside [0, 1], end <= start, or a window overlapping one of the same mode
-    // on the same target. A stuck transaction answers ERROR after its full clock time without reaching the device; a
-    // NACKed one answers NACK without reaching it; a corrupted reply has each read byte, with probability fraction,
-    // replaced by itself XOR a byte drawn uniformly from 1 to 255 (two draws per byte replaced, one per byte kept).
+    // an address with no device, a fraction outside [0, 1] (bus_corrupt: outside (0, 1]), end <= start, or a window
+    // overlapping one of the same mode on the same target. A stuck transaction answers ERROR after its full clock time
+    // without reaching the device; a NACKed one answers NACK after its address (nack_clocks) without reaching it; a
+    // corrupted reply has each read byte, with probability fraction, replaced by itself XOR a byte drawn uniformly from
+    // 1 to 255 (two draws per byte replaced, one per byte kept).
     void add_fault(const BusFault& fault);
 
     // Tick k's requests, then the transactions starting before t_{k+1} execute and the replies ending by t_{k+1} are
@@ -255,14 +265,14 @@ private:
     struct Bus {
         SerialBusConfig config;
         std::vector<Attached> devices;
-        std::int64_t free_at = 0;  // scaled end of the last accepted transaction
+        std::int64_t free_at = 0;  // scaled end of the last executed transaction
     };
     struct Pending {
         std::size_t bus = 0;  // index into buses_, or buses_.size() for an unbound bus index
         std::uint64_t sequence = 0;
         pins::BusRequest request;
         std::int64_t release_tick = 0;
-        std::int64_t start = 0;
+        std::int64_t start = 0;  // set when it executes
         std::int64_t end = 0;
         bool executed = false;
         pins::BusReply reply;
@@ -276,7 +286,8 @@ private:
 
     [[nodiscard]] Bus* find_bus(std::uint8_t index);
     [[nodiscard]] ActiveFault* fault_for(FailureMode mode, const Pending& pending);
-    void execute(Pending& pending, std::int64_t step);
+    // Fixes the start, answers and fixes the end; executes nothing while its bus is busy until t_next or later.
+    void execute(Pending& pending, std::int64_t next);
     [[nodiscard]] bool completes_before(const Pending& a, const Pending& b) const;
     [[nodiscard]] std::int64_t clock_of(const Pending& pending) const;
     void record(const Pending& pending, const std::string& cause);
