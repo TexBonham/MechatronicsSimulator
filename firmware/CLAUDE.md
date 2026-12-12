@@ -27,7 +27,7 @@ Real firmware, the controller itself (Decisions log rows 3, 4; R-02). Rules per 
 
 ## Contracts
 
-Header v2.2, fixed sizes (fw.md Open parameters); field units and semantics are in the header comments.
+Header v3.0 (ADR 0018, FW-040): fixed sizes (fw.md Open parameters); outputs zero-filled before each tick, so a field not written reads 0; bus mailbox (`bus_request` out, `bus_reply` and `bus_refused_tag` in) and HX711 frame fields; the target board layer's `mechsim_board_constants` and `mechsim_board_debug` blocks (ADR 0019), never touched by application code; field units and semantics are in the header comments.
 
 | Struct | Fields |
 |---|---|

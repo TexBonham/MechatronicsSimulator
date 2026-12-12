@@ -2,6 +2,7 @@
 
 #include <array>
 #include <climits>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -73,7 +74,7 @@ TEST_CASE("board header declares plain C structs of fixed-width fields", "[FW-00
     static_assert(std::is_same_v<decltype(&mechsim_app_tick_hz), std::uint32_t (*)()>);
     static_assert(std::is_same_v<decltype(&mechsim_app_board_interface_version), std::uint32_t (*)()>);
 
-    REQUIRE(MECHSIM_BOARD_INTERFACE_VERSION == 2U * 65536U + 2U);
+    REQUIRE(MECHSIM_BOARD_INTERFACE_VERSION == 3U * 65536U + 0U);
     REQUIRE(mechsim_app_board_interface_version() == MECHSIM_BOARD_INTERFACE_VERSION);
     REQUIRE(MECHSIM_DIGITAL_IN_COUNT == 32U);
     REQUIRE(MECHSIM_COUNTER_COUNT == 8U);
@@ -83,6 +84,65 @@ TEST_CASE("board header declares plain C structs of fixed-width fields", "[FW-00
     REQUIRE(MECHSIM_AXIS_COUNT == 8U);
     REQUIRE(MECHSIM_DIGITAL_OUT_COUNT == 32U);
     REQUIRE(MECHSIM_EVENT_LOG_COUNT == 16U);
+}
+
+TEST_CASE("board interface 3.0 declares the bus mailbox, the frame channel and the target blocks", "[FW-040]")
+{
+    REQUIRE(MECHSIM_BOARD_INTERFACE_VERSION_MAJOR == 3U);
+    REQUIRE(MECHSIM_BOARD_INTERFACE_VERSION_MINOR == 0U);
+    REQUIRE(MECHSIM_BUS_COUNT == 4U);
+    REQUIRE(MECHSIM_BUS_TRANSACTION_COUNT == 8U);
+    REQUIRE(MECHSIM_BUS_WRITE_BYTES == 16U);
+    REQUIRE(MECHSIM_BUS_READ_BYTES == 32U);
+    REQUIRE(MECHSIM_FRAME_COUNT == 4U);
+    REQUIRE(MECHSIM_BUS_OK == 0U);
+    REQUIRE(MECHSIM_BUS_NACK == 1U);
+    REQUIRE(MECHSIM_BUS_ERROR == 2U);
+    REQUIRE(MECHSIM_BUS_REFUSED == 3U);
+
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::bus), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::device), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::write_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::read_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::write), std::uint8_t[16]>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_request::tag), std::uint16_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::tag), std::uint16_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::bus), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::device), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::status), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::read_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_bus_reply::read), std::uint8_t[32]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_outputs::bus_request), mechsim_bus_request[8]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_outputs::bus_request_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_board_outputs::frame_read), std::uint8_t[4]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::bus_reply), mechsim_bus_reply[8]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::bus_reply_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::bus_refused_tag), std::uint16_t[8]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::bus_refused_count), std::uint8_t>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::frame_ready), std::uint8_t[4]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::frame_value), std::int32_t[4]>);
+    static_assert(std::is_same_v<decltype(mechsim_board_inputs::frame_read_done), std::uint8_t[4]>);
+
+    static_assert(std::is_same_v<decltype(mechsim_board_constants), const mechsim_board_constant_block>);
+    static_assert(std::is_same_v<decltype(mechsim_board_debug), volatile mechsim_board_debug_block>);
+    REQUIRE(sizeof(mechsim_board_constant_block) == 16U);
+    REQUIRE(sizeof(mechsim_board_fault_record) == 32U);
+    REQUIRE(sizeof(mechsim_board_debug_block) == 144U);
+    REQUIRE(MECHSIM_BOARD_BLOCK_LAYOUT_VERSION == 1U);
+}
+
+TEST_CASE("an application that writes no bus or frame field issues nothing under the per-tick zero fill", "[FW-040]")
+{
+    mechsim_app_init();
+    const mechsim_board_inputs inputs{};
+    for (int tick = 0; tick < 3; ++tick) {
+        mechsim_board_outputs outputs{};
+        mechsim_app_tick(&inputs, &outputs);
+        REQUIRE(outputs.bus_request_count == 0U);
+        for (std::size_t channel = 0U; channel < MECHSIM_FRAME_COUNT; ++channel) {
+            REQUIRE(outputs.frame_read[channel] == 0U);
+        }
+    }
 }
 
 TEST_CASE("tick rate defaults to the header's 1 kHz", "[FW-010][CTL-002]")

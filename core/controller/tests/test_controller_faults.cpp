@@ -4,6 +4,7 @@
 // copy of the library, digital_out[0] = digital_in[31], uart_tx_count = uart_rx_count, 16 events every tick. All
 // parties run at 1 kHz, so the base tick equals the control tick and step t is the t-th tick (0-based).
 #include <catch2/catch_test_macros.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -515,4 +516,199 @@ TEST_CASE("A rail drop below the chip's brownout threshold holds the controller 
             CHECK(above.seen->at(t).fault_code == 1);
         }
     }
+}
+
+// ===== Bus deliveries across freeze, slow-down, reset and brownout ==========
+// ADR 0018 "Reset, brownout, freeze, slow-down" (CTL-026). The mirror firmware returns each reply it receives as a
+// request with the reply's tag, then each refused tag as a request on bus 0xFF, then a frame read of 26 on every
+// channel whose read-done flag it saw, so the probe's outputs at step t show what the firmware received at step t.
+namespace {
+
+PinInputs with_reply(std::uint16_t tag) {
+    PinInputs inputs;
+    inputs.bus_reply_count = 1;
+    inputs.bus_reply.at(0).tag = tag;
+    inputs.bus_reply.at(0).bus = 0;
+    inputs.bus_reply.at(0).device = 0x6A;
+    return inputs;
+}
+
+std::vector<std::uint16_t> request_tags(const PinOutputs& outputs) {
+    std::vector<std::uint16_t> tags;
+    for (std::size_t index = 0; index < outputs.bus_request_count; ++index) {
+        tags.push_back(outputs.bus_request.at(index).tag);
+    }
+    return tags;
+}
+
+std::vector<std::string> bus_events(const Harness& h) {
+    std::vector<std::string> details;
+    for (const RecordedEvent& event : h.events) {
+        if (event.kind == "bus") {
+            CHECK(event.source == "controller");
+            details.push_back(std::to_string(event.time.count()) + " " + event.detail);
+        }
+    }
+    return details;
+}
+
+}  // namespace
+
+TEST_CASE("Bus replies, refusals and frame read-done wait through a freeze and arrive at the next tick in order",
+          "[CTL-026][CTL-011]") {
+    NativeControllerRuntime* runtime = nullptr;
+    auto party = mirror_party("faults-bus-freeze", {}, &runtime);
+    party->schedule_freeze(SimTime(10), SimTime(20));
+    const InputsAt inputs_at = [](SimTime t) {
+        PinInputs inputs;
+        if (t.count() == 4 || t.count() == 12 || t.count() == 20) {
+            inputs = with_reply(static_cast<std::uint16_t>(t.count()));
+        }
+        if (t.count() == 15) {
+            inputs = with_reply(15);
+            inputs.bus_refused_count = 1;
+            inputs.bus_refused_tag.at(0) = 99;
+        }
+        if (t.count() == 17) {
+            inputs.frame_read_done.at(1) = 1;
+        }
+        return inputs;
+    };
+    const Harness h = run(std::move(party), 25, inputs_at, {}, runtime);
+    REQUIRE(h.report.outcome == RunOutcome::end_condition_met);
+    CHECK(request_tags(h.seen->at(4)) == std::vector<std::uint16_t>{4});
+    for (std::size_t t = 10; t < 20; ++t) {
+        CHECK(h.seen->at(t).bus_request_count == 0);
+        CHECK(h.seen->at(t).frame_read == std::array<std::uint8_t, 4>{});
+    }
+    // Completion order: the two waiting replies, then this tick's, then the refusal.
+    CHECK(request_tags(h.seen->at(20)) == std::vector<std::uint16_t>{12, 15, 20, 99});
+    CHECK(h.seen->at(20).bus_request.at(3).bus == 0xFF);
+    CHECK(h.seen->at(20).frame_read == std::array<std::uint8_t, 4>{0, 26, 0, 0});
+    CHECK(h.seen->at(21).bus_request_count == 0);
+    CHECK(h.seen->at(21).frame_read == std::array<std::uint8_t, 4>{});
+    CHECK(bus_events(h).empty());
+}
+
+TEST_CASE("Bus replies on skipped slow-down steps arrive at the next tick that runs", "[CTL-026][CTL-021]") {
+    NativeControllerRuntime* runtime = nullptr;
+    auto party = mirror_party("faults-bus-slowdown", {}, &runtime);
+    // Window [2, 11) with factor 3 ticks at steps 2, 5 and 8; 3, 4, 6, 7, 9 and 10 are skipped; 11 runs again.
+    party->schedule_slowdown(SimTime(2), SimTime(11), 3);
+    const InputsAt inputs_at = [](SimTime t) {
+        if (t.count() == 3 || t.count() == 4 || t.count() == 9) {
+            return with_reply(static_cast<std::uint16_t>(t.count()));
+        }
+        return PinInputs{};
+    };
+    const Harness h = run(std::move(party), 14, inputs_at, {}, runtime);
+    REQUIRE(h.report.outcome == RunOutcome::end_condition_met);
+    CHECK(h.seen->at(3).bus_request_count == 0);
+    CHECK(h.seen->at(4).bus_request_count == 0);
+    CHECK(request_tags(h.seen->at(5)) == std::vector<std::uint16_t>{3, 4});
+    CHECK(h.seen->at(9).bus_request_count == 0);
+    CHECK(h.seen->at(10).bus_request_count == 0);
+    CHECK(request_tags(h.seen->at(11)) == std::vector<std::uint16_t>{9});
+    CHECK(bus_events(h).empty());
+}
+
+TEST_CASE("A brownout drops the waiting and arriving deliveries as events and counts the peripheral epoch",
+          "[CTL-026][CTL-013]") {
+    constexpr double threshold_v = 2.0;
+    auto runtime = mirror_runtime("faults-bus-brownout", threshold_v);
+    NativeControllerRuntime* view = runtime.get();
+    ControllerPartyConfig config;
+    config.rail = "logic";
+    auto party = std::make_unique<ControllerParty>(std::move(runtime), config);
+    party->schedule_freeze(SimTime(17), SimTime(22));
+    const VoltageAt voltage = [](SimTime t) {
+        if (t.count() >= 20 && t.count() < 30) {
+            return 1.5;
+        }
+        return 3.3;
+    };
+    const InputsAt inputs_at = [](SimTime t) {
+        PinInputs inputs;
+        if (t.count() == 15 || t.count() == 18 || t.count() == 25 || t.count() == 30) {
+            inputs = with_reply(static_cast<std::uint16_t>(t.count()));
+        }
+        if (t.count() == 26) {
+            inputs.bus_refused_count = 1;
+            inputs.bus_refused_tag.at(0) = 26;
+            inputs.bus_refused_bus.at(0) = 2;
+            inputs.bus_refused_device.at(0) = 5;
+        }
+        if (t.count() == 27) {
+            inputs.frame_read_done.at(0) = 1;
+        }
+        return inputs;
+    };
+    const Harness h = run(std::move(party), 35, inputs_at, voltage, view);
+    REQUIRE(h.report.outcome == RunOutcome::end_condition_met);
+    using Cause = mechsim::pins::PeripheralResetCause;
+    CHECK(h.seen->at(0).peripheral_epoch == 1);
+    CHECK(h.seen->at(0).peripheral_reset_cause == Cause::reset);
+    CHECK(h.seen->at(19).peripheral_epoch == 1);
+    CHECK(h.seen->at(20).peripheral_epoch == 2);
+    CHECK(h.seen->at(20).peripheral_reset_cause == Cause::brownout);
+    CHECK(h.seen->at(34).peripheral_epoch == 2);
+    CHECK(request_tags(h.seen->at(15)) == std::vector<std::uint16_t>{15});
+    // The reply waiting from the freeze never reaches the restarted firmware; a delivery after recovery does.
+    for (std::size_t t = 20; t < 30; ++t) {
+        CHECK(h.seen->at(t).bus_request_count == 0);
+    }
+    CHECK(request_tags(h.seen->at(30)) == std::vector<std::uint16_t>{30});
+    CHECK(bus_events(h) == std::vector<std::string>{
+                               "20 dropped reply bus 0 device 106 tag 18 cause brownout",
+                               "25 dropped reply bus 0 device 106 tag 25 cause brownout",
+                               "26 dropped refusal bus 2 device 5 tag 26 cause brownout",
+                               "27 dropped frame read channel 0 cause brownout",
+                           });
+}
+
+TEST_CASE("A controller held at its first reset drops deliveries with cause reset; recovery keeps the epoch",
+          "[CTL-026][CTL-012]") {
+    auto runtime = mirror_runtime("faults-bus-reset", 2.0);
+    NativeControllerRuntime* view = runtime.get();
+    ControllerPartyConfig config;
+    config.rail = "logic";
+    auto party = std::make_unique<ControllerParty>(std::move(runtime), config);
+    const VoltageAt voltage = [](SimTime t) {
+        if (t.count() < 5) {
+            return 1.0;
+        }
+        return 3.3;
+    };
+    const InputsAt inputs_at = [](SimTime t) {
+        if (t.count() == 2 || t.count() == 6) {
+            return with_reply(static_cast<std::uint16_t>(t.count()));
+        }
+        return PinInputs{};
+    };
+    const Harness h = run(std::move(party), 8, inputs_at, voltage, view);
+    REQUIRE(h.report.outcome == RunOutcome::end_condition_met);
+    CHECK(h.seen->at(2).bus_request_count == 0);
+    CHECK(request_tags(h.seen->at(6)) == std::vector<std::uint16_t>{6});
+    CHECK(h.seen->at(7).peripheral_epoch == 1);
+    CHECK(bus_events(h) == std::vector<std::string>{"2 dropped reply bus 0 device 106 tag 2 cause reset"});
+}
+
+TEST_CASE("More than eight deliveries waiting for one tick break the capacity invariant and end the run",
+          "[CTL-026]") {
+    NativeControllerRuntime* runtime = nullptr;
+    auto party = mirror_party("faults-bus-capacity", {}, &runtime);
+    party->schedule_freeze(SimTime(1), SimTime(5));
+    const InputsAt inputs_at = [](SimTime t) {
+        PinInputs inputs;
+        if (t.count() == 2) {
+            inputs.bus_reply_count = 5;
+        }
+        if (t.count() == 3) {
+            inputs.bus_reply_count = 4;
+        }
+        return inputs;
+    };
+    const Harness h = run(std::move(party), 6, inputs_at, {}, runtime);
+    CHECK(h.report.outcome == RunOutcome::run_error);
+    CHECK(fault_cause(h.report).find("capacity invariant") != std::string::npos);
 }

@@ -11,6 +11,7 @@ import functools
 import itertools
 import json
 import math
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -60,6 +61,7 @@ TorqueText = Annotated[
 ]
 SpeedText = Annotated[float, BeforeValidator(_parser("1 / [time]")), WithJsonSchema(_QUANTITY_SCHEMA)]
 TemperatureText = Annotated[float, BeforeValidator(_parser("[temperature]")), WithJsonSchema(_QUANTITY_SCHEMA)]
+TimeText = Annotated[float, BeforeValidator(_parser("[time]")), WithJsonSchema(_QUANTITY_SCHEMA)]
 
 Category = Literal[
     "actuator",
@@ -290,6 +292,34 @@ class PluginReference(StrictModel):
         return self
 
 
+class SerialOutput(StrictModel):
+    """A quantity a serial device's data registers publish, by name and pint dimension (LIB-036)."""
+
+    name: Name
+    dimension: str = Field(min_length=1)
+
+    @field_validator("dimension")
+    @classmethod
+    def _known_dimension(cls, value: str) -> str:
+        try:
+            _dimension_registry().get_dimensionality(value)
+        except Exception as error:
+            raise ValueError(f"dimension {value!r} is not a pint dimension: {error}") from error
+        return value
+
+
+class SerialFacet(StrictModel):
+    """A type read over I2C or SPI (ADR 0018 "Serial device interface"): the outputs its parts' data registers
+    publish; every part of the type carries a `serial_device` register map."""
+
+    outputs: list[SerialOutput] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique_outputs(self) -> SerialFacet:
+        _unique([output.name for output in self.outputs], "serial output")
+        return self
+
+
 # ===== ComponentType ===================================================
 
 
@@ -306,6 +336,7 @@ class ComponentType(StrictModel):
     thermal: ThermalFacet
     failure_modes: list[FailureMode] = Field(default_factory=list)
     events: list[EndEffectorEvent] = Field(default_factory=list)
+    serial: SerialFacet | None = None
     plugin: PluginReference
 
     def parameter(self, name: str) -> QuantityParameter | FlagParameter:
@@ -423,6 +454,265 @@ class LoadFactorPoint(StrictModel):
     y: float = Field(ge=0.0, description="Axial factor Y above e")
 
 
+FieldReference = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")]
+_NUMBER_ONLY = r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*$"
+
+
+class _Register(StrictModel):
+    """One register of a serial device's map (ADR 0018): its address, width in bytes, byte order and signedness."""
+
+    name: Name
+    address: int = Field(ge=0, le=255)
+    width: int = Field(default=1, ge=1, le=4)
+    byte_order: Literal["little", "big"] = "little"
+    signed: bool = False
+
+    def last_address(self) -> int:
+        return self.address + self.width - 1
+
+
+class ConstantRegister(_Register):
+    """A read-only register holding a fixed value (WHO_AM_I)."""
+
+    kind: Literal["constant"]
+    value: int = Field(ge=0)
+
+
+class RegisterField(StrictModel):
+    """A writable bit field of a control register: its lowest bit and its width in bits."""
+
+    name: Name
+    low_bit: int = Field(ge=0, le=31)
+    bits: int = Field(ge=1, le=32)
+
+
+class ControlRegister(_Register):
+    """A register firmware writes and reads back: its reset value and writable fields."""
+
+    kind: Literal["control"]
+    reset: int = Field(ge=0)
+    fields: list[RegisterField] = Field(min_length=1)
+
+
+class ReadyBit(StrictModel):
+    """A data-ready bit, set by each new sample at the named rate table's rate and 0 while it is powered down."""
+
+    bit: int = Field(ge=0, le=31)
+    rate: Name
+
+
+class StatusRegister(_Register):
+    """A read-only register of data-ready bits."""
+
+    kind: Literal["status"]
+    reset: int = Field(ge=0)
+    ready_bits: list[ReadyBit] = Field(min_length=1)
+
+
+class DataRegister(_Register):
+    """A read-only register holding one output's latest sample, in LSB of the named scale table's selected entry,
+    sampled at the named rate table's selected rate; it holds `reset` while that rate is powered down."""
+
+    kind: Literal["data"]
+    reset: int = Field(ge=0)
+    output: Name
+    rate: Name
+    scale: Name
+
+
+Register = Annotated[ConstantRegister | ControlRegister | StatusRegister | DataRegister, Discriminator("kind")]
+
+
+class RateCode(StrictModel):
+    code: int = Field(ge=0)
+    rate: SpeedText = Field(gt=0.0)
+
+
+class RateTable(StrictModel):
+    """An output-data-rate field (`register.field`) mapped code to rate; `power_down` is the code that stops it."""
+
+    name: Name
+    field: FieldReference
+    power_down: int = Field(ge=0)
+    codes: list[RateCode] = Field(min_length=1)
+
+
+class ScaleCode(StrictModel):
+    """The value of one LSB at this code, a quantity of its outputs' dimension (for example '0.061e-3
+    standard_gravity')."""
+
+    code: int = Field(ge=0)
+    lsb: Annotated[str, Field(pattern=QUANTITY_PATTERN)]
+
+
+class ScaleTable(StrictModel):
+    """A full-scale field (`register.field`) mapped code to the LSB of the data registers that name the table."""
+
+    name: Name
+    field: FieldReference
+    codes: list[ScaleCode] = Field(min_length=1)
+
+
+class SerialDevice(StrictModel):
+    """A part's register map (LIB-036, ADR 0018 "Serial device interface"): the interfaces it speaks, what it does
+    with a write to a read-only or unmapped register (`acknowledge` and ignore, or `nack`), its registers, and its
+    rate and full-scale tables. `placeholders` maps a register to why its values are not from the datasheet."""
+
+    interfaces: list[Literal["i2c", "spi"]] = Field(min_length=1)
+    write_policy: Literal["acknowledge", "nack"] = "acknowledge"
+    registers: list[Register] = Field(min_length=1)
+    rates: list[RateTable] = Field(default_factory=list)
+    scales: list[ScaleTable] = Field(default_factory=list)
+    placeholders: dict[Name, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
+
+    def register(self, name: str) -> ConstantRegister | ControlRegister | StatusRegister | DataRegister:
+        for register in self.registers:
+            if register.name == name:
+                return register
+        raise KeyError(f"serial device has no register {name!r}")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SerialDevice:
+        errors: list[str] = []
+        _unique(list(self.interfaces), "serial interface")
+        _unique([register.name for register in self.registers], "register")
+        _unique([table.name for table in self.rates] + [table.name for table in self.scales], "rate or scale table")
+        ordered = sorted(self.registers, key=lambda register: register.address)
+        for earlier, later in itertools.pairwise(ordered):
+            if later.address <= earlier.last_address():
+                errors.append(
+                    f"registers {earlier.name!r} ({earlier.address:#04x} to {earlier.last_address():#04x}) and "
+                    f"{later.name!r} ({later.address:#04x}) overlap"
+                )
+        fields: dict[str, int] = {}
+        for register in self.registers:
+            width_bits = 8 * register.width
+            if register.last_address() > 255:
+                errors.append(f"register {register.name!r} runs past address 0xff")
+            if isinstance(register, ConstantRegister):
+                stored = ("value", register.value)
+            else:
+                stored = ("reset", register.reset)
+            if stored[1] >= 1 << width_bits:
+                errors.append(
+                    f"register {register.name!r} {stored[0]} {stored[1]:#x} is wider than its {register.width} byte(s)"
+                )
+            if isinstance(register, ControlRegister):
+                _unique([item.name for item in register.fields], f"register {register.name!r} field")
+                taken = 0
+                for item in register.fields:
+                    mask = ((1 << item.bits) - 1) << item.low_bit
+                    if item.low_bit + item.bits > width_bits:
+                        errors.append(
+                            f"register {register.name!r} field {item.name!r} (bits {item.low_bit} to "
+                            f"{item.low_bit + item.bits - 1}) is wider than its {register.width} byte(s)"
+                        )
+                    if mask & taken != 0:
+                        errors.append(f"register {register.name!r} field {item.name!r} overlaps another field")
+                    taken |= mask
+                    fields[f"{register.name}.{item.name}"] = item.bits
+            if isinstance(register, StatusRegister):
+                for ready in register.ready_bits:
+                    if ready.bit >= width_bits:
+                        errors.append(
+                            f"register {register.name!r} ready bit {ready.bit} is outside its {width_bits} bits"
+                        )
+        rates = {table.name for table in self.rates}
+        scales = {table.name for table in self.scales}
+        tables: list[RateTable | ScaleTable] = [*self.rates, *self.scales]
+        for table in tables:
+            if table.field not in fields:
+                errors.append(f"table {table.name!r} field {table.field!r} is no control register's field")
+                continue
+            codes = [item.code for item in table.codes]
+            if isinstance(table, RateTable):
+                codes.append(table.power_down)
+            if len(set(codes)) != len(codes):
+                errors.append(f"table {table.name!r} lists a code more than once (power-down included)")
+            for code in codes:
+                if code >= 1 << fields[table.field]:
+                    errors.append(f"table {table.name!r} code {code} is wider than field {table.field!r}")
+        used: set[str] = set()
+        for register in self.registers:
+            if isinstance(register, DataRegister):
+                used.add(register.scale)
+                if register.rate not in rates:
+                    errors.append(f"register {register.name!r} names unknown rate table {register.rate!r}")
+                if register.scale not in scales:
+                    errors.append(f"register {register.name!r} names unknown scale table {register.scale!r}")
+            if isinstance(register, StatusRegister):
+                for ready in register.ready_bits:
+                    if ready.rate not in rates:
+                        errors.append(
+                            f"register {register.name!r} ready bit {ready.bit} names unknown rate {ready.rate!r}"
+                        )
+        for table in self.scales:
+            if table.name not in used:
+                errors.append(f"scale table {table.name!r} is named by no data register")
+        names = {register.name for register in self.registers}
+        for key in self.placeholders:
+            if key not in names:
+                errors.append(f"placeholders: {key!r} is not a register")
+        if len(errors) > 0:
+            raise ValueError("; ".join(errors))
+        return self
+
+
+class FrameSelection(StrictModel):
+    """The PD_SCK pulse count of a read and the channel and gain it selects for the next conversion."""
+
+    pulses: int = Field(ge=1, le=255)
+    channel: Annotated[str, Field(pattern=r"^[A-Z]$")]
+    gain: float = Field(gt=0.0)
+
+
+FRAME_FIELDS: tuple[str, ...] = (
+    "word_bits",
+    "signed",
+    "data_rates",
+    "selections",
+    "power_up_selection",
+    "settling_conversions",
+    "power_down_time",
+)
+
+
+class FrameDevice(StrictModel):
+    """A clocked serial converter's digital output (LIB-037, ADR 0018 "HX711 representation"): the conversion word,
+    the data rates the part offers, the selections a read's pulse count makes, the selection at power-up, the
+    conversions to settle after a channel or gain change, and how long the clock held high powers the part down.
+    `placeholders` maps a field to why its value is not from the datasheet."""
+
+    word_bits: int = Field(ge=1, le=32)
+    signed: bool
+    data_rates: list[Annotated[SpeedText, Field(gt=0.0)]] = Field(min_length=1)
+    selections: list[FrameSelection] = Field(min_length=1)
+    power_up_selection: int
+    settling_conversions: int = Field(ge=0)
+    power_down_time: Annotated[TimeText, Field(gt=0.0)]
+    placeholders: dict[Name, Annotated[str, Field(min_length=1)]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> FrameDevice:
+        errors: list[str] = []
+        if len(set(self.data_rates)) != len(self.data_rates):
+            errors.append("data_rates lists a rate more than once")
+        pulses = [item.pulses for item in self.selections]
+        if len(set(pulses)) != len(pulses):
+            errors.append("selections list a pulse count more than once")
+        for item in self.selections:
+            if item.pulses <= self.word_bits:
+                errors.append(f"selection of {item.pulses} pulses does not clock out the {self.word_bits}-bit word")
+        if self.power_up_selection not in pulses:
+            errors.append(f"power_up_selection {self.power_up_selection} is not a selection's pulse count")
+        for key in self.placeholders:
+            if key not in FRAME_FIELDS:
+                errors.append(f"placeholders: {key!r} is not a frame field")
+        if len(errors) > 0:
+            raise ValueError("; ".join(errors))
+        return self
+
+
 class PartEntry(StrictModel):
     """A catalog part as written in the file: values are unit strings or flags, resolved by `CatalogPart.resolve`."""
 
@@ -439,6 +729,8 @@ class PartEntry(StrictModel):
         min_length=2,
         description="A bearing part's e, X, Y by f0 Fa / C0r, ratios strictly increasing (LIB-038, INT-013)",
     )
+    serial_device: SerialDevice | None = None
+    frame_device: FrameDevice | None = None
 
     @field_validator("load_factor_table")
     @classmethod
@@ -476,6 +768,9 @@ class CatalogPart(StrictModel):
     placeholders: list[Name]
     torque_speed_curve: list[TorqueSpeedPoint] | None
     load_factor_table: list[LoadFactorPoint] | None = None
+    serial_device: SerialDevice | None = None
+    serial_scales: dict[str, dict[int, float]] = Field(default_factory=dict)
+    frame_device: FrameDevice | None = None
 
     @classmethod
     def resolve(
@@ -513,6 +808,9 @@ class CatalogPart(StrictModel):
             "placeholders": list(entry.placeholders),
             "torque_speed_curve": entry.torque_speed_curve,
             "load_factor_table": entry.load_factor_table,
+            "serial_device": entry.serial_device,
+            "serial_scales": _serial_scales(entry, component),
+            "frame_device": entry.frame_device,
         }
 
     def parameter_values(self) -> dict[str, float | bool]:
@@ -556,6 +854,49 @@ def _resolve_values(
         factor = resolved.get("static_factor")
         if not isinstance(factor, float) or factor <= 0.0:
             raise ValueError(f"part {entry.name!r}: a load_factor_table needs a positive static_factor f0 (LIB-038)")
+    return resolved
+
+
+def _serial_scales(entry: PartEntry, component: ComponentType) -> dict[str, dict[int, float]]:
+    """LIB-036, LIB-037: the facets suit the type; every scale entry is a quantity of its outputs' dimension, in SI."""
+    if entry.frame_device is not None and component.category != "front_end":
+        raise ValueError(
+            f"part {entry.name!r}: a frame_device belongs to a front_end part, type {component.name!r} is "
+            f"{component.category} (LIB-037)"
+        )
+    device = entry.serial_device
+    if component.serial is None:
+        if device is not None:
+            raise ValueError(f"part {entry.name!r}: type {component.name!r} has no serial facet, so no serial_device")
+        return {}
+    if device is None:
+        raise ValueError(f"part {entry.name!r} of serial type {component.name!r} needs a serial_device (LIB-036)")
+    dimensions = {output.name: output.dimension for output in component.serial.outputs}
+    by_scale: dict[str, set[str]] = {}
+    for register in device.registers:
+        if isinstance(register, DataRegister):
+            if register.output not in dimensions:
+                raise ValueError(
+                    f"part {entry.name!r} register {register.name!r} names output {register.output!r}, which type "
+                    f"{component.name!r} does not have"
+                )
+            by_scale.setdefault(register.scale, set()).add(dimensions[register.output])
+    resolved: dict[str, dict[int, float]] = {}
+    for table in device.scales:
+        values: dict[int, float] = {}
+        for item in table.codes:
+            where = f"part {entry.name!r} scale table {table.name!r} code {item.code}"
+            if re.match(_NUMBER_ONLY, item.lsb) is not None:
+                raise ValueError(f"{where}: lsb {item.lsb!r} has no unit")
+            for dimension in sorted(by_scale[table.name]):
+                try:
+                    value = parse_quantity(item.lsb, dimension)
+                except UnitError as error:
+                    raise ValueError(f"{where}: lsb {item.lsb!r} is not of dimension {dimension}: {error}") from error
+                if value <= 0.0:
+                    raise ValueError(f"{where}: lsb {item.lsb!r} must be positive")
+                values[item.code] = value
+        resolved[table.name] = values
     return resolved
 
 

@@ -1,0 +1,299 @@
+# Six-axis IMU read over I2C or SPI (LIB-036, ADR 0018 "Serial device interface"): the register map, its output-data-rate
+# and full-scale tables, reset values and write policy are part data (`serial_device`). The analog `imu` type stays
+# beside it until brief K2 moves the signal layer onto this one.
+types:
+  - name: serial_imu
+    version: 1.0.0
+    category: sensor
+    description: Three-axis accelerometer and three-axis gyroscope read through a register map over I2C or SPI.
+    parameters:
+      - name: mass
+        dimension: "[mass]"
+        minimum: "0 kg"
+      - name: resolution
+        dimension: "[length] / [time] ** 2"
+        minimum: "0 m/s^2"
+        description: Accelerometer least significant bit at the power-up full scale.
+      - name: gyro_resolution
+        dimension: "1 / [time]"
+        minimum: "0 rad/s"
+        description: Gyroscope least significant bit at the power-up full scale.
+      - name: noise
+        dimension: "[length] / [time] ** 1.5"
+        default: "0 m/s^2 / Hz ** 0.5"
+        minimum: "0 m/s^2 / Hz ** 0.5"
+        description: Accelerometer noise density.
+      - name: gyro_noise
+        dimension: "1 / [time] ** 0.5"
+        default: "0 rad/s / Hz ** 0.5"
+        minimum: "0 rad/s / Hz ** 0.5"
+        description: Gyroscope rate noise density.
+      - name: delay
+        dimension: "[time]"
+        default: "0 s"
+        minimum: "0 s"
+      - name: sample_rate
+        dimension: "1 / [time]"
+        minimum: "1 Hz"
+        description: The highest output data rate; firmware selects the rate through the part's rate tables.
+      - name: supply_voltage
+        dimension: "[mass] * [length] ** 2 / [time] ** 3 / [current]"
+        minimum: "0 V"
+        minimum_exclusive: true
+      - name: supply_current
+        dimension: "[current]"
+        minimum: "0 A"
+    tiers:
+      - name: ideal
+        parameters:
+          - mass
+          - resolution
+          - gyro_resolution
+          - noise
+          - gyro_noise
+          - delay
+          - sample_rate
+          - supply_voltage
+          - supply_current
+    mechanical:
+      mass:
+        source: parameter
+        parameter: mass
+      mounts:
+        - name: body
+          kind: bolt_pattern
+          offset: ["0 mm", "0 mm", "0 mm"]
+    electrical:
+      pins:
+        - name: scl
+          direction: input
+          signal_kind: digital
+        - name: sda
+          direction: bidirectional
+          signal_kind: digital
+        - name: sdo
+          direction: bidirectional
+          signal_kind: digital
+        - name: cs
+          direction: input
+          signal_kind: digital
+        - name: vcc
+          direction: power_in
+          signal_kind: power
+          voltage_rating: supply_voltage
+          current_rating: supply_current
+        - name: ground
+          direction: ground
+          signal_kind: ground
+    ratings:
+      absolute_maximums: []
+    thermal:
+      held_constant: true
+      temperature: "298.15 K"
+    failure_modes: [stuck, noisy, dropped]
+    serial:
+      outputs:
+        - name: accel_x
+          dimension: "[length] / [time] ** 2"
+        - name: accel_y
+          dimension: "[length] / [time] ** 2"
+        - name: accel_z
+          dimension: "[length] / [time] ** 2"
+        - name: gyro_x
+          dimension: "1 / [time]"
+        - name: gyro_y
+          dimension: "1 / [time]"
+        - name: gyro_z
+          dimension: "1 / [time]"
+    plugin:
+      cpp: serial_imu
+parts:
+  - name: st_lsm6dso
+    type: serial_imu
+    tier: ideal
+    description: STMicroelectronics LSM6DSO six-axis IMU (Renode ships a model; brief S read its WHO_AM_I 0x6C).
+    source: >-
+      LSM6DSO datasheet DS12140 Rev 3 (June 2024), https://www.st.com/resource/en/datasheet/lsm6dso.pdf. Table 2
+      (mechanical characteristics): LA_So 0.061, 0.122, 0.244, 0.488 mg/LSB at +-2, 4, 8, 16 g; G_So 4.375, 8.75,
+      17.50, 35, 70 mdps/LSB at +-125, 250, 500, 1000, 2000 dps; An 70 ug/sqrt(Hz) at +-2 g in high-performance mode;
+      Rn 3.8 mdps/sqrt(Hz); LA_ODR and G_ODR 12.5 to 6664 Hz. Table 3 (electrical characteristics): VDD 1.71 to 3.6 V,
+      IddHP 0.55 mA. Table 20 (register address map, defaults); section 9.11 WHO_AM_I (0Fh, fixed 6Ch); 9.12 CTRL1_XL
+      (10h, Tables 42 to 45: ODR_XL bits 7:4, FS_XL bits 3:2 with 01 = 16 g, LPF2_XL_EN bit 1); 9.13 CTRL2_G (11h,
+      Tables 46 to 48: ODR_G bits 7:4, FS_G bits 3:2, FS_125 bit 1, taken here as one 3-bit field); 9.26 STATUS_REG
+      (1Eh, Tables 78 and 79: XLDA bit 0, GDA bit 1, default 0); 9.28 to 9.33 OUTX_L_G (22h) to OUTZ_H_A (2Dh), each
+      a 16-bit two's complement word, L byte at the lower address. The rates are the high-performance column
+      (XL_HM_MODE = 0, G_HM_MODE = 0, the reset state), so ODR_XL 1011 is 12.5 Hz. The part acknowledges every byte
+      of a write (section 5.1.1, "I2C operation", Tables 11 and 12). Placeholders: mass (not in the datasheet; the order of
+      the
+      2.5 x 3 x 0.83 mm LGA-14L package), delay (the datasheet states no output latency; it depends on the filter
+      chain), the data registers' reset values (see serial_device.placeholders).
+    values:
+      mass: "0.02 g"
+      resolution: "0.061e-3 standard_gravity"
+      gyro_resolution: "8.75e-3 deg/s"
+      noise: "70e-6 standard_gravity / Hz ** 0.5"
+      gyro_noise: "3.8e-3 deg/s / Hz ** 0.5"
+      delay: "0 s"
+      sample_rate: "6664 Hz"
+      supply_voltage: "3.6 V"
+      supply_current: "0.55 mA"
+    placeholders: [mass, delay]
+    serial_device:
+      interfaces: [i2c, spi]
+      write_policy: acknowledge
+      registers:
+        - name: who_am_i
+          address: 0x0F
+          kind: constant
+          value: 0x6C
+        - name: ctrl1_xl
+          address: 0x10
+          kind: control
+          reset: 0x00
+          fields:
+            - name: odr_xl
+              low_bit: 4
+              bits: 4
+            - name: fs_xl
+              low_bit: 2
+              bits: 2
+            - name: lpf2_xl_en
+              low_bit: 1
+              bits: 1
+        - name: ctrl2_g
+          address: 0x11
+          kind: control
+          reset: 0x00
+          fields:
+            - name: odr_g
+              low_bit: 4
+              bits: 4
+            - name: fs_g
+              low_bit: 1
+              bits: 3
+        - name: status_reg
+          address: 0x1E
+          kind: status
+          reset: 0x00
+          ready_bits:
+            - bit: 0
+              rate: accel_rate
+            - bit: 1
+              rate: gyro_rate
+        - name: outx_g
+          address: 0x22
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: gyro_x
+          rate: gyro_rate
+          scale: gyro_scale
+        - name: outy_g
+          address: 0x24
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: gyro_y
+          rate: gyro_rate
+          scale: gyro_scale
+        - name: outz_g
+          address: 0x26
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: gyro_z
+          rate: gyro_rate
+          scale: gyro_scale
+        - name: outx_a
+          address: 0x28
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: accel_x
+          rate: accel_rate
+          scale: accel_scale
+        - name: outy_a
+          address: 0x2A
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: accel_y
+          rate: accel_rate
+          scale: accel_scale
+        - name: outz_a
+          address: 0x2C
+          width: 2
+          byte_order: little
+          signed: true
+          kind: data
+          reset: 0
+          output: accel_z
+          rate: accel_rate
+          scale: accel_scale
+      rates:
+        - name: accel_rate
+          field: ctrl1_xl.odr_xl
+          power_down: 0
+          codes:
+            - {code: 1, rate: "12.5 Hz"}
+            - {code: 2, rate: "26 Hz"}
+            - {code: 3, rate: "52 Hz"}
+            - {code: 4, rate: "104 Hz"}
+            - {code: 5, rate: "208 Hz"}
+            - {code: 6, rate: "416 Hz"}
+            - {code: 7, rate: "833 Hz"}
+            - {code: 8, rate: "1666 Hz"}
+            - {code: 9, rate: "3332 Hz"}
+            - {code: 10, rate: "6664 Hz"}
+            - {code: 11, rate: "12.5 Hz"}
+        - name: gyro_rate
+          field: ctrl2_g.odr_g
+          power_down: 0
+          codes:
+            - {code: 1, rate: "12.5 Hz"}
+            - {code: 2, rate: "26 Hz"}
+            - {code: 3, rate: "52 Hz"}
+            - {code: 4, rate: "104 Hz"}
+            - {code: 5, rate: "208 Hz"}
+            - {code: 6, rate: "416 Hz"}
+            - {code: 7, rate: "833 Hz"}
+            - {code: 8, rate: "1666 Hz"}
+            - {code: 9, rate: "3332 Hz"}
+            - {code: 10, rate: "6664 Hz"}
+      scales:
+        - name: accel_scale
+          field: ctrl1_xl.fs_xl
+          codes:
+            - {code: 0, lsb: "0.061e-3 standard_gravity"}
+            - {code: 1, lsb: "0.488e-3 standard_gravity"}
+            - {code: 2, lsb: "0.122e-3 standard_gravity"}
+            - {code: 3, lsb: "0.244e-3 standard_gravity"}
+        # FS_G (bits 3:2) and FS_125 (bit 1) as one code: FS_125 set selects 125 dps whatever FS_G holds.
+        - name: gyro_scale
+          field: ctrl2_g.fs_g
+          codes:
+            - {code: 0, lsb: "8.75e-3 deg/s"}
+            - {code: 1, lsb: "4.375e-3 deg/s"}
+            - {code: 2, lsb: "17.5e-3 deg/s"}
+            - {code: 3, lsb: "4.375e-3 deg/s"}
+            - {code: 4, lsb: "35e-3 deg/s"}
+            - {code: 5, lsb: "4.375e-3 deg/s"}
+            - {code: 6, lsb: "70e-3 deg/s"}
+            - {code: 7, lsb: "4.375e-3 deg/s"}
+      placeholders:
+        outx_g: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
+        outy_g: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
+        outz_g: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
+        outx_a: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
+        outy_a: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
+        outz_a: the register map gives the output registers no default ("output", Table 20); 0 until one is measured
