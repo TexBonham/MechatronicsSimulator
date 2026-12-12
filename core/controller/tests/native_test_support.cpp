@@ -50,7 +50,14 @@ NativeRuntimeConfig config(std::string_view work, std::int64_t control_hz) {
 bool same_outputs(const PinOutputs& a, const PinOutputs& b) {
     bool same = a.step_count == b.step_count && a.direction == b.direction && a.enable == b.enable &&
                 a.digital_out == b.digital_out && a.uart_tx == b.uart_tx && a.uart_tx_count == b.uart_tx_count &&
-                a.state_code == b.state_code && a.fault_code == b.fault_code && a.event_count == b.event_count;
+                a.state_code == b.state_code && a.fault_code == b.fault_code && a.event_count == b.event_count &&
+                a.bus_request_count == b.bus_request_count && a.frame_read == b.frame_read;
+    for (std::size_t index = 0; index < a.bus_request.size(); ++index) {
+        const mechsim::pins::BusRequest& x = a.bus_request.at(index);
+        const mechsim::pins::BusRequest& y = b.bus_request.at(index);
+        same = same && x.bus == y.bus && x.device == y.device && x.write_count == y.write_count &&
+               x.read_count == y.read_count && x.write == y.write && x.tag == y.tag;
+    }
     for (std::size_t index = 0; index < a.event_log.size(); ++index) {
         same = same && a.event_log.at(index).code == b.event_log.at(index).code &&
                a.event_log.at(index).arg == b.event_log.at(index).arg;

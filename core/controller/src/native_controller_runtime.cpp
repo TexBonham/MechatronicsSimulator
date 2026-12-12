@@ -63,6 +63,20 @@ static_assert(std::is_same_v<decltype(mechsim_board_event::code), decltype(Event
 static_assert(std::is_same_v<decltype(mechsim_board_event::arg), decltype(EventLogEntry::arg)>);
 static_assert(std::is_same_v<decltype(mechsim_board_outputs::event_count), decltype(PinOutputs::event_count)>);
 static_assert(MECHSIM_UART_RX_BYTES == uart_buffer_bytes && MECHSIM_UART_TX_BYTES == uart_buffer_bytes);
+static_assert(MECHSIM_BUS_COUNT == pins::bus_count && MECHSIM_FRAME_COUNT == pins::frame_channels);
+static_assert(std::extent_v<decltype(mechsim_board_outputs::bus_request)> == pins::bus_transactions);
+static_assert(std::extent_v<decltype(mechsim_board_inputs::bus_reply)> == pins::bus_transactions);
+static_assert(same_shape<decltype(mechsim_bus_request::write), decltype(pins::BusRequest::write)>());
+static_assert(same_shape<decltype(mechsim_bus_reply::read), decltype(pins::BusReply::read)>());
+static_assert(std::is_same_v<decltype(mechsim_bus_request::tag), decltype(pins::BusRequest::tag)>);
+static_assert(std::is_same_v<decltype(mechsim_bus_reply::tag), decltype(pins::BusReply::tag)>);
+static_assert(same_shape<decltype(mechsim_board_inputs::bus_refused_tag), decltype(PinInputs::bus_refused_tag)>());
+static_assert(same_shape<decltype(mechsim_board_inputs::frame_ready), decltype(PinInputs::frame_ready)>());
+static_assert(same_shape<decltype(mechsim_board_inputs::frame_value), decltype(PinInputs::frame_value)>());
+static_assert(same_shape<decltype(mechsim_board_inputs::frame_read_done), decltype(PinInputs::frame_read_done)>());
+static_assert(same_shape<decltype(mechsim_board_outputs::frame_read), decltype(PinOutputs::frame_read)>());
+static_assert(MECHSIM_BUS_OK == pins::bus_ok && MECHSIM_BUS_NACK == pins::bus_nack);
+static_assert(MECHSIM_BUS_ERROR == pins::bus_error && MECHSIM_BUS_REFUSED == pins::bus_refused);
 
 using InitFunction = void (*)();
 using TickFunction = void (*)(const mechsim_board_inputs*, mechsim_board_outputs*);
@@ -209,7 +223,61 @@ mechsim_board_inputs to_board(const PinInputs& inputs) {
     std::ranges::copy(inputs.adc_sample, std::begin(board.adc_sample));
     std::ranges::copy(inputs.uart_rx, std::begin(board.uart_rx));
     board.uart_rx_count = inputs.uart_rx_count;
+    for (std::size_t index = 0; index < inputs.bus_reply_count; ++index) {
+        const pins::BusReply& reply = inputs.bus_reply.at(index);
+        mechsim_bus_reply& target = board.bus_reply[index];
+        target.tag = reply.tag;
+        target.bus = reply.bus;
+        target.device = reply.device;
+        target.status = reply.status;
+        target.read_count = reply.read_count;
+        std::ranges::copy(reply.read, std::begin(target.read));
+    }
+    board.bus_reply_count = inputs.bus_reply_count;
+    std::ranges::copy(inputs.bus_refused_tag, std::begin(board.bus_refused_tag));
+    board.bus_refused_count = inputs.bus_refused_count;
+    std::ranges::copy(inputs.frame_ready, std::begin(board.frame_ready));
+    std::ranges::copy(inputs.frame_value, std::begin(board.frame_value));
+    std::ranges::copy(inputs.frame_read_done, std::begin(board.frame_read_done));
     return board;
+}
+
+void check_bus_inputs(const PinInputs& inputs) {
+    if (inputs.bus_reply_count > pins::bus_transactions) {
+        throw ControllerError("bus_reply_count " + std::to_string(inputs.bus_reply_count) + " above " +
+                              std::to_string(pins::bus_transactions));
+    }
+    if (inputs.bus_refused_count > pins::bus_transactions) {
+        throw ControllerError("bus_refused_count " + std::to_string(inputs.bus_refused_count) + " above " +
+                              std::to_string(pins::bus_transactions));
+    }
+}
+
+// The sizes the board structs cannot express on a target end the run (ADR 0018 "Contract errors", invariant 7).
+void check_bus_outputs(const mechsim_board_outputs& board) {
+    if (board.bus_request_count > pins::bus_transactions) {
+        throw ControllerError("contract error: bus_request_count " + std::to_string(board.bus_request_count) +
+                              " above " + std::to_string(pins::bus_transactions));
+    }
+    for (std::size_t index = 0; index < board.bus_request_count; ++index) {
+        const mechsim_bus_request& request = board.bus_request[index];
+        const std::string field = "contract error: bus_request[" + std::to_string(index) + "].";
+        if (request.write_count > pins::bus_write_bytes) {
+            throw ControllerError(field + "write_count " + std::to_string(request.write_count) + " above " +
+                                  std::to_string(pins::bus_write_bytes));
+        }
+        if (request.read_count > pins::bus_read_bytes) {
+            throw ControllerError(field + "read_count " + std::to_string(request.read_count) + " above " +
+                                  std::to_string(pins::bus_read_bytes));
+        }
+    }
+    for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
+        const std::uint8_t code = board.frame_read[channel];
+        if (code != 0U && code != 25U && code != 26U && code != 27U) {
+            throw ControllerError("contract error: frame_read[" + std::to_string(channel) + "] " +
+                                  std::to_string(code) + " is not 0, 25, 26 or 27");
+        }
+    }
 }
 
 void from_board(const mechsim_board_outputs& board, PinOutputs& outputs) {
@@ -234,6 +302,19 @@ void from_board(const mechsim_board_outputs& board, PinOutputs& outputs) {
         outputs.event_log.at(index).arg = board.event_log[index].arg;
     }
     outputs.event_count = board.event_count;
+    check_bus_outputs(board);
+    for (std::size_t index = 0; index < board.bus_request_count; ++index) {
+        const mechsim_bus_request& request = board.bus_request[index];
+        pins::BusRequest& target = outputs.bus_request.at(index);
+        target.bus = request.bus;
+        target.device = request.device;
+        target.write_count = request.write_count;
+        target.read_count = request.read_count;
+        std::ranges::copy(request.write, target.write.begin());
+        target.tag = request.tag;
+    }
+    outputs.bus_request_count = board.bus_request_count;
+    std::ranges::copy(board.frame_read, outputs.frame_read.begin());
 }
 
 }  // namespace
@@ -330,6 +411,7 @@ void NativeControllerRuntime::tick(const PinInputs& inputs, PinOutputs& outputs)
         throw ControllerError("UART overflow: " + std::to_string(inputs.uart_rx_count) + " bytes in one tick, limit " +
                               std::to_string(uart_buffer_bytes));
     }
+    check_bus_inputs(inputs);
     if (held_) {
         outputs = PinOutputs{};
         return;
