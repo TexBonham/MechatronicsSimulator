@@ -48,7 +48,9 @@ share a sequence, NACK timing, the LSM6DSO's CTRL3_C unmapped (0x00 native, 0x04
 more. Audit (Sonnet, 47K): no finding. Fix round K2c (fresh, `m4-k2c.md`, f921bb6, 302K): both majors fixed (the hub built whenever the controller rate
 is usable, counts checked and named), the frame word through the amplifier's gain and offset, ten minors (NACK in
 11 clocks, seeds per window, CTRL3_C reset 0x04, the selection 25 sourced); unit and invariant 5233 passed; re-review
-fresh and narrow in flight; K3 holds its baseline
+(fresh, 138K): accept. Landing 3 (`wip/07-land3` e05fd99 = round head + the K group) does not build the H7
+image: R1's `board_blocks.h` still declares the blocks the 3.0 header now declares; R1b removes them, so R1b lands
+with the K group (ruling 10 amended: R1b reviewed alone, now, `review-m4-r1b.md`; K3 reviewed alone after it); K3 holds its baseline
 regeneration until K2c merges. For the owner from the review: the 3.0 header's bus and frame half matches ADR 0018
 field for field; its block half states what no ADR does (debug-block fields beyond ADR 0019's list, magics and
 layout version, a Cortex-M fault record (CFSR, HFSR, MMFAR, BFAR, stacked PC, LR, xPSR) in the general interface, the

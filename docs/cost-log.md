@@ -35,3 +35,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K1/K2/K2b invariant audit: no finding | invariant-auditor (Sonnet) | 47K | 8 calls |
 | 2026-12-12 | K2c brief (`round-07/m4-k2c.md`) | inline | ~10K | fresh writer |
 | 2026-12-12 | K2c review fixes (`m4-k2c.md`, f921bb6) | module-writer (fresh) | 302K | 97 calls |
+| 2026-12-12 | K2c re-review, fresh and narrow: accept | Fable review | 138K | 20 calls; the build lock held by E12b2's sanitizer build |
+| 2026-12-12 | Landing 3 built (K group), H7 build fails without R1b; R1b review brief (`review-m4-r1b.md`) | inline | ~15K | |
