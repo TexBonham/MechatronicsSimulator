@@ -1,7 +1,7 @@
 # ADR 0019: The Renode transport for emulated-controller mode
 
 Date: 2026-12-09
-Status: Proposed (owner reviews)
+Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform)
 Closes rulings: C6 (the Renode transport, deferred by ADR 0011); M4-3 (recorded here, ruled by the owner)
 Supersedes: Architecture doc, Technology recommendation, "MCU emulation" paragraph in part (pyrenode3 is not used for
 pin levels or UART bytes; every call goes through the External Control C client); ADR 0011 C6 (closed)
@@ -173,8 +173,8 @@ invariant 7); none is retried.
 
 ### The part (M4-3)
 
-The STM32 H7 on `platforms/boards/stm32h7_renode_reference_platform.repl` is the planned default while the owner's
-choice is open. GPIO, encoder timer, pulse output, ADC, USART and I2C worked on it; the independent watchdog and SPI
+The STM32 H7 on `platforms/boards/stm32h7_renode_reference_platform.repl`, ruled by the owner on 2026-12-12 after
+report S. GPIO, encoder timer, pulse output, ADC, USART and I2C worked on it; the independent watchdog and SPI
 models are present and were not run (S, (a)). Choosing the gantry team's NUCLEO-G474RE instead would cost a platform
 written from the reference manual: no G4 platform or board file ships with the release; a hand-written platform from
 generic models proved GPIO, the encoder timer and determinism only; the G4 ADC, HRTIM, CORDIC and the RCC, PWR and FLASH
@@ -215,7 +215,7 @@ least one model-writing brief (ADC, RCC, PWR, FLASH) plus the smoke test repeate
     unmapped pins, `bus_stuck`, `bus_corrupt`, operator traffic above 512 bytes, Windows hosts).
 
 ## Open items
-- The STM32 part: the owner's (M4-3); the H7 reference platform is the planned default.
+- The STM32 part: closed, the H7 reference platform (owner 2026-12-12, M4-3).
 - Cross-mode tolerance (CTL-015), owner: emulated and native results differ by up to about half a control period of
   latency plus the startup periods; whether G1 to G4 pass with the same firmware under that is the tolerance to set.
 - The gate's CI limit: 60 minutes proposed with 1.4 to 1.7 headroom before per-call cost; the owner sets it after

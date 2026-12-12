@@ -19,7 +19,7 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 | 1 | Controller never sees true state; physics-controller traffic crosses the signal layer via the pin-binding table | Review |
 | 2 | Nothing design-specific in code; gantry only under `designs/`, `test_cases/`, `firmware/` | Review |
 | 3 | Data files are the source of truth; every YAML validates; SI inside, units explicit in files | Schema hook; CI invariant tier |
-| 4 | Determinism: same design, test case, seed, mode give an identical recording | CI invariant tier: run-twice determinism |
+| 4 | Determinism: same design, test case, seed, mode give an identical recording on one platform and build; across platforms within tolerance (Decisions row 55) | CI invariant tier: run-twice determinism |
 | 5 | Engines and emulators stay behind `mechsim/physics/`, `core/physics/` and `core/controller/`; only the neutral model crosses | Import-boundary hook; CI invariant tier |
 | 6 | Fidelity tiers are additive | Review |
 | 7 | Failures are errors: drift, solver failure, emulator fault end the run with a report | Review |
@@ -134,12 +134,12 @@ Detail: `docs/milestones.md`.
 | Phase | Content |
 |---|---|
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
-| M4 | In flight over two rounds: round 6 (`round/06-milestone-4`) physics, CAD, FEA, integrity; round 7 serial buses, anti-sway, emulated mode; plan `docs/briefs/round-06/plan.md` |
+| M4 | In flight over two rounds: round 6 (`round/06-milestone-4`, PR #8) physics, CAD, FEA, integrity, gate passed 2026-12-10; round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
 | M5 | Requirements doc milestone plan |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-51 at the round 5 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-55 at the round 6 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 
