@@ -779,50 +779,115 @@ def _arrival(driver: CoreDriver, axis: str) -> float:
     )
 
 
-# FW-033's re-prediction of the tail (fw.md Open parameters, "Anti-sway policy, re-prediction of the tail"; brief
-# M4-K4b): the law with the firmware's parameters (gantry_config.h): c = L omega_0, the 2870 microrad/s deadband, two
-# low-pass stages y += (x - y) / 32 per 1 ms tick, a 2 ms sensing delay, the axis limit and the 1 rad/s position loop.
-# A pass: each half-period peak within SWAY_TAIL_SHARE of the law's plus SWAY_TAIL_FLOOR (d / omega_0).
+# FW-033's re-prediction of the tail (fw.md Open parameters, "Anti-sway policy, re-prediction at rest"; brief M4-K4c,
+# after K4b's): the law with the firmware's parameters (gantry_config.h): c = L omega_0, the 2870 microrad/s deadband,
+# the state-variable notch at the payload's 2.955 Hz pitch (zeta 0.5) ahead of two low-pass stages y += (x - y) / 32
+# per 1 ms tick, a 2 ms sensing delay, the axis limit, the 1 rad/s position loop, and the hold: the quiet measure (one
+# more stage) within 2 d for one period with the offset within 2 mm brakes the policy to rest, past 2 d releases it.
+# A pass: each half-period peak within SWAY_TAIL_SHARE (1 - cos 0.5) of the law's plus SWAY_TAIL_FLOOR (d / omega_0);
+# each axis's last step after its arrival within the law's hold time plus one period.
 SWAY_DEADBAND = 2870e-6
 SWAY_FILTER_TICKS = 32
 SWAY_DELAY_TICKS = 2
-SWAY_TAIL_SHARE = 0.2
+SWAY_NOTCH_HZ = 2.955
+SWAY_NOTCH_ZETA = 0.5
+SWAY_QUIET_TICKS = 1220
+SWAY_HOLD = 2e-3
+SWAY_TAIL_SHARE = 1.0 - math.cos(0.5)
 SWAY_TAIL_FLOOR = SWAY_DEADBAND / math.sqrt(SWING_G / SWING_L)
 SWAY_TAIL_SPAN = 5.0
+# Per case: the target command whose move is checked, the end of the window after it (the next command or the run's
+# end).
+SWAY_CASES = {"G12": (8.0, 20.0), "G16": (15.0, 26.0)}
 
 
-def _sway_law(times: Any, angle: Any, arrival: float, span: float) -> tuple[Any, Any]:
+class _SwayFilter:
+    """The firmware's rate path in double precision: the notch, two stages, and the quiet measure's third stage."""
+
+    def __init__(self) -> None:
+        self.notch = [0.0, 0.0]
+        self.stages = [0.0, 0.0, 0.0]
+
+    def step(self, sample: float) -> tuple[float, float]:
+        f = 2.0 * math.pi * SWAY_NOTCH_HZ * 1e-3
+        q = 2.0 * SWAY_NOTCH_ZETA
+        self.notch[0] += f * self.notch[1]
+        self.notch[1] += f * (sample - self.notch[0] - q * self.notch[1])
+        value = sample - q * self.notch[1]
+        for index in range(3):
+            self.stages[index] += (value - self.stages[index]) / SWAY_FILTER_TICKS
+            value = self.stages[index]
+        return self.stages[1], self.stages[2]
+
+
+def _sway_law(times: Any, angle: Any, arrival: float, span: float) -> tuple[Any, Any, float | None]:
     """The law integrated in 1 ms steps from the swing angle and rate at `arrival`, its filter primed with the 0.5 s of
-    swing rate before it; times and angles."""
+    swing rate before it; times, angles and the time after `arrival` at which it holds (None if it does not)."""
     step = 1e-3
     omega_0 = math.sqrt(SWING_G / SWING_L)
     gain = SWING_L * omega_0
     rate = np.gradient(angle, times)
     history = [float(np.interp(t, times, rate)) for t in np.arange(arrival - 0.5, arrival, step)]
-    stages = [0.0, 0.0]
+    path = _SwayFilter()
     for sample in history[: len(history) - SWAY_DELAY_TICKS]:
-        stages[0] += (sample - stages[0]) / SWAY_FILTER_TICKS
-        stages[1] += (stages[0] - stages[1]) / SWAY_FILTER_TICKS
+        path.step(sample)
     pending = history[len(history) - SWAY_DELAY_TICKS :]
     theta = float(np.interp(arrival, times, angle))
     omega = float(np.interp(arrival, times, rate))
     offset = 0.0
     speed = 0.0
+    quiet = 0
+    holding = False
+    held: float | None = None
     out = []
-    for _ in range(round(span / step)):
+    for tick in range(round(span / step)):
         pending.append(omega)
-        sample = pending.pop(0)
-        stages[0] += (sample - stages[0]) / SWAY_FILTER_TICKS
-        stages[1] += (stages[0] - stages[1]) / SWAY_FILTER_TICKS
-        beyond = math.copysign(max(abs(stages[1]) - SWAY_DEADBAND, 0.0), stages[1])
-        accel = min(max(gain * beyond, -SWING_A), SWING_A)
-        accel = min(max(accel - offset - 2.0 * speed, -SWING_A), SWING_A)
+        filtered, measure = path.step(pending.pop(0))
+        if abs(measure) <= 2.0 * SWAY_DEADBAND:
+            quiet = min(quiet + 1, SWAY_QUIET_TICKS)
+        else:
+            quiet = 0
+            holding = False
+        if quiet >= SWAY_QUIET_TICKS and abs(offset) <= SWAY_HOLD:
+            holding = True
+            if held is None:
+                held = (tick + 1) * step
+        if holding:
+            accel = -math.copysign(min(abs(speed) / step, SWING_A), speed)
+        else:
+            beyond = math.copysign(max(abs(filtered) - SWAY_DEADBAND, 0.0), filtered)
+            accel = min(max(gain * beyond, -SWING_A), SWING_A)
+            accel = min(max(accel - offset - 2.0 * speed, -SWING_A), SWING_A)
         speed += accel * step
         offset += speed * step
         omega += (-omega_0 * omega_0 * theta - accel / SWING_L) * step
         theta += omega * step
         out.append(theta)
-    return arrival + step * (1.0 + np.arange(len(out))), np.asarray(out)
+    return arrival + step * (1.0 + np.arange(len(out))), np.asarray(out), held
+
+
+def _sway_arrival(driver: CoreDriver, axis: str, command: float) -> float:
+    """The end of the axis's move profile after the target command at `command` s: its first `motion_end` (FW-028)."""
+    return min(
+        event.time
+        for event in driver.recording().events()
+        if event.kind == "motion_end" and event.detail == f"{axis}_driver" and event.time >= command
+    )
+
+
+def _sway_residual(driver: CoreDriver, index: int, angle: Any, start: float, end: float) -> float:
+    """The rate path's residual (the hook's gyroscope plane rate less the swing's rate, both through the firmware's
+    filter) at its peak over [start, end]: the pass rule's premise, within d (fw.md, re-prediction at rest)."""
+    recording = driver.recording().recording
+    rates = recording.series["physics/bodies/angular_velocity"]
+    hook = np.asarray(rates.values, dtype=np.float64)[:, list(rates.names).index("hook"), :]
+    times = np.asarray(driver.recording().series("pose:hook.x").times, dtype=np.float64)
+    plane = -hook[:, 1] if index == 0 else hook[:, 0]
+    swing = np.gradient(angle, times)
+    gyro_path = _SwayFilter()
+    swing_path = _SwayFilter()
+    residual = np.asarray([gyro_path.step(a)[0] - swing_path.step(b)[0] for a, b in zip(plane, swing, strict=True)])
+    return _peak(times, residual, start, end)
 
 
 def _half_period_peaks(times: Any, angle: Any, start: float, span: float) -> list[float]:
@@ -870,27 +935,65 @@ def test_acc_026_move(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) ->
 
 @pytest.mark.req("FW-033")
 @pytest.mark.long_run
-def test_fw_033_swing_tail_follows_the_re_predicted_law(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None:
-    """Reference design (gantry), G12: after each axis's move the swing decays as the anti-sway law re-predicted with
-    its filter (FW-033; fw.md Open parameters, re-prediction of the tail; brief M4-K4b).
+@pytest.mark.parametrize("case", sorted(SWAY_CASES))
+def test_fw_033_swing_tail_follows_the_re_predicted_law(
+    native_gantry: dict[str, tuple[RunResult, CoreDriver]], case: str
+) -> None:
+    """Reference design (gantry), G12 and G16: after each axis's move the swing decays as the anti-sway law re-predicted
+    with its notch and filter (FW-033; fw.md Open parameters, re-prediction at rest; brief M4-K4c).
 
-    The law integrated from the axis's swing at its profile's end; each half-period peak for 5 s within 0.2 of the
-    law's plus the deadband's residual d / omega_0 (both derived in the row, not fitted). K4's record failed it from
-    the third half period, the hook's 32.5 Hz mode in the loop.
+    The law integrated from the axis's swing at its profile's end; each half-period peak for 5 s (to the window's end
+    at most) within 1 - cos(0.5) = 0.12 of the law's plus the deadband's residual d / omega_0 (both derived in the row,
+    not fitted). The premise, the rate path's residual within d, is printed.
     """
-    _, driver = native_gantry["G12"]
+    _, driver = native_gantry[case]
+    command, end = SWAY_CASES[case]
     times, x, y = _swing(driver)
-    for axis, angle in (("x", x), ("y", y)):
-        arrival = _arrival(driver, axis)
-        law_times, law = _sway_law(times, angle, arrival, SWAY_TAIL_SPAN)
-        predicted = _half_period_peaks(law_times, law, arrival, SWAY_TAIL_SPAN)
-        measured = _half_period_peaks(times, angle, arrival, SWAY_TAIL_SPAN)
+    for index, (axis, angle) in enumerate((("x", x), ("y", y))):
+        arrival = _sway_arrival(driver, axis, command)
+        span = min(SWAY_TAIL_SPAN, end - arrival)
+        law_times, law, _ = _sway_law(times, angle, arrival, span)
+        predicted = _half_period_peaks(law_times, law, arrival, span)
+        measured = _half_period_peaks(times, angle, arrival, span)
         print(
-            f"G12 {axis} tail from {arrival!r} s: law {[round(v, 5) for v in predicted]}, measured "
-            f"{[round(v, 5) for v in measured]} rad"
+            f"{case} {axis} tail from {arrival!r} s: law {[round(v, 5) for v in predicted]}, measured "
+            f"{[round(v, 5) for v in measured]} rad; the rate path's residual peak "
+            f"{_sway_residual(driver, index, angle, arrival, arrival + span)!r} rad/s (d {SWAY_DEADBAND!r})"
         )
         for law_peak, peak in zip(predicted, measured, strict=True):
             assert abs(peak - law_peak) <= SWAY_TAIL_SHARE * law_peak + SWAY_TAIL_FLOOR
+
+
+@pytest.mark.req("FW-033")
+@pytest.mark.long_run
+@pytest.mark.parametrize("case", sorted(SWAY_CASES))
+def test_fw_033_each_axis_comes_to_rest(native_gantry: dict[str, tuple[RunResult, CoreDriver]], case: str) -> None:
+    """Reference design (gantry), G12 and G16: each axis stops stepping after its move once the hold engages (FW-033;
+    fw.md Open parameters, re-prediction at rest; brief M4-K4c).
+
+    The axis's last step (a nonzero per-tick step count on its driver) between its profile's end and the window's end
+    within the law's hold time, integrated from that axis's swing at its arrival, plus one period.
+    """
+    _, driver = native_gantry[case]
+    command, end = SWAY_CASES[case]
+    period = 2.0 * math.pi * math.sqrt(SWING_L / SWING_G)
+    recording = driver.recording().recording
+    times, x, y = _swing(driver)
+    for axis, angle in (("x", x), ("y", y)):
+        arrival = _sway_arrival(driver, axis, command)
+        _, _, held = _sway_law(times, angle, arrival, end - arrival)
+        steps = np.asarray(recording.series[f"signals/pins/{axis}_driver.step"].values, dtype=np.float64)
+        steps = steps.reshape(len(steps), -1)[:, 0]
+        stepping = times[(times > arrival) & (times < end) & (steps != 0.0)]
+        last = arrival
+        if stepping.size > 0:
+            last = float(stepping[-1])
+        print(
+            f"{case} {axis}: arrival {arrival!r} s, last step {last - arrival!r} s after it; the law holds at "
+            f"{held!r} s, bound plus one period {None if held is None else held + period!r} s"
+        )
+        assert held is not None
+        assert last - arrival <= held + period
 
 
 @pytest.mark.req("ACC-026")

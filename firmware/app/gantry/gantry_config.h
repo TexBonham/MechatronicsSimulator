@@ -257,6 +257,19 @@
 #ifndef GANTRY_SWAY_FILTER_MS
 #define GANTRY_SWAY_FILTER_MS 32
 #endif
+/* The payload box pitches on its rope at 2.955 Hz (brief M4-K4c: the rope from the pivot l1 = 0.32 m, the box's centre
+ * a = 0.05 m below its top, k^2 = 1.667e-3 m^2; l1 k^2 w^4 - g (a^2 + k^2 + l1 a) w^2 + g^2 a = 0; measured 2.954 Hz),
+ * which the hook's gyroscope sees at 0.17 of the box's rate and the swing angle at 0.013: a state-variable notch at
+ * GANTRY_SWAY_NOTCH_MHZ with damping GANTRY_SWAY_NOTCH_ZETA_MILLI ahead of the low-pass stages, 0.03 of the pitch at
+ * 1.5 percent detuning, lagging the swing by atan(2 zeta_n w_n w_0 / (w_n^2 - w_0^2)) = 0.292 rad (0.631 rad in all,
+ * the Coulomb decrement times cos(0.631) = 0.807). The hold's quiet test reads one more GANTRY_SWAY_FILTER_MS stage,
+ * outside the loop: the 32.5 Hz residual at 0.0036 of the mode's rate. */
+#ifndef GANTRY_SWAY_NOTCH_MHZ
+#define GANTRY_SWAY_NOTCH_MHZ 2955
+#endif
+#ifndef GANTRY_SWAY_NOTCH_ZETA_MILLI
+#define GANTRY_SWAY_NOTCH_ZETA_MILLI 500
+#endif
 /* Zero-rate offset (FW-033, ruling 23 of round 7): after an axis's profile has ended, each window of one swing period
  * (GANTRY_SWAY_QUIET_MS) whose filtered rate stays within GANTRY_SWAY_BIAS_SPREAD_URAD_S peak to peak (12 sigma of the
  * raw noise, a swing under 2 x 2870e-6 / omega_0 = 1.1e-3 rad, the hold's quiet level) moves the learned offset by
@@ -269,6 +282,12 @@
 #endif
 #ifndef GANTRY_SWAY_BIAS_DIVISOR
 #define GANTRY_SWAY_BIAS_DIVISOR 4
+#endif
+/* The learned offset's limit, 3 dps: three times DS12140's typical zero-rate level (G_TyOff, plus or minus 1 dps; the
+ * datasheet gives no maximum), so a stuck or constant reading (zero spread) cannot be learned as an offset past it and
+ * silence the policy; reaching it logs GANTRY_EVENT_SWAY_OFFSET_LIMIT (brief M4-K4c). */
+#ifndef GANTRY_SWAY_BIAS_LIMIT_URAD_S
+#define GANTRY_SWAY_BIAS_LIMIT_URAD_S 52360
 #endif
 /* PLACEHOLDER (ruling 6): heartbeat toggle period, 10 ms at 1 kHz (FW-025). */
 #ifndef GANTRY_HEARTBEAT_PERIOD_TICKS
@@ -324,6 +343,7 @@
 #define GANTRY_EVENT_MOTION_END 7u   /* arg: GANTRY_AXIS_* whose profile reached zero velocity (FW-028) */
 #define GANTRY_EVENT_IMU_FAULT 8u    /* arg: the failing transaction's MECHSIM_BUS_* status (FW-060) */
 #define GANTRY_EVENT_IMU_RECOVERED 9u /* arg: 0; the first success after an IMU fault (FW-060) */
+#define GANTRY_EVENT_SWAY_OFFSET_LIMIT 10u /* arg: GANTRY_AXIS_* whose learned zero-rate offset reached its limit (FW-033) */
 
 #define GANTRY_COMMAND_TARGET 1u
 #define GANTRY_COMMAND_HOME 2u

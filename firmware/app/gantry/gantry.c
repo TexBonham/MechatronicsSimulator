@@ -88,10 +88,14 @@ typedef struct gantry_axis {
     int64_t profile_speed_q16;
     uint32_t sway_quiet_ticks;
     uint8_t sway_holding;
-    /* The swing rate's two low-pass stages (Q8 urad/s), the learned zero-rate offset (urad/s) and the window it is
-     * learned over (sum, extremes and length of the filtered rate). */
+    /* The swing rate's notch against the payload's pitch (low and band, Q8 urad/s), its two low-pass stages and the
+     * quiet measure's third (Q8 urad/s), the learned zero-rate offset (urad/s), whether it sits at its limit, and the
+     * window it is learned over (sum, extremes and length of the filtered rate). */
+    int64_t sway_notch_q8[2];
     int64_t sway_filter_q8[2];
+    int64_t sway_quiet_q8;
     int64_t sway_bias_urad_s;
+    uint8_t sway_bias_limited;
     int64_t sway_window_sum;
     int64_t sway_window_min;
     int64_t sway_window_max;
@@ -924,31 +928,59 @@ static void start_queued_target(void)
 
 // ===== Anti-sway ======================================================================================================
 
-/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope, low-passed against the hook's
- * 32.5 Hz mode (GANTRY_SWAY_FILTER_MS); 0 with the filter emptied while the IMU has no valid sample or is faulted
- * (FW-060), so the policy reads sensor values only (invariant 1). */
-static int64_t sway_filtered_rate_urad_s(gantry_axis *axis, uint32_t index, uint8_t *sampled)
+static void sway_filter_empty(gantry_axis *axis)
+{
+    axis->sway_notch_q8[0] = 0;
+    axis->sway_notch_q8[1] = 0;
+    axis->sway_filter_q8[0] = 0;
+    axis->sway_filter_q8[1] = 0;
+    axis->sway_quiet_q8 = 0;
+}
+
+/* The state-variable notch at the payload's pitch (GANTRY_SWAY_NOTCH_MHZ, damping GANTRY_SWAY_NOTCH_ZETA_MILLI; FW-033,
+ * brief M4-K4c): f = 2 pi f_n / tick rate in Q30, q = 2 zeta_n. */
+static int64_t sway_notch_q8(gantry_axis *axis, int64_t in_q8)
+{
+    const int64_t q30 = (int64_t)1 << 30;
+    const int64_t f_nano = ((int64_t)6283185307 * (int64_t)GANTRY_SWAY_NOTCH_MHZ) / (1000 * (int64_t)MECHSIM_APP_TICK_HZ);
+    const int64_t f_q30 = (f_nano * q30) / 1000000000;
+    const int64_t q_milli = 2 * (int64_t)GANTRY_SWAY_NOTCH_ZETA_MILLI;
+    int64_t high;
+    axis->sway_notch_q8[0] = axis->sway_notch_q8[0] + ((f_q30 * axis->sway_notch_q8[1]) / q30);
+    high = in_q8 - axis->sway_notch_q8[0] - ((q_milli * axis->sway_notch_q8[1]) / 1000);
+    axis->sway_notch_q8[1] = axis->sway_notch_q8[1] + ((f_q30 * high) / q30);
+    return in_q8 - ((q_milli * axis->sway_notch_q8[1]) / 1000);
+}
+
+/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope, notched at the payload's
+ * pitch and low-passed against the hook's 32.5 Hz mode (GANTRY_SWAY_FILTER_MS), and the quiet measure, one more stage
+ * on it; 0 with the filter emptied while the IMU has no valid sample or is faulted (FW-060), so the policy reads
+ * sensor values only (invariant 1). */
+static int64_t sway_filtered_rate_urad_s(gantry_axis *axis, uint32_t index, uint8_t *sampled, int64_t *quiet)
 {
     static const uint32_t gyro_axis[2] = {GANTRY_SWAY_GYRO_AXIS_X, GANTRY_SWAY_GYRO_AXIS_Y};
     static const int64_t gyro_sign[2] = {GANTRY_SWAY_GYRO_SIGN_X, GANTRY_SWAY_GYRO_SIGN_Y};
     const int64_t ticks = max64(1, ((int64_t)GANTRY_SWAY_FILTER_MS * (int64_t)MECHSIM_APP_TICK_HZ) / 1000);
     int64_t raw_q8;
     if ((g_app.imu.valid == 0u) || (g_app.imu.faulted != 0u)) {
-        axis->sway_filter_q8[0] = 0;
-        axis->sway_filter_q8[1] = 0;
+        sway_filter_empty(axis);
         *sampled = 0u;
+        *quiet = 0;
         return 0;
     }
-    raw_q8 = gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]] * 256;
+    raw_q8 = sway_notch_q8(axis, gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]] * 256);
     axis->sway_filter_q8[0] = axis->sway_filter_q8[0] + ((raw_q8 - axis->sway_filter_q8[0]) / ticks);
     axis->sway_filter_q8[1] = axis->sway_filter_q8[1] + ((axis->sway_filter_q8[0] - axis->sway_filter_q8[1]) / ticks);
+    axis->sway_quiet_q8 = axis->sway_quiet_q8 + ((axis->sway_filter_q8[1] - axis->sway_quiet_q8) / ticks);
     *sampled = 1u;
+    *quiet = axis->sway_quiet_q8 / 256;
     return axis->sway_filter_q8[1] / 256;
 }
 
 /* The zero-rate offset (ruling 23 of round 7): learned once the axis's profile has ended, from each swing period whose
- * filtered rate stays within GANTRY_SWAY_BIAS_SPREAD_URAD_S peak to peak, a quarter of the way to its mean. */
-static void sway_learn_bias(gantry_axis *axis, int64_t rate, uint8_t learning, uint32_t window_ticks)
+ * filtered rate stays within GANTRY_SWAY_BIAS_SPREAD_URAD_S peak to peak, a quarter of the way to its mean, within
+ * GANTRY_SWAY_BIAS_LIMIT_URAD_S; reaching the limit logs event 10 once until the offset is back inside it. */
+static void sway_learn_bias(gantry_axis *axis, uint32_t index, int64_t rate, uint8_t learning, uint32_t window_ticks)
 {
     if (learning == 0u) {
         axis->sway_window_ticks = 0u;
@@ -966,8 +998,18 @@ static void sway_learn_bias(gantry_axis *axis, int64_t rate, uint8_t learning, u
     if (axis->sway_window_ticks >= window_ticks) {
         if ((axis->sway_window_max - axis->sway_window_min) <= (int64_t)GANTRY_SWAY_BIAS_SPREAD_URAD_S) {
             const int64_t mean = axis->sway_window_sum / (int64_t)axis->sway_window_ticks;
-            axis->sway_bias_urad_s = axis->sway_bias_urad_s
+            const int64_t limit = (int64_t)GANTRY_SWAY_BIAS_LIMIT_URAD_S;
+            const int64_t learned = axis->sway_bias_urad_s
                 + ((mean - axis->sway_bias_urad_s) / (int64_t)GANTRY_SWAY_BIAS_DIVISOR);
+            axis->sway_bias_urad_s = clamp64(learned, -limit, limit);
+            if (abs64(learned) >= limit) {
+                if (axis->sway_bias_limited == 0u) {
+                    log_event(GANTRY_EVENT_SWAY_OFFSET_LIMIT, (uint16_t)index);
+                }
+                axis->sway_bias_limited = 1u;
+            } else {
+                axis->sway_bias_limited = 0u;
+            }
         }
         axis->sway_window_ticks = 0u;
     }
@@ -1095,8 +1137,10 @@ static void sway_axis(uint32_t index)
     const int64_t position_q16 = (int64_t)axis->position_steps * Q16_ONE;
     const uint32_t quiet_ticks = (uint32_t)(((uint64_t)GANTRY_SWAY_QUIET_MS * (uint64_t)MECHSIM_APP_TICK_HZ) / 1000u);
     uint8_t sampled = 0u;
-    const int64_t filtered = sway_filtered_rate_urad_s(axis, index, &sampled);
+    int64_t quiet = 0;
+    const int64_t filtered = sway_filtered_rate_urad_s(axis, index, &sampled, &quiet);
     int64_t rate = 0;
+    int64_t quiet_rate = 0;
     int64_t rate_q32 = 0;
     int64_t below_q32;
     int64_t above_q32;
@@ -1108,12 +1152,13 @@ static void sway_axis(uint32_t index)
     axis->profile_speed_q16 = axis->profile_tick_q16;
     if (sampled != 0u) {
         rate = filtered - axis->sway_bias_urad_s;
+        quiet_rate = quiet - axis->sway_bias_urad_s;
     }
-    sway_learn_bias(axis, filtered,
+    sway_learn_bias(axis, index, filtered,
         (uint8_t)((sampled != 0u) && (axis->profile_active == 0u) && (axis->profile_tick_q16 == 0)), quiet_ticks);
     if ((axis->profile_active == 0u) && (axis->profile_tick_q16 == 0)) {
         rate_q32 = sway_rate_accel_q32(index, rate, accel_q32);
-        if (abs64(rate) <= 2 * (int64_t)GANTRY_SWAY_DEADBAND_URAD_S) {
+        if (abs64(quiet_rate) <= 2 * (int64_t)GANTRY_SWAY_DEADBAND_URAD_S) {
             if (axis->sway_quiet_ticks < quiet_ticks) {
                 axis->sway_quiet_ticks = axis->sway_quiet_ticks + 1u;
             }
@@ -1183,8 +1228,7 @@ static void sway_reset(void)
         g_app.axis[index].profile_speed_q16 = 0;
         g_app.axis[index].sway_quiet_ticks = 0u;
         g_app.axis[index].sway_holding = 0u;
-        g_app.axis[index].sway_filter_q8[0] = 0;
-        g_app.axis[index].sway_filter_q8[1] = 0;
+        sway_filter_empty(&g_app.axis[index]);
         g_app.axis[index].sway_window_ticks = 0u;
     }
 }

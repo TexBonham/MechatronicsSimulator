@@ -79,13 +79,19 @@ struct LawModel {
     double offset = 0.0;
     double speed = 0.0;
     double stage[2] = {0.0, 0.0};
+    double notch[2] = {0.0, 0.0};  // the state-variable notch's low and band (brief M4-K4c)
 
     void step(std::int32_t gyro_lsb, std::int32_t sign)
     {
+        const double f = 2.0 * std::numbers::pi * GANTRY_SWAY_NOTCH_MHZ / 1000.0 / MECHSIM_APP_TICK_HZ;
+        const double q = 2.0 * GANTRY_SWAY_NOTCH_ZETA_MILLI / 1000.0;
+        const double in = sign * gyro_lsb * 152.7163;
+        notch[0] = notch[0] + (f * notch[1]);
+        notch[1] = notch[1] + (f * (in - notch[0] - (q * notch[1])));
         const double limit = std::floor(GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * GANTRY_STEPS_PER_M_X * tick_s * tick_s * 65536.0)
             / 65536.0;
         const double ticks = GANTRY_SWAY_FILTER_MS * MECHSIM_APP_TICK_HZ / 1000;
-        stage[0] = stage[0] + ((sign * gyro_lsb * 152.7163) - stage[0]) / ticks;
+        stage[0] = stage[0] + ((in - (q * notch[1])) - stage[0]) / ticks;
         stage[1] = stage[1] + (stage[0] - stage[1]) / ticks;
         const double rate = stage[1];
         double accel_um = 0.0;
@@ -422,6 +428,11 @@ struct Pendulum {
     double position[2] = {0.0, 0.0};
     double offset_x = 0.0;  // rad/s on gyroscope x
     double offset_y = 0.0;  // and on y
+    // Rates the gyroscope sees and the swing does not (brief M4-K4c), on both axes: the payload's pitch (amplitude,
+    // rad/s, at 2.954 Hz, G12's measured frequency) and the hook's 32.5 Hz mode.
+    double pitch_amp = 0.0;
+    double mode_amp = 0.0;
+    std::int64_t ticks = 0;
 
     explicit Pendulum(const Plant& plant)
     {
@@ -432,13 +443,17 @@ struct Pendulum {
 
     void sense(Plant& plant) const
     {
-        set_gyro(plant, static_cast<std::int32_t>(std::lround((rate[1] + offset_x) / lsb)),
-            static_cast<std::int32_t>(std::lround((-rate[0] + offset_y) / lsb)));
+        const double t = static_cast<double>(ticks) * tick_s;
+        const double unseen = (pitch_amp * std::sin(2.0 * std::numbers::pi * 2.954 * t))
+            + (mode_amp * std::sin(2.0 * std::numbers::pi * 32.5 * t));
+        set_gyro(plant, static_cast<std::int32_t>(std::lround((rate[1] + offset_x + unseen) / lsb)),
+            static_cast<std::int32_t>(std::lround((-rate[0] + offset_y + unseen) / lsb)));
     }
 
     void advance(const Plant& plant)
     {
         const double omega_sq = 9.81 / length;
+        ticks = ticks + 1;
         for (std::uint32_t axis = 0U; axis < 2U; ++axis) {
             const double now = static_cast<double>(plant.position[axis]) / GANTRY_STEPS_PER_M_X;
             const double new_speed = (now - position[axis]) / tick_s;
@@ -479,11 +494,12 @@ LoopRun run_loop(Plant& plant, Pendulum& pendulum, std::int64_t ticks, std::int6
 }
 
 // FW-033's prediction: from theta_0 the saturated law takes (theta_0 - band) / (4 a_max cos(phi) / g) periods into the
-// band, phi = 0.339 rad (the filter's two stages and the sensing), a pass within that plus one period.
+// band, phi = 0.631 rad (the notch, the filter's two stages and the sensing; brief M4-K4c), a pass within that plus one
+// period.
 std::int64_t band_ticks(double theta_0)
 {
     const double period = 2.0 * std::numbers::pi * std::sqrt(Pendulum::length / 9.81);
-    const double decrement = 4.0 * GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * std::cos(0.339) / 9.81;
+    const double decrement = 4.0 * GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * std::cos(0.631) / 9.81;
     return std::llround(((((theta_0 - 0.01) / decrement) + 1.0) * period) / tick_s);
 }
 
@@ -561,4 +577,97 @@ TEST_CASE("Anti-sway: a swing past six sigma releases the hold, is damped, and t
     REQUIRE(second.last_step_tick < 13000);
     REQUIRE(std::fabs(pendulum.theta[0]) < quiet_swing);
     REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
+}
+
+TEST_CASE("Anti-sway: the payload's pitch and the hook's 32.5 Hz mode in the gyroscope neither keep the cart stepping "
+          "nor hold off the hold",
+    "[FW-033]")
+{
+    // G12's amplitudes (brief M4-K4c): the pitch 10560 urad/s on the hook with the rate gain at 0, the mode 0.186 rad/s
+    // (4394 urad/s through the two stages, K4b's record); unnotched, the pitch alone kept the rate past six sigma.
+    Plant plant = ready_at_quarter();
+    Pendulum pendulum(plant);
+    pendulum.theta[0] = 0.03;
+    pendulum.theta[1] = -0.02;
+    pendulum.pitch_amp = 10560e-6;
+    pendulum.mode_amp = 0.186;
+    const std::int64_t settle = band_ticks(0.03);
+    const LoopRun run = run_loop(plant, pendulum, 30000, settle);
+    INFO("peaks after " << settle << " ticks: x " << run.peak_after[0] << " y " << run.peak_after[1]
+                        << " rad; last step at tick " << run.last_step_tick);
+    REQUIRE(run.peak_after[0] < 0.01);
+    REQUIRE(run.peak_after[1] < 0.01);
+    REQUIRE(std::fabs(pendulum.theta[0]) < quiet_swing);
+    REQUIRE(std::fabs(pendulum.theta[1]) < quiet_swing);
+    REQUIRE(run.last_step_tick > 0);
+    REQUIRE(run.last_step_tick < 25000);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
+    REQUIRE(std::llabs(plant.position[1] - target_steps) <= hold_steps);
+}
+
+TEST_CASE("Anti-sway: after a 0.08 rad swing is quiet the cart stays within the hold band of its target", "[FW-033]")
+{
+    // The bias gate's case (K4b's re-review): ungated, the swing's own mean rate in each learning window is learned as
+    // offset and walks the cart off (714 steps after the swing was quiet against 138 gated).
+    Plant plant = ready_at_quarter();
+    Pendulum pendulum(plant);
+    pendulum.theta[0] = 0.08;
+    std::int64_t quiet_at = -1;
+    std::int64_t farthest = 0;
+    double envelope = 0.0;
+    for (std::int64_t tick = 0; tick < 40000; ++tick) {
+        pendulum.sense(plant);
+        const mechsim_board_outputs out = plant.tick();
+        pendulum.advance(plant);
+        REQUIRE(out.state_code == GANTRY_STATE_READY);
+        envelope = std::max(envelope * (1.0 - (1.0 / 1220.0)), std::fabs(pendulum.theta[0]));
+        if ((quiet_at < 0) && (tick > 1220) && (envelope < quiet_swing)) {
+            quiet_at = tick;
+        }
+        if ((quiet_at >= 0) && (tick > quiet_at + 1220)) {
+            farthest = std::max<std::int64_t>(farthest, std::llabs(plant.position[0] - target_steps));
+        }
+    }
+    INFO("quiet at tick " << quiet_at << ", farthest after " << farthest << " steps (hold band " << hold_steps << ")");
+    REQUIRE(quiet_at > 0);
+    REQUIRE(farthest <= hold_steps);
+}
+
+namespace {
+
+std::int64_t offset_limit_events(std::int32_t stuck_lsb, std::int64_t& rest)
+{
+    Plant plant = ready_at_quarter();
+    set_gyro(plant, 0, stuck_lsb);
+    std::int64_t count = 0;
+    for (std::int64_t tick = 0; tick < 40000; ++tick) {
+        const mechsim_board_outputs out = plant.tick();
+        REQUIRE(out.state_code == GANTRY_STATE_READY);
+        for (const Event& event : plant.take_events()) {
+            if (event.code == GANTRY_EVENT_SWAY_OFFSET_LIMIT) {
+                REQUIRE(event.arg == GANTRY_AXIS_X);
+                count = count + 1;
+            }
+        }
+    }
+    rest = plant.position[0] - target_steps;
+    return count;
+}
+
+}  // namespace
+
+TEST_CASE("Anti-sway: a stuck gyroscope reading is learned as offset only up to its limit, which logs one event",
+    "[FW-033]")
+{
+    // A constant reading has zero spread. 5 dps (571 LSB) passes the 3 dps limit: one event, and the 2 dps left past
+    // the deadband still moves the cart (not silenced); 2.9 dps (332 LSB) stays inside it: learned, no event, at rest.
+    std::int64_t rest = 0;
+    REQUIRE(offset_limit_events(571, rest) == 1);
+    INFO("5 dps rest " << rest << " steps");
+    REQUIRE(std::llabs(rest) > 10 * hold_steps);
+    REQUIRE(offset_limit_events(332, rest) == 0);
+    INFO("2.9 dps rest " << rest << " steps");
+    REQUIRE(std::llabs(rest) <= hold_steps);
+    REQUIRE(offset_limit_events(-571, rest) == 1);
+    REQUIRE(std::llabs(rest) > 10 * hold_steps);
 }
