@@ -168,7 +168,12 @@ majors: the policy excites the hook's 32.5 Hz mode, which swamps the gyroscope (
 0.14 of the gain; the tail misses the law: 1.3e-3 rad 5 s after arrival against at most 5.6e-4 within about 1 s); the
 offset can carry the cart past the travel end (up to 0.59 mm, resting 0.2 mm past); no rejection of the gyroscope's
 zero-rate offset (ruling 23); G7's cause misstated (rulings 24, 25). Audit (Sonnet, 59K): one minor. K4b (fresh,
-`m4-k4b.md`) in flight. The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
+332K; 9359f2c, d74d380): the saturated loop drove the hook's mode (0.004 rad/s without the rate feedback, up to 0.167
+with it): two 32 ms low-pass stages, a dated re-prediction written before the filtered policy ran, the measured tail
+following it (0.0125, 0.0060, 0.0007, 0.0003 rad against 0.0125, 0.0056, 0.0008, 0.0005); the travel ends capped
+(offsets 0 to 13 mm both ends); a 1 dps offset learned (ruling 23, the catalog field default 0); G7's cause confirmed
+(0.05197 with the policy compiled out), G7 scored at 34 s, its share 0.05962 plus or minus 0.01 in `phy.md`; the
+baseline regenerated, no status moved. Re-review fresh and narrow in flight. The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
 Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's

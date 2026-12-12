@@ -82,3 +82,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2 series invariant audit: no finding | invariant-auditor (Sonnet) | 36K | 5 calls |
 | 2026-12-12 | Landing 6 built (R2 to R2d) with the review's three fixes (8062f3c) | inline | ~15K | |
 | 2026-12-12 | R3 brief (`round-07/m4-r3.md`) | inline | ~8K | |
+| 2026-12-12 | K4b review fixes (`m4-k4b.md`; 9359f2c, d74d380) | firmware-builder (fresh, Opus) | 332K | 122 calls |
