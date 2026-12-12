@@ -13,7 +13,9 @@ namespace Antmicro.Renode.Peripherals.Mechsim
     // Layout (offsets from the base): slot k at k * 0x200 holds the 7-bit address (+0x00), the flags (+0x01: bit 0
     // present, bit 1 NACK) and the 256-byte register file (+0x100); the log is at 0x800: entry count (u32, a write
     // clears the log), overflow flag (u32), then entries of 0x20 bytes from 0x810 (address, register, length, 0, up to
-    // 28 data bytes).
+    // 28 data bytes). A write transaction is framed by the stop (FinishTransmission) or by a read: the controller hands
+    // over one chunk per NBYTES, so chunks are joined first; the first byte is the register pointer, and data past 28
+    // bytes continues in the next entry at the following register.
     public class I2CTarget : IBytePeripheral, IDoubleWordPeripheral, IKnownSize
     {
         public I2CTarget(IMachine machine, IPeripheralContainer<II2CPeripheral, NumberRegistrationPoint<int>> controller)
@@ -37,6 +39,7 @@ namespace Antmicro.Renode.Peripherals.Mechsim
                 slots[i].Address = 0;
                 slots[i].Flags = 0;
                 slots[i].Pointer = 0;
+                slots[i].Pending.Clear();
                 Array.Clear(slots[i].Registers, 0, slots[i].Registers.Length);
             }
             ClearLog();
@@ -142,36 +145,17 @@ namespace Antmicro.Renode.Peripherals.Mechsim
 
         internal void DeviceWrite(int index, byte[] data)
         {
-            if(data.Length == 0)
-            {
-                return;
-            }
-            var slot = slots[index];
-            slot.Pointer = data[0];
-            if(data.Length == 1)
-            {
-                return;
-            }
-            var count = data.Length - 1;
-            if(entryCount >= LogEntryCapacity || count > LogEntrySize - 4)
-            {
-                overflow = 1;
-            }
-            else
-            {
-                var at = (int)entryCount * LogEntrySize;
-                log[at] = slot.Address;
-                log[at + 1] = slot.Pointer;
-                log[at + 2] = (byte)count;
-                log[at + 3] = 0;
-                Array.Copy(data, 1, log, at + 4, count);
-                entryCount++;
-            }
-            slot.Pointer = (byte)(slot.Pointer + count);
+            slots[index].Pending.AddRange(data);
+        }
+
+        internal void DeviceFinish(int index)
+        {
+            Commit(index);
         }
 
         internal byte[] DeviceRead(int index, int count)
         {
+            Commit(index);
             var slot = slots[index];
             var result = new byte[count];
             for(var i = 0; i < count; i++)
@@ -180,6 +164,39 @@ namespace Antmicro.Renode.Peripherals.Mechsim
                 slot.Pointer = (byte)(slot.Pointer + 1);
             }
             return result;
+        }
+
+        private void Commit(int index)
+        {
+            var slot = slots[index];
+            if(slot.Pending.Count == 0)
+            {
+                return;
+            }
+            var bytes = slot.Pending.ToArray();
+            slot.Pending.Clear();
+            slot.Pointer = bytes[0];
+            var offset = 1;
+            while(offset < bytes.Length)
+            {
+                var count = Math.Min(LogEntrySize - 4, bytes.Length - offset);
+                if(entryCount >= LogEntryCapacity)
+                {
+                    overflow = 1;
+                }
+                else
+                {
+                    var at = (int)entryCount * LogEntrySize;
+                    log[at] = slot.Address;
+                    log[at + 1] = slot.Pointer;
+                    log[at + 2] = (byte)count;
+                    log[at + 3] = 0;
+                    Array.Copy(bytes, offset, log, at + 4, count);
+                    entryCount++;
+                }
+                slot.Pointer = (byte)(slot.Pointer + count);
+                offset += count;
+            }
         }
 
         private void Reconcile(int index)
@@ -208,6 +225,7 @@ namespace Antmicro.Renode.Peripherals.Mechsim
             }
             controller.Unregister(slot.Device);
             slot.Device = null;
+            slot.Pending.Clear();
         }
 
         private void ClearLog()
@@ -242,6 +260,7 @@ namespace Antmicro.Renode.Peripherals.Mechsim
             public byte RegisteredAddress;
             public Device Device;
             public readonly byte[] Registers = new byte[256];
+            public readonly List<byte> Pending = new List<byte>();
         }
 
         private class Device : II2CPeripheral
@@ -264,6 +283,7 @@ namespace Antmicro.Renode.Peripherals.Mechsim
 
             public void FinishTransmission()
             {
+                owner.DeviceFinish(index);
             }
 
             public void Reset()

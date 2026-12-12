@@ -4,7 +4,8 @@ Renode version pinned in `tools/renode.lock` (1.17.1).
 | File | What |
 |---|---|
 | `stm32h7_renode_reference_platform.repl` | Copied unchanged from the pinned release's `platforms/boards/stm32h7_renode_reference_platform.repl`; its `using "platforms/cpus/stm32h753.repl"` resolves against the Renode installation |
-| `mechsim_overlay.repl` | The I2C target (0x5F000000) and the HX711 frame source (0x5F001000, PD_SCK PE2, DOUT PE3); load `models/*.cs` with the monitor's `include` first |
+| `LICENSE-renode.txt` | The root `LICENSE` of the pinned release (MIT, Antmicro; from its source archive, the portable build carries only `licenses/`), which covers the copied platform file |
+| `mechsim_overlay.repl` | The I2C target (0x5F000000) and the HX711 frame source (0x5F001000, PD_SCK PE2, DOUT PE3); load `models/*.cs` with the monitor's `include` first, and unregister the stock `i2c1` targets after it (below) |
 | `models/` | The two peripheral models in C#, compiled by Renode at load (Renode's scripted peripheral is a bus peripheral only); register layouts in each file's header comment |
 | `smoke/` | Overlay feasibility check (ADR 0019 decision 0): test firmware, client, `run_feasibility.sh <renode dir> <client source dir>`; not run by CI (R3 adds the job). Results: `docs/briefs/round-07/report-r1-feasibility.md` |
 | SVD | Not here: the Renode release ships none; ST's STM32H753 SVD carries no licence notice where it was found (follow-up) |
@@ -20,6 +21,8 @@ External Control client takes is R2's to confirm).
 | `digital_in[0..15]` | PF0 to PF15 | digital_input | GPIOF, IDR | `gpioPortF` line 0 to 15 |
 | `digital_in[16..31]` | none | | | reads low |
 | `digital_out[0..15]` (direction and enable included) | PJ0 to PJ15 | digital_output | GPIOJ, BSRR | `gpioPortJ` line 0 to 15 |
+| `digital_out[16..31]` | none | | | dropped: no pin |
+| `direction[]`, `enable[]` | none | | | dropped: drivers take direction and enable from `digital_out` channels (invariant 1 ruling of 2026-11-04) |
 | `step_count[0..7]` | PK0 to PK7 | pulse_output | GPIOK, BSRR (one burst per tick) | `gpioPortK` line 0 to 7 |
 | `counter_delta[0]`, `[1]` (A, B) | PA15, PB3 | counter_input, AF1 | TIM2 CH1, CH2, encoder x4 | `gpioPortA` line 15, `gpioPortB` line 3 |
 | `counter_delta[2]`, `[3]` | PA6, PA7 | counter_input, AF2 | TIM3 CH1, CH2 | `gpioPortA` lines 6, 7 |
@@ -33,9 +36,16 @@ External Control client takes is R2's to confirm).
 
 The encoder pins each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
 TIM5, so TIM2 uses PA15 and PB3). The counter is 16-bit on every encoder timer (ARR 0xFFFF; `counter_bits` 16). Pins
-the reference platform already uses are avoided: LEDs PD13 to PD15, PB1, PB4, PC7, PC8; buttons PG7 to PG10. The
-platform's `i2c1` holds five targets at 0x10, 0x1E, 0x48, 0x5D and 0x6A; an image slot at one of them fails to register.
+the reference platform already uses are avoided: LEDs PD13 to PD15, PB1, PB4, PC7, PC8; buttons PG7 to PG10.
+
+Platform change: the reference platform puts five sensor models on `i2c1` (veml7700 0x10, iis2mdc 0x1E, tmp108 0x48,
+lps25hb 0x5D, lsm6dso 0x6A). A repl cannot remove them, so the start-up script removes them after loading the overlay,
+`machine UnregisterFromParent sysbus.i2c1.<name>` for each (as `smoke/feasibility.resc` does; the runtime's script must
+do the same). Every 7-bit address then belongs to the I2C target's image slots; the smoke run answers reads from slots
+at 0x48 and 0x6A.
 
 Clocks as seen by the board layer: SysTick at 64 MHz (HSI after reset; the layer sets no PLL), the CPU model at 100 MIPS
-of virtual time, Renode quantum 100 microseconds. Constant block at 0x08000400, debug block at 0x20000000
+of virtual time, Renode quantum 100 microseconds. Renode's SysTick counts RELOAD cycles per period where the silicon
+counts RELOAD + 1; the board layer loads the period itself (64000 at 1 kHz), so it is Renode-only: on silicon each tick
+would run one cycle long and a tick would be lost about every 64 s. Constant block at 0x08000400, debug block at 0x20000000
 (`firmware/board/stm32h7/board_blocks.h`).

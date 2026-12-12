@@ -3,6 +3,11 @@ machine LoadPlatformDescription $platform
 include $i2c_model
 include $hx711_model
 machine LoadPlatformDescription $overlay
+machine UnregisterFromParent sysbus.i2c1.veml7700
+machine UnregisterFromParent sysbus.i2c1.iis2mdc
+machine UnregisterFromParent sysbus.i2c1.tmp108
+machine UnregisterFromParent sysbus.i2c1.lps25hb
+machine UnregisterFromParent sysbus.i2c1.lsm6dso
 sysbus LoadELF $elf
 cpu VectorTableOffset 0x08000000
 emulation SetGlobalQuantum "0.0001"

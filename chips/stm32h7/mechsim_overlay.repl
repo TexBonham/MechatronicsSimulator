@@ -1,5 +1,8 @@
 // Mechsim overlay on platforms/boards/stm32h7_renode_reference_platform.repl (ADR 0019 decisions 0 and 3).
 // Load models/MechsimI2CTarget.cs and models/MechsimHX711.cs with the monitor's include before this file.
+// A repl cannot unregister the platform's five stock i2c1 targets (0x10, 0x1E, 0x48, 0x5D, 0x6A); the start-up script
+// does it after loading this file: machine UnregisterFromParent sysbus.i2c1.<name> for veml7700, iis2mdc, tmp108,
+// lps25hb and lsm6dso (smoke/feasibility.resc), so the image slots own every 7-bit address.
 // Both regions sit at 0x5F000000, an address the H7 memory map leaves reserved and no firmware uses.
 
 mechsimI2CTarget: Mechsim.I2CTarget @ sysbus <0x5F000000, +0x1000>

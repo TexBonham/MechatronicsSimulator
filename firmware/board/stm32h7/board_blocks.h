@@ -39,6 +39,7 @@ extern "C" {
 #define MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW 0x2u
 #define MECHSIM_BOARD_FLAG_STEPS_CAPPED 0x4u
 #define MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT 0x8u
+#define MECHSIM_BOARD_FLAG_UART_OVERRUN 0x10u
 
 /* Board interface version and tick rate as built; flash, read once at load (ADR 0019 decision 1, load checks). */
 typedef struct mechsim_board_constant_block {
@@ -109,6 +110,14 @@ uint32_t mechsim_h7_step_window(uint32_t period, uint32_t quantum, uint32_t tick
 /* Latest burst end after the SysTick expiry that keeps the burst inside the period's last quantum boundary: the tick
  * starts up to T/2 + q after the period starts and the burst must end before T - q, so T/2 - 2q. */
 uint32_t mechsim_h7_burst_deadline(uint32_t period, uint32_t quantum);
+
+/* Board flags for one tick: MECHSIM_BOARD_FLAG_TICK_OVER_BOUND when the application tick took more than T/10 after the
+ * expiry, MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW when the burst ended after the T/2 - 2q deadline with q = T/10. */
+uint32_t mechsim_h7_tick_flags(uint32_t period, uint32_t tick_time, uint32_t burst_end);
+
+/* One SysTick expiry: returns 1 when the application tick runs (init complete), else counts it as skipped and
+ * returns 0. */
+uint32_t mechsim_h7_on_expiry(uint32_t ready, volatile mechsim_board_debug_block *debug);
 
 /* Pulses to emit for one axis this tick, at most MECHSIM_H7_MAX_PULSES_PER_AXIS; sets *capped when it cut the request. */
 uint32_t mechsim_h7_pulses_for(uint32_t requested, uint8_t *capped);

@@ -7,10 +7,10 @@ using Antmicro.Renode.Peripherals.Bus;
 namespace Antmicro.Renode.Peripherals.Mechsim
 {
     // ADR 0019 decision 3, HX711 frame channel: GPIO input 0 is PD_SCK, output 0 drives DOUT. Layout (offsets from the
-    // base): 0x00 the 24-bit conversion word; 0x04 the ready flag (a write of 1 makes the word ready and closes the
-    // previous read, 0 withdraws it); 0x08 log entry count (a write clears the log); 0x0C overflow flag; entries of
+    // base): 0x00 the 24-bit conversion word; 0x04 the ready flag (a write of 1 makes the word ready, 0 withdraws it);
+    // 0x08 log entry count (a write clears the log); 0x0C overflow flag; entries of
     // one u32 each from 0x10: bits 0 to 7 the read's PD_SCK pulse count, bit 8 set when the read began with no word
-    // ready. DOUT is low while a word is ready and unread, shifts the word out MSB first on the first 24 rising edges,
+    // ready. A ready write or a log clear closes the open read, so the next edge starts a new entry. DOUT is low while a word is ready and unread, shifts the word out MSB first on the first 24 rising edges,
     // and goes high from the 25th edge on, which consumes the word. Registers are 32-bit; access them as double words.
     public class HX711FrameSource : IDoubleWordPeripheral, IKnownSize, IGPIOReceiver, INumberedGPIOOutput
     {
@@ -136,6 +136,7 @@ namespace Antmicro.Renode.Peripherals.Mechsim
 
         private void ClearLog()
         {
+            readOpen = false;
             entryCount = 0;
             overflow = 0;
             entryIndex = -1;

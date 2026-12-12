@@ -14,11 +14,12 @@ SECTIONS
     .mechsim_constants 0x08000400 : { KEEP(*(.mechsim_constants)) } > FLASH
     .text : { *(.text*) *(.rodata*) . = ALIGN(4); } > FLASH
     .ARM.exidx : { *(.ARM.exidx*) } > FLASH
+    /* NOLOAD sections first and .data last, so no section follows the AT > FLASH chain and none emits load bytes. */
     .mechsim_debug (NOLOAD) : { KEEP(*(.mechsim_debug)) . = ALIGN(16); } > DTCM
+    .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > DTCM
     .data : { _sdata = .; *(.data*) . = ALIGN(4); _edata = .; } > DTCM AT > FLASH
     _sidata = LOADADDR(.data);
-    .bss (NOLOAD) : { _sbss = .; *(.bss*) *(COMMON) . = ALIGN(4); _ebss = .; } > DTCM
-    PROVIDE(end = _ebss);
+    PROVIDE(end = _edata);
     _estack = ORIGIN(DTCM) + LENGTH(DTCM);
 }
 

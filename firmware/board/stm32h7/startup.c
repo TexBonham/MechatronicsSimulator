@@ -33,6 +33,9 @@ void Reset_Handler(void)
     SysTick->CTRL = SysTick_CTRL_CLKSOURCE_Msk | SysTick_CTRL_TICKINT_Msk | SysTick_CTRL_ENABLE_Msk;
     SysTick->LOAD = MECHSIM_H7_PERIOD_CYCLES;
 
+    /* Masked until RAM is set: a reset that keeps RAM must not carry a stale ready flag or count; an expiry in this
+     * window stays pending and is counted as skipped once unmasked. */
+    __disable_irq();
     SCB->CPACR = SCB->CPACR | (0xFu << 20u);
     __DSB();
     __ISB();
@@ -45,12 +48,11 @@ void Reset_Handler(void)
         *target = 0u;
     }
     volatile uint8_t *debug = (volatile uint8_t *)&mechsim_board_debug;
-    uint32_t skipped = mechsim_board_debug.skipped_ticks;
     for (uint32_t index = 0u; index < sizeof(mechsim_board_debug); index++) {
         debug[index] = 0u;
     }
-    mechsim_board_debug.skipped_ticks = skipped;
     mechsim_board_debug.magic = MECHSIM_BOARD_DEBUG_MAGIC;
+    __enable_irq();
 
     mechsim_h7_board_init();
     mechsim_app_init();
@@ -62,11 +64,9 @@ void Reset_Handler(void)
 
 void SysTick_Handler(void)
 {
-    if (board_ready == 0u) {
-        mechsim_board_debug.skipped_ticks = mechsim_board_debug.skipped_ticks + 1u;
-        return;
+    if (mechsim_h7_on_expiry(board_ready, &mechsim_board_debug) != 0u) {
+        mechsim_h7_tick();
     }
-    mechsim_h7_tick();
 }
 
 /* Each entry passes the stacked frame (MSP or PSP by EXC_RETURN bit 2) and the fault kind to mechsim_h7_fault. */

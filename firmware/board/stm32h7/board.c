@@ -199,11 +199,13 @@ static void read_inputs(void)
     }
     if ((USART1->ISR & USART_ISR_ORE) != 0u) {
         USART1->ICR = USART_ICR_ORECF;
-        flag(MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT);
+        flag(MECHSIM_BOARD_FLAG_UART_OVERRUN);
     }
     board_inputs.uart_rx_count = count;
 }
 
+/* digital_out[0..15] only; digital_out[16..31], direction[] and enable[] reach no pin (FW-035; direction and enable
+ * come from digital_out channels, invariant 1 ruling of 2026-11-04). */
 static void write_levels(void)
 {
     uint32_t set = 0u;
@@ -274,14 +276,8 @@ static void publish(uint32_t tick_cycles, uint32_t burst_end)
     if (tick_cycles > mechsim_board_debug.tick_cycles_max) {
         mechsim_board_debug.tick_cycles_max = tick_cycles;
     }
-    if (tick_cycles > MECHSIM_H7_PERIOD_CYCLES / MECHSIM_H7_BOUND_DIVISOR) {
-        flag(MECHSIM_BOARD_FLAG_TICK_OVER_BOUND);
-    }
     mechsim_board_debug.burst_end_cycles = burst_end;
-    if (burst_end > mechsim_h7_burst_deadline(MECHSIM_H7_PERIOD_CYCLES,
-                                              MECHSIM_H7_PERIOD_CYCLES / MECHSIM_H7_BOUND_DIVISOR)) {
-        flag(MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW);
-    }
+    flag(mechsim_h7_tick_flags(MECHSIM_H7_PERIOD_CYCLES, tick_cycles, burst_end));
     mechsim_board_debug.tick_count = mechsim_board_debug.tick_count + 1u;
 }
 

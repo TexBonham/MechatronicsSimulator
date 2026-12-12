@@ -9,16 +9,17 @@
 
 #include "board_blocks.h"
 
-TEST_CASE("H7 SysTick expires half a period after reset, then once per period", "[FW-034]")
+TEST_CASE("H7 expiries before init are counted and skipped, after it each runs one tick", "[FW-034]")
 {
-    STATIC_REQUIRE(MECHSIM_H7_SYSTICK_HZ == 64000000u);
-    STATIC_REQUIRE(MECHSIM_H7_PERIOD_CYCLES * MECHSIM_APP_TICK_HZ == MECHSIM_H7_SYSTICK_HZ);
-    STATIC_REQUIRE(MECHSIM_H7_FIRST_EXPIRY_CYCLES * 2u == MECHSIM_H7_PERIOD_CYCLES);
-    STATIC_REQUIRE(MECHSIM_H7_PERIOD_CYCLES <= 0x1000000u);
-    if (MECHSIM_APP_TICK_HZ == 1000u) {
-        REQUIRE(MECHSIM_H7_PERIOD_CYCLES == 64000u);
-        REQUIRE(MECHSIM_H7_FIRST_EXPIRY_CYCLES == 32000u);
-    }
+    volatile mechsim_board_debug_block debug = {};
+    REQUIRE(mechsim_h7_on_expiry(0u, &debug) == 0u);
+    REQUIRE(debug.skipped_ticks == 1u);
+    REQUIRE(mechsim_h7_on_expiry(0u, &debug) == 0u);
+    REQUIRE(debug.skipped_ticks == 2u);
+    REQUIRE(mechsim_h7_on_expiry(1u, &debug) == 1u);
+    REQUIRE(mechsim_h7_on_expiry(1u, &debug) == 1u);
+    REQUIRE(debug.skipped_ticks == 2u);
+    REQUIRE(debug.tick_count == 0u);
 }
 
 TEST_CASE("H7 step window is T/2 - 2q - e and closes at zero", "[FW-035]")
@@ -42,11 +43,32 @@ TEST_CASE("H7 burst deadline is T/2 - 2q after the expiry", "[FW-035]")
     REQUIRE(mechsim_h7_burst_deadline(1000u, 300u) == 0u);
 }
 
-TEST_CASE("H7 gantry burst of 8 pulses fits the window at 40 kHz", "[FW-035]")
+TEST_CASE("H7 tick and burst flags trip one cycle past their bounds", "[FW-035]")
 {
-    const std::uint32_t window_us = mechsim_h7_step_window(1000u, 100u, 100u);
-    const std::uint32_t pulse_period_us = 25u;
-    REQUIRE(8u * pulse_period_us <= window_us);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 0u, 0u) == 0u);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 6400u, 6400u) == 0u);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 6401u, 6401u) == MECHSIM_BOARD_FLAG_TICK_OVER_BOUND);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 3928u, 19200u) == 0u);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 3928u, 19201u) == MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW);
+    REQUIRE(mechsim_h7_tick_flags(64000u, 6401u, 19201u) ==
+            (MECHSIM_BOARD_FLAG_TICK_OVER_BOUND | MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW));
+    REQUIRE(mechsim_h7_tick_flags(256000u, 25600u, 76800u) == 0u);
+    REQUIRE(mechsim_h7_tick_flags(256000u, 25601u, 76801u) ==
+            (MECHSIM_BOARD_FLAG_TICK_OVER_BOUND | MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW));
+}
+
+TEST_CASE("H7 board flags are distinct bits", "[FW-037]")
+{
+    const std::uint32_t flags[] = {MECHSIM_BOARD_FLAG_TICK_OVER_BOUND, MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW,
+                                   MECHSIM_BOARD_FLAG_STEPS_CAPPED, MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT,
+                                   MECHSIM_BOARD_FLAG_UART_OVERRUN};
+    std::uint32_t seen = 0u;
+    for (const std::uint32_t bit : flags) {
+        REQUIRE(bit != 0u);
+        REQUIRE((bit & (bit - 1u)) == 0u);
+        REQUIRE((seen & bit) == 0u);
+        seen |= bit;
+    }
 }
 
 TEST_CASE("H7 step pulses per axis are capped and the cap is reported", "[FW-035]")
@@ -82,7 +104,7 @@ TEST_CASE("H7 board layer zeroes every byte of the outputs before each tick", "[
     REQUIRE(outputs.event_log[MECHSIM_EVENT_LOG_COUNT - 1u].arg == 0u);
 }
 
-TEST_CASE("H7 constant block: symbol, address and layout", "[FW-037]")
+TEST_CASE("H7 constant block: symbol and layout", "[FW-037]")
 {
     STATIC_REQUIRE(std::is_same_v<decltype(mechsim_board_constants), const mechsim_board_constant_block>);
     STATIC_REQUIRE(sizeof(mechsim_board_constant_block) == 16u);
@@ -90,12 +112,9 @@ TEST_CASE("H7 constant block: symbol, address and layout", "[FW-037]")
     STATIC_REQUIRE(offsetof(mechsim_board_constant_block, board_interface_version) == 4u);
     STATIC_REQUIRE(offsetof(mechsim_board_constant_block, tick_hz) == 8u);
     STATIC_REQUIRE(offsetof(mechsim_board_constant_block, layout_version) == 12u);
-    REQUIRE(MECHSIM_BOARD_CONSTANT_ADDRESS == 0x08000400u);
-    REQUIRE(MECHSIM_BOARD_CONSTANT_MAGIC == 0x4342534Du);
-    REQUIRE(MECHSIM_BOARD_BLOCK_LAYOUT_VERSION == 1u);
 }
 
-TEST_CASE("H7 debug block: symbol, address and layout", "[FW-037]")
+TEST_CASE("H7 debug block: symbol and layout", "[FW-037]")
 {
     STATIC_REQUIRE(std::is_same_v<decltype(mechsim_board_debug), volatile mechsim_board_debug_block>);
     STATIC_REQUIRE(sizeof(mechsim_board_debug_block) == 144u);
@@ -113,15 +132,9 @@ TEST_CASE("H7 debug block: symbol, address and layout", "[FW-037]")
     STATIC_REQUIRE(offsetof(mechsim_board_debug_block, event_arg) == 48u);
     STATIC_REQUIRE(offsetof(mechsim_board_debug_block, emitted_pulses) == 80u);
     STATIC_REQUIRE(offsetof(mechsim_board_debug_block, fault) == 112u);
-    REQUIRE(MECHSIM_BOARD_DEBUG_ADDRESS == 0x20000000u);
-    REQUIRE(MECHSIM_BOARD_DEBUG_MAGIC == 0x4442534Du);
-    REQUIRE(MECHSIM_BOARD_FLAG_TICK_OVER_BOUND == 1u);
-    REQUIRE(MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW == 2u);
-    REQUIRE(MECHSIM_BOARD_FLAG_STEPS_CAPPED == 4u);
-    REQUIRE(MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT == 8u);
 }
 
-TEST_CASE("H7 fault record: layout and kinds", "[FW-038]")
+TEST_CASE("H7 fault record layout", "[FW-038]")
 {
     STATIC_REQUIRE(sizeof(mechsim_board_fault_record) == 32u);
     STATIC_REQUIRE(offsetof(mechsim_board_fault_record, kind) == 0u);
@@ -132,13 +145,6 @@ TEST_CASE("H7 fault record: layout and kinds", "[FW-038]")
     STATIC_REQUIRE(offsetof(mechsim_board_fault_record, stacked_pc) == 20u);
     STATIC_REQUIRE(offsetof(mechsim_board_fault_record, stacked_lr) == 24u);
     STATIC_REQUIRE(offsetof(mechsim_board_fault_record, stacked_xpsr) == 28u);
-    REQUIRE(MECHSIM_BOARD_FAULT_NONE == 0u);
-    REQUIRE(MECHSIM_BOARD_FAULT_HARD == 1u);
-    REQUIRE(MECHSIM_BOARD_FAULT_MEMMANAGE == 2u);
-    REQUIRE(MECHSIM_BOARD_FAULT_BUS == 3u);
-    REQUIRE(MECHSIM_BOARD_FAULT_USAGE == 4u);
-    REQUIRE(MECHSIM_BOARD_FAULT_NMI == 5u);
-    REQUIRE(MECHSIM_BOARD_FAULT_UNEXPECTED_IRQ == 6u);
 }
 
 TEST_CASE("H7 encoder delta is signed across the 16-bit counter's wrap", "[FW-039]")

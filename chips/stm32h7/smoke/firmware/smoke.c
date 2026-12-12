@@ -27,8 +27,10 @@
 #define ISR_NACKF (1u << 4)
 #define ISR_STOPF (1u << 5)
 #define ISR_TC (1u << 6)
+#define ISR_TCR (1u << 7)
 #define CR2_RD_WRN (1u << 10)
 #define CR2_START (1u << 13)
+#define CR2_RELOAD (1u << 24)
 #define CR2_AUTOEND (1u << 25)
 
 /* Renode's SysTick counts RELOAD cycles per period (the H7 model's rcc_c_ck: HSI, 64 MHz after reset). */
@@ -41,6 +43,14 @@
 #define DATA_REGISTER 0x3Bu
 #define DATA_LENGTH 14u
 #define DEVICE_B_REGISTER 0x10u
+#define CHUNKED_REGISTER 0x50u
+#define CHUNKED_LENGTH 3u
+#define LONG_REGISTER 0x20u
+#define LONG_LENGTH 40u
+#define STOCK_A 0x48u
+#define STOCK_A_REGISTER 0x00u
+#define STOCK_B 0x6Au
+#define STOCK_B_REGISTER 0x0Fu
 #define POLL_LIMIT 10000u
 
 #define HX_SCK (1u << 2)
@@ -58,6 +68,8 @@ typedef struct {
     uint32_t hx_reads;
     uint32_t fault;
     uint32_t early_ticks;
+    uint32_t i2c_more_status;
+    uint8_t stock_data[4];
 } smoke_mailbox;
 
 enum {
@@ -68,6 +80,10 @@ enum {
     I2C_B_NACK = 4u,
     I2C_B_ACK = 8u,
     I2C_TIMEOUT = 16u,
+    MORE_CHUNKED = 1u,
+    MORE_LONG = 2u,
+    MORE_STOCK_A = 4u,
+    MORE_STOCK_B = 8u,
     HX_READ = 1u,
     HX_NOT_READY = 2u
 };
@@ -131,6 +147,47 @@ static int32_t i2c_write(uint32_t address, uint8_t reg, const uint8_t *bytes, ui
     return 1;
 }
 
+/* The register pointer in one NBYTES chunk (RELOAD), the data in the next. */
+static int32_t i2c_write_chunked(uint32_t address, uint8_t reg, const uint8_t *bytes, uint32_t count)
+{
+    I2C1_CR2 = cr2_for(address, 1u, CR2_RELOAD);
+    int32_t seen = wait_flags(ISR_TXIS | ISR_NACKF);
+    if (seen < 0) {
+        return -1;
+    }
+    if (((uint32_t)seen & ISR_NACKF) != 0u) {
+        clear_stop();
+        return 0;
+    }
+    I2C1_TXDR = reg;
+    if (wait_flags(ISR_TCR) < 0) {
+        return -1;
+    }
+    I2C1_CR2 = ((address << 1u) & 0x3FEu) | (count << 16u) | CR2_AUTOEND;
+    for (uint32_t i = 0u; i < count; i++) {
+        if (wait_flags(ISR_TXIS) < 0) {
+            return -1;
+        }
+        I2C1_TXDR = bytes[i];
+    }
+    if (wait_flags(ISR_STOPF) < 0) {
+        return -1;
+    }
+    clear_stop();
+    return 1;
+}
+
+static uint32_t more_bit(int32_t result, uint32_t ok)
+{
+    if (result == 1) {
+        return ok;
+    }
+    if (result < 0) {
+        return I2C_TIMEOUT;
+    }
+    return 0u;
+}
+
 static int32_t i2c_read(uint32_t address, uint8_t reg, volatile uint8_t *bytes, uint32_t count)
 {
     I2C1_CR2 = cr2_for(address, 1u, 0u);
@@ -191,6 +248,18 @@ static void run_i2c(uint32_t ticks)
         status |= I2C_TIMEOUT;
     }
     smoke_box.i2c_status = status;
+
+    uint32_t more = 0u;
+    uint8_t chunked[CHUNKED_LENGTH] = {(uint8_t)(value ^ 0x33u), (uint8_t)(value + 1u), (uint8_t)(value + 2u)};
+    more |= more_bit(i2c_write_chunked(DEVICE_A, CHUNKED_REGISTER, chunked, CHUNKED_LENGTH), MORE_CHUNKED);
+    uint8_t long_data[LONG_LENGTH];
+    for (uint32_t i = 0u; i < LONG_LENGTH; i++) {
+        long_data[i] = (uint8_t)(value + i * 3u);
+    }
+    more |= more_bit(i2c_write(DEVICE_A, LONG_REGISTER, long_data, LONG_LENGTH), MORE_LONG);
+    more |= more_bit(i2c_read(STOCK_A, STOCK_A_REGISTER, &smoke_box.stock_data[0], 2u), MORE_STOCK_A);
+    more |= more_bit(i2c_read(STOCK_B, STOCK_B_REGISTER, &smoke_box.stock_data[2], 2u), MORE_STOCK_B);
+    smoke_box.i2c_more_status = more;
 }
 
 static void run_hx711(void)

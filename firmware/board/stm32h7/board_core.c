@@ -17,6 +17,28 @@ uint32_t mechsim_h7_burst_deadline(uint32_t period, uint32_t quantum)
     return mechsim_h7_step_window(period, quantum, 0u);
 }
 
+uint32_t mechsim_h7_tick_flags(uint32_t period, uint32_t tick_time, uint32_t burst_end)
+{
+    uint32_t bound = period / MECHSIM_H7_BOUND_DIVISOR;
+    uint32_t flags = 0u;
+    if (tick_time > bound) {
+        flags |= MECHSIM_BOARD_FLAG_TICK_OVER_BOUND;
+    }
+    if (burst_end > mechsim_h7_burst_deadline(period, bound)) {
+        flags |= MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW;
+    }
+    return flags;
+}
+
+uint32_t mechsim_h7_on_expiry(uint32_t ready, volatile mechsim_board_debug_block *debug)
+{
+    if (ready == 0u) {
+        debug->skipped_ticks = debug->skipped_ticks + 1u;
+        return 0u;
+    }
+    return 1u;
+}
+
 uint32_t mechsim_h7_pulses_for(uint32_t requested, uint8_t *capped)
 {
     if (requested > MECHSIM_H7_MAX_PULSES_PER_AXIS) {
