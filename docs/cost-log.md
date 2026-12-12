@@ -61,3 +61,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K3c review fixes (`m4-k3c.md`; a9d6820, 2e5859e, 8a308d3) | module-writer (fresh) | 208K | 100 calls |
 | 2026-12-12 | K3c re-review, fresh and narrow: accept | Fable review | 109K | 8 calls |
 | 2026-12-12 | Landing 4 built (K3 group), local lint set and firmware clean | inline | ~5K | |
+| 2026-12-12 | K4 brief (`round-07/m4-k4.md`): the settle-time prediction derived | inline | ~12K | |
