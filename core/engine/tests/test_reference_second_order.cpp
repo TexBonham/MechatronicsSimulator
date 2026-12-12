@@ -16,6 +16,7 @@
 #include "mechsim/engine/lumped_beam.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "multibody_fixtures.hpp"
+#include "rope_helpers.hpp"
 
 using mechsim::engine::add_lumped_beam;
 using mechsim::engine::BeamEnds;
@@ -870,4 +871,106 @@ TEST_CASE("second_order: distance-row pendulum with the bob on a free joint: per
     CHECK(rise <= bound * swing);
     CHECK(rise <= 2.0 * first);
     CHECK(drift < provider.config().drift_threshold_m);
+}
+
+// ===== Ropes on the tier (brief M4-E12b2 Part B) ==========================
+
+namespace {
+
+struct RopeSwing {
+    std::vector<double> crossings;  // upward zero crossings of the bob's x, s
+    std::vector<double> peaks;      // positive local maxima of the bob's x after the start, m
+};
+
+RopeSwing rope_swing(mechsim::engine::MultibodyProvider& provider, Integrator& integrator, State& state,
+                     Eigen::Index bob, int steps) {
+    RopeSwing out;
+    const double step = integrator.config().h;
+    double previous = mechsim::engine::test::bob_x(provider, state, bob);
+    double before_previous = previous;
+    for (int n = 0; n < steps; ++n) {
+        const double t0 = state.t;
+        provider.step(integrator, state);
+        const double x = mechsim::engine::test::bob_x(provider, state, bob);
+        if (previous < 0.0 && x >= 0.0) {
+            out.crossings.push_back(t0 + step * previous / (previous - x));
+        }
+        if (n >= 2 && previous > 0.0 && previous > before_previous && previous >= x) {
+            out.peaks.push_back(previous);
+        }
+        before_previous = previous;
+        previous = x;
+    }
+    return out;
+}
+
+double swing_period(const RopeSwing& s) {
+    return (s.crossings.back() - s.crossings.front()) / static_cast<double>(s.crossings.size() - 1);
+}
+
+RopeSwing tier_rope_swing(const mechsim::engine::test::RopePendulum& p, double step, double periods) {
+    mechsim::engine::MultibodyProvider provider(p.model);
+    StepConfig config;
+    config.h = step;
+    config.scheme = IntegratorScheme::GeneralizedAlpha;
+    GeneralizedAlpha integrator(config);
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    const double period = 2.0 * std::numbers::pi / mechsim::engine::test::pendulum_omega(p);
+    return rope_swing(provider, integrator, state, p.bob, static_cast<int>(periods * period / step));
+}
+
+}  // namespace
+
+TEST_CASE("second_order: ACC-037's rope pendulum on the tier at 1 ms keeps T_N and the amplitude over 20 periods",
+          "[ENG-047][ENG-055][reference]") {
+    // ADR 0017 reference oracle 5: m_r / M = 0.05, N = 4, 0.02 rad, the default tier's ACC-037 form at 1 ms (the
+    // default tier needs 50 us: its swing loses pi omega h per period). Period within 0.1 percent of T_N = 2 pi
+    // sqrt(I_N / (g S)) (rope_helpers.hpp; the tolerance is T_N's own straight-mode error, ADR 0016), amplitude after
+    // 20 periods within 0.1 percent of L sin(theta0): the tier's swing at x = omega h = 3.1e-3 loses about 0.1164 x^3
+    // per period (oracle 1) and runs x^2 / 8 slow, both far inside.
+    const mechsim::engine::test::RopePendulum p = mechsim::engine::test::rope_pendulum(4, 1.0, 0.05, 0.02, 0.0);
+    const RopeSwing s = tier_rope_swing(p, 1e-3, 20.5);
+    REQUIRE(s.crossings.size() >= 20);
+    REQUIRE(s.peaks.size() >= 20);
+    const double closed_form = 2.0 * std::numbers::pi / mechsim::engine::test::pendulum_omega(p);
+    const double initial = p.length * std::sin(0.02);
+    std::printf("B2 tier rope pendulum at 1 ms: period %.9f s against T_N %.9f s (%.3e), amplitude after 20 periods "
+                "%.9e m of %.9e m (%.3e)\n",
+                swing_period(s), closed_form, swing_period(s) / closed_form - 1.0, s.peaks[19], initial,
+                s.peaks[19] / initial - 1.0);
+    CHECK(std::abs(swing_period(s) / closed_form - 1.0) <= 1e-3);
+    CHECK(std::abs(s.peaks[19] / initial - 1.0) <= 1e-3);
+}
+
+TEST_CASE("second_order: the taut rope pendulum's period error falls by 4 per halving, leading term x^2 / 8",
+          "[ENG-047][ENG-055][reference]") {
+    // Generalized-alpha's relative period error per mode at rho_inf 0.5: (1/12 + 3 (1 - rho)^2 / (8 (1 + rho)^2)) x^2 =
+    // (1/12 + 1/24) x^2 = x^2 / 8, x = omega h. The taut rope keeps the swing in the smooth class, so the measured
+    // period P(h) = P_0 (1 + x^2 / 8 + O(x^4)): its differences fall by 4 per halving (asserted 3.5 to 4.5: the next
+    // term is O(x^4), the crossing interpolation O(x^3 h)), and the Richardson estimate P_0 = P(h / 4) - (P(h / 2) -
+    // P(h / 4)) / 3 gives the 1 ms error (P(1 ms) - P_0) / P_0 against x^2 / 8 within 10 percent.
+    // Measured at ACC-037's rope mass (m_r / M = 0.05, as B2) and at a negligible one (1e-4): the order is asserted on
+    // both, the x^2 / 8 coefficient on the near point mass, where the swing is the chain's one slow mode; at 0.05 the
+    // coefficient is printed and reported (docs/spec/eng.md, U24: open).
+    for (const double ratio : {0.05, 1e-4}) {
+        const mechsim::engine::test::RopePendulum p = mechsim::engine::test::rope_pendulum(4, 1.0, ratio, 0.02, 0.0);
+        std::vector<double> periods;
+        for (const double step : {1e-3, 5e-4, 2.5e-4}) {
+            periods.push_back(swing_period(tier_rope_swing(p, step, 5.5)));
+        }
+        const double first = periods[0] - periods[1];
+        const double second = periods[1] - periods[2];
+        const double limit = periods[2] - second / 3.0;
+        const double x = 2.0 * std::numbers::pi / limit * 1e-3;
+        const double leading = (periods[0] - limit) / limit;
+        std::printf("B3 m_r / M %g: periods %.12f %.12f %.12f s, differences %.4e %.4e (ratio %.4f), 1 ms error %.4e "
+                    "against x^2 / 8 = %.4e (%.4f)\n",
+                    ratio, periods[0], periods[1], periods[2], first, second, first / second, leading, x * x / 8.0,
+                    leading / (x * x / 8.0));
+        CHECK(first / second >= 3.5);
+        CHECK(first / second <= 4.5);
+        if (ratio < 1e-3) {
+            CHECK(std::abs(leading / (x * x / 8.0) - 1.0) <= 0.1);
+        }
+    }
 }

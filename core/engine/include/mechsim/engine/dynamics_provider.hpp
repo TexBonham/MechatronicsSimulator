@@ -25,7 +25,8 @@ struct BilateralRows {
 // always in it. Along every active row the position is backward Euler's q_n + h v_{n+1} (the mass-metric projection P
 // over the whole set, brief M4-E12b-fix). Rows are in the step frame (DynamicsProvider::step_frame). An active row with
 // exact_position >= 0 sets q[exact_position] and v[exact_velocity] to the values its law gives in exact arithmetic (a
-// limit landing on its bound).
+// limit landing on its bound). A one-sided row with a finite upper bound (E10's stop row, brief M4-E12b2 Part C) has
+// 0 <= y <= upper: at the bound the impulse is fixed at upper and the row's rate is free (u <= b), no exact values.
 struct UnilateralRows {
     Eigen::MatrixXd jacobian;                  // m x nv
     Eigen::VectorXd compliance;                // c, impulse to rate: s/kg or s/(kg m^2)
@@ -40,6 +41,7 @@ struct UnilateralRows {
     std::vector<Eigen::Index> exact_velocity;  // v index or -1
     Eigen::VectorXd exact_rate;
     std::vector<std::string> names;            // the element, for errors
+    Eigen::VectorXd upper;                     // impulse cap per row, +inf for none; empty: no row is capped
 
     [[nodiscard]] Eigen::Index size() const { return static_cast<Eigen::Index>(keys.size()); }
 };
@@ -163,6 +165,10 @@ public:
     // The accepted pass's active unilateral rows, their impulses and the end velocity, for the provider's outputs.
     virtual void record_unilateral(const UnilateralRows& /*rows*/, const Eigen::VectorXd& /*impulse*/,
                                    const Eigen::VectorXd& /*v_end*/, double /*h*/) const {}
+
+    // Brief M4-E12b2: true when an element's class (smooth or a unilateral row) at this step's start differs from
+    // the class it had in the previous step's last solve; the tier then takes the start rule's a. Default: never.
+    [[nodiscard]] virtual bool smooth_class_changed(const State& /*start*/) const { return false; }
 
     // True when state is the static equilibrium the provider's static start produced (ENG-054); the tier then
     // starts from the smooth balance a_0 = M^-1 (f - c) instead of the filtered start.
