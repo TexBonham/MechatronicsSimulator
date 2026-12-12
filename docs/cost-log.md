@@ -85,3 +85,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K4b review fixes (`m4-k4b.md`; 9359f2c, d74d380) | firmware-builder (fresh, Opus) | 332K | 122 calls |
 | 2026-12-12 | K4b re-review: accept with fixes, one new major (the policy never rests) | Fable review | 174K | 24 calls |
 | 2026-12-12 | K4c brief (`round-07/m4-k4c.md`) | inline | ~8K | fresh writer |
+| 2026-12-12 | R3: emulated mode in CI, client patch 0002, the R2 reviews' R3 items (78b0a5c) | module-writer (Opus) | 286K | 112 calls |
+| 2026-12-12 | R3 review brief (`round-07/review-m4-r3.md`) | inline | ~6K | |
