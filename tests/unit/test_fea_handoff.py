@@ -392,7 +392,7 @@ def test_the_g15_export_has_one_entry_per_joint_and_mount_of_the_design(tmp_path
 
 # ===== FEA result import =================================================
 #
-# The reference cantilever (designs/cantilever_beam, open second moment bound to its default b^4 / 12): E = 205 GPa,
+# The reference cantilever (designs/cantilever_beam, second moment b^4 / 12): E = 205 GPa,
 # rho = 7850 kg/m^3 (the build's member section), A = 1e-4 m^2, I = 8.3333e-10 m^4, L = 1 m, N = 8 segments,
 # clamped-free. The FEA file carries the closed forms of the continuous beam under a tip load P = 10 N:
 #   deflection d = P L^3 / (3 E I), frequency f = (1.8751^2 / (2 pi)) sqrt(E I / (rho A L^4)).
@@ -434,7 +434,7 @@ def _chain_omega(segments: int) -> float:
 def _cantilever(tmp_path: Path) -> Path:
     text = (ROOT / "designs" / "cantilever_beam" / "design.yaml").read_text(encoding="utf-8")
     path = tmp_path / "design.yaml"
-    _write(path, text.replace("${bar_second_moment}", "8.333333333333334e-10 m**4"))
+    _write(path, text)
     return path
 
 
@@ -542,8 +542,10 @@ OPEN_CALIBRATION = """  - name: bar_calibration
             "member 'bar' is not flexible in",
         ),
         (
-            lambda text: text.replace("open_parameters:\n", "open_parameters:\n" + OPEN_CALIBRATION).replace(
-                "      supports:", "      calibration: ${bar_calibration}\n      supports:"
+            lambda text: (
+                text.replace("status: release\n", "status: draft\n")
+                .replace("environment:\n", "open_parameters:\n" + OPEN_CALIBRATION + "environment:\n", 1)
+                .replace("      supports:", "      calibration: ${bar_calibration}\n      supports:")
             ),
             "bar",
             r"open calibration \$\{bar_calibration\}",

@@ -789,31 +789,26 @@ TEST_CASE("second_order: a free body's configuration on the tier: exact straight
 }
 
 TEST_CASE("second_order: a free spinning body's speed on the tier and on the default tier", "[ENG-055][ENG-003][reference]") {
-    // Briefs M4-E12a2 (finding 1, for the record) and M4-E12b-fix. The default tier advances the body-frame velocity
-    // with the explicit bias: v_{n+1} = v_n - h omega x v_n, normal to v_n, so |v_{n+1}| = sqrt(1 + x^2) |v_n| exactly:
-    // after N steps (1 + x^2)^(N / 2) (x = omega h; 1.0513 at 10 rad/s, 1 ms, 1 s), asserted within 1 percent of the
-    // growth. The tier carries the linear velocity in the step frame, where it is constant (a = 0, test above), and
-    // v_{n+1} = B_e^T w with B_e orthogonal: |v_N| = |v_0| to rounding (1000 steps: asserted 1e-12). Before the step
-    // frame the body-twist maps gave 1 - x^2 / 18 + N x^4 / 4 (-3.06e-6).
+    // Briefs M4-E12a2 (finding 1, for the record), M4-E12b-fix and M4-E15 (ENG-011). The default tier carries the
+    // body-frame velocity to the end frame by the exact rotation, v_{n+1} = exp(-omega^ h) v_n force-free, so the speed
+    // is constant to round-off, asserted within 1e-12 (before M4-E15 the explicit bias gave sqrt(1 + x^2) per step,
+    // (1 + x^2)^(N / 2) = 1.0513 at 10 rad/s, 1 ms, 1 s). The tier carries the linear velocity in the step frame, where
+    // it is constant (a = 0, test above), and v_{n+1} = B_e^T w with B_e orthogonal: |v_N| = |v_0| to rounding (1000
+    // steps: asserted 1e-12). Before the step frame the tier's body-twist maps gave 1 - x^2 / 18 + N x^4 / 4 (-3.06e-6).
     const MultibodyModel model = spinning_body();
     const MultibodyProvider shape(model);
     const double duration = 1.0;
-    const double x = spin * h;
-    const double steps = std::round(duration / h);
     GeneralizedAlpha tier(tier_config());
     const State tier_end = run_steps(model, spinning_start(shape), tier, duration);
     SemiImplicitEuler euler(StepConfig{});
     const State euler_end = run_steps(model, spinning_start(shape), euler, duration);
     const double tier_ratio = tier_end.v.tail<3>().norm() / drift_speed;
     const double euler_ratio = euler_end.v.tail<3>().norm() / drift_speed;
-    const double euler_expected = std::pow(1.0 + (x * x), steps / 2.0);
     WARN("ENG-055 free spinning body, 1 s at 1 ms: tier speed ratio less one " << tier_ratio - 1.0
                                                                                  << " (closed form 0), default tier "
-                                                                                 << euler_ratio - 1.0
-                                                                                 << " (closed form (1 + x^2)^(N / 2) - 1 = "
-                                                                                 << euler_expected - 1.0 << ")");
+                                                                                 << euler_ratio - 1.0 << " (exact: 0)");
     CHECK(std::abs(tier_ratio - 1.0) <= 1e-12);
-    CHECK(std::abs((euler_ratio - 1.0) / (euler_expected - 1.0) - 1.0) <= 0.01);
+    CHECK(std::abs(euler_ratio - 1.0) <= 1e-12);
 }
 
 TEST_CASE("second_order: distance-row pendulum with the bob on a free joint: period, amplitude, energy over 100 periods",

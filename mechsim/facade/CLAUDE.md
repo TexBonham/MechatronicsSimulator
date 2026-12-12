@@ -8,7 +8,7 @@ runner, recorder, scoring and viewer.
 |---|---|
 | `protocol.py` | Message models (below) |
 | `service.py` | `Facade(services, runs_dir)`, `FacadeServices(runner, reader, designs_root, live, files_root)` (= the CLI's `CliServices`), `default_services()` (archive reader always; runner and live wiring when the core extension imports), `FacadeError(code, message, requirement_id, field)`, result models |
-| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case |
+| `files.py` | `file_kind`, `kind_of_text`, `validate_file` (moved from the CLI; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case; `confine(root, path, resolve)`: `path` (relative to the resolved `root` unless absolute) resolved by `resolve`, or `None` when outside `root`: under another anchor (Windows drive, share, drive-relative `a:x`), or `resolve` raising `OSError`; never raises (FAC-017, FAC-021, FAC-022; `_inside` maps `None` to `validation_failed`) |
 | `decimate.py` | `decimate(times, t_start, t_end, points) -> indices`, `bucket_select`, `bucket_of`, `window` |
 | `live.py` | `LiveWiring` protocol (`driver(on_row)`, `view(recording, build)`), `LiveDriver` (wraps the run's driver, mirrors rows into its own `Recorder`, subscription emits progress and batches every `CHUNK_ROWS` = 2048 rows and at the end), `Subscription`, `Batch`, `RunListener` |
 | `core_wiring.py` | `CoreLiveWiring`: `CoreDriver(subscribers=...)` rows as `TickRecord`, `record.reader.RecordingView` + `Kinematics.of` for partial recordings; imported only when the core is built |
@@ -45,7 +45,7 @@ runner, recorder, scoring and viewer.
 | `list_runs` | `list_runs()`: `RunList` of `<runs_dir>/*.h5` by run id plus open replays (`open`), sorted (ruling 22) |
 | `subscribe_series` | open replay: `ok` then one batch; otherwise held for the next run of that run id on the connection |
 | `events`, `timeline`, `geometry`, `value_at`, `probe`, `member_stress`, `swing_angle`, `read_file`, `write_file`, `integrity_results`, `load_case` | same-named methods |
-| `import_urdf` (`urdf`, `out`, `material`, `process`), `fea_import` (`result`, `design`) | `import_urdf`, `fea_import` (brief M4-G) |
+| `import_urdf` (`urdf`, `out`, `material`, `process`), `fea_import` (`result`, `design`) | `import_urdf`, `fea_import` |
 
 Static route (M2-F2, VIE-012): `process_request` answers a request without `Upgrade: websocket` from `web/` (`/` is
 `index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; `/favicon.ico` an empty 204 (M4-W); else 404; `..`, `.`, empty segments, `:`, backslash,
@@ -87,7 +87,7 @@ Envelope: `version`, `message_id`, `kind`, `payload`.
 
 | Group | Kinds |
 |---|---|
-| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (M2-X5, ruling 22); M2-F1: `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`) (brief R), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`); M4-G: `import_urdf` (`urdf`, `out`, optional `material`, optional `process` machined/molded/extrusion), `fea_import` (`result`, `design`) |
+| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (M2-X5, ruling 22); M2-F1: `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`); M4-G: `import_urdf` (`urdf`, `out`, optional `material`, optional `process` machined/molded/extrusion), `fea_import` (`result`, `design`) |
 | Responses | `ok` (`request_id`, `result`), `error` (`request_id` or null, `code`, `message`, `requirement_id`) |
 | Events | `run_progress`, `run_ended` (`reason`, + `integrity_halt`), `tick_batch`, `timeline_event` (`category`, `label`) |
 
@@ -108,23 +108,23 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
   per import kind)
 - Invariant: `tests/invariant/test_fac_stubs.py` (clients import only the facade)
 - Browser client and static route: `tests/unit/test_web_client.py` (ruling 21: no browser); in a headless Chromium:
-  `tests/acceptance/test_web_client_browser.py` (marker `browser`, CI job `python-browser`, brief M4-W)
+  `tests/acceptance/test_web_client_browser.py` (marker `browser`, CI job `python-browser`)
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Base models | protocol.py | 54 |
-| Request payloads | protocol.py | 72 |
-| Response payloads | protocol.py | 192 |
-| Event payloads | protocol.py | 211 |
-| Messages | protocol.py | 269 |
-| Schema | protocol.py | 484 |
+| Base models | protocol.py | 55 |
+| Request payloads | protocol.py | 73 |
+| Response payloads | protocol.py | 193 |
+| Event payloads | protocol.py | 212 |
+| Messages | protocol.py | 270 |
+| Schema | protocol.py | 485 |
 | Frames and messages | server.py | 89 |
 | Listener and connections | server.py | 196 |
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 115 |
-| Helpers | service.py | 423 |
-| Facade | service.py | 531 |
+| Result models | service.py | 138 |
+| Helpers | service.py | 446 |
+| Facade | service.py | 560 |

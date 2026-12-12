@@ -59,7 +59,7 @@ Strength axes model for printed parts is owed by the owner (cos^2 blend placehol
 
 | Section | File | Line |
 |---|---|---|
-| Spreads | schema.py | 66 |
-| Fatigue | schema.py | 183 |
-| Processes | schema.py | 206 |
-| Material | schema.py | 256 |
+| Spreads | schema.py | 67 |
+| Fatigue | schema.py | 184 |
+| Processes | schema.py | 207 |
+| Material | schema.py | 257 |

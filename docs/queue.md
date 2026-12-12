@@ -4,7 +4,10 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
-Round 6 (milestone 4, first of two rounds) in flight on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
+Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confirmations; report below, "Round 6 gate
+report"); the round close and the PR to main wait for the owner (Next, item 1). Round 7 starts after that PR merges.
+
+Round 6 (milestone 4, first of two rounds) ran on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
 d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
 `docs/briefs/round-06/plan.md` (signed off 2026-12-08: milestone 4 over rounds 6 and 7; the owner's ten rulings are
 in it; push permission for `round/**` and `wip/**`; no usage limit; implementation in cloud sessions with testing
@@ -30,25 +33,48 @@ integration fixes (the tier 2 test documents' `rope_payloads` key; the traceabil
 min, g++ 50 min. Landing 3 (2026-12-09 04:25 UTC: `wip/06-land3` verified at 4caca24 by all
 three workflows, every job green, the new `python-browser` job among them): B3 with B3b and B3c (the clearance
 design rule, INT-016; B2's five minors), W (the browser client driven by Chromium against `mechsim serve`, 20
-tests; the pause readout and favicon fixes; INV-020 pins four jobs). Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
+tests; the pause readout and favicon fixes; INV-020 pins four jobs). Landing 4 (5f3f5e6, 2026-12-09 13:20 UTC: `wip/06-land4` verified at 79f1e3e
+by all three workflows, every job green): Y with Yb and Yc (the Python slow path, LIB-009, KER-019, SIG-030;
+signal-layer tier additivity, SIG-031; `signals.slow_path`), E12a with E12a2 (the generalized-alpha tier, smooth
+part, ENG-055: the scheme, bilateral rows, Free joints by the SE(3) exponential; refuses every other element by
+name), C4 with C4b and C4c (the carried-load check over the travel and through the moment channel, ENG-052), E14
+with E14b and E14c (the face-contact manifold for boxes and hulls, ENG-016; contact friction with a frozen rate,
+ENG-020; hulls capped at 64 vertices), E11 with E11b to E11e (the static start, ENG-054, TST-048: an opt-in
+option, landed with its measured range and limits stated, ruling 34), and three integration fixes (two test
+expectations; a compiler-dependent EPA test). Landing 5 (f8756df, 2026-12-09 17:05 UTC: `wip/06-land5` verified at 0f345fa by all three workflows,
+every job green): E15 with E15b (a consistent Free-joint update on the default tier, ENG-011: the linear velocity
+transported by the step's rotation, the position moved with the end rotation; shipped statuses unchanged), E11f
+with E11g (the static start's neutrality in the constrained tangent, ENG-054: G16 from 1 to 20 kg in 9 to 14
+solves with the undriven axes unmoved; fit for X1 at the rated and overload loads). Landing 6 (589f5cd, 2026-12-09 20:35 UTC: `wip/06-land6` verified at 561432e by all three workflows,
+every job green): E13 with E13b and E13c (air drag, ENG-053, DES-048, DES-049, BLD-042, TST-050; every default
+coefficient, Reynolds range and the rope diameter labelled placeholder, not sourced), M1 with M1b (line endings
+in every file writer through one helper, INV-021; the `long` label rule, TST-049; the I6 tolerance's derivation),
+A3 with A3b and A3c (ADR 0019, the Renode transport, Proposed), and two integration fixes. Landing 7 (2026-12-09 21:25 UTC: `wip/06-land7` verified at 4f1130b by all three workflows, every job
+green): P2b with P2c (the default tier's step cost: kinematics, rows and H memoised per state, factorisations
+reused when their matrix is unchanged, the adapter forwarding the factored solve; G3's step 4.69 M to 3.13 M
+instructions, recordings byte-identical; three slow tests labelled `long`). Reports filed since: B4, `report-g16-light.md`. Reports filed: S, T, P1. Measured on the new CI at 6518ef0: Python fast tier 10 min (Linux) and 7 min
 (Windows), long tier 47 min, Windows C++ on the short path 14 min, clang 35 min, g++ 43 min.
 
-In flight (2026-12-09 09:40 UTC): E11 with E11b to E11d (static start, wip/06-e11 2ecc44b: Newton on the full
-tangent converges on G16 from 1 to 20 kg in 14 to 32 solves; final re-review: accept with fixes, one major, a
-regression: the symmetrised tangent slides the undriven x and y axes by micrometres; fix round E11e running);
-accepted and waiting for the fourth integration head: Y with Yb and Yc (wip/06-y a9dab8e), E12a with E12a2
-(wip/06-e12 11e8af4), C4 with C4b and C4c (wip/06-c4 fbd1275); E14 with E14b (wip/06-e14 df9c2ba: the frozen-rate
-contact friction; G16 at 0.05 to 1 kg passes; re-review: accept with fixes; three small fixes running as E14c).
-Briefs written for the next wave, cut from the fourth integration head: E15 (the default tier's Free-joint
-update, ruling 33) and E12b (unilateral elements on the tier). The container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
-branches survived, background runs did not. Briefs written, not dispatched: E12a (second-order tier, smooth part;
-after E11), C4 (carried-load check over the travel and the moment channel; after E11), Y (Python slow path; after
-E11, shares `mechsim/testing/schema.py`), E13 (air drag; after E11 and B1), M1 (line endings in every file writer,
-I6's tolerance minor, contract lines; after E11 and Y). Not yet written: E12b (unilateral elements, ropes and E10's
-loss on the tier), E12c (adapter, run configuration, approximation lines, suite references), P2b (engine step reuse:
-E10's re-solve fires on 51.7 percent of G3's steps; P2a's minors; three slow tests still unlabelled for Windows
-debug: `physics_native` "drive vanishing at ten substeps" and two `integrity_tests`), X1, a tip-over tilt-angle form
-(report B4). Coordinator's lesson of record: after any edit on an integration head, run `python3
+Landing 8 (2026-12-10 00:10 UTC, f2f9ecd; wip/06-land8 df7687b, all nine CI jobs green): E16 with E16b (a carried
+couple split by the lever rule between the stations X_m = m l; integrity's carried-moment reads from the nearest
+clean samples each side of the foot in both tiers; rulings 42, 43). Landing 9 (2026-12-10, bc1ab0f; wip/06-x1 ffd5514, all nine CI jobs
+green, the round head differs from it only in docs): the X1 series (X1a, X1a2, X1b 245caa7, the review's spec fixes
+3b34e62, three stale unit expectations ffd5514): every gantry case on the static start from 2 ms, air, the 3 cm
+hang point, release reference designs, G15 on the continuum's peak (ruling 44), the mirror case, ACC-045 converted,
+the baseline regenerated whole (30 entries moved, no status change). Coordinator's lesson: a brief that edits a
+shipped design runs the whole unit tier once (three unit tests read the gantry design; the filtered runs missed
+them). In flight: the round 6 gate (briefs `gate-*.md`, `review-round6-gate.md`, `evidence-criteria-3-4.md`). E12b with three fix
+rounds (wip/06-e12b 980607f, pushed, PARKED: the tier's step frame for Free joints, positions over every active row,
+the bias re-evaluated at the coupled end state on steps with an active row, the active set re-read after that
+correction, the coupled factors reused; reviewed through 83c44cb, the last round unreviewed; about 5 times the
+default tier's step cost with contacts active; one test red on purpose, U10, and one case without an upper bound at
+1 ms: both wait for the owner, rulings 38 and 39; the branch does not land and E12b2 and E12c do not start before
+they are ruled). Owed small items, for a follow-up: a closed-form sphere-drop oracle for the contact entry energy
+(E15b re-review); the stepper reading a pose change without motion as speed (ruling 37); a cylinder-cap manifold;
+the static start on side-loaded ropes; `-ffp-contract=off` stated as a compile option; the transmission tiers on the
+builder side (ruling 27); a tip-over tilt-angle form (report B4); the line-ending sweep of test fixtures (M1). The
+container restarted four times (about 23:15, 00:50, 02:27 and 04:31 UTC; running writers are resumed); files and
+branches survived, background runs did not. Coordinator's lesson of record: after any edit on an integration head, run `python3
 tools/traceability.py` and the C++ tests of the package touched before pushing (landing 2 lost two CI cycles to
 that).
 
@@ -126,6 +152,61 @@ that head, with `docs/human-test.md` as the instructions; its findings feed the 
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 
+## Round 6 gate report (coordinator, 2026-12-10)
+
+Fable gate review at b2c308b (code of ffd5514, all nine CI jobs green; `docs/briefs/round-06/review-round6-gate.md`,
+inputs in `gate-inputs.md`, criteria 3 and 4 in `evidence-criteria-3-4.md`): **pass with owner confirmations**, no
+code blocker. Reference tier: 73 of 73 labelled C++ tests on both compilers, debug-sanitize and release, Python
+reference 168 passed; printed values in the inputs. Opus invariant audit of the whole round (373 files): no blocker,
+every invariant holds on what was checked. The review's three documentation fixes before the PR were applied
+(16cc0ab: ENG-003 names the engine's step configuration, the run configuration's field is E12c's; the milestones M4
+row: criteria 3 and 4 rewritten as analytical checks, drag does not settle G12; the evidence table's URDF row and its
+"not shown" list).
+
+Scope: done: URDF import, FEA handoff, integrity (INT-013 to 018, 038, 029, 030), the close-out, the Python slow
+path, E9 proper (ENG-056), the static start (ENG-054), air drag (ENG-053), step performance, and the unplanned E14
+(face-contact manifold), E15 (consistent Free update), E16 (the carried couple's share), C4 (carried-load check).
+Partly done: the second-order tier is E12a only, engine-level (refuses contacts, limits, ropes, drag, friction,
+efficiency loss and carried joints); plan ruling 5's "used by the rope, belt and drag cases" is not delivered. The
+gantry after X1: all 16 cases static from 2 ms; G15 rail_y on the continuum's peak, +1.15 % of its 2 % band (a
+first-order node term, ruling 44); baseline 99 entries, 97 pass, 2 fail (G12's settle times); the 3 cm hang point
+removes every frame-payload contact, so no shipped case exercises the rub any more (unit and reference tests do).
+
+Round 7 carry: E12b, E12b2, E12c (ENG-055 and PHY-038 stubs; rulings 38, 39); ACC-026 (K4), ACC-038 and SIG-033 at
+900 rpm (ruling 37); DES-052, DES-053, LIB-036, CTL-008, 009, 010, 015, 016, 017, 019, 022; STEP (DES-017 to 020,
+022's STEP half, 023, LIB-028) on the owner's decision; ruling 43's stub narrowing; INV-004 and INV-014 (run-twice on
+every design); small items: cylinder-cap manifold, static start on side-loaded ropes, tip-over tilt form, fixture
+line-ending sweep, builder-side tier additivity (ruling 27), `mechsim/builder/drag.py:41`'s TypeError, the two
+untagged reference tests, the invariant-tier staleness checks for `fea_result.json`, `integrity.json` and
+`integrity.yaml`, an `xdist_group` mark in place of the fixture-name grouping (`tests/conftest.py:163`).
+
+### Owner confirmations for the round 6 gate (planned defaults apply until ruled)
+
+- Architecture (changes earlier behaviour): rulings 26 (static start with a held first step), 28 (face-contact
+  manifold), 32 (frozen-rate contact friction; moves every sliding contact), 33 and 36 (the default tier's Free-joint
+  update, rope-payload baselines moved; the explicit gyroscopic term open), 29 and 35 (the tier's Free joints), 42,
+  43, 44 (the couple's share, integrity's reads, G15's target), 12 and 20 (the efficiency re-solve, the 0.05 line), 41
+  (implicit payload drag), 27 (belts rigid with a compliant override). OPEN 38 and 39 block E12b's landing and
+  through it E12c and any use of the tier on contact, rope or drag cases.
+- Contracts and ADRs: ADRs 0017, 0018, 0019 (Proposed); 0017's amendment "onto every active row" (ruling 35, not yet in
+  its text); the ADR 0010 amendment (2026-12-08); the ADR 0015 version sentence; ADR 0016 still Proposed. Engine and
+  protocol: `rope_payloads` without a format bump (ruling 11); `import_urdf`, `fea_import`; `set_weld_gains`. Test and
+  CI rows: INV-020 (four jobs), INV-021, TST-045 to 050. Run configuration: `physics.static_start`,
+  `signals.slow_path`; archive root attributes `physics_static_start`, `signals_slow_path`. Schemas: design
+  `air_density`, `wind`, drag, `bearings`; new `fea_result.json` and `integrity.json`. Proposed tolerances: INT-013,
+  INT-032, INT-034, ACC-038. Waiting: the STM32 part (planned default the H7, report S); STEP (planned default out of
+  both rounds, report T).
+- Gantry team: the hang point and the upright; air density and ambient temperature; every drag coefficient and the
+  rope diameter; the four rule limits (ruling 25); the hook swing limit; anchoring (tip-over -0.0565 m); the x-wheel
+  axial load; G12's limits; the stepper curve's end at 900 rpm; the Simscape and Fusion matching tolerances.
+- Process: rulings 6, 7, 19, 23; the cloud landing practice (W-09 as run: local verification, then all nine CI jobs
+  on the pushed integration head); whether invariant 4 is per platform (the static start promises agreement across
+  platforms within tolerance, not bit identity).
+
+Usage: 159 rows, about 22.7M with the close (archived in `docs/cost-log-archive.md`) against the plan's 9M to 21M, central 14M:
+above the ceiling, mainly the four unplanned engine briefs (about 3.5M) and the E11 series (1.83M against at most
+1.1M); E12 used 1.91M with its unilateral half parked.
+
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
 | # | Question | Ruling | Status |
@@ -163,6 +244,17 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 | 31 | C4 review: the single-mode bound does not bound the coupled radius; a turning parent was sampled at the nodes only (a peak of 1.0044 between nodes at 0.9999 and 0.9988); joints that move the foot without a bounded range were checked at the load position only. | The decision is the sampled coupled radius alone, stated as a guard, not a proof: every load node, both ends, 16 samples per node interval and a golden-section refinement to 1e-6 of the length; a carried joint that can move the foot without a bounded range is sampled over the whole span; several carried joints are sampled independently; no pinned state hash (the bits differ between platforms): identity with the base rests on the untouched step code, the writer's recorded comparison and CI's baselines; the run-time validity record of ENG-052 is the backstop for what the search can miss. | planned default |
 | 32 | E14 and its review: the manifold is correct (400 random pairs against a brute-force overlap polygon to 9e-16) but G16 at 0.05 kg still ended non-finite; the cause is the Coulomb branch of contact friction above the slip speed, explicit along the slip with mu lambda taken at the step's start (mu 0, or a slip speed high enough to keep the implicit branch, runs clean; an end-state active set with the friction unchanged still diverges). | Contact friction takes ENG-014's form at every contact point: an implicit damper mu lambda / max(abs(u_t), v_s) frozen at the step's start rate over the whole tangent plane (brief E14b); dissipative for any end velocity, exact in steady sliding. It moves every sliding contact's bits, planes included: the writer lists the shipped cases' changes for the landing. The face-contact threshold phi / 4 is a convention with a stated force jump at the threshold. Open: a cylinder cap on a box face keeps one point (shipped cylinders: the three motor shafts). | planned default |
 | 33 | E14b and its re-review: a sphere rolling down a slope at 0.97 m/s reads a normal force of 28 N against m g cos a = 9.2 N; the default tier moves a Free joint's position with the start rotation while the velocity lives in the rotating body frame, and a contact must cancel the mismatch each step with a force m omega x v that does not shrink with the step (engine probe: 19.4 mm sideways drift and 0.97 to 1.171 m/s in 1 s of free flight at 19.4 rad/s). | Supersedes ruling 29's "the default tier is not changed": this is a defect, fixed on the default tier in brief E15 (the velocity transported by the step's rotation, the position moved with the end rotation and end velocity; the SE(3) exponential alone leaves half the force). Every baseline with a moving Free body (every rope-hung payload) moves; E15 lists the shipped cases' changes and X1's regeneration absorbs them. E12b checks the same oracle on the tier. Also from the re-review: a cylinder cap on a box face needs its own manifold brief (not urgent for the shipped shafts); hull face building is capped by vertex count with an error; the one-point threshold weight is considered and not taken. | planned default; the owner may overrule (baselines move) |
+| 34 | E11 after five fix rounds (review of e948f3b): the Newton solve is real, but the rule that keeps force-free coordinates still is a proxy; on G16 it takes 176 solves at the rated load, errors at 7 kg, and the y axis moves 0.24 micrometres. | The static start lands in landing 4 as the opt-in option it is, with the measured range and limits stated in ENG-054 (the row's claim of 1 to 20 kg was the previous commit's measurement and is corrected on the integration head); no shipped case requests it, and X1 does not switch the gantry to it before brief E11f lands (neutrality judged per iterate in the null space of the active rows: reduce the tangent with Z spanning null(J), eigen-decompose, a direction within the measured difference noise takes no step or is the unsupported error). | planned default |
+| 35 | E12b review (ceb2915: accept with fixes, do not land until green): on the tier a Free body's linear velocity mixes frames within a step (a resting sphere spinning at 50 rad/s gains h omega g t / 6 = 0.0245 m/s in 0.3 s; the rolling sphere is 1.5 to 14.5 percent fast; a tumbling box gains 1.2e-5 of its energy in free flight), and a friction-held body drifts in position by -h a / 2 per step because only normal rows take the backward Euler position. | Fix round E12b-fix: a Free joint's linear velocity is carried in the step frame (the body frame at t_n) for the whole step, with the transport term added to the force and one configuration update from q_n (the reviewer's working script, second order kept); the position projection runs over every active row, friction rows included. The second is an amendment to ADR 0017's "Coupled solve" row ("onto the active normals" becomes "onto every active row") for the owner. Oracle 10's bound is the default tier's tail on the same fixture, not 1e-5. | planned default; the ADR amendment is the owner's |
+| 36 | E15 and its review (717bc2f: accept with fixes): the default tier's Free update is fixed (free flight at 19.4 rad/s: 19.37 mm and +20.7 percent in speed before, 1.2e-15 m and 2.1e-14 after; the rolling sphere 28 N at 0.97 m/s and 209.7 N at 3.16 m/s before against m g cos a = 9.2 N, 1.4e-5 relative after); shipped statuses unchanged, G3 byte-identical, criteria moving in the sixth to ninth digit. One test of E14b's is phase-dependent (it counts a contact spring's energy at the entry step). The angular part keeps its explicit gyroscopic term. | Fix round E15b: the tumbling tests bound each step's rise by the entered points' spring energy and assert the mechanical energy alone never exceeds its start; the transport is kept out of the bias (no extra factorisation); the Free root's recorded reaction is formed before the carry. Open for the owner: the explicit gyroscopic torque gains (1/2) h^2 g^T I^-1 g per step (1.25 percent a second on a tumbling box; divergent at 411 rad/s and 1 ms): the second-order tier is the remedy; an implicit gyroscopic term on the default tier would be its own brief. | planned default; the gyroscopic item is the owner's |
+| 37 | E11f and its review (87cb724: accept with minor fixes; fit for X1 at the gantry's rated and overload loads): neutrality is judged per iterate in the null space of the active rows, block by block in dependency order; G16 from 1 to 20 kg converges in 9 to 14 solves with the undriven axes and shafts exactly unmoved and the x and y belts at round-off; the boom and link solve. Above the rated load the first tick after the solve shows a drop in the lift belt (0.9 percent at 10 kg) that is the stepper model reading the held-to-solved jump of the shaft as a speed, not the solve. | Closes ruling 34's limits once E11g's four minors land (an SVD for the neutrality test, the threshold's meaning stated, bit identity promised per platform, the stepper limit stated). X1 may switch gantry cases to the static start at the rated and overload loads. Open for the signal layer: the stepper taking its rate from the difference of shaft angles sees a pose change without motion as speed; a note for X1 and a later brief. | planned default |
+| 38 | OPEN FOR THE OWNER: oracle 10 of brief E12b (the box held flush against a wall on the tier). The fix brief's two bounds are ill-posed: a two-sided 5 percent band on the rocking tail against the default tier's fails the tier for a lower tail (1.036e-4, 1.059e-4, 2.188e-4 rad/s against 1.044e-4, 1.359e-4, 6.889e-4 at 4.536, 0.5, 0.05 kg); the rotation gap against the vector sum of h omega cannot resolve 1e-9 rad (the default tier's own gap is 2.7e-8 to 2.7e-6 rad). The writer's edit to replacement bounds was blocked by the session's permission check; not worked around; the test is committed red as specified (ee9f14e) and the branch does not land. | The reviewer's independent statement, offered as the replacement: both tiers damp the tail with the same element (the stick-regime friction damper against the contact's restoring moment), so the tail's size is the landing transient's leftover rotation times that rate and no ratio of tails is physical; assert instead the decay rate over [1.8, 2] s within 5 percent of the default tier's (measured 0.504, 0.496, 0.507 1/s against 0.504, 0.493, 0.511), the rate falling monotonically, the tail below v_s / a = 2e-3 rad/s and the per-step energy non-increasing; and for the rotation, the gap against the rotation composed step by step from exp(h omega^) (default tier 3e-18 to 4e-17 rad; tier 1.9e-9, 1.3e-8, 4.4e-7 rad and falling), its growth over [1, 2] s at most 1e-7 rad (the drift before the fix was 3.8e-3 rad). | waiting for the owner |
+| 39 | OPEN FOR THE OWNER, second part: the bound on the tier's residual swing for a light box held by frictionless contact (brief E12b-fix2, 83c44cb). The two-solve rule (the bias re-evaluated at the coupled end state on steps with an active row) removed the wrong tilt (0.052 rad to about 1e-7 rad at 1, 0.5, 0.25 ms). What remains is a pendulum swing about the wall normal, excited by the rule's residual in the landing transient: 3.48e-3, 2.60e-4, 2.45e-5 rad/s at 1, 0.5, 0.25 ms (order 3 or better), decaying 2.8 percent a period (the default tier 3.2 percent: neither damps it away); and an energy rise of 1.84e-12 J per step at 1 ms against a 1.1e-12 J bound (real, falling 370 times to 0.5 ms). The coordinator's bound (within a factor of 2 of the default tier's 3.6e-5 rad/s) compared two artefacts: the exact tail is zero. The writer met it only at 0.25 ms and left 1 ms with an order check alone; no bound was changed after that was found. | The reviewer's proposal: assert the amplitude not growing (3.82e-3 at 1 s, 3.02e-3 at 4 s), the swing's energy below a ruled fraction of the contact's elastic scale K_n delta^2 / 2 (measured 1.1e-6 of it at 1 ms), and order at least 3 in the step. The owner rules the fraction, or asks for the excitation to be removed first. | waiting for the owner |
+| 40 | M1 review (369a97f: accept with minor fixes): two writers were unclassified under ruling 18. | `Facade.write_file` writes the client's text verbatim (the client owns the file's bytes; the facade neither normalises nor preserves, so an LF save over a CRLF design makes it LF); CSV exports are LF like every fresh file (both writers set the csv module's line terminator to a newline; the coordinator's first reading, CRLF by the csv default, was wrong and the writer corrected it from the code). INV-021's scan is the first line and the per-writer unit cases the second; ruling 18's fixtures clause is not enforced in `tests/` (194 of 197 `write_text` calls pass no newline): a later sweep. New rows: INV-021, TST-049. | planned default; INV-021 and TST-049 are new rows for the owner |
+| 41 | E13 review (4e5553a: accept with fixes, three majors): the force law and every oracle were confirmed independently; G3 is byte-identical. The static start refuses a rope under any side load (a wind, or a dead 0.63 N push on the base commit too: the limit is the static start's, not drag's); the builder discarded a payload rope's drag failures and notes; the case payload's drag is implicit; no drag value is sourced; a recorded state hash would differ between compilers. | Fix round E13b: ENG-053 and ENG-054 state the static start's limit and rope drag in a wind under a static start is refused by name; the payload keeps its drag whenever the model states an air density (a payload is a body like any other), made visible by a report line and controllable by an explicit form in the case; `wind` without an air density is a build error; every default coefficient, Reynolds range and the rope diameter is labelled "placeholder, not sourced", with candidate sources listed for the gantry team as not read; the hash is replaced by a side-by-side comparison. Owed, its own brief under E11: the static start on side-loaded stiff ropes. | planned default; the payload's implicit drag is the owner's |
+| 42 | X1a2 and its re-review: G15's deflection is continuous in the carried foot's position (the hinges sit at (j + 1/2) l; the first review misplaced them), but ENG-052 puts a carried couple's share w_k C on the segment after node k, so the couple enters about half a segment past the foot: on rail_y with the payload hung 3 cm off the joint the engine reads 5.0864e-5 m, 4.0 percent below the same chain with the couple in the foot's own segment and 2.7 percent below the continuum, and a mirrored hang point gives 5.458e-5 m against 5.089e-5 m. | Fix the engine, do not record the bias as G15's target: brief E16 gives the couple a share that is continuous in s, mirror-symmetric and convergent to the continuum, with the force's lever rule unchanged; G15's target stays the continuum's closed form within its 2 percent band. X1b holds G15's rail_y entry out of the baseline until E16 lands. Also from the re-review: one evaluation start for every gantry case (2 ms, before the lift brake's handover at 33 ms, which is judged); ACC-038 stays open (the test checks the stepper model against its own table; it now cites SIG-033); TST-048 to say a later start is only for a named warm-up, never straddling a designed event. | planned default |
+| 43 | E16 with E16b and the re-review (ce2d8d9: accept): the couple is split by the lever rule between the stations X_m = m l; integrity reads the carried moment from the nearest clean samples each side of the foot in both tiers (one sample is off, o = c + 1; lines o - 2, o - 1 and o + 1, o + 2), equal to the continuum to 3e-15 on the reviewer's chain in both half-segments, at a hinge and at a station; the old lower-half line read 0.43 to 0.83 N m off. Two side effects: the longer lines over-read own weight by up to 15 w l^2 / 8 (rail_y 0.0551 N m, 0.13 to 0.94 percent above true, conservative in sagging; rail_x 0.0138 N m, possibly low by that much in its hogging ends, inside the 3 w l^2 line of record); the clamped-root stub bound covers the whole first segment (G8 2.64 to 5.74 N m), since station 0 is the parent. G16 rail_y safety factor 30.294 (before E16) to 30.118. | Land E16 with E16b (landing 8). X1b records G8's rail_x safety factor under the widened stub and G16's governing row (foot, couple, half-segment). Owed, optional: add the known v_0 C back to sample 0 so the root keeps a clean line and the stub narrows again. | planned default |
+| 44 | X1b and its review (245caa7, accept with fixes; 3b34e62 the coordinator's spec fixes): G15's rail_y target is the continuum's peak under own weight, F and C at the foot, 5.2378018e-5 m at 0.25 m (mid-span 5.2287e-5 m); the chain's largest node reads +1.13 % above it, a first-order term (the segment holding the foot tilts by the continuum's slope, 2.21e-5 rad, and the node sits l / 2 from the station, 6.9e-7 m), measured 5.29801e-5 m, +1.150 %, 0.85 % of the band left; the mirror case 2.48e-8 m against a 1.91e-7 m bound (the copy also moves the frame's end posts 6 cm, else BLD-022); the baseline regenerated whole, 99 entries, 30 moved, no status change, each predicted; ACC-045 converted (G1 twice, identical; the seed leg shows only that the seed is recorded, start_x is the sensitivity check). G8's rail_x safety factor 88.01 to 30.81 under E16b's widened root stub (the minimum with the foot at 0.0252 m): conservative, a factor of about 2.9, no verdict near 1.5. | The first-order node term is stated in INT-006 and ENG-052. Round 7 owes ruling 43's narrowing (v_0 C added back to sample 0), since a design near its limit would fail on the stub bound alone. | planned default |
 
 ## Round 5 rulings (owner answers when available; the planned default applies until then)
 
@@ -442,36 +534,17 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. Done 2026-11-18: PR #7 merged to main at d619725 (merge commit). Open: the owner's hands-on test on
-   `wip/06-human-test` (`docs/human-test.md` is the walkthrough); its findings go into the round 6 plan;
-   `round/06-milestone-4` is cut fresh from main after the test's fixes land.
-2. Round 6 and 7 plan (milestone 4): revision 2 in `docs/briefs/round-06/plan.md` carries the owner's rulings of
-   2026-12-08; nothing is dispatched before the owner's dispatch go-ahead. First on go-ahead: wave 0 (S, T, P1, A1, A2),
-   then V. It was assembled from the gate report's carry list and the close-out list below (two-way coupling moved out
-   by M4-6):
-   CAD import and FEA load export; the static start (belts and rails loaded at t = 0, ruling 87) so the evaluation start
-   can go; two-way coupling and the rope-hung payload's effect on the rail (rulings 65, 69, 70); the second-order
-   integrator tier (ruling 21) and E9 proper (the efficiency loss at the step's end rate by one re-solve); I2C and SPI
-   peripheral modes and the Renode transport (round 4 ruling 2, ADR C6); tier 2's buckling collapse and fastener break
-   (ADR 0010); bearing life and the build-time rules (ADR 0009); engine step performance (a 26 s gantry case runs in 80
-   to 110 s; the Windows debug test step, `-LE reference`, took 2 h 18 min on the landing commit against 44 to 84 min
-   on the four pushes before it, so the whole cpp run took 2 h 37 min: profile the unoptimised MSVC tests with it);
-   pytest-xdist for the long tier and the batch feeding the acceptance fixtures (W-08 d) at the first gate.
-3. Close-out list (small, owner's call whether before or inside round 6): SIG-033 stall event raised only on a tick with
-   no commanded microstep (a pull-out while stepping makes no event); SCO-031 `_span_start` at or before the first
-   sample; SCO-032 wording (a driver is required); TST-027 `--write-baseline` drops the baseline's note; the builder's
-   `rigid_members` option (no run selects it; delete or keep); two integrity docstrings naming the bridge
-   (`mechsim/integrity/inputs.py:135`, `checks/deflection.py:3`); the C++ include regex's positive firing case (PHY-011,
-   PHY-026); the run cache's content hash (ruling 97); the HX711 digital output's schema field; the payload's identity as
-   a document field and the two-rope release (ruling 84); ENG-052's moment channel and travel check (ruling 68).
-4. Owed by the gantry team, now with sourced stand-ins (`docs/gantry-team-inputs.md`, every row a value, a source and
-   a "replaceable" flag): the lift belt's overload (55 to 64 N against GT2 6 mm's 26 N working tension; 15 mm covers it);
-   the 17HS19 curve's 60 rpm point read by eye (the sizing result rests on it); the encoder, the rope end fitting, the
-   HX711 filter, stepper damping and max voltage, impact parameters and firmware timing still placeholders; the
-   printed-PETG rails the team named against the aluminium extrusion the suite now runs on; swing damping (G12's settle
-   fails without it); the 2 mm mismatch threshold that drives G10's timing.
-5. Owner confirmations from this close: all given 2026-11-17 (ADR 0004 and 0014 status, Decisions log row 51, ruling
-   73 (b) as amended, rulings 99 (b) and (c), W-08). Milestone 4 rulings M4-1 to M4-9 recorded below the gate report.
+1. The owner: the round 6 close commit (cost rows archived, contract files swept, this queue) and the PR from
+   `round/06-milestone-4` to main (merge commit, never rebase), on the owner's go-ahead; the confirmations above
+   (round 6 gate report), above all rulings 38 and 39 (E12b) and the STM32 part (R1).
+2. Round 7 (plan `docs/briefs/round-06/plan.md`, waves): cut `round/07-milestone-4` fresh from main after the round 6
+   PR merges. Wave 1: K1 (serial bus vocabulary, schema-author) and R1 (chip and target build, firmware-builder Opus,
+   on the H7 unless the owner rules the G474RE) side by side; then K2, K3, K4 (the signal line) with R2 beside them;
+   then R3, the G12 baseline entries after K4, and the milestone 4 gate. Briefs K1 and R1 are the next to write.
+3. On the owner's rulings 38 and 39: E12b's fix (the replacement bounds), its re-review and landing, then E12b2 and
+   E12c (the tier selectable per run, the adapter's run configuration, the approximation lines, the suite references);
+   ENG-003's run-configuration sentence follows E12c.
+4. Owed small items (round 7 or a follow-up): the round 7 carry list in the gate report above.
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 

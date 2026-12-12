@@ -184,10 +184,36 @@ Line through(const std::vector<double>& x, const std::vector<double>& m, std::si
 
 struct Placed {
     double s = 0.0;
-    std::size_t k = 0;
+    std::size_t off = 1;
     double force = 0.0;
     double couple = 0.0;
 };
+
+double station(const std::vector<double>& x, std::size_t m) {
+    const std::size_t last = x.size() - 1;
+    if (m == 0) {
+        return x[0];
+    }
+    if (m + 1 == last) {
+        return x[last];
+    }
+    return 0.5 * (x[m] + x[m + 1]);
+}
+
+// o of beam.py's header: c + 1, the sample the couple's station share leaves off; k + 1 without a couple above the
+// floor.
+std::size_t off_sample(const std::vector<double>& x, double s, std::size_t k, double force, double couple) {
+    const double length = x.back();
+    if (!(std::abs(couple) > couple_floor * std::abs(force) * length)) {
+        return k + 1;
+    }
+    const std::size_t last = x.size() - 1;
+    std::size_t c = 0;
+    while (c + 2 < last && station(x, c + 1) <= s) {
+        ++c;
+    }
+    return c + 1;
+}
 
 kernel::Vec3 cross(const kernel::Vec3& a, const kernel::Vec3& b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
@@ -262,27 +288,37 @@ CarriedReads carried_reads(const kernel::MemberEndLoads& loads, std::span<const 
         while (k + 1 < last && x[k + 1] <= s) {
             ++k;
         }
-        placed.push_back(Placed{s, k, load.force, load.couple});
+        placed.push_back(Placed{s, off_sample(x, s, k, load.force, load.couple), load.force, load.couple});
     }
     std::stable_sort(placed.begin(), placed.end(), [](const Placed& a, const Placed& b) { return a.s < b.s; });
     const bool pinned = member.nodes.value().root == SupportCondition::pinned;
+    std::vector<std::size_t> rest(placed.size(), 0);
+    std::size_t lowest = last + 3;
+    for (std::size_t index = placed.size(); index > 0; --index) {
+        lowest = std::min(lowest, placed[index - 1].off);
+        rest[index - 1] = lowest;
+    }
     std::size_t first = 0;
     while (first < placed.size()) {
         std::size_t final = first;
-        while (final + 1 < placed.size() && placed[final + 1].k - placed[final].k <= 2) {
+        std::size_t low = placed[first].off;
+        std::size_t high = placed[first].off;
+        while (final + 1 < placed.size() && rest[final + 1] < high + 3) {
             ++final;
+            low = std::min(low, placed[final].off);
+            high = std::max(high, placed[final].off);
         }
         const Placed& head = placed[first];
         const Placed& tail = placed[final];
         std::optional<Line> left;
-        if (head.k >= 1) {
-            left = through(x, m, head.k - 1);
+        if (low >= 2) {
+            left = through(x, m, low - 2);
         } else if (pinned) {
             left = Line{0.0, m[0], loads.start.force[1]};
         }
         Line right{member.length, m[last], -loads.end.force[1]};
-        if (tail.k + 3 <= last) {
-            right = through(x, m, tail.k + 2);
+        if (high + 2 <= last) {
+            right = through(x, m, high + 1);
         }
         if (left.has_value()) {
             out.reads.push_back(CarriedMoment{at(left.value(), head.s), head.s});
@@ -300,13 +336,13 @@ CarriedReads carried_reads(const kernel::MemberEndLoads& loads, std::span<const 
             }
             forces += std::abs(load.force);
             couples += std::abs(load.couple);
-            if (load.k == 0) {
+            if (load.off == 1) {
                 stub += std::abs(load.force) * member.segment_length / 8.0 + std::abs(load.couple);
             }
         }
         if (!left.has_value() || size > 2 || (size == 2 && coupled)) {
-            const double a = x[head.k];
-            const double b = x[std::min(tail.k + 2, last)];
+            const double a = x[low - 1];
+            const double b = x[std::min(high + 1, last)];
             double value = forces * (b - a) / 4.0 + couples;
             if (!left.has_value()) {
                 value += stub;

@@ -26,6 +26,7 @@ from mechsim.physics.neutral import (
     Capsule,
     ConvexHull,
     Cylinder,
+    Drag,
     GearPair,
     HingeConstraint,
     LeadScrew,
@@ -59,6 +60,7 @@ SUPPORTED_ELEMENTS: tuple[str, ...] = (
     "transmission.lead_screw",
     "transmission.gear_pair",
     "rope",
+    "drag",
 )
 WORLD_ANCHOR = "world.anchor"
 SLIP_VELOCITY = 1e-4
@@ -114,6 +116,10 @@ def element_kinds(model: PhysicsModel) -> tuple[str, ...]:
     kinds += [f"transmission.{transmission.type}" for transmission in model.transmissions]
     if len(model.ropes) > 0:
         kinds.append("rope")
+    if any(body.drag is not None for body in model.bodies) or any(
+        rope.drag_coefficient is not None for rope in model.ropes
+    ):
+        kinds.append("drag")
     return tuple(dict.fromkeys(kinds))
 
 
@@ -212,7 +218,7 @@ def _joint(body: Body) -> dict[str, Any]:
 
 def _body(body: Body, parent: int) -> dict[str, Any]:
     i = body.inertia
-    return {
+    out: dict[str, Any] = {
         "name": body.name,
         "parent": parent,
         "mass": float(body.mass),
@@ -220,6 +226,52 @@ def _body(body: Body, parent: int) -> dict[str, Any]:
         "inertia": _floats([i.ixx, i.ixy, i.ixz, i.ixy, i.iyy, i.iyz, i.ixz, i.iyz, i.izz]),
         "joint": _joint(body),
     }
+    if body.drag is not None:
+        out["drag"] = _drag(body.drag)
+    return out
+
+
+def _drag(drag: Drag) -> dict[str, Any]:
+    """Engine drag entry (ENG-053): written only for a body with drag data, so a model without drag translates to the
+    document it gave before (invariant 6); the orientation normalised as the joints' are."""
+    norm = math.sqrt(sum(float(value) * float(value) for value in drag.orientation))
+    out: dict[str, Any] = {
+        "shape": drag.shape,
+        "coefficient": float(drag.coefficient),
+        "orientation": [float(value) / norm for value in drag.orientation],
+    }
+    if drag.area is not None:
+        out["area"] = float(drag.area)
+    if drag.radius is not None:
+        out["radius"] = float(drag.radius)
+    if drag.face_areas is not None:
+        out["face_areas"] = _floats(drag.face_areas)
+    if drag.diameter is not None:
+        out["diameter"] = float(drag.diameter)
+    if drag.length is not None:
+        out["length"] = float(drag.length)
+    return out
+
+
+def _drag_lines(model: PhysicsModel) -> list[str]:
+    """One approximation line per element with drag data (SCO-013, ENG-053)."""
+    lines: list[str] = []
+    for body in model.bodies:
+        if body.drag is not None:
+            lines.append(
+                f"air drag on body '{body.name}': F = -(1/2) rho C_d A abs(u) u at the centre of mass, C_d = "
+                f"{float(body.drag.coefficient):.3g} constant ({body.drag.shape}); the magnitude is frozen at the "
+                "step's start (exact for drag alone); a step starting at rest relative to the air applies none "
+                "(ENG-053)"
+            )
+    for rope in model.ropes:
+        if rope.drag_coefficient is not None:
+            lines.append(
+                f"air drag on rope '{rope.name}': each segment a cylinder of diameter {float(rope.diameter or 0.0):.3g}"
+                f" m in cross flow, C_d = {float(rope.drag_coefficient):.3g} constant, half at each end; axial flow "
+                "along the rope neglected (ENG-053)"
+            )
+    return lines
 
 
 def _anchor() -> dict[str, Any]:
@@ -381,8 +433,10 @@ def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: li
         carried = ", ".join(f"'{name}'" for name in member.carries)
         report.append(
             f"lumped member '{member.name}': carries {carried} by load-path coupling (ENG-052, ruling 63): their "
-            "in-plane transverse force and bending moment reach the parent through the member's nodes (lever rule, "
-            "one step lagged); the carried bodies move with the parent and do not ride the deflected member, a "
+            "in-plane transverse force and bending moment reach the parent through the member's nodes, one step "
+            "lagged: the force by the lever rule between the load nodes, the moment by its share between the "
+            "stations (the supports and the segment midpoints), with the lumping error second order in the segment "
+            "length (brief M4-E16); the carried bodies move with the parent and do not ride the deflected member, a "
             "position error equal to the member's deflection at each carried body; their mass (each carried body "
             "and its tree descendants) loads the member's inertia at the foot point for its deflection motion, no "
             "added weight and no rotary inertia (brief M3-E7d, ruling 70 b), its momentum carried as a carriage "
@@ -429,7 +483,7 @@ def _rope(rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, r
     breaking: float | None = None
     if rope.breaking_tension is not None:
         breaking = float(rope.breaking_tension)
-    return {
+    out: dict[str, Any] = {
         "from_body": index.get(rope.from_body, -1),
         "from_point": _floats(rope.from_point),
         "to_body": index.get(rope.to_body, -1),
@@ -443,6 +497,10 @@ def _rope(rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, r
         "attachment_damping": 0.0,
         "attachment_friction": 0.0,
     }
+    if rope.drag_coefficient is not None and rope.diameter is not None:
+        out["drag_coefficient"] = float(rope.drag_coefficient)
+        out["diameter"] = float(rope.diameter)
+    return out
 
 
 def _gravity(model: PhysicsModel) -> float:
@@ -874,6 +932,10 @@ def translate(
         "rope_payloads": sorted(rope_payloads),
         "starts": start_entries,
     }
+    if model.air_density is not None:
+        document["air_density"] = float(model.air_density)
+        document["wind"] = _floats(model.wind)
+        report += _drag_lines(model)
     if substeps > 1:
         document["substeps"] = substeps
     if static_start:

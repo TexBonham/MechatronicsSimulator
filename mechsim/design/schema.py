@@ -46,6 +46,7 @@ from mechsim.library.schema import ROPE_PARAMETERS, SECTION_PARAMETERS, Quantity
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import DATA_DIR, Material, MaterialError, load_material_file
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_fresh
 from mechsim.units import parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "design.json"
@@ -188,6 +189,8 @@ Acceleration = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] 
 Frequency = Annotated[float | OpenValue, BeforeValidator(_quantity("1 / [time]")), _QS]
 Inertia = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] * [length] ** 2")), _QS]
 Area = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] ** 2")), _QS]
+Density = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] / [length] ** 3")), _QS]
+Velocity = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] / [time]")), _QS]
 SecondMomentOfArea = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] ** 4")), _QS]
 Temperature = Annotated[float | OpenValue, BeforeValidator(_quantity("[temperature]")), _QS]
 
@@ -735,6 +738,35 @@ class CatalogPartReference(_Strict):
     part: Name
 
 
+class BodyDrag(_Strict):
+    """Air drag data (DES-049): absent fields are derived by the builder from the body's one primitive shape (BLD-042);
+    an explicit `drag_coefficient` or `reference_area` wins over the shape's. Needs the environment's air density. The
+    default coefficients (sphere 0.47, box 1.05, cylinder 1.2), their Reynolds ranges and the air's kinematic viscosity
+    1.5e-5 m^2/s are proposed, placeholder, not sourced; the owner confirms at the gate (ruling M4-5)."""
+
+    drag_coefficient: Fraction | None = None
+    reference_area: Area | None = None
+
+    @model_validator(mode="after")
+    def _positive(self) -> BodyDrag:
+        _require_positive(self.drag_coefficient, "drag_coefficient")
+        _require_positive(self.reference_area, "reference_area")
+        return self
+
+
+class RopeDrag(_Strict):
+    """Air drag data of a rope (DES-049): each segment in cross flow at the part's diameter (LIB-020); the coefficient
+    defaults per BLD-042 to 1.2 (Reynolds number 1e3 to 2e5, nu 1.5e-5 m^2/s), proposed, placeholder, not sourced;
+    the owner confirms at the gate (ruling M4-5)."""
+
+    drag_coefficient: Fraction | None = None
+
+    @model_validator(mode="after")
+    def _positive(self) -> RopeDrag:
+        _require_positive(self.drag_coefficient, "drag_coefficient")
+        return self
+
+
 class Body(_Strict):
     name: Name
     material: OpenName
@@ -744,6 +776,7 @@ class Body(_Strict):
     catalog_part: CatalogPartReference | None = None
     flexible: FlexibleMember | None = None
     fasteners: list[Fastener] = Field(default_factory=list)
+    drag: BodyDrag | None = None
 
     @model_validator(mode="after")
     def _declared_mass(self) -> Body:
@@ -1032,10 +1065,17 @@ class Environment(_Strict):
     gravity: Annotated[list[Acceleration], Field(min_length=3, max_length=3)]
     ambient_temperature: Temperature
     contact: Contact | None = None
+    air_density: Density | None = Field(
+        default=None, description="air density for drag (DES-048); absent: no drag is modelled"
+    )
+    wind: Annotated[list[Velocity], Field(min_length=3, max_length=3)] | None = Field(
+        default=None, description="uniform wind velocity, world frame (DES-048); absent: still air"
+    )
 
     @model_validator(mode="after")
     def _above_zero(self) -> Environment:
         _require_positive(self.ambient_temperature, "ambient_temperature")
+        _require_positive(self.air_density, "air_density")
         return self
 
 
@@ -1203,6 +1243,7 @@ class Rope(_Strict):
     to_end: RopeEnd = Field(alias="to")
     segments: int = Field(default=8, ge=1, description="lumped chain segment count (ADR 0016)")
     rest_length: Length | None = None
+    drag: RopeDrag | None = None
 
     @model_validator(mode="after")
     def _ends(self) -> Rope:
@@ -1942,7 +1983,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate", type=Path, nargs="*", default=[], help="design files to validate")
     arguments = parser.parse_args(argv)
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     if len(arguments.validate) > 0:
         status = 0

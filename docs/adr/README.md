@@ -15,7 +15,7 @@ Decisions log.
 | [0007](0007-front-end.md) | Browser client over a local service, replaceable by a standalone app | Accepted | R-16, R-17 |
 | [0008](0008-spec-first-and-test-tiers.md) | Spec before code, strict-xfail stubs, traceability, spec maintenance | Accepted | R-18, T1, T2, T3, T4 |
 | [0009](0009-mechanical-integrity-scope.md) | Checks as plugins; v1 check set and milestone placement | Accepted | R-19, R-20 |
-| [0010](0010-mid-run-structural-failure.md) | In-loop detection and modeled consequences of structural failure | Accepted; amended 2026-11-11 (tier 2 split, halt field; round 5 rulings 3, 4, owner confirms at the gate) | R-21 |
+| [0010](0010-mid-run-structural-failure.md) | In-loop detection and modeled consequences of structural failure | Accepted; amended 2026-11-11 (tier 2 split, halt field; round 5 rulings 3, 4, owner confirms at the gate); amended 2026-12-08 (how a fastener break is built and released, brief M4-I6; for the owner) | R-21 |
 | [0011](0011-firmware-and-native-tick-contract.md) | Firmware language, build, polled native tick, HAL placement | Accepted | C1, C2, C3, C4, C5, C6 |
 | [0012](0012-data-conventions.md) | Units, seeding, signal naming, versioning, archives, baselines, tooling | Accepted | L1-L10, D1, D2, D3, D4, R1, R2 |
 | [0013](0013-own-engine-integrator.md) | Own-engine integrator | Accepted; later tier opened by ADR 0017 (2026-12-08) | P2 (own-engine half) |
@@ -24,6 +24,7 @@ Decisions log.
 | [0016](0016-rope-model.md) | Rope model: lumped chain with unilateral tension, slack, length change and snap | Proposed | P4; round 5 ruling 2 |
 | [0017](0017-second-order-integrator-tier.md) | Second-order integrator tier: generalized-alpha for smooth forces and loop rows, backward Euler impulse for unilateral ones, selected per run | Proposed | round 5 ruling 21; M4-6 |
 | [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Proposed | round 4 ruling 2; M4-4 |
+| [0019](0019-renode-transport.md) | Renode transport: External Control C client from a per-run Renode child process, kernel-owned lockstep, pin map, faults, Linux-only CI | Proposed (owner reviews) | C6; M4-3 |
 
 To add an ADR, copy `0000-template.md` to the next free number with a short slug and fill every section. Add a row to
 the table above and a row to the Decisions log in the architecture doc, marking "Changes doc" Yes where the ADR

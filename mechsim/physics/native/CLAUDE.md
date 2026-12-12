@@ -11,7 +11,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | `prepare.prepare_model(model, starts, step, payloads, substeps=1, evaluation_start=0.0, static_start=False) -> NativeArtifacts(model_json, version, report)` | `PreparedModel(model_json, "", version)` |
 | `supported_elements()`, `SUPPORTED_ELEMENTS` | Mirrors `supported_kinds` in `core/physics/native/src/native_adapter.cpp` (test-checked) |
 | `element_kinds(model)` | Kinds present, written as `elements` |
-| `efficiency_damping_lines(model, values)` | One line per transmission in `NativeAdapter.efficiency_damping_record()` (summed loss-energy bound B and loss energy E from the evaluation start, J): a line when B > `EFFICIENCY_LOSS_ERROR_LIMIT` 0.05 E (ENG-056, brief M4-E10 fix round 2); `CoreDriver` appends them at the end of a native run |
+| `efficiency_damping_lines(model, values)` | One line per transmission in `NativeAdapter.efficiency_damping_record()` (summed loss-energy bound B and loss energy E from the evaluation start, J): a line when B > `EFFICIENCY_LOSS_ERROR_LIMIT` 0.05 E (ENG-056); `CoreDriver` appends them at the end of a native run |
 | `driven_mode_lines(model, decays)` | One line per driven joint from the run's largest scheme decay pi x (`NativeAdapter.driven_scheme_decay()`), `mode_text(x)`; `CoreDriver` appends them at the end of a native run (rulings 44, 45) |
 | `steps_before(start, rate, substeps)` | Adapter steps wholly before `start` by the engine's step rule: n = max(0, ceil(start / h - 1e-9)) engine steps, h = den / (num substeps), returned as floor(n / substeps) (PHY-036, ENG-047, ENG-052) |
 | `carried_member_lines(model, values)`, `carried_validity_lines(model, values)` | Per carrying member from `CarriedRecord.values()` (10-tuples): the deflection and lag line; the work, peak force, quasi-static deflection and ratio line against `CARRIED_RATIO_LIMIT` (2.04, = `core.CARRIED_RATIO_LIMIT`), plus the not-valid line from the flagged time when unresolved (ENG-052, PHY-035, ruling 69); the ratio is relative to the own-weight shape over max(windowed base, carried weight's static deflection), from the evaluation start (ruling 74) |
@@ -26,6 +26,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | Key | Content |
 |---|---|
 | `bodies` | Neutral order (index = neutral body = joint = payload index), then `world.anchor` (fixed) when a constraint names the world; joint `type`, placement, axis, per-DOF `stiffness`/`rest` (coordinate joints), `damping`, `friction`, `lower`/`upper` (null = none) in engine order (free: angular then linear); inertia 9 numbers row major |
+| `air_density`, `wind` | Written only when the model states an air density (ENG-053); a body's `drag` {shape, coefficient, orientation (normalised), its shape's fields} and a rope's `drag_coefficient`, `diameter` only with drag data; element kind `drag`; one report line per element with drag |
 | `neutral_bodies` | Count of neutral bodies |
 | `constraints` | Point/hinge, body indices, anchors, axes |
 | `members` | `ends`: cantilever (clamped, free), simply_supported (pinned, roller), clamped (clamped, clamped); others refused; `carried` (neutral body indices of `LumpedMember.carries`) only when present; report: per member the ruling 65 out-of-plane line, per carrying member the ENG-052 approximation line |
@@ -40,7 +41,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Section | File | Line |
 |---|---|---|
-| Joints | translate.py | 146 |
-| Shapes and contacts | translate.py | 247 |
-| Members, ropes and transmissions | translate.py | 329 |
-| Model | translate.py | 707 |
+| Joints | translate.py | 152 |
+| Shapes and contacts | translate.py | 299 |
+| Members, ropes and transmissions | translate.py | 381 |
+| Model | translate.py | 789 |

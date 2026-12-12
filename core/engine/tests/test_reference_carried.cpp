@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdio>
+#include <numbers>
 
 #include "beam_helpers.hpp"
 #include "carried_helpers.hpp"
@@ -255,4 +256,171 @@ TEST_CASE("reference: a carriage crossing a pinned-pinned member slowly follows 
     CHECK(worst_chain <= dynamic);
     CHECK(worst_continuum <= dynamic);
     CHECK(worst_jump <= jump_bound);
+}
+
+namespace {
+
+namespace rail = mechsim::engine::test::couple_rig;
+
+// The continuum's mid-span deflection along -y of a pinned-pinned span (Euler-Bernoulli, x = L / 2): a force F along
+// -y at s (the classic point-load form), a couple C_z at s and the own weight w per length. With G(xi) = xi / 2
+// left of mid-span and (L - xi) / 2 right of it (the deflection at L / 2 per unit kink at xi) and the sagging
+// moment of the couple M_C = C_z xi / L - C_z H(xi - s) (reaction C_z / L at the root, the jump -C_z at s),
+// u_C = (1 / E I) int M_C G = (C_z / E I) (L^2 / 16 - int_s^L G), int_s^L G = (L - s)^2 / 4 for s >= L / 2 and
+// L^2 / 8 - s^2 / 4 below: zero at s = L / 2, -C_z L^2 / (16 E I) at s = 0. The weight 5 w L^4 / (384 E I).
+double continuum_midspan(double force, double couple, double s, double w) {
+    const double length = rail::length;
+    const double x = 0.5 * length;
+    double from_force = 0.0;
+    if (x <= s) {
+        const double b = length - s;
+        from_force = force * b * x * ((length * length) - (b * b) - (x * x)) / (6.0 * length);
+    } else {
+        from_force = force * s * (length - x) * ((length * length) - (s * s) - ((length - x) * (length - x))) /
+                     (6.0 * length);
+    }
+    double tail = (0.125 * length * length) - (0.25 * s * s);
+    if (s >= x) {
+        tail = 0.25 * (length - s) * (length - s);
+    }
+    const double from_couple = couple * ((length * length / 16.0) - tail);
+    const double from_weight = 5.0 * w * length * length * length * length / 384.0;
+    return (from_force + from_couple + from_weight) / rail::flexural;
+}
+
+// The chain's lumping error at mid-span (member_loads.hpp, The couple's share, (c) and (d); N even): t the hinge whose
+// tributary [t l, (t + 1) l] holds s, delta = s - x_t, G' = +-1 / 2 on that tributary, s_b = min(s, L - s):
+//   e_C = (C_z / (2 E I)) G' (l^2 / 4 - delta^2),
+//   e_F = (F / E I) (-s_b l^2 / 24 + (s_b / 4) (l / 2 - abs(delta))^2) + R,   abs(R) <= F l^3 / (72 sqrt 3 E I),
+//   e_W = -w L^2 l^2 / (192 E I).
+// The force's form is the midpoint rule of int M_F G over the tributaries, exact per tributary up to its kink at s
+// (the remainder R is cubic in l with that bound), the couple's the one tributary's jump term, the weight's the
+// midpoint rule of a cubic (G linear, M quadratic, the kink of G at L / 2 on a tributary edge).
+struct LumpingError {
+    double leading = 0.0;    // e_C + e_F without R + e_W, m
+    double remainder = 0.0;  // the bound on abs(R), m
+    double bound = 0.0;      // a bound on the whole error, all delta: (l^2 / E I)(|C| / 16 + F s_b / 24 + w L^2 / 192) + R
+};
+
+LumpingError lumping_error(int segments, double force, double couple, double s, double w) {
+    const double length = rail::length;
+    const double l = length / segments;
+    double t = std::floor(s / l);
+    t = std::min(std::max(t, 0.0), static_cast<double>(segments - 1));
+    const double hinge = (t + 0.5) * l;
+    const double delta = s - hinge;
+    double slope = 0.5;
+    if (hinge > 0.5 * length) {
+        slope = -0.5;
+    }
+    const double s_b = std::min(s, length - s);
+    const double edge = (0.5 * l) - std::abs(delta);
+    LumpingError out;
+    const double from_couple = couple * slope * ((0.25 * l * l) - (delta * delta)) / 2.0;
+    const double from_force = force * ((-s_b * l * l / 24.0) + (0.25 * s_b * edge * edge));
+    const double from_weight = -w * length * length * l * l / 192.0;
+    out.leading = (from_couple + from_force + from_weight) / rail::flexural;
+    out.remainder = force * l * l * l / (72.0 * std::numbers::sqrt3 * rail::flexural);
+    out.bound = (l * l / rail::flexural) *
+                    ((std::abs(couple) / 16.0) + (force * s_b / 24.0) + (w * length * length / 192.0)) +
+                out.remainder;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("reference: a carried couple converges to the continuum at second order, at the stated lumping error",
+          "[ENG-052][ENG-022]") {
+    // Oracle 3 (brief M4-E16). G15's rail span and section (carried_helpers.hpp, couple_rig: L = 0.5 m, E I =
+    // 3116.18 N m^2, w = 7.529 N/m), gravity on, the force F = 60.215891 N along -y and the couple C_z = -1.6560697 N m
+    // at s. The settled mid-span deflection against the continuum (continuum_midspan) plus the chain's lumping error
+    // (lumping_error, the row's statement): within the remainder bound plus 1e-6 of the deflection (ruling 57's tolerance
+    // against the chain's own value: geometric nonlinearity (u / L)^2 = 1e-8, the transient below 1e-24). The error
+    // falls as l^2: below the all-delta bound at every N (it is O(N^-2) with an O(N^-3) remainder) and printed times N^2.
+    // s = L / 3: delta = +-l / 6 alternately for N = 8 .. 64, so the couple's term is the same -C_z l^2 / (18 E I) times
+    // 1 / 2 each N, nonzero (a station would make it vanish). G15's configuration, s = 0.250024 m at N = 8, against the
+    // continuum's 5.2287e-5 m within the 2 percent row (the chain's -1.53 percent: the force at a station -1 / N^2, the
+    // weight -0.4 / N^2, the couple's term a hundredth of that).
+    const double lever = rail::couple / rail::force;
+    const double couple = -rail::couple;
+    double previous = 0.0;
+    for (const int segments : {8, 16, 32, 64}) {
+        const double s = rail::length / 3.0;
+        const mechsim::engine::test::CoupleSettled settled = mechsim::engine::test::settle_couple(segments, s, lever);
+        const double continuum = continuum_midspan(rail::force, couple, s, rail::weight_per_length);
+        const LumpingError stated = lumping_error(segments, rail::force, couple, s, rail::weight_per_length);
+        const double error = settled.midspan - continuum;
+        double order = 0.0;
+        if (previous != 0.0) {
+            order = std::log2(previous / error);
+        }
+        std::printf("carried couple convergence N=%d s=L/3: deflection %.10e, continuum %.10e, error %+.6e (stated "
+                    "%+.6e, remainder bound %.3e), error N^2 %+.6e, observed order %.3f\n",
+                    segments, settled.midspan, continuum, error, stated.leading, stated.remainder,
+                    error * segments * segments, order);
+        CAPTURE(segments);
+        CHECK(std::abs(settled.moment - couple) <= 1e-12 * rail::couple);
+        CHECK(std::abs(settled.force + rail::force) <= 1e-14 * rail::force);
+        CHECK(std::abs(error - stated.leading) <= stated.remainder + (chain_tolerance * continuum));
+        CHECK(std::abs(error) <= stated.bound + (chain_tolerance * continuum));
+        previous = error;
+    }
+    const double s = 0.250024;
+    const mechsim::engine::test::CoupleSettled g15 = mechsim::engine::test::settle_couple(8, s, lever);
+    const double continuum = continuum_midspan(rail::force, couple, s, rail::weight_per_length);
+    const LumpingError stated = lumping_error(8, rail::force, couple, s, rail::weight_per_length);
+    std::printf("carried couple G15 configuration N=8 s=%.6f: deflection %.10e, continuum %.10e (%+.4f %%), stated "
+                "error %+.6e, measured %+.6e\n",
+                s, g15.midspan, continuum, 100.0 * (g15.midspan / continuum - 1.0), stated.leading,
+                g15.midspan - continuum);
+    CHECK(relative(g15.midspan, continuum) <= row);
+    CHECK(std::abs((g15.midspan - continuum) - stated.leading) <= stated.remainder + (chain_tolerance * continuum));
+}
+
+TEST_CASE("reference: a carried couple's settled deflection is continuous in the foot point", "[ENG-052]") {
+    // Oracle 2 (brief M4-E16). The rail rig at N = 8 with F and C_z, the foot at 201 points over [0.2 L, 0.8 L] (step
+    // ds = 0.003 L) and 1e-6 m either side of every hinge and station inside. The chain's mid-span deflection is
+    // sum_j (l / E I) M_j(s) G(x_j): the force's part is F times the lever interpolation in s of the chain's node
+    // deflections under a unit load at mid-span (reciprocity), whose slope between two nodes is the rotation of the
+    // rigid segment joining them, at most the end segments' sum_j (l / E I) M_j (L - x_j) / L = L^2 / (16 E I) (the
+    // kinks share one sign; M_j = x_j / 2); the couple's part changes with s only through the tributary t holding s,
+    // d/ds = -J G(x_t) / E I, abs at most abs(C_z) L / (4 E I); the weight's not at all. So between any two foot points
+    // abs(du) <= ds (F L^2 / 16 + abs(C_z) L / 4) / E I, a smooth function's step, and across a hinge or station
+    // (2e-6 m apart) the same with ds = 2e-6 m: 7.4e-10 m, where a couple moved whole from one segment to the next
+    // would jump by C_z l G(x_t) / E I, about 3.6e-6 m. Plus twice the transient and round-off (1e-16 and 1e-15 of the
+    // deflection: settled at h = 10 ms, a few times beta, to (1 + n) rho^n <= 1e-16, carried_helpers.hpp; round-off as
+    // in the mirror test), asserted as 2e-15 of the largest deflection.
+    const double lever = rail::couple / rail::force;
+    const double length = rail::length;
+    const double slope = ((rail::force * length * length / 16.0) + (rail::couple * length / 4.0)) / rail::flexural;
+    const double spacing = 0.6 * length / 200.0;
+    const double coarse = 1e-2;
+    double worst = 0.0;
+    double previous = 0.0;
+    double largest = 0.0;
+    for (int i = 0; i <= 200; ++i) {
+        const double s = (0.2 * length) + (spacing * i);
+        const double here = mechsim::engine::test::settle_couple(8, s, lever, coarse, 1e-16).midspan;
+        largest = std::max(largest, std::abs(here));
+        if (i > 0) {
+            worst = std::max(worst, std::abs(here - previous));
+        }
+        previous = here;
+    }
+    const double l = length / 8.0;
+    double worst_across = 0.0;
+    for (int k = 3; k <= 13; ++k) {
+        const double x = 0.5 * k * l;
+        if (x < 0.2 * length || x > 0.8 * length) {
+            continue;
+        }
+        const double below = mechsim::engine::test::settle_couple(8, x - 1e-6, lever, coarse, 1e-16).midspan;
+        const double above = mechsim::engine::test::settle_couple(8, x + 1e-6, lever, coarse, 1e-16).midspan;
+        worst_across = std::max(worst_across, std::abs(above - below));
+    }
+    std::printf("carried couple continuity: worst neighbour step %.6e m (bound %.6e), worst across a hinge or station "
+                "%.6e m (bound %.6e)\n",
+                worst, spacing * slope, worst_across, 2e-6 * slope);
+    CHECK(worst <= (spacing * slope) + (2e-15 * largest));
+    CHECK(worst_across <= (2e-6 * slope) + (2e-15 * largest));
 }

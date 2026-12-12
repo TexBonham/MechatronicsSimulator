@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <optional>
 #include <string>
@@ -1107,55 +1108,158 @@ TEST_CASE("a block launched on a level plane stops within the frozen rate's boun
     CHECK(largest_rise <= 1e-12 * e0);
 }
 
-TEST_CASE("a box tumbling to rest on a plane and on a box never gains energy", "[ENG-020]") {
-    // Brief M4-E14b oracle 4 (round 5 ruling 66): no drive, no input. The cube (1 kg) starts above the surface,
-    // turned and spinning; kinetic + gravity + contact elastic energy E never exceeds its start E(0) by more than
-    // 1e-9 of E(0) (gravity measured from the surface, z = 0.05 for the cube's com at rest on either). The contact
-    // dampers and the frozen-rate friction dissipate; a point entering in a step starts at its depth after the step
-    // with lambda from its own damper as well, so the first impact loses energy.
+// The tumbling oracle's measure (brief M4-E15b item 1): the contact points of the cube against the surface, each
+// labelled by the cube's octant it lies in (the corner it belongs to: the face manifold's points are the incident
+// face's vertices and the plane form's are the corners, at most one per corner), with its elastic energy.
+struct TumblePoint {
+    int corner = 0;
+    double elastic = 0.0;  // (1/2) w K_n d^2, J
+};
+
+std::vector<TumblePoint> tumble_points(const MultibodyProvider& provider, const State& state,
+                                       const std::vector<Geometry>& geometries) {
+    const BodyOutput body = provider.body_states(state.q, state.v)[0];
+    const Eigen::Matrix3d r = body.orientation.toRotationMatrix();
+    const Geometry& g = geometries[1];
+    const Pose pb = pose_at(body.position + (r * g.position), r * g.orientation.toRotationMatrix());
+    const Pose pa = pose_at(geometries[0].position, geometries[0].orientation.toRotationMatrix());
+    std::vector<TumblePoint> out;
+    for (const ContactPoint& p : collide(to_shape(geometries[0], 0), pa, to_shape(g, 1), pb)) {
+        if (p.depth <= 0.0) {
+            continue;
+        }
+        const Eigen::Vector3d local = r.transpose() * (p.point - body.position);
+        TumblePoint point;
+        point.corner = static_cast<int>(local.x() > 0.0) + (2 * static_cast<int>(local.y() > 0.0)) +
+                       (4 * static_cast<int>(local.z() > 0.0));
+        point.elastic = 0.5 * p.weight * stiffness * p.depth * p.depth;
+        out.push_back(point);
+    }
+    return out;
+}
+
+TEST_CASE("a box tumbling to rest on a plane and on a box never gains energy", "[ENG-020][ENG-011]") {
+    // Brief M4-E14b oracle 4 (round 5 ruling 66), oracle restated by brief M4-E15b item 1. No drive, no input; the
+    // cube (1 kg) starts above the surface, turned and spinning. E = T + V_g + sum (1/2) w_i K_n d_i^2 over the
+    // contact points at the state (gravity measured from the surface, z = 0.05 for the cube's com at rest on either).
+    // Per point the step is backward Euler in the point's normal coordinate from its state at q_n: with m (u' - u) =
+    // h (m g - K d' - C u'), d' = d + h u', the identity (1/2) m (u'^2 - u^2) + (1/2) K (d'^2 - d^2) - m g (d' - d)
+    // = -(1/2) m (u' - u)^2 - (1/2) K (d' - d)^2 - C h u'^2 <= 0 holds (gravity's work is its potential change exactly);
+    // the frozen-rate friction damper is the same identity with K = 0. A point that enters in a step had no force in
+    // it (the step's contact set is q_n's), so the measure gains its (1/2) w K_n d_e^2 at its depth after the step, d_e
+    // <= v h, with no work behind it; from its first force step on the identity holds, and the reviewer's closed form
+    // for that step gives E_1 / E_before = (1 + kappa theta^2) / (1 + kappa) <= 1 (kappa = K h^2 / m, theta = d_e /
+    // (v h) <= 1): the entry term is given back there, so the mechanical energy T + V_g alone never exceeds E_0.
+    // Asserted, with 1e-9 of E_0 for round-off and the linearisation of K at q_n (round 5 ruling 66): per step,
+    // E_{n+1} - E_n <= the entry terms of the points whose corner had no point in contact at q_n; at every step,
+    // T + V_g <= E_0 (1 + 1e-9). Five start heights spaced by a fifth of the lowest corner's fall in the impact step
+    // (its speed there from the start height and rate), so the impact's phase within a step is covered, on a plane
+    // and on a box.
     for (const bool on_box : {false, true}) {
-        MultibodyModel model;
-        model.bodies.push_back(free_body("cube", 1.0, solid_box_inertia(1.0, cube_half)));
-        MultibodyProvider provider(model);
-        Geometry surface = floor_plane();
-        double base = 0.05;
-        if (on_box) {
-            surface = box_geometry(-1, Eigen::Vector3d(0.4, 0.4, 0.05));
-            base = 0.1;
+        for (int phase = 0; phase < 5; ++phase) {
+            MultibodyModel model;
+            model.bodies.push_back(free_body("cube", 1.0, solid_box_inertia(1.0, cube_half)));
+            MultibodyProvider provider(model);
+            Geometry surface = floor_plane();
+            double base = 0.05;
+            if (on_box) {
+                surface = box_geometry(-1, Eigen::Vector3d(0.4, 0.4, 0.05));
+                base = 0.1;
+            }
+            const std::vector<Geometry> geometries{surface, box_geometry(0, cube_half)};
+            provider.set_contact_model(contact_with(geometries, 0.5));
+            SemiImplicitEuler integrator{StepConfig{}};
+            const double h = integrator.config().h;
+            State state;
+            state.q = provider.neutral_positions();
+            state.v = Eigen::VectorXd::Zero(6);
+            const Eigen::Matrix3d turn = rotation_about(Eigen::Vector3d(1.0, 2.0, 0.5).normalized(), 0.7);
+            state.v << 3.0, -2.0, 1.0, 0.2, 0.1, 0.0;
+            set_free_pose(state, {0.0, 0.0, base + 0.1}, turn);
+            const BodyOutput start = provider.body_states(state.q, state.v)[0];
+            double lowest = std::numeric_limits<double>::infinity();
+            double sink = 0.0;
+            for (int k = 0; k < 8; ++k) {
+                const Eigen::Vector3d corner(static_cast<double>((2 * (k & 1)) - 1),
+                                             static_cast<double>((2 * ((k >> 1) & 1)) - 1),
+                                             static_cast<double>((2 * ((k >> 2) & 1)) - 1));
+                const Eigen::Vector3d arm = turn * cube_half.cwiseProduct(corner);
+                const double z = start.position.z() + arm.z();
+                if (z < lowest) {
+                    lowest = z;
+                    sink = -(start.origin_velocity + start.spatial_velocity.head<3>().cross(arm)).z();
+                }
+            }
+            const double drop = lowest - (base - 0.05);
+            const double impact = std::sqrt((sink * sink) + (2.0 * gravity * drop));
+            set_free_pose(state, {0.0, 0.0, base + 0.1 + (0.2 * phase * impact * h)}, turn);
+            const double offset = gravity * (base - 0.05);
+            const auto elastic = [](const std::vector<TumblePoint>& points) {
+                double sum = 0.0;
+                for (const TumblePoint& p : points) {
+                    sum += p.elastic;
+                }
+                return sum;
+            };
+            std::vector<TumblePoint> points = tumble_points(provider, state, geometries);
+            const double e0 = mechanical_energy(provider, state) + elastic(points) - offset;
+            double energy = e0;
+            double worst_step = -std::numeric_limits<double>::infinity();
+            double highest_mechanical = -std::numeric_limits<double>::infinity();
+            double first_entry = 0.0;
+            double largest_entry = 0.0;
+            int entries = 0;
+            for (int i = 0; i < 2000; ++i) {
+                static_cast<void>(provider.step(integrator, state));
+                const std::vector<TumblePoint> next = tumble_points(provider, state, geometries);
+                double entered = 0.0;
+                for (const TumblePoint& p : next) {
+                    bool held = false;
+                    for (const TumblePoint& before : points) {
+                        if (before.corner == p.corner) {
+                            held = true;
+                        }
+                    }
+                    if (!held) {
+                        entered += p.elastic;
+                    }
+                }
+                if (entered > 0.0) {
+                    if (entries == 0) {
+                        first_entry = entered;
+                    }
+                    ++entries;
+                    largest_entry = std::max(largest_entry, entered);
+                }
+                const double mechanical = mechanical_energy(provider, state) - offset;
+                const double next_energy = mechanical + elastic(next);
+                worst_step = std::max(worst_step, (next_energy - energy) - entered);
+                highest_mechanical = std::max(highest_mechanical, mechanical);
+                energy = next_energy;
+                points = next;
+            }
+            std::printf("tumble on box %d phase %d: E0 %.6e J, first entry %.3e J (depth %.3f of the impact step's fall), "
+                        "%d entry steps, largest entry %.3e J, worst step rise less entries %.3e J, highest T + V_g "
+                        "less E0 %.3e J, final %.6e J\n",
+                        static_cast<int>(on_box), phase, e0, first_entry,
+                        std::sqrt(2.0 * first_entry / stiffness) / (impact * h), entries, largest_entry, worst_step,
+                        highest_mechanical - e0, energy);
+            CHECK(worst_step <= 1e-9 * e0);
+            CHECK(highest_mechanical <= e0 * (1.0 + 1e-9));
         }
-        const std::vector<Geometry> geometries{surface, box_geometry(0, cube_half)};
-        provider.set_contact_model(contact_with(geometries, 0.5));
-        State state;
-        state.q = provider.neutral_positions();
-        state.v = Eigen::VectorXd::Zero(6);
-        const Eigen::Matrix3d turn = rotation_about(Eigen::Vector3d(1.0, 2.0, 0.5).normalized(), 0.7);
-        set_free_pose(state, {0.0, 0.0, base + 0.1}, turn);
-        state.v << 3.0, -2.0, 1.0, 0.2, 0.1, 0.0;
-        SemiImplicitEuler integrator{StepConfig{}};
-        const double offset = gravity * (base - 0.05);
-        const double e0 = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries) - offset;
-        double highest = e0;
-        double final_energy = e0;
-        for (int i = 0; i < 2000; ++i) {
-            static_cast<void>(provider.step(integrator, state));
-            final_energy = mechanical_energy(provider, state) + elastic_energy(provider, state, geometries) - offset;
-            highest = std::max(highest, final_energy);
-        }
-        const double rate = provider.body_states(state.q, state.v)[0].spatial_velocity.norm();
-        std::printf("tumble on box %d: E0 %.6e J, highest %.6e J (rise %.3e), final %.6e J, final rate %.3e\n",
-                    static_cast<int>(on_box), e0, highest, highest - e0, final_energy, rate);
-        CHECK(highest - e0 <= 1e-9 * e0);
     }
 }
 
-TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iteration cap in a pose of the wall fixture", "[ENG-016]") {
+TEST_CASE("a cylinder cap flat on a box face at the wall fixture's pose resolves or ends in the named EPA error", "[ENG-016]") {
     // Brief M4-E14b oracle 6: the E14 writer's EPA cap, reproduced. The diagnosis fixture with the cube replaced by a
     // cylinder (radius 0.05, length 0.1, axis along y: its cap flat on the wall's face, overhanging its edge at x =
     // 0.05), 4.536 kg, rope, mu 0.5, at the pose after its first step (from the static overlap at 0.01 m/s): the cap
     // turned about 2e-5 rad from parallel to the face, 0.16 mm deep. EPA's support gain stays above its 1e-12 m
     // tolerance for 128 iterations there (with mu 0 or at rest the fixture's first poses do not reach the cap). An
-    // engine error is the designed outcome (ENG-016: cap exhaustion throws, never a dropped contact): asserted on its
-    // text.
+    // engine error is the designed outcome (ENG-016: cap exhaustion throws, never a dropped contact). The pose sits
+    // on the edge of EPA's convergence, so which side it falls on depends on the compiler's floating-point code:
+    // GCC and Clang on x86-64 reach the cap, MSVC converges (landing 4's Windows run). The test pins the two
+    // permitted outcomes: the named error, or a contact set that holds the penetration; never an empty set.
     MultibodyModel model;
     model.bodies.push_back(free_body("cylinder", 4.536, solid_box_inertia(4.536, cube_half)));
     MultibodyProvider provider(model);
@@ -1169,9 +1273,18 @@ TEST_CASE("the collision of a cylinder cap flat on a box face reaches EPA's iter
     q << 0.050000282505338119, 0.049841876282605162, -6.6402767967362163e-07, 0.99999999993241628,
         -9.6347975399822568e-06, -6.4993927885276512e-06, -3.0997703018041061e-07;
     const Eigen::VectorXd v = Eigen::VectorXd::Zero(6);
-    CHECK_THROWS_AS(provider.contacts(q, v), SolverNonConvergenceError);
-    CHECK_THROWS_WITH(provider.contacts(q, v),
-                      Catch::Matchers::ContainsSubstring("EPA did not reach its tolerance within 128 iterations on box-cylinder"));
+    bool threw = false;
+    std::size_t points = 0;
+    try {
+        points = provider.contacts(q, v).size();
+    } catch (const SolverNonConvergenceError& error) {
+        threw = true;
+        const std::string expected = "EPA did not reach its tolerance within 128 iterations on box-cylinder";
+        CHECK_THAT(error.what(), Catch::Matchers::ContainsSubstring(expected));
+    }
+    if (!threw) {
+        CHECK(points >= 1);
+    }
 }
 
 TEST_CASE("collision hulls are capped at max_hull_vertices vertices", "[ENG-016][ENG-017]") {

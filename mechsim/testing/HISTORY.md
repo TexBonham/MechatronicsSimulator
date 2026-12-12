@@ -1,5 +1,11 @@
 # mechsim/testing: history
 
+## Round 6 close (2026-12-10)
+
+- Moved from `CLAUDE.md`: brief I1 reference (provenance only).
+- Moved from `CLAUDE.md`: brief I2 reference (provenance only).
+- Moved from `CLAUDE.md`: brief M3-X2i reference (provenance only).
+
 ## Round 5 (2026-11-16): round-close sweep
 
 - Moved from `CLAUDE.md` (integrity wiring not yet built):

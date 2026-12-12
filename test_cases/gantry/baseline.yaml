@@ -4,23 +4,26 @@ design:
 suite: gantry
 note: "placeholder-geometry: G1 to G16 on the native adapter, the default since M3-X2 (bridge values of record in bridge_baselines/,
   PHY-025; the native side of that comparison frozen as bridge_baselines/native_at_retirement.yaml, ruling 99 (c)); integrity
-  counts from the suite's one evaluation start, 1 s since M3-GV (README.md); G16 its nominal run (the sweep runs are not baselined);
-  the sourced replaceable parts of briefs M3-GV and M3-GV2 (2040 rails damped 0.02, StepperOnline motors, Gates GT2 belts
-  damped 0.01, 7x19 stainless rope, TAL220B cell with an HX711-class front end at the 2 Hz placeholder), G15's settled targets
-  re-derived on the 2040 section; regenerated whole by M4-E10 (efficiency loss at the step's end rate, ENG-056), README.md
-  baseline note"
+  counts from the suite's one evaluation start, 1 s from M3-GV to M4-X1a, 2 ms since M4-X1a2 (README.md); G16 its nominal
+  run (the sweep runs are not baselined); the sourced replaceable parts of briefs M3-GV and M3-GV2 (2040 rails damped 0.02,
+  StepperOnline motors, Gates GT2 belts damped 0.01, 7x19 stainless rope, TAL220B cell with an HX711-class front end at the
+  2 Hz placeholder), G15's settled targets re-derived on the 2040 section; regenerated whole by M4-E10 (efficiency loss at
+  the step's end rate, ENG-056); regenerated whole by M4-X1b (2026-12-09) on the milestone 4 physics: every case static from
+  its first row with its evaluation start at 2 ms (ENG-054, TST-048), air drag, the lift hung 3 cm off the trolley's centre,
+  a carried couple shared between the stations in the engine and integrity (ENG-052, INT-005), and G15's rail_y target the
+  continuum's with the couple; no status changed, README.md baseline note"
 entries:
   - case: G1
     criterion: hold_band
     status: pass
-    measured: 4.00631943535e-05 m
+    measured: 3.21681139501e-05 m
     limit: every joint within ${hold_band} of its first sample
-    worst_time: 0.006 s
+    worst_time: 0.002 s
     run:
       run_id: G1-seed1
-      archive_sha256: e1fd79aa6de087bbcdc45ba00bedb0c7a633100001326d451abd1dee7530133f
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 21a2da48115b208a9dff444ea709ade296060fb5
+      archive_sha256: 67cdd0ef92907cdfc74b90a5684988bc35d63c6543cba0c98fd2e4dc678ea5fd
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
   - case: G1
     criterion: no_step_pulses_lift
     status: pass
@@ -29,9 +32,9 @@ entries:
     worst_time: 0.001 s
     run:
       run_id: G1-seed1
-      archive_sha256: e1fd79aa6de087bbcdc45ba00bedb0c7a633100001326d451abd1dee7530133f
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 21a2da48115b208a9dff444ea709ade296060fb5
+      archive_sha256: 67cdd0ef92907cdfc74b90a5684988bc35d63c6543cba0c98fd2e4dc678ea5fd
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
   - case: G1
     criterion: no_step_pulses_x
     status: pass
@@ -40,9 +43,9 @@ entries:
     worst_time: 0.001 s
     run:
       run_id: G1-seed1
-      archive_sha256: e1fd79aa6de087bbcdc45ba00bedb0c7a633100001326d451abd1dee7530133f
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 21a2da48115b208a9dff444ea709ade296060fb5
+      archive_sha256: 67cdd0ef92907cdfc74b90a5684988bc35d63c6543cba0c98fd2e4dc678ea5fd
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
   - case: G1
     criterion: no_step_pulses_y
     status: pass
@@ -51,9 +54,9 @@ entries:
     worst_time: 0.001 s
     run:
       run_id: G1-seed1
-      archive_sha256: e1fd79aa6de087bbcdc45ba00bedb0c7a633100001326d451abd1dee7530133f
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 21a2da48115b208a9dff444ea709ade296060fb5
+      archive_sha256: 67cdd0ef92907cdfc74b90a5684988bc35d63c6543cba0c98fd2e4dc678ea5fd
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
   - case: G1
     criterion: refusal_reported
     status: pass
@@ -62,9 +65,9 @@ entries:
     worst_time: 0.002 s
     run:
       run_id: G1-seed1
-      archive_sha256: e1fd79aa6de087bbcdc45ba00bedb0c7a633100001326d451abd1dee7530133f
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 21a2da48115b208a9dff444ea709ade296060fb5
+      archive_sha256: 67cdd0ef92907cdfc74b90a5684988bc35d63c6543cba0c98fd2e4dc678ea5fd
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
   - case: G2
     criterion: origin_x
     status: pass
@@ -73,9 +76,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G2-seed2
-      archive_sha256: 610ce3e43cab24f68740db7dd7e0f7694977b82aeca956ee2f9701fdbea10871
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0748e1bfb2725e0d340e09560d1fc962d9f62d5c
+      archive_sha256: d9b7f4352e4419bcb146b72f2f709f47085d032c0a3a8a019e069cff771c8515
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 60ca44a5a367c03f3313f172530265470a4038c9
   - case: G2
     criterion: origin_y
     status: pass
@@ -84,9 +87,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G2-seed2
-      archive_sha256: 610ce3e43cab24f68740db7dd7e0f7694977b82aeca956ee2f9701fdbea10871
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0748e1bfb2725e0d340e09560d1fc962d9f62d5c
+      archive_sha256: d9b7f4352e4419bcb146b72f2f709f47085d032c0a3a8a019e069cff771c8515
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 60ca44a5a367c03f3313f172530265470a4038c9
   - case: G2
     criterion: ready
     status: pass
@@ -95,9 +98,9 @@ entries:
     worst_time: 5.246 s
     run:
       run_id: G2-seed2
-      archive_sha256: 610ce3e43cab24f68740db7dd7e0f7694977b82aeca956ee2f9701fdbea10871
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0748e1bfb2725e0d340e09560d1fc962d9f62d5c
+      archive_sha256: d9b7f4352e4419bcb146b72f2f709f47085d032c0a3a8a019e069cff771c8515
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 60ca44a5a367c03f3313f172530265470a4038c9
   - case: G2
     criterion: status_reported
     status: pass
@@ -106,9 +109,9 @@ entries:
     worst_time: 5.246 s
     run:
       run_id: G2-seed2
-      archive_sha256: 610ce3e43cab24f68740db7dd7e0f7694977b82aeca956ee2f9701fdbea10871
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0748e1bfb2725e0d340e09560d1fc962d9f62d5c
+      archive_sha256: d9b7f4352e4419bcb146b72f2f709f47085d032c0a3a8a019e069cff771c8515
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 60ca44a5a367c03f3313f172530265470a4038c9
   - case: G3
     criterion: final_x
     status: pass
@@ -117,9 +120,9 @@ entries:
     worst_time: 25.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: final_y
     status: pass
@@ -128,31 +131,31 @@ entries:
     worst_time: 25.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: lift_travel_lower
     status: pass
-    measured: 6.41582775331e-05 m
+    measured: 6.53017480108e-05 m
     limit: minimum at_least 0 m
     worst_time: 15.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: lift_travel_upper
     status: pass
-    measured: 6.41582775331e-05 m
+    measured: 6.53017480108e-05 m
     limit: maximum at_most ${lift_travel}
     worst_time: 15.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: ready_after_homing
     status: pass
@@ -161,9 +164,9 @@ entries:
     worst_time: 5.246 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: x_travel_lower
     status: pass
@@ -172,9 +175,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: x_travel_upper
     status: pass
@@ -183,9 +186,9 @@ entries:
     worst_time: 25.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: y_travel_lower
     status: pass
@@ -194,9 +197,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G3
     criterion: y_travel_upper
     status: pass
@@ -205,9 +208,9 @@ entries:
     worst_time: 25.0 s
     run:
       run_id: G3-seed3
-      archive_sha256: 4238ae6ce9b3e2f77d2ed587acf91cf9e66a872e214c8d29aee7195bb79a6099
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: cfdafd0944e71055fe09f1ee3138cb5ecd712d89
+      archive_sha256: 6852f34d708b3d647bc0dc6a4a4b34de1c436a414af65f0e0a46ea57a7b7f294
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 0d31526fc79a625af0c86b2f8466251741c127bd
   - case: G4
     criterion: hold_band
     status: pass
@@ -216,9 +219,9 @@ entries:
     worst_time: 17.749 s
     run:
       run_id: G4-seed4
-      archive_sha256: ea3645f80980cd3cd471a4394f768407531a871ec4e381398eb050f32e95bf29
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 2f938e3323cf3b9f4c1cc28c7a4cb6bccc717525
+      archive_sha256: 870a04038fe192610da4d05a69f26ec8633fe6e518fe3308cf1820321cd0185f
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f97b68b78517c6ee621154e6728f842b65e431e7
   - case: G4
     criterion: no_step_pulses_lift
     status: pass
@@ -227,9 +230,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G4-seed4
-      archive_sha256: ea3645f80980cd3cd471a4394f768407531a871ec4e381398eb050f32e95bf29
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 2f938e3323cf3b9f4c1cc28c7a4cb6bccc717525
+      archive_sha256: 870a04038fe192610da4d05a69f26ec8633fe6e518fe3308cf1820321cd0185f
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f97b68b78517c6ee621154e6728f842b65e431e7
   - case: G4
     criterion: no_step_pulses_x
     status: pass
@@ -238,9 +241,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G4-seed4
-      archive_sha256: ea3645f80980cd3cd471a4394f768407531a871ec4e381398eb050f32e95bf29
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 2f938e3323cf3b9f4c1cc28c7a4cb6bccc717525
+      archive_sha256: 870a04038fe192610da4d05a69f26ec8633fe6e518fe3308cf1820321cd0185f
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f97b68b78517c6ee621154e6728f842b65e431e7
   - case: G4
     criterion: no_step_pulses_y
     status: pass
@@ -249,9 +252,9 @@ entries:
     worst_time: 15.0 s
     run:
       run_id: G4-seed4
-      archive_sha256: ea3645f80980cd3cd471a4394f768407531a871ec4e381398eb050f32e95bf29
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 2f938e3323cf3b9f4c1cc28c7a4cb6bccc717525
+      archive_sha256: 870a04038fe192610da4d05a69f26ec8633fe6e518fe3308cf1820321cd0185f
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f97b68b78517c6ee621154e6728f842b65e431e7
   - case: G4
     criterion: rejection_reported
     status: pass
@@ -260,20 +263,20 @@ entries:
     worst_time: 15.002 s
     run:
       run_id: G4-seed4
-      archive_sha256: ea3645f80980cd3cd471a4394f768407531a871ec4e381398eb050f32e95bf29
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 2f938e3323cf3b9f4c1cc28c7a4cb6bccc717525
+      archive_sha256: 870a04038fe192610da4d05a69f26ec8633fe6e518fe3308cf1820321cd0185f
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f97b68b78517c6ee621154e6728f842b65e431e7
   - case: G5
     criterion: lift_up_ignored
     status: pass
-    measured: 5.16583609222e-09 m
+    measured: 4.63214037127e-08 m
     limit: every joint within ${hold_band} of its first sample
-    worst_time: 19.782 s
+    worst_time: 18.255 s
     run:
       run_id: G5-seed5
-      archive_sha256: 605753c660b92df144e01ad524b995cd0281f9803113724b497e27d4d231532b
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: c183a1f9f454fc9823fd0f6bd44a79d63b357185
+      archive_sha256: 538d9bbb2e69534711a0b80f1cdb0059fe6f468b658419c68aa744211c0dbddf
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
   - case: G5
     criterion: lift_up_refused
     status: pass
@@ -282,53 +285,53 @@ entries:
     worst_time: 18.0 s
     run:
       run_id: G5-seed5
-      archive_sha256: 605753c660b92df144e01ad524b995cd0281f9803113724b497e27d4d231532b
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: c183a1f9f454fc9823fd0f6bd44a79d63b357185
+      archive_sha256: 538d9bbb2e69534711a0b80f1cdb0059fe6f468b658419c68aa744211c0dbddf
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
   - case: G5
     criterion: lowered
     status: pass
-    measured: 0.0996923891047 m
+    measured: 0.0996697733562 m
     limit: final within 1 cm of 10 cm
     worst_time: 26.0 s
     run:
       run_id: G5-seed5
-      archive_sha256: 605753c660b92df144e01ad524b995cd0281f9803113724b497e27d4d231532b
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: c183a1f9f454fc9823fd0f6bd44a79d63b357185
+      archive_sha256: 538d9bbb2e69534711a0b80f1cdb0059fe6f468b658419c68aa744211c0dbddf
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
   - case: G6
     criterion: lift_stopped
     status: pass
-    measured: 0.209079399694 m
+    measured: 0.209061682587 m
     limit: maximum at_most 21.1 cm
     worst_time: 12.086 s
     run:
       run_id: G6-seed6
-      archive_sha256: a3c5db4585e1c8a692efb72b1cb5f3c60500d2f81b91a54192ce2fcfd39b611d
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4aa53458c6f72d9bba2361d86d19103110387b33
+      archive_sha256: 81659c751ce5a6eabb262ceeae6685332563346d2819de876ca64fee23fe22ae
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 71b10f3ec4816a251da39d0975dea7803633c193
   - case: G6
     criterion: set_down
     status: pass
-    measured: 0.0499874169144 m
+    measured: 0.0499697056618 m
     limit: final within 1 cm of 5 cm
     worst_time: 18.0 s
     run:
       run_id: G6-seed6
-      archive_sha256: a3c5db4585e1c8a692efb72b1cb5f3c60500d2f81b91a54192ce2fcfd39b611d
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4aa53458c6f72d9bba2361d86d19103110387b33
+      archive_sha256: 81659c751ce5a6eabb262ceeae6685332563346d2819de876ca64fee23fe22ae
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 71b10f3ec4816a251da39d0975dea7803633c193
   - case: G7
     criterion: hook_held
     status: pass
-    measured: 0.00223848796592 m
+    measured: 0.00223614683506 m
     limit: every joint within ${hold_band} of its first sample
     worst_time: 12.05 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: no_steps_x_until_command
     status: pass
@@ -337,9 +340,9 @@ entries:
     worst_time: 12.022 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: no_steps_y_until_command
     status: pass
@@ -348,9 +351,9 @@ entries:
     worst_time: 12.022 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: power_cut
     status: pass
@@ -359,9 +362,9 @@ entries:
     worst_time: 12.021 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: relay_open
     status: pass
@@ -370,31 +373,31 @@ entries:
     worst_time: 12.021 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: resumed_x
     status: pass
-    measured: 0.400028752352 m
+    measured: 0.400027604467 m
     limit: final within 1 cm of 40 cm
     worst_time: 30.0 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G7
     criterion: resumed_y
     status: pass
-    measured: 0.250017127025 m
+    measured: 0.250029700165 m
     limit: final within 1 cm of 25 cm
     worst_time: 30.0 s
     run:
       run_id: G7-seed7
-      archive_sha256: 12269da6af31a98d27cada50ffd3dc40bb01b2d75100d605e4d6b73fb973ec60
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 22d70b163dc0909271b62108e2046bf025dc1045
+      archive_sha256: 6426831c124ab60ed370c25a62ebf74d9ad7428d77ae85b4be00ec6691576fcb
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 95a86f6f87e752e6bd64fa1905405d440e0289ad
   - case: G8
     criterion: lift_no_steps
     status: pass
@@ -403,9 +406,9 @@ entries:
     worst_time: 9.07 s
     run:
       run_id: G8-seed8
-      archive_sha256: a253ed473c5ada185f179d2ae69b97083b29f914ec17ce3ab57c231e7d6d7277
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: f14a3f8cda5877d0873a0be948e22a7e4fa98797
+      archive_sha256: 75fbd1a2f45ec522b8090b22cf44e4457d7a2312b41745569e22e549b64f3193
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
   - case: G8
     criterion: motor_power_off
     status: pass
@@ -414,9 +417,9 @@ entries:
     worst_time: 9.07 s
     run:
       run_id: G8-seed8
-      archive_sha256: a253ed473c5ada185f179d2ae69b97083b29f914ec17ce3ab57c231e7d6d7277
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: f14a3f8cda5877d0873a0be948e22a7e4fa98797
+      archive_sha256: 75fbd1a2f45ec522b8090b22cf44e4457d7a2312b41745569e22e549b64f3193
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
   - case: G8
     criterion: x_no_steps
     status: pass
@@ -425,9 +428,9 @@ entries:
     worst_time: 9.07 s
     run:
       run_id: G8-seed8
-      archive_sha256: a253ed473c5ada185f179d2ae69b97083b29f914ec17ce3ab57c231e7d6d7277
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: f14a3f8cda5877d0873a0be948e22a7e4fa98797
+      archive_sha256: 75fbd1a2f45ec522b8090b22cf44e4457d7a2312b41745569e22e549b64f3193
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
   - case: G8
     criterion: y_no_steps
     status: pass
@@ -436,9 +439,9 @@ entries:
     worst_time: 9.07 s
     run:
       run_id: G8-seed8
-      archive_sha256: a253ed473c5ada185f179d2ae69b97083b29f914ec17ce3ab57c231e7d6d7277
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: f14a3f8cda5877d0873a0be948e22a7e4fa98797
+      archive_sha256: 75fbd1a2f45ec522b8090b22cf44e4457d7a2312b41745569e22e549b64f3193
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
   - case: G9
     criterion: homing_after_home
     status: pass
@@ -447,20 +450,20 @@ entries:
     worst_time: 14.0 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: load_held
     status: pass
-    measured: 0.00223840665866 m
+    measured: 0.00223610147815 m
     limit: every joint within ${hold_band} of its first sample
     worst_time: 12.03 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: no_steps_lift_until_home
     status: pass
@@ -469,9 +472,9 @@ entries:
     worst_time: 12.501 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: no_steps_x_until_home
     status: pass
@@ -480,9 +483,9 @@ entries:
     worst_time: 12.501 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: no_steps_y_until_home
     status: pass
@@ -491,9 +494,9 @@ entries:
     worst_time: 12.501 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: not_homed_after_restore
     status: pass
@@ -502,9 +505,9 @@ entries:
     worst_time: 12.501 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G9
     criterion: target_refused
     status: pass
@@ -513,9 +516,9 @@ entries:
     worst_time: 13.501 s
     run:
       run_id: G9-seed9
-      archive_sha256: f451dd125c1989eeed67584e17abb632d0b64af2f94e1048a1285c8ce171a236
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 6fd83389707e75c7045291e67eef103b1b481100
+      archive_sha256: 6795d3454a1a1c0c45775b94ecd05a20d26b51251af37ee870045c6505ba40c2
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 211590529b39fcf6553158755ee21e732ec276a5
   - case: G10
     criterion: slip_carriage_stopped
     status: pass
@@ -524,9 +527,9 @@ entries:
     worst_time: 31.413 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: slip_fault
     status: pass
@@ -535,9 +538,9 @@ entries:
     worst_time: 31.407 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: slip_rehoming
     status: pass
@@ -546,9 +549,9 @@ entries:
     worst_time: 33.001 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: slip_stopped_x
     status: pass
@@ -557,9 +560,9 @@ entries:
     worst_time: 32.0 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: slip_stopped_y
     status: pass
@@ -568,9 +571,9 @@ entries:
     worst_time: 32.0 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: slip_target_refused
     status: pass
@@ -579,9 +582,9 @@ entries:
     worst_time: 32.501 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: stall_fault
     status: pass
@@ -590,9 +593,9 @@ entries:
     worst_time: 9.147 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: stall_rehomed
     status: pass
@@ -601,9 +604,9 @@ entries:
     worst_time: 12.022 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: stall_stopped_x
     status: pass
@@ -612,9 +615,9 @@ entries:
     worst_time: 10.0 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: stall_stopped_y
     status: pass
@@ -623,9 +626,9 @@ entries:
     worst_time: 10.0 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G10
     criterion: stall_target_refused
     status: pass
@@ -634,9 +637,9 @@ entries:
     worst_time: 10.501 s
     run:
       run_id: G10-seed10
-      archive_sha256: cdb336687ba91dd2b5bca8f46e24f071b643b7de55dfa6b19dfa39dbcf581fc6
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 30891b9b435e59a9bc92373deb3cf468be561757
+      archive_sha256: 461f22ca2ea464799a665b73fdd644f88eafb98af444f8b9dd67c8624b5cc2ac
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
   - case: G11
     criterion: limit_fault
     status: pass
@@ -645,9 +648,9 @@ entries:
     worst_time: 8.997 s
     run:
       run_id: G11-seed11
-      archive_sha256: 2671da5ef7eb902d5765988548d9b1b0c95def2f517e1e29c2960c95e8b551ea
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 301883dc6b7056c43225f58540937c849a7201e9
+      archive_sha256: d8b23fe478f4731b8d449323825bf31c788f4fe6d40b9e78d3566b925cf77c09
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
   - case: G11
     criterion: rehoming
     status: pass
@@ -656,9 +659,9 @@ entries:
     worst_time: 10.501 s
     run:
       run_id: G11-seed11
-      archive_sha256: 2671da5ef7eb902d5765988548d9b1b0c95def2f517e1e29c2960c95e8b551ea
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 301883dc6b7056c43225f58540937c849a7201e9
+      archive_sha256: d8b23fe478f4731b8d449323825bf31c788f4fe6d40b9e78d3566b925cf77c09
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
   - case: G11
     criterion: stopped_x
     status: pass
@@ -667,9 +670,9 @@ entries:
     worst_time: 9.4 s
     run:
       run_id: G11-seed11
-      archive_sha256: 2671da5ef7eb902d5765988548d9b1b0c95def2f517e1e29c2960c95e8b551ea
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 301883dc6b7056c43225f58540937c849a7201e9
+      archive_sha256: d8b23fe478f4731b8d449323825bf31c788f4fe6d40b9e78d3566b925cf77c09
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
   - case: G11
     criterion: stopped_y
     status: pass
@@ -678,9 +681,9 @@ entries:
     worst_time: 9.4 s
     run:
       run_id: G11-seed11
-      archive_sha256: 2671da5ef7eb902d5765988548d9b1b0c95def2f517e1e29c2960c95e8b551ea
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 301883dc6b7056c43225f58540937c849a7201e9
+      archive_sha256: d8b23fe478f4731b8d449323825bf31c788f4fe6d40b9e78d3566b925cf77c09
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
   - case: G11
     criterion: target_refused
     status: pass
@@ -689,9 +692,9 @@ entries:
     worst_time: 10.001 s
     run:
       run_id: G11-seed11
-      archive_sha256: 2671da5ef7eb902d5765988548d9b1b0c95def2f517e1e29c2960c95e8b551ea
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 301883dc6b7056c43225f58540937c849a7201e9
+      archive_sha256: d8b23fe478f4731b8d449323825bf31c788f4fe6d40b9e78d3566b925cf77c09
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
   - case: G12
     criterion: estop_settle_x
     status: fail
@@ -700,31 +703,31 @@ entries:
     worst_time: 30.0 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: estop_swing_x
     status: pass
-    measured: 0.0453808775297 rad
+    measured: 0.0477025611625 rad
     limit: peak_absolute at_most ${swing_limit_angle}
-    worst_time: 23.472 s
+    worst_time: 23.474 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: move_settle_x
     status: fail
-    measured: 5.204 s
+    measured: 5.159 s
     limit: settle within ${swing_settle_band} at_most ${swing_settle_time}
-    worst_time: 19.703 s
+    worst_time: 19.658 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: move_settle_y
     status: pass
@@ -733,31 +736,31 @@ entries:
     worst_time: 14.5 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: move_swing_x
     status: pass
-    measured: 0.0129401069879 rad
+    measured: 0.0124402485068 rad
     limit: peak_absolute at_most ${swing_limit_angle}
-    worst_time: 12.849 s
+    worst_time: 12.781 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: move_swing_y
     status: pass
-    measured: 0.0104987252412 rad
+    measured: 0.00891062497696 rad
     limit: peak_absolute at_most ${swing_limit_angle}
-    worst_time: 8.616 s
+    worst_time: 9.669 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G12
     criterion: ready_after_homing
     status: pass
@@ -766,9 +769,9 @@ entries:
     worst_time: 5.226 s
     run:
       run_id: G12-seed12
-      archive_sha256: e6f85951c913ae0b88f27a0a9d5c91628900704fa04ddfdff8138b01237133e4
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 59ce1909d9b06210f361941e6214adba28d69c21
+      archive_sha256: 1447885389f118671f5fd8b03557acba43795c05196a325411cf93e09a44b4d7
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: f7427e0b5c22cc1326d077b7a780bae84df698b5
   - case: G13
     criterion: arrived_x
     status: pass
@@ -777,9 +780,9 @@ entries:
     worst_time: 20.0 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G13
     criterion: arrived_y
     status: pass
@@ -788,9 +791,9 @@ entries:
     worst_time: 20.0 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G13
     criterion: lift_held
     status: pass
@@ -799,9 +802,9 @@ entries:
     worst_time: 8.5 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G13
     criterion: lift_refused_busy
     status: pass
@@ -810,9 +813,9 @@ entries:
     worst_time: 8.5 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G13
     criterion: lift_refused_event
     status: pass
@@ -821,9 +824,9 @@ entries:
     worst_time: 8.5 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G13
     criterion: no_lift_steps
     status: pass
@@ -832,9 +835,9 @@ entries:
     worst_time: 8.5 s
     run:
       run_id: G13-seed13
-      archive_sha256: 255f38607aa1056fff9f7380426d2a4b4f61e82841330f476bdbdec5414f8bbd
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 7d6c264859bc56d15b7ffcf4da128b57cba8524f
+      archive_sha256: 8d37a61bccac17069b48b4a5a30f7a8f2b987386da7f38a45b3156f8a76918d4
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
   - case: G14
     criterion: first_move_not_too_fast
     status: pass
@@ -843,9 +846,9 @@ entries:
     worst_time: 10.829 s
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G14
     criterion: first_move_not_too_slow
     status: pass
@@ -854,9 +857,9 @@ entries:
     worst_time: 10.829 s
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G14
     criterion: malformed_refused
     status: pass
@@ -865,9 +868,9 @@ entries:
     worst_time: 8.501 s
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G14
     criterion: no_overlap_lift
     status: pass
@@ -875,9 +878,9 @@ entries:
     limit: no overlap of event:motion_start to event:motion_end on lift_driver
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G14
     criterion: no_overlap_x
     status: pass
@@ -885,9 +888,9 @@ entries:
     limit: no overlap of event:motion_start to event:motion_end on x_driver
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G14
     criterion: no_overlap_y
     status: pass
@@ -895,31 +898,31 @@ entries:
     limit: no overlap of event:motion_start to event:motion_end on y_driver
     run:
       run_id: G14-seed14
-      archive_sha256: 4778cb2d6a2828e007fb918b0091795c7ca079392a8a3e937cf76849dafb0eb0
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 4ee84dcdecd1b3f34c4c24ae55803057ea7447da
+      archive_sha256: 52cf695e4dc908925e66340b7e7023d67c7038a7d7a2b5d4bc4ccf1bfe5c3855
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
   - case: G15
     criterion: deflection_rail_x
     status: pass
-    measured: 1.64102668556e-05 m
+    measured: 1.64618522671e-05 m
     limit: maximum below 1 cm
     worst_time: 16.533 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: deflection_rail_y
     status: pass
-    measured: 6.91998132547e-05 m
+    measured: 7.04379754147e-05 m
     limit: maximum below 1 cm
     worst_time: 16.534 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: ready_after_homing
     status: pass
@@ -928,119 +931,119 @@ entries:
     worst_time: 5.224 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: safety_factor_rail_x
     status: pass
-    measured: '37.9111711731'
+    measured: '37.8221870625'
     limit: minimum at_least ${minimum_safety_factor}
     worst_time: 16.533 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: safety_factor_rail_y
     status: pass
-    measured: '24.0181039662'
+    measured: '21.5986231207'
     limit: minimum at_least ${minimum_safety_factor}
     worst_time: 16.534 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: settled_deflection_rail_x
     status: pass
-    measured: 1.4541489281e-05 m
+    measured: 1.45563159811e-05 m
     limit: mean within 2 percent of 1.4541401e-5 m
     worst_time: 15.0 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G15
     criterion: settled_deflection_rail_y
     status: pass
-    measured: 5.22721140209e-05 m
-    limit: mean within 2 percent of 5.2288134e-5 m
+    measured: 5.2980124298e-05 m
+    limit: mean within 2 percent of 5.2378018e-5 m
     worst_time: 15.0 s
     run:
       run_id: G15-seed15
-      archive_sha256: 36e55c8a22bdaedd844b78cd3633c0c0936c6159d1cfc04489635d4596890aa2
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 0bc6add2cf0f2bbc1dfe578b611e9518b7f586d7
+      archive_sha256: bc0271cf8684649f4778ad262ea80c74a7e503a710066c1af202ba7cfb2507e3
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
   - case: G16
     criterion: arrived_x
     status: pass
-    measured: 0.400025891952 m
+    measured: 0.400026225582 m
     limit: final within 1 cm of 40 cm
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: arrived_y
     status: pass
-    measured: 0.25002526392 m
+    measured: 0.250025590638 m
     limit: final within 1 cm of 25 cm
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: lifted
     status: pass
-    measured: 0.30007011617 m
+    measured: 0.300052423526 m
     limit: final within 1 cm of 30 cm
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: missed_steps_lift_motor
     status: pass
-    measured: '0.000306022048761'
+    measured: '-0.00211426596659'
     limit: final within 0.25 of 0
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: missed_steps_x_motor
     status: pass
-    measured: '0.000567012114905'
+    measured: '5.05356717756e-07'
     limit: final within 0.25 of 0
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: missed_steps_y_motor
     status: pass
-    measured: '0.000546565732072'
+    measured: '1.22555974325e-07'
     limit: final within 0.25 of 0
     worst_time: 26.0 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: no_lost_steps_detected
     status: pass
@@ -1048,50 +1051,50 @@ entries:
     limit: fault:encoder_mismatch absent
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: ready_after_homing
     status: pass
     measured: '3'
     limit: state:ready present
-    worst_time: 5.226 s
+    worst_time: 5.227 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: torque_margin_lift_motor
     status: pass
-    measured: 0.438538969039 N m
+    measured: 0.438468083497 N m
     limit: minimum above 0 N*m
     worst_time: 7.927 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: torque_margin_x_motor
     status: pass
-    measured: 0.717691016395 N m
+    measured: 0.717258844505 N m
     limit: minimum above 0 N*m
     worst_time: 16.947 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
   - case: G16
     criterion: torque_margin_y_motor
     status: pass
-    measured: 0.718412152494 N m
+    measured: 0.717991990088 N m
     limit: minimum above 0 N*m
     worst_time: 16.947 s
     run:
       run_id: G16-seed16
-      archive_sha256: 303c2bcb63eaa9ca6cc7b875bbdaf676e8624b919a6a5420919856abd833bfc7
-      design_hash: 333f733489a0970998d2948ac7b8a55ec466c730
-      case_hash: 5e350bb1e3ee776e33974b8ccd3c879ccdf5477b
+      archive_sha256: a265fdf1364f81e30ac00fa2222958d94b8fb222f0280552b9372d956ab20f87
+      design_hash: 48ac7a4621f40db4f6788740b1e3982dd437c892
+      case_hash: 6c39293882f5da10aec305e45456ab1652794a4e

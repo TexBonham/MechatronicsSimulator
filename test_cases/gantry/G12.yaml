@@ -36,9 +36,9 @@
 # acceleration does not stay within a_max: the firmware commands whole steps of 12.5 micrometres, each ringing the
 # belt mode by q omega^2 (y 1.36 m/s^2 at 52.5 Hz, x 0.25 at the measured 22.6 Hz), 3.32 m/s^2 in y at 8.777 s
 # where the per-tick step-count beat crosses the y belt mode, 0.56 in x (expected failure, ACC-025 row).
-# Evaluation start (brief M3-X1g item 7; since M3-X2 the suite's one start, 9 s until brief M3-GV, 1 s since, derived in README.md): integrity,
-# the engine's validity flag and the rope's snap count from the start (`integrity.evaluate_from`, TST-044), as in G15: the run starts with the rails straight, and the release from
-# straight (tier 1 crossings at 0.013 s on rail_x and 0.018 s on rail_y) is not a load case; homing ends by 5.25 s
+# Evaluation start (brief M3-X1g item 7; since M3-X2 the suite's one start, 9 s until brief M3-GV, 1 s until brief M4-X1a, 40 ms until brief M4-X1a2; since, the static start's 2 ms, derived at `evaluate_from`): integrity,
+# the engine's validity flag and the rope's snap count from the start (`integrity.evaluate_from`, TST-044), as in G15: until brief M4-X1a the run started with the rails straight, and the release from
+# straight (tier 1 crossings at 0.013 s on rail_x and 0.018 s on rail_y) was not a load case; homing ends by 5.25 s
 # and the first move starts at 8 s. This is the correction G15 carries, not a window moved to pass: no criterion
 # here reads a rail. Measured with it (10 substeps, start 9 s, M3-X2b): no tier 1 crossing counts (the release's are
 # recorded as integrity_before_evaluation events); rail_y is flagged not valid from 9.0 s, the evaluation start
@@ -79,8 +79,18 @@ seed: 12
 physics:
   adapter: native
   substeps: 10
+  static_start: true
 integrity:
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
+  # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover
+  # with the rest of the run: the firmware releases the brake at 2 ms and its 30 ms release_delay (brake.yaml) hands
+  # the load to the lift stepper at 33 ms; measured (brief M4-X1a2): the lift motor's torque 0.0041 -> 0.4349 N m at
+  # 35 ms, 0.3059 N m at 45 ms; the rope (rated 4.536 kg, 10 substeps) 44.500 -> 39.513 N at 36 ms (-11.2 %), 46.999 N
+  # at 56 ms (+5.6 %). The static start's residual is judged from 2 ms too: the lift drive's answer to the jump to the
+  # solved pose, +1.300 % of its solved torque at 3 ms, 0.174 % at 30 ms (rated 4.536 kg, 10 substeps) (brief M4-X1a).
+  # Was 40 ms (brief M4-X1a, one decade of that answer, extrapolated: it judged or skipped the handover's peak), 1 s
+  # before (README); no status changed.
+  evaluate_from: 2 ms
 open_parameters:
   - name: swing_settle_band
     dimension: dimensionless

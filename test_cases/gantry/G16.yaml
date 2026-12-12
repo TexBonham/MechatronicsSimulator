@@ -8,8 +8,8 @@
 # at the recorded shaft speed less the recorded shaft load torque, minimum and its time; brief M3-X2e). Their limits
 # are the physics, not tuning: a sizing case passes when no motor loses a step (the final count is 0 within a quarter
 # step, half a step identifying a whole count uniquely) and every margin stays positive. Both judge the span between
-# rest samples from the last rest at or before `integrity.evaluate_from` (1 s since brief M3-GV, 9 s before) to the final sample (ruling 93): the
-# lift belt starts unstretched and its release transient is milestone 4's static start, so the steps lost and the
+# rest samples from the last rest at or before `integrity.evaluate_from` (2 ms since brief M4-X1a2, derived there; 70 ms from brief M4-X1a, 1 s, 9 s before) to the final sample (ruling 93): the
+# lift belt started unstretched until the static start (brief M4-X1a, TST-048), so the steps lost and the
 # least margin before that rest are a before-span note per motor in the report, not a verdict. The acceptance test keeps the a-priori demand below as its cross-check (ACC-031).
 #
 # Timeline (gantry team limits 2026-11-11: 0.05 m/s^2 ramps, 0.1 m/s cruise, 50 mm slow zones at 0.05 m/s; homing
@@ -39,8 +39,22 @@ design:
   version: 0.1.0
 controller_mode: native
 seed: 16
+physics:
+  static_start: true
 integrity:
-  evaluate_from: 1 s
+  # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
+  # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover
+  # with the rest of the run: the firmware releases the brake at 2 ms and its 30 ms release_delay (brake.yaml) hands
+  # the load to the lift stepper at 33 ms; measured (brief M4-X1a2): nominal (rated 4.536 kg, 23HS22-2804S lift) the
+  # lift motor's torque 0.0041 -> 0.3282 N m at 35 ms, 0.3056 N m at 45 ms, the rope 44.500 -> 41.536 N at 35 ms (-6.7
+  # %), 46.570 N at 55 ms (+4.7 %); the 17HS19-2004S1 lift member, a softer detent, the rope 38.518 N at 35 ms (-13.4
+  # %), 48.738 N at 56 ms (+9.5 %). The static start's residual is judged from 2 ms too: the lift drive's answer to
+  # the jump to the solved pose, +1.260 % of its solved torque at 3 ms (+1.147 % on the 17HS19-2004S1 member), and the
+  # lift shaft's jump, 6.64e-5 rad (0.0021 step; 1.25e-4 rad, 0.0040 step, on the member), now inside the lift's
+  # missed-step span (nominal -0.00211 step final, within the quarter step; brief M4-X1a2). Was 70 ms (brief M4-X1a,
+  # one decade of that answer, extrapolated: it judged or skipped the handover's peak), 1 s before (README); no status
+  # changed.
+  evaluate_from: 2 ms
 open_parameters:
   - name: payload_mass
     dimension: "[mass]"

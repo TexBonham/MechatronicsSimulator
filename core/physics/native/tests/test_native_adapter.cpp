@@ -13,6 +13,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "json.hpp"
@@ -179,7 +180,7 @@ TEST_CASE("native adapter: calls before load throw and outputs are empty", "[PHY
     CHECK_THROWS_AS(adapter.set_transmission_slip(0, 0.5), AdapterError);
     CHECK(adapter.outputs().bodies.empty());
     CHECK(adapter.health().steps == 0);
-    CHECK(adapter.supported_elements().size() == 21);
+    CHECK(adapter.supported_elements().size() == 22);
 }
 
 TEST_CASE("native adapter: free fall advances one step per call with the step's time", "[PHY-002][PHY-032][PHY-031]") {
@@ -2203,6 +2204,110 @@ TEST_CASE("native adapter: static_start false steps bit-identically to a documen
     CHECK(absent == off);
 }
 
+TEST_CASE("native adapter: a static start at four substeps holds every substep of the first adapter step",
+          "[PHY-038][ENG-054]") {
+    // The hold is one adapter step, all its substeps (PHY-038): after the first step the slider is at its start pose
+    // exactly with zero speed; the solve runs once, at the second step's first substep, and the second row reads
+    // -m g / k to the spec's 1e-9 (a residual within 1e-9 of the scale m g puts a linear spring within 1e-9 relative).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.substeps = 4;
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
+    adapter.step();
+    CHECK(record->applied);
+    const int solves = record->iterations;
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: after the hold and the solve a carried member starts at its static deflection",
+          "[PHY-038][ENG-054][ENG-052][PHY-035]") {
+    // The carried bar (2 kg carriage at x = 0.35 m on the pinned-pinned steel bar, node damping 0). The hold sets the
+    // carried pair's load to the held pose's reaction; the solve reads the static carried load at each iterate, so the
+    // static state carries the carriage's weight with no lag. The undamped chain would ring at the full static
+    // deflection if the pair's load at the second step differed from the static one by a fraction of the weight;
+    // from the static state a residual b within 1e-9 of the scale (the weight) moves it by at most 2 b / k (a
+    // constant force's oscillation about its own offset), 2e-9 of the static deflection: the deflection under the
+    // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). A dropped carried load would
+    // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
+    // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
+    // (ENG-022): the carriage's term is 79 % of it. The carriage, undriven and unsprung on its prismatic joint, has
+    // nothing acting along it (the carried pair is one-way: the member's rows see the carriage, the carriage's row of
+    // the tangent is zero), so its axis is an unloaded neutral direction of the constrained tangent (static_start.hpp,
+    // Neutrality (e)): no step, and the second row has it exactly at its start, 0.35 m (ENG-054). The member's
+    // roller, named by the roller constraint, is not neutral in the loop rows' null space (it rides the chain's
+    // shortening) and moves with the chain: the deflection 300 rows later equals the second row's to 2e-9 (with the
+    // roller held at its start instead, the chain drifted 3.9e-8 m, brief M4-E11e).
+    const CarriedBar bar;
+    NativeAdapter adapter;
+    Doc doc = bar.doc(1);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const double held = adapter.carried_record()->members.at(0).deflection;
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    const double second = adapter.carried_record()->members.at(0).deflection;
+    const double carriage_x = adapter.outputs().joint_positions[0];
+    for (int n = 0; n < 300; ++n) {
+        adapter.step();
+    }
+    const double later = adapter.carried_record()->members.at(0).deflection;
+    std::printf("  carried bar: carriage 300 rows later %.17g m, speed %.3e m/s\n", adapter.outputs().joint_positions[0],
+                adapter.outputs().bodies[0].linear_velocity[0]);
+    const double a = 0.35;
+    const double continuum = (bar.carriage * g * a * a * (1.0 - a) * (1.0 - a) / (3.0 * bar.ei)) +
+                             (bar.rho_a * g * a * (1.0 - (2.0 * a * a) + (a * a * a)) / (24.0 * bar.ei));
+    std::printf("  carried bar: held row %.6e m, second row %.15g m, 300 rows later %.15g m, continuum %.6e m\n", held,
+                second, later, continuum);
+    std::printf("  carried bar: %d solves, residual %.3e, coordinate %s\n", adapter.static_start_record()->iterations,
+                adapter.static_start_record()->residual, adapter.static_start_record()->coordinate.c_str());
+    CHECK_THAT(second, WithinRel(continuum, 0.02));
+    CHECK(carriage_x == 0.35);
+    CHECK_THAT(later, WithinRel(second, 2e-9));
+}
+
+TEST_CASE("native adapter: after the hold and the solve a rope at its rest length is taut with the static tensions",
+          "[PHY-038][ENG-054][ENG-047][PHY-004]") {
+    // A 1 kg load on a 4-segment rope from the world, the rope's length equal to its rest length: the held row is
+    // the start pose (zero stretch, the load end reads zero), and ENG-047's end-state rule counts the segments taut in
+    // the solve, so the second row has the taut set and the static tensions: the load end carries the load plus half
+    // the last segment, (1 + 0.01 * 0.125) g, the top segment the load plus 3.5 segments, each to the spec's 1e-9 (a
+    // residual within 1e-9 of the weight leaves a tension within 1e-9 relative).
+    NativeAdapter adapter;
+    Doc doc;
+    doc.elements = R"(["body", "joint.free", "rope"])";
+    doc.bodies.push_back(body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]"));
+    doc.ropes = R"([{"from_body": -1, "from_point": [0, 0, 0], "to_body": 0, "to_point": [0, 0, 0], )"
+                R"("segments": 4, "axial_rigidity": 1e5, "damping": 50.0, "mass_per_length": 0.01, )"
+                R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                R"("attachment_friction": 0.0}])";
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().ropes.at(0).tension == 0.0);
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    CHECK_FALSE(adapter.outputs().ropes[0].slack);
+    CHECK_THAT(adapter.outputs().ropes[0].tension, WithinRel((1.0 + 0.01 * 0.125) * g, 1e-9));
+    CHECK_THAT(adapter.outputs().ropes[0].max_tension, WithinRel((1.0 + 0.01 * 0.875) * g, 1e-9));
+    const std::vector<std::vector<double>> segments = adapter.rope_segment_tensions();
+    for (const double tension : segments.at(0)) {
+        CHECK(tension > 0.0);
+    }
+}
+
 TEST_CASE("native adapter: a static start with nothing holding a coordinate ends the run naming it",
           "[PHY-038][PHY-009][ENG-054]") {
     // Oracle 6 through the adapter: a free slider under gravity has no static state; the held first step passes and
@@ -2228,4 +2333,73 @@ TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
     Doc doc = slider(1.0);
     doc.static_start = "1";
     CHECK_THROWS_AS(load(adapter, doc), AdapterError);
+}
+
+TEST_CASE("native adapter: a static start refuses a rope's or its hung body's drag in a wind by name", "[ENG-053][ENG-054]") {
+    // ENG-054's limit: the static start does not hold a stiff rope under a side load, so a rope with drag in a wind
+    // under a static start is refused at load, naming the rope and the wind (invariant 7), not left to the solve's
+    // generic "no stiffness holds it". Still air, no request, or no rope drag: the document loads.
+    const auto document = [](bool requested, const std::string& wind, bool rope_drag) {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        std::string drag;
+        if (rope_drag) {
+            drag = R"(, "drag_coefficient": 1.2, "diameter": 0.003)";
+        }
+        doc.ropes = R"([{"from_body": 0, "from_point": [0, 0, 0], "to_body": 1, "to_point": [0, 0, 0], )"
+                    R"("segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
+                    R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                    R"("attachment_friction": 0.0)" +
+                    drag + "}]";
+        if (requested) {
+            doc.static_start = "true";
+        }
+        std::string text = doc.text();
+        text.pop_back();
+        return text + R"(, "air_density": 1.2, "wind": )" + wind + "}";
+    };
+    const auto load_text = [](NativeAdapter& adapter, const std::string& text) {
+        adapter.load(PreparedModel{text, "", "1.0.0"}, Rate(1000));
+    };
+    {
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, document(true, "[0.5, 0, 0]", true));
+            FAIL("a rope's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load')") != std::string::npos);
+            CHECK(what.find("wind (0.5, 0, 0) m/s") != std::string::npos);
+            CHECK(what.find("static start") != std::string::npos);
+        }
+    }
+    {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        doc.bodies[1] = body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]");
+        doc.bodies[1].insert(doc.bodies[1].size() - 1,
+                             R"(, "drag": {"shape": "area", "coefficient": 1.05, "area": 0.01, )"
+                             R"("orientation": [1, 0, 0, 0]})");
+        doc.static_start = "true";
+        std::string text = doc.text();
+        text.pop_back();
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, text + R"(, "air_density": 1.2, "wind": [10, 0, 0]})");
+            FAIL("a rope-hung body's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load') has a hung body with air drag ('load') in "
+                            "the wind (10, 0, 0) m/s") != std::string::npos);
+        }
+    }
+    for (const auto& [requested, wind, rope_drag] :
+         {std::tuple{true, std::string("[0, 0, 0]"), true}, std::tuple{false, std::string("[0.5, 0, 0]"), true},
+          std::tuple{true, std::string("[0.5, 0, 0]"), false}}) {
+        NativeAdapter adapter;
+        CAPTURE(requested, wind, rope_drag);
+        CHECK_NOTHROW(load_text(adapter, document(requested, wind, rope_drag)));
+    }
 }

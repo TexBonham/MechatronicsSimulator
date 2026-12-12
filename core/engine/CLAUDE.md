@@ -8,7 +8,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 |---|---|
 | `step_config.hpp` | `StepConfig { h = 1e-3 s; symmetry_tolerance = 1e-12; scheme = BackwardEuler; rho_inf (optional) }` (ENG-002, ENG-049, ENG-055); `IntegratorScheme { BackwardEuler, GeneralizedAlpha }` |
 | `state.hpp` | `State { q; v; t }` |
-| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
+| `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
 | `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
@@ -21,12 +21,15 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
-| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, scale }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 1e-2 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054) |
+| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag` (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
+| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s); derivation in the header (ENG-054; neutrality in the constrained tangent, brief M4-E11f) |
 
 ## DynamicsProvider hooks
 
 `position_size`, `velocity_size`, `evaluate(t, q, v, terms)`, `integrate_positions(q, v, h)` (pure);
-defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `project(q, v) -> drift` (0),
+defaulted: `solve_constraints(t, h, q, system, v) -> iterations` (0), `solve_constraints_factored(t, h, q, system,
+factor, v)` (the integrator's LU of system handed over; default forwards to `solve_constraints`; a wrapping provider
+that does not forward it factors again), `project(q, v) -> drift` (0),
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
@@ -37,9 +40,16 @@ z = 0; the provider fills B = blkdiag(I, R_n^T R) and z = (0, omega x v_b) for F
 
 ## Step order
 
-1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>`.
-2. `(H + hD + h^2 K) dv = h (f - c) - h^2 K v`; `v += dv`.
-3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`.
+1. `evaluate` at (q, v); H finite (else NonFinite), `|H - H^T| <= tol max|H|`, LLT of `selfadjointView<Lower>` (skipped
+   when that matrix is bitwise the last one that passed: same outcome).
+2. `(H + hD + h^2 K) dv = h (f - (c - c_t)) - h^2 K v` by PartialPivLU, kept while the system matrix is bitwise unchanged
+   and handed to `solve_constraints_factored`; `v += dv`. c_t = `DynamicsTerms::transport` (ENG-011: a Free root leaf's frame transport [m c x (omega x v_c); m omega x v_c], set by `evaluate`, empty
+   unless a Free body moves; empty: the arithmetic is `h (f - c)` as before). The tier uses c whole.
+3. `solve_constraints`: impulses at q so J(q) v = 0; `health.iterations`. In `MultibodyProvider` the rows
+   (`solve_constraint_rows`), then `transport_free_velocities` sets v_c = exp(-omega^ h) v_c (records the change in
+   `free_carry_`); then the Free position is p_c + h R_{n+1} v_c (`integrate_positions`). Skipped for a body at rest
+   at the step start and with omega 0. `record_outputs` forms a Free root's reaction from the pre-carry velocity and
+   c - c_t (the step's split).
 4. `q = integrate_positions(q, v, h)`; 5. `project_positions` -> drift; 6. commit, `t += h`. Throw leaves state as it was.
 
 ## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)
@@ -55,7 +65,7 @@ Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `pro
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. An element the tier does not carry yet (rope, efficiency below one, carried joint:
+row's lambda drops. An element the tier does not carry yet (rope, efficiency below one, carried joint, air drag:
 `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
@@ -85,12 +95,20 @@ Joint springs (ENG-051): `Joint.stiffness/damping/rest` per v DOF (empty = none)
 -K(q - rest) - D v; stiffness only on Revolute, Prismatic, Planar.
 Joints: Revolute 1/1, Prismatic 1/1, Fixed 0/0, Planar 3/3 [x, y, theta], Spherical 4/3, Free 7/6 [p, quat w-first],
 Translation 3/3 [p] (rope nodes);
-spherical/free v in child coordinates; quaternions renormalized in `integrate_positions`.
+spherical/free v in child coordinates; quaternions renormalized in `integrate_positions`. Free root without children:
+default-tier step per Step order 3 (com velocity carried to the end frame; tier: ENG-055's SE(3) map); other Free joints
+keep the explicit velocity transport, with the same position rule.
 Joint limits (ENG-013, ruling 43): `Joint.lower/upper` (empty or 1 entry; Revolute, Prismatic only; -inf/+inf open;
 lower == upper locks; else InvalidModelError naming the body). Every row J = s e_k (s +1 lower, -1 upper), impulse >= 0,
 anticipatory s v >= -max(gap, 0) / h (gap at step start), after the loop rows in each sweep, joint order; a binding row sets
 v_k to its target exactly; no position projection for limits. Start coordinate past a bound by more than the drift
 threshold: InvalidModelError. `JointOutput.limit_force` = s lambda / h; `limit_overshoot` round-off pass.
+Air drag (ENG-053, section Air drag, `drag.hpp`): `MultibodyModel::air_density` (0: none; drag data without it, or
+negative or non-finite: InvalidModelError naming the owner), `wind`; `Body::drag`; `Rope::drag_coefficient`, `diameter`
+(both or neither). `add_drag_terms` after the ropes: k = c(A(u_s)) abs(u_s), f -= k J^T u_s, D += k J^T J at the com
+(J the point Jacobian: world com velocity, a Free body included); a rope segment's cross flow at its mid point, J_m =
+(J_a + J_b) / 2, D += k J_m^T P J_m. Recorded reactions take the start-of-step drag (`drag_cache_`). Static start reads
+it through `evaluate` (wind only). Tier: refused by name ("air drag of ...").
 Joint friction (ENG-014, ruling 38): `Joint.friction` per DOF (Revolute, Prismatic, Planar), `add_joint_friction`:
 c = F / max(|v_start|, `friction_slip_threshold`), f -= c v, D += c; creep v_s L / F published as `friction_creep`.
 Drive (ENG-051, ruling 42): `set_joint_drive(joint, dof, rest, stiffness, damping)` stores `drive_*_` per DOF, added
@@ -105,6 +123,16 @@ impulse, force, errors; `contacts`; `payloads`), clears inputs.
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
+Step cost (bit-identical reuse only): `kinematics_entry(q, v, positions_only)` memoises `kinematics` for
+the 16 most recently used states, keyed by bitwise q and v (positions-only callers, the constraint rows, match on q
+alone: world, up, subspace depend on q only), with the rows (`entry_rows`) and H (`entry_mass`) at that q filled
+lazily; persistent across steps, cleared by `set_body_mass`, `disable_constraint` and a constraint's `release_load`
+(the only writers of `inertia_`, the masses and `constraint_enabled_`); a copied provider gets its own entries
+(`KinematicsMemo`, payloads shared, brief M4-P2c). `record_scheme_decay` keeps its LLT (`scheme_llt_`, empty until
+first computed) while H at the end state is bitwise the same (a mass or configuration change refactors). Bitwise keys:
+`detail::bitwise_equal` (`src/bitwise_equal.hpp`).
+`solve_constraint_rows` takes the integrator's LU when handed one, else factors. Measurements in `docs/spec/eng.md`,
+Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
 `bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
 `mark_static_start(state)` records the state `static_start` returned for the tier's start rule.
@@ -124,8 +152,7 @@ active only in step()); otherwise pass 1 bit for bit. `TransmissionOutput::effic
 abs(omega_end) h (J) on re-solved steps: the loss energy applied and its bound from L frozen at F_start (header (iv));
 beta_w = max of both losses for beta when F changes sign in the step, beta_w n (abs(F_start) + abs(dF)) abs(omega_end) h
 when the stop row is capped (ratio 0).
-`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step;
-G3 re-solves 51.7 % of its steps (12 922 of 25 000).
+`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step.
 Self-locking screw (ruling 48): `lock_rows_` from `evaluate` (transmission order), scalar row s omega >= 0 after the
 limit rows in `solve_constraints`, absent when the shaft's own torque T (tau, body wrenches, drive and model joint
 spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with F = 0 and T = 0 (ruling 55); `TransmissionOutput::lock_torque` = s lambda / h; Locked when P >= 0 and T L >= 0
@@ -137,10 +164,15 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 
 Static start (ENG-054, brief M4-E11, `src/static_start.cpp`): `static_start(state)` moves state to the static
 equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
-(H + s^2 K) w = s (f - c) at v = 0 through `solve_constraints`, dq = s w, accepted when the trapezoid energy change is
-negative (s doubles), else s quarters; carried loads at each iterate's static value while `carried_ready_` is false;
-dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
+(H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (brief M4-E11f,
+header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
+limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
+dependency order (a balanced, undriven block takes no step), per block Z = null(J_b), neutral = left singular vectors
+of Z^T T Z within nu (JacobiSVD of K_r, brief M4-E11g; one nu for all entry kinds, the limit in the header): unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
+accepted when the trapezoid energy change is negative (s doubles, or jumps to 1e3 s), else s quarters; carried loads
+at each iterate's static value while `carried_ready_` is false; dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
 `SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
+Across platforms: agreement within the tolerance, not bit identity; == only where no step reaches a coordinate (header Determinism).
 Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
 to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the
 pose's at rest by inverse dynamics with zero accelerations, no impulses; counts as a step; inputs cleared).
@@ -149,9 +181,16 @@ the end point, member root frame axes, from the step's start state like `joints`
 Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at
 construction: in range, not a member body or roller, one member each). Load = -(previous step's `reaction_wrench`), the
 first step's from Newton-Euler at the start state with zero accelerations (`static_carried_loads`). Rerouted: only F . y
-and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Lever rule onto `load_nodes`
-(x = 0: parent if clamped, pin segment if pinned; spring nodes; x = L: last segment tip), exact opposite on the parent
-at the same points, added in `applied_body_wrenches` (so `evaluate`, joint reactions and end loads see it). Explicit,
+and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Force by the lever rule onto
+`load_nodes` (x = 0: parent if clamped, pin segment if pinned; spring nodes; x = L: last segment tip); the couple by its
+share (brief M4-E16, header The couple's share): the lever rule between the stations X_m = m l (supports, segment
+midpoints) on load node m's body (`CarriedPair::couple_node`, `couple_weight`, `couple_body_lower/upper`), so each spring
+carries the tributary average of the couple's moment (the force's part differs at one spring by F (l / 2 -
+abs(delta))^2 / (2 l); continuous, mirror-symmetric, second order; the moment's work, quasi-static compliance columns
+and the lag's moment rows use it, the force's records and the carried mass keep w; integrity reads around the one
+spring it leaves off, brief M4-E16b);
+exact opposite on the parent at the same points and bodies, added in `applied_body_wrenches` (so `evaluate`, joint
+reactions and end loads see it). Explicit,
 one step lagged, not in K, D or H. `outputs().carried` per carried joint; `MemberOutput::carried_deflection` per member;
 `carried_generalized_forces(q)` for the energy oracle. Foot point off [0, L] by more than `drift_threshold_m`: InvalidModelError.
 Lag stability (brief M3-E7b, header Stability): at the first step, modes of K, M on the loop null space; per joint
@@ -245,8 +284,7 @@ N segments, spring E I / l at each segment midpoint. `BeamEnds`: Cantilever (cla
 SimplySupported (pin segment at the root, `pinned_root`; point constraint onto a prismatic roller at x = L),
 Clamped (ruling 16; clamped root, and the roller constraint becomes a Hinge about the beam x axis: point plus two
 rotation rows, so the far stub moves with the roller; the axial slide stays free). Clamped-clamped midspan chain value
-P L^3 / (192 E I) (1 - 4 / N^2): -6.25 % at N = 8, so the 2 % references run at N = 16 (-1.56 %); first mode
-+2.49 % at N = 8, +0.61 % at N = 16 (header derivation). `ConstraintOutput::torque` (world, on body_a) gives the
+P L^3 / (192 E I) (1 - 4 / N^2): the 2 % references run at N = 16 (header derivation). `ConstraintOutput::torque` (world, on body_a) gives the
 clamped end moment in `MemberOutput::end_moment`. Clamped needs N >= `BeamSpec::min_clamped_segments` (8, ruling 31),
 else InvalidModelError; twist and axial slide at the clamped end stay free until ruling 23's six-row constraint (M4).
 Euler buckling (ENG-042): N = 8 critical load (2N / L)^2 E I sin^2(pi / 2N) = 0.9872 P_Euler.
@@ -273,16 +311,17 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 43 |
-| Construction | src/multibody_provider.cpp | 304 |
-| Kinematics | src/multibody_provider.cpp | 399 |
-| Dynamics | src/multibody_provider.cpp | 471 |
-| Transmissions | src/multibody_provider.cpp | 725 |
-| Constraints | src/multibody_provider.cpp | 891 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1139 |
-| Static start | src/static_start.cpp | 15 |
-| Inputs and outputs | src/multibody_provider.cpp | 2644 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3135 |
+| Helpers | src/multibody_provider.cpp | 45 |
+| Construction | src/multibody_provider.cpp | 315 |
+| Kinematics | src/multibody_provider.cpp | 411 |
+| Dynamics | src/multibody_provider.cpp | 541 |
+| Transmissions | src/multibody_provider.cpp | 880 |
+| Constraints | src/multibody_provider.cpp | 1060 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1336 |
+| Static start | src/static_start.cpp | 168 |
+| Air drag | src/multibody_provider.cpp | 2875 |
+| Inputs and outputs | src/multibody_provider.cpp | 2974 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3479 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -297,7 +336,7 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
-| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 103 |
+| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 104 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 190 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |

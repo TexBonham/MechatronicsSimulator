@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <Eigen/LU>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -50,6 +51,10 @@ struct DynamicsTerms {
     Eigen::VectorXd force;      // f: applied, spring and damper forces; N or N m
     Eigen::MatrixXd stiffness;  // K = -df/dq, nv x nv; N/m or N m/rad
     Eigen::MatrixXd damping;    // D = -df/dv, nv x nv; N s/m or N m s/rad
+    // The part of bias that is a Free body's frame transport (ENG-011): empty unless a Free body moves. The default
+    // integrator solves with bias - transport and the provider's solve_constraints carries the velocity to the end
+    // frame; the second-order tier uses bias whole.
+    Eigen::VectorXd transport;  // N or N m
 };
 
 class DynamicsProvider {
@@ -72,6 +77,15 @@ public:
     virtual int solve_constraints(double /*t*/, double /*h*/, const Eigen::VectorXd& /*q*/,
                                   const Eigen::MatrixXd& /*system*/, Eigen::VectorXd& /*v*/) const {
         return 0;
+    }
+
+    // The same solve with the integrator's factorisation of system handed over, so a provider need not factor it
+    // again (brief M4-P2b). The default ignores it; a wrapping provider that does not forward it keeps the old cost.
+    virtual int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q,
+                                           const Eigen::MatrixXd& system,
+                                           const Eigen::PartialPivLU<Eigen::MatrixXd>& /*factor*/,
+                                           Eigen::VectorXd& v) const {
+        return solve_constraints(t, h, q, system, v);
     }
 
     // Post-step projection onto the constraint manifold (ADR 0013); returns max drift corrected, m or rad.

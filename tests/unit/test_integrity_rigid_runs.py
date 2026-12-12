@@ -16,7 +16,7 @@ from ruamel.yaml import YAML
 
 import mechsim.integrity.service as integrity_service
 from mechsim.cli import default_services, main
-from mechsim.integrity.beam import STUB, carried_at
+from mechsim.integrity.beam import COUPLE_FLOOR, STUB, carried_at
 from mechsim.integrity.plugin import RunInputs
 from mechsim.testing.schema import ROOT
 
@@ -42,10 +42,11 @@ def _report(out: Path) -> dict[str, object]:
 
 
 def _stub_bound(inputs: RunInputs, member: str) -> float:
-    """The stub bound by hand (INT-005, `beam.py` header): one carried load at s in a clamped root's half segment
-    [0, l / 2) (k = 0) has no clean sample left of it; the bracketing samples are a = 0 and b = x_2 = 3 l / 2, so
-    U = abs(F) (b - a) / 4 + abs(C) plus the stub's abs(F) l / 8 + abs(C) = abs(F) l / 2 + 2 abs(C), at the design
-    load; the largest over the rows whose load sits in the stub."""
+    """The stub bound by hand (INT-005, `beam.py` header): one carried load by a clamped root with o = 1, at s in the
+    half segment [0, l / 2) (k = 0), or a couple above the floor at s in [0, l) (station 0, the parent, keeps the
+    share v_0 C, brief M4-E16b), has no clean sample left of it; the bracketing samples are a = 0 and b = x_2 =
+    3 l / 2, so U = abs(F) (b - a) / 4 + abs(C) plus the stub's abs(F) l / 8 + abs(C) = abs(F) l / 2 + 2 abs(C), at the
+    design load; the largest over the rows whose load sits in the stub."""
     chosen = inputs.member(member)
     assert chosen.nodes is not None
     assert inputs.bodies is not None
@@ -53,7 +54,9 @@ def _stub_bound(inputs: RunInputs, member: str) -> float:
     assert len(chosen.carried) == 1
     segment = chosen.nodes.segment_length
     s, force, couple = carried_at(chosen, inputs.bodies)
-    stub = np.clip(s[:, 0], 0.0, chosen.section.length) < segment / 2.0
+    at = np.clip(s[:, 0], 0.0, chosen.section.length)
+    coupled = np.abs(couple[:, 0]) > COUPLE_FLOOR * np.abs(force[:, 0]) * chosen.section.length
+    stub = (at < segment / 2.0) | (coupled & (at < segment))
     bound = inputs.load_factor * (np.abs(force[:, 0]) * segment / 2.0 + 2.0 * np.abs(couple[:, 0]))
     return float(bound[stub].max())
 
@@ -64,9 +67,9 @@ def test_the_same_case_on_the_native_adapter_evaluates_every_member(
 ) -> None:
     # The stub note needs a carried load inside rail_x's clamped root half segment, which G8 reaches only while
     # homing; the suite's evaluation start (`test_cases/gantry/README.md`, read from the case) may exclude it, so this
-    # copy judges from the release as the case did before the start was derived.
-    text = G8.read_text(encoding="utf-8").replace(f"integrity:\n  evaluate_from: {_evaluate_from()}\n", "")
-    assert "evaluate_from" not in text
+    # copy judges from the earliest start the case's static start allows, two physics steps (TST-048).
+    text = G8.read_text(encoding="utf-8").replace(f"  evaluate_from: {_evaluate_from()}\n", "  evaluate_from: 2 ms\n")
+    assert "  evaluate_from: 2 ms\n" in text
     case = tmp_path / "G8.yaml"
     case.write_text(text, encoding="utf-8")
     seen: list[RunInputs] = []

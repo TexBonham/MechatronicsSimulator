@@ -15,6 +15,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Eigen.cmake)
 add_library(mechsim_engine
     src/collision.cpp
     src/contact.cpp
+    src/drag.cpp
     src/engine_error.cpp
     src/lumped_beam.cpp
     src/member_loads.cpp
@@ -37,8 +38,10 @@ add_executable(mechsim_engine_tests
     tests/test_constraints.cpp
     tests/test_contact.cpp
     tests/test_contact_manifold.cpp
+    tests/test_drag.cpp
     tests/test_energy.cpp
     tests/test_errors.cpp
+    tests/test_free_joint.cpp
     tests/test_joint_limits.cpp
     tests/test_joint_springs.cpp
     tests/test_joints.cpp
@@ -92,6 +95,8 @@ add_executable(mechsim_engine_reference
     tests/test_reference_belt.cpp
     tests/test_reference_buckling.cpp
     tests/test_reference_contact.cpp
+    tests/test_reference_drag.cpp
+    tests/test_reference_free_joint.cpp
     tests/test_reference_members.cpp
     tests/test_reference_pendulum.cpp
     tests/test_reference_rope.cpp
@@ -101,7 +106,7 @@ add_executable(mechsim_engine_reference
 target_link_libraries(mechsim_engine_reference PRIVATE mechsim_engine mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_engine_reference PROPERTIES LABELS reference)
 # Reference tests over 20 s in debug carry `long` as well (the windows-debug rule of `.github/workflows/cpp.yml`,
-# step "Test windows-debug", and the label comment above, brief M4-P2a; no TST row states it). Catch's discovery
+# step "Test windows-debug", and the label comment above, brief M4-P2a; TST-049 states the rule). Catch's discovery
 # flattens a label list, so an include file read after the discovered tests sets both labels on these.
 set(MECHSIM_ENGINE_REFERENCE_LONG_TESTS
     "second_order: distance-row pendulum on the tier: period, amplitude, energy and drift over 20 periods"

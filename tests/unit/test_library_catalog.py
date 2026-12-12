@@ -578,6 +578,7 @@ STRUCTURAL_PARAMETERS: dict[str, dict[str, str]] = {
         "breaking_tension": FORCE,
         "rest_length": "[length]",
         "end_fitting_mass": "[mass]",
+        "diameter": "[length]",
     },
 }
 # Parameters with a catalog default (LIB-020): the rope's top end fitting, 1 g.
@@ -655,6 +656,7 @@ def test_rope_is_the_adr_0016_element_with_snap_in_its_own_tier() -> None:
         "end_fitting_mass",
     ]
     assert component.tier_parameters("breaking")[-1] == "breaking_tension"
+    assert component.tier_parameters("drag")[-1] == "diameter"
     assert [item.parameter for item in component.ratings.absolute_maximums] == ["breaking_tension"]
     values = default_registry().part("rope_3mm_steel_generic").values
     assert values == pytest.approx(
@@ -665,9 +667,11 @@ def test_rope_is_the_adr_0016_element_with_snap_in_its_own_tier() -> None:
             "breaking_tension": 5.0e3,
             "rest_length": 0.3,
             "end_fitting_mass": 1e-3,
+            "diameter": 3e-3,
         },
         rel=1e-15,
     )
+    assert default_registry().part("rope_1_16in_7x19_304").values["diameter"] == pytest.approx(1.5875e-3, rel=1e-15)
 
 
 @pytest.mark.req("LIB-020")
