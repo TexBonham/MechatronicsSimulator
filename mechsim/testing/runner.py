@@ -493,6 +493,8 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         physics_substeps=case.physics.substeps,
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
+        physics_integrator=case.physics.integrator,
+        physics_rho_inf=case.physics.tier_rho_inf(),
     )
 
 
@@ -808,6 +810,8 @@ def run_case(
         physics_adapter=adapter,
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
+        physics_integrator=case.physics.integrator,
+        physics_rho_inf=case.physics.tier_rho_inf(),
     )
     archive: Path | None = None
     identity: RunIdentity | None = None

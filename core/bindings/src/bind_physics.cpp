@@ -293,6 +293,19 @@ void bind_adapter(py::module_& m) {
             "A copy: (requested, applied, solves, largest coordinate change m or rad, that coordinate's engine label, "
             "largest residual generalized force N or N m, transmission shafts solved free without a drive).");
 
+    py::class_<physics::native::TierRecord, py::smart_holder>(
+        m, "TierRecord", "The native run's integrator tier and its counts (PHY-038, PHY-039).")
+        .def(
+            "values",
+            [](const physics::native::TierRecord& record) {
+                return std::make_tuple(record.integrator, record.rho_inf, record.steps, record.class_changes,
+                                       record.restarts, record.gravity_omega, record.largest_rate, record.h,
+                                       record.bias_bound, record.balanced_start);
+            },
+            "A copy: (integrator, rho_inf (0 on backward Euler), engine steps, summed class changes, summed restarts, "
+            "gravity mode omega_b at the start pose rad/s, largest neutral joint angular rate rad/s, engine step s, "
+            "refusal bound on x_b, balanced start).");
+
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",
         "The native run's carried-joint deflection, lag stability, work and validity per member, shared (ENG-052).")
@@ -352,6 +365,14 @@ void bind_adapter(py::module_& m) {
             },
             "Per transmission whose frozen efficiency damping removed more than twice its loss in some step (E9): "
             "take it before PhysicsParty takes the adapter, read it after the run.")
+        .def(
+            "tier_record",
+            [](const physics::native::NativeAdapter& adapter) {
+                return std::const_pointer_cast<physics::native::TierRecord>(adapter.tier_record());
+            },
+            "The integrator tier of this load (PHY-038, PHY-039): take it before PhysicsParty takes the adapter, read "
+            "it "
+            "after the run.")
         .def(
             "static_start_record",
             [](const physics::native::NativeAdapter& adapter) {

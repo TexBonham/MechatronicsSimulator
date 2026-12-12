@@ -155,11 +155,38 @@ def test_eng_054() -> None:
 
 
 @pytest.mark.req("ENG-055")
-@pytest.mark.xfail(strict=True, reason="stub: per-run selection lands with E12c (adapter and run configuration)")
-def test_eng_055() -> None:
+def test_eng_055(tmp_path: Path) -> None:
     """A second-order integrator tier is selectable per run; backward Euler stays the unchanged default.
 
-    The engine part (brief M4-E12a: the scheme, its refusals and the reference oracles) is carried by the Catch2
-    tests tagged [ENG-055] in core/engine/tests/test_generalized_alpha.cpp and test_reference_second_order.cpp; this
-    end-to-end check through the run configuration and the native adapter is E12c's."""
-    raise NotImplementedError
+    The engine part (briefs M4-E12a to E12b2: the scheme, its refusals and the reference oracles) is carried by the
+    Catch2 tests tagged [ENG-055] in core/engine/tests/test_generalized_alpha*.cpp and test_reference_second_order.cpp;
+    this is the end-to-end check through the run configuration and the native adapter (brief M4-E12c): the shipped
+    pendulum case P1 with `physics.integrator: generalized_alpha` runs on the tier (its metadata and archive name it,
+    its first native line states it) and passes P1's own period criterion (0.1 percent of the closed form; the tier's
+    own period error at x = omega h = 5.4e-3 is x^2 / 8 = 3.7e-6, ADR 0017); the shipped case runs on backward Euler.
+    """
+    import h5py
+
+    from mechsim.testing.core_driver import core_services
+    from mechsim.testing.runner import run_case
+
+    case = _ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
+    tier_case = tmp_path / "P1_period.yaml"
+    tier_case.write_text(
+        case.read_text(encoding="utf-8").rstrip() + "\nphysics:\n  integrator: generalized_alpha\n", encoding="utf-8"
+    )
+    tier = run_case(tier_case, core_services(), None, tmp_path / "tier")
+    default = run_case(case, core_services(), None, tmp_path / "default")
+    assert tier.metadata is not None and default.metadata is not None
+    assert (tier.metadata.physics_integrator, tier.metadata.physics_rho_inf) == ("generalized_alpha", 0.5)
+    assert (default.metadata.physics_integrator, default.metadata.physics_rho_inf) == ("backward_euler", None)
+    assert tier.archive is not None
+    with h5py.File(tier.archive, "r") as h5:
+        assert str(h5.attrs["physics_integrator"]) == "generalized_alpha"
+        assert float(h5.attrs["physics_rho_inf"]) == 0.5
+    assert tier.report is not None
+    assert any("second-order tier (generalized-alpha" in line for line in tier.report.approximations)
+    period = next(c for c in tier.score.criteria if c.name == "period")
+    print(f"P1 on the tier: period target 1.1596536 s, measured {period.measured!r} s ({period.status})")
+    assert period.status == "pass"
+    assert tier.score.status == "pass"

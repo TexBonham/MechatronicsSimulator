@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
+
 from mechsim.physics.driven import driven_mass
 from mechsim.physics.neutral import (
     WORLD,
@@ -68,6 +70,12 @@ WELD_FREQUENCY = 1000.0
 SNATCH_LIMIT = 0.2
 MODE_RESOLUTION = 0.2
 CLAMPED_MIN_SEGMENTS = 8
+# The integrator tiers (TST-051, ADR 0017) and the tier's approximation lines (PHY-039).
+BACKWARD_EULER = "backward_euler"
+GENERALIZED_ALPHA = "generalized_alpha"
+TIER_RESOLUTION = 0.99
+BIAS_LOSS_LIMIT = 1e-3
+CONTACT_ACTIVATION_LIMIT = 0.1
 # carried_ratio_limit of core/engine member_loads.hpp: 2 (1 + 2 percent), the bound of a load applied no faster than
 # suddenly plus the chain's discretisation tolerance (ENG-052, brief M3-E7c); bound as core.CARRIED_RATIO_LIMIT.
 CARRIED_RATIO_LIMIT = 2.04
@@ -139,6 +147,112 @@ def mode_text(x: float) -> str:
     if x > MODE_RESOLUTION:
         text += f"; unresolved at this step (x above {MODE_RESOLUTION})"
     return text
+
+
+def tier_parameters(rho_inf: float) -> tuple[float, float, float, float]:
+    """Chung and Hulbert in rho_inf (ADR 0017, the engine's GeneralizedAlphaParameters): (alpha_m, alpha_f, gamma,
+    beta); rho_inf 0.5 gives (0, 1/3, 5/6, 4/9)."""
+    alpha_m = (2.0 * rho_inf - 1.0) / (rho_inf + 1.0)
+    alpha_f = rho_inf / (rho_inf + 1.0)
+    gamma = 0.5 - alpha_m + alpha_f
+    beta = 0.25 * (1.0 - alpha_m + alpha_f) ** 2
+    return (alpha_m, alpha_f, gamma, beta)
+
+
+def tier_matrix(x: float, rho_inf: float, bias_jacobian: bool = True) -> np.ndarray:
+    """The tier's amplification matrix over (u, h v, h^2 a) on u'' + omega^2 u = 0, x = omega h (PHY-039): predictor
+    u_p = u + h v + (h^2 / 2) a, v_p = v + h a; residual r = (1 - alpha_f)(a + omega^2 u_p) + alpha_f (a + omega^2 u);
+    S = (1 - alpha_m) + (1 - alpha_f) beta x^2 with the stiffness in S (the smooth step), 1 - alpha_m without it (a
+    bias mode, ADR 0017 "Bias without a Jacobian"); da = -r / S; u' = u_p + beta h^2 da, v' = v_p + gamma h da,
+    a' = a + da. Columns in units h = 1."""
+    alpha_m, alpha_f, gamma, beta = tier_parameters(rho_inf)
+    w2 = x * x
+    system = 1.0 - alpha_m
+    if bias_jacobian:
+        system += (1.0 - alpha_f) * beta * w2
+    matrix = np.zeros((3, 3))
+    for column in range(3):
+        u, v, a = (1.0 if k == column else 0.0 for k in range(3))
+        u_p = u + v + 0.5 * a
+        v_p = v + a
+        residual = (1.0 - alpha_f) * (a + w2 * u_p) + alpha_f * (a + w2 * u)
+        da = -residual / system
+        matrix[:, column] = (u_p + beta * da, v_p + gamma * da, a + da)
+    return matrix
+
+
+def tier_mode(x: float, rho_inf: float, bias_jacobian: bool = True) -> tuple[float, float]:
+    """The tier on an oscillatory mode (PHY-039): the amplitude kept per period r^(2 pi / theta) and the frequency
+    ratio theta / x of the principal eigenvalue r e^(i theta), the complex eigenvalue of largest modulus of
+    `tier_matrix`; (1, 1) at x = 0 and (0, 0) when no eigenvalue is complex (no oscillation left)."""
+    if x <= 0.0:
+        return (1.0, 1.0)
+    values = np.linalg.eigvals(tier_matrix(x, rho_inf, bias_jacobian))
+    pairs = [value for value in values if abs(value.imag) > 0.0]
+    if len(pairs) == 0:
+        return (0.0, 0.0)
+    principal = max(pairs, key=abs)
+    theta = abs(float(np.angle(principal)))
+    return (float(abs(principal)) ** (2.0 * math.pi / theta), theta / x)
+
+
+def tier_bias_loss(x: float, rho_inf: float) -> float:
+    """A bias mode's loss per period on the tier, ADR 0017: pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3]
+    x_b^3, (pi / 3) x_b^3 at rho_inf 0.5 (leading order of `tier_mode(x, rho_inf, False)`)."""
+    _alpha_m, alpha_f, _gamma, beta = tier_parameters(rho_inf)
+    return math.pi * ((1.0 - alpha_f) * beta + ((1.0 - rho_inf) / (1.0 + rho_inf)) ** 3) * x**3
+
+
+def tier_bias_bound(rho_inf: float) -> float:
+    """Half the bias-lag stability bound (ADR 0017): half the least x_b at which the spectral radius of the matrix
+    without the bias Jacobian exceeds 1 (1.3093 at rho_inf 0.5, so 0.6547), by bisection on [0.5, 2]."""
+    low, high = 0.5, 2.0
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        if max(abs(np.linalg.eigvals(tier_matrix(middle, rho_inf, False)))) > 1.0:
+            high = middle
+        else:
+            low = middle
+    return 0.5 * high
+
+
+def tier_mode_text(x: float, rho_inf: float) -> str:
+    """The published form of one oscillatory mode on the tier (PHY-039), flagged unresolved when the amplitude kept
+    per period or the frequency ratio falls below 0.99 (x above 0.286 at rho_inf 0.5)."""
+    kept, ratio = tier_mode(x, rho_inf)
+    text = (
+        f"x = omega h = {x:.3g}, rho_inf {rho_inf:g}: amplitude kept per period {kept:.6g}, frequency ratio {ratio:.6g}"
+    )
+    if kept < TIER_RESOLUTION or ratio < TIER_RESOLUTION:
+        text += f"; unresolved at this step (below {TIER_RESOLUTION} in either)"
+    return text
+
+
+@dataclass(frozen=True)
+class Scheme:
+    """The run's integrator tier for the approximation lines (PHY-031 on backward Euler, PHY-039 on the tier)."""
+
+    integrator: str = BACKWARD_EULER
+    rho_inf: float | None = None
+
+    @property
+    def tier(self) -> bool:
+        return self.integrator == GENERALIZED_ALPHA
+
+    def mode(self, x: float) -> str:
+        if self.rho_inf is not None and self.tier:
+            return tier_mode_text(x, self.rho_inf)
+        return mode_text(x)
+
+    def integrates(self) -> str:
+        if self.rho_inf is not None and self.tier:
+            return f"integrates on the second-order tier (generalized-alpha, rho_inf {self.rho_inf:g}, ADR 0017)"
+        return "integrates as backward Euler"
+
+    def source(self) -> str:
+        if self.tier:
+            return "ADR 0017, PHY-039"
+        return "rulings 21, 45"
 
 
 def _floats(values: Sequence[float]) -> list[float]:
@@ -325,7 +439,36 @@ def _geometry(shape: Any, body: int) -> dict[str, Any]:
     return geometry
 
 
-def _contact(model: PhysicsModel, index: Mapping[str, int], report: list[str]) -> dict[str, Any] | None:
+def _contact_activation(model: PhysicsModel, h: float) -> str | None:
+    """PHY-039 (6), the default tier's first-order contact activation (the E12b review): a point entering contact within
+    a step carries no force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u,
+    K_n h^2 / m_eff of the approach energy m_eff u^2 / 2 (w <= 1); one line naming each body with a contact shape
+    whose K_n h^2 / m exceeds `CONTACT_ACTIVATION_LIMIT` (m its own mass, K_n the contact model's largest)."""
+    contacts = model.contacts
+    if contacts is None:
+        return None
+    stiffness = max([float(contacts.default.stiffness), *(float(pair.stiffness) for pair in contacts.pairs)])
+    light: list[str] = []
+    for body in model.bodies:
+        if len(body.shapes) == 0:
+            continue
+        share = stiffness * h * h / float(body.mass)
+        if share > CONTACT_ACTIVATION_LIMIT:
+            light.append(f"'{body.name}' ({float(body.mass):.6g} kg, {share:.3g})")
+    if len(light) == 0:
+        return None
+    return (
+        "contact: first-order activation (backward Euler, PHY-039): a point entering contact within a step carries no "
+        "force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff "
+        f"of the approach energy (K_n = {stiffness:.6g} N/m, h = {h:.6g} s); bodies whose K_n h^2 / m exceeds "
+        f"{CONTACT_ACTIVATION_LIMIT:g} (m below {stiffness * h * h / CONTACT_ACTIVATION_LIMIT:.6g} kg; m the body's "
+        f"own mass for m_eff): " + ", ".join(light)
+    )
+
+
+def _contact(
+    model: PhysicsModel, index: Mapping[str, int], report: list[str], h: float, scheme: Scheme
+) -> dict[str, Any] | None:
     contacts = model.contacts
     if contacts is None:
         return None
@@ -356,6 +499,16 @@ def _contact(model: PhysicsModel, index: Mapping[str, int], report: list[str]) -
     report.append(
         f"contact: penalty spring-damper per pair (K_n, C_n, mu), friction regularised below {SLIP_VELOCITY} m/s"
     )
+    if scheme.tier:
+        report.append(
+            "contact, joint limits, lock rows and friction on the second-order tier: unilateral elements, first order "
+            "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
+            "stands for them)"
+        )
+    else:
+        activation = _contact_activation(model, h)
+        if activation is not None:
+            report.append(activation)
     return {
         "default": {
             "stiffness": float(contacts.default.stiffness),
@@ -409,7 +562,9 @@ def member_node_names(model: PhysicsModel) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: list[str]) -> dict[str, Any]:
+def _member(
+    member: LumpedMember, index: Mapping[str, int], h: float, report: list[str], scheme: Scheme
+) -> dict[str, Any]:
     section = member.section
     ends = _ends(member)
     flexural = float(section.elastic_modulus) * float(section.second_moment_of_area)
@@ -423,7 +578,7 @@ def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: li
     x = omega * h
     report.append(
         f"lumped member '{member.name}': {member.segments} segments, {ends}; first mode {omega / (2 * math.pi):.6g} Hz "
-        f"integrates as backward Euler: {mode_text(x)} (rulings 21, 45)"
+        f"{scheme.integrates()}: {scheme.mode(x)} ({scheme.source()})"
     )
     report.append(
         f"lumped member '{member.name}': bends in one plane only, about its frame z; out-of-plane bending and "
@@ -464,14 +619,23 @@ def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: li
     return entry
 
 
-def _rope(rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, report: list[str]) -> dict[str, Any]:
+def _rope(
+    rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, report: list[str], scheme: Scheme
+) -> dict[str, Any]:
     gravity = _gravity(model)
     length = float(rope.rest_length)
     swing = math.sqrt(gravity / length) * h
     report.append(
         f"rope '{rope.name}': lumped chain of {rope.segments} segments (ADR 0016); swing mode omega = sqrt(g / L), "
-        f"{mode_text(swing)} (rulings 21, 45); the neutral rope carries no attachment damping or friction: 0"
+        f"{scheme.mode(swing)} ({scheme.source()}); the neutral rope carries no attachment damping or friction: 0"
     )
+    if scheme.tier:
+        report.append(
+            f"rope '{rope.name}' on the second-order tier: segments taut throughout are smooth (second order); a light "
+            "node turning within a step breaks ADR 0017's elastic energy class (6.5e-7 of E_0 at 1 ms on a kicked "
+            "swing against 1e-9, ENG-055 U37: not met, open; round 7 ruling 21), and a segment changing class (slack "
+            "to taut or back) ends the run naming the rope, the segment and the time (invariant 7)"
+        )
     if rope.to_body != WORLD:
         load = next(body.mass for body in model.bodies if body.name == rope.to_body)
         snatch = math.sqrt(float(rope.axial_stiffness) / (length * float(load))) * h
@@ -646,9 +810,14 @@ def steps_before(start: float, rate: Fraction, substeps: int) -> int:
     return steps // substeps
 
 
-def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) -> tuple[str, ...]:
+def driven_mode_lines(
+    model: PhysicsModel, decays: Sequence[tuple[int, float]], scheme: Scheme | None = None
+) -> tuple[str, ...]:
     """One line per driven joint from the largest scheme decay pi x the engine published over the run (rulings 44,
-    45): the drive stiffness is the controller's, so the driven mode is known only at run time."""
+    45): the drive stiffness is the controller's, so the driven mode is known only at run time; on the tier x = decay
+    / pi takes the tier's amplification (PHY-039)."""
+    if scheme is None:
+        scheme = Scheme()
     lines: list[str] = []
     for joint, decay in decays:
         name = model.bodies[joint].name
@@ -657,7 +826,43 @@ def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) 
             name = found.name
         lines.append(
             f"driven joint '{name}': drive mode at run time, largest over the run "
-            f"{mode_text(float(decay) / math.pi)} (backward Euler, rulings 44, 45)"
+            f"{scheme.mode(float(decay) / math.pi)} ({_scheme_label(scheme)}, {_driven_source(scheme)})"
+        )
+    return tuple(lines)
+
+
+def _driven_source(scheme: Scheme) -> str:
+    if scheme.tier:
+        return "ADR 0017, PHY-039"
+    return "rulings 44, 45"
+
+
+def tier_lines(values: tuple[str, float, int, int, int, float, float, float, float, bool]) -> tuple[str, ...]:
+    """The tier's run lines (PHY-039 (3), (4)) from `NativeAdapter.tier_record().values()`: (integrator, rho_inf,
+    engine steps, summed class changes, summed restarts, gravity mode omega_b at the start pose (rad/s), largest
+    neutral joint angular rate over the run (rad/s), engine step h (s), the refusal bound on x_b, balanced start). The
+    bias line for
+    each part whose loss per period exceeds `BIAS_LOSS_LIMIT`; the class-change line when any step changed class;
+    none on backward Euler."""
+    integrator, rho_inf, steps, class_changes, _restarts, gravity, rate, h, _bound, _balanced = values
+    if integrator != GENERALIZED_ALPHA:
+        return ()
+    lines: list[str] = []
+    for part, omega in (("gravity mode at the start pose", gravity), ("largest joint angular rate", rate)):
+        x = float(omega) * float(h)
+        loss = tier_bias_loss(x, float(rho_inf))
+        if loss > BIAS_LOSS_LIMIT:
+            lines.append(
+                f"bias without a Jacobian on the second-order tier ({part}): omega_b = {float(omega):.6g} rad/s, "
+                f"x_b = {x:.3g}, loss per period pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3] x_b^3 = "
+                f"{loss:.3g}, above {BIAS_LOSS_LIMIT:g} (ADR 0017, PHY-039)"
+            )
+    if int(class_changes) > 0:
+        share = int(class_changes) / max(int(steps), 1)
+        lines.append(
+            f"second-order tier: {int(class_changes)} of {int(steps)} engine steps ({share:.3g}) changed an element's "
+            "class (a slack chain, a stopping lossy shaft) and took the start rule's acceleration, first order on "
+            "those steps (ENG-055, round 7 ruling 17, PHY-039)"
         )
     return tuple(lines)
 
@@ -708,7 +913,7 @@ def efficiency_damping_lines(model: PhysicsModel, values: Sequence[tuple[int, fl
 
 
 def _transmission(
-    transmission: Any, model: PhysicsModel, joints: Mapping[str, int], h: float, report: list[str]
+    transmission: Any, model: PhysicsModel, joints: Mapping[str, int], h: float, report: list[str], scheme: Scheme
 ) -> dict[str, Any]:
     ratio = 0.0
     reverses = False
@@ -734,10 +939,15 @@ def _transmission(
             "the output inertia: x = omega h from the engine's scheme decay pi x at run time, amplitude kept per "
             "period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2"
         )
+        if scheme.tier:
+            mode = (
+                "the output inertia: x = omega h from the engine's scheme decay pi x at run time, amplitude kept per "
+                "period and frequency ratio from the tier's amplification matrix, unresolved below 0.99 in either"
+            )
     else:
         mass = driven_mass(model, driven.name)
         omega = math.sqrt(stiffness / mass)
-        mode = f"omega = sqrt(k / m) = {omega:.6g} rad/s on the driven mass: {mode_text(omega * h)}"
+        mode = f"omega = sqrt(k / m) = {omega:.6g} rad/s on the driven mass: {scheme.mode(omega * h)}"
         if damping > 0.0:
             loss += (
                 f", zeta = D / (2 sqrt(k m)) = {damping / (2.0 * math.sqrt(stiffness * mass)):.6g} on the "
@@ -746,8 +956,8 @@ def _transmission(
             )
     report.append(
         f"transmission '{transmission.name}': compliant, stiffness {stiffness:.6g} at the output, {loss}; "
-        f"efficiency {float(transmission.efficiency):.6g} both directions; mode on {mode} (backward Euler, "
-        "rulings 21, 45)"
+        f"efficiency {float(transmission.efficiency):.6g} both directions; mode on {mode} "
+        f"({_scheme_label(scheme)}, {scheme.source()})"
     )
     creep = _creep_line(transmission, model, driven)
     if creep is not None:
@@ -766,6 +976,12 @@ def _transmission(
         "backlash": float(transmission.backlash),
         "slip": float(transmission.slip),
     }
+
+
+def _scheme_label(scheme: Scheme) -> str:
+    if scheme.tier:
+        return "second-order tier"
+    return "backward Euler"
 
 
 def output_per_input(transmission: Any) -> float:
@@ -797,6 +1013,8 @@ def translate(
     substeps: int = 1,
     evaluation_start: float = 0.0,
     static_start: bool = False,
+    integrator: str = BACKWARD_EULER,
+    rho_inf: float | None = None,
 ) -> Translation:
     """The engine model document and the approximation report (SCO-013); `step` (s) is the run's physics step when
     it is not the model's, `payloads` maps payload bodies to carriers, `starts` single-DOF joints to coordinates,
@@ -804,7 +1022,14 @@ def translate(
     `evaluation_start` (s) the time from which the carried-load validity flag is evaluated and a rope may snap (both
     keys written when above zero; ENG-052, PHY-035, ruling 74; ENG-047, PHY-036, ruling 75), `static_start` the
     run's request for a static start (ENG-054, PHY-038: `static_start` written only when true, so an unrequested
-    document keeps its bytes)."""
+    document keeps its bytes), `integrator` and `rho_inf` the run's integrator tier (TST-051, PHY-038: `integrator` and
+    `rho_inf` written only on the tier, rho_inf 0.5 when not given; the approximation lines then state the tier's
+    scheme, PHY-039)."""
+    if integrator not in (BACKWARD_EULER, GENERALIZED_ALPHA):
+        raise UnmappableElementError(f"integrator {integrator!r}", f"not {BACKWARD_EULER} or {GENERALIZED_ALPHA}")
+    if integrator == GENERALIZED_ALPHA and rho_inf is None:
+        rho_inf = 0.5
+    scheme = Scheme(integrator, rho_inf)
     if substeps < 1:
         raise UnmappableElementError(f"substeps {substeps}", "at least one engine step per adapter step")
     if not (math.isfinite(evaluation_start) and evaluation_start >= 0.0):
@@ -817,6 +1042,11 @@ def translate(
         f"native adapter: own engine, backward Euler on springs, dampers and contact (SemiImplicitEuler, ADR 0013) "
         f"at {h:.6g} s"
     ]
+    if scheme.tier:
+        report = [
+            f"native adapter: own engine, second-order tier (generalized-alpha, rho_inf {rho_inf:g}, ADR 0017) on the "
+            f"smooth forces and bilateral rows, backward Euler on the unilateral elements, at {h:.6g} s"
+        ]
     index = {body.name: position for position, body in enumerate(model.bodies)}
     joints = {body.joint.name: position for position, body in enumerate(model.bodies) if body.joint is not None}
     bodies = [_body(body, index.get(body.parent, -1)) for body in model.bodies]
@@ -858,6 +1088,15 @@ def translate(
             )
     drivable = [transmission.shaft_joint for transmission in model.transmissions] + list(model.signals.drive_joints)
     for name in dict.fromkeys(drivable):
+        if scheme.tier:
+            report.append(
+                f"joint drive on '{name}': the engine's additive implicit spring-damper, a smooth force on the "
+                "second-order tier (PHY-034, ruling 42); x = omega h from the engine's per-step scheme decay pi x on "
+                "the driven DOF (ruling 44): amplitude kept per period and frequency ratio from the tier's "
+                f"amplification matrix, unresolved below {TIER_RESOLUTION} in either (h = {h:.6g} s; K is the "
+                "controller's, so x is known only at run time; ADR 0017, PHY-039)"
+            )
+            continue
         report.append(
             f"joint drive on '{name}': the engine's additive implicit spring-damper (backward Euler, no stability "
             "limit, PHY-034, ruling 42); x = omega h from the engine's per-step scheme decay pi x on the driven DOF "
@@ -865,10 +1104,10 @@ def translate(
             "kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2 "
             f"(h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
         )
-    members = [_member(member, index, h, report) for member in model.lumped_members]
-    ropes = [_rope(rope, index, model, h, report) for rope in model.ropes]
-    transmissions = [_transmission(item, model, joints, h, report) for item in model.transmissions]
-    contact = _contact(model, index, report)
+    members = [_member(member, index, h, report, scheme) for member in model.lumped_members]
+    ropes = [_rope(rope, index, model, h, report, scheme) for rope in model.ropes]
+    transmissions = [_transmission(item, model, joints, h, report, scheme) for item in model.transmissions]
+    contact = _contact(model, index, report, h, scheme)
     payload_entries: list[dict[str, int]] = []
     for payload, carrier in sorted((payloads or {}).items()):
         if payload not in index or carrier not in index or payload == carrier:
@@ -940,6 +1179,9 @@ def translate(
         document["substeps"] = substeps
     if static_start:
         document["static_start"] = True
+    if scheme.tier and rho_inf is not None:
+        document["integrator"] = GENERALIZED_ALPHA
+        document["rho_inf"] = float(rho_inf)
     if evaluation_start > 0.0:
         document["carried_evaluation_start"] = float(evaluation_start)
         document["rope_snap_evaluation_start"] = float(evaluation_start)

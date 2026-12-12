@@ -245,6 +245,14 @@ PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
 STATIC_START_SETTING = "physics.static_start"
+IntegratorName = Literal["backward_euler", "generalized_alpha"]
+BACKWARD_EULER: IntegratorName = "backward_euler"
+GENERALIZED_ALPHA: IntegratorName = "generalized_alpha"
+INTEGRATOR_SETTING = "physics.integrator"
+RHO_INF_SETTING = "physics.rho_inf"
+# ADR 0017: the only spectral radius at infinity the tier accepts in milestone 4 (the engine's
+# StepConfig::default_rho_inf); any other value is refused by name until validated.
+TIER_RHO_INF = 0.5
 SLOW_PATH_SETTING = "signals.slow_path"
 
 
@@ -266,11 +274,39 @@ class PhysicsSettings(StrictModel):
     one since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming
     the retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the
     control tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its
-    start pose; false, the default, leaves the start unchanged."""
+    start pose; false, the default, leaves the start unchanged. `integrator` and `rho_inf` (TST-051, ADR 0017):
+    `backward_euler`, the default, or `generalized_alpha`, the second-order tier; `rho_inf` only with the tier and only
+    0.5 in milestone 4 (absent there means 0.5), refused otherwise naming the field and the value."""
 
     adapter: PhysicsAdapterName = DEFAULT_PHYSICS_ADAPTER
     substeps: int = Field(default=1, ge=1)
     static_start: bool = False
+    integrator: IntegratorName = BACKWARD_EULER
+    rho_inf: float | None = None
+
+    @model_validator(mode="after")
+    def _tier_rho_inf(self) -> PhysicsSettings:
+        if self.rho_inf is None:
+            return self
+        if self.integrator != GENERALIZED_ALPHA:
+            raise ValueError(
+                f"{RHO_INF_SETTING} {self.rho_inf!r}: only with {INTEGRATOR_SETTING} {GENERALIZED_ALPHA!r} "
+                f"(the tier's spectral radius at infinity; {self.integrator!r} has none)"
+            )
+        if self.rho_inf != TIER_RHO_INF:
+            raise ValueError(
+                f"{RHO_INF_SETTING} {self.rho_inf!r}: only {TIER_RHO_INF} is accepted in milestone 4 (ADR 0017: any "
+                "other value is refused until validated)"
+            )
+        return self
+
+    def tier_rho_inf(self) -> float | None:
+        """The run's rho_inf: None on backward Euler, the stated or default 0.5 on the tier."""
+        if self.integrator != GENERALIZED_ALPHA:
+            return None
+        if self.rho_inf is None:
+            return TIER_RHO_INF
+        return self.rho_inf
 
     @field_validator("adapter", mode="before")
     @classmethod

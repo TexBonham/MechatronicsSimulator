@@ -765,3 +765,50 @@ TEST_CASE("generalized_alpha: backward Euler through the configuration path is b
         WARN("ENG-055 bit identity, contact: state-stream hash " << hash);
     }
 }
+
+TEST_CASE("generalized_alpha: the gravity mode of the bias line is sqrt((g / L) cos theta) on a point pendulum",
+          "[ENG-055]") {
+    // A point mass m at L on a revolute joint about z under gravity -y: the generalized gravity force at angle theta
+    // is g(theta) = -m g L sin(theta), so K_g = -dg/dtheta = m g L cos(theta) and H = m L^2 (the bob's inertia about
+    // its com 1e-12 kg m^2 adds 1e-12 relative): omega_b^2 = (g / L) cos(theta). The central difference over +-1e-6
+    // errs by (1e-6)^2 / 6 relative and its rounding by about 1e-16 m g L / 1e-6: both far below the 1e-6 asserted.
+    // A free body under gravity alone has no gravity mode: the force is constant in the body's position and its
+    // angular rows vanish (H^-1 g has no angular part at any pose), so omega_b^2 is 0 to the differences' rounding,
+    // asserted below 1e-6 g / (1 m).
+    const double g = standard_gravity;
+    for (const double length : {0.5, 2.0}) {
+        for (const double theta : {0.0, 0.4, 1.2}) {
+            MultibodyModel model;
+            model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+            Body bob;
+            bob.name = "bob";
+            bob.joint.type = JointType::Revolute;
+            bob.joint.axis = Eigen::Vector3d::UnitZ();
+            bob.mass = 1.5;
+            bob.com = Eigen::Vector3d(0.0, -length, 0.0);
+            bob.inertia = 1e-12 * Eigen::Matrix3d::Identity();
+            model.bodies.push_back(bob);
+            const MultibodyProvider provider(model);
+            const double omega = provider.gravity_mode_frequency(Eigen::VectorXd::Constant(1, theta));
+            const double expected = (g / length) * std::cos(theta);
+            CHECK(std::abs((omega * omega) / expected - 1.0) <= 1e-6);
+        }
+    }
+    MultibodyModel free_model;
+    free_model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+    Body body;
+    body.name = "free";
+    body.joint.type = JointType::Free;
+    body.mass = 2.0;
+    body.com = Eigen::Vector3d(0.1, 0.0, 0.05);
+    body.inertia = Eigen::Vector3d(1e-2, 2e-2, 3e-2).asDiagonal();
+    free_model.bodies.push_back(body);
+    const MultibodyProvider free_provider(free_model);
+    Eigen::VectorXd q = free_provider.neutral_positions();
+    const double omega = free_provider.gravity_mode_frequency(q);
+    CHECK(omega * omega <= 1e-6 * g);
+    MultibodyModel still = free_model;
+    still.gravity = Eigen::Vector3d::Zero();
+    CHECK(MultibodyProvider(still).gravity_mode_frequency(q) == 0.0);
+    CHECK_THROWS_AS(free_provider.gravity_mode_frequency(Eigen::VectorXd::Zero(1)), mechsim::engine::InvalidModelError);
+}

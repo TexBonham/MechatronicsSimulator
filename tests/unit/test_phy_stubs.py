@@ -349,7 +349,39 @@ def test_phy_034_native_joint_drive_on_a_belt_shaft_moves_the_driven_joint() -> 
 
 
 @pytest.mark.req("PHY-038")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_phy_038() -> None:
-    """The native adapter passes the integrator tier and static start to the engine and records both."""
-    raise NotImplementedError
+    """The native adapter passes the integrator tier and static start to the engine and records both.
+
+    Through the driver (the run configuration's fields, TST-048, TST-051): the shipped pendulum case configured on
+    the tier with a static start runs five ticks; the run's first native line names the tier, the notes carry the
+    static start's line, and the adapter's own record (bound as `NativeAdapter.tier_record()`) names the scheme. The
+    archive attributes are `tests/unit/test_native_tier.py`'s and `test_static_start.py`'s."""
+    from fractions import Fraction
+
+    from mechsim.testing.core_driver import CoreDriver, core_builder
+    from mechsim.testing.driver import EndSpec, RunConfig
+    from mechsim.testing.runner import prepare
+    from mechsim.testing.schema import ROOT
+
+    prepared = prepare(ROOT / "test_cases" / "pendulum" / "P1_period.yaml")
+    driver = CoreDriver()
+    driver.load(core_builder(prepared.design), prepared.case)
+    driver.configure(
+        RunConfig(
+            Fraction(1000),
+            None,
+            Fraction(1000),
+            0,
+            (),
+            None,
+            physics_static_start=True,
+            physics_integrator="generalized_alpha",
+            physics_rho_inf=0.5,
+        )
+    )
+    driver.set_initial_state(prepared.case.initial_state)
+    report = driver.run(EndSpec(max_tick=5, at_tick=5))
+    native = [line for line in report.approximations if line.startswith("native adapter: own engine")]
+    assert len(native) == 1
+    assert "second-order tier (generalized-alpha, rho_inf 0.5" in native[0]
+    assert len([line for line in report.notes if line.startswith("static start")]) == 1

@@ -1126,13 +1126,34 @@
     },
     "PhysicsSettings": {
       "additionalProperties": false,
-      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its\nstart pose; false, the default, leaves the start unchanged.",
+      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its\nstart pose; false, the default, leaves the start unchanged. `integrator` and `rho_inf` (TST-051, ADR 0017):\n`backward_euler`, the default, or `generalized_alpha`, the second-order tier; `rho_inf` only with the tier and only\n0.5 in milestone 4 (absent there means 0.5), refused otherwise naming the field and the value.",
       "properties": {
         "adapter": {
           "const": "native",
           "default": "native",
           "title": "Adapter",
           "type": "string"
+        },
+        "integrator": {
+          "default": "backward_euler",
+          "enum": [
+            "backward_euler",
+            "generalized_alpha"
+          ],
+          "title": "Integrator",
+          "type": "string"
+        },
+        "rho_inf": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rho Inf"
         },
         "static_start": {
           "default": false,

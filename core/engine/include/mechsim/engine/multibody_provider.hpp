@@ -226,6 +226,11 @@ public:
     // Carried mass): (1/2) v^T B v is the kinetic energy of the carried masses' deflection motion. Zero without
     // carried joints.
     [[nodiscard]] Eigen::MatrixXd carried_mass_matrix(const Eigen::VectorXd& q) const;
+    // The tier's bias line (ADR 0017 "Bias without a Jacobian", brief M4-E12c): omega_b, rad/s, the square root of the
+    // largest eigenvalue modulus of H(q)^-1 K_g over the tree coordinates, K_g = -dg/dq of the generalized gravity
+    // force g by central differences along each velocity coordinate (integrate_positions over +-1e-6); 0 without
+    // gravity. Gravity modes closed through a loop are not seen (ADR 0017).
+    [[nodiscard]] double gravity_mode_frequency(const Eigen::VectorXd& q) const;
 
     StepHealth step(Integrator& integrator, State& state);
     // Static start (ENG-054, static_start.hpp): moves state to the static equilibrium of its pose with the model, the
