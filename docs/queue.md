@@ -61,7 +61,11 @@ no start linearisation sees; five fixes tried, none under the bound) and ADR 001
 class on the tier ends the run by name, taut-throughout ropes carried; U23 (ADR oracle 7) is NOT met: for the owner.
 The first step's start fixed (U29 exact again; the screw lift on the tier +9.4e-7). D3 built (U36): it detects the
 momentum term off (169 bounds), but its residual falls only 1.7 and 2.1 per halving (an h-independent part not found).
-Re-review fresh and narrow in flight. Then E12c.
+Re-review (fresh, 207K): accept; the fallback has no silent path (both directions asserted, the error raised before
+the step commits); M1 exact; the default tier bit-identical against f37391a on four fixtures; U36's floor is the
+rig's start transient, not the model (the balance is second order with the seam off); taut ropes on the tier break
+the energy class (ruling 21, U37). The coordinator applied the two spec corrections (ea67f0e). Landing 5
+(`wip/07-land5` 19e1e4a = landing 4 + E12b2): lint set and mypy clean; CI running. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036
@@ -369,6 +373,7 @@ Briefs of record in `docs/briefs/round-07/`.
 | 18 | ADR 0019 decision 6: R2 measures first and the owner sets the CI job limit from it | R2 continues whatever the prediction; if G1 to G4 emulated would exceed 60 minutes, its report says by how much and which batching lever closes it | planned default |
 | 19 | R2: the pinned External Control socket client calls `exit(EXIT_FAILURE)` on a socket error, blocks forever on a clean close and sends without `MSG_NOSIGNAL`, so a lost Renode kills or hangs the host process (invariant 7); options: patch the client, or a helper process per run | Patch the vendored client locally, minimally (an error return, receive timeouts, `MSG_NOSIGNAL`), the patch file and each change listed beside the licence record; each failure mode tested as a `ControllerError` (R2b) | planned default; the owner confirms the deviation from ADR 0019 decision 5 (vendored unchanged) at the gate |
 | 20 | K3 review: the canonical coupling digest (`canonical.cpp`, the Python oracle) leaves out every bus and frame field of the pin inputs and outputs, so REC-028's run-twice coverage of the co-simulation traffic is not met for buses and frames | Add the fields to both canonical forms now (K3c), regenerating the 99 gantry baseline digests with no measured value moving; the canonical form's change goes to the owner at the gate | planned default; for the owner |
+| 21 | E12b2 re-review: taut-throughout ropes on the tier break ADR 0017's elastic energy class when a light node turns within a step (6.5e-7 of E_0 at 1 ms on a kicked swing against 1e-9; one committed taut-to-taut step of 1.5 to 2.0 percent of E_0 before the refusal) | Taut-throughout ropes stay carried on the tier with the finding recorded (U37, not met, open); E12c publishes an approximation line for a rope on the tier; the owner chooses at the gate: a stated bound, iterating the smooth class (removes the rise in the writer's probe), or every rope on the default tier until E12's gate. No case runs on the tier until E12c | planned default; for the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 

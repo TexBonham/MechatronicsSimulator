@@ -62,3 +62,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K3c re-review, fresh and narrow: accept | Fable review | 109K | 8 calls |
 | 2026-12-12 | Landing 4 built (K3 group), local lint set and firmware clean | inline | ~5K | |
 | 2026-12-12 | K4 brief (`round-07/m4-k4.md`): the settle-time prediction derived | inline | ~12K | |
+| 2026-12-12 | E12b2 fix re-review, fresh and narrow: accept with two spec corrections | Fable review | 207K | 33 calls |
+| 2026-12-12 | E12b2 re-review wording (ea67f0e: U37, U36), landing 5 built on landing 4 | inline | ~10K | |
