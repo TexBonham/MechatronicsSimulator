@@ -45,7 +45,10 @@ requests (SIG-042 says ERROR); the hub trusts the firmware's byte counts (an Add
 `write_count` 200, reachable through R2's runtime). The frame word bypasses the amplifier's model (offset, noise,
 faults). Minors: the HX711's power-up selection is sourced (A/128 after reset or power-down), corruption windows
 share a sequence, NACK timing, the LSM6DSO's CTRL3_C unmapped (0x00 native, 0x04 on the part and Renode), and six
-more. Audit (Sonnet, 47K): no finding. Fix round K2c (fresh, `m4-k2c.md`) in flight; K3 holds its baseline
+more. Audit (Sonnet, 47K): no finding. Fix round K2c (fresh, `m4-k2c.md`, f921bb6, 302K): both majors fixed (the hub built whenever the controller rate
+is usable, counts checked and named), the frame word through the amplifier's gain and offset, ten minors (NACK in
+11 clocks, seeds per window, CTRL3_C reset 0x04, the selection 25 sourced); unit and invariant 5233 passed; re-review
+fresh and narrow in flight; K3 holds its baseline
 regeneration until K2c merges. For the owner from the review: the 3.0 header's bus and frame half matches ADR 0018
 field for field; its block half states what no ADR does (debug-block fields beyond ADR 0019's list, magics and
 layout version, a Cortex-M fault record (CFSR, HFSR, MMFAR, BFAR, stacked PC, LR, xPSR) in the general interface, the
