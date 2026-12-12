@@ -36,7 +36,10 @@ cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minor
 `m4-e12b-fix5.md`, b5613bd, 217K): the history reset, a counter of passes after the correction, U19's plate 18
 (fails with fix round 3's re-read removed: -1.405e-2 N), the minors; re-review fresh and narrow (107K, cap 20): accept, each
 major shown to fail on a mutant. Landing 2 (`wip/07-land2` f37391a = landing 1 + E12b): CI green on all nine jobs, merged.
-E12b2 (`m4-e12b2.md`, `wip/07-e12b2` from landing 2) in flight; then E12c.
+E12b2 (`wip/07-e12b2` 1df7841, 437K, cap): Parts A (air drag) and B (ropes) on the tier, oracles met (the rope drop
+gate's largest rise 4.9e-16 of E_0 over 24 runs; the taut swing's period error falling by 4 per halving; the default
+tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling 17. E12b2b (fresh, `m4-e12b2b.md`):
+Parts C (E10's loss) and D (carried joints); E12b2's review covers A to D; then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036
@@ -64,9 +67,11 @@ regeneration until K2c merges. For the owner from the review: the 3.0 header's b
 field for field; its block half states what no ADR does (debug-block fields beyond ADR 0019's list, magics and
 layout version, a Cortex-M fault record (CFSR, HFSR, MMFAR, BFAR, stacked PC, LR, xPSR) in the general interface, the
 six flags, the blocks' extern declarations in the header the application includes, `read_count` 0 unless OK): the
-owner's yes is needed; the noise band (ideal Nyquist band against a first-order filter, about 25 percent apart). K3 (`m4-k3.md`,
-`wip/07-k3` = K2 head + R1b) in flight: the gantry on the H7 (ruling 12), the IMU on I2C, the load amplifier on an
-HX711 frame channel, the two drivers, one baseline regeneration.
+owner's yes is needed; the noise band (ideal Nyquist band against a first-order filter, about 25 percent apart). K3 (`wip/07-k3` c6cd0b1, 387K): items 1 to 4 and 6 (the gantry on
+the H7 with every channel number kept, the LSM6DSO on I2C1 at 0x6A read each tick, the load amplifier on frame channel
+0 at 80 Hz with 429497 counts per kilogram, the builder's bus and frame defines, FW-060, FW-061, BLD-043); suite status
+unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, `m4-k3b.md`): the baseline once, the
+whole-run determinism check with bus corruption, the tiers whole, the archive size.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
@@ -315,6 +320,8 @@ Briefs of record in `docs/briefs/round-07/`.
 | 13 | Review of K1, K2, K2b: a `frame_read` on a channel the design does not bind is ignored with no answer; the frame fields carry no status | The run ends naming the channel (invariant 7), as a request to an unbound bus index answers ERROR (SIG-042) | planned default |
 | 14 | R1b review: the `stm32h7` preset compiles unoptimised; with 3.0's larger structs the tick takes 9493 cycles against the 6400-cycle bound | The preset builds at `-O2 -g` (FW-008 fixes the warning flags, not optimisation) and the zero fill is word-wise (R1c); probes of record use the preset's flags | planned default |
 | 15 | R1b review: an I2C timeout sets `PERIPHERAL_TIMEOUT`, which ends an emulated run, while native answers ERROR to a stuck bus and continues | A bus timeout answers ERROR and resets the controller with no board flag, in both modes alike (R1c) | planned default |
+| 16 | K3: with the load amplifier on an 80 Hz HX711 frame channel, G6's worst-case stop distance derives to 21.25 cm against its 21.1 cm bound (measured 210.16 mm, passing) | The bound stays (no bound is loosened without the owner); the case's note and README record the measured value, the worst case, and the options: a wider bound from the new derivation, or a faster load path | planned default; for the owner and the gantry team |
+| 17 | E12b2 changed three rules of the tier's active-set loop, written in the spec: a revisited set closes a cycle (a rope chain cycled through three sets to the cap); an empty set is the smooth step (factoring zero rows was undefined behaviour); a step whose smooth class changed takes the start rule's `a` (counted in `StepHealth::class_changes`; with the carried `a` the default chain's drop rose 0.19 of E_0) | As written, reviewed with E12b2's group | planned default; for the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 

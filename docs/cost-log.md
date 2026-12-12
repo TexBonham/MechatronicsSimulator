@@ -41,3 +41,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R1c brief (`round-07/m4-r1c.md`), worktree from landing 3 + R1b | inline | ~15K | |
 | 2026-12-12 | R1c review fixes (`m4-r1c.md`, d758bf9) | firmware-builder (fresh, Opus) | 197K | 36 calls |
 | 2026-12-12 | R1c re-review, fresh and narrow: accept | Fable review | 111K | 10 calls |
+| 2026-12-12 | K3 gantry on the buses, items 1 to 4 and 6 (`m4-k3.md`, c6cd0b1) | firmware-builder (Opus) | 387K | 134 calls |
+| 2026-12-12 | E12b2 Parts A and B, drag and ropes on the tier (`m4-e12b2.md`, 1df7841) | module-writer | 437K | 124 calls; cap, handoff |
+| 2026-12-12 | K3 merge of landing 3; briefs K3b, E12b2b | inline | ~15K | |
