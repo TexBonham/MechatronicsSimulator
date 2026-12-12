@@ -46,7 +46,7 @@ hold, the image settings as cache variables, the measured 333 s, Renode ignoring
 the images built; G2 emulated twice byte-identical); three text fixes applied by the coordinator on landing 6
 (8062f3c: CTL-015's pin-output half a strict stub owed to the owner's tolerance; CTL-024 I2C only, SPI refused;
 `frame_word` carries the pending HX711 word in a native run). Audit (Sonnet, 36K): no finding. Landing 6
-(`wip/07-land6` = round head + R2 to R2d + the fixes): lint set, mypy, firmware host 140 of 140; CI running. For R3:
+(`wip/07-land6` = round head + R2 to R2d + the fixes): lint set, mypy, firmware host 140 of 140. CI at 8062f3c failed twice, fixed at 119d2dd: the clang job compiled the vendored C client with gcc (only `CXX` set), and gcc's ASan runtime in the clang link stopped test discovery, so the job now sets `CC` beside `CXX`; and MSVC's C4702 on the refusing constructor in `renode_unavailable.cpp` is disabled around that definition. CI running on 119d2dd. R3 (module-writer, 286K, 112 calls; 78b0a5c): workflow `emulated`, job `renode`; patch 0002 (CTL-037); G2 twice emulated; `check_archive_mode`; 32 of 32 Renode ctest cases, 4 of 4 `pytest -m renode`. In review (Fable, `review-m4-r3.md`); landing 7 (`wip/07-land7` = landing 6 + R3, 2dc6874) pushed, so the job runs for the first time and its time is measured there. For R3 (done):
 the ctest label `-L renode` (names do not contain it), a C++ `MECHSIM_REQUIRE_RENODE` or a fail-on-skip rule, the
 `stm32h7` test preset missing for `locked_build.sh firmware stm32h7`, arm-none-eabi and ninja on the runner, G2 run
 twice in the job, an assertion that the archive's `controller_mode` is emulated, the client's callback table. For the
