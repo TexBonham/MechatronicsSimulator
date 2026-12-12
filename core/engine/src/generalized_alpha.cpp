@@ -1,6 +1,7 @@
 #include <Eigen/Cholesky>
 #include <Eigen/LU>
 #include <Eigen/QR>
+#include <algorithm>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -115,7 +116,233 @@ SaddleSolution solve_saddle(const Eigen::PartialPivLU<Eigen::MatrixXd>& lu, cons
     return out;
 }
 
+
+void check_unilateral(const UnilateralRows& rows, Eigen::Index nq, Eigen::Index nv, double t) {
+    const Eigen::Index m = rows.size();
+    const auto n = static_cast<std::size_t>(m);
+    if (rows.jacobian.rows() != m || rows.jacobian.cols() != nv || rows.compliance.size() != m ||
+        rows.target.size() != m || rows.spring_compliance.size() != m || rows.spring_target.size() != m ||
+        rows.one_sided.size() != n || rows.records.size() != n ||
+        rows.exact_position.size() != n || rows.exact_value.size() != m || rows.exact_velocity.size() != n ||
+        rows.exact_rate.size() != m || rows.names.size() != n) {
+        throw InvalidModelError(t, "unilateral rows have inconsistent sizes");
+    }
+    if (!rows.jacobian.allFinite() || !rows.compliance.allFinite() || !rows.target.allFinite() ||
+        !rows.spring_compliance.allFinite() || !rows.spring_target.allFinite()) {
+        throw NonFiniteStateError(t, "unilateral rows are not finite");
+    }
+    for (std::size_t k = 0; k < n; ++k) {
+        const Eigen::Index position = rows.exact_position[k];
+        const Eigen::Index velocity = rows.exact_velocity[k];
+        if (position < -1 || position >= nq || velocity < -1 || velocity >= nv) {
+            throw InvalidModelError(t, "unilateral row " + rows.names[k] + " has an exact index out of range");
+        }
+    }
+}
+
+bool contains(const std::vector<std::int64_t>& keys, std::int64_t key) {
+    return std::find(keys.begin(), keys.end(), key) != keys.end();
+}
+
+void append(UnilateralRows& out, const UnilateralRows& from, Eigen::Index i, bool spring) {
+    const auto k = static_cast<std::size_t>(i);
+    const Eigen::Index m = out.size();
+    out.jacobian.row(m) = from.jacobian.row(i);
+    out.compliance[m] = from.compliance[i];
+    out.target[m] = from.target[i];
+    if (spring) {
+        out.compliance[m] = from.spring_compliance[i];
+        out.target[m] = from.spring_target[i];
+    }
+    out.spring_compliance[m] = from.spring_compliance[i];
+    out.spring_target[m] = from.spring_target[i];
+    out.exact_value[m] = from.exact_value[i];
+    out.exact_rate[m] = from.exact_rate[i];
+    out.one_sided.push_back(from.one_sided[k]);
+    out.keys.push_back(from.keys[k]);
+    out.records.push_back(from.records[k]);
+    out.exact_position.push_back(from.exact_position[k]);
+    out.exact_velocity.push_back(from.exact_velocity[k]);
+    out.names.push_back(from.names[k]);
+}
+
+// The candidates whose flag is set, with the spring-alone law for the keys in `spring_only`; a held key that is no
+// longer a candidate keeps the row it was last solved with (`current`).
+UnilateralRows select(const UnilateralRows& candidates, const std::vector<std::uint8_t>& active,
+                      const std::vector<std::int64_t>& spring_only, const UnilateralRows& current) {
+    Eigen::Index size = 0;
+    for (Eigen::Index i = 0; i < candidates.size(); ++i) {
+        if (active[static_cast<std::size_t>(i)] != 0) {
+            ++size;
+        }
+    }
+    for (Eigen::Index i = 0; i < current.size(); ++i) {
+        const std::int64_t key = current.keys[static_cast<std::size_t>(i)];
+        if (contains(spring_only, key) && !contains(candidates.keys, key)) {
+            ++size;
+        }
+    }
+    UnilateralRows out;
+    out.jacobian.resize(size, candidates.jacobian.cols());
+    out.compliance.resize(size);
+    out.target.resize(size);
+    out.spring_compliance.resize(size);
+    out.spring_target.resize(size);
+    out.exact_value.resize(size);
+    out.exact_rate.resize(size);
+    const auto n = static_cast<std::size_t>(size);
+    out.one_sided.reserve(n);
+    out.keys.reserve(n);
+    out.records.reserve(n);
+    out.exact_position.reserve(n);
+    out.exact_velocity.reserve(n);
+    out.names.reserve(n);
+    for (Eigen::Index i = 0; i < candidates.size(); ++i) {
+        if (active[static_cast<std::size_t>(i)] != 0) {
+            append(out, candidates, i, contains(spring_only, candidates.keys[static_cast<std::size_t>(i)]));
+        }
+    }
+    for (Eigen::Index i = 0; i < current.size(); ++i) {
+        const std::int64_t key = current.keys[static_cast<std::size_t>(i)];
+        if (contains(spring_only, key) && !contains(candidates.keys, key)) {
+            append(out, current, i, true);
+        }
+    }
+    return out;
+}
+
+std::vector<std::int64_t> sorted_keys(const UnilateralRows& rows) {
+    std::vector<std::int64_t> keys = rows.keys;
+    std::sort(keys.begin(), keys.end());
+    return keys;
+}
+
+std::string changed_names(const UnilateralRows& rows, const std::vector<std::int64_t>& a,
+                          const std::vector<std::int64_t>& b) {
+    std::string out;
+    for (Eigen::Index i = 0; i < rows.size(); ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        if (contains(a, rows.keys[k]) != contains(b, rows.keys[k])) {
+            if (!out.empty()) {
+                out += "; ";
+            }
+            out += rows.names[k];
+        }
+    }
+    if (out.empty()) {
+        out = "rows that left the candidates";
+    }
+    return out;
+}
+
 }  // namespace
+
+// ADR 0017, Coupled solve (briefs M4-E12b, M4-E12b-fix), in the step frame (integrator.hpp): unknowns da, the
+// bilateral mu = (1 - alpha_f) lambda and the row impulses y; dv = W y, W = M^-1 G^T (M = M(q_n), G the active rows,
+// all in the step frame, so the end rate is G v_{n+1} and a tangent increment's row displacement G Delta: no transport).
+// Tangent increments from q_n: Newmark's Delta_s = h v_n + h^2 a_n / 2 + beta h^2 da (the first two terms are the
+// predictor's) and the step's
+//   Delta = (I - P)(Delta_s + h W y) + P h v_{n+1},   v_{n+1} = v_p + gamma h da + W y,
+// P = W (G W)^+ G over every active row (brief M4-E12b-fix, item 2; the ADR's normals widened to friction, limit and
+// lock rows): G Delta = h G v_{n+1}, so along every active row the position is backward Euler's q_n + h v_{n+1} and
+// across them Newmark's plus the impulse's h dv. Why every row: where an impulse holds a rate (friction at rest, a
+// limit, the lock row) Newmark's position still takes the smooth acceleration's beta h^2 da and h^2 a_n / 2, a drift of
+// -h a / 2 per step against the held rate (reviewer: -2.45e-3 m in 1 s under joint friction); along the row the
+// position now follows the end velocity exactly. Energy: along a dissipative row the work over the step is the row
+// force on the backward Euler displacement h u_{n+1}, the same displacement whose rate the law fixes, so the row does
+// work -h c y^2 / h <= 0 (a damper) or none (a rigid row at its target); the position term cannot gain energy, and the
+// smooth part across the rows keeps generalized-alpha's bound. Order: none is claimed along an active row (backward
+// Euler there, first order, as on the default tier); a step with no active row is the smooth step, second order.
+// With Delta_s = Delta_s0 + beta h^2 da and v_{n+1} above: Delta = Delta_0 + A_a da + A_y y, Delta_0 = Delta_s0 + P (h v_p - Delta_s0), A_a = beta h^2 (I - P) + gamma h^2 P, A_y = h W,
+// E_0 = Delta_0 - Delta_s0. The smooth balance sees the end state through K and D, the bilateral rows the end
+// position, the rows' laws (UnilateralRows) the end rate:
+//   [S + (1 - af) K (A_a - beta h^2 I)] da + J^T mu + (1 - af)(K A_y + D W) y = -r - (1 - af) K E_0
+//   J A_a da / (beta h^2) + J A_y y / (beta h^2) = -(phi + J E_0) / (beta h^2)
+//   gamma h G da + (C + G W) y = b - G v_p,
+// with A_a - beta h^2 I = (gamma - beta) h^2 P (so the first block is S itself, whose LU the smooth step made, when K
+// or P is zero), solved by LU of the first block and a complete orthogonal decomposition of the Schur complement on
+// (mu, y); then q_{n+1} = q_p (+) (E_0 + A_a da + A_y y), the step frame's joints from q_n with the whole Delta, and
+// a_{n+1} = a_n + da (the impulse never enters a).
+GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const UnilateralRows& rows) const {
+    const GeneralizedAlphaParameters& p = parameters_;
+    const double h = config_.h;
+    const Eigen::Index nv = c.mass.rows();
+    const Eigen::Index nb = c.bilateral.jacobian.rows();
+    const Eigen::Index m = rows.size();
+    const double af = 1.0 - p.alpha_f;
+    const Eigen::MatrixXd& g = rows.jacobian;
+    Factors f;
+    f.w = c.mass_llt.solve(g.transpose());
+    const Eigen::MatrixXd metric = g * f.w;
+    const Eigen::MatrixXd identity = Eigen::MatrixXd::Identity(nv, nv);
+    Eigen::MatrixXd projection = Eigen::MatrixXd::Zero(nv, nv);
+    if (m > 0) {
+        projection = f.w * Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(metric).solve(g);
+    }
+    f.e_0 = projection * (h * c.v_p - c.predicted);
+    f.a_a = (p.beta * h * h) * (identity - projection) + (p.gamma * h * h) * projection;
+    f.a_y = h * f.w;
+    f.smooth_block = m == 0 || (c.stiffness.array() == 0.0).all();
+    if (!f.smooth_block) {
+        f.coupled_lu.compute(c.system + (af * (p.gamma - p.beta) * h * h) * (c.stiffness * projection));
+    }
+    const Eigen::PartialPivLU<Eigen::MatrixXd>* lu = &f.coupled_lu;
+    if (f.smooth_block) {
+        lu = &c.system_lu;
+    }
+    Eigen::MatrixXd right(nv, nb + m);
+    right.leftCols(nb) = c.bilateral.jacobian.transpose();
+    right.rightCols(m) = af * (c.stiffness * f.a_y + c.damping * f.w);
+    const double gain = p.beta * h * h;
+    f.left.resize(nb + m, nv);
+    f.left.topRows(nb) = c.bilateral.jacobian * f.a_a / gain;
+    f.left.bottomRows(m) = (p.gamma * h) * g;
+    Eigen::MatrixXd corner = Eigen::MatrixXd::Zero(nb + m, nb + m);
+    corner.topRightCorner(nb, m) = c.bilateral.jacobian * f.a_y / gain;
+    corner.bottomRightCorner(m, m) = metric;
+    corner.bottomRightCorner(m, m).diagonal() += rows.compliance;
+    f.rhs_rows.resize(nb + m);
+    f.rhs_rows.head(nb) = -(c.bilateral.residual + c.bilateral.jacobian * f.e_0) / gain;
+    f.rhs_rows.tail(m) = rows.target - g * c.v_p;
+    f.response = lu->solve(right);
+    f.schur.compute(corner - f.left * f.response);
+    return f;
+}
+
+GeneralizedAlpha::Solution GeneralizedAlpha::solve(const Coupling& c, const UnilateralRows& rows,
+                                                   const Factors& f) const {
+    const GeneralizedAlphaParameters& p = parameters_;
+    const double h = config_.h;
+    const Eigen::Index nb = c.bilateral.jacobian.rows();
+    const Eigen::Index m = rows.size();
+    const double af = 1.0 - p.alpha_f;
+    const Eigen::PartialPivLU<Eigen::MatrixXd>* lu = &f.coupled_lu;
+    if (f.smooth_block) {
+        lu = &c.system_lu;
+    }
+    const Eigen::VectorXd rhs_smooth = -c.residual - af * (c.stiffness * f.e_0);
+    const Eigen::VectorXd free = lu->solve(rhs_smooth);
+    const Eigen::VectorXd x = f.schur.solve(f.rhs_rows - f.left * free);
+    Solution out;
+    const Eigen::VectorXd da = free - f.response * x;
+    out.impulse = x.tail(m);
+    out.multipliers = x.head(nb) / af;
+    out.increment = (f.e_0 + f.a_a * da + f.a_y * out.impulse) / h;
+    out.q = c.provider.integrate_positions(c.q_p, out.increment, h);
+    c.provider.step_frame_positions(c.q_n, c.predicted + h * out.increment, out.q);
+    out.v = c.v_p + (p.gamma * h) * da + f.w * out.impulse;
+    out.a = c.a_n + da;
+    for (Eigen::Index i = 0; i < m; ++i) {
+        const auto k = static_cast<std::size_t>(i);
+        if (rows.exact_position[k] >= 0) {
+            out.q[rows.exact_position[k]] = rows.exact_value[i];
+        }
+        if (rows.exact_velocity[k] >= 0) {
+            out.v[rows.exact_velocity[k]] = rows.exact_rate[i];
+        }
+    }
+    return out;
+}
 
 GeneralizedAlphaParameters GeneralizedAlphaParameters::from_rho_inf(double rho_inf) {
     GeneralizedAlphaParameters p;
@@ -167,7 +394,7 @@ void require_smooth_tier(const DynamicsProvider& provider, double t) {
     if (elements.empty()) {
         return;
     }
-    std::string message = "generalized_alpha does not carry this element yet (E12b): " + elements.front();
+    std::string message = "generalized_alpha does not carry this element yet (E12b2): " + elements.front();
     if (elements.size() > 1) {
         message += " and " + std::to_string(elements.size() - 1) + " more";
     }
@@ -214,7 +441,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     require_size(state.v, nv, t, "v");
     require_smooth_tier(provider, t);
 
-    provider.evaluate(t, state.q, state.v, terms_);
+    provider.evaluate_smooth(t, state.q, state.v, terms_);
     check_terms(terms_, nv, t, true);
 
     Eigen::VectorXd q_new;
@@ -224,6 +451,9 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     std::vector<std::int64_t> keys_new;
     Carried start;
     int restarted = 0;
+    int passes = 0;
+    int two_cycles = 0;
+    int corrected_passes = 0;
     Eigen::LLT<Eigen::MatrixXd> mass_llt;
     if (nv == 0) {
         q_new = provider.integrate_positions(state.q, v_new, h);
@@ -238,7 +468,14 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         if (mass_llt.info() != Eigen::Success) {
             throw InvalidModelError(t, "mass matrix is not positive definite");
         }
-        const Eigen::VectorXd net = terms_.force - terms_.bias;
+        Eigen::VectorXd net = terms_.force - terms_.bias;
+        Eigen::MatrixXd frame_n;
+        Eigen::VectorXd rate_n;
+        provider.step_frame(state.q, state.q, state.v, frame_n, rate_n);
+        const bool framed = frame_n.size() > 0;
+        if (framed) {
+            net += mass * rate_n;
+        }
         BilateralRows rows_n;
         provider.bilateral_rows(t, state.q, rows_n);
         check_rows(rows_n, nv, t);
@@ -286,36 +523,209 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         const Eigen::VectorXd& a_n = start.acceleration;
         const Eigen::VectorXd lambda_n = align(start.multipliers, start.keys, rows_n.keys);
 
-        const Eigen::VectorXd q_p = provider.integrate_positions_on_tier(state.q, state.v + (0.5 * h) * a_n, h);
+        const Eigen::VectorXd predicted = h * (state.v + (0.5 * h) * a_n);
+        Eigen::VectorXd q_p = provider.integrate_positions(state.q, state.v + (0.5 * h) * a_n, h);
         require_size(q_p, nq, t, "predicted q");
+        provider.step_frame_positions(state.q, predicted, q_p);
         const Eigen::VectorXd v_p = state.v + h * a_n;
-        provider.evaluate_forces(t, q_p, v_p, predictor_);
+        Eigen::MatrixXd frame_p;
+        Eigen::VectorXd rate_p;
+        Eigen::VectorXd body_p = v_p;
+        if (framed) {
+            provider.step_frame(state.q, q_p, v_p, frame_p, rate_p);
+            body_p = frame_p.transpose() * v_p;
+        }
+        provider.evaluate_forces(t, q_p, body_p, predictor_);
         check_terms(predictor_, nv, t, false);
-        const Eigen::MatrixXd mass_p = predictor_.mass.selfadjointView<Eigen::Lower>();
+        Eigen::MatrixXd mass_p = predictor_.mass.selfadjointView<Eigen::Lower>();
+        Eigen::VectorXd net_p = predictor_.force - predictor_.bias;
+        if (framed) {
+            net_p = frame_p * (net_p + mass_p * rate_p);
+            mass_p = frame_p * mass_p * frame_p.transpose();
+        }
 
-        const Eigen::VectorXd residual =
-            (1.0 - p.alpha_f) * (mass_p * a_n - (predictor_.force - predictor_.bias)) +
-            p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
+        const Eigen::VectorXd residual = (1.0 - p.alpha_f) * (mass_p * a_n - net_p) +
+                                         p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
         const Eigen::MatrixXd system = (1.0 - p.alpha_m) * mass + (1.0 - p.alpha_f) * (p.gamma * h * terms_.damping +
                                                                                          p.beta * h * h *
                                                                                              terms_.stiffness);
         BilateralRows rows_p;
         provider.bilateral_rows(t, q_p, rows_p);
         check_rows(rows_p, nv, t);
+        if (framed) {
+            rows_p.jacobian = rows_p.jacobian * frame_p.transpose();
+        }
         const double position_gain = p.beta * h * h;
-        const SaddleSolution solved = solve_saddle(Eigen::PartialPivLU<Eigen::MatrixXd>(system), rows_p.jacobian,
-                                                   1.0 - p.alpha_f, -residual, -rows_p.residual / position_gain);
+        const Eigen::PartialPivLU<Eigen::MatrixXd> system_lu(system);
+        const SaddleSolution solved =
+            solve_saddle(system_lu, rows_p.jacobian, 1.0 - p.alpha_f, -residual, -rows_p.residual / position_gain);
         const Eigen::VectorXd& da = solved.primal;
         require_finite(da, t, "acceleration increment da");
         require_finite(solved.multipliers, t, "multipliers lambda");
 
-        q_new = provider.integrate_positions_on_tier(q_p, (p.beta * h) * da, h);
+        Eigen::VectorXd displacement = predicted + (p.beta * h * h) * da;
+        q_new = provider.integrate_positions(q_p, (p.beta * h) * da, h);
         require_size(q_new, nq, t, "integrated q");
+        provider.step_frame_positions(state.q, displacement, q_new);
         v_new = v_p + (p.gamma * h) * da;
         a_new = a_n + da;
         lambda_new = solved.multipliers;
         keys_new = rows_p.keys;
+
+        // Brief M4-E12b, the active set (ADR 0017, Unilateral elements; ENG-047's rule): the smooth step above is
+        // pass 0 with no row. Each pass reads the candidates at the start and at the current end state; a one-sided
+        // row is in the next set when it was in the current one with y >= 0, or was not and its law is violated at
+        // the current end rate (b - u > 0, y = 0). Equal consecutive sets accept the current end state (an empty
+        // first set: the smooth step, bit for bit). A set equal to the one before the last (a two-cycle) holds the
+        // rows that changed with their spring alone, active for the rest of the step (ruling 89).
+        const Coupling coupling{provider, mass,     mass_llt, system, system_lu, residual, terms_.stiffness,
+                                terms_.damping, rows_p, a_n, state.v, v_p, predicted, state.q, q_p};
+        UnilateralRows current;
+        Eigen::VectorXd impulse = Eigen::VectorXd::Zero(0);
+        std::vector<std::int64_t> current_set;
+        std::vector<std::int64_t> earlier_set;
+        std::vector<std::int64_t> spring_only;
+        bool have_earlier = false;
+        const int cap = provider.unilateral_pass_cap();
+        // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): the smooth forces
+        // linearised once more about a pass's end state (q_1, v_1, Delta_1) and the same set solved again with the
+        // pass's factors (brief M4-E12b-fix3: only the smooth right-hand side changes).
+        const auto correct = [&](const UnilateralRows& rows, const Factors& factors, const Eigen::VectorXd& q_1,
+                                 const Eigen::VectorXd& v_1, const Eigen::VectorXd& delta_1) {
+            Eigen::MatrixXd frame_k;
+            Eigen::VectorXd rate_k;
+            Eigen::VectorXd body_k = v_1;
+            if (framed) {
+                provider.step_frame(state.q, q_1, v_1, frame_k, rate_k);
+                body_k = frame_k.transpose() * v_1;
+            }
+            provider.evaluate_forces(t, q_1, body_k, corrector_);
+            check_terms(corrector_, nv, t, false);
+            Eigen::MatrixXd mass_k = corrector_.mass.selfadjointView<Eigen::Lower>();
+            Eigen::VectorXd net_k = corrector_.force - corrector_.bias;
+            if (framed) {
+                net_k = frame_k * (net_k + mass_k * rate_k);
+                mass_k = frame_k * mass_k * frame_k.transpose();
+            }
+            const Eigen::VectorXd shift_q = delta_1 - predicted;
+            const Eigen::VectorXd shift_v = v_1 - v_p;
+            const Eigen::VectorXd residual_k =
+                (1.0 - p.alpha_f) *
+                    (mass_k * a_n - net_k - terms_.stiffness * shift_q - terms_.damping * shift_v) +
+                p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
+            const Coupling corrected{provider,       mass,   mass_llt, system,    system_lu, residual_k,
+                                     terms_.stiffness, terms_.damping, rows_p, a_n, state.v,  v_p,
+                                     predicted,      state.q, q_p};
+            return solve(corrected, rows, factors);
+        };
+        bool correcting = false;
+        Factors current_factors;
+        for (;;) {
+            UnilateralRows candidates;
+            provider.unilateral_rows(t, state, q_new, displacement, h, candidates);
+            check_unilateral(candidates, nq, nv, t);
+            std::vector<std::uint8_t> active(candidates.keys.size(), 0);
+            for (Eigen::Index i = 0; i < candidates.size(); ++i) {
+                const auto k = static_cast<std::size_t>(i);
+                const std::int64_t key = candidates.keys[k];
+                if (candidates.one_sided[k] == 0 || contains(spring_only, key)) {
+                    active[k] = 1;
+                    continue;
+                }
+                const auto found = std::find(current.keys.begin(), current.keys.end(), key);
+                if (found != current.keys.end()) {
+                    if (impulse[static_cast<Eigen::Index>(found - current.keys.begin())] >= 0.0) {
+                        active[k] = 1;
+                    }
+                    continue;
+                }
+                if (candidates.target[i] - candidates.jacobian.row(i).dot(v_new) > 0.0) {
+                    active[k] = 1;
+                }
+            }
+            UnilateralRows next = select(candidates, active, spring_only, current);
+            std::vector<std::int64_t> next_set = sorted_keys(next);
+            if (next_set == current_set) {
+                // Brief M4-E12b-fix3: the first time the set agrees with an active row, the bias correction is
+                // applied and the set read again at the corrected end; a set that changes there continues this
+                // loop, each later pass corrected, within the same cap.
+                if (correcting || current.size() == 0) {
+                    break;
+                }
+                correcting = true;
+                // Brief M4-E12b-fix5: the uncorrected passes' sets are not the corrected iteration's history; a
+                // corrected re-read that drops the row joined in the last pass is a changed set, not a two-cycle.
+                have_earlier = false;
+                const Solution pass = correct(current, current_factors, q_new, v_new, displacement);
+                require_size(pass.q, nq, t, "integrated q");
+                require_finite(pass.v, t, "v of the corrected pass");
+                require_finite(pass.impulse, t, "unilateral impulses");
+                q_new = pass.q;
+                v_new = pass.v;
+                a_new = pass.a;
+                lambda_new = pass.multipliers;
+                impulse = pass.impulse;
+                displacement = predicted + h * pass.increment;
+                continue;
+            }
+            if (have_earlier && next_set == earlier_set) {
+                ++two_cycles;
+                for (const std::int64_t key : current_set) {
+                    if (!contains(next_set, key)) {
+                        spring_only.push_back(key);
+                    }
+                }
+                for (const std::int64_t key : next_set) {
+                    if (!contains(current_set, key)) {
+                        spring_only.push_back(key);
+                    }
+                }
+                for (std::size_t k = 0; k < candidates.keys.size(); ++k) {
+                    if (contains(spring_only, candidates.keys[k])) {
+                        active[k] = 1;
+                    }
+                }
+                next = select(candidates, active, spring_only, current);
+                next_set = sorted_keys(next);
+            }
+            if (passes >= cap) {
+                throw SolverNonConvergenceError(t, "unilateral active set did not settle within " +
+                                                       std::to_string(cap) + " passes: " +
+                                                       changed_names(candidates, current_set, next_set));
+            }
+            Factors factors = factor(coupling, next);
+            Solution pass = solve(coupling, next, factors);
+            if (correcting && next.size() > 0) {
+                pass = correct(next, factors, pass.q, pass.v, predicted + h * pass.increment);
+            }
+            current_factors = std::move(factors);
+            require_size(pass.q, nq, t, "integrated q");
+            require_finite(pass.v, t, "v of a unilateral pass");
+            require_finite(pass.impulse, t, "unilateral impulses");
+            q_new = pass.q;
+            v_new = pass.v;
+            a_new = pass.a;
+            lambda_new = pass.multipliers;
+            impulse = pass.impulse;
+            displacement = predicted + h * pass.increment;
+            current = std::move(next);
+            earlier_set = std::move(current_set);
+            current_set = std::move(next_set);
+            have_earlier = true;
+            ++passes;
+            if (correcting) {
+                ++corrected_passes;
+            }
+        }
         provider.record_multipliers(rows_p, lambda_new, h);
+        provider.record_unilateral(current, impulse, v_new, h);
+        if (framed) {
+            Eigen::MatrixXd frame_e;
+            Eigen::VectorXd rate_e;
+            provider.step_frame(state.q, q_new, v_new, frame_e, rate_e);
+            v_new = frame_e.transpose() * v_new;
+            a_new = frame_e.transpose() * a_new;
+        }
     }
 
     const double drift = provider.project_positions(t, q_new, v_new);
@@ -352,6 +762,9 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     health.time = state.t;
     health.step = h;
     health.scheme_restarts = restarted;
+    health.unilateral_passes = passes;
+    health.unilateral_two_cycles = two_cycles;
+    health.unilateral_corrected_passes = corrected_passes;
     return health;
 }
 
