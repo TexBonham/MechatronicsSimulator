@@ -28,3 +28,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | Landing 2 (round 7) built on landing 1: E12b merged, local lint set clean | inline | ~5K | |
 | 2026-12-12 | E12b2 brief (`round-07/m4-e12b2.md`) | inline | ~20K | ADR 0017 rows read |
 | 2026-12-12 | R1b brief (`round-07/m4-r1b.md`) | inline | ~10K | |
+| 2026-12-12 | R1b H7 board layer on header 3.0 (`m4-r1b.md`, c49f19a) | firmware-builder (Opus) | 308K | 73 calls |
