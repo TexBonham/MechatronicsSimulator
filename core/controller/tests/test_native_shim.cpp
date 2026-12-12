@@ -5,6 +5,7 @@
 // reset reopens a fresh copy). The runtimes here map axis i to digital_out channels 2i (direction) and 2i + 1 (enable),
 // so the shim's derived direction[i] = digital_in[31 - 2i] and enable[i] = digital_in[30 - 2i].
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -161,10 +162,13 @@ TEST_CASE("Counters reach the firmware as this tick's counts, never accumulated 
     CHECK(runtime->ticks_run() == 5);
 }
 
-TEST_CASE("A library built against another board interface version is rejected", "[CTL-003]") {
+TEST_CASE("A library built against another board interface version is rejected", "[CTL-003][FW-040]") {
     NativeControllerRuntime runtime(native_test::config("mirror-version"));
     const std::uint32_t version = mechsim::controller::board_interface_version();
-    CHECK(version == (2U * 65'536U) + 2U);
+    CHECK(version == (3U * 65'536U) + 0U);
+    // ADR 0018: a library built against 2.2 is refused at load naming both versions.
+    CHECK_THROWS_WITH(runtime.load(FirmwareImage{std::string(native_test::mirror_v22), 1'000}),
+                      Catch::Matchers::ContainsSubstring("built against board interface 2.2, the runtime against 3.0"));
     CHECK_THROWS_AS(runtime.load(FirmwareImage{std::string(native_test::mirror_bad_version), 1'000}),
                     ControllerConfigError);
     CHECK_THROWS_AS(runtime.load(FirmwareImage{std::string(native_test::mirror_no_version), 1'000}),
@@ -376,4 +380,108 @@ TEST_CASE("Configuration errors in the runtime settings", "[CTL-013]") {
     mechsim::controller::NativeRuntimeConfig no_work = native_test::config("bad");
     no_work.work_dir.clear();
     CHECK_THROWS_AS(NativeControllerRuntime(no_work), ControllerConfigError);
+}
+
+// ===== Bus and frame fields (header 3.0) ====================================
+
+TEST_CASE("Bus replies, refusals and frame fields cross to the firmware; its requests and frame reads come back",
+          "[CTL-025][CTL-003]") {
+    auto runtime = running_mirror("mirror-bus");
+    PinInputs inputs;
+    inputs.bus_reply_count = 2;
+    inputs.bus_reply.at(0) = mechsim::pins::BusReply{0x1234, 1, 0x6A, mechsim::pins::bus_ok, 3, {}};
+    inputs.bus_reply.at(0).read.at(0) = 0x11;
+    inputs.bus_reply.at(0).read.at(1) = 0x22;
+    inputs.bus_reply.at(0).read.at(2) = 0x33;
+    inputs.bus_reply.at(1) = mechsim::pins::BusReply{0xBEEF, 3, 0x1D, mechsim::pins::bus_nack, 0, {}};
+    inputs.bus_refused_count = 1;
+    inputs.bus_refused_tag.at(0) = 0x0F0F;
+    inputs.frame_read_done.at(3) = 1;
+    inputs.frame_ready.at(0) = 1;
+    inputs.frame_value.at(3) = -8'388'608;
+    PinOutputs outputs;
+    runtime->tick(inputs, outputs);
+
+    REQUIRE(outputs.bus_request_count == 3);
+    CHECK(outputs.bus_request.at(0).tag == 0x1234);
+    CHECK(outputs.bus_request.at(0).bus == 1);
+    CHECK(outputs.bus_request.at(0).device == 0x6A);
+    CHECK(outputs.bus_request.at(0).write_count == 3);
+    CHECK(outputs.bus_request.at(0).write.at(0) == 0x11);
+    CHECK(outputs.bus_request.at(0).write.at(2) == 0x33);
+    CHECK(outputs.bus_request.at(1).tag == 0xBEEF);
+    CHECK(outputs.bus_request.at(1).bus == 3);
+    CHECK(outputs.bus_request.at(1).device == 0x1D);
+    CHECK(outputs.bus_request.at(1).write_count == 0);
+    CHECK(outputs.bus_request.at(2).tag == 0x0F0F);
+    CHECK(outputs.bus_request.at(2).bus == 0xFF);
+    CHECK(outputs.frame_read == std::array<std::uint8_t, 4>{0, 0, 0, 26});
+
+    // The full set: eight requests at their size limits and every frame read code.
+    PinInputs full;
+    full.adc_sample.at(15) = 0xFFF9;
+    runtime->tick(full, outputs);
+    REQUIRE(outputs.bus_request_count == 8);
+    for (std::size_t index = 0; index < 8; ++index) {
+        const mechsim::pins::BusRequest& request = outputs.bus_request.at(index);
+        CHECK(static_cast<std::size_t>(request.bus) == index % 4);
+        CHECK(static_cast<std::size_t>(request.device) == 0x60 + index);
+        CHECK(request.write_count == 16);
+        CHECK(request.read_count == 32);
+        CHECK(static_cast<std::size_t>(request.write.at(15)) == (index * 16) + 15);
+        CHECK(static_cast<std::size_t>(request.tag) == 1000 + index);
+    }
+    CHECK(outputs.frame_read == std::array<std::uint8_t, 4>{0, 25, 26, 27});
+}
+
+TEST_CASE("Outputs are per tick: zero-filled before each tick, nothing copied beyond the request count",
+          "[CTL-025]") {
+    auto runtime = running_mirror("mirror-zero-fill");
+    PinOutputs outputs;
+    PinInputs full;
+    full.adc_sample.at(15) = 0xFFF9;
+    runtime->tick(full, outputs);
+    REQUIRE(outputs.bus_request_count == 8);
+
+    // The next tick writes no bus field: the eight requests of the tick before are not issued again.
+    runtime->tick(PinInputs{}, outputs);
+    CHECK(outputs.bus_request_count == 0);
+    CHECK(outputs.frame_read == std::array<std::uint8_t, 4>{});
+    for (const mechsim::pins::BusRequest& request : outputs.bus_request) {
+        CHECK(request.tag == 0);
+        CHECK(request.write_count == 0);
+    }
+
+    // An entry the firmware wrote past bus_request_count, even one out of range, is neither copied nor checked.
+    PinInputs beyond;
+    beyond.adc_sample.at(15) = 0xFFF8;
+    runtime->tick(beyond, outputs);
+    CHECK(outputs.bus_request_count == 0);
+    CHECK(outputs.bus_request.at(7).tag == 0);
+}
+
+TEST_CASE("Sizes the board structs cannot express end the run naming the field and value", "[CTL-025]") {
+    using Catch::Matchers::ContainsSubstring;
+    auto runtime = running_mirror("mirror-bus-contract");
+    PinOutputs outputs;
+    PinInputs inputs;
+    inputs.adc_sample.at(15) = 0xFFFD;
+    CHECK_THROWS_WITH(runtime->tick(inputs, outputs), ContainsSubstring("bus_request_count 9 above 8"));
+    inputs.adc_sample.at(15) = 0xFFFC;
+    CHECK_THROWS_WITH(runtime->tick(inputs, outputs), ContainsSubstring("bus_request[1].write_count 17 above 16"));
+    inputs.adc_sample.at(15) = 0xFFFB;
+    CHECK_THROWS_WITH(runtime->tick(inputs, outputs), ContainsSubstring("bus_request[0].read_count 33 above 32"));
+    inputs.adc_sample.at(15) = 0xFFFA;
+    CHECK_THROWS_WITH(runtime->tick(inputs, outputs), ContainsSubstring("frame_read[2] 24 is not 0, 25, 26 or 27"));
+    CHECK_THROWS_AS(runtime->tick(inputs, outputs), ControllerError);
+
+    PinInputs too_many;
+    too_many.bus_reply_count = 9;
+    CHECK_THROWS_WITH(runtime->tick(too_many, outputs), ContainsSubstring("bus_reply_count 9 above 8"));
+    too_many.bus_reply_count = 8;
+    too_many.bus_refused_count = 9;
+    CHECK_THROWS_WITH(runtime->tick(too_many, outputs), ContainsSubstring("bus_refused_count 9 above 8"));
+    too_many.bus_refused_count = 8;
+    runtime->tick(too_many, outputs);
+    CHECK(outputs.bus_request_count == 8);
 }

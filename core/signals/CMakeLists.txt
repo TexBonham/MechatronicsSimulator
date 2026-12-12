@@ -1,6 +1,8 @@
 # Signal layer: component plugin interface, built-in components, pin bindings, power rails, the signal-layer party.
 add_library(mechsim_signals
     src/component_base.cpp
+    src/frame_channel.cpp
+    src/serial_bus.cpp
     src/front_end.cpp
     src/operator_link.cpp
     src/pin_binding.cpp
@@ -26,6 +28,8 @@ add_executable(mechsim_signals_tests
     tests/test_operator_link.cpp
     tests/test_signal_layer.cpp
     tests/test_m2_components.cpp
+    tests/test_serial_bus.cpp
+    tests/test_serial_layer.cpp
 )
 target_link_libraries(mechsim_signals_tests PRIVATE mechsim_signals mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_signals_tests)

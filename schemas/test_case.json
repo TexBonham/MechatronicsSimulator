@@ -1,5 +1,229 @@
 {
   "$defs": {
+    "BusCorrupt": {
+      "additionalProperties": false,
+      "description": "Each reply byte of a bus-bound component's transactions starting in the window is replaced, with probability\n`fraction`, by itself XOR a nonzero byte; both drawn from the run seed's child generator for the component.",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "fraction": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Fraction"
+        },
+        "kind": {
+          "const": "bus_corrupt",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target",
+        "fraction"
+      ],
+      "title": "BusCorrupt",
+      "type": "object"
+    },
+    "BusNack": {
+      "additionalProperties": false,
+      "description": "A bus-bound component's transactions starting in the window answer NACK (SIG-041, ADR 0018 \"Fault modes\").",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "kind": {
+          "const": "bus_nack",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target"
+      ],
+      "title": "BusNack",
+      "type": "object"
+    },
+    "BusStuck": {
+      "additionalProperties": false,
+      "description": "A bound bus's transactions starting in the window answer ERROR after their clock time (SDA held low).",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "kind": {
+          "const": "bus_stuck",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target"
+      ],
+      "title": "BusStuck",
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "description": "An operator message sent through the operator link at `at`; payload keys are the message's field names.",
@@ -1883,6 +2107,9 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "bus_corrupt": "#/$defs/BusCorrupt",
+            "bus_nack": "#/$defs/BusNack",
+            "bus_stuck": "#/$defs/BusStuck",
             "controller_freeze": "#/$defs/ControllerFreeze",
             "estop_press": "#/$defs/EstopPress",
             "motor_stall": "#/$defs/MotorStall",
@@ -1923,6 +2150,15 @@
           },
           {
             "$ref": "#/$defs/EstopPress"
+          },
+          {
+            "$ref": "#/$defs/BusNack"
+          },
+          {
+            "$ref": "#/$defs/BusStuck"
+          },
+          {
+            "$ref": "#/$defs/BusCorrupt"
           },
           {
             "$ref": "#/$defs/PayloadChange"

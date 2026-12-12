@@ -279,17 +279,3 @@ def test_sig_035() -> None:
     evaluate.
     """
     raise NotImplementedError
-
-
-@pytest.mark.req("SIG-040")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_sig_040() -> None:
-    """The signal layer carries I2C and SPI transactions answered from sampled sensor registers only."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("SIG-041")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_sig_041() -> None:
-    """A test case can inject a serial sensor's no acknowledge, stuck bus and corrupted byte failures."""
-    raise NotImplementedError

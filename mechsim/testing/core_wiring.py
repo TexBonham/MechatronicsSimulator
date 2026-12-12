@@ -51,11 +51,18 @@ from typing import Any
 
 from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
-from mechsim.builder.result import InstanceWiring
+from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.design.chip import Chip, shipped_chips
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import Registry, default_registry
-from mechsim.library.schema import ComponentType
+from mechsim.library.schema import (
+    CatalogPart,
+    ComponentType,
+    ConstantRegister,
+    ControlRegister,
+    DataRegister,
+    StatusRegister,
+)
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
@@ -96,7 +103,15 @@ SENSOR_FAULTS: dict[str, Any] = {
     "motor_stall": core.FailureMode.stall,
 }
 LAYER_FAULTS: dict[str, Any] = {**SENSOR_FAULTS, "power_loss": core.FailureMode.power_loss}
-WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, "estop_press")
+# Bus faults (SIG-041): bus_stuck on a bound bus by name, bus_nack and bus_corrupt on a bus-bound component.
+BUS_FAULTS: dict[str, Any] = {
+    "bus_nack": core.FailureMode.bus_nack,
+    "bus_stuck": core.FailureMode.bus_stuck,
+    "bus_corrupt": core.FailureMode.bus_corrupt,
+}
+WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, *BUS_FAULTS, "estop_press")
+# The native frame channel's selections, its words 24-bit two's complement (ADR 0018 "HX711 representation").
+FRAME_SELECTIONS = (25, 26, 27)
 DRIVER_TO_MOTOR = ("full_steps", "direction", "enabled", "supply")
 RAIL_INPUTS = {"step_dir_driver": "vmot", "brake": "vcc"}
 TYPE_STAGES: dict[str, Any] = {"brake": core.Stage.actuator}
@@ -409,8 +424,10 @@ def component_parameters(
     payloads: Sequence[str] = (),
     chip: Chip | None = None,
     case_payload: str | None = None,
+    registry: Registry | None = None,
 ) -> dict[str, Any]:
     """The `make_signal_component` parameters of one instance from its part values and placement (BLD-035);
+    `registry` gives a serial IMU's part its rate tables (the device's ODR sets its noise bandwidth, SIG-045);
     `payloads` are the model's welded payload bodies in body order, `chip` the design's chip (ADC of an
     amplifier), `case_payload` the name of the run's payload body if the case attaches one. A load cell whose target
     does not resolve reads zero only when the run has no payload at all (BLD-036); with one, it is a WiringError
@@ -461,19 +478,20 @@ def component_parameters(
             raise WiringError(f"load cell '{instance.name}': senses unknown joint '{senses.joint}'")
         cell["joint"] = places[senses.joint].body
         return cell
-    if instance.type == "imu":
+    if instance.type == "serial_imu":
         senses = instance.senses
         names = [body.name for body in model.bodies]
         if senses is None or senses.body is None or senses.body not in names:
-            raise WiringError(f"imu '{instance.name}': senses no body of the model (DES-043)")
+            raise WiringError(f"serial imu '{instance.name}': senses no body of the model (DES-043)")
         found: dict[str, Any] = {
             "body": names.index(senses.body),
             "gravity": tuple(float(value) for value in model.gravity),
         }
-        for name in ("accel_range", "gyro_range", "resolution", "gyro_resolution", "gyro_noise"):
+        for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay"):
             if name in values:
                 found[name] = values[name]
-        _fidelity(values, found)
+        if registry is not None and registry.has_part(instance.part):
+            found.update(_imu_rate_tables(instance.name, registry.part(instance.part)))
         return found
     if instance.type == "load_cell_amplifier":
         if chip is None:
@@ -552,7 +570,7 @@ def _injection(fault: ScheduledFault, base_rate: Fraction) -> Any:
     if fault.end_tick is None:
         raise WiringError(f"fault '{fault.kind}': needs a window")
     injection = core.FailureInjection()
-    injection.mode = LAYER_FAULTS[fault.kind]
+    injection.mode = {**LAYER_FAULTS, **BUS_FAULTS}[fault.kind]
     injection.start = _ticks(fault.start_tick)
     injection.end = _ticks(fault.end_tick)
     parameters = dict(fault.parameters)
@@ -565,7 +583,138 @@ def _injection(fault: ScheduledFault, base_rate: Fraction) -> Any:
         injection.forced_level = level
     if fault.kind == "motor_stall":
         injection.fraction = float(parameters["available_torque"])
+    if fault.kind == "bus_corrupt":
+        injection.fraction = float(parameters["fraction"])
     return injection
+
+
+# ===== Buses and frame devices ==============================================
+def _imu_rate_tables(name: str, part: CatalogPart) -> dict[str, str]:
+    """The rate tables that gate a serial IMU's accelerometer and gyroscope outputs, from its part's data registers."""
+    tables: dict[str, str] = {}
+    device = part.serial_device
+    if device is not None:
+        for register in device.registers:
+            if isinstance(register, DataRegister) and register.output in ("accel_x", "gyro_x"):
+                tables[register.output.replace("_x", "_rate")] = register.rate
+    if set(tables) != {"accel_rate", "gyro_rate"}:
+        raise WiringError(f"serial imu '{name}': part '{part.name}' has no data registers for accel_x and gyro_x")
+    return tables
+
+
+def serial_device_data(part: CatalogPart) -> dict[str, Any]:
+    """A part's `serial_device` as the plain dict `core.serial_device_map` reads: registers, rates in millihertz,
+    scales in SI per LSB (`CatalogPart.serial_scales`), write policy and SPI access (SIG-044, ruling 8)."""
+    device = part.serial_device
+    if device is None:
+        raise WiringError(f"part '{part.name}' has no serial_device, so it cannot sit on a bus")
+    registers: list[dict[str, Any]] = []
+    for register in device.registers:
+        entry: dict[str, Any] = {
+            "name": register.name,
+            "address": register.address,
+            "width": register.width,
+            "little_endian": register.byte_order == "little",
+            "signed": register.signed,
+            "kind": register.kind,
+            "value": 0,
+            "fields": [],
+            "ready_bits": [],
+            "output": "",
+            "rate": "",
+            "scale": "",
+        }
+        if isinstance(register, ConstantRegister):
+            entry["value"] = register.value
+        else:
+            entry["value"] = register.reset
+        if isinstance(register, ControlRegister):
+            entry["fields"] = [(item.name, item.low_bit, item.bits) for item in register.fields]
+        if isinstance(register, StatusRegister):
+            entry["ready_bits"] = [(item.bit, item.rate) for item in register.ready_bits]
+        if isinstance(register, DataRegister):
+            entry.update(output=register.output, rate=register.rate, scale=register.scale)
+        registers.append(entry)
+    rates = [
+        {
+            "name": table.name,
+            "register": table.field.split(".")[0],
+            "field": table.field.split(".")[1],
+            "power_down": table.power_down,
+            "codes": [(item.code, round(float(item.rate) * 1000)) for item in table.codes],
+        }
+        for table in device.rates
+    ]
+    scales = [
+        {
+            "name": table.name,
+            "register": table.field.split(".")[0],
+            "field": table.field.split(".")[1],
+            "codes": sorted(part.serial_scales[table.name].items()),
+        }
+        for table in device.scales
+    ]
+    spi: dict[str, int] | None = None
+    if device.spi is not None:
+        spi = {"read_bit": device.spi.read_bit, "read_level": device.spi.read_level}
+    return {"write_policy": device.write_policy, "spi": spi, "registers": registers, "rates": rates, "scales": scales}
+
+
+def _device_rail(instance: InstanceWiring) -> str:
+    if len(instance.rails) == 0:
+        return ""
+    return instance.rails[0]
+
+
+def bus_bindings(
+    wiring: WiringTable, instances: Mapping[str, InstanceWiring], registry: Registry, table: Any
+) -> tuple[list[Any], list[Any]]:
+    """The design's buses and frame devices into the pin table (SIG-040, SIG-043), with each bus device's register map
+    and each frame device's part data; a device is powered from its component's first rail (ADR 0018)."""
+    serial: list[Any] = []
+    frames: list[Any] = []
+    for bus in wiring.buses:
+        binding = core.BusBinding()
+        binding.name = bus.name
+        binding.kind = getattr(core.BusKind, bus.kind)
+        binding.index = bus.index
+        binding.clock_hz = round(bus.clock)
+        binding.pins = [core.BusPin(pin.pin, getattr(core.PeripheralMode, pin.mode)) for pin in bus.pins]
+        binding.devices = [core.BusDevice(device.component, device.address) for device in bus.devices]
+        table.add_bus(binding)
+        for device in bus.devices:
+            instance = instances[device.component]
+            data = serial_device_data(registry.part(instance.part))
+            serial.append(core.SerialDeviceSpec(device.component, core.serial_device_map(data), _device_rail(instance)))
+    for frame in wiring.frame_devices:
+        instance = instances[frame.component]
+        part = registry.part(instance.part)
+        facet = part.frame_device
+        if facet is None or facet.word_bits != 24 or not facet.signed:
+            raise WiringError(f"frame device '{frame.component}': the native frame channel carries 24-bit signed words")
+        by_pulses = {item.pulses: item for item in facet.selections}
+        if set(by_pulses) != set(FRAME_SELECTIONS):
+            raise WiringError(f"frame device '{frame.component}': selections must be 25, 26 and 27 pulses")
+        rate = Fraction(frame.data_rate).limit_denominator(1_000_000)
+        binding = core.FrameBinding()
+        binding.component = frame.component
+        binding.channel = frame.channel
+        binding.rate_num = rate.numerator
+        binding.rate_den = rate.denominator
+        binding.clock_pin = frame.clock_pin
+        binding.data_pin = frame.data_pin
+        table.add_frame(binding)
+        spec = core.FrameDeviceSpec()
+        spec.component = frame.component
+        spec.part = instance.part
+        spec.avdd = float(instance.parameters["supply_voltage"])
+        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_SELECTIONS]
+        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_SELECTIONS]
+        spec.power_up_selection = facet.power_up_selection
+        spec.settling_conversions = facet.settling_conversions
+        spec.rail = _device_rail(instance)
+        frames.append(spec)
+    return serial, frames
 
 
 # ===== Assembly =============================================================
@@ -854,6 +1003,7 @@ def signal_layer(
     for binding in wiring.bindings:
         table.add(core.PinBinding(binding.signal, binding.pin, getattr(core.PeripheralMode, binding.mode)))
         slots.append(core.ChannelSlot(binding.signal, PIN_FIELDS[binding.mode], binding.channel))
+    config.serial_devices, config.frame_devices = bus_bindings(wiring, instances, registry, table)
     config.bindings = table
     config.slots = slots
     connections: list[Any] = []
@@ -904,8 +1054,12 @@ def signal_layer(
     layer = core.SignalLayer(config)
     by_instance: dict[str, list[ScheduledFault]] = {}
     supplies = {rail.name: rail.supply for rail in wiring.rails}
+    bus_faults: list[ScheduledFault] = []
     for fault in faults:
         target = fault.target
+        if fault.kind in BUS_FAULTS:
+            bus_faults.append(fault)
+            continue
         if fault.kind == "power_loss":
             target = supplies.get(str(fault.target))
             if target is None:
@@ -926,7 +1080,7 @@ def signal_layer(
             instance,
             registry,
             slow_path,
-            lambda item: component_parameters(item, places, model, payloads, chip, case_payload),
+            lambda item: component_parameters(item, places, model, payloads, chip, case_payload, registry),
         )
         if isinstance(component, SlowPathMark):
             slow.append((instance.name, instance.type, python_calls(type(component.component), core.SignalComponent)))
@@ -934,6 +1088,8 @@ def signal_layer(
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
         layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
+    for fault in bus_faults:
+        layer.inject_bus_fault(str(fault.target), _injection(fault, base_rate))
     return layer, externals, labels, dofs, slow
 
 

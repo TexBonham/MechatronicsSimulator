@@ -55,7 +55,7 @@ TORQUE = "[mass] * [length] ** 2 / [time] ** 2"
 NEW_TYPES: dict[str, tuple[str, str, str]] = {
     "load_cell": ("load_cell.yaml", "load_cell_5kg_generic", "sensor"),
     "load_cell_amplifier": ("load_cell_amplifier.yaml", "load_cell_amplifier_generic", "front_end"),
-    "imu": ("imu.yaml", "imu_6axis_generic", "sensor"),
+    "serial_imu": ("serial_imu.yaml", "st_lsm6dso", "sensor"),
     "brake": ("brake.yaml", "brake_24v_generic", "safety"),
 }
 
@@ -83,14 +83,12 @@ PARAMETERS: dict[str, dict[str, Declared]] = {
         "supply_voltage": (VOLT, 0.0, True, None, None),
         "supply_current": ("[current]", 0.0, False, None, None),
     },
-    "imu": {
+    "serial_imu": {
         "mass": ("[mass]", 0.0, False, None, None),
-        "accel_range": (ACCEL, 0.0, True, None, None),
-        "gyro_range": (RATE, 0.0, True, None, None),
         "resolution": (ACCEL, 0.0, False, None, None),
         "gyro_resolution": (RATE, 0.0, False, None, None),
-        "noise": (ACCEL, 0.0, False, None, 0.0),
-        "gyro_noise": (RATE, 0.0, False, None, 0.0),
+        "noise": ("[length] / [time] ** 1.5", 0.0, False, None, 0.0),
+        "gyro_noise": ("1 / [time] ** 0.5", 0.0, False, None, 0.0),
         "delay": ("[time]", 0.0, False, None, 0.0),
         "sample_rate": (RATE, 1.0, False, None, None),
         "supply_voltage": (VOLT, 0.0, True, None, None),
@@ -117,6 +115,8 @@ SI_UNIT: dict[str, str] = {
     "[current]": "A",
     ACCEL: "m/s^2",
     TORQUE: "N*m",
+    "[length] / [time] ** 1.5": "m/s^2/Hz^0.5",
+    "1 / [time] ** 0.5": "rad/s/Hz^0.5",
 }
 
 EXPECTED_PART_VALUES: dict[str, dict[str, float | bool]] = {
@@ -138,14 +138,12 @@ EXPECTED_PART_VALUES: dict[str, dict[str, float | bool]] = {
         "supply_voltage": 5.0,
         "supply_current": 1.5e-3,
     },
-    "imu_6axis_generic": {
-        "accel_range": 4 * 9.81,
-        "gyro_range": math.radians(500.0),
-        "resolution": 1.2e-3,
-        "gyro_resolution": math.radians(0.015),
-        "sample_rate": 200.0,
-        "noise": 0.0,
-        "gyro_noise": 0.0,
+    "st_lsm6dso": {
+        "resolution": 0.061e-3 * 9.80665,
+        "gyro_resolution": math.radians(8.75e-3),
+        "sample_rate": 6664.0,
+        "noise": 70e-6 * 9.80665,
+        "gyro_noise": math.radians(3.8e-3),
         "delay": 0.0,
     },
     "brake_24v_generic": {
@@ -166,13 +164,11 @@ EXPECTED_PINS: dict[str, list[tuple[str, str, str]]] = {
         ("vcc", "power_in", "power"),
         ("ground", "ground", "ground"),
     ],
-    "imu": [
-        ("accel_x", "output", "analog"),
-        ("accel_y", "output", "analog"),
-        ("accel_z", "output", "analog"),
-        ("gyro_x", "output", "analog"),
-        ("gyro_y", "output", "analog"),
-        ("gyro_z", "output", "analog"),
+    "serial_imu": [
+        ("scl", "input", "digital"),
+        ("sda", "bidirectional", "digital"),
+        ("sdo", "bidirectional", "digital"),
+        ("cs", "input", "digital"),
         ("vcc", "power_in", "power"),
         ("ground", "ground", "ground"),
     ],
@@ -317,6 +313,12 @@ def test_shipped_part_values_in_si_and_flagged_as_placeholders(type_name: str) -
     for name, expected in EXPECTED_PART_VALUES[part.name].items():
         assert part.values[name] == pytest.approx(expected, rel=1e-3), name
     entry = catalog.parts[0]
+    if type_name == "serial_imu":
+        # A datasheet part (LIB-036): only what DS12140 does not state is a placeholder.
+        assert entry.placeholders == ["mass", "delay"]
+        assert entry.source is not None
+        assert "DS12140" in entry.source
+        return
     assert sorted(entry.placeholders) == sorted(key for key in entry.values if not isinstance(entry.values[key], bool))
     assert entry.source == "placeholder values, no datasheet assigned"
 
@@ -324,7 +326,7 @@ def test_shipped_part_values_in_si_and_flagged_as_placeholders(type_name: str) -
 # ===== Sensor types =========================================================
 @pytest.mark.req("LIB-019")
 @pytest.mark.req("LIB-025")
-@pytest.mark.parametrize("type_name", ["load_cell", "imu"])
+@pytest.mark.parametrize("type_name", ["load_cell", "serial_imu"])
 def test_sensor_types_carry_resolution_noise_delay_rate_and_failure_modes(type_name: str) -> None:
     component = load_catalog_file(CATALOG_DIR / NEW_TYPES[type_name][0]).types[0]
     for name in ("resolution", "noise", "delay", "sample_rate"):
@@ -381,12 +383,14 @@ def test_brake_flag_wrong_type_rejected(value: Any) -> None:
 
 
 @pytest.mark.req("LIB-019")
-@pytest.mark.parametrize("type_name", ["imu", "brake"])
+@pytest.mark.req("LIB-036")
+@pytest.mark.parametrize("type_name", ["serial_imu", "brake"])
 def test_header_states_the_open_design_seam(type_name: str) -> None:
     header = (CATALOG_DIR / NEW_TYPES[type_name][0]).read_text(encoding="utf-8").split("types:")[0]
-    if type_name == "imu":
-        assert "no serial peripheral mode" in header
-        assert "open ruling 2" in header
+    if type_name == "serial_imu":
+        assert "analog `imu` stand-in" in header
+        assert "withdrawn" in header
+        assert not (CATALOG_DIR / "imu.yaml").exists()
     else:
         assert "acts_on" in header
         assert "DES-043" in header
@@ -414,7 +418,8 @@ def test_parameter_bound_at_inside_and_outside(type_name: str, parameter_name: s
 def test_required_parameter_missing(type_name: str, parameter_name: str) -> None:
     data = raw(type_name)
     del data["parts"][0]["values"][parameter_name]
-    data["parts"][0]["placeholders"].remove(parameter_name)
+    if parameter_name in data["parts"][0]["placeholders"]:
+        data["parts"][0]["placeholders"].remove(parameter_name)
     refused(data, f"missing required parameter {parameter_name!r}")
 
 
@@ -426,6 +431,8 @@ def test_required_parameter_missing(type_name: str, parameter_name: str) -> None
 def test_defaulted_parameter_omitted_takes_its_default(type_name: str, parameter_name: str, default: float) -> None:
     data = raw(type_name)
     data["parts"][0]["values"].pop(parameter_name, None)
+    if parameter_name in data["parts"][0]["placeholders"]:
+        data["parts"][0]["placeholders"].remove(parameter_name)
     data["parts"][0]["tier"] = data["types"][0]["tiers"][-1]["name"]
     assert CatalogFile.model_validate(data).resolved_parts()[0].values[parameter_name] == default
 

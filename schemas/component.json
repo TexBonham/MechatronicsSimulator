@@ -112,6 +112,17 @@
         "ratings": {
           "$ref": "#/$defs/RatingsFacet"
         },
+        "serial": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SerialFacet"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "thermal": {
           "$ref": "#/$defs/ThermalFacet"
         },
@@ -142,6 +153,201 @@
         "plugin"
       ],
       "title": "ComponentType",
+      "type": "object"
+    },
+    "ConstantRegister": {
+      "additionalProperties": false,
+      "description": "A read-only register holding a fixed value (WHO_AM_I).",
+      "properties": {
+        "address": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Address",
+          "type": "integer"
+        },
+        "byte_order": {
+          "default": "little",
+          "enum": [
+            "little",
+            "big"
+          ],
+          "title": "Byte Order",
+          "type": "string"
+        },
+        "kind": {
+          "const": "constant",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "signed": {
+          "default": false,
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "value": {
+          "minimum": 0,
+          "title": "Value",
+          "type": "integer"
+        },
+        "width": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "kind",
+        "value"
+      ],
+      "title": "ConstantRegister",
+      "type": "object"
+    },
+    "ControlRegister": {
+      "additionalProperties": false,
+      "description": "A register firmware writes and reads back: its reset value and writable fields.",
+      "properties": {
+        "address": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Address",
+          "type": "integer"
+        },
+        "byte_order": {
+          "default": "little",
+          "enum": [
+            "little",
+            "big"
+          ],
+          "title": "Byte Order",
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/RegisterField"
+          },
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "kind": {
+          "const": "control",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "reset": {
+          "minimum": 0,
+          "title": "Reset",
+          "type": "integer"
+        },
+        "signed": {
+          "default": false,
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "kind",
+        "reset",
+        "fields"
+      ],
+      "title": "ControlRegister",
+      "type": "object"
+    },
+    "DataRegister": {
+      "additionalProperties": false,
+      "description": "A read-only register holding one output's latest sample, in LSB of the named scale table's selected entry,\nsampled at the named rate table's selected rate; it holds `reset` while that rate is powered down.",
+      "properties": {
+        "address": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Address",
+          "type": "integer"
+        },
+        "byte_order": {
+          "default": "little",
+          "enum": [
+            "little",
+            "big"
+          ],
+          "title": "Byte Order",
+          "type": "string"
+        },
+        "kind": {
+          "const": "data",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "output": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Output",
+          "type": "string"
+        },
+        "rate": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Rate",
+          "type": "string"
+        },
+        "reset": {
+          "minimum": 0,
+          "title": "Reset",
+          "type": "integer"
+        },
+        "scale": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Scale",
+          "type": "string"
+        },
+        "signed": {
+          "default": false,
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "kind",
+        "reset",
+        "output",
+        "rate",
+        "scale"
+      ],
+      "title": "DataRegister",
       "type": "object"
     },
     "ElectricalFacet": {
@@ -209,6 +415,103 @@
         "name"
       ],
       "title": "FlagParameter",
+      "type": "object"
+    },
+    "FrameDevice": {
+      "additionalProperties": false,
+      "description": "A clocked serial converter's digital output (LIB-037, ADR 0018 \"HX711 representation\"): the conversion word,\nthe data rates the part offers, the selections a read's pulse count makes, the selection at power-up, the\nconversions to settle after a channel or gain change, and how long the clock held high powers the part down.\n`placeholders` maps a field to why its value is not from the datasheet.",
+      "properties": {
+        "data_rates": {
+          "items": {
+            "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Data Rates",
+          "type": "array"
+        },
+        "placeholders": {
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Placeholders",
+          "type": "object"
+        },
+        "power_down_time": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Power Down Time",
+          "type": "string"
+        },
+        "power_up_selection": {
+          "title": "Power Up Selection",
+          "type": "integer"
+        },
+        "selections": {
+          "items": {
+            "$ref": "#/$defs/FrameSelection"
+          },
+          "minItems": 1,
+          "title": "Selections",
+          "type": "array"
+        },
+        "settling_conversions": {
+          "minimum": 0,
+          "title": "Settling Conversions",
+          "type": "integer"
+        },
+        "signed": {
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "word_bits": {
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Word Bits",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "word_bits",
+        "signed",
+        "data_rates",
+        "selections",
+        "power_up_selection",
+        "settling_conversions",
+        "power_down_time"
+      ],
+      "title": "FrameDevice",
+      "type": "object"
+    },
+    "FrameSelection": {
+      "additionalProperties": false,
+      "description": "The PD_SCK pulse count of a read and the channel and gain it selects for the next conversion.",
+      "properties": {
+        "channel": {
+          "pattern": "^[A-Z]$",
+          "title": "Channel",
+          "type": "string"
+        },
+        "gain": {
+          "exclusiveMinimum": 0.0,
+          "title": "Gain",
+          "type": "number"
+        },
+        "pulses": {
+          "maximum": 255,
+          "minimum": 1,
+          "title": "Pulses",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pulses",
+        "channel",
+        "gain"
+      ],
+      "title": "FrameSelection",
       "type": "object"
     },
     "LoadFactorPoint": {
@@ -392,6 +695,17 @@
           "default": null,
           "title": "Description"
         },
+        "frame_device": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameDevice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "load_factor_table": {
           "anyOf": [
             {
@@ -421,6 +735,17 @@
           },
           "title": "Placeholders",
           "type": "array"
+        },
+        "serial_device": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SerialDevice"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "source": {
           "anyOf": [
@@ -678,6 +1003,64 @@
       "title": "QuantityParameter",
       "type": "object"
     },
+    "RateCode": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "minimum": 0,
+          "title": "Code",
+          "type": "integer"
+        },
+        "rate": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Rate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "rate"
+      ],
+      "title": "RateCode",
+      "type": "object"
+    },
+    "RateTable": {
+      "additionalProperties": false,
+      "description": "An output-data-rate field (`register.field`) mapped code to rate; `power_down` is the code that stops it.",
+      "properties": {
+        "codes": {
+          "items": {
+            "$ref": "#/$defs/RateCode"
+          },
+          "minItems": 1,
+          "title": "Codes",
+          "type": "array"
+        },
+        "field": {
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "power_down": {
+          "minimum": 0,
+          "title": "Power Down",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "field",
+        "power_down",
+        "codes"
+      ],
+      "title": "RateTable",
+      "type": "object"
+    },
     "RatingsFacet": {
       "additionalProperties": false,
       "properties": {
@@ -715,6 +1098,342 @@
         "absolute_maximums"
       ],
       "title": "RatingsFacet",
+      "type": "object"
+    },
+    "ReadyBit": {
+      "additionalProperties": false,
+      "description": "A data-ready bit, set by each new sample at the named rate table's rate and 0 while it is powered down.",
+      "properties": {
+        "bit": {
+          "maximum": 31,
+          "minimum": 0,
+          "title": "Bit",
+          "type": "integer"
+        },
+        "rate": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Rate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "bit",
+        "rate"
+      ],
+      "title": "ReadyBit",
+      "type": "object"
+    },
+    "RegisterField": {
+      "additionalProperties": false,
+      "description": "A writable bit field of a control register: its lowest bit and its width in bits.",
+      "properties": {
+        "bits": {
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Bits",
+          "type": "integer"
+        },
+        "low_bit": {
+          "maximum": 31,
+          "minimum": 0,
+          "title": "Low Bit",
+          "type": "integer"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "low_bit",
+        "bits"
+      ],
+      "title": "RegisterField",
+      "type": "object"
+    },
+    "ScaleCode": {
+      "additionalProperties": false,
+      "description": "The value of one LSB at this code, a quantity of its outputs' dimension (for example '0.061e-3\nstandard_gravity').",
+      "properties": {
+        "code": {
+          "minimum": 0,
+          "title": "Code",
+          "type": "integer"
+        },
+        "lsb": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Lsb",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "lsb"
+      ],
+      "title": "ScaleCode",
+      "type": "object"
+    },
+    "ScaleTable": {
+      "additionalProperties": false,
+      "description": "A full-scale field (`register.field`) mapped code to the LSB of the data registers that name the table.",
+      "properties": {
+        "codes": {
+          "items": {
+            "$ref": "#/$defs/ScaleCode"
+          },
+          "minItems": 1,
+          "title": "Codes",
+          "type": "array"
+        },
+        "field": {
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "field",
+        "codes"
+      ],
+      "title": "ScaleTable",
+      "type": "object"
+    },
+    "SerialDevice": {
+      "additionalProperties": false,
+      "description": "A part's register map (LIB-036, ADR 0018 \"Serial device interface\"): the interfaces it speaks, what it does\nwith a write to a read-only or unmapped register (`acknowledge` and ignore, or `nack`), its SPI access convention\n(`spi`, required with the `spi` interface and refused without it, ruling 8), its registers, and its rate and\nfull-scale tables. `placeholders` maps a register to why its values are not from the datasheet.",
+      "properties": {
+        "interfaces": {
+          "items": {
+            "enum": [
+              "i2c",
+              "spi"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Interfaces",
+          "type": "array"
+        },
+        "placeholders": {
+          "patternProperties": {
+            "^[a-z][a-z0-9_]*$": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "title": "Placeholders",
+          "type": "object"
+        },
+        "rates": {
+          "items": {
+            "$ref": "#/$defs/RateTable"
+          },
+          "title": "Rates",
+          "type": "array"
+        },
+        "registers": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "constant": "#/$defs/ConstantRegister",
+                "control": "#/$defs/ControlRegister",
+                "data": "#/$defs/DataRegister",
+                "status": "#/$defs/StatusRegister"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/ConstantRegister"
+              },
+              {
+                "$ref": "#/$defs/ControlRegister"
+              },
+              {
+                "$ref": "#/$defs/StatusRegister"
+              },
+              {
+                "$ref": "#/$defs/DataRegister"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Registers",
+          "type": "array"
+        },
+        "scales": {
+          "items": {
+            "$ref": "#/$defs/ScaleTable"
+          },
+          "title": "Scales",
+          "type": "array"
+        },
+        "spi": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpiAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "write_policy": {
+          "default": "acknowledge",
+          "enum": [
+            "acknowledge",
+            "nack"
+          ],
+          "title": "Write Policy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "interfaces",
+        "registers"
+      ],
+      "title": "SerialDevice",
+      "type": "object"
+    },
+    "SerialFacet": {
+      "additionalProperties": false,
+      "description": "A type read over I2C or SPI (ADR 0018 \"Serial device interface\"): the outputs its parts' data registers\npublish; every part of the type carries a `serial_device` register map.",
+      "properties": {
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/SerialOutput"
+          },
+          "minItems": 1,
+          "title": "Outputs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "outputs"
+      ],
+      "title": "SerialFacet",
+      "type": "object"
+    },
+    "SerialOutput": {
+      "additionalProperties": false,
+      "description": "A quantity a serial device's data registers publish, by name and pint dimension (LIB-036).",
+      "properties": {
+        "dimension": {
+          "minLength": 1,
+          "title": "Dimension",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dimension"
+      ],
+      "title": "SerialOutput",
+      "type": "object"
+    },
+    "SpiAccess": {
+      "additionalProperties": false,
+      "description": "How an SPI transaction's first byte reads or writes (round 7 ruling 8): the bit that marks a read and its level\nfor a read; the register address is the byte with that bit cleared (the LSM6DSO: bit 7 set reads).",
+      "properties": {
+        "read_bit": {
+          "maximum": 7,
+          "minimum": 0,
+          "title": "Read Bit",
+          "type": "integer"
+        },
+        "read_level": {
+          "default": 1,
+          "enum": [
+            0,
+            1
+          ],
+          "title": "Read Level",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "read_bit"
+      ],
+      "title": "SpiAccess",
+      "type": "object"
+    },
+    "StatusRegister": {
+      "additionalProperties": false,
+      "description": "A read-only register of data-ready bits.",
+      "properties": {
+        "address": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Address",
+          "type": "integer"
+        },
+        "byte_order": {
+          "default": "little",
+          "enum": [
+            "little",
+            "big"
+          ],
+          "title": "Byte Order",
+          "type": "string"
+        },
+        "kind": {
+          "const": "status",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "ready_bits": {
+          "items": {
+            "$ref": "#/$defs/ReadyBit"
+          },
+          "minItems": 1,
+          "title": "Ready Bits",
+          "type": "array"
+        },
+        "reset": {
+          "minimum": 0,
+          "title": "Reset",
+          "type": "integer"
+        },
+        "signed": {
+          "default": false,
+          "title": "Signed",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1,
+          "maximum": 4,
+          "minimum": 1,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "address",
+        "kind",
+        "reset",
+        "ready_bits"
+      ],
+      "title": "StatusRegister",
       "type": "object"
     },
     "ThermalFacet": {

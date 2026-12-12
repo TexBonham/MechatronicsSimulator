@@ -126,7 +126,46 @@ void bind_pins(py::module_& m) {
         .value("adc_input", signals::PeripheralMode::adc_input)
         .value("pulse_output", signals::PeripheralMode::pulse_output)
         .value("uart_rx", signals::PeripheralMode::uart_rx)
-        .value("uart_tx", signals::PeripheralMode::uart_tx);
+        .value("uart_tx", signals::PeripheralMode::uart_tx)
+        .value("i2c_scl", signals::PeripheralMode::i2c_scl)
+        .value("i2c_sda", signals::PeripheralMode::i2c_sda)
+        .value("spi_sck", signals::PeripheralMode::spi_sck)
+        .value("spi_mosi", signals::PeripheralMode::spi_mosi)
+        .value("spi_miso", signals::PeripheralMode::spi_miso)
+        .value("spi_cs", signals::PeripheralMode::spi_cs);
+    py::enum_<signals::BusKind>(m, "BusKind")
+        .value("i2c", signals::BusKind::i2c)
+        .value("spi", signals::BusKind::spi);
+    py::class_<signals::BusPin>(m, "BusPin")
+        .def(py::init([](std::string pin, signals::PeripheralMode mode) {
+                 return signals::BusPin{std::move(pin), mode};
+             }),
+             py::arg("pin"), py::arg("mode"))
+        .def_readwrite("pin", &signals::BusPin::pin)
+        .def_readwrite("mode", &signals::BusPin::mode);
+    py::class_<signals::BusDevice>(m, "BusDevice")
+        .def(py::init([](std::string component, std::uint8_t address) {
+                 return signals::BusDevice{std::move(component), address};
+             }),
+             py::arg("component"), py::arg("address"))
+        .def_readwrite("component", &signals::BusDevice::component)
+        .def_readwrite("address", &signals::BusDevice::address);
+    py::class_<signals::BusBinding>(m, "BusBinding", "A bound bus (ADR 0018); lists are copied in and out.")
+        .def(py::init<>())
+        .def_readwrite("name", &signals::BusBinding::name)
+        .def_readwrite("kind", &signals::BusBinding::kind)
+        .def_readwrite("index", &signals::BusBinding::index)
+        .def_readwrite("clock_hz", &signals::BusBinding::clock_hz)
+        .def_readwrite("pins", &signals::BusBinding::pins)
+        .def_readwrite("devices", &signals::BusBinding::devices);
+    py::class_<signals::FrameBinding>(m, "FrameBinding", "A frame device on a frame channel (SIG-043).")
+        .def(py::init<>())
+        .def_readwrite("component", &signals::FrameBinding::component)
+        .def_readwrite("channel", &signals::FrameBinding::channel)
+        .def_readwrite("rate_num", &signals::FrameBinding::rate_num)
+        .def_readwrite("rate_den", &signals::FrameBinding::rate_den)
+        .def_readwrite("clock_pin", &signals::FrameBinding::clock_pin)
+        .def_readwrite("data_pin", &signals::FrameBinding::data_pin);
 
     py::class_<signals::PinBinding>(m, "PinBinding", "A dotted signal name bound to one MCU pin in one mode (SIG-023).")
         .def(py::init([](std::string signal, std::string pin, signals::PeripheralMode mode) {
@@ -141,6 +180,16 @@ void bind_pins(py::module_& m) {
                                          "Every signal-controller value crosses through an entry (SIG-024).")
         .def(py::init<>())
         .def("add", &signals::PinBindingTable::add, py::arg("binding"))
+        .def("add_bus", &signals::PinBindingTable::add_bus, py::arg("bus"))
+        .def("add_frame", &signals::PinBindingTable::add_frame, py::arg("frame"))
+        .def("buses", [](const signals::PinBindingTable& table) {
+            const auto view = table.buses();
+            return std::vector<signals::BusBinding>(view.begin(), view.end());
+        })
+        .def("frames", [](const signals::PinBindingTable& table) {
+            const auto view = table.frames();
+            return std::vector<signals::FrameBinding>(view.begin(), view.end());
+        })
         .def("find_signal", &signals::PinBindingTable::find_signal, py::arg("signal"))
         .def("find_pin", &signals::PinBindingTable::find_pin, py::arg("pin"))
         .def("entries", [](const signals::PinBindingTable& table) {
@@ -172,7 +221,10 @@ void bind_failures(py::module_& m) {
         .value("forced_level", signals::FailureMode::forced_level)
         .value("stall", signals::FailureMode::stall)
         .value("slip", signals::FailureMode::slip)
-        .value("power_loss", signals::FailureMode::power_loss);
+        .value("power_loss", signals::FailureMode::power_loss)
+        .value("bus_nack", signals::FailureMode::bus_nack)
+        .value("bus_stuck", signals::FailureMode::bus_stuck)
+        .value("bus_corrupt", signals::FailureMode::bus_corrupt);
 
     py::class_<signals::FailureInjection>(m, "FailureInjection", "Active for start <= t < end, in base ticks.")
         .def(py::init<>())

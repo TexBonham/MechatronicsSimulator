@@ -8,16 +8,19 @@ directory); tests `mechsim_signals_tests`.
 | Header | Signatures |
 |---|---|
 | `signal_name.hpp` | `is_dotted_signal_name`, `is_instance_name`, `signal_instance` |
-| `pin_binding.hpp` | `PeripheralMode` (7 modes); `PinBinding{signal, pin, mode}`; `PinBindingTable` |
+| `pin_binding.hpp` | `PeripheralMode` (7 signal modes + i2c_scl, i2c_sda, spi_sck, spi_mosi, spi_miso, spi_cs); `bus_kind_of(mode)`; `PinBinding{signal, pin, mode}`; `BusBinding{name, kind, index, clock_hz, pins [BusPin{pin, mode}], devices [BusDevice{component, address}]}`; `FrameBinding{component, channel, rate_num, rate_den, clock_pin, data_pin}`; `PinBindingTable` `add`, `add_bus`, `add_frame`, `buses()`, `frames()` (each pin once across all three, SIG-040) |
 | `power_rail.hpp` | `PowerRail{name, voltage, on}` (controller-safe) |
-| `signal_component.hpp` | `SignalComponent` (+ defaulted `start(ComponentClock{base_rate, period, seed})`, `begin_tick(t)`, `joint_drives()`, `take_notes()`); `FailureMode` stuck, noisy, dropped, forced_level, stall, slip, power_loss; `FailureInjection{mode, start, end, noise_magnitude, forced_level, fraction}`; `SignalTable`; `NullSignalComponent` |
+| `signal_component.hpp` | `SignalComponent` (+ defaulted `start(ComponentClock{base_rate, period, seed})`, `begin_tick(t)`, `joint_drives()`, `take_notes()`); `FailureMode` stuck, noisy, dropped, forced_level, stall, slip, power_loss, bus_nack, bus_stuck, bus_corrupt; `FailureInjection{mode, start, end, noise_magnitude, forced_level, fraction}`; `SignalTable`; `NullSignalComponent` |
 | `component_base.hpp` | `BuiltinComponent` (+ `generator()`, protected `injections()`, `note(line)`); `SignalRng` (+ `state()`); `derive_child_seed`; `periods_floor/ceil`; `JointCoordinate`, `CoordinateReader`; `SignalConfigError`, `SignalRunError` |
-| `sensors.hpp` | `SampledSensor` base (`SensorFidelity{noise, delay, sample_rate}`, `SensorOutputKind` digital/analog/counter; override `measure`, `convert`, opt. `present`, `part_noise(q)`); `LimitSwitch(inst, LimitSwitchParams)` out; `IncrementalEncoder(inst, EncoderParams)` channel_a, channel_b (`linear` true: prismatic coordinate, m per count; must match the coordinate kind); `LoadCell(inst, LoadCellParams)` signal; `Imu(inst, ImuParams)` accel_x/y/z, gyro_x/y/z |
-| `front_end.hpp` | `AdcParams{bits, reference}`; `LoadCellAmplifier(inst, AmplifierParams)` signal_in -> out (counts), `voltage()` |
+| `sensors.hpp` | `SampledSensor` base (`SensorFidelity{noise, delay, sample_rate}`, `SensorOutputKind` digital/analog/counter; override `measure`, `convert`, opt. `present`, `part_noise(q)`); `LimitSwitch(inst, LimitSwitchParams)` out; `IncrementalEncoder(inst, EncoderParams)` channel_a, channel_b (`linear` true: prismatic coordinate, m per count; must match the coordinate kind); `LoadCell(inst, LoadCellParams)` signal; `SerialImu(inst, SerialImuParams)` accel_x/y/z, gyro_x/y/z (+ `SerialSensor`: `select(device)`, `set_output_data_rates`, `noise_deviation(q)`; SIG-045) |
+| `front_end.hpp` | `AdcParams{bits, reference}`; `LoadCellAmplifier(inst, AmplifierParams)` signal_in -> out (counts), `voltage()`, `input_voltage()` (the lag on signal_in alone), `converter_voltage(channel_a, gain)` (gain x that lag, 0 V on channel B, + offset: a frame device's converter input, SIG-043) |
 | `stepper.hpp` | `StepDirDriver` step, dir, enable, vmot -> full_steps, direction, enabled, supply; `TorqueSpeedTable`; `detent_tangent`; `BehavioralStepper` -> torque, stalled, missed_steps, `joint_drives()` |
 | `safety.hpp` | `PowerSupply` voltage (power_loss); `EStopRelay` estop_loop, reset -> status, contact_closed; `Watchdog` heartbeat -> tripped, contact_closed; `Brake(inst, BrakeParams)` release, vcc -> engaged, torque, `joint_drives()`, `stiffness()` |
 | `operator_link.hpp` | `MessageSpec`, `OperatorMessage`; `LineCodec` / `AsciiLineCodec`; `UartTransport(baud)`; `OperatorLink` uart_tx -> uart_rx (the catalog `uart_link` pins), `post`, `accept_controller_bytes`, `take_status` |
-| `signal_layer.hpp` | `SignalLayer(SignalLayerConfig{..., physics_outputs, pin_outputs})` Party; `read_inputs`/`write_outputs` (names in `core/kernel/CLAUDE.md`); `ExternalInputs`, `OperatorCommands`; `add_component(ptr, Stage)`, `add_operator_link`; setters/getters for kernel-free unit tests; `record(TickRecord&)` |
+| `bus_kind.hpp` | `BusKind` i2c/spi (alone: the pin table includes it, so the controller side reaches no physical state, CTL-014) |
+| `serial_bus.hpp` | `transaction_clocks(kind, w, r)`; `nack_clocks(kind, w, r, byte)` (I2C address NACK 11, written byte i 1 + 9 (i + 2) + 1; SPI full); `delivery_tick(end_scaled, f)`; register map (`SerialRegister`, `RegisterKind`, `RegisterField`, `ReadyBit`, `RateTable{codes in mHz}`, `ScaleTable{lsb SI}`, `WritePolicy`, `SpiAccess{read_bit, read_level}`, `SerialDeviceMap` (+ `spi`, ruling 8)); `SerialDevice(map, outputs)`: `set_layer_rate`, `transfer(kind, write, read_count, step)` -> `DeviceReply{status, read, nack_byte}` (SPI without `spi`: ERROR), `latch(step, published)`, `power(on)`, `speaks_spi()`, `selected_rate_hz(table)`, `peek(addr)` (SIG-044); `SerialSensor` (`select(device)`); `SerialBusConfig{name, kind, index, clock_hz}`; `BusFault{mode, bus, device, start, end (base ticks), fraction, seed}`; `SerialBusHub(tick_hz)`: `add_bus`, `attach(bus, address, device&, component)` (SPI needs `speaks_spi`), `set_base_period(P)`, `add_fault(BusFault)` (SIG-041), `step(tick, requests, PinInputs&)`, `drop_all(cause)`, `outstanding()`, `take_records()` -> `BusTransactionRecord` (+ `corrupted`) (SIG-042) |
+| `frame_channel.hpp` | `FrameChannel(rate_num, rate_den, tick_hz, power_up 25)`: `step(tick, read_code, previous, current FrameWords)`, `ready()`, `value()`, `read_done()`, `selection()`, `conversions()`, `controller_reset()`, `power(on)` (after a drop, conversions count from the first powered step); `hx711_code(x, avdd)`, `hx711_word(v, gain, avdd)` (SIG-043) |
+| `signal_layer.hpp` | `SignalLayer(SignalLayerConfig{..., physics_outputs, pin_outputs, serial_devices [SerialDeviceSpec{component, map, rail}], frame_devices [FrameDeviceSpec{component, part, avdd, gains, channel_a, power_up_selection, settling_conversions, rail}]})` Party; `inject_bus_fault(target, injection)`, `serial_device(component)`; `read_inputs`/`write_outputs` (names in `core/kernel/CLAUDE.md`); `ExternalInputs`, `OperatorCommands`; `add_component(ptr, Stage)`, `add_operator_link`; setters/getters for kernel-free unit tests; `record(TickRecord&)` |
 
 ## Layer step
 
@@ -43,6 +46,24 @@ element; counter channels may sum several signals (A + B).
 - Per-tick pin buffers (SIG-038): `controller_rate` (default the layer's); counter deltas and UART rx accumulate over layer steps until a controller boundary lies in [last step, t), outputs' step counts and UART tx are taken only at the first layer step after one; over 64 rx bytes per controller step throws.
 - ASCII line: `name *(SP value) LF`, shortest round-trip SI decimals; UART 8N1, baud / 10 bytes per s, <= 64 per tick.
 - Built-ins hold no design names; the gantry message set is test data only.
+- Serial buses (ADR 0018): bus time in integer units of 1 / (clock_hz tick_hz) s (t_k = k clock_hz, a transaction
+  of n clocks lasts n tick_hz); `SerialBusHub::step(k, ...)` accepts tick k's requests (capacity 8 outstanding over
+  all buses), executes those starting before t_{k+1} against the device image latched at the previous step (start
+  and length fixed at execution: a NACK is `nack_clocks` long), and writes the replies ending by t_{k+1} for tick
+  k + 1. Device and frame steps count controller ticks.
+- Layer wiring (SIG-040, rulings 6, 9 and 13): the hub runs whenever the controller is whole hertz and no faster than
+  the layer, bound or not (an unbound index answers ERROR); with a bus or frame binding any other controller is a
+  config error. `check_controller_requests` at each controller tick after the first: request count > 8, write > 16,
+  read > 32, a `frame_read` on an unbound channel, or any request with no hub: `SignalRunError` naming field and value. At a controller tick (first layer step after it stepped; consumer tick m = ceil(t / P)): epoch change
+  -> `drop_all` + frame `controller_reset`; hub `step(m - 1)` before the stages; `SerialSensor::select`; devices powered
+  from their spec's rail after `update_rails`; `latch(m)` after the sensor stage; frame words
+  `hx711_code(converter_voltage(channel A, gain), avdd)` and `FrameChannel::step(m)` after front_end; the
+  hub's records as `bus_transaction` / `bus_dropped` events of the bus name. Bus and frame input fields copied into
+  every step's pin inputs from the held `bus_inputs_`. Start notes (`approximation`, source the layer's name, first
+  step): a layer faster than the controller (ruling 9); each frame device with settling conversions (ruling 6).
+  Bus faults: `bus_stuck` names a bus, the others a bus device; corruption seed `derive_child_seed(seed, component +
+  "/bus_corrupt/" + i)`, i the window's index among that component's `bus_corrupt` windows. Drops: kind `bus_dropped`
+  here and in the controller party.
 
 ## Milestone 2 built-ins
 
@@ -50,7 +71,7 @@ element; counter channels may sum several signals (A + B).
 |---|---|---|
 | `load_cell` (sensor) | `LoadCell` | at most one target (none: 0 N, noise and rounding still apply); payload weld-force magnitude, joint generalized_force[0] (signed) or `joint_reaction` (a fixed joint's reaction.force magnitude, ruling 24); noise in N; round to resolution, or past +-overload_limit hold at the limit (no error, one `approximation` note per run); V = S E F / C + nonlinearity (F / C)^2 S E |
 | `load_cell_amplifier` (front_end) | `LoadCellAmplifier` | x = clamp(gain V + offset, 0, FS); y += (1 - exp(-2 pi f h))(x - y) from the first x; counts = round(y / ref (2^bits - 1)) clamped |
-| `imu` (sensor) | `Imu` | f = R^T (a - g), a backward difference of world velocity (0 at first step); gyro R^T omega; `gyro_noise` separate; clamp, round; outputs are SI values (ruling 2) |
+| `serial_imu` (sensor) | `SerialImu` | f = R^T (a - g), a backward difference of world velocity (0 at first step); gyro R^T omega; sampled every step; noise sd = density sqrt(ODR / 2) at the device's selected rate; delay; round; no clamp (registers saturate); SIG-045. The analog `imu` is withdrawn (LIB-036) |
 | `brake` (safety, power stage in the wiring) | `Brake` | see the brake drive bound below |
 | `power_supply` | `PowerSupply` | `power_loss` fault: 0 V for [start, end) (SIG-019) |
 
@@ -69,23 +90,24 @@ after that stage).
 | Section | File | Line |
 |---|---|---|
 | Helpers | src/signal_layer.cpp | 26 |
-| Construction | src/signal_layer.cpp | 165 |
-| Resolve | src/signal_layer.cpp | 244 |
-| Start | src/signal_layer.cpp | 364 |
-| ReadPinOutputs | src/signal_layer.cpp | 397 |
-| ApportionDriveTorques | src/signal_layer.cpp | 439 |
-| RunStage | src/signal_layer.cpp | 522 |
-| UpdateRails | src/signal_layer.cpp | 558 |
-| WritePinInputs | src/signal_layer.cpp | 585 |
-| Step | src/signal_layer.cpp | 634 |
-| Coupling | src/signal_layer.cpp | 734 |
-| Record | src/signal_layer.cpp | 793 |
+| Construction | src/signal_layer.cpp | 190 |
+| Resolve | src/signal_layer.cpp | 269 |
+| Start | src/signal_layer.cpp | 389 |
+| Buses | src/signal_layer.cpp | 426 |
+| ReadPinOutputs | src/signal_layer.cpp | 739 |
+| ApportionDriveTorques | src/signal_layer.cpp | 781 |
+| RunStage | src/signal_layer.cpp | 864 |
+| UpdateRails | src/signal_layer.cpp | 900 |
+| WritePinInputs | src/signal_layer.cpp | 927 |
+| Step | src/signal_layer.cpp | 985 |
+| Coupling | src/signal_layer.cpp | 1108 |
+| Record | src/signal_layer.cpp | 1167 |
 | Load cell | tests/test_m2_components.cpp | 125 |
 | Amplifier | tests/test_m2_components.cpp | 367 |
-| IMU | tests/test_m2_components.cpp | 418 |
-| Brake | tests/test_m2_components.cpp | 483 |
-| Power loss | tests/test_m2_components.cpp | 704 |
-| Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 744 |
+| Serial IMU | tests/test_m2_components.cpp | 418 |
+| Brake | tests/test_m2_components.cpp | 501 |
+| Power loss | tests/test_m2_components.cpp | 722 |
+| Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 762 |
 | Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 400 |
 | Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 496 |
 | Encoders and limit switch | tests/test_sensors.cpp | 37 |
@@ -103,3 +125,10 @@ after that stage).
 | Disabled, stall and slip | tests/test_stepper.cpp | 488 |
 | Parameters and rotor inertia | tests/test_stepper.cpp | 555 |
 | Loss of synchronism (SIG-033, brief M2-A3) | tests/test_stepper.cpp | 604 |
+| Clock arithmetic | src/serial_bus.cpp | 20 |
+| SerialDevice | src/serial_bus.cpp | 51 |
+| SerialBusHub | src/serial_bus.cpp | 412 |
+| Bus and frame bindings | tests/test_serial_layer.cpp | 217 |
+| The bus in the layer | tests/test_serial_layer.cpp | 298 |
+| The frame channel in the layer | tests/test_serial_layer.cpp | 511 |
+| Bus faults | tests/test_serial_layer.cpp | 617 |

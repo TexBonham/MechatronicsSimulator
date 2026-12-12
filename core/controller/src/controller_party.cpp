@@ -54,8 +54,6 @@ std::span<const std::string> ControllerParty::consumed() const {
 
 namespace {
 
-const std::string fault_source = "kernel";
-const std::string fault_kind = "fault";
 
 void check_overlap(const std::vector<kernel::SimTime>& starts, const std::vector<kernel::SimTime>& ends,
                    const std::string& what) {
@@ -69,6 +67,33 @@ void check_overlap(const std::vector<kernel::SimTime>& starts, const std::vector
             }
         }
     }
+}
+
+std::string cause_text(pins::PeripheralResetCause cause) {
+    if (cause == pins::PeripheralResetCause::brownout) {
+        return "brownout";
+    }
+    return "reset";
+}
+
+// Moves a step's deliveries (replies, refusals, frame read-done) out of inputs, leaving the levels and held words.
+PinInputs take_deliveries(PinInputs& inputs) {
+    PinInputs deliveries;
+    deliveries.bus_reply = inputs.bus_reply;
+    deliveries.bus_reply_count = inputs.bus_reply_count;
+    deliveries.bus_refused_tag = inputs.bus_refused_tag;
+    deliveries.bus_refused_bus = inputs.bus_refused_bus;
+    deliveries.bus_refused_device = inputs.bus_refused_device;
+    deliveries.bus_refused_count = inputs.bus_refused_count;
+    deliveries.frame_read_done = inputs.frame_read_done;
+    inputs.bus_reply = {};
+    inputs.bus_reply_count = 0;
+    inputs.bus_refused_tag = {};
+    inputs.bus_refused_bus = {};
+    inputs.bus_refused_device = {};
+    inputs.bus_refused_count = 0;
+    inputs.frame_read_done = {};
+    return deliveries;
 }
 
 // Whether [start, end) holds a multiple of the period, start >= 0 (KER-023: a party steps on its period boundaries).
@@ -153,6 +178,57 @@ bool ControllerParty::advance(Window& window, kernel::SimTime t, const std::stri
     return window.started && !window.ended;
 }
 
+void ControllerParty::carry(const PinInputs& deliveries) {
+    const std::size_t replies = static_cast<std::size_t>(carried_.bus_reply_count) + deliveries.bus_reply_count;
+    const std::size_t refusals = static_cast<std::size_t>(carried_.bus_refused_count) + deliveries.bus_refused_count;
+    if (replies > pins::bus_transactions || refusals > pins::bus_transactions) {
+        throw ControllerError("controller party '" + config_.name + "': more than " +
+                              std::to_string(pins::bus_transactions) +
+                              " bus replies or refusals wait for one tick (capacity invariant, ADR 0018)");
+    }
+    for (std::size_t index = 0; index < deliveries.bus_reply_count; ++index) {
+        carried_.bus_reply.at(carried_.bus_reply_count) = deliveries.bus_reply.at(index);
+        ++carried_.bus_reply_count;
+    }
+    for (std::size_t index = 0; index < deliveries.bus_refused_count; ++index) {
+        carried_.bus_refused_tag.at(carried_.bus_refused_count) = deliveries.bus_refused_tag.at(index);
+        carried_.bus_refused_bus.at(carried_.bus_refused_count) = deliveries.bus_refused_bus.at(index);
+        carried_.bus_refused_device.at(carried_.bus_refused_count) = deliveries.bus_refused_device.at(index);
+        ++carried_.bus_refused_count;
+    }
+    for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
+        if (deliveries.frame_read_done.at(channel) != 0U) {
+            carried_.frame_read_done.at(channel) = 1U;
+        }
+    }
+}
+
+void ControllerParty::drop(const PinInputs& deliveries, kernel::SimTime t) {
+    const std::string cause = " cause " + cause_text(cause_);
+    for (std::size_t index = 0; index < deliveries.bus_reply_count; ++index) {
+        const pins::BusReply& reply = deliveries.bus_reply.at(index);
+        pending_events_.push_back(FaultEvent{t,
+                                             "dropped reply bus " + std::to_string(reply.bus) + " device " +
+                                                 std::to_string(reply.device) + " tag " + std::to_string(reply.tag) +
+                                                 cause,
+                                             config_.name, "bus_dropped"});
+    }
+    for (std::size_t index = 0; index < deliveries.bus_refused_count; ++index) {
+        pending_events_.push_back(FaultEvent{t,
+                                             "dropped refusal bus " +
+                                                 std::to_string(deliveries.bus_refused_bus.at(index)) + " device " +
+                                                 std::to_string(deliveries.bus_refused_device.at(index)) + " tag " +
+                                                 std::to_string(deliveries.bus_refused_tag.at(index)) + cause,
+                                             config_.name, "bus_dropped"});
+    }
+    for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
+        if (deliveries.frame_read_done.at(channel) != 0U) {
+            pending_events_.push_back(FaultEvent{t, "dropped frame read channel " + std::to_string(channel) + cause,
+                                                 config_.name, "bus_dropped"});
+        }
+    }
+}
+
 void ControllerParty::read_inputs(const kernel::CouplingReader& inputs) {
     if (inputs.has_value(config_.pin_inputs)) {
         inputs_ = inputs.payload<PinInputs>(config_.pin_inputs);
@@ -177,6 +253,7 @@ void ControllerParty::step(kernel::SimTime t, kernel::Duration dt) {
                                         std::to_string(dt.count()) + " ticks, but its fault windows were checked at " +
                                         "its nominal rate (" + std::to_string(period_.count()) + " ticks)");
     }
+    bool peripherals_reset = false;
     if (rail_.has_value()) {
         double voltage = 0.0;
         if (rail_->on) {
@@ -184,10 +261,22 @@ void ControllerParty::step(kernel::SimTime t, kernel::Duration dt) {
         }
         if (!applied_voltage_.has_value()) {
             runtime_->reset(*rail_);
+            peripherals_reset = true;
+            cause_ = pins::PeripheralResetCause::reset;
         } else if (*applied_voltage_ != voltage) {
+            const bool was_held = runtime_->held_in_reset();
             runtime_->brownout(voltage);
+            if (!was_held && runtime_->held_in_reset()) {
+                peripherals_reset = true;
+                cause_ = pins::PeripheralResetCause::brownout;
+            }
         }
         applied_voltage_ = voltage;
+    }
+    if (peripherals_reset) {
+        ++epoch_;
+        drop(carried_, t);
+        carried_ = PinInputs{};
     }
     bool frozen = false;
     for (Window& window : freezes_) {
@@ -206,11 +295,30 @@ void ControllerParty::step(kernel::SimTime t, kernel::Duration dt) {
             ++window.steps;
         }
     }
+    PinInputs inputs = inputs_;
+    const PinInputs fresh = take_deliveries(inputs);
+    if (peripherals_reset || runtime_->held_in_reset()) {
+        drop(fresh, t);
+    } else if (frozen_ || !tick) {
+        carry(fresh);
+    } else {
+        carry(fresh);
+        inputs.bus_reply = carried_.bus_reply;
+        inputs.bus_reply_count = carried_.bus_reply_count;
+        inputs.bus_refused_tag = carried_.bus_refused_tag;
+        inputs.bus_refused_bus = carried_.bus_refused_bus;
+        inputs.bus_refused_device = carried_.bus_refused_device;
+        inputs.bus_refused_count = carried_.bus_refused_count;
+        inputs.frame_read_done = carried_.frame_read_done;
+        carried_ = PinInputs{};
+    }
     if (tick) {
-        runtime_->tick(inputs_, produced_);
+        runtime_->tick(inputs, produced_);
     } else {
         produced_ = held_levels(produced_);
     }
+    produced_.peripheral_epoch = epoch_;
+    produced_.peripheral_reset_cause = cause_;
     publish(produced_);
 }
 
@@ -235,7 +343,7 @@ void ControllerParty::on_fault(const kernel::PartyFault& /*fault*/) noexcept {}
 void ControllerParty::record(kernel::TickRecord& row) const {
     row.controller_state = std::to_string(outputs_.state_code);
     for (const FaultEvent& event : pending_events_) {
-        row.events.push_back(kernel::RecordedEvent{event.time, fault_source, fault_kind, event.detail});
+        row.events.push_back(kernel::RecordedEvent{event.time, event.source, event.kind, event.detail});
     }
     pending_events_.clear();
 }
