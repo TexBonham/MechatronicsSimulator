@@ -141,8 +141,13 @@ arrival (formula 0.21 s); ACC-026 split, the move half converted with FW-033, th
 (the rail cut: the swing keeps only the scheme's loss, about 1232 s; a gantry-team row); two deviations recorded (rate
 feedback only after each axis's profile ends; a hold hand-over for G16); the baseline regenerated, one status change.
 One acceptance failure left: G7's efficiency-loss share now 0.0648 against ruling 20's recorded 0.052 plus or minus
-0.01 (the policy moves the cart after G7's moves): to re-derive spec first. In review (Fable, `review-m4-k4.md`; Sonnet
-audit beside it). The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
+0.01 (the policy moves the cart after G7's moves): to re-derive spec first. Review (Fable, 238K): accept with fixes, not to land before a fix
+round; the prediction re-derives and nothing was tuned; G12's settle is real (0.206 s after arrival against 0.21 s);
+majors: the policy excites the hook's 32.5 Hz mode, which swamps the gyroscope (the achieved damping falls to 0.12 to
+0.14 of the gain; the tail misses the law: 1.3e-3 rad 5 s after arrival against at most 5.6e-4 within about 1 s); the
+offset can carry the cart past the travel end (up to 0.59 mm, resting 0.2 mm past); no rejection of the gyroscope's
+zero-rate offset (ruling 23); G7's cause misstated (rulings 24, 25). Audit (Sonnet, 59K): one minor. K4b (fresh,
+`m4-k4b.md`) in flight. The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
 Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
@@ -402,6 +407,9 @@ Briefs of record in `docs/briefs/round-07/`.
 | 20 | K3 review: the canonical coupling digest (`canonical.cpp`, the Python oracle) leaves out every bus and frame field of the pin inputs and outputs, so REC-028's run-twice coverage of the co-simulation traffic is not met for buses and frames | Add the fields to both canonical forms now (K3c), regenerating the 99 gantry baseline digests with no measured value moving; the canonical form's change goes to the owner at the gate | planned default; for the owner |
 | 21 | E12b2 re-review: taut-throughout ropes on the tier break ADR 0017's elastic energy class when a light node turns within a step (6.5e-7 of E_0 at 1 ms on a kicked swing against 1e-9; one committed taut-to-taut step of 1.5 to 2.0 percent of E_0 before the refusal) | Taut-throughout ropes stay carried on the tier with the finding recorded (U37, not met, open); E12c publishes an approximation line for a rope on the tier; the owner chooses at the gate: a stated bound, iterating the smooth class (removes the rise in the writer's probe), or every rope on the default tier until E12's gate. No case runs on the tier until E12c | planned default; for the owner |
 | 22 | R2b: Renode 1.17.1's STM32 timer throws when an encoder count goes below 0 or past the auto-reload, ending Renode and the run; the H7 board layer starts its counters at 0, so the gantry's first homing move would end an emulated run | The board layer starts its encoder timers at mid-scale (0x8000): the deltas it reports are unchanged; +-32767 counts is +-0.55 m at 60000 counts per metre against 0.5 m of travel; a count past the range still ends the run by name (R2c) | planned default |
+| 23 | K4 review: the anti-sway policy has no rejection of the gyroscope's zero-rate offset (0.5 dps leaves the cart 11 mm off target, 1 dps 27.7 mm; the hold never engages), and the catalog part has no offset field to show it | The catalog's serial device gains a zero-rate offset per axis (sourced; the shipped part keeps 0, so no baseline moves; the gantry team owns the real value), applied by the C++ `serial_imu`; the firmware learns and removes the offset while the axis is held and quiet; a 1 dps test ends within 1 cm (K4b) | planned default; for the owner |
+| 24 | K4 review: G7's efficiency-share window (0.052 plus or minus 0.01, round 6 ruling 20) is in no spec row, and K4 moved the share to 0.0648 | The window moves into `docs/spec/phy.md` with its motion named; after K4b's firmware the measured share is recorded once as its centre, the firmware and the cause named (the rise is in READY after the homings, not after G7's moves) | planned default |
+| 25 | K4 review: G7's `resumed_x` is baselined mid-return (4.4 mm/s at 30 s) | After K4b's fix, if the cart is still returning at 30 s, G7's end is extended by the derived return time (test-case data, stated in its note); otherwise left | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
