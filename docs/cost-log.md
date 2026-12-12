@@ -9,3 +9,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | Owner answers recorded, round 7 cut, wave 1 briefs `round-07/m4-e12b-fix4.md`, `m4-k1.md`, `m4-r1.md` | inline | ~90K | ADRs, queue, milestones |
 | 2026-12-12 | K1 serial bus vocabulary (`m4-k1.md`, b572fb8) | schema-author | 309K | 74 calls |
 | 2026-12-12 | K2 brief (`round-07/m4-k2.md`) | inline | ~25K | bus oracles checked by script |
+| 2026-12-12 | R1 STM32 H7 chip and target build (`m4-r1.md`, eab5631, ddd3001) | firmware-builder (Opus) | 317K | 88 calls |
+| 2026-12-12 | R1 review brief (`round-07/review-m4-r1.md`) | inline | ~10K | |

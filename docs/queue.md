@@ -8,8 +8,15 @@ Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confir
 report"); the close commit 19e3000 merged as 9294643; PR #8 merged to main 2026-12-12 as cba35e0 (merge commit).
 The owner answered the gate confirmations on 2026-12-12 ("Owner answers" below). Round 7 STARTED 2026-12-12 on the
 owner's go ("go with your defaults, I will come with my rulings while it goes"): `round/07-milestone-4` cut from main
-at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight: E12b-fix4 (`wip/06-e12b`), R1 (`wip/07-r1`), K2 (`wip/07-k2`, cut from K1); K1 done (b572fb8,
-`wip/07-k1`, 309K, reviewed with K2 and K3 as one group). The owner also asked for milestone 5's plan once milestone 4 finishes.
+at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight: E12b-fix4 (`wip/06-e12b`), K2 (`wip/07-k2`, cut from K1); K1 done (b572fb8,
+`wip/07-k1`, 309K, reviewed with K2 and K3 as one group).
+R1 done (eab5631, ddd3001 on `wip/07-r1`, 317K): the overlay feasibility check of ADR 0019 decision 0 passes (both
+models compiled C#, 1000 of 1000 periods each, about 3.6 s per 1000); the H7 board layer, the `stm32h7` preset and
+its CI step, FW-034 to FW-039. In review (Fable, `review-m4-r1.md`; Sonnet audit beside it). For the owner: the
+writer reports ADR 0019's step window arithmetic is wrong (W at least 2T/10, a burst of at least 40 kHz, not 27 kHz);
+the harness refused the writer's report file `report-r1-feasibility.md`, which two R1 files cite; the coordinator
+asked the owner before filing it on the writer's behalf. R1b after K2: I2C1 and the HX711 on the 3.0 fields, the
+blocks' declarations from the header, `chips/stm32h7/chip.yaml` on K1's schema. The owner also asked for milestone 5's plan once milestone 4 finishes.
 
 Round 6 (milestone 4, first of two rounds) ran on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
 d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
