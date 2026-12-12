@@ -162,14 +162,14 @@ static void init_encoders(void)
     for (uint32_t index = 0u; index < H7_ENCODERS; index++) {
         TIM_TypeDef *timer = encoder_timer(index);
         timer->CR1 = 0u;
-        timer->ARR = 0xFFFFu;
+        timer->ARR = MECHSIM_H7_ENCODER_RELOAD;
         /* IC1F and IC2F stay 0: the input filter is off, as edges arrive at one instant (ADR 0019 decision 3). */
         timer->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_CC2S_0;
         timer->CCER = 0u;
         timer->SMCR = TIM_SMCR_SMS_0 | TIM_SMCR_SMS_1;
-        timer->CNT = 0u;
+        timer->CNT = MECHSIM_H7_ENCODER_START;
         timer->CR1 = TIM_CR1_CEN;
-        encoder_last[index] = 0u;
+        encoder_last[index] = (uint16_t)MECHSIM_H7_ENCODER_START;
     }
 }
 

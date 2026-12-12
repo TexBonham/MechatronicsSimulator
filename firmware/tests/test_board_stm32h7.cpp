@@ -161,6 +161,22 @@ TEST_CASE("H7 encoder delta is signed across the 16-bit counter's wrap", "[FW-03
     REQUIRE(mechsim_h7_counter_delta(0u, 0x8001u) == 32767);
 }
 
+TEST_CASE("H7 encoder timers start at mid-scale, so +-32767 counts never leave [0, ARR]", "[FW-039]")
+{
+    // Renode 1.17.1's timer throws when a count leaves [0, ARR] (round 7 ruling 22). From the start S under ARR R,
+    // any net count n with S + n in [0, R] reads back exactly: S - 32768 = 0 and S + 32767 = R, so every n in
+    // [-32768, 32767] stays inside, and the delta against the start is n itself.
+    STATIC_REQUIRE(MECHSIM_H7_ENCODER_START == 0x8000u);
+    STATIC_REQUIRE(MECHSIM_H7_ENCODER_RELOAD == 0xFFFFu);
+    STATIC_REQUIRE(MECHSIM_H7_ENCODER_START - 32768u == 0u);
+    STATIC_REQUIRE(MECHSIM_H7_ENCODER_START + 32767u == MECHSIM_H7_ENCODER_RELOAD);
+    const auto start = static_cast<std::uint16_t>(MECHSIM_H7_ENCODER_START);
+    for (const std::int32_t net : {-32768, -32767, -1, 0, 1, 32766, 32767}) {
+        const auto now = static_cast<std::uint16_t>(static_cast<std::int32_t>(start) + net);
+        REQUIRE(mechsim_h7_counter_delta(now, start) == net);
+    }
+}
+
 TEST_CASE("H7 board layer zeroes every byte of the inputs before filling them", "[FW-036]")
 {
     mechsim_board_inputs inputs;

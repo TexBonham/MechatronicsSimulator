@@ -98,6 +98,11 @@ void mechsim_h7_zero_inputs(mechsim_board_inputs *inputs);
  * uart_tx_count above MECHSIM_UART_TX_BYTES; event_count above MECHSIM_EVENT_LOG_COUNT. Else 0. */
 uint32_t mechsim_h7_contract_error(const mechsim_board_outputs *outputs);
 
+/* Encoder timers start at mid-scale under ARR 0xFFFF (FW-039, round 7 ruling 22): Renode 1.17.1's timer throws when a
+   count leaves [0, ARR], so the start leaves +-32767 counts either way; the layer reports per-tick deltas only. */
+#define MECHSIM_H7_ENCODER_START 0x8000u
+#define MECHSIM_H7_ENCODER_RELOAD 0xFFFFu
+
 /* Signed count since the last read of a 16-bit encoder counter, across its wrap. */
 int32_t mechsim_h7_counter_delta(uint16_t now, uint16_t last);
 

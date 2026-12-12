@@ -649,8 +649,10 @@ TEST_CASE("encoder edges reach the firmware's count exactly, up to the 16-bit li
     skip_without_probe();
     RenodeControllerRuntime runtime(probe_config("encoder"));
     start_probe(runtime);
-    // The timer starts at 0 and stays inside [0, 65535]: Renode 1.17.1 cannot wrap it (next case).
-    const std::vector<std::int32_t> deltas{12, -5, 1, -1, 0, 32767, -32767, 7};
+    // The timer starts at mid-scale 0x8000 (FW-039, ruling 22). The net counts after each tick are -1 and -1001 (both
+    // below a start at 0: Renode 1.17.1 would have ended the run there), 0, 32767 (= ARR), 0, -32767, -32768 (= 0,
+    // the timer's floor), -32761, -32766, -32766: every count inside [0, 0xFFFF], each tick's delta read back exactly.
+    const std::vector<std::int32_t> deltas{-1, -1000, 1001, 32767, -32767, -32767, -1, 7, -5, 0};
     PinOutputs outputs;
     PinInputs inputs;
     for (const std::int32_t delta : deltas) {
@@ -666,31 +668,34 @@ TEST_CASE("encoder edges reach the firmware's count exactly, up to the 16-bit li
                            Catch::Matchers::MessageMatches(ContainsSubstring("beyond the 16-bit encoder timer's 32767")));
 }
 
-TEST_CASE("an encoder count past the timer's wrap ends the run: Renode 1.17.1's timer throws", "[CTL-034][CTL-035][FW-039]") {
+TEST_CASE("an encoder count past the timer's range from mid-scale ends the run by name, the host alive", "[CTL-034][CTL-035][FW-039]") {
     skip_without_probe();
     std::int64_t pid = -1;
     {
         RenodeControllerRuntime runtime(probe_config("encoder-wrap"));
         start_probe(runtime);
         pid = runtime.renode_pid();
-        // STM32_Timer.HandleEncoderMode sets Value - 1 at 0 (and Value + 1 at ARR), which LimitTimer rejects with an
-        // unhandled ArgumentException that ends Renode: the run ends with a ControllerError, the host alive.
+        // Net -32768 reaches the counter's floor 0; a reset restarts the timer at mid-scale and the count with it;
+        // past the floor, Renode 1.17.1's STM32 timer would throw (its LimitTimer rejects Value - 1 at 0), so the
+        // runtime refuses the tick by name before driving the edge.
         PinInputs inputs;
-        inputs.counter_delta[0] = -1;
         PinOutputs outputs;
-        const auto failure = [&runtime, &inputs, &outputs]() -> std::optional<std::string> {
-            try {
-                for (int i = 0; i < 3; ++i) {
-                    runtime.tick(inputs, outputs);
-                }
-            } catch (const ControllerError& error) {
-                return std::string(error.what());
-            }
-            return std::nullopt;
-        }();
-        REQUIRE(failure.has_value());
-        std::printf("encoder wrap on Renode 1.17.1: %s\n", failure.value_or(std::string{}).substr(0, failure.value_or(std::string{}).find('\n')).c_str());
-        CHECK_THAT(failure.value_or(std::string{}), ContainsSubstring("Renode log tail:"));
+        const auto drive = [&runtime, &inputs, &outputs](std::int32_t delta) {
+            inputs.counter_delta[0] = delta;
+            runtime.tick(inputs, outputs);
+            return static_cast<std::int16_t>(event_arg(outputs, probe_event_counter).value_or(std::uint16_t{0}));
+        };
+        CHECK(drive(-32767) == -32767);
+        CHECK(drive(-1) == -1);
+        runtime.reset(live_rail());
+        PinOutputs first;
+        runtime.tick(PinInputs{}, first);
+        REQUIRE(runtime.armed());
+        CHECK(drive(-32767) == -32767);
+        CHECK(drive(-1) == -1);
+        REQUIRE_THROWS_MATCHES(drive(-1), ControllerError,
+                               Catch::Matchers::MessageMatches(ContainsSubstring("the net count since reset would be -32769") &&
+                                                               ContainsSubstring("cannot wrap")));
     }
     CHECK(process_group_gone(pid));
 }

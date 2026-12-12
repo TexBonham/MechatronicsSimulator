@@ -53,6 +53,10 @@ constexpr int poll_interval_ms = 50;
 constexpr double max_timeout_s = 3600.0;
 // A 16-bit encoder timer tells a count change apart from its wrap only within half its range (FW-039).
 constexpr std::int32_t encoder_delta_limit = 32767;
+// The board layer starts each 16-bit encoder timer at mid-scale 0x8000 (FW-039, round 7 ruling 22) and Renode 1.17.1's
+// timer ends Renode when a count leaves [0, 0xFFFF], so the net count since reset must stay in [-32768, 32767].
+constexpr std::int64_t encoder_net_low = -32768;
+constexpr std::int64_t encoder_net_high = 32767;
 // UART bytes received over one run: each byte is one Monitor WriteChar, about 0.85 ms of wall time (ADR 0019
 // decision 3, R2's measurement).
 constexpr std::size_t uart_rx_bytes_per_run = 512;
@@ -596,6 +600,7 @@ public:
         applied_adc_.clear();
         for (Encoder& encoder : encoders_) {
             encoder.redrive = true;
+            encoder.net = 0;
         }
         {
             const std::lock_guard<std::mutex> lock(tally_lock_);
@@ -925,6 +930,15 @@ private:
                      " counts in one tick, beyond the 16-bit encoder timer's " + std::to_string(encoder_delta_limit) +
                      " (FW-039)");
             }
+            const std::int64_t net = encoder.net + delta;
+            if (net < encoder_net_low || net > encoder_net_high) {
+                fail("counter_delta channel " + std::to_string(encoder.channel) + ": the net count since reset would be " +
+                     std::to_string(net) + ", outside [" + std::to_string(encoder_net_low) + ", " +
+                     std::to_string(encoder_net_high) +
+                     "] from the encoder timer's mid-scale start: Renode 1.17.1's timer cannot wrap (FW-039, round 7 "
+                     "ruling 22)");
+            }
+            encoder.net = net;
             const bool forward = delta > 0;
             for (std::int64_t left = std::abs(static_cast<std::int64_t>(delta)); left > 0; --left) {
                 const bool toggles_a = encoder.quadrature.next_toggles_a(forward);
@@ -1247,6 +1261,7 @@ private:
         Line b;
         detail::Quadrature quadrature;
         bool redrive = true;  // after a reset, drive both lines to the phase before the next edge
+        std::int64_t net = 0;  // counts applied since the last reset
     };
     struct AdcInput {
         std::size_t channel = 0;
