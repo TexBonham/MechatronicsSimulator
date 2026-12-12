@@ -29,6 +29,7 @@ SHIPPED_TYPES = [
     "payload",
     "power_supply",
     "rope",
+    "serial_imu",
     "step_dir_driver",
     "stepper_behavioral",
     "uart_link",

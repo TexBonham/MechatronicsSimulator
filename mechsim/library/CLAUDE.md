@@ -18,14 +18,16 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 | Class | Key points |
 |---|---|
 | `CatalogFile` | `types` (min 1), `parts` (may be empty); parts resolve against types in the same file |
-| `ComponentType` | name, semver version, category (adds `front_end`, LIB-026), parameters, tiers, mechanical, electrical, ratings, thermal, failure_modes, plugin |
+| `ComponentType` | name, semver version, category (adds `front_end`, LIB-026), parameters, tiers, mechanical, electrical, ratings, thermal, failure_modes, optional `serial` (`SerialFacet.outputs`: name, pint dimension; LIB-036), plugin |
 | `QuantityParameter` | `dimension` (pint string), optional default/minimum/maximum as unit strings, stored SI; `minimum_exclusive` (default false) makes the minimum strict; `sweepable` default true |
 | `FlagParameter` | `kind: flag`, bool default |
 | `Tier` | ordered lowest first; each parameter in exactly one tier; `tier_parameters(t)` is the additive union |
 | Facets | name parameters by reference (mass, pin voltage/current ratings, absolute maximums, holding torque) |
 | `Pin` | name, direction (input, output, bidirectional, power_in, power_out, ground), signal_kind; the pins are the ports design wiring connects (DES-041) |
-| `PartEntry` | a part as written: `values` unit strings or bools (file schema) |
-| `CatalogPart` | resolved part, SI floats; only via `CatalogPart.resolve(entry, type, overrides=None)` |
+| `PartEntry` | a part as written: `values` unit strings or bools (file schema); optional `serial_device`, `frame_device` |
+| `SerialDevice` | LIB-036, ADR 0018: `interfaces` (i2c, spi), `write_policy` (acknowledge default, nack), `registers` (discriminator `kind`: `constant` value, `control` reset + `fields` {name, low_bit, bits}, `status` reset + `ready_bits` {bit, rate}, `data` reset + output + rate + scale; each name, address 0..255, width 1..4, byte_order little default, signed false default), `rates` (`RateTable` field `register.field`, power_down, codes to rate), `scales` (`ScaleTable` field, codes to `lsb` quantity string), `placeholders` (register to reason); `register(name)`. Required on every part of a type with `serial`, refused on others; lsb parsed with the outputs' dimension into `CatalogPart.serial_scales` (table to code to SI LSB) |
+| `FrameDevice` | LIB-037: word_bits 1..32, signed, data_rates (Hz), selections {pulses > word_bits, channel A-Z, gain}, power_up_selection (a selection's pulses), settling_conversions, power_down_time, placeholders (field to reason); front_end parts only |
+| `CatalogPart` | resolved part, SI floats; only via `CatalogPart.resolve(entry, type, overrides=None)`; carries `serial_device`, `serial_scales`, `frame_device` |
 | `CatalogFile.resolved_parts()` | every part resolved at file validation; `component_type(name)` lookup |
 
 ## Rules
@@ -55,13 +57,16 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   rolling_diameter; parts cite datasheet URLs in `source`), `fastener_grade` (category fastener,
   `FASTENER_GRADE_PARAMETERS`: proof_load, ultimate_load, stress_area, pitch; ISO 898-1 classes 4.6 to 12.9, M3 to
   M10). Plugins point at the integrity checks that read them.
+- Milestone 4 serial data (LIB-036, LIB-037, ADR 0018): `serial_imu` (sensor, `serial_imu.yaml`; noise and gyro_noise
+  are densities; `sample_rate` the highest output data rate; plugin `cpp: serial_imu` arrives with K2) and its part
+  `st_lsm6dso` (DS12140 Rev 3); the analog `imu` stays until K2. `avia_hx711_class` carries the HX711 `frame_device`.
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Parameters | schema.py | 129 |
-| Facets | schema.py | 220 |
-| ComponentType | schema.py | 293 |
-| CatalogPart | schema.py | 401 |
-| CatalogFile | schema.py | 604 |
+| Parameters | schema.py | 131 |
+| Facets | schema.py | 222 |
+| ComponentType | schema.py | 323 |
+| CatalogPart | schema.py | 432 |
+| CatalogFile | schema.py | 945 |

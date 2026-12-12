@@ -220,14 +220,10 @@ def test_lib_031() -> None:
 
 
 @pytest.mark.req("LIB-036")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_036() -> None:
-    """The library ships a datasheet-backed serial IMU part; the analog stand-in is withdrawn."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("LIB-037")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_037() -> None:
-    """The load-cell amplifier declares its digital output as schema fields."""
+@pytest.mark.xfail(
+    strict=True,
+    reason="K2: the C++ Imu component (core/signals/src/sensors.cpp) still reads the analog stand-in's parameters",
+)
+def test_lib_036_analog_stand_in_is_withdrawn() -> None:
+    """The IMU's analog stand-in is withdrawn (LIB-036's last clause, brief K2)."""
     raise NotImplementedError
