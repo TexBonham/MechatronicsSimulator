@@ -1,0 +1,121 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "mechsim/controller/channel_map.hpp"
+#include "mechsim/controller/controller_runtime.hpp"
+#include "mechsim/kernel/time.hpp"
+#include "mechsim/pins/pins.hpp"
+
+namespace mechsim::controller {
+
+// Whether this build carries the emulated runtime (ADR 0019 decision 7: Linux only).
+[[nodiscard]] bool renode_runtime_available() noexcept;
+
+// The pinned Renode release (tools/renode.lock, ADR 0019 decision 1): `version` and `build` as the lock states them.
+struct RenodeLock {
+    std::string version;
+    std::string build;
+};
+
+// Reads `version = "..."` and `build = "..."` from the lock file; throws ControllerConfigError naming the file and
+// the missing key.
+[[nodiscard]] RenodeLock read_renode_lock(const std::filesystem::path& lock_file);
+
+// The build string a Renode binary reports for `--version` (its `build:` line); throws ControllerConfigError naming
+// the path when the binary is missing, not executable, or reports no build.
+[[nodiscard]] std::string renode_reported_build(const std::filesystem::path& renode_path);
+
+// A symbol's address in an ELF32 little-endian image (the target build); std::nullopt when the image has no such
+// symbol. Throws ControllerConfigError naming the file when it is not such an image.
+[[nodiscard]] std::optional<std::uint64_t> elf_symbol_address(const std::filesystem::path& elf, const std::string& name);
+
+// One board interface channel's Renode handle from the chip file (chips/README.md, Emulated mode): the peripheral's
+// name in the platform (under sysbus) and the line or channel index.
+struct RenodePinHandle {
+    PinSlot slot = PinSlot::digital_in;
+    std::size_t channel = 0;
+    std::string peripheral;
+    std::int32_t index = 0;
+};
+
+struct RenodeRuntimeConfig {
+    kernel::Rate control_rate;                 // RunConfig::control_rate; the period T is its inverse
+    std::filesystem::path renode_path;         // controller.renode.path: the portable package's `renode` launcher
+    std::string pinned_build;                  // read_renode_lock(tools/renode.lock).build
+    std::filesystem::path work_dir;            // the run's working directory; the session goes to renode-controller/
+    std::filesystem::path platform_description;  // chips/<part>/<platform_description>
+    std::filesystem::path platform_overlay;      // chips/<part>/<platform_overlay>; empty for none
+    std::vector<std::filesystem::path> peripheral_models;  // the overlay's models (chips/<part>/models/*.cs)
+    std::vector<std::string> unregister_peripherals;       // platform peripherals the start-up script removes
+    std::string machine_name = "mcu";
+    std::optional<std::uint64_t> vector_table_offset;  // `cpu VectorTableOffset`, when the platform needs it
+    // Renode's synchronisation quantum in microseconds: at most T/10 and dividing T (ADR 0019 decision 2).
+    std::uint32_t quantum_us = 100;
+    std::uint32_t startup_limit_periods = 100;  // periods allowed before the firmware's first application tick
+    double connect_timeout_s = 60.0;            // wall clock: Renode's start, the platform, the models, the server
+    double run_for_timeout_s = 10.0;            // wall clock per period
+    std::uint64_t run_seed = 0;                 // Renode's seed is derived from it (invariant 4)
+    // The board layer's blocks (board interface 3.0); unset: the ELF's symbols mechsim_board_constants and
+    // mechsim_board_debug.
+    std::optional<std::uint64_t> constant_block_address;
+    std::optional<std::uint64_t> debug_block_address;
+    std::optional<double> brownout_threshold_v;  // chip's brownout_threshold; unset is a ControllerConfigError
+    ChannelMap channels;                         // builder's channel table (CTL-006), direction and enable per axis
+    std::vector<RenodePinHandle> pins;           // every bound channel's handle; a bound channel without one is refused
+};
+
+class RenodeSession;
+
+// The target build of the firmware on Renode in lockstep (CTL-008, ADR 0019): one Renode child per runtime, started at
+// load and terminated with the runtime on every path; each tick applies the inputs, runs Renode for one control
+// period and reads the outputs and the board layer's debug block. Every emulator fault is a ControllerError carrying
+// the cause and Renode's log tail (CTL-019, invariant 7); none is retried.
+class RenodeControllerRuntime final : public ControllerRuntime {
+public:
+    explicit RenodeControllerRuntime(RenodeRuntimeConfig config);
+    ~RenodeControllerRuntime() override;
+    RenodeControllerRuntime(const RenodeControllerRuntime&) = delete;
+    RenodeControllerRuntime& operator=(const RenodeControllerRuntime&) = delete;
+    RenodeControllerRuntime(RenodeControllerRuntime&&) = delete;
+    RenodeControllerRuntime& operator=(RenodeControllerRuntime&&) = delete;
+
+    void load(const FirmwareImage& firmware) override;
+    void reset(const pins::PowerRail& rail) override;
+    void tick(const PinInputs& inputs, PinOutputs& outputs) override;
+    void freeze(bool frozen) override;
+    void brownout(double voltage) override;
+    [[nodiscard]] bool held_in_reset() const noexcept override;
+
+    [[nodiscard]] const std::filesystem::path& session_dir() const noexcept;  // <work_dir>/renode-controller/<pid>-<n>
+    [[nodiscard]] std::uint16_t port() const noexcept;
+    [[nodiscard]] std::int32_t renode_seed() const noexcept;
+    [[nodiscard]] std::uint64_t virtual_time_us() const;     // Renode's current virtual time
+    [[nodiscard]] std::uint64_t periods_run() const noexcept;  // run_for calls
+    [[nodiscard]] std::uint32_t firmware_ticks() const noexcept;  // the debug block's tick counter as last read
+    [[nodiscard]] bool armed() const noexcept;  // the first application tick since the last reset has been seen
+    [[nodiscard]] bool frozen() const noexcept;
+    [[nodiscard]] double supply_voltage() const noexcept;
+    [[nodiscard]] std::string log_tail() const;  // Renode's log, last lines
+
+private:
+    void start_firmware();
+
+    RenodeRuntimeConfig config_;
+    double brownout_threshold_v_ = 0.0;
+    std::unique_ptr<RenodeSession> session_;
+    PinOutputs last_outputs_{};
+    bool was_reset_ = false;
+    bool fresh_ = false;  // loaded and not yet run: the first reset needs no machine reset
+    bool held_ = true;
+    bool frozen_ = false;
+    double supply_voltage_ = 0.0;
+};
+
+}  // namespace mechsim::controller

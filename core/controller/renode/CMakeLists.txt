@@ -18,3 +18,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         C_CLANG_TIDY "" POSITION_INDEPENDENT_CODE ON)
 endif()
 
+# The runtime: standard types only in its header (CTL-017); the client and the board interface stay in src/.
+add_library(mechsim_controller_renode)
+add_library(mechsim::controller_renode ALIAS mechsim_controller_renode)
+target_include_directories(mechsim_controller_renode PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(mechsim_controller_renode PUBLIC mechsim_controller PRIVATE mechsim_warnings)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(mechsim_controller_renode PRIVATE src/renode_controller_runtime.cpp)
+    target_include_directories(mechsim_controller_renode SYSTEM PRIVATE ${MECHSIM_BOARD_INTERFACE_DIR})
+    target_link_libraries(mechsim_controller_renode PRIVATE mechsim_renode_client)
+else()
+    target_sources(mechsim_controller_renode PRIVATE src/renode_unavailable.cpp)
+    target_compile_definitions(mechsim_controller_renode PRIVATE MECHSIM_HOST_SYSTEM="${CMAKE_SYSTEM_NAME}")
+endif()
+
+# Tests that need Renode run when MECHSIM_RENODE_PATH names the pinned release and skip otherwise (label renode).
+add_executable(mechsim_controller_renode_tests tests/test_renode_runtime.cpp)
+target_link_libraries(mechsim_controller_renode_tests
+    PRIVATE mechsim_controller_renode mechsim_warnings Catch2::Catch2WithMain)
+target_compile_definitions(mechsim_controller_renode_tests PRIVATE
+    MECHSIM_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
+    MECHSIM_TEST_RENODE_WORK="${CMAKE_CURRENT_BINARY_DIR}/renode_work")
+catch_discover_tests(mechsim_controller_renode_tests PROPERTIES LABELS renode)

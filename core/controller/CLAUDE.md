@@ -13,6 +13,24 @@ Namespace `mechsim::controller`. Target `mechsim_controller` (links `${CMAKE_DL_
 | `controller_party.hpp` | `ControllerPartyConfig{name, rate, pin_inputs, rails, rail, latency_ticks}`; `ControllerParty(unique_ptr<ControllerRuntime>, config)`: role controller, publishes `<name>.pin_outputs`; with `rail`: reset on the first step, brownout on a voltage change; `schedule_freeze(start, end)`, `schedule_slowdown(start, end, factor)`; bus deliveries (CTL-026, below); `record` writes the state code, the fault events and the bus drop events |
 | `native_controller_runtime.hpp` | `board_interface_version()`; `placeholder_brownout_threshold_v`; `HostBuildRequest`, `build_host_firmware()` -> `{library, log}`; `NativeRuntimeConfig{control_rate, work_dir, brownout_threshold_v, channels, app_target, cmake_command}`; `NativeControllerRuntime` + `channel_map()`, `library_path()`, `build_log()`, `ticks_run()`, `inits()`, `frozen()`, `held_in_reset()`, `supply_voltage()` |
 
+## Emulated runtime (`renode/`, ADR 0019; CTL-008, CTL-016, CTL-017, CTL-027 to CTL-033)
+
+Target `mechsim_controller_renode` (Linux; elsewhere `src/renode_unavailable.cpp` refuses by name), header
+`renode/include/mechsim/controller/renode_controller_runtime.hpp` in standard types only; the vendored client
+(`renode/third_party/external_control_client/`, static `mechsim_renode_client`, README holds the licence record) is
+included only by `renode/src/` (`tools/check_imports.py` INCLUDE_RULES). Tests `mechsim_controller_renode_tests`
+(label `renode`): Renode cases skip unless `MECHSIM_RENODE_PATH` names the pinned release; the image is
+`firmware/build/stm32h7/mechsim_fw_app.elf` (stm32h7 preset) or `MECHSIM_RENODE_TEST_ELF`.
+
+| Item | Behavior |
+|---|---|
+| Free functions | `read_renode_lock(file)` -> `{version, build}`; `renode_reported_build(path)` (`--version`'s `build:` line); `elf_symbol_address(elf, name)` (ELF32 LE symtab); `renode_runtime_available()` |
+| `RenodeRuntimeConfig` | rate, `renode_path`, `pinned_build`, `work_dir`, platform, overlay, models, `unregister_peripherals`, `machine_name`, `vector_table_offset`, `quantum_us` (<= T/10, divides T), `startup_limit_periods`, `connect_timeout_s`, `run_for_timeout_s`, `run_seed`, block addresses (else ELF symbols), `brownout_threshold_v`, `channels`, `pins` (`RenodePinHandle{slot, channel, peripheral, index}`) |
+| `load` | config checks (refusals by name) -> tick rate -> version check -> `<work_dir>/renode-controller/<pid>-<n>/` with `start.resc` (`emulation SetSeed` first, platform, models, overlay, unregisters, reload macro `reset`, quantum, External Control server on a free port), `reset.resc`; Renode headless (`--disable-gui --plain --port -1`: no Monitor port, own process group, log `renode.log`); connect with a wall-clock timeout; constant block check |
+| `tick` | held: zeros; frozen: `held_levels`, no `run_for`; else changed digital inputs, `run_for(T)`, child alive, wall limit, virtual time = expected, debug block (36 words): fault record, board flags, startup rule, one tick per period, magic; levels by `renode_get_gpio_state`; state, fault, events from the debug block |
+| `reset`, `brownout` | as native; a restart after the first is `machine Reset` (reload macro) while paused, debug block zeroed, inputs re-applied, offset rebased if time went back |
+| Not wired yet (brief R2b) | counter, step, ADC, UART, buses, frames: refused at load or tick by name; a directory image (target build) |
+
 ## Native runtime (CTL-002 to CTL-007, CTL-011 to CTL-013, CTL-018)
 
 | Step | Behavior |

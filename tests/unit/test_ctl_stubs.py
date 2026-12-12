@@ -58,3 +58,12 @@ def test_ctl_023() -> None:
 def test_ctl_024() -> None:
     """Both controller runtimes carry serial bus transactions."""
     raise NotImplementedError
+
+
+@pytest.mark.req("CTL-031")
+@pytest.mark.xfail(
+    strict=True, reason="stub: needs an image that sets a fault record or a board flag on Renode (R2b, with FW-038)"
+)
+def test_ctl_031() -> None:
+    """A fault record or a board flag in the debug block ends an emulated run naming it, with Renode's log tail."""
+    raise NotImplementedError
