@@ -33,8 +33,25 @@ R2c (fresh, 373K, cap; 67293b6, f6f2fea, 86fcb2e): ruling 22 (encoder timers at 
 layer publishes the devices' register images and the frame word, the runtime writes them into the overlay models and
 replays their logs; CTRL3_C now agrees across modes), the review's majors and most minors, Part E in part (the
 run-configuration fields `controller.renode`, schema regenerated: a contract change for the owner; the wiring; the
-refusals). R2d (fresh, `m4-r2d.md`): the image flags, the digest decision for the new pin fields, the gantry emulated,
-CTL-022, CTL-015's table of G1 to G4 with wall times, the kernel time in `ControllerError`. Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
+refusals). R2d (fresh, 390K, 212 calls: past its cap; 98cedb3, 6dd3fde): the target image had been compiled for the default ARM
+core (the `-D` flags replaced the preset's CPU flags; no emulated run could have started): fixed with cache variables;
+the five new pin fields in both canonical forms (99 digests regenerated, no measured value moved); a startup hold (Renode's
+USART drops bytes before the firmware enables it: the startup periods' UART bytes and counter deltas held until the
+firmware's first tick, CTL-029); CTL-022 (G1 twice emulated, byte-identical); CTL-015's table: every criterion of G1 to G4
+passes in both modes, the differences 1 ms (G2, G3, G4: the startup hold delays a command sent at 0 s by one tick) and
+3.5e-8 m (G3's lift travel); the four emulated in 333 s against R2's predicted 450 to 750 s; the kernel time in
+`ControllerError` (CTL-019). For the owner: CTL-015's tolerance; the one-tick startup hold; ADR 0019 edits (the startup
+hold, the image settings as cache variables, the measured 333 s, Renode ignoring the USART FIFO enable). Review of R2c and R2d
+(Fable, 220K): accept with fixes, no defect in the runtime, the signal layer or the wiring (28 of 28 Renode tests with
+the images built; G2 emulated twice byte-identical); three text fixes applied by the coordinator on landing 6
+(8062f3c: CTL-015's pin-output half a strict stub owed to the owner's tolerance; CTL-024 I2C only, SPI refused;
+`frame_word` carries the pending HX711 word in a native run). Audit (Sonnet, 36K): no finding. Landing 6
+(`wip/07-land6` = round head + R2 to R2d + the fixes): lint set, mypy, firmware host 140 of 140. CI at 8062f3c failed twice, fixed at 119d2dd: the clang job compiled the vendored C client with gcc (only `CXX` set), and gcc's ASan runtime in the clang link stopped test discovery, so the job now sets `CC` beside `CXX`; and MSVC's C4702 on the refusing constructor in `renode_unavailable.cpp` is disabled around that definition. Merged after all nine jobs green on 119d2dd. R3 (module-writer, 286K, 112 calls; 78b0a5c): workflow `emulated`, job `renode`; patch 0002 (CTL-037); G2 twice emulated; `check_archive_mode`; 32 of 32 Renode ctest cases, 4 of 4 `pytest -m renode`. Review (Fable, 168K): accept with one fix: `check_archive_mode` reads the mode the case file asked for, so a driver that ignored the mode would pass (shown by a probe); low: the two-thread test does not exercise the lock, release by the freed connection pointer, a bad cached archive never replaced. Landing 7 (`wip/07-land7` = landing 6 + R3, 2dc6874): the job's first run green in 13 min with a cold cache (C++ 32 of 32 in 165 s; pytest 4 of 4 in 349 s: CTL-015 242 s, G2 twice 100 s, G1 twice 24 s; checksum OK, both pairs identical). R3b (`m4-r3b.md`, fresh writer in R3's worktree) fixes them: an emulated run must leave exactly one new Renode session of this process. For R3 (done):
+the ctest label `-L renode` (names do not contain it), a C++ `MECHSIM_REQUIRE_RENODE` or a fail-on-skip rule, the
+`stm32h7` test preset missing for `locked_build.sh firmware stm32h7`, arm-none-eabi and ninja on the runner, G2 run
+twice in the job, an assertion that the archive's `controller_mode` is emulated, the client's callback table. For the
+owner: the chip-specific constants in `core_wiring.py` (Renode names, the H7 machine and vector offset, the `MECHSIM_H7_*`
+settings): a second chip would need code, against invariant 3; acceptable for milestone 4 if recorded. Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
 wrong after a reset in two of four quadrature phases (fix: reset the phase), the Renode test target and the probe
 firmware not building on Windows; the patch reverses byte for byte; ruling 18 holds with about four times headroom
 (step callbacks cost nothing measurable). For R3 and the owner: the client's process-wide callback table (never
@@ -83,7 +100,11 @@ rig's start transient, not the model (the balance is second order with the seam 
 the energy class (ruling 21, U37). The coordinator applied the two spec corrections (ea67f0e). Landing 5
 (`wip/07-land5` = landing 4 + E12b2): lint set and mypy clean; CI red on 19e1e4a in `cpp-windows` only (MSVC C4459,
 warnings as errors: two test parameters named `gravity` hide `rope_helpers.hpp`'s; g++ and clang do not warn), renamed
-on the integration head (bc0c6d8); CI green on all nine jobs; merged. Coordinator's lesson: a new parameter or local in an engine test that
+on the integration head (bc0c6d8); CI green on all nine jobs; merged.
+E12c (`m4-e12c.md`, `wip/07-e12c` from 98c80e5) in flight: `physics.integrator` and `physics.rho_inf`, the adapter
+(PHY-038, ENG-055, ENG-003's sentence), the tier's approximation lines (with ruling 21's rope line, the class-change
+line and the default tier's contact-activation line), ACC-037, the drag references and G12 on the tier or the refusal
+that keeps it off. Done (module-writer, 428K, 182 calls; aef95b8, cb8e4eb, pushed): the fields in `RunIdentity` and the archive's root attributes on the tier only, run id unchanged; PHY-039's lines (smooth modes from the amplification matrix, the bias line pi/3 x_b^3 with a refusal above x_b 0.6547, class changes, U37's rope line, the default tier's contact line); ACC-037 on the tier at 1 ms (period +3.90e-5, amplitude +4.42e-5); drag references on both tiers; G12 refused by the tier at load (a carried joint whose member's parent moves) and kept on backward Euler; no baseline entry moves. In review (Fable, `review-m4-e12c.md`) and audit (Sonnet). For the owner: ADR 0017's "determinism key" wording, the contact line's mass (G1's motor shafts flagged by their own mass). Coordinator's lesson: a new parameter or local in an engine test that
 shares a name with a test helper's global fails only the Windows job. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
@@ -147,7 +168,17 @@ majors: the policy excites the hook's 32.5 Hz mode, which swamps the gyroscope (
 0.14 of the gain; the tail misses the law: 1.3e-3 rad 5 s after arrival against at most 5.6e-4 within about 1 s); the
 offset can carry the cart past the travel end (up to 0.59 mm, resting 0.2 mm past); no rejection of the gyroscope's
 zero-rate offset (ruling 23); G7's cause misstated (rulings 24, 25). Audit (Sonnet, 59K): one minor. K4b (fresh,
-`m4-k4b.md`) in flight. The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
+332K; 9359f2c, d74d380): the saturated loop drove the hook's mode (0.004 rad/s without the rate feedback, up to 0.167
+with it): two 32 ms low-pass stages, a dated re-prediction written before the filtered policy ran, the measured tail
+following it (0.0125, 0.0060, 0.0007, 0.0003 rad against 0.0125, 0.0056, 0.0008, 0.0005); the travel ends capped
+(offsets 0 to 13 mm both ends); a 1 dps offset learned (ruling 23, the catalog field default 0); G7's cause confirmed
+(0.05197 with the policy compiled out), G7 scored at 34 s, its share 0.05962 plus or minus 0.01 in `phy.md`; the
+baseline regenerated, no status moved. Re-review (Fable): the four majors fixed; a new major: the policy never
+comes to rest in G12 (both axes still stepping 6 to 7.5 s after arrival; a 3.0 Hz component of the hook's rate the swing
+angle lacks, inside the filter's pass band, and 32.5 Hz residual peaks of 4084 microrad/s keep the filtered rate past
+the deadband on 41 to 66 percent of ticks; present in K4's record too; the fw.md row compared an rms with the deadband);
+six minors. K4c (fresh, `m4-k4c.md`): diagnose the 3 Hz component with a gain-0 run, fix, each axis's time to rest
+asserted, the minors. Done (firmware-builder, 293K, 85 calls; 76c4cba prediction alone, 5f0e3c0, 7c6031c, ab1149f; pushed): the 3 Hz is the payload box pitching on its rope attachment (two-link model 2.9552 Hz, measured 2.954), present with the rate gain at 0; a notch at 2.955 Hz ahead of the low-pass stages and the hold reading a third stage outside the loop; every axis of G12 and G16 at rest within the law's hold plus one period (acceptance tests); the pass rule 0.12; the offset limited to 3 dps with event 10; baseline 27 values moved, causes in the gantry README; G7's share 0.06267 re-recorded. Re-review (the K4b re-reviewer resumed, 237K, 18 calls): accept. The pitch reproduces on three records (2.951 to 2.961 Hz, hook over payload -0.17); rest inside the bound on fresh records; the rest test fails on K4b's firmware; notch off, gate off and limit off each fail their own host test; 26 baseline values moved, not 27, each caused as stated; the mypy errors are outside CI's scope and predate K4. Notes: the tail test's premise now asserted (landing fix); G7's share centre has drifted 0.052 -> 0.0627 in three re-recordings, more than its 0.01 half-width, and the stated cause is not probed apart; G12 y keeps 0.0007 rad of swing once held, by design. Rulings 28 and 29. Landing 8 (`wip/07-land8` = landing 6 + K4 to K4c) built: the baseline regenerated whole once on the merge (R2d's digests and K4c's values were regenerated on different bases); K4b and K4c audited (Sonnet). The K4 line has cost about 1.6M so far (K4, its review, K4b, the re-review). The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
 Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
@@ -410,6 +441,10 @@ Briefs of record in `docs/briefs/round-07/`.
 | 23 | K4 review: the anti-sway policy has no rejection of the gyroscope's zero-rate offset (0.5 dps leaves the cart 11 mm off target, 1 dps 27.7 mm; the hold never engages), and the catalog part has no offset field to show it | The catalog's serial device gains a zero-rate offset per axis (sourced; the shipped part keeps 0, so no baseline moves; the gantry team owns the real value), applied by the C++ `serial_imu`; the firmware learns and removes the offset while the axis is held and quiet; a 1 dps test ends within 1 cm (K4b) | planned default; for the owner |
 | 24 | K4 review: G7's efficiency-share window (0.052 plus or minus 0.01, round 6 ruling 20) is in no spec row, and K4 moved the share to 0.0648 | The window moves into `docs/spec/phy.md` with its motion named; after K4b's firmware the measured share is recorded once as its centre, the firmware and the cause named (the rise is in READY after the homings, not after G7's moves) | planned default |
 | 25 | K4 review: G7's `resumed_x` is baselined mid-return (4.4 mm/s at 30 s) | After K4b's fix, if the cart is still returning at 30 s, G7's end is extended by the derived return time (test-case data, stated in its note); otherwise left | planned default |
+| 26 | R2 review: the vendored client's callback table is process-wide (1024), never released on disconnect and unsynchronised: about 170 gantry loads per process, parallel loads race | A second local patch (0002) releases a connection's callbacks on disconnect and guards the table with a mutex; tested with 300 loads and parallel loads (R3) | planned default; the owner confirms with ruling 19 |
+| 27 | ADR 0019 decision 7 puts the Renode job on `round/**`, main and pull requests; the landing practice verifies each landing on its `wip/**-land*` head | The Renode job also runs on `wip/**-land*` and `claude/**` pushes, as the other workflows' integration heads (R3) | planned default |
+| 28 | K4c: the payload box pitches on its rope attachment at 2.955 Hz (two-link model from the case payload's geometry), and the anti-sway policy chattered on it | A notch at 2.955 Hz in the gantry firmware (`GANTRY_SWAY_NOTCH_MHZ`), derived from the test case's payload: a cube of side 0.08 to 0.12 m stays within 10 percent (all host sway cases pass detuned 10 percent); a payload far outside dithers a step and does not hold (K4b's behaviour, not a safety issue); a gantry-team row records the dependence | planned default; flagged to the owner |
+| 29 | K4c: a stuck or offset gyroscope reading past the learned offset's 3 dps limit (three times DS12140's typical 1 dps) | Event 10 `sway_offset_limit`, logged once until back inside, and the policy keeps driving with the limited offset (the cart can rest more than ten hold bands off at 5 dps stuck); the alternative, a reading at the limit as an IMU fault with the policy off, is the gantry team's or the owner's | planned default; flagged to the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 

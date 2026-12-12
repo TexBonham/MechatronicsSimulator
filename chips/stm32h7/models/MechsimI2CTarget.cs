@@ -12,10 +12,12 @@ namespace Antmicro.Renode.Peripherals.Mechsim
     // writes over the system bus, and logs every register write the firmware makes for the runtime to read back.
     // Layout (offsets from the base): slot k at k * 0x200 holds the 7-bit address (+0x00), the flags (+0x01: bit 0
     // present, bit 1 NACK) and the 256-byte register file (+0x100); the log is at 0x800: entry count (u32, a write
-    // clears the log), overflow flag (u32), then entries of 0x20 bytes from 0x810 (address, register, length, 0, up to
-    // 28 data bytes). A write transaction is framed by the stop (FinishTransmission) or by a read: the controller hands
-    // over one chunk per NBYTES, so chunks are joined first; the first byte is the register pointer, and data past 28
-    // bytes continues in the next entry at the following register.
+    // clears the log), overflow flag (u32), then entries of 0x20 bytes from 0x810 (address, register, length, kind, up
+    // to 28 data bytes; kind 0 a write, 1 a read). A write transaction is framed by the stop (FinishTransmission) or by
+    // a read: the controller hands over one chunk per NBYTES, so chunks are joined first; the first byte is the
+    // register pointer, and data past 28 bytes continues in the next entry at the following register. Each read is
+    // logged too (its first register and length, the first 28 bytes returned), so the runtime can replay its side
+    // effects (ready bits cleared, SIG-044) into the signal layer's device.
     public class I2CTarget : IBytePeripheral, IDoubleWordPeripheral, IKnownSize
     {
         public I2CTarget(IMachine machine, IPeripheralContainer<II2CPeripheral, NumberRegistrationPoint<int>> controller)
@@ -157,12 +159,14 @@ namespace Antmicro.Renode.Peripherals.Mechsim
         {
             Commit(index);
             var slot = slots[index];
+            var first = slot.Pointer;
             var result = new byte[count];
             for(var i = 0; i < count; i++)
             {
                 result[i] = slot.Registers[slot.Pointer];
                 slot.Pointer = (byte)(slot.Pointer + 1);
             }
+            Append(slot.Address, first, (byte)Math.Min(count, 255), KindRead, result, 0, Math.Min(count, LogEntrySize - 4));
             return result;
         }
 
@@ -180,23 +184,26 @@ namespace Antmicro.Renode.Peripherals.Mechsim
             while(offset < bytes.Length)
             {
                 var count = Math.Min(LogEntrySize - 4, bytes.Length - offset);
-                if(entryCount >= LogEntryCapacity)
-                {
-                    overflow = 1;
-                }
-                else
-                {
-                    var at = (int)entryCount * LogEntrySize;
-                    log[at] = slot.Address;
-                    log[at + 1] = slot.Pointer;
-                    log[at + 2] = (byte)count;
-                    log[at + 3] = 0;
-                    Array.Copy(bytes, offset, log, at + 4, count);
-                    entryCount++;
-                }
+                Append(slot.Address, slot.Pointer, (byte)count, KindWrite, bytes, offset, count);
                 slot.Pointer = (byte)(slot.Pointer + count);
                 offset += count;
             }
+        }
+
+        private void Append(byte address, byte register, byte length, byte kind, byte[] data, int offset, int count)
+        {
+            if(entryCount >= LogEntryCapacity)
+            {
+                overflow = 1;
+                return;
+            }
+            var at = (int)entryCount * LogEntrySize;
+            log[at] = address;
+            log[at + 1] = register;
+            log[at + 2] = length;
+            log[at + 3] = kind;
+            Array.Copy(data, offset, log, at + 4, count);
+            entryCount++;
         }
 
         private void Reconcile(int index)
@@ -251,6 +258,8 @@ namespace Antmicro.Renode.Peripherals.Mechsim
         private const int LogEntryCapacity = 63;
         private const byte FlagPresent = 0x1;
         private const byte FlagNack = 0x2;
+        private const byte KindWrite = 0;
+        private const byte KindRead = 1;
 
         private class Slot
         {

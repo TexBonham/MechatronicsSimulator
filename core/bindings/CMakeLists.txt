@@ -37,7 +37,7 @@ pybind11_add_module(_core_ext MODULE
     src/module.cpp
 )
 target_include_directories(_core_ext PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(_core_ext PRIVATE mechsim_engine mechsim_controller mechsim_physics_native
+target_link_libraries(_core_ext PRIVATE mechsim_engine mechsim_controller mechsim_controller_renode mechsim_physics_native
     mechsim_integrity
     mechsim_warnings)
 

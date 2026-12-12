@@ -113,6 +113,7 @@ from mechsim.testing.core_wiring import (
     RunnerState,
     WiringError,
     controller_party,
+    emulated_refusals,
     event_axes,
     operator_message,
     power_on_state,
@@ -565,8 +566,10 @@ class CoreDriver:
         firmware = self._build is not None and self._build.design.firmware is not None
         if not firmware and (config.control_rate is not None or config.controller_mode is not None):
             raise DriverError("this build has no controller; the run configuration names one")
-        if firmware and config.controller_mode != "native":
-            raise DriverError(f"controller mode {config.controller_mode!r}: milestone 1 runs native only")
+        if firmware and config.controller_mode not in ("native", "emulated"):
+            raise DriverError(f"controller mode {config.controller_mode!r}: native or emulated")
+        if firmware and config.controller_mode == "emulated" and config.renode is None:
+            raise DriverError("emulated mode needs the run configuration's controller.renode settings")
         if config.base_rate != config.physics_rate:
             raise DriverError(
                 f"base rate {config.base_rate} Hz must equal the physics rate {config.physics_rate} Hz (milestone 1 "
@@ -1029,6 +1032,7 @@ class CoreDriver:
                 self._case_payload(),
                 self._registry,
                 config.signals_slow_path,
+                config.controller_mode == "emulated",
             )
             self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
@@ -1055,7 +1059,13 @@ class CoreDriver:
             if build.design.firmware is not None:
                 if config.control_rate is None:
                     raise DriverError("a firmware design needs a control rate")
-                controller = controller_party(build, config.control_rate, work_directory())
+                renode = None
+                if config.controller_mode == "emulated":
+                    refusals = emulated_refusals(build, self._faults)
+                    if refusals:
+                        raise WiringError("\n".join(refusals))
+                    renode = config.renode
+                controller = controller_party(build, config.control_rate, work_directory(), renode, config.seed)
                 for fault in self._freezes:
                     if fault.end_tick is None:
                         raise WiringError("fault 'controller_freeze': needs a window")

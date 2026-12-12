@@ -385,7 +385,7 @@ TEST_CASE("Configuration errors in the runtime settings", "[CTL-013]") {
 // ===== Bus and frame fields (header 3.0) ====================================
 
 TEST_CASE("Bus replies, refusals and frame fields cross to the firmware; its requests and frame reads come back",
-          "[CTL-025][CTL-003]") {
+          "[CTL-025][CTL-003][CTL-024]") {
     auto runtime = running_mirror("mirror-bus");
     PinInputs inputs;
     inputs.bus_reply_count = 2;

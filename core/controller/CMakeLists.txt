@@ -1,5 +1,9 @@
 # Controller runtimes: runtime interface, native shim (milestone 1); Renode bridge from milestone 4.
 set(MECHSIM_BOARD_INTERFACE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../board_interface)
+# The vendored Renode client is C (ADR 0019 decision 5); C is enabled here, the directory common to its users.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_language(C)
+endif()
 
 add_library(mechsim_controller
     src/channel_map.cpp
@@ -66,3 +70,5 @@ add_test(NAME mechsim_controller_native_reference_build
 set_tests_properties(mechsim_controller_native_reference_build PROPERTIES FIXTURES_SETUP controller_native_reference)
 catch_discover_tests(mechsim_controller_native_tests
     PROPERTIES FIXTURES_REQUIRED controller_native_reference)
+
+add_subdirectory(renode)

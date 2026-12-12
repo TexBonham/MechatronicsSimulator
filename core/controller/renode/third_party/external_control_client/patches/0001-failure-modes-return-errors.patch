@@ -1,0 +1,464 @@
+From: Tex Bonham <bo1750te0130@gmail.com>
+Subject: [PATCH 0001] External Control client: failure modes return errors (mechsim, round 7 ruling 19)
+
+The socket client exits the process on a socket error, waits without limit for a reply when Renode closes the
+connection or stops answering, and writes without MSG_NOSIGNAL. With this patch a failure is stored in the
+connection and returned to the waiting and every later request (ERR_FATAL), a close Renode did not ask for is a
+failure, every wait for a reply is bounded by reply_timeout_ms (renode_connect_with_timeout), sends use
+MSG_NOSIGNAL, and the handler count is released on every early return so renode_disconnect closes a failed
+connection at once. Applies with `patch -p1` in core/controller/renode/third_party/external_control_client/.
+---
+diff --git a/include/renode_api.h b/include/renode_api.h
+index 61c4b58..06b751c 100644
+--- a/include/renode_api.h
++++ b/include/renode_api.h
+@@ -131,6 +131,20 @@ typedef struct renode_bus_peripheral renode_bus_peripheral_t;
+  */
+ renode_error_t *renode_connect(const char *port, renode_t **renode);
+ 
++/**
++ * @brief renode_connect() with a limit on every wait for a reply (mechsim patch 0001).
++ *
++ * A reply that does not arrive within `reply_timeout_ms` milliseconds, a socket error and a connection Renode closes
++ * fail the connection: the waiting request and every later one return an `ERR_FATAL` error carrying the first
++ * failure, and the process continues. Close the connection with renode_disconnect() as usual.
++ *
++ * @param[in] port - the TCP port
++ * @param[in] reply_timeout_ms - the longest wait for one reply; 0 waits without limit, as renode_connect()
++ * @param[out] renode - the Renode connection handle pointer
++ * @return A pointer to the error structure if an error occurred, otherwise NULL.
++ */
++renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_timeout_ms, renode_t **renode);
++
+ /**
+  * @brief The options of a connection opened with renode_connect_in_process().
+  */
+diff --git a/lib/connection.c b/lib/connection.c
+index acd4654..03c700d 100644
+--- a/lib/connection.c
++++ b/lib/connection.c
+@@ -5,9 +5,11 @@
+ //  Full license text is available in 'licenses/MIT.txt' file.
+ //
+ #include <errno.h>
++#include <inttypes.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ #include <netdb.h>
+ #include <netinet/tcp.h>
+ #include <sys/socket.h>
+@@ -23,6 +25,7 @@ typedef struct {
+     void *data;
+     size_t data_size;
+     uint16_t message_id;
++    bool closed;
+ } channel_t;
+ 
+ static renode_error_t *channel_init(channel_t *c)
+@@ -32,7 +35,12 @@ static renode_error_t *channel_init(channel_t *c)
+         return create_fatal_error("Failed to create a channel mutex: %s", strerror(thread_error));
+     }
+ 
+-    thread_error = pthread_cond_init(&c->cond, NULL);
++    //  mechsim: replies wait against the monotonic clock (channel_get's timeout)
++    pthread_condattr_t cond_attr;
++    pthread_condattr_init(&cond_attr);
++    pthread_condattr_setclock(&cond_attr, CLOCK_MONOTONIC);
++    thread_error = pthread_cond_init(&c->cond, &cond_attr);
++    pthread_condattr_destroy(&cond_attr);
+     if(thread_error != 0) {
+         pthread_mutex_destroy(&c->lock);
+         return create_fatal_error("Failed to create a channel conditional variable: %s", strerror(thread_error));
+@@ -41,6 +49,7 @@ static renode_error_t *channel_init(channel_t *c)
+     c->data = NULL;
+     c->data_size = 0;
+     c->message_id = 0;
++    c->closed = false;
+     return NO_ERROR;
+ }
+ 
+@@ -57,24 +66,54 @@ static void channel_mutex_unlock_cleanup(void *lock)
+     pthread_mutex_unlock((pthread_mutex_t *)lock);
+ }
+ 
+-static void channel_get(channel_t *c, void **data, size_t *size, uint16_t *id)
++//  mechsim: returns 0 with a message, ETIMEDOUT when `timeout_ms` (0: no limit) passes first, EPIPE once closed
++static int channel_get(channel_t *c, void **data, size_t *size, uint16_t *id, uint32_t timeout_ms)
+ {
++    int status = 0;
++    struct timespec deadline;
++    clock_gettime(CLOCK_MONOTONIC, &deadline);
++    deadline.tv_sec += (time_t)(timeout_ms / 1000U);
++    deadline.tv_nsec += (long)(timeout_ms % 1000U) * 1000000L;
++    if(deadline.tv_nsec >= 1000000000L) {
++        deadline.tv_sec += 1;
++        deadline.tv_nsec -= 1000000000L;
++    }
++
+     pthread_mutex_lock(&c->lock);
+     pthread_cleanup_push(channel_mutex_unlock_cleanup, &c->lock);
+ 
+-    while(c->data == NULL) {
+-        pthread_cond_wait(&c->cond, &c->lock);
++    while(c->data == NULL && !c->closed && status == 0) {
++        if(timeout_ms == 0) {
++            pthread_cond_wait(&c->cond, &c->lock);
++        } else {
++            status = pthread_cond_timedwait(&c->cond, &c->lock, &deadline);
++        }
+     }
+ 
+-    *data = c->data;
+-    *size = c->data_size;
+-    *id = c->message_id;
+-    c->data = NULL;
+-    c->data_size = 0;
+-    c->message_id = 0;
++    if(c->data != NULL) {
++        status = 0;
++        *data = c->data;
++        *size = c->data_size;
++        *id = c->message_id;
++        c->data = NULL;
++        c->data_size = 0;
++        c->message_id = 0;
++    } else if(c->closed) {
++        status = EPIPE;
++    }
+ 
+     //  Unlock the mutex if cancellation was not triggered
+     pthread_cleanup_pop(1);
++    return status;
++}
++
++//  mechsim: wakes every waiter; nothing more arrives on a closed channel
++static void channel_close(channel_t *c)
++{
++    pthread_mutex_lock(&c->lock);
++    c->closed = true;
++    pthread_cond_broadcast(&c->cond);
++    pthread_mutex_unlock(&c->lock);
+ }
+ 
+ static renode_error_t *channel_put(channel_t *c, void *data, size_t data_size, uint16_t id)
+@@ -98,7 +137,8 @@ static renode_error_t *write_or_fail(int socket_fd, const void *data, size_t cou
+ {
+     ssize_t sent;
+     do {
+-        sent = write(socket_fd, data, count);
++        //  mechsim: a peer that has gone is an error here, not SIGPIPE
++        sent = send(socket_fd, data, count, MSG_NOSIGNAL);
+         if(sent <= 0) {
+             if(errno == EINTR) {
+                 continue;
+@@ -169,22 +209,61 @@ struct renode_connection {
+     uint16_t server_next_request_id;
+ 
+     channel_t server_requests;
++
++    //  mechsim: the longest wait for one reply (0: no limit) and the first failure, which ends the connection
++    uint32_t reply_timeout_ms;
++    bool failed;
++    char failure[ERROR_DYNAMIC_MESSAGE_SIZE];
+ };
+ 
+-static void check_and_handle_async_error(renode_connection_t *conn, renode_error_t *err)
++//  mechsim: a failed connection returns its failure to every waiting and later request instead of exiting the
++//  process; the fatal error callback still runs, once, unless the connection is being closed
++static void fail_connection(renode_connection_t *conn, renode_error_t *err)
+ {
+-    if(err == NO_ERROR) {
+-        return;
++    const char *message = err->message;
++    if(message == NULL) {
++        message = "unknown error";
+     }
+ 
+-    if(conn->fatal_error_callback) {
+-        conn->fatal_error_callback(conn->fatal_error_ud, err);
+-    } else {
+-        fprintf(stderr, "Fatal error encountered: %s\n", err->message);
+-        fflush(stderr);
++    pthread_mutex_lock(&conn->lifecycle_lock);
++    bool first = !conn->failed && !conn->disposed;
++    if(!conn->failed) {
++        conn->failed = true;
++        snprintf(conn->failure, sizeof(conn->failure), "%s", message);
++    }
++    pthread_mutex_unlock(&conn->lifecycle_lock);
++
++    channel_close(&conn->client_responses);
++    channel_close(&conn->server_requests);
++
++    if(first) {
++        if(conn->fatal_error_callback) {
++            conn->fatal_error_callback(conn->fatal_error_ud, err);
++        } else {
++            fprintf(stderr, "Fatal error encountered: %s\n", message);
++            fflush(stderr);
++        }
+     }
+     renode_free_error(err);
+-    exit(EXIT_FAILURE);
++}
++
++static renode_error_t *connection_failure(renode_connection_t *conn)
++{
++    pthread_mutex_lock(&conn->lifecycle_lock);
++    renode_error_t *err = create_fatal_error("%s", conn->failure);
++    pthread_mutex_unlock(&conn->lifecycle_lock);
++    return err;
++}
++
++//  mechsim: true when `err` failed the connection (the receiver thread then ends)
++static bool check_and_handle_async_error(renode_connection_t *conn, renode_error_t *err)
++{
++    if(err == NO_ERROR) {
++        return false;
++    }
++
++    fail_connection(conn, err);
++    return true;
+ }
+ 
+ //  Needs to be in sync with `Antmicro.Renode.Network.ExternalControl.Message` in C#
+@@ -203,39 +282,50 @@ static void *receiver_thread(void *ud)
+         uint8_t temp;
+         ssize_t received = recv(conn->socket_fd, &temp, sizeof(temp), MSG_PEEK);
+         if(received < 0) {
++            int error_number = errno;
+             pthread_mutex_lock(&conn->lifecycle_lock);
+             if(conn->disposed) {
+                 //  Ignore the error, since we are disposing of the connection anyway
+-                verbose_print("Socket error while disposing of the connection: %s (socket_fd = %d)", strerror(errno),
++                verbose_print("Socket error while disposing of the connection: %s (socket_fd = %d)", strerror(error_number),
+                               conn->socket_fd);
+                 pthread_mutex_unlock(&conn->lifecycle_lock);
+                 return NULL;
+             }
+             pthread_mutex_unlock(&conn->lifecycle_lock);
+-            check_and_handle_async_error(
+-                conn, create_fatal_error("Socket reception error: %s (socket_fd = %d)", strerror(errno), conn->socket_fd));
++            fail_connection(
++                conn, create_fatal_error("Socket reception error: %s (socket_fd = %d)", strerror(error_number), conn->socket_fd));
++            return NULL;
+         }
+ 
+         if(received == 0) {
+-            return NULL;  //  Socket has been closed, exit the thread
++            //  mechsim: a close Renode did not ask for is a failure, so no request waits for a reply that cannot come
++            fail_connection(conn, create_fatal_error_static("Renode closed the connection"));
++            return NULL;
+         }
+ 
+         message_t envelope;
+-        check_and_handle_async_error(conn, read_or_fail(conn->socket_fd, &envelope, sizeof(envelope)));
++        if(check_and_handle_async_error(conn, read_or_fail(conn->socket_fd, &envelope, sizeof(envelope)))) {
++            return NULL;
++        }
+ 
+         verbose_print("Message received: 0x%" PRIx16 ", %" PRIu32 " bytes", envelope.id, envelope.data_size);
+ 
+         void *buffer = malloc(envelope.data_size);
+         if(buffer == NULL) {
+-            check_and_handle_async_error(conn,
+-                                         create_fatal_error_static("Failed to allocate a buffer to hold the incoming message"));
++            fail_connection(conn, create_fatal_error_static("Failed to allocate a buffer to hold the incoming message"));
++            return NULL;
++        }
++        if(check_and_handle_async_error(conn, read_or_fail(conn->socket_fd, buffer, envelope.data_size))) {
++            free(buffer);
++            return NULL;
+         }
+-        check_and_handle_async_error(conn, read_or_fail(conn->socket_fd, buffer, envelope.data_size));
+ 
++        channel_t *channel = &conn->server_requests;
+         if((envelope.id & CLIENT_INITIATED) == CLIENT_INITIATED) {
+-            check_and_handle_async_error(conn, channel_put(&conn->client_responses, buffer, envelope.data_size, envelope.id));
+-        } else {
+-            check_and_handle_async_error(conn, channel_put(&conn->server_requests, buffer, envelope.data_size, envelope.id));
++            channel = &conn->client_responses;
++        }
++        if(check_and_handle_async_error(conn, channel_put(channel, buffer, envelope.data_size, envelope.id))) {
++            return NULL;
+         }
+     }
+ }
+@@ -255,8 +345,10 @@ static void *default_handler_thread(void *ud)
+         pthread_setcancelstate(PTHREAD_CANCEL_ENABLE, NULL);
+         pthread_testcancel();
+ 
+-        //  Wait for a request from the server
+-        channel_get(&conn->server_requests, &data, &size, &id);
++        //  Wait for a request from the server; mechsim: the thread ends with the connection
++        if(channel_get(&conn->server_requests, &data, &size, &id, 0) != 0) {
++            return NULL;
++        }
+ 
+         //  Disable cancellation
+         //  POSIX does not allow NULL but most implementations do
+@@ -341,6 +433,9 @@ renode_error_t *renode_connection_open(renode_connection_t **conn, const renode_
+     result->fatal_error_ud = NULL;
+     result->client_next_request_id = 0;
+     result->server_next_request_id = 0;
++    result->reply_timeout_ms = cfg->reply_timeout_ms;
++    result->failed = false;
++    result->failure[0] = '\0';
+ 
+     renode_error_t *ret_err = NO_ERROR;
+     bool have_mutex = false;
+@@ -382,6 +477,13 @@ renode_error_t *renode_connection_open(renode_connection_t **conn, const renode_
+     }
+     have_client_responses = true;
+ 
++    //  mechsim: before the receiver thread, which can fail the connection and so close both channels
++    ret_err = channel_init(&result->server_requests);
++    if(ret_err != NO_ERROR) {
++        goto cleanup;
++    }
++    have_server_requests = true;
++
+     thread_error = pthread_create(&result->receiver_thread, NULL, receiver_thread, result);
+     if(thread_error != 0) {
+         ret_err = create_fatal_error("Failed to create the RX thread: %s", strerror(thread_error));
+@@ -389,12 +491,6 @@ renode_error_t *renode_connection_open(renode_connection_t **conn, const renode_
+     }
+     have_receiver_thread = true;
+ 
+-    ret_err = channel_init(&result->server_requests);
+-    if(ret_err != NO_ERROR) {
+-        goto cleanup;
+-    }
+-    have_server_requests = true;
+-
+     result->request_callback = cfg->request_callback;
+     result->default_handler_ud = cfg->server_request_ud;
+ 
+@@ -497,6 +593,19 @@ void renode_connection_set_fatal_error_callback(renode_connection_t *conn, renod
+ static renode_error_t *send_message(renode_connection_t *conn, uint16_t id, const renode_connection_transfer_t *transfers,
+                                     size_t count);
+ 
++//  mechsim: a reply within the connection's timeout, or the connection's failure (a timeout fails it)
++static renode_error_t *await_reply(renode_connection_t *conn, channel_t *channel, void **data, size_t *size, uint16_t *id)
++{
++    int status = channel_get(channel, data, size, id, conn->reply_timeout_ms);
++    if(status == 0) {
++        return NO_ERROR;
++    }
++    if(status != EPIPE) {
++        fail_connection(conn, create_fatal_error("No reply from Renode within %" PRIu32 " ms", conn->reply_timeout_ms));
++    }
++    return connection_failure(conn);
++}
++
+ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, renode_connection_response_t cb, void *ud,
+                                                     const renode_connection_transfer_t *transfers, size_t count)
+ {
+@@ -525,10 +634,13 @@ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, r
+     size_t size;
+     uint16_t id;
+     message_payload_t **header = (message_payload_t **)&data;
++    channel_t *replies = &conn->client_responses;
+     if(from_default_handler_thread) {
+-        channel_get(&conn->server_requests, &data, &size, &id);
+-    } else {
+-        channel_get(&conn->client_responses, &data, &size, &id);
++        replies = &conn->server_requests;
++    }
++    err = await_reply(conn, replies, &data, &size, &id);
++    if(err != NO_ERROR) {
++        goto release_locks;
+     }
+ 
+     pthread_mutex_lock(&conn->lifecycle_lock);
+@@ -539,14 +651,23 @@ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, r
+         //  Handle the request
+         err = conn->request_callback(conn, id, data, size, ud);
+         free(data);
++        if(err != NO_ERROR) {
++            renode_free_error(err);
++        }
+ 
+         //  Wait for a response from the server to the original request, or another request
+-        channel_get(&conn->client_responses, &data, &size, &id);
++        err = await_reply(conn, &conn->client_responses, &data, &size, &id);
++        if(err != NO_ERROR) {
++            goto release_handler;
++        }
+     }
+ 
+     if(id != request_message_id) {
+-        err = create_fatal_error_static("Response ID does not match request ID");
+-        goto release_locks;
++        //  mechsim: the stream is out of step for good; release the handler count so the connection can close
++        free(data);
++        fail_connection(conn, create_fatal_error_static("Response ID does not match request ID"));
++        err = connection_failure(conn);
++        goto release_handler;
+     }
+ 
+     //  Handle the response - while holding the request_lock to enable nested requests
+@@ -557,6 +678,12 @@ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, r
+     pthread_mutex_unlock(&conn->lifecycle_lock);
+ 
+     free(data);
++    goto release_locks;
++
++release_handler:
++    pthread_mutex_lock(&conn->lifecycle_lock);
++    conn->active_handler_count -= 1;
++    pthread_mutex_unlock(&conn->lifecycle_lock);
+ 
+ release_locks:
+     if(!from_default_handler_thread) {
+@@ -573,7 +700,11 @@ static renode_error_t *send_message(renode_connection_t *conn, uint16_t id, cons
+         pthread_mutex_unlock(&conn->lifecycle_lock);
+         return create_fatal_error_static("This Renode connection has been disposed of");
+     }
++    bool failed = conn->failed;
+     pthread_mutex_unlock(&conn->lifecycle_lock);
++    if(failed) {
++        return connection_failure(conn);
++    }
+ 
+     renode_error_t *err = NO_ERROR;
+ 
+diff --git a/lib/connection.h b/lib/connection.h
+index 5a5710a..60a6d4c 100644
+--- a/lib/connection.h
++++ b/lib/connection.h
+@@ -25,6 +25,8 @@ typedef struct {
+     void *server_request_ud;
+     //  Only the in-process transport supports the option. See renode_in_process_options_t.
+     bool serialize_requests;
++    //  mechsim: the socket transport's longest wait for one reply in milliseconds; 0 waits without limit
++    uint32_t reply_timeout_ms;
+ } renode_connection_config_t;
+ 
+ renode_error_t *renode_connection_open(renode_connection_t **conn, const renode_connection_config_t *cfg);
+diff --git a/lib/renode_api.c b/lib/renode_api.c
+index 4d6993c..beaba86 100644
+--- a/lib/renode_api.c
++++ b/lib/renode_api.c
+@@ -142,6 +142,11 @@ renode_error_t *renode_connect_in_process(const char *name, const renode_in_proc
+ }
+ #else
+ renode_error_t *renode_connect(const char *port, renode_t **renode)
++{
++    return renode_connect_with_timeout(port, 0, renode);
++}
++
++renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_timeout_ms, renode_t **renode)
+ {
+     assert(port != NULL && renode != NULL);
+ 
+@@ -151,6 +156,7 @@ renode_error_t *renode_connect(const char *port, renode_t **renode)
+             .port = port,
+             .request_callback = generic_request_handler,
+             .server_request_ud = NULL,
++            .reply_timeout_ms = reply_timeout_ms,
+         },
+         renode);
+ }

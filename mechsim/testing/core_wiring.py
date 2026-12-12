@@ -40,6 +40,9 @@ import contextlib
 import errno
 import hashlib
 import math
+import os
+import platform
+import subprocess
 import sys
 import tempfile
 import time
@@ -52,7 +55,7 @@ from typing import Any
 from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
-from mechsim.design.chip import Chip, shipped_chips
+from mechsim.design.chip import CHIPS_DIR, Chip, shipped_chips
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import Registry, default_registry
 from mechsim.library.schema import (
@@ -64,7 +67,7 @@ from mechsim.library.schema import (
     StatusRegister,
 )
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
-from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
+from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT
 from mechsim.textfiles import write_fresh
@@ -129,6 +132,7 @@ UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
 _LIBRARIES: dict[tuple[str, int, str], str] = {}
+_TARGET_IMAGES: dict[tuple[str | int, ...], str] = {}
 
 
 # ===== Errors and runner state ==============================================
@@ -942,8 +946,212 @@ def _rail_voltage(build: CoreBuild) -> float:
     raise WiringError("the controller rail has no supply")
 
 
-def controller_party(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> Any:
-    runtime = native_runtime(build, control_rate, work_dir)
+# Emulated mode (ADR 0019): the overlay's I2C target and HX711 source by their names in the chip's overlay, the
+# platform's stock i2c1 sensors the start-up script removes (chips/stm32h7/README.md), the H7 board layer's defines.
+RENODE_I2C_TARGET = "mechsimI2CTarget"
+RENODE_FRAME_SOURCE = "mechsimHx711"
+RENODE_STOCK_I2C1 = ("veml7700", "iis2mdc", "tmp108", "lps25hb", "lsm6dso")
+RENODE_LOCK = ROOT / "tools" / "renode.lock"
+FIRMWARE_TARGET_PRESET = "stm32h7"
+UNREFUSED_EMULATED_MODES = {
+    "digital_input",
+    "digital_output",
+    "pulse_output",
+    "counter_input",
+    "adc_input",
+    "uart_tx",
+    "uart_rx",
+    "i2c_scl",
+    "i2c_sda",
+}
+
+
+def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
+    """What emulated mode refuses by name at milestone 4 (ADR 0019 decision 3, CTL-009): duty-cycle PWM, CAN and SPI
+    bindings, devices on a bus other than the chip's one I2C bus, more than one frame channel, and `bus_stuck` or
+    `bus_corrupt` windows."""
+    problems: list[str] = []
+    if build.chip is None:
+        return ["emulated mode: the design binds no chip"]
+    for binding in build.chip.bindings:
+        if binding.mode not in UNREFUSED_EMULATED_MODES:
+            problems.append(
+                f"emulated mode: {binding.signal} on {binding.pin} in mode {binding.mode} is not served "
+                "(duty-cycle PWM, CAN and SPI are refused by name, ADR 0019 decision 3)"
+            )
+    for bus in build.wiring.buses:
+        if bus.kind != "i2c":
+            problems.append(f"emulated mode: bus {bus.name!r} is {bus.kind}; the overlay serves I2C only")
+    buses = {bus.index for bus in build.wiring.buses}
+    if len(buses) > 1:
+        problems.append(f"emulated mode: devices on buses {sorted(buses)}; the overlay's I2C target serves one bus")
+    if len(build.wiring.frame_devices) > 1:
+        problems.append(f"emulated mode: {len(build.wiring.frame_devices)} frame channels; the overlay serves one")
+    for fault in faults:
+        if fault.kind in ("bus_stuck", "bus_corrupt"):
+            problems.append(
+                f"emulated mode: fault {fault.kind!r} on {fault.target!r} is refused by name (ADR 0019 "
+                "decision 3: Renode's I2C controller cannot hold a stuck bus or corrupt per transaction)"
+            )
+    return problems
+
+
+def target_settings(build: CoreBuild) -> list[str]:
+    """The H7 board layer's cache settings from the design's bindings (FW-050 to FW-052): the bus index and I2C clock
+    of its I2C bus, the frame channel; passed as CMake cache variables (`firmware/board/stm32h7/board.cmake`), never
+    as `CMAKE_C_FLAGS`, which would replace the preset's CPU flags."""
+    settings: list[str] = []
+    for bus in build.wiring.buses:
+        settings += [f"-DMECHSIM_H7_I2C_BUS={bus.index}", f"-DMECHSIM_H7_I2C_HZ={round(bus.clock)}"]
+    for frame in build.wiring.frame_devices:
+        settings.append(f"-DMECHSIM_H7_FRAME_CHANNEL={frame.channel}")
+    return settings
+
+
+def _target_image(build: CoreBuild, tick_hz: int) -> Path:
+    """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
+    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, tick rate, target and settings, built by
+    one process at a time and reused inside a build session as the host library is (`shared_build`, TST-045)."""
+    firmware = build.design.firmware
+    if firmware is None or build.chip is None:
+        raise WiringError("the design has no firmware")
+    tree = ROOT / str(firmware.path)
+    target = app_target(build)
+    settings = target_settings(build)
+    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
+    out = NATIVE_BUILD_DIR / "target" / f"{FIRMWARE_TARGET_PRESET}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
+    key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
+
+    def make() -> str:
+        defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
+        configure = ["cmake", "--preset", FIRMWARE_TARGET_PRESET, "-S", str(tree), "-B", str(out), *defines]
+        build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
+        for command in (configure, build_cmd):
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
+        image = out / f"{target}.elf"
+        if not image.is_file():
+            raise WiringError(f"target firmware build made no image at {image}")
+        return str(image)
+
+    if key not in _TARGET_IMAGES:
+        _TARGET_IMAGES[key] = shared_build(out, make)
+    return Path(_TARGET_IMAGES[key])
+
+
+def emulated_runtime(
+    build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings, seed: int
+) -> Any:
+    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019)."""
+    if not core.renode_runtime_available():
+        raise WiringError(
+            f"emulated mode is not built on this host ({platform.system()}): Linux only (ADR 0019 decision 7)"
+        )
+    chip = design_chip(build)
+    if chip is None or build.chip is None or chip.platform_overlay is None:
+        raise WiringError("emulated mode: the design's chip has no Renode platform overlay")
+    path = renode.path or os.environ.get("MECHSIM_RENODE_PATH")
+    if path is None:
+        raise WiringError("emulated mode: no Renode (controller.renode.path, or MECHSIM_RENODE_PATH)")
+    if control_rate.denominator != 1:
+        raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
+    tick_hz = int(control_rate)
+    chip_dir = CHIPS_DIR / chip.name
+    pins = {pin.name: pin for pin in chip.pins}
+    config = core.RenodeRuntimeConfig()
+    config.control_rate = core.Rate(tick_hz)
+    config.renode_path = path
+    config.pinned_build = core.renode_lock_build(str(RENODE_LOCK))
+    config.work_dir = str(work_dir)
+    config.platform_description = str(chip_dir / str(chip.platform_description))
+    config.platform_overlay = str(chip_dir / str(chip.platform_overlay))
+    config.peripheral_models = [str(model) for model in sorted((chip_dir / "models").glob("*.cs"))]
+    config.unregister_peripherals = [f"sysbus.i2c1.{name}" for name in RENODE_STOCK_I2C1]
+    config.machine_name = "h7"
+    config.vector_table_offset = 0x08000000
+    config.quantum_us = round(renode.quantum * 1e6)
+    config.startup_limit_periods = renode.startup_limit
+    config.connect_timeout_s = renode.connect_timeout
+    config.run_for_timeout_s = renode.run_for_timeout
+    config.reply_timeout_s = renode.reply_timeout
+    config.callback_timeout_s = renode.callback_timeout
+    config.run_seed = seed
+    config.brownout_threshold_v = float(chip.brownout_threshold)
+    config.adc_resolution_bits = chip.adc.resolution_bits
+    config.adc_reference_v = float(chip.adc.reference_voltage)
+    channels = core.ChannelMap()
+    handles: list[Any] = []
+    counters: dict[int, str] = {}
+    steps: dict[str, int] = {}
+    outs: dict[str, int] = {}
+
+    def handle(slot: Any, channel: int, pin: str, mode: str) -> Any:
+        entry = pins[pin].renode.get(mode)  # type: ignore[call-overload]
+        if entry is None:
+            raise WiringError(f"emulated mode: pin {pin} in mode {mode} has no Renode handle in chip {chip.name}")
+        made = core.RenodePinHandle()
+        made.slot = slot
+        made.channel = channel
+        made.peripheral = entry.peripheral
+        made.index = 0
+        if entry.index is not None:
+            made.index = entry.index
+        return made
+
+    for binding in build.chip.bindings:
+        if binding.mode not in PIN_SLOTS:
+            continue
+        slot = PIN_SLOTS[binding.mode]
+        channels.add(core.ChannelAssignment(binding.signal, slot, binding.channel))
+        handles.append(handle(slot, binding.channel, binding.pin, binding.mode))
+        if binding.mode == "counter_input":
+            counters[binding.channel] = binding.pin
+        if binding.mode == "pulse_output":
+            steps[binding.instance] = binding.channel
+        if binding.mode == "digital_output":
+            outs[binding.signal] = binding.channel
+    # The board layer's encoder timer i takes counter channels 2i (line A) and 2i + 1 (line B), chips/stm32h7/README.md.
+    for channel in sorted(counters):
+        if channel % 2 == 0:
+            partner = counters.get(channel + 1)
+            if partner is not None:
+                handles.append(handle(PIN_SLOTS["counter_input"], channel, partner, "counter_input"))
+    for instance, axis in sorted(steps.items(), key=lambda item: item[1]):
+        direction = outs.get(f"{instance}.dir")
+        enable = outs.get(f"{instance}.enable")
+        if direction is not None and enable is not None:
+            channels.assign_axis(axis, core.AxisChannels(direction, enable))
+    config.channels = channels
+    config.pins = sorted(handles, key=lambda item: (int(item.slot), item.channel))
+    for bus in build.wiring.buses:
+        target = core.RenodeBusTarget()
+        target.peripheral = RENODE_I2C_TARGET
+        target.bus = bus.index
+        config.bus_target = target
+    for frame in build.wiring.frame_devices:
+        source = core.RenodeFrameSource()
+        source.peripheral = RENODE_FRAME_SOURCE
+        source.channel = frame.channel
+        config.frame_source = source
+    runtime = core.RenodeControllerRuntime(config)
+    image = core.FirmwareImage()
+    image.path = str(_target_image(build, tick_hz))
+    image.tick_hz = tick_hz
+    try:
+        runtime.load(image)
+    except core.ControllerConfigError as error:
+        raise WiringError(f"emulated firmware load failed: {error}") from error
+    return runtime
+
+
+def controller_party(
+    build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings | None = None, seed: int = 0
+) -> Any:
+    if renode is not None:
+        runtime = emulated_runtime(build, control_rate, work_dir, renode, seed)
+    else:
+        runtime = native_runtime(build, control_rate, work_dir)
     tick_hz = int(control_rate)
     party = core.ControllerPartyConfig()
     party.rate = core.Rate(tick_hz)
@@ -967,6 +1175,7 @@ def signal_layer(
     case_payload: str | None = None,
     registry: Registry | None = None,
     slow_path: Sequence[str] = (),
+    emulated: bool = False,
 ) -> tuple[Any, dict[str, float], dict[str, str], int, list[tuple[str, str, int]]]:
     """Each instance runs as its type's plugin (LIB-009): the C++ built-in `plugin.cpp` names, or the Python class
     of `plugin.python` when the type has no built-in or the run's `slow_path` names it; the Python class is called
@@ -991,6 +1200,7 @@ def signal_layer(
     wiring = build.wiring
     instances = {instance.name: instance for instance in wiring.instances}
     config = core.SignalLayerConfig()
+    config.serve_bus_images = emulated
     config.rate = core.Rate(physics_rate.numerator, physics_rate.denominator)
     if control_rate is not None:
         config.controller_rate = core.Rate(control_rate.numerator, control_rate.denominator)

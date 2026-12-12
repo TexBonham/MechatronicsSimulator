@@ -31,6 +31,10 @@ void bind_controller(py::module_& m) {
     m.attr("bus_write_bytes") = pins::bus_write_bytes;
     m.attr("bus_read_bytes") = pins::bus_read_bytes;
     m.attr("frame_channels") = pins::frame_channels;
+    m.attr("bus_image_devices") = pins::bus_image_devices;
+    m.attr("bus_image_bytes") = pins::bus_image_bytes;
+    m.attr("bus_log_entries") = pins::bus_log_entries;
+    m.attr("bus_log_data_bytes") = pins::bus_log_data_bytes;
 
     py::class_<pins::BusRequest>(m, "BusRequest", "One bus transaction a control tick requests (ADR 0018).")
         .def(py::init<>())
@@ -49,6 +53,24 @@ void bind_controller(py::module_& m) {
         .def_readwrite("status", &pins::BusReply::status)
         .def_readwrite("read_count", &pins::BusReply::read_count)
         .def_readwrite("read", &pins::BusReply::read);
+
+    py::class_<pins::BusImage>(m, "BusImage",
+                               "One served bus device's registers and NACK flag (emulated mode, route 2; runtime side).")
+        .def(py::init<>())
+        .def_readwrite("bus", &pins::BusImage::bus)
+        .def_readwrite("device", &pins::BusImage::device)
+        .def_readwrite("nack", &pins::BusImage::nack)
+        .def_readwrite("registers", &pins::BusImage::registers);
+
+    py::class_<pins::BusLogEntry>(m, "BusLogEntry",
+                                  "One firmware access to an emulated bus device in a period (route 2; runtime side).")
+        .def(py::init<>())
+        .def_readwrite("bus", &pins::BusLogEntry::bus)
+        .def_readwrite("device", &pins::BusLogEntry::device)
+        .def_readwrite("reg", &pins::BusLogEntry::reg)
+        .def_readwrite("read", &pins::BusLogEntry::read)
+        .def_readwrite("count", &pins::BusLogEntry::count)
+        .def_readwrite("data", &pins::BusLogEntry::data);
 
     py::enum_<pins::PeripheralResetCause>(m, "PeripheralResetCause")
         .value("none", pins::PeripheralResetCause::none)
@@ -70,7 +92,10 @@ void bind_controller(py::module_& m) {
         .def_readwrite("bus_refused_device", &PinInputs::bus_refused_device)
         .def_readwrite("frame_ready", &PinInputs::frame_ready)
         .def_readwrite("frame_value", &PinInputs::frame_value)
-        .def_readwrite("frame_read_done", &PinInputs::frame_read_done);
+        .def_readwrite("frame_read_done", &PinInputs::frame_read_done)
+        .def_readwrite("bus_image", &PinInputs::bus_image)
+        .def_readwrite("bus_image_count", &PinInputs::bus_image_count)
+        .def_readwrite("frame_word", &PinInputs::frame_word);
 
     py::class_<controller::EventLogEntry>(m, "EventLogEntry")
         .def(py::init<>())
@@ -93,7 +118,9 @@ void bind_controller(py::module_& m) {
         .def_readwrite("bus_request_count", &PinOutputs::bus_request_count)
         .def_readwrite("frame_read", &PinOutputs::frame_read)
         .def_readwrite("peripheral_epoch", &PinOutputs::peripheral_epoch)
-        .def_readwrite("peripheral_reset_cause", &PinOutputs::peripheral_reset_cause);
+        .def_readwrite("peripheral_reset_cause", &PinOutputs::peripheral_reset_cause)
+        .def_readwrite("bus_log", &PinOutputs::bus_log)
+        .def_readwrite("bus_log_count", &PinOutputs::bus_log_count);
 
     py::class_<controller::FirmwareImage>(m, "FirmwareImage")
         .def(py::init([](std::string path, std::uint32_t tick_hz) {

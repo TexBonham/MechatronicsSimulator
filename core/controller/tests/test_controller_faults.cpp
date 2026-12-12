@@ -712,3 +712,79 @@ TEST_CASE("More than eight deliveries waiting for one tick break the capacity in
     CHECK(h.report.outcome == RunOutcome::run_error);
     CHECK(fault_cause(h.report).find("capacity invariant") != std::string::npos);
 }
+
+// ===== Kernel time in a runtime's error (CTL-019) ===========================
+namespace {
+
+// Counts the periods it runs, as an emulator's virtual time does: none while frozen (ticked, held levels), none while
+// held in brownout (below 2 V) and none on a slow-down's skipped steps (not ticked); fails on the `fail_at`-th period, naming its own count.
+class CountingRuntime final : public mechsim::controller::ControllerRuntime {
+public:
+    explicit CountingRuntime(std::size_t fail_at) : fail_at_(fail_at) {}
+
+    void load(const FirmwareImage& /*firmware*/) override {}
+    void reset(const PowerRail& /*rail*/) override {}
+    void tick(const PinInputs& /*inputs*/, PinOutputs& outputs) override {
+        outputs = PinOutputs{};
+        if (frozen_ || held_) {
+            return;
+        }
+        ++periods_;
+        if (periods_ == fail_at_) {
+            throw mechsim::controller::ControllerError("emulator lost after " + std::to_string(periods_) +
+                                                       " periods of its own time");
+        }
+    }
+    void freeze(bool frozen) override { frozen_ = frozen; }
+    void brownout(double voltage) override { held_ = voltage < 2.0; }
+    [[nodiscard]] bool held_in_reset() const noexcept override { return held_; }
+
+private:
+    std::size_t fail_at_;
+    std::size_t periods_ = 0;
+    bool frozen_ = false;
+    bool held_ = false;
+};
+
+}  // namespace
+
+TEST_CASE("A runtime's error carries the kernel's time, not the runtime's own", "[CTL-019]") {
+    // At 1 kHz the base tick is the control tick. The runtime's periods are the steps outside the freeze [2, 7) and
+    // the slow-down's ticked steps in [10, 20) (its first, then every second): 0, 1, 7, 8, 9, 10, 12, 14, so its 8th
+    // period is step 14, 0.014 s of kernel time against 8 ms of its own.
+    auto party = std::make_unique<ControllerParty>(std::make_unique<CountingRuntime>(8), ControllerPartyConfig{});
+    party->schedule_freeze(SimTime(2), SimTime(7));
+    party->schedule_slowdown(SimTime(10), SimTime(20), 2);
+    const Harness h = run(std::move(party), 30, constant_inputs);
+    REQUIRE(h.report.outcome == RunOutcome::run_error);
+    const std::string cause = fault_cause(h.report);
+    CHECK(cause.find("controller party 'controller' at kernel time 0.014 s, tick 14: ") == 0);
+    CHECK(cause.find("emulator lost after 8 periods of its own time") != std::string::npos);
+    REQUIRE(h.report.fault.has_value());
+    CHECK(h.report.fault.value_or(PartyFault("none", SimTime(), "")).time() == SimTime(14));
+}
+
+TEST_CASE("A runtime's error at the first step names kernel time 0", "[CTL-019]") {
+    auto party = std::make_unique<ControllerParty>(std::make_unique<CountingRuntime>(1), ControllerPartyConfig{});
+    const Harness h = run(std::move(party), 5, constant_inputs);
+    REQUIRE(h.report.outcome == RunOutcome::run_error);
+    CHECK(fault_cause(h.report).find("controller party 'controller' at kernel time 0 s, tick 0: ") == 0);
+}
+
+TEST_CASE("A runtime's error after a brownout hold carries the kernel's time", "[CTL-019]") {
+    // The rail is at 1.5 V over [3, 9): held, no periods. Periods at steps 0, 1, 2, 9, 10: the 5th is step 10.
+    ControllerPartyConfig config;
+    config.rail = "logic";
+    auto party = std::make_unique<ControllerParty>(std::make_unique<CountingRuntime>(5), config);
+    const VoltageAt voltage = [](SimTime t) {
+        if (t.count() >= 3 && t.count() < 9) {
+            return 1.5;
+        }
+        return 3.3;
+    };
+    const Harness h = run(std::move(party), 20, constant_inputs, voltage);
+    REQUIRE(h.report.outcome == RunOutcome::run_error);
+    const std::string cause = fault_cause(h.report);
+    CHECK(cause.find("controller party 'controller' at kernel time 0.01 s, tick 10: ") == 0);
+    CHECK(cause.find("after 5 periods of its own time") != std::string::npos);
+}

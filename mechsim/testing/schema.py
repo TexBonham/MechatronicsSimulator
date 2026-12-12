@@ -58,6 +58,7 @@ from mechsim.design.schema import (
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
+from mechsim.units import Time as UnitTime
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schemas" / "test_case.json"
@@ -316,6 +317,28 @@ class PhysicsSettings(StrictModel):
             if refusal is not None:
                 raise ValueError(refusal)
         return value
+
+
+class RenodeSettings(StrictModel):
+    """Emulated mode's Renode child (ADR 0019, CTL-008): `path` the pinned portable package's `renode` launcher (unset:
+    the environment's MECHSIM_RENODE_PATH, a machine's location rather than the case's); the synchronisation `quantum`
+    (at most a tenth of the control period and dividing it, decision 2); `startup_limit` control periods before the
+    firmware's first tick; wall-clock limits for the start (`connect_timeout`), one period (`run_for_timeout`), any one
+    reply (`reply_timeout`) and the period's step callbacks (`callback_timeout`), each positive and at most an hour."""
+
+    path: str | None = None
+    quantum: UnitTime = Field(default=1e-4, gt=0.0)
+    startup_limit: int = Field(default=100, ge=1)
+    connect_timeout: UnitTime = Field(default=60.0, gt=0.0, le=3600.0)
+    run_for_timeout: UnitTime = Field(default=10.0, gt=0.0, le=3600.0)
+    reply_timeout: UnitTime = Field(default=10.0, gt=0.0, le=3600.0)
+    callback_timeout: UnitTime = Field(default=1.0, gt=0.0, le=3600.0)
+
+
+class ControllerSettings(StrictModel):
+    """The run configuration's controller section; `renode` applies in emulated mode only."""
+
+    renode: RenodeSettings = Field(default_factory=RenodeSettings)
 
 
 class SignalSettings(StrictModel):
@@ -993,6 +1016,7 @@ class Case(StrictModel):
     rates: Rates | None = None
     physics: PhysicsSettings = Field(default_factory=PhysicsSettings)
     signals: SignalSettings = Field(default_factory=SignalSettings)
+    controller: ControllerSettings = Field(default_factory=ControllerSettings)
     integrity: IntegritySettings | None = None
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     parameters: dict[str, str] = Field(

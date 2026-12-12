@@ -4,6 +4,7 @@
 // controller reset, the bus faults and the transactions recorded as events. Every expected tick below is derived in
 // the comment beside it from ADR 0018's integer rules at a 1 kHz layer and controller.
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <array>
@@ -27,6 +28,7 @@
 #include "mechsim/signals/serial_bus.hpp"
 #include "mechsim/signals/signal_layer.hpp"
 
+using Catch::Matchers::ContainsSubstring;
 using mechsim::kernel::Duration;
 using mechsim::kernel::Rate;
 using mechsim::kernel::RecordedEvent;
@@ -130,10 +132,11 @@ struct ImuRig {
     std::unique_ptr<SignalLayer> layer;
 
     explicit ImuRig(std::int64_t clock_hz = 400'000, std::uint64_t seed = 11, double noise = 70e-6 * g0,
-                    const std::string& rail = std::string()) {
+                    const std::string& rail = std::string(), bool serve_images = false) {
         SignalLayerConfig config;
         config.rate = Rate(1000);
         config.seed = seed;
+        config.serve_bus_images = serve_images;
         config.bindings.add_bus(BusBinding{"imu_bus",
                                            BusKind::i2c,
                                            0,
@@ -554,6 +557,9 @@ TEST_CASE("The HX711 frame channel runs on the amplifier's input at its selectio
             CHECK(has_event(row.events, "approximation", "amp (avia_hx711_class)"));
         }
         ready.push_back(layer.pin_inputs().frame_ready.at(0));
+        if (k == 13) {
+            CHECK(layer.pin_inputs().frame_word.at(0) == 4294967);
+        }
         if (k == 14) {
             CHECK(layer.pin_inputs().frame_value.at(0) == 4294967);
             CHECK(layer.pin_inputs().frame_read_done.at(0) == 1);
@@ -755,4 +761,144 @@ TEST_CASE("Two bus corruption windows on one component draw from their own gener
         CHECK(measured.at(window) == expected);
     }
     CHECK(measured[0] != measured[1]);
+}
+
+// ===== Emulated mode: images and the bus log (ADR 0019 decision 3, route 2) =============================================
+
+namespace {
+
+mechsim::pins::BusLogEntry logged(std::uint8_t reg, bool read, std::vector<std::uint8_t> data, std::uint8_t count = 0) {
+    mechsim::pins::BusLogEntry entry;
+    entry.bus = 0;
+    entry.device = 0x6A;
+    entry.reg = reg;
+    entry.read = static_cast<std::uint8_t>(read);
+    entry.count = static_cast<std::uint8_t>(data.size());
+    if (read) {
+        entry.count = count;
+    }
+    for (std::size_t index = 0; index < data.size(); ++index) {
+        entry.data.at(index) = data[index];
+    }
+    return entry;
+}
+
+PinOutputs log_of(std::vector<mechsim::pins::BusLogEntry> entries) {
+    PinOutputs out;
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        out.bus_log.at(index) = entries[index];
+    }
+    out.bus_log_count = static_cast<std::uint8_t>(entries.size());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("Emulated mode: each controller tick publishes the device's image as a read would see it", "[SIG-044][CTL-024][CTL-036]") {
+    const ImuRig native(400'000, 11, 0.0);
+    native.start();
+    native.step(0);
+    CHECK(native.layer->pin_inputs().bus_image_count == 0);
+    const ImuRig rig(400'000, 11, 0.0, std::string(), true);
+    rig.start();
+    rig.step(0);
+    const auto& image = rig.layer->pin_inputs().bus_image.at(0);
+    REQUIRE(rig.layer->pin_inputs().bus_image_count == 1);
+    CHECK(image.bus == 0);
+    CHECK(image.device == 0x6A);
+    CHECK(image.nack == 0);
+    CHECK(image.registers.at(0x0F) == 0x6C);
+    const SerialDevice* device = rig.layer->serial_device("imu");
+    REQUIRE(device != nullptr);
+    for (std::size_t address = 0; address < 256; ++address) {
+        INFO("address " << address);
+        CHECK(image.registers.at(address) == device->peek(static_cast<std::uint8_t>(address)));
+    }
+}
+
+TEST_CASE("Emulated mode: the bus log replays writes and reads into the device at the hub's step", "[SIG-044][CTL-024][CTL-036]") {
+    const ImuRig rig(400'000, 11, 0.0, std::string(), true);
+    rig.start();
+    rig.step(0);
+    rig.step(1);
+    // CTRL1_XL = 0x40 written by the firmware during period 1 replays at step 2, as a request issued at tick 1 executes
+    // there in native mode: the image of step 2 reads it back, and sample m = 1 latches at step 12 ((12 - 2) 104 >=
+    // 1000), so the status byte's XLDA bit reads 0 in the image of step 11 and 1 in that of step 12.
+    rig.step(2, log_of({logged(0x10, false, {0x40})}));
+    CHECK(rig.layer->pin_inputs().bus_image.at(0).registers.at(0x10) == 0x40);
+    CHECK(has_event(rig.events(), "bus_transaction", "device 106 register 16 write 1 status ok emulated"));
+    for (std::int64_t k = 3; k <= 11; ++k) {
+        rig.step(k);
+        CHECK(rig.layer->pin_inputs().bus_image.at(0).registers.at(0x1E) == 0x00);
+    }
+    rig.step(12);
+    CHECK(rig.layer->pin_inputs().bus_image.at(0).registers.at(0x1E) == 0x01);
+    // A read of OUTX_A during period 12 replays at step 13 and clears XLDA (SIG-044), as the native read would.
+    rig.step(13, log_of({logged(0x28, true, {}, 2)}));
+    CHECK(rig.layer->pin_inputs().bus_image.at(0).registers.at(0x1E) == 0x00);
+    CHECK(has_event(rig.events(), "bus_transaction", "device 106 register 40 read 2 status ok emulated"));
+    // Two writes in order: the later value stands.
+    rig.step(14, log_of({logged(0x10, false, {0x44}), logged(0x10, false, {0x48})}));
+    CHECK(rig.layer->pin_inputs().bus_image.at(0).registers.at(0x10) == 0x48);
+}
+
+TEST_CASE("Emulated mode: an unpowered device or a bus_nack window marks the image NACK", "[SIG-041][SIG-044][CTL-024][CTL-036]") {
+    // bus_nack over ticks [3, 5) and the device's rail off over [5, 8): NACK in the images of ticks 3 to 7 only.
+    const ImuRig rig(400'000, 11, 0.0, "logic", true);
+    FailureInjection nack;
+    nack.mode = FailureMode::bus_nack;
+    nack.start = SimTime(3);
+    nack.end = SimTime(5);
+    rig.layer->inject_bus_fault("imu", nack);
+    rig.start();
+    std::vector<std::uint8_t> flags;
+    for (std::int64_t k = 0; k <= 9; ++k) {
+        rig.step(k);
+        flags.push_back(rig.layer->pin_inputs().bus_image.at(0).nack);
+    }
+    CHECK(flags == std::vector<std::uint8_t>{0, 0, 0, 1, 1, 1, 1, 1, 0, 0});
+}
+
+TEST_CASE("Emulated mode: a bus log naming no bound device or an oversized write ends the run by name", "[SIG-042][CTL-024][CTL-036]") {
+    const ImuRig rig(400'000, 11, 0.0, std::string(), true);
+    rig.start();
+    rig.step(0);
+    mechsim::pins::BusLogEntry stranger = logged(0x10, false, {0x40});
+    stranger.device = 0x6B;
+    CHECK_THAT(run_error([&rig, &stranger]() { rig.step(1, log_of({stranger})); }),
+               ContainsSubstring("bus 0 device 107, where the design binds no serial device"));
+    const ImuRig other(400'000, 11, 0.0, std::string(), true);
+    other.start();
+    other.step(0);
+    mechsim::pins::BusLogEntry oversized = logged(0x10, false, {0x40});
+    oversized.count = 29;
+    CHECK_THAT(run_error([&other, &oversized]() { other.step(1, log_of({oversized})); }),
+               ContainsSubstring("bus_log[0].count is 29 for a write, over 28"));
+}
+
+TEST_CASE("Emulated mode serves at most four bus devices' images", "[CTL-024][CTL-036]") {
+    SignalLayerConfig config;
+    config.rate = Rate(1000);
+    config.serve_bus_images = true;
+    BusBinding bus{"imu_bus", BusKind::i2c, 0, 400'000, {{"PB8", PeripheralMode::i2c_scl}, {"PB9", PeripheralMode::i2c_sda}}, {}};
+    for (std::uint8_t index = 0; index < 5; ++index) {
+        const std::string name = "imu" + std::to_string(index);
+        bus.devices.push_back({name, static_cast<std::uint8_t>(0x60 + index)});
+        config.serial_devices.push_back(SerialDeviceSpec{name, lsm6dso_map(), std::string()});
+    }
+    config.bindings.add_bus(bus);
+    SignalLayer layer(config);
+    SerialImuParams params;
+    params.resolution = accel_lsb;
+    params.accel_rate = "accel_rate";
+    params.gyro_rate = "gyro_rate";
+    for (std::uint8_t index = 0; index < 5; ++index) {
+        layer.add_component(std::make_unique<SerialImu>("imu" + std::to_string(index), params), Stage::sensor);
+    }
+    try {
+        layer.start(Rate(1000));
+        FAIL("five devices were accepted");
+    } catch (const SignalConfigError& error) {
+        CHECK_THAT(std::string(error.what()), ContainsSubstring("at most 4 bus devices' register images; the design binds 5"));
+    }
 }

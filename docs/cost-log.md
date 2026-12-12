@@ -76,3 +76,24 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K4 review: accept with fixes, four majors | Fable review | 238K | 41 calls |
 | 2026-12-12 | K4b brief (`round-07/m4-k4b.md`) | inline | ~10K | fresh writer |
 | 2026-12-12 | E12c brief (`round-07/m4-e12c.md`) | inline | ~10K | |
+| 2026-12-12 | R2d the gantry emulated, CTL-022, CTL-015 (`m4-r2d.md`; 98cedb3, 6dd3fde) | module-writer (fresh) | 390K | 212 calls; past the 150 cap |
+| 2026-12-12 | R2c and R2d review brief (`round-07/review-m4-r2cd.md`) | inline | ~8K | |
+| 2026-12-12 | R2c and R2d review: accept with fixes (three texts) | Fable review | 220K | 49 calls |
+| 2026-12-12 | R2 series invariant audit: no finding | invariant-auditor (Sonnet) | 36K | 5 calls |
+| 2026-12-12 | Landing 6 built (R2 to R2d) with the review's three fixes (8062f3c) | inline | ~15K | |
+| 2026-12-12 | R3 brief (`round-07/m4-r3.md`) | inline | ~8K | |
+| 2026-12-12 | K4b review fixes (`m4-k4b.md`; 9359f2c, d74d380) | firmware-builder (fresh, Opus) | 332K | 122 calls |
+| 2026-12-12 | K4b re-review: accept with fixes, one new major (the policy never rests) | Fable review | 174K | 24 calls |
+| 2026-12-12 | K4c brief (`round-07/m4-k4c.md`) | inline | ~8K | fresh writer |
+| 2026-12-12 | R3: emulated mode in CI, client patch 0002, the R2 reviews' R3 items (78b0a5c) | module-writer (Opus) | 286K | 112 calls |
+| 2026-12-12 | R3 review brief (`round-07/review-m4-r3.md`) | inline | ~6K | |
+| 2026-12-12 | Landing 6 CI fix (clang job's C compiler; MSVC C4702) and landing 7 built (2dc6874) | inline | ~25K | |
+| 2026-12-12 | R3 review: accept with one fix (the mode check), four low | Fable review | 168K | 39 calls |
+| 2026-12-12 | E12c: the tier selectable per run, approximation lines, cases on the tier (aef95b8, cb8e4eb) | module-writer (Opus) | 428K | 182 calls |
+| 2026-12-12 | E12c review brief (`round-07/review-m4-e12c.md`) | inline | ~6K | |
+| 2026-12-12 | E12c invariant audit: two minor | invariant-auditor (Sonnet) | 41K | 9 calls |
+| 2026-12-12 | R3b brief (`round-07/m4-r3b.md`) | inline | ~8K | fresh writer |
+| 2026-12-12 | K4c: the policy at rest (the payload pitch notch), the minors, the baseline (76c4cba..ab1149f) | firmware-builder (fresh, Opus) | 293K | 85 calls |
+| 2026-12-12 | K4c re-review (resumed): accept, two rulings | Fable review | 237K | 18 calls; resume of a probe-heavy transcript |
+| 2026-12-12 | Landing 8 built (K4 series on landing 6; README and baseline conflicts) | inline | ~20K | |
+| 2026-12-12 | K4b and K4c invariant audit: no finding | invariant-auditor (Sonnet) | 39K | 8 calls |

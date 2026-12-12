@@ -182,6 +182,28 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 GROUPS = "xdist-groups"
+RENODE_PATH = "MECHSIM_RENODE_PATH"
+REQUIRE_RENODE = "MECHSIM_REQUIRE_RENODE"
+
+
+def renode_skip_reason(environ: Mapping[str, str]) -> str | None:
+    """Why a `renode` test cannot run here, or None: the one reason every such test skips with (brief M4-R2d)."""
+    if environ.get(RENODE_PATH, "") != "":
+        return None
+    return f"renode: {RENODE_PATH} is not set (the pinned Renode release of tools/renode.lock)"
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """A `renode` test without Renode skips by name, so the jobs without it skip them all with one reason; with
+    MECHSIM_REQUIRE_RENODE=1 (a job that installs Renode) the same condition fails instead of passing as a skip."""
+    if item.get_closest_marker("renode") is None:
+        return
+    reason = renode_skip_reason(os.environ)
+    if reason is None:
+        return
+    if os.environ.get(REQUIRE_RENODE) == "1":
+        pytest.fail(f"{REQUIRE_RENODE}=1 and {reason}")
+    pytest.skip(reason)
 
 
 def load_groups(directory: Path, workers: list[str]) -> dict[str, str]:
