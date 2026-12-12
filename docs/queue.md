@@ -109,7 +109,8 @@ one style minor. For the owner on ruling 16: the 21.1 cm bound was itself rounde
 moves: G1 and G3 identical); `test_phy_023` passes with its assert naming the datasets that must differ, the two paths
 equal on every dataset with noise on; the digest's bus and frame fields (ruling 20; the writer added `peripheral_epoch`
 and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
-run-twice counts asserted within five sigma; minors. Re-review fresh and narrow in flight; then landing 4.
+run-twice counts asserted within five sigma; minors. Re-review (fresh, 109K): accept. Landing 4 (`wip/07-land4` e2c76ef = round head +
+K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI running.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
