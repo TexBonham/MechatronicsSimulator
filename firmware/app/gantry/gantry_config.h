@@ -243,6 +243,33 @@
 #ifndef GANTRY_SWAY_GYRO_SIGN_Y
 #define GANTRY_SWAY_GYRO_SIGN_Y 1
 #endif
+#if ((GANTRY_SWAY_GYRO_SIGN_X != 1) && (GANTRY_SWAY_GYRO_SIGN_X != -1)) \
+    || ((GANTRY_SWAY_GYRO_SIGN_Y != 1) && (GANTRY_SWAY_GYRO_SIGN_Y != -1))
+#error "GANTRY_SWAY_GYRO_SIGN_X and GANTRY_SWAY_GYRO_SIGN_Y must be 1 or -1 (FW-033)"
+#endif
+#if (GANTRY_SWAY_GYRO_AXIS_X > 2u) || (GANTRY_SWAY_GYRO_AXIS_Y > 2u)
+#error "GANTRY_SWAY_GYRO_AXIS_X and GANTRY_SWAY_GYRO_AXIS_Y must name a gyroscope axis, 0 to 2 (FW-033)"
+#endif
+/* The hook rocks on its 0.02 m fitting against the payload's inertia at 32.5 Hz (G12's record, brief M4-K4b), which
+ * the gyroscope on the hook sees and the swing does not: two first-order low-pass stages of GANTRY_SWAY_FILTER_MS each
+ * (31.5 ms at 1 kHz, corner 5.05 Hz) pass 0.0236 of that mode's rate and lag the swing by 2 atan(omega_0 tau) =
+ * 0.322 rad (0.339 rad with the 3.4 ms of sensing), the Coulomb decrement times cos(0.339) = 0.943. */
+#ifndef GANTRY_SWAY_FILTER_MS
+#define GANTRY_SWAY_FILTER_MS 32
+#endif
+/* Zero-rate offset (FW-033, ruling 23 of round 7): after an axis's profile has ended, each window of one swing period
+ * (GANTRY_SWAY_QUIET_MS) whose filtered rate stays within GANTRY_SWAY_BIAS_SPREAD_URAD_S peak to peak (12 sigma of the
+ * raw noise, a swing under 2 x 2870e-6 / omega_0 = 1.1e-3 rad, the hold's quiet level) moves the learned offset by
+ * 1 / GANTRY_SWAY_BIAS_DIVISOR of the way to the window's mean: a time constant of 1.22 s / ln(4 / 3) = 4.2 s. A
+ * swing inside that spread biases a window's mean by at most 2 x 1.1e-3 rad / 1.22 s = 1.8e-3 rad/s, 450 urad/s after
+ * the 1 / 4, and the noise by 957 / sqrt(507 samples) = 42 urad/s, 16 urad/s after the averaging: both inside the
+ * 2870 urad/s deadband, so the residual offset moves the cart by nothing. */
+#ifndef GANTRY_SWAY_BIAS_SPREAD_URAD_S
+#define GANTRY_SWAY_BIAS_SPREAD_URAD_S 11480
+#endif
+#ifndef GANTRY_SWAY_BIAS_DIVISOR
+#define GANTRY_SWAY_BIAS_DIVISOR 4
+#endif
 /* PLACEHOLDER (ruling 6): heartbeat toggle period, 10 ms at 1 kHz (FW-025). */
 #ifndef GANTRY_HEARTBEAT_PERIOD_TICKS
 #define GANTRY_HEARTBEAT_PERIOD_TICKS 10u

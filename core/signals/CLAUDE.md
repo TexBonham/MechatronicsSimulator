@@ -71,7 +71,7 @@ element; counter channels may sum several signals (A + B).
 |---|---|---|
 | `load_cell` (sensor) | `LoadCell` | at most one target (none: 0 N, noise and rounding still apply); payload weld-force magnitude, joint generalized_force[0] (signed) or `joint_reaction` (a fixed joint's reaction.force magnitude, ruling 24); noise in N; round to resolution, or past +-overload_limit hold at the limit (no error, one `approximation` note per run); V = S E F / C + nonlinearity (F / C)^2 S E |
 | `load_cell_amplifier` (front_end) | `LoadCellAmplifier` | x = clamp(gain V + offset, 0, FS); y += (1 - exp(-2 pi f h))(x - y) from the first x; counts = round(y / ref (2^bits - 1)) clamped |
-| `serial_imu` (sensor) | `SerialImu` | f = R^T (a - g), a backward difference of world velocity (0 at first step); gyro R^T omega; sampled every step; noise sd = density sqrt(ODR / 2) at the device's selected rate; delay; round; no clamp (registers saturate); SIG-045. The analog `imu` is withdrawn (LIB-036) |
+| `serial_imu` (sensor) | `SerialImu` | f = R^T (a - g), a backward difference of world velocity (0 at first step); gyro R^T omega plus `gyro_offset` (zero-rate level, before noise and rounding); sampled every step; noise sd = density sqrt(ODR / 2) at the device's selected rate; delay; round; no clamp (registers saturate); SIG-045. The analog `imu` is withdrawn (LIB-036) |
 | `brake` (safety, power stage in the wiring) | `Brake` | see the brake drive bound below |
 | `power_supply` | `PowerSupply` | `power_loss` fault: 0 V for [start, end) (SIG-019) |
 

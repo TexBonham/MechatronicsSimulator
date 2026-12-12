@@ -385,7 +385,7 @@ std::unique_ptr<signals::SignalComponent> make_signal_component(const std::strin
     }
     if (type == "serial_imu") {
         check_known(type, params, {"body", "gravity", "resolution", "gyro_resolution", "noise", "gyro_noise", "delay",
-                                   "accel_rate", "gyro_rate"});
+                                   "accel_rate", "gyro_rate", "gyro_offset"});
         signals::SerialImuParams p;
         if (params.contains("body")) {
             p.body = params["body"].cast<std::size_t>();
@@ -397,6 +397,9 @@ std::unique_ptr<signals::SignalComponent> make_signal_component(const std::strin
         p.gyro_resolution = number(params, "gyro_resolution", p.gyro_resolution);
         p.noise_density = number(params, "noise", p.noise_density);
         p.gyro_noise_density = number(params, "gyro_noise", p.gyro_noise_density);
+        if (params.contains("gyro_offset")) {
+            p.gyro_offset = params["gyro_offset"].cast<kernel::Vec3>();
+        }
         p.delay = number(params, "delay", p.delay);
         if (params.contains("accel_rate")) {
             p.accel_rate = params["accel_rate"].cast<std::string>();

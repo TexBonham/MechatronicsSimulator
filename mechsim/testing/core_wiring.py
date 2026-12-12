@@ -490,6 +490,9 @@ def component_parameters(
         for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay"):
             if name in values:
                 found[name] = values[name]
+        offsets = tuple(float(values.get(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
+        if any(offset != 0.0 for offset in offsets):
+            found["gyro_offset"] = offsets
         if registry is not None and registry.has_part(instance.part):
             found.update(_imu_rate_tables(instance.name, registry.part(instance.part)))
         return found

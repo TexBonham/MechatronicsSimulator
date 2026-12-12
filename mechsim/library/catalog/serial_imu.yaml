@@ -28,6 +28,18 @@ types:
         default: "0 rad/s / Hz ** 0.5"
         minimum: "0 rad/s / Hz ** 0.5"
         description: Gyroscope rate noise density.
+      - name: gyro_offset_x
+        dimension: "1 / [time]"
+        default: "0 rad/s"
+        description: Gyroscope zero-rate offset on its x axis, added before quantisation (SIG-045).
+      - name: gyro_offset_y
+        dimension: "1 / [time]"
+        default: "0 rad/s"
+        description: Gyroscope zero-rate offset on its y axis, added before quantisation (SIG-045).
+      - name: gyro_offset_z
+        dimension: "1 / [time]"
+        default: "0 rad/s"
+        description: Gyroscope zero-rate offset on its z axis, added before quantisation (SIG-045).
       - name: delay
         dimension: "[time]"
         default: "0 s"
@@ -51,6 +63,9 @@ types:
           - gyro_resolution
           - noise
           - gyro_noise
+          - gyro_offset_x
+          - gyro_offset_y
+          - gyro_offset_z
           - delay
           - sample_rate
           - supply_voltage
@@ -116,7 +131,9 @@ parts:
       LSM6DSO datasheet DS12140 Rev 3 (June 2024), https://www.st.com/resource/en/datasheet/lsm6dso.pdf. Table 2
       (mechanical characteristics): LA_So 0.061, 0.122, 0.244, 0.488 mg/LSB at +-2, 4, 8, 16 g; G_So 4.375, 8.75,
       17.50, 35, 70 mdps/LSB at +-125, 250, 500, 1000, 2000 dps; An 70 ug/sqrt(Hz) at +-2 g in high-performance mode;
-      Rn 3.8 mdps/sqrt(Hz); LA_ODR and G_ODR 12.5 to 6664 Hz. Table 3 (electrical characteristics): VDD 1.71 to 3.6 V,
+      Rn 3.8 mdps/sqrt(Hz); G_TyOff zero-rate level +-1 dps typical (the part's gyro_offset_x, _y and _z stay at their 0 default,
+      the gantry team's to set, docs/gantry-team-inputs.md; brief M4-K4b); LA_ODR and G_ODR 12.5 to 6664 Hz. Table 3 (electrical
+      characteristics): VDD 1.71 to 3.6 V,
       IddHP 0.55 mA. Table 20 (register address map, defaults); section 9.11 WHO_AM_I (0Fh, fixed 6Ch); 9.12 CTRL1_XL
       (10h, Tables 42 to 45: ODR_XL bits 7:4, FS_XL bits 3:2 with 01 = 16 g, LPF2_XL_EN bit 1); 9.13 CTRL2_G (11h,
       Tables 46 to 48: ODR_G bits 7:4, FS_G bits 3:2, FS_125 bit 1, taken here as one 3-bit field); 9.14 CTRL3_C (12h,

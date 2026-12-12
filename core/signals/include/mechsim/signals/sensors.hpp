@@ -193,6 +193,7 @@ struct SerialImuParams {
     double gyro_resolution = 0.0;           // rad/s
     double noise_density = 0.0;             // m/s^2 / sqrt(Hz), the accelerometer's
     double gyro_noise_density = 0.0;        // rad/s / sqrt(Hz)
+    kernel::Vec3 gyro_offset{0.0, 0.0, 0.0};  // rad/s per gyroscope axis, the zero-rate level, before quantisation
     double delay = 0.0;                     // s
     std::string accel_rate;                 // the device's rate table that gates the accelerometer outputs
     std::string gyro_rate;                  // and the gyroscope's

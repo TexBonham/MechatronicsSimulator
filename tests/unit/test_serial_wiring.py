@@ -108,6 +108,16 @@ def test_a_part_register_map_reaches_the_core_in_si_and_integer_rates() -> None:
         core_wiring.serial_device_data(registry.part("load_cell_5kg_generic"))
 
 
+@pytest.mark.req("SIG-045")
+def test_the_gyroscope_zero_rate_offset_reaches_the_core_as_one_vector() -> None:
+    """The catalog's `gyro_offset_x`, `_y` and `_z` (rad/s, default 0) go to the core as `gyro_offset` only when one
+    is set, so the shipped part (all 0) wires as before (brief M4-K4b, ruling 23); the binding takes the vector."""
+    params = {"body": 0, "accel_rate": "accel_rate", "gyro_rate": "gyro_rate", "gyro_offset": (0.0, 0.01745, 0.0)}
+    core.make_signal_component("serial_imu", "imu", params)
+    defaults = default_registry().part("st_lsm6dso")
+    assert all(defaults.parameter_values()[f"gyro_offset_{axis}"] == 0.0 for axis in ("x", "y", "z"))
+
+
 @pytest.mark.req("SIG-041")
 def test_bus_faults_validate_and_reach_the_layer() -> None:
     """bus_nack and bus_corrupt name a bus-bound component, bus_stuck a bus; bus_corrupt's fraction lies in (0, 1]; the

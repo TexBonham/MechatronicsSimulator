@@ -20,6 +20,8 @@ constexpr std::int64_t cruise_steps =
 constexpr std::int64_t slow_steps =
     std::int64_t{GANTRY_SLOW_SPEED_UM_S} * GANTRY_STEPS_PER_M_X / 1000000 / MECHSIM_APP_TICK_HZ;
 constexpr std::int64_t slow_zone_steps = std::int64_t{GANTRY_SLOW_ZONE_UM} * GANTRY_STEPS_PER_M_X / 1000000;
+// The hand-over band, GANTRY_SWAY_HOLD_UM at the X scale, in steps.
+constexpr std::int64_t hold_steps = std::int64_t{GANTRY_SWAY_HOLD_UM} * GANTRY_STEPS_PER_M_X / 1000000;
 
 void set_word(Plant& plant, std::uint32_t address, std::int32_t value)
 {
@@ -67,18 +69,25 @@ Plant ready_at_quarter()
     return plant;
 }
 
-// FW-033's law in double precision, the policy's offset on one axis at rest (no profile): the rate beyond the deadband
-// times c, saturated at the axis limit, plus the position loop, the sum at the limit. The limit is the firmware's
-// Q16 one (the profile's own, GANTRY_MAX_ACCEL_UM_S2 rounded down to 1 / 65536 step per tick squared).
+// FW-033's law in double precision, the policy's offset on one axis at rest (no profile): the rate through the two
+// low-pass stages (GANTRY_SWAY_FILTER_MS each, as y += (x - y) / N per tick), beyond the deadband, times c, saturated
+// at the axis limit, plus the position loop, the sum at the limit. The limit is the firmware's Q16 one (the profile's
+// own, GANTRY_MAX_ACCEL_UM_S2 rounded down to 1 / 65536 step per tick squared). No zero-rate offset is learned within
+// one swing period (GANTRY_SWAY_QUIET_MS), so the static-rate tests run for less than one.
+constexpr int law_ticks = (GANTRY_SWAY_QUIET_MS * MECHSIM_APP_TICK_HZ / 1000) - 20;
 struct LawModel {
     double offset = 0.0;
     double speed = 0.0;
+    double stage[2] = {0.0, 0.0};
 
     void step(std::int32_t gyro_lsb, std::int32_t sign)
     {
         const double limit = std::floor(GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * GANTRY_STEPS_PER_M_X * tick_s * tick_s * 65536.0)
             / 65536.0;
-        const double rate = sign * gyro_lsb * 152.7163;
+        const double ticks = GANTRY_SWAY_FILTER_MS * MECHSIM_APP_TICK_HZ / 1000;
+        stage[0] = stage[0] + ((sign * gyro_lsb * 152.7163) - stage[0]) / ticks;
+        stage[1] = stage[1] + (stage[0] - stage[1]) / ticks;
+        const double rate = stage[1];
         double accel_um = 0.0;
         if (std::fabs(rate) > GANTRY_SWAY_DEADBAND_URAD_S) {
             accel_um = (std::fabs(rate) - GANTRY_SWAY_DEADBAND_URAD_S) * GANTRY_SWAY_RATE_GAIN_MILLI / 1000.0;
@@ -143,14 +152,14 @@ TEST_CASE("Anti-sway: each swing plane drives its own axis with the swing (gyros
 TEST_CASE("Anti-sway: the acceleration is c times the rate beyond the deadband plus the position loop", "[FW-033]")
 {
     // 60 LSB is 9163 urad/s, 0.012 m/s^2 beyond the deadband: the linear law.
-    require_follows_law(-60, 3000);
-    require_follows_law(60, 3000);
+    require_follows_law(-60, law_ticks);
+    require_follows_law(60, law_ticks);
 }
 
 TEST_CASE("Anti-sway: a rate past a_max / c saturates at the axis's acceleration limit", "[FW-033][FW-022]")
 {
-    require_follows_law(-2000, 3000);
-    require_follows_law(2000, 3000);
+    require_follows_law(-2000, law_ticks);
+    require_follows_law(2000, law_ticks);
 }
 
 TEST_CASE("Anti-sway: rates within the deadband move nothing and one LSB past it does", "[FW-033]")
@@ -160,7 +169,7 @@ TEST_CASE("Anti-sway: rates within the deadband move nothing and one LSB past it
     for (const std::int32_t lsb : {18, -18, 0}) {
         Plant plant = ready_at_quarter();
         set_gyro(plant, lsb, lsb);
-        for (int tick = 0; tick < 5000; ++tick) {
+        for (int tick = 0; tick < law_ticks; ++tick) {
             const mechsim_board_outputs out = plant.tick();
             REQUIRE(out.step_count[MECHSIM_CH_X_DRIVER_STEP] == 0U);
             REQUIRE(out.step_count[MECHSIM_CH_Y_DRIVER_STEP] == 0U);
@@ -168,11 +177,38 @@ TEST_CASE("Anti-sway: rates within the deadband move nothing and one LSB past it
     }
     Plant plant = ready_at_quarter();
     set_gyro(plant, 0, -19);
-    for (int tick = 0; tick < 5000; ++tick) {
+    for (int tick = 0; tick < law_ticks; ++tick) {
         plant.tick();
     }
     REQUIRE(plant.position[0] > target_steps);
     REQUIRE(plant.position[0] - target_steps <= 6);
+}
+
+// FW-022 on a run's positions: over any 2 W ticks the second difference p(t + W) - 2 p(t) + p(t - W) of a motion within
+// the acceleration limit a (steps per tick squared) is at most a W^2; each stepped position is within one step of the
+// exact sum (the offset rounds to the nearest step, the profile's steps trail its progress by under one), so 4 steps
+// more. At W = 100 ticks that is 40 + 4 steps: a motion at 1.1 a fails it.
+void require_within_acceleration(const std::vector<std::int64_t>& positions)
+{
+    constexpr std::int64_t window = 100;
+    const double limit = GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * GANTRY_STEPS_PER_M_X * tick_s * tick_s;
+    const auto bound = static_cast<std::int64_t>(std::floor(limit * window * window)) + 4;
+    for (std::size_t tick = window; tick + window < positions.size(); ++tick) {
+        const std::int64_t second = positions[tick + window] - (2 * positions[tick]) + positions[tick - window];
+        INFO("tick " << tick << " second difference " << second << " bound " << bound);
+        REQUIRE(std::llabs(second) <= bound);
+    }
+}
+
+TEST_CASE("Anti-sway: the acceleration check fails a motion past the limit", "[FW-022]")
+{
+    const double limit = GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * GANTRY_STEPS_PER_M_X * tick_s * tick_s;
+    std::vector<std::int64_t> positions;
+    for (int tick = 0; tick < 400; ++tick) {
+        positions.push_back(std::llround(0.5 * 1.1 * limit * tick * tick));
+    }
+    const std::int64_t second = positions[300] - (2 * positions[200]) + positions[100];
+    REQUIRE(second > static_cast<std::int64_t>(std::floor(limit * 100 * 100)) + 4);
 }
 
 TEST_CASE("Anti-sway: the policy never breaks the acceleration or speed limits or the travel ends",
@@ -183,12 +219,12 @@ TEST_CASE("Anti-sway: the policy never breaks the acceleration or speed limits o
             Plant plant = ready_at_quarter();
             set_gyro(plant, 0, lsb);
             mechsim_board_outputs out = plant.tick(command);
-            std::int64_t previous = signed_steps(out, 0U);
+            std::vector<std::int64_t> positions{plant.position[0]};
             for (int tick = 0; tick < 20000; ++tick) {
                 out = plant.tick();
+                positions.push_back(plant.position[0]);
                 const std::int64_t steps = signed_steps(out, 0U);
                 REQUIRE(std::llabs(steps) <= cruise_steps);
-                REQUIRE(std::llabs(steps - previous) <= 2);
                 if ((plant.position[0] - origin[0] < slow_zone_steps)
                     || (plant.position[0] - origin[0] > gantry_test::workspace_x_steps - slow_zone_steps)) {
                     REQUIRE(std::llabs(steps) <= slow_steps + 1);
@@ -196,14 +232,58 @@ TEST_CASE("Anti-sway: the policy never breaks the acceleration or speed limits o
                 REQUIRE(plant.position[0] >= origin[0]);
                 REQUIRE(plant.position[0] <= origin[0] + gantry_test::workspace_x_steps);
                 REQUIRE(out.state_code != GANTRY_STATE_FAULT);
-                previous = steps;
             }
+            require_within_acceleration(positions);
         }
     }
 }
 
-// The hand-over band, GANTRY_SWAY_HOLD_UM at the X scale, in steps.
-constexpr std::int64_t hold_steps = std::int64_t{GANTRY_SWAY_HOLD_UM} * GANTRY_STEPS_PER_M_X / 1000000;
+TEST_CASE("Anti-sway: a move to either travel end started with an offset never passes the end and rests inside it",
+    "[FW-033][FW-016][FW-022]")
+{
+    constexpr std::int64_t steps_per_mm = GANTRY_STEPS_PER_M_X / 1000;
+    struct End {
+        const char* command;
+        std::int32_t push_lsb;
+        std::int64_t sign;
+    };
+    const End ends[] = {{"target 0.5 0.25\n", -2000, 1}, {"target 0 0.25\n", 2000, -1}};
+    for (const End& end : ends) {
+        for (const std::int64_t offset_mm : {0, 3, 8, 13}) {
+            Plant plant = ready_at_quarter();
+            if (offset_mm > 0) {
+                set_gyro(plant, 0, end.push_lsb);
+                int pushed = 0;
+                while (((plant.position[0] - target_steps) * end.sign < offset_mm * steps_per_mm) && (pushed < 3000)) {
+                    plant.tick();
+                    ++pushed;
+                }
+                set_gyro(plant, 0, 0);
+            }
+            const std::int64_t offset = (plant.position[0] - target_steps) * end.sign;
+            INFO("offset " << offset_mm << " mm toward " << end.sign << ": " << offset << " steps at the move's start");
+            REQUIRE(offset >= offset_mm * steps_per_mm);
+            REQUIRE(offset <= (offset_mm * steps_per_mm) + steps_per_mm);
+            plant.tick(end.command);
+            std::vector<std::int64_t> positions{plant.position[0]};
+            for (int tick = 0; tick < 40000; ++tick) {
+                plant.tick();
+                positions.push_back(plant.position[0]);
+                REQUIRE(plant.position[0] >= origin[0]);
+                REQUIRE(plant.position[0] <= origin[0] + gantry_test::workspace_x_steps);
+            }
+            require_within_acceleration(positions);
+            const std::int64_t rest = plant.position[0] - origin[0];
+            REQUIRE(rest >= 0);
+            REQUIRE(rest <= gantry_test::workspace_x_steps);
+            if (end.sign > 0) {
+                REQUIRE(gantry_test::workspace_x_steps - rest <= hold_steps);
+            } else {
+                REQUIRE(rest <= hold_steps);
+            }
+        }
+    }
+}
 
 TEST_CASE("Anti-sway: once the swing is quiet for a period the position loop brings the cart within the hold band and "
           "holds it at rest",
@@ -324,4 +404,161 @@ TEST_CASE("Anti-sway: a swing leaves the move's own profile untouched until the 
     }
     REQUIRE(runs[0] == runs[1]);
     REQUIRE(arrived[0] == arrived[1]);
+}
+
+namespace {
+
+// A small-angle cart pendulum per swing plane, L = 0.37 m (fw.md, anti-sway policy): theta'' = -omega_0^2 theta - a / L,
+// a the cart's acceleration taken from its stepped position (each tick's change of speed an impulse on the swing rate).
+// Its rates reach the hook's gyroscope as a swing physically turns the hook (SCO-030), independent of the firmware's
+// GANTRY_SWAY_GYRO_* constants: toward +x about -y (gyroscope y = -theta_x'), toward +y about +x (gyroscope x =
+// theta_y'), plus each axis's zero-rate offset, rounded to the part's 152.7163 urad/s LSB.
+struct Pendulum {
+    static constexpr double length = 0.37;
+    static constexpr double lsb = 152.7163e-6;
+    double theta[2] = {0.0, 0.0};
+    double rate[2] = {0.0, 0.0};
+    double speed[2] = {0.0, 0.0};
+    double position[2] = {0.0, 0.0};
+    double offset_x = 0.0;  // rad/s on gyroscope x
+    double offset_y = 0.0;  // and on y
+
+    explicit Pendulum(const Plant& plant)
+    {
+        for (std::uint32_t axis = 0U; axis < 2U; ++axis) {
+            position[axis] = static_cast<double>(plant.position[axis]) / GANTRY_STEPS_PER_M_X;
+        }
+    }
+
+    void sense(Plant& plant) const
+    {
+        set_gyro(plant, static_cast<std::int32_t>(std::lround((rate[1] + offset_x) / lsb)),
+            static_cast<std::int32_t>(std::lround((-rate[0] + offset_y) / lsb)));
+    }
+
+    void advance(const Plant& plant)
+    {
+        const double omega_sq = 9.81 / length;
+        for (std::uint32_t axis = 0U; axis < 2U; ++axis) {
+            const double now = static_cast<double>(plant.position[axis]) / GANTRY_STEPS_PER_M_X;
+            const double new_speed = (now - position[axis]) / tick_s;
+            rate[axis] = rate[axis] - ((new_speed - speed[axis]) / length);
+            rate[axis] = rate[axis] - (omega_sq * theta[axis] * tick_s);
+            theta[axis] = theta[axis] + (rate[axis] * tick_s);
+            speed[axis] = new_speed;
+            position[axis] = now;
+        }
+    }
+};
+
+struct LoopRun {
+    double peak_after[2] = {0.0, 0.0};
+    std::int64_t last_step_tick = -1;
+};
+
+// Ticks the plant against the pendulum, recording each plane's peak swing from tick `from` on and the last tick with
+// a step on X or Y.
+LoopRun run_loop(Plant& plant, Pendulum& pendulum, std::int64_t ticks, std::int64_t from)
+{
+    LoopRun run;
+    for (std::int64_t tick = 0; tick < ticks; ++tick) {
+        pendulum.sense(plant);
+        const mechsim_board_outputs out = plant.tick();
+        pendulum.advance(plant);
+        if ((out.step_count[MECHSIM_CH_X_DRIVER_STEP] != 0U) || (out.step_count[MECHSIM_CH_Y_DRIVER_STEP] != 0U)) {
+            run.last_step_tick = tick;
+        }
+        if (tick >= from) {
+            for (std::uint32_t axis = 0U; axis < 2U; ++axis) {
+                run.peak_after[axis] = std::max(run.peak_after[axis], std::fabs(pendulum.theta[axis]));
+            }
+        }
+        REQUIRE(out.state_code == GANTRY_STATE_READY);
+    }
+    return run;
+}
+
+// FW-033's prediction: from theta_0 the saturated law takes (theta_0 - band) / (4 a_max cos(phi) / g) periods into the
+// band, phi = 0.339 rad (the filter's two stages and the sensing), a pass within that plus one period.
+std::int64_t band_ticks(double theta_0)
+{
+    const double period = 2.0 * std::numbers::pi * std::sqrt(Pendulum::length / 9.81);
+    const double decrement = 4.0 * GANTRY_MAX_ACCEL_UM_S2 * 1e-6 * std::cos(0.339) / 9.81;
+    return std::llround(((((theta_0 - 0.01) / decrement) + 1.0) * period) / tick_s);
+}
+
+constexpr double quiet_swing = 2.0 * GANTRY_SWAY_DEADBAND_URAD_S * 1e-6 / 5.149;
+
+}  // namespace
+
+TEST_CASE("Anti-sway: closed on a pendulum, the policy damps a swing in each plane into the band within its prediction "
+          "and rests the cart at its target",
+    "[FW-033][FW-015]")
+{
+    Plant plant = ready_at_quarter();
+    Pendulum pendulum(plant);
+    pendulum.theta[0] = 0.03;
+    pendulum.theta[1] = -0.02;
+    const std::int64_t settle = band_ticks(0.03);
+    const LoopRun run = run_loop(plant, pendulum, 30000, settle);
+    INFO("peaks after " << settle << " ticks: x " << run.peak_after[0] << " y " << run.peak_after[1]
+                        << " rad; last step at tick " << run.last_step_tick);
+    REQUIRE(run.peak_after[0] < 0.01);
+    REQUIRE(run.peak_after[1] < 0.01);
+    REQUIRE(std::fabs(pendulum.theta[0]) < quiet_swing);
+    REQUIRE(std::fabs(pendulum.theta[1]) < quiet_swing);
+    REQUIRE(run.last_step_tick < 25000);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
+    REQUIRE(std::llabs(plant.position[1] - target_steps) <= hold_steps);
+}
+
+TEST_CASE("Anti-sway: a 1 dps zero-rate offset on both gyroscope axes is learned and the cart rests at its target in "
+          "the hold",
+    "[FW-033][FW-015]")
+{
+    // Unlearned, 1 dps = 17453 urad/s past the 2870 urad/s deadband balances the 1 rad/s position loop at c (b - d) /
+    // omega_p^2 = 27.8 mm off target, and the hold never engages.
+    Plant plant = ready_at_quarter();
+    Pendulum pendulum(plant);
+    pendulum.offset_x = std::numbers::pi / 180.0;
+    pendulum.offset_y = std::numbers::pi / 180.0;
+    std::int64_t farthest = 0;
+    std::int64_t last_step = -1;
+    for (std::int64_t tick = 0; tick < 60000; ++tick) {
+        pendulum.sense(plant);
+        const mechsim_board_outputs out = plant.tick();
+        pendulum.advance(plant);
+        farthest = std::max<std::int64_t>(farthest, std::llabs(plant.position[0] - target_steps));
+        if ((out.step_count[MECHSIM_CH_X_DRIVER_STEP] != 0U) || (out.step_count[MECHSIM_CH_Y_DRIVER_STEP] != 0U)) {
+            last_step = tick;
+        }
+    }
+    INFO("farthest " << farthest << " steps, last step at tick " << last_step << ", rest x "
+                     << (plant.position[0] - target_steps) << " y " << (plant.position[1] - target_steps));
+    REQUIRE(farthest > 10 * GANTRY_STEPS_PER_M_X / 1000);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
+    REQUIRE(std::llabs(plant.position[1] - target_steps) <= hold_steps);
+    REQUIRE(last_step < 50000);
+    REQUIRE(std::fabs(pendulum.theta[0]) < quiet_swing);
+    REQUIRE(std::fabs(pendulum.theta[1]) < quiet_swing);
+}
+
+TEST_CASE("Anti-sway: a swing past six sigma releases the hold, is damped, and the cart rests in the hold again",
+    "[FW-033]")
+{
+    Plant plant = ready_at_quarter();
+    Pendulum pendulum(plant);
+    pendulum.theta[0] = 0.02;
+    const LoopRun first = run_loop(plant, pendulum, 15000, 0);
+    REQUIRE(first.last_step_tick < 13000);
+    const std::int64_t held_at = plant.position[0];
+    pendulum.theta[0] = 0.005;
+    pendulum.rate[0] = 0.0;
+    const LoopRun second = run_loop(plant, pendulum, 15000, 0);
+    INFO("held at " << (held_at - target_steps) << " steps; released, last step at tick " << second.last_step_tick
+                    << ", rest " << (plant.position[0] - target_steps));
+    REQUIRE(second.last_step_tick > 0);
+    REQUIRE(second.last_step_tick < 13000);
+    REQUIRE(std::fabs(pendulum.theta[0]) < quiet_swing);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
 }

@@ -88,6 +88,14 @@ typedef struct gantry_axis {
     int64_t profile_speed_q16;
     uint32_t sway_quiet_ticks;
     uint8_t sway_holding;
+    /* The swing rate's two low-pass stages (Q8 urad/s), the learned zero-rate offset (urad/s) and the window it is
+     * learned over (sum, extremes and length of the filtered rate). */
+    int64_t sway_filter_q8[2];
+    int64_t sway_bias_urad_s;
+    int64_t sway_window_sum;
+    int64_t sway_window_min;
+    int64_t sway_window_max;
+    uint32_t sway_window_ticks;
 } gantry_axis;
 
 /* Every length, speed and acceleration in each axis's own steps (its GANTRY_STEPS_PER_M_*). */
@@ -916,16 +924,53 @@ static void start_queued_target(void)
 
 // ===== Anti-sway ======================================================================================================
 
-/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope; 0 while the IMU has no valid
- * sample or is faulted (FW-060), so the policy reads sensor values only (invariant 1). */
-static int64_t sway_swing_rate_urad_s(uint32_t index)
+/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope, low-passed against the hook's
+ * 32.5 Hz mode (GANTRY_SWAY_FILTER_MS); 0 with the filter emptied while the IMU has no valid sample or is faulted
+ * (FW-060), so the policy reads sensor values only (invariant 1). */
+static int64_t sway_filtered_rate_urad_s(gantry_axis *axis, uint32_t index, uint8_t *sampled)
 {
     static const uint32_t gyro_axis[2] = {GANTRY_SWAY_GYRO_AXIS_X, GANTRY_SWAY_GYRO_AXIS_Y};
     static const int64_t gyro_sign[2] = {GANTRY_SWAY_GYRO_SIGN_X, GANTRY_SWAY_GYRO_SIGN_Y};
+    const int64_t ticks = max64(1, ((int64_t)GANTRY_SWAY_FILTER_MS * (int64_t)MECHSIM_APP_TICK_HZ) / 1000);
+    int64_t raw_q8;
     if ((g_app.imu.valid == 0u) || (g_app.imu.faulted != 0u)) {
+        axis->sway_filter_q8[0] = 0;
+        axis->sway_filter_q8[1] = 0;
+        *sampled = 0u;
         return 0;
     }
-    return gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]];
+    raw_q8 = gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]] * 256;
+    axis->sway_filter_q8[0] = axis->sway_filter_q8[0] + ((raw_q8 - axis->sway_filter_q8[0]) / ticks);
+    axis->sway_filter_q8[1] = axis->sway_filter_q8[1] + ((axis->sway_filter_q8[0] - axis->sway_filter_q8[1]) / ticks);
+    *sampled = 1u;
+    return axis->sway_filter_q8[1] / 256;
+}
+
+/* The zero-rate offset (ruling 23 of round 7): learned once the axis's profile has ended, from each swing period whose
+ * filtered rate stays within GANTRY_SWAY_BIAS_SPREAD_URAD_S peak to peak, a quarter of the way to its mean. */
+static void sway_learn_bias(gantry_axis *axis, int64_t rate, uint8_t learning, uint32_t window_ticks)
+{
+    if (learning == 0u) {
+        axis->sway_window_ticks = 0u;
+        return;
+    }
+    if (axis->sway_window_ticks == 0u) {
+        axis->sway_window_sum = 0;
+        axis->sway_window_min = rate;
+        axis->sway_window_max = rate;
+    }
+    axis->sway_window_sum = axis->sway_window_sum + rate;
+    axis->sway_window_min = min64(axis->sway_window_min, rate);
+    axis->sway_window_max = max64(axis->sway_window_max, rate);
+    axis->sway_window_ticks = axis->sway_window_ticks + 1u;
+    if (axis->sway_window_ticks >= window_ticks) {
+        if ((axis->sway_window_max - axis->sway_window_min) <= (int64_t)GANTRY_SWAY_BIAS_SPREAD_URAD_S) {
+            const int64_t mean = axis->sway_window_sum / (int64_t)axis->sway_window_ticks;
+            axis->sway_bias_urad_s = axis->sway_bias_urad_s
+                + ((mean - axis->sway_bias_urad_s) / (int64_t)GANTRY_SWAY_BIAS_DIVISOR);
+        }
+        axis->sway_window_ticks = 0u;
+    }
 }
 
 static int64_t sway_rate_urad_s(int64_t rate)
@@ -996,6 +1041,37 @@ static void sway_room(const gantry_axis *axis, uint32_t index, int64_t *below_q3
     *above_q32 = (((int64_t)g_app.limits.workspace_steps[index] - high) * Q32_ONE) - axis->sway_offset_q32;
 }
 
+/* FW-016: the commanded position, the profile's plus the offset, stops at the deceleration limit at either travel end
+ * whatever the offset a move starts with, measured from the tick's start on the profile's exact and stepped positions,
+ * whichever is nearer that end; the speed bounds the offset's own speed may take. */
+static void sway_end_caps(const gantry_axis *axis, uint32_t index, int64_t profile_q32, int64_t *low_q32,
+    int64_t *high_q32)
+{
+    const int64_t accel_q16 = g_app.limits.accel_q16[index];
+    const int64_t stepped_q32 =
+        ((int64_t)reference_steps(index) - ((int64_t)axis->move_sign * (int64_t)axis->steps_this_tick)) * Q32_ONE;
+    int64_t exact_q32 = stepped_q32;
+    int64_t to_high_q32;
+    int64_t to_low_q32;
+    int64_t cap_high_q32 = 0;
+    int64_t cap_low_q32 = 0;
+    if ((axis->profile_active != 0u) || (profile_q32 != 0)) {
+        exact_q32 = ((int64_t)axis->move_start_steps * Q32_ONE)
+            + ((int64_t)axis->move_sign * axis->move_progress_q16 * Q16_ONE) - profile_q32;
+    }
+    to_high_q32 = ((int64_t)g_app.limits.workspace_steps[index] * Q32_ONE) - max64(exact_q32, stepped_q32)
+        - axis->sway_offset_q32;
+    to_low_q32 = min64(exact_q32, stepped_q32) + axis->sway_offset_q32;
+    if (to_high_q32 > 0) {
+        cap_high_q32 = stop_speed_cap(accel_q16, to_high_q32 / Q16_ONE) * Q16_ONE;
+    }
+    if (to_low_q32 > 0) {
+        cap_low_q32 = stop_speed_cap(accel_q16, to_low_q32 / Q16_ONE) * Q16_ONE;
+    }
+    *low_q32 = -cap_low_q32 - profile_q32;
+    *high_q32 = cap_high_q32 - profile_q32;
+}
+
 static int64_t nearest_step(int64_t value_q32)
 {
     if (value_q32 < 0) {
@@ -1018,15 +1094,24 @@ static void sway_axis(uint32_t index)
     const int64_t profile_accel_q32 = (axis->profile_tick_q16 - axis->profile_speed_q16) * Q16_ONE;
     const int64_t position_q16 = (int64_t)axis->position_steps * Q16_ONE;
     const uint32_t quiet_ticks = (uint32_t)(((uint64_t)GANTRY_SWAY_QUIET_MS * (uint64_t)MECHSIM_APP_TICK_HZ) / 1000u);
+    uint8_t sampled = 0u;
+    const int64_t filtered = sway_filtered_rate_urad_s(axis, index, &sampled);
+    int64_t rate = 0;
     int64_t rate_q32 = 0;
     int64_t below_q32;
     int64_t above_q32;
+    int64_t end_low_q32;
+    int64_t end_high_q32;
     int64_t speed;
     int64_t net;
     int32_t delta;
     axis->profile_speed_q16 = axis->profile_tick_q16;
+    if (sampled != 0u) {
+        rate = filtered - axis->sway_bias_urad_s;
+    }
+    sway_learn_bias(axis, filtered,
+        (uint8_t)((sampled != 0u) && (axis->profile_active == 0u) && (axis->profile_tick_q16 == 0)), quiet_ticks);
     if ((axis->profile_active == 0u) && (axis->profile_tick_q16 == 0)) {
-        const int64_t rate = sway_swing_rate_urad_s(index);
         rate_q32 = sway_rate_accel_q32(index, rate, accel_q32);
         if (abs64(rate) <= 2 * (int64_t)GANTRY_SWAY_DEADBAND_URAD_S) {
             if (axis->sway_quiet_ticks < quiet_ticks) {
@@ -1062,6 +1147,8 @@ static void sway_axis(uint32_t index)
     sway_room(axis, index, &below_q32, &above_q32);
     speed = clamp64(speed, -sway_room_cap_q32(limits->accel_q16[index], below_q32),
         sway_room_cap_q32(limits->accel_q16[index], above_q32));
+    sway_end_caps(axis, index, profile_q32, &end_low_q32, &end_high_q32);
+    speed = clamp64(speed, end_low_q32, end_high_q32);
     speed = clamp64(speed, axis->sway_speed_q32 + min64(0, -accel_q32 - profile_accel_q32),
         axis->sway_speed_q32 + max64(0, accel_q32 - profile_accel_q32));
     axis->sway_speed_q32 = speed;
@@ -1096,6 +1183,9 @@ static void sway_reset(void)
         g_app.axis[index].profile_speed_q16 = 0;
         g_app.axis[index].sway_quiet_ticks = 0u;
         g_app.axis[index].sway_holding = 0u;
+        g_app.axis[index].sway_filter_q8[0] = 0;
+        g_app.axis[index].sway_filter_q8[1] = 0;
+        g_app.axis[index].sway_window_ticks = 0u;
     }
 }
 

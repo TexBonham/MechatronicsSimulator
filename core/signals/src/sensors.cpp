@@ -418,6 +418,11 @@ SerialImu::SerialImu(std::string instance, SerialImuParams params)
             throw SignalConfigError(name + "gravity must be finite");
         }
     }
+    for (const double offset : params_.gyro_offset) {
+        if (!std::isfinite(offset)) {
+            throw SignalConfigError(name + "gyro offset must be finite");
+        }
+    }
 }
 
 void SerialImu::set_output_data_rates(double accel_hz, double gyro_hz) {
@@ -466,7 +471,7 @@ void SerialImu::measure(const PhysicalState& state, std::span<double> quantities
     const kernel::Vec3 rate = to_body(body.orientation, body.angular_velocity);
     for (std::size_t i = 0; i < 3; ++i) {
         quantities[i] = specific[i];
-        quantities[i + 3] = rate[i];
+        quantities[i + 3] = rate[i] + params_.gyro_offset[i];
     }
 }
 

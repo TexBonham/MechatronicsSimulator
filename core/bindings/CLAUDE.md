@@ -41,7 +41,7 @@ every sensor.
 | `incremental_encoder` | coordinate, resolution, reversed, linear (bool, prismatic coordinate, m per count) + fidelity |
 | `load_cell` | at most one of payload, joint, joint_reaction (index; none reads 0 N), capacity, sensitivity, excitation_voltage, resolution, overload_limit, nonlinearity + fidelity |
 | `load_cell_amplifier` | gain, offset, output_full_scale, bandwidth, adc_bits, adc_reference (the chip's `adc` block) |
-| `serial_imu` | body, gravity [x, y, z], resolution, gyro_resolution, noise and gyro_noise (densities), delay, accel_rate and gyro_rate (the device's rate table names); no sample_rate (the device's ODR) |
+| `serial_imu` | body, gravity [x, y, z], resolution, gyro_resolution, noise and gyro_noise (densities), gyro_offset [x, y, z] (rad/s, the zero-rate level), delay, accel_rate and gyro_rate (the device's rate table names); no sample_rate (the device's ODR) |
 | `brake` | joint, brake_torque, engage_delay, release_delay, power_off_engaged, damping, inverse_inertia (A0) |
 | `step_dir_driver`, `stepper_behavioral`, `power_supply`, `estop_relay`, `watchdog` | as milestone 1 |
 
