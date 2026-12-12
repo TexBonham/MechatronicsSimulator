@@ -12,7 +12,14 @@ at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 br
 `wip/07-k1`, 309K, reviewed with K2 and K3 as one group).
 R1 done (eab5631, ddd3001 on `wip/07-r1`, 317K): the overlay feasibility check of ADR 0019 decision 0 passes (both
 models compiled C#, 1000 of 1000 periods each, about 3.6 s per 1000); the H7 board layer, the `stm32h7` preset and
-its CI step, FW-034 to FW-039. In review (Fable, `review-m4-r1.md`; Sonnet audit beside it). For the owner: the
+its CI step, FW-034 to FW-039. Review (Fable, 180K): accept with fixes, no blocker; the reviewer's own rerun
+passes every decision 0 criterion and a 64.5 s gantry run gives 64500 ticks exactly; audit (Sonnet): no finding. Fix
+round on resume: the five stock sensors on `i2c1` unregistered in the overlay (they blocked 0x10, 0x1E, 0x48, 0x5D,
+0x6A), a separate UART overrun flag, boundary tests for the tick and burst flags, transaction framing in the I2C
+model, eight minors. Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
+a burst of at least 40 kHz, margin 75 microseconds at 64 kHz; the reviewer confirms the writer); the copied MIT
+platform file's notice at the licence gate; no SVD vendored (none ships with Renode, the one found has no licence
+notice) against the root "Chip" row. For the owner: the
 writer reports ADR 0019's step window arithmetic is wrong (W at least 2T/10, a burst of at least 40 kHz, not 27 kHz);
 the harness refused the writer's report file `report-r1-feasibility.md`, which two R1 files cite; the coordinator
 asked the owner before filing it on the writer's behalf. R1b after K2: I2C1 and the HX711 on the 3.0 fields, the

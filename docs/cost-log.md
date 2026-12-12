@@ -11,3 +11,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K2 brief (`round-07/m4-k2.md`) | inline | ~25K | bus oracles checked by script |
 | 2026-12-12 | R1 STM32 H7 chip and target build (`m4-r1.md`, eab5631, ddd3001) | firmware-builder (Opus) | 317K | 88 calls |
 | 2026-12-12 | R1 review brief (`round-07/review-m4-r1.md`) | inline | ~10K | |
+| 2026-12-12 | R1 stage review (`review-m4-r1.md`): accept with fixes | Fable review | 180K | 25 calls |
+| 2026-12-12 | R1 invariant audit: no finding | invariant-auditor (Sonnet) | 38K | 5 calls |
