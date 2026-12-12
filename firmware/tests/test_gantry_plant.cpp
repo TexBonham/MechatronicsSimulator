@@ -42,10 +42,10 @@ constexpr std::uint32_t dir_channel[axis_count] = {
     MECHSIM_CH_X_DRIVER_DIR, MECHSIM_CH_Y_DRIVER_DIR, MECHSIM_CH_LIFT_DRIVER_DIR};
 constexpr std::uint32_t enable_channel[axis_count] = {
     MECHSIM_CH_X_DRIVER_ENABLE, MECHSIM_CH_Y_DRIVER_ENABLE, MECHSIM_CH_LIFT_DRIVER_ENABLE};
-// Load-cell counts for a mass in grams at the placeholder scale (GANTRY_LOAD_COUNTS_PER_KG per kilogram).
-constexpr std::uint16_t load_counts(std::int64_t grams)
+// HX711 counts for a mass in grams at the load scale (GANTRY_LOAD_COUNTS_PER_KG per kilogram).
+constexpr std::int32_t load_counts(std::int64_t grams)
 {
-    return static_cast<std::uint16_t>(GANTRY_LOAD_ZERO_COUNTS + (grams * GANTRY_LOAD_COUNTS_PER_KG) / 1000);
+    return static_cast<std::int32_t>(GANTRY_LOAD_ZERO_COUNTS + (grams * GANTRY_LOAD_COUNTS_PER_KG) / 1000);
 }
 
 struct Event {
@@ -64,7 +64,9 @@ std::int64_t counts_of(std::uint32_t axis, std::int64_t steps)
 
 // Integrates step pulses into true carriage position on X, Y and the lift, emits frame-side encoder deltas on channel
 // A and trips the switches at the ends. A stalled axis ignores its steps; a slipping axis loses slip_permille of them.
-// load_adc feeds the load cell; rail_live is the E-stop relay status (motor rail powered).
+// load_word is the HX711's input: a conversion takes it every tick, or at conversion_hz; a frame_read delivers the unread
+// conversion the next tick, as the native frame channel does (ADR 0018). The IMU answers each bus request the next
+// tick from its register image (imu_status, imu_refuse); rail_live is the E-stop relay status (motor rail powered).
 class Plant {
 public:
     Plant(std::int64_t x_steps, std::int64_t y_steps, std::int64_t lift_steps = 0)
@@ -145,7 +147,14 @@ public:
     std::int64_t slip_remainder[axis_count]{};
     bool max_switch_override[axis_count]{};
     bool min_switch_override_axis[axis_count]{};
-    std::uint16_t load_adc = 0U;
+    std::int32_t load_word = 0;
+    std::uint32_t conversion_hz = 0U;
+    std::int64_t conversions = 0;
+    std::vector<std::uint8_t> frame_reads;
+    std::uint8_t imu_registers[128]{};
+    std::uint8_t imu_status = MECHSIM_BUS_OK;
+    bool imu_refuse = false;
+    std::vector<mechsim_bus_request> bus_requests;
     bool rail_live = true;
     bool switches_work = true;
     bool on_min_switch_override = false;
@@ -191,7 +200,8 @@ private:
                 inputs.digital_in[max_channel[axis]] = GANTRY_SWITCH_ACTIVE_LEVEL;
             }
         }
-        inputs.adc_sample[GANTRY_CH_LOAD_ADC] = load_adc;
+        apply_frame(inputs);
+        apply_bus(inputs);
         if (rail_live) {
             inputs.digital_in[GANTRY_CH_ESTOP_STATUS_IN] = MECHSIM_LEVEL_HIGH;
         }
@@ -199,10 +209,88 @@ private:
     }
 
     bool rail_live_in = true;
+    bool frame_unread = false;
+    std::int32_t frame_pending = 0;
+    std::int32_t frame_value = 0;
+
+    void apply_frame(mechsim_board_inputs& inputs)
+    {
+        const std::uint8_t code = last.frame_read[GANTRY_FRAME_LOAD];
+        if (ticks > 0) {
+            frame_reads.push_back(code);
+        }
+        if ((ticks > 0) && (code != 0U)) {
+            if (frame_unread) {
+                frame_value = frame_pending;
+                frame_unread = false;
+            }
+            inputs.frame_read_done[GANTRY_FRAME_LOAD] = 1U;
+        }
+        bool due = true;
+        if (conversion_hz > 0U) {
+            due = ((ticks + 1) * conversion_hz) / MECHSIM_APP_TICK_HZ > (ticks * conversion_hz) / MECHSIM_APP_TICK_HZ;
+        }
+        if (due) {
+            frame_pending = load_word;
+            frame_unread = true;
+            conversions = conversions + 1;
+        }
+        if (frame_unread) {
+            inputs.frame_ready[GANTRY_FRAME_LOAD] = 1U;
+        }
+        inputs.frame_value[GANTRY_FRAME_LOAD] = frame_value;
+    }
+
+    void apply_bus(mechsim_board_inputs& inputs)
+    {
+        if (ticks == 0) {
+            return;
+        }
+        for (std::uint8_t index = 0U; index < last.bus_request_count; ++index) {
+            const mechsim_bus_request& request = last.bus_request[index];
+            bus_requests.push_back(request);
+            if (imu_refuse) {
+                inputs.bus_refused_tag[inputs.bus_refused_count] = request.tag;
+                inputs.bus_refused_count = static_cast<std::uint8_t>(inputs.bus_refused_count + 1U);
+                continue;
+            }
+            mechsim_bus_reply& reply = inputs.bus_reply[inputs.bus_reply_count];
+            inputs.bus_reply_count = static_cast<std::uint8_t>(inputs.bus_reply_count + 1U);
+            reply.tag = request.tag;
+            reply.bus = request.bus;
+            reply.device = request.device;
+            reply.status = imu_status;
+            if ((request.bus != GANTRY_IMU_BUS) || (request.device != GANTRY_IMU_ADDRESS)) {
+                reply.status = MECHSIM_BUS_NACK;
+            }
+            if (reply.status != MECHSIM_BUS_OK) {
+                continue;
+            }
+            std::uint32_t pointer = 0U;
+            if (request.write_count > 0U) {
+                pointer = request.write[0];
+            }
+            for (std::uint8_t byte = 1U; byte < request.write_count; ++byte) {
+                imu_registers[(pointer + byte - 1U) % 128U] = request.write[byte];
+            }
+            reply.read_count = request.read_count;
+            for (std::uint8_t byte = 0U; byte < request.read_count; ++byte) {
+                reply.read[byte] = imu_registers[(pointer + byte) % 128U];
+            }
+        }
+    }
 
     void check_invariants(const mechsim_board_outputs& outputs) const
     {
         REQUIRE(outputs.uart_tx_count <= MECHSIM_UART_TX_BYTES);
+        REQUIRE(outputs.bus_request_count <= MECHSIM_BUS_TRANSACTION_COUNT);
+        for (std::uint32_t channel = 0U; channel < MECHSIM_FRAME_COUNT; ++channel) {
+            if (channel != GANTRY_FRAME_LOAD) {
+                REQUIRE(outputs.frame_read[channel] == 0U);
+            }
+        }
+        REQUIRE(((outputs.frame_read[GANTRY_FRAME_LOAD] == 0U)
+                 || (outputs.frame_read[GANTRY_FRAME_LOAD] == GANTRY_LOAD_FRAME_SELECT)));
         REQUIRE(outputs.event_count <= MECHSIM_EVENT_LOG_COUNT);
         for (std::uint32_t index = outputs.uart_tx_count; index < MECHSIM_UART_TX_BYTES; ++index) {
             REQUIRE(outputs.uart_tx[index] == 0U);
