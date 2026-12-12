@@ -335,6 +335,17 @@
       "title": "ControllerFreeze",
       "type": "object"
     },
+    "ControllerSettings": {
+      "additionalProperties": false,
+      "description": "The run configuration's controller section; `renode` applies in emulated mode only.",
+      "properties": {
+        "renode": {
+          "$ref": "#/$defs/RenodeSettings"
+        }
+      },
+      "title": "ControllerSettings",
+      "type": "object"
+    },
     "DesignRef": {
       "additionalProperties": false,
       "properties": {
@@ -1260,6 +1271,66 @@
       "title": "Rates",
       "type": "object"
     },
+    "RenodeSettings": {
+      "additionalProperties": false,
+      "description": "Emulated mode's Renode child (ADR 0019, CTL-008): `path` the pinned portable package's `renode` launcher (unset:\nthe environment's MECHSIM_RENODE_PATH, a machine's location rather than the case's); the synchronisation `quantum`\n(at most a tenth of the control period and dividing it, decision 2); `startup_limit` control periods before the\nfirmware's first tick; wall-clock limits for the start (`connect_timeout`), one period (`run_for_timeout`), any one\nreply (`reply_timeout`) and the period's step callbacks (`callback_timeout`), each positive and at most an hour.",
+      "properties": {
+        "callback_timeout": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Callback Timeout",
+          "type": "number"
+        },
+        "connect_timeout": {
+          "default": 60.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Connect Timeout",
+          "type": "number"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "quantum": {
+          "default": 0.0001,
+          "exclusiveMinimum": 0.0,
+          "title": "Quantum",
+          "type": "number"
+        },
+        "reply_timeout": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Reply Timeout",
+          "type": "number"
+        },
+        "run_for_timeout": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Run For Timeout",
+          "type": "number"
+        },
+        "startup_limit": {
+          "default": 100,
+          "minimum": 1,
+          "title": "Startup Limit",
+          "type": "integer"
+        }
+      },
+      "title": "RenodeSettings",
+      "type": "object"
+    },
     "SensorDropped": {
       "additionalProperties": false,
       "properties": {
@@ -2026,6 +2097,9 @@
       },
       "title": "Commands",
       "type": "array"
+    },
+    "controller": {
+      "$ref": "#/$defs/ControllerSettings"
     },
     "controller_mode": {
       "anyOf": [

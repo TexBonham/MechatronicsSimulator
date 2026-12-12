@@ -424,3 +424,81 @@ def test_script_entry_point(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0
     assert completed.stdout == ""
+
+
+# ===== C and C++ includes (the Renode client, ADR 0019 decision 5, CTL-017) ==========================================
+
+
+@pytest.mark.req("CTL-017")
+@pytest.mark.parametrize(
+    "location",
+    [
+        "core/controller/renode/src/renode_session.cpp",
+        "core/controller/renode/src/deep/x.hpp",
+        "core/controller/renode/third_party/external_control_client/lib/renode_api.c",
+        "chips/stm32h7/smoke/client/feasibility.c",
+    ],
+)
+def test_renode_client_include_allowed_in_runtime_sources(tmp_path: Path, location: str) -> None:
+    assert violations_for(tmp_path, location, '#include "renode_api.h"\n') == []
+
+
+@pytest.mark.req("CTL-017")
+@pytest.mark.parametrize(
+    "location",
+    [
+        "core/controller/renode/include/mechsim/controller/renode_controller_runtime.hpp",
+        "core/controller/src/controller_party.cpp",
+        "core/bindings/module.cpp",
+        "core/controller/renode/srcx/a.cpp",
+        "firmware/app/a.c",
+        "tests/a.cpp",
+    ],
+)
+def test_renode_client_include_forbidden_elsewhere(tmp_path: Path, location: str) -> None:
+    result = violations_for(tmp_path, location, "int x;\n#include <renode_api.h>\n")
+    assert [(v.path, v.line) for v in result] == [(location, 2)]
+    assert "include of 'renode_api.h' allowed only under core/controller/renode/src/" in result[0].message
+    assert "CTL-017" in result[0].message
+
+
+@pytest.mark.req("CTL-017")
+@pytest.mark.parametrize(
+    ("source", "fires"),
+    [
+        ('#include "renode_api.h"\n', True),
+        ("  #  include <renode_api.h>\n", True),
+        ('#include "external_control_client/include/renode_api.h"\n', True),
+        ("\t#include <renode_api.h>\n", True),
+        ("// #include <renode_api.h>\n", False),
+        ('const char* text = "#include <renode_api.h>";\n', False),
+        ('#include "my_renode_api.h"\n', False),
+        ('#include "renode_api.hpp"\n', False),
+        ("the renode_api.h header\n", False),
+    ],
+)
+def test_renode_client_include_forms(tmp_path: Path, source: str, fires: bool) -> None:
+    result = violations_for(tmp_path, "core/controller/src/a.cpp", source)
+    assert (len(result) == 1) is fires
+
+
+@pytest.mark.req("CTL-017")
+@pytest.mark.parametrize("suffix", [".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"])
+def test_renode_client_include_checked_in_every_c_suffix(tmp_path: Path, suffix: str) -> None:
+    assert len(violations_for(tmp_path, f"core/a{suffix}", "#include <renode_api.h>\n")) == 1
+
+
+@pytest.mark.req("CTL-017")
+def test_renode_client_include_ignored_in_other_files_and_skipped_dirs(tmp_path: Path) -> None:
+    write(tmp_path, "core/notes.md", "#include <renode_api.h>\n")
+    write(tmp_path, "core/CMakeLists.txt", "#include <renode_api.h>\n")
+    write(tmp_path, "build/debug/a.cpp", "#include <renode_api.h>\n")
+    write(tmp_path, ".git/a.cpp", "#include <renode_api.h>\n")
+    assert check_paths([tmp_path], tmp_path) == []
+
+
+@pytest.mark.req("CTL-017")
+def test_renode_client_include_reported_by_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write(tmp_path, "core/kernel/a.hpp", "\n\n#include <renode_api.h>\n")
+    assert main(["--root", str(tmp_path)]) == 1
+    assert capsys.readouterr().out.startswith("core/kernel/a.hpp:3: include of 'renode_api.h'")

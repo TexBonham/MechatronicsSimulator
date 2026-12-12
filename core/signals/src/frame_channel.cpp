@@ -64,6 +64,10 @@ std::uint8_t FrameChannel::ready() const noexcept {
     return 0;
 }
 
+std::int32_t FrameChannel::pending_word() const noexcept {
+    return pending_word_;
+}
+
 std::int32_t FrameChannel::value() const noexcept {
     return value_;
 }

@@ -140,6 +140,10 @@ struct SignalLayerConfig {
     std::size_t velocity_dofs = 0;
     std::vector<SerialDeviceSpec> serial_devices;  // one per component a bus binding names
     std::vector<FrameDeviceSpec> frame_devices;    // one per frame binding
+    // Emulated mode (ADR 0019 decision 3, route 2): publish every bound serial device's register image in the pin
+    // inputs at each controller tick (at most pins::bus_image_devices) and replay the controller's bus_log into the
+    // devices; the layer still answers bus_request through its hub.
+    bool serve_bus_images = false;
 };
 
 // The signal layer party (KER-009, SIG-024). It owns the components, the pin tables and the rails. Per step: pin
@@ -236,6 +240,8 @@ private:
     void check_controller_requests() const;
     void power_devices();
     void latch_devices();
+    void replay_bus_log(kernel::SimTime t);
+    void fill_bus_images();
     void step_frames(bool first);
     void record_transactions(kernel::SimTime t);
     [[nodiscard]] bool controller_stepped_before(kernel::SimTime t) const;
@@ -278,6 +284,10 @@ private:
         std::unique_ptr<SerialDevice> device;
         std::optional<std::size_t> rail;
         SerialSensor* sensor = nullptr;  // non-owning: the component in entries_, when it is one
+        std::string component;
+        std::uint8_t bus = 0;
+        std::uint8_t address = 0;
+        BusKind kind = BusKind::i2c;
     };
     struct FrameSlot {
         std::size_t entry = 0;
