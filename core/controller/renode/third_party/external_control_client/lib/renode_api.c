@@ -143,6 +143,11 @@ renode_error_t *renode_connect_in_process(const char *name, const renode_in_proc
 #else
 renode_error_t *renode_connect(const char *port, renode_t **renode)
 {
+    return renode_connect_with_timeout(port, 0, renode);
+}
+
+renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_timeout_ms, renode_t **renode)
+{
     assert(port != NULL && renode != NULL);
 
     return connect_and_check_version(
@@ -151,6 +156,7 @@ renode_error_t *renode_connect(const char *port, renode_t **renode)
             .port = port,
             .request_callback = generic_request_handler,
             .server_request_ud = NULL,
+            .reply_timeout_ms = reply_timeout_ms,
         },
         renode);
 }

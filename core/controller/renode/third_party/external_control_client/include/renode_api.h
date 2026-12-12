@@ -132,6 +132,20 @@ typedef struct renode_bus_peripheral renode_bus_peripheral_t;
 renode_error_t *renode_connect(const char *port, renode_t **renode);
 
 /**
+ * @brief renode_connect() with a limit on every wait for a reply (mechsim patch 0001).
+ *
+ * A reply that does not arrive within `reply_timeout_ms` milliseconds, a socket error and a connection Renode closes
+ * fail the connection: the waiting request and every later one return an `ERR_FATAL` error carrying the first
+ * failure, and the process continues. Close the connection with renode_disconnect() as usual.
+ *
+ * @param[in] port - the TCP port
+ * @param[in] reply_timeout_ms - the longest wait for one reply; 0 waits without limit, as renode_connect()
+ * @param[out] renode - the Renode connection handle pointer
+ * @return A pointer to the error structure if an error occurred, otherwise NULL.
+ */
+renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_timeout_ms, renode_t **renode);
+
+/**
  * @brief The options of a connection opened with renode_connect_in_process().
  */
 typedef struct {

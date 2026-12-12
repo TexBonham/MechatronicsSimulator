@@ -1,11 +1,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <signal.h>
+
+#include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "mechsim/controller/renode_controller_runtime.hpp"
@@ -341,4 +347,149 @@ TEST_CASE("two emulated runs with one seed are identical", "[CTL-022][CTL-033]")
     CHECK(first == second);
     const auto other = run("determinism-c", 8);
     CHECK(other.front() != first.front());
+}
+
+// ===== Failure modes (round 7 ruling 19, client patch 0001) =============================================================
+
+namespace {
+
+// The child and every process in its group are gone (reaped by the runtime): nothing is orphaned.
+bool process_group_gone(std::int64_t pid) {
+    const auto id = static_cast<pid_t>(pid);
+    return kill(id, 0) == -1 && errno == ESRCH && kill(-id, 0) == -1 && errno == ESRCH;
+}
+
+struct Failure {
+    std::string message;
+    double seconds = 0.0;
+};
+
+// Ticks until a ControllerError, at most `limit` ticks; the error's text and the wall time of the failing tick.
+std::optional<Failure> tick_until_error(RenodeControllerRuntime& runtime, int limit) {
+    PinOutputs outputs;
+    for (int i = 0; i < limit; ++i) {
+        const auto started = std::chrono::steady_clock::now();
+        try {
+            runtime.tick(PinInputs{}, outputs);
+        } catch (const ControllerError& error) {
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+            return Failure{error.what(), seconds};
+        }
+    }
+    return std::nullopt;
+}
+
+void check_report(const std::string& message) {
+    CHECK_THAT(message, ContainsSubstring("emulated controller: "));
+    CHECK_THAT(message, ContainsSubstring("after 3 periods"));
+    CHECK_THAT(message, ContainsSubstring("Renode virtual time"));
+    CHECK_THAT(message, ContainsSubstring("Renode log tail:"));
+}
+
+}  // namespace
+
+TEST_CASE("Renode killed while the runtime waits for run_for is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
+    REQUIRE(renode_ready());
+    std::int64_t pid = -1;
+    {
+        RenodeRuntimeConfig config = base_config("killed");
+        config.reply_timeout_s = 60.0;
+        RenodeControllerRuntime runtime(config);
+        runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+        runtime.reset(live_rail());
+        PinOutputs outputs;
+        for (int i = 0; i < 3; ++i) {
+            runtime.tick(PinInputs{}, outputs);
+        }
+        pid = runtime.renode_pid();
+        REQUIRE(pid > 0);
+        // Stopped first, so the run_for request is surely in flight when the kill lands.
+        REQUIRE(kill(-static_cast<pid_t>(pid), SIGSTOP) == 0);
+        std::thread killer([pid] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            kill(-static_cast<pid_t>(pid), SIGKILL);
+        });
+        const std::optional<Failure> failure = tick_until_error(runtime, 1);
+        killer.join();
+        REQUIRE(failure.has_value());
+        INFO(failure->message);
+        // The close reached the waiting request well before the 60 s reply timeout: the client neither exited nor hung.
+        CHECK(failure->seconds < 10.0);
+        CHECK_THAT(failure->message, ContainsSubstring("Renode error in run_for"));
+        const bool lost = failure->message.find("Renode closed the connection") != std::string::npos ||
+                          failure->message.find("Socket reception error") != std::string::npos;
+        CHECK(lost);
+        check_report(failure->message);
+        CHECK_THROWS_AS(runtime.tick(PinInputs{}, outputs), ControllerError);
+    }
+    CHECK(process_group_gone(pid));
+}
+
+TEST_CASE("Renode closing the connection itself is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
+    REQUIRE(renode_ready());
+    std::int64_t pid = -1;
+    {
+        RenodeControllerRuntime runtime(base_config("closed"));
+        runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+        runtime.reset(live_rail());
+        PinOutputs outputs;
+        for (int i = 0; i < 3; ++i) {
+            runtime.tick(PinInputs{}, outputs);
+        }
+        pid = runtime.renode_pid();
+        REQUIRE(pid > 0);
+        // SIGTERM: Renode shuts down in order, closing its External Control server, while the runtime keeps ticking.
+        REQUIRE(kill(static_cast<pid_t>(pid), SIGTERM) == 0);
+        const auto started = std::chrono::steady_clock::now();
+        const std::optional<Failure> failure = tick_until_error(runtime, 10000);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        REQUIRE(failure.has_value());
+        INFO(failure->message);
+        CHECK(seconds < 30.0);
+        // Renode, disposing, refuses the next request, closes the connection or has exited by then: each is named.
+        const bool named = failure->message.find("Renode closed the connection") != std::string::npos ||
+                           failure->message.find("Socket reception error") != std::string::npos ||
+                           failure->message.find("while disposing") != std::string::npos ||
+                           failure->message.find("Renode exited") != std::string::npos ||
+                           failure->message.find("Renode killed") != std::string::npos;
+        CHECK(named);
+        CHECK_THAT(failure->message, ContainsSubstring("Renode log tail:"));
+    }
+    CHECK(process_group_gone(pid));
+}
+
+TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the host alive", "[CTL-019][CTL-031][CTL-034]") {
+    REQUIRE(renode_ready());
+    std::int64_t pid = -1;
+    double teardown = 0.0;
+    {
+        RenodeRuntimeConfig config = base_config("stalled");
+        config.reply_timeout_s = 1.0;
+        std::optional<RenodeControllerRuntime> runtime;
+        runtime.emplace(config);
+        runtime->load(FirmwareImage{stub_elf().string(), tick_hz});
+        runtime->reset(live_rail());
+        PinOutputs outputs;
+        for (int i = 0; i < 3; ++i) {
+            runtime->tick(PinInputs{}, outputs);
+        }
+        pid = runtime->renode_pid();
+        REQUIRE(pid > 0);
+        REQUIRE(kill(-static_cast<pid_t>(pid), SIGSTOP) == 0);
+        const std::optional<Failure> failure = tick_until_error(*runtime, 1);
+        REQUIRE(failure.has_value());
+        INFO(failure->message);
+        // The wait ends at the reply timeout (1 s), not before it and not long after it.
+        CHECK(failure->seconds >= 1.0);
+        CHECK(failure->seconds < 5.0);
+        CHECK_THAT(failure->message, ContainsSubstring("No reply from Renode within 1000 ms"));
+        check_report(failure->message);
+        CHECK_THROWS_AS(runtime->tick(PinInputs{}, outputs), ControllerError);
+        const auto started = std::chrono::steady_clock::now();
+        runtime.reset();
+        teardown = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    }
+    // The stopped child is continued, terminated and reaped within the runtime's grace period (2 s) and a margin.
+    CHECK(teardown < 5.0);
+    CHECK(process_group_gone(pid));
 }

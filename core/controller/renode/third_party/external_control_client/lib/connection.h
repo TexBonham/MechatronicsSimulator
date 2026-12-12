@@ -25,6 +25,8 @@ typedef struct {
     void *server_request_ud;
     //  Only the in-process transport supports the option. See renode_in_process_options_t.
     bool serialize_requests;
+    //  mechsim: the socket transport's longest wait for one reply in milliseconds; 0 waits without limit
+    uint32_t reply_timeout_ms;
 } renode_connection_config_t;
 
 renode_error_t *renode_connection_open(renode_connection_t **conn, const renode_connection_config_t *cfg);

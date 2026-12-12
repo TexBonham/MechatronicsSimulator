@@ -48,6 +48,7 @@ constexpr std::int64_t microseconds_per_second = 1000000;
 constexpr std::uint64_t seed_mask = 0x7FFFFFFFULL;
 constexpr int terminate_grace_ms = 2000;
 constexpr int poll_interval_ms = 50;
+constexpr double max_timeout_s = 3600.0;
 
 void check_voltage(double voltage) {
     if (!std::isfinite(voltage) || voltage < 0.0) {
@@ -263,6 +264,8 @@ public:
             return;
         }
         kill(-pid_, SIGTERM);
+        // A stopped Renode (a stall) acts on SIGTERM only once continued.
+        kill(-pid_, SIGCONT);
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(terminate_grace_ms);
         while (std::chrono::steady_clock::now() < deadline) {
             if (poll_exit()) {
@@ -297,6 +300,10 @@ public:
 
     [[nodiscard]] const std::string& exit_text() const noexcept {
         return exit_text_;
+    }
+
+    [[nodiscard]] pid_t pid() const noexcept {
+        return pid_;
     }
 
 private:
@@ -520,7 +527,8 @@ std::optional<std::uint64_t> elf_symbol_address(const fs::path& elf, const std::
 class RenodeSession {
 public:
     RenodeSession(const RenodeRuntimeConfig& config, const fs::path& elf, std::uint32_t tick_hz)
-        : config_(config), period_us_(period_us_of(config.control_rate)) {
+        : config_(config), period_us_(period_us_of(config.control_rate)),
+          reply_timeout_ms_(static_cast<std::uint32_t>(std::ceil(config.reply_timeout_s * 1000.0))) {
         session_dir_ = config.work_dir / "renode-controller" /
                        (std::to_string(getpid()) + "-" + std::to_string(session_counter.fetch_add(1)));
         fs::create_directories(session_dir_);
@@ -646,6 +654,9 @@ public:
     [[nodiscard]] bool armed() const noexcept {
         return armed_;
     }
+    [[nodiscard]] std::int64_t child_pid() const noexcept {
+        return child_->pid();
+    }
 
 private:
     // ===== Start-up ========================================================================================================
@@ -712,7 +723,7 @@ private:
                 continue;
             }
             renode_t* renode = nullptr;
-            renode_error_t* error = renode_connect(port.c_str(), &renode);
+            renode_error_t* error = renode_connect_with_timeout(port.c_str(), reply_timeout_ms_, &renode);
             if (error == NO_ERROR) {
                 renode_ = renode;
                 break;
@@ -849,25 +860,36 @@ private:
 
     // ===== Errors ==========================================================================================================
 
+    // Runs on the client's receiver thread when the connection fails (patch 0001): every later call returns the
+    // failure, and the next period names it.
     static void on_fatal(void* user, renode_error_t* error) {
-        // The client exits the process when this returns (connection.c); the report goes out first (invariant 7).
-        const auto* session = static_cast<const RenodeSession*>(user);
-        std::fprintf(stderr, "emulated controller: Renode connection lost (%s) after %llu periods; Renode log tail:\n%s",
-                     error->message, static_cast<unsigned long long>(session->periods_), session->log_tail().c_str());
-        std::fflush(stderr);
+        auto* session = static_cast<RenodeSession*>(user);
+        const std::lock_guard<std::mutex> lock(session->connection_lock_);
+        if (error->message != nullptr) {
+            session->connection_failure_ = error->message;
+        } else {
+            session->connection_failure_ = "unknown error";
+        }
     }
 
     void check_alive() {
         if (child_->poll_exit()) {
-            healthy_ = false;
             fail("Renode " + child_->exit_text());
+        }
+        std::string lost;
+        {
+            const std::lock_guard<std::mutex> lock(connection_lock_);
+            lost = connection_failure_;
+        }
+        if (!lost.empty()) {
+            fail("connection to Renode lost: " + lost);
         }
     }
 
     [[noreturn]] void fail(const std::string& cause) const {
-        throw ControllerError("emulated controller: " + cause + " (period " + std::to_string(periods_) +
-                              ", Renode virtual time " + std::to_string(expected_us_) + " us expected); Renode log tail:\n" +
-                              log_tail());
+        throw ControllerError("emulated controller: " + cause + " (after " + std::to_string(periods_) +
+                              " periods, Renode virtual time " + std::to_string(expected_us_) +
+                              " us expected); Renode log tail:\n" + log_tail());
     }
 
     void check(renode_error_t* error, const std::string& what) {
@@ -877,7 +899,10 @@ private:
         const std::string message = error->message;
         const int code = static_cast<int>(error->code);
         renode_free_error(error);
-        healthy_ = false;
+        if (child_->poll_exit()) {
+            fail("Renode error in " + what + " (code " + std::to_string(code) + "): " + message + "; Renode " +
+                 child_->exit_text());
+        }
         fail("Renode error in " + what + " (code " + std::to_string(code) + "): " + message);
     }
 
@@ -893,20 +918,22 @@ private:
 
     RenodeRuntimeConfig config_;
     std::int64_t period_us_ = 0;
+    std::uint32_t reply_timeout_ms_ = 0;
     fs::path session_dir_;
     fs::path log_path_;
     std::uint64_t constant_address_ = 0;
     std::uint64_t debug_address_ = 0;
     std::int32_t seed_ = 0;
     std::uint16_t port_ = 0;
-    // The client's handles, freed before the child ends (members go in reverse order); the connection is closed only
-    // while Renode is healthy, since a dead peer would leave the client waiting.
+    std::mutex connection_lock_;
+    std::string connection_failure_;
+    // The client's handles, freed and the connection closed before the child ends (members go in reverse order);
+    // closing a failed connection returns at once (patch 0001).
     struct Handles {
         renode_t* renode = nullptr;
         renode_machine_t* machine = nullptr;
         renode_bus_context_t* sysbus = nullptr;
         std::map<std::string, renode_gpio_t*> gpios;
-        bool healthy = true;
 
         Handles() = default;
         Handles(const Handles&) = delete;
@@ -919,7 +946,7 @@ private:
             }
             std::free(sysbus);   // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
             std::free(machine);  // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
-            if (renode != nullptr && healthy) {
+            if (renode != nullptr) {
                 renode_error_t* error = renode_disconnect(&renode);
                 if (error != NO_ERROR) {
                     renode_free_error(error);
@@ -934,7 +961,6 @@ private:
     renode_machine_t*& machine_ = handles_.machine;
     renode_bus_context_t*& sysbus_ = handles_.sysbus;
     std::map<std::string, renode_gpio_t*>& gpios_ = handles_.gpios;
-    bool& healthy_ = handles_.healthy;
     renode_time_t period_ = 0;
     std::vector<std::tuple<std::size_t, renode_gpio_t*, std::int32_t>> digital_in_;
     std::vector<std::tuple<std::size_t, renode_gpio_t*, std::int32_t>> digital_out_;
@@ -964,6 +990,17 @@ void check_config(const RenodeRuntimeConfig& config) {
     }
     if (config.pinned_build.empty()) {
         throw ControllerConfigError("emulated mode: no pinned Renode build (tools/renode.lock)");
+    }
+    const std::array<std::pair<double, const char*>, 3> timeouts{{
+        {config.connect_timeout_s, "connect timeout"},
+        {config.run_for_timeout_s, "run_for timeout"},
+        {config.reply_timeout_s, "reply timeout"},
+    }};
+    for (const auto& [seconds, name] : timeouts) {
+        if (!std::isfinite(seconds) || seconds <= 0.0 || seconds > max_timeout_s) {
+            throw ControllerConfigError("emulated mode: the " + std::string(name) + " " + std::to_string(seconds) +
+                                        " s must be positive and at most " + std::to_string(max_timeout_s) + " s");
+        }
     }
     check_file(config.platform_description, "platform description");
     if (!config.platform_overlay.empty()) {
@@ -1139,6 +1176,13 @@ std::uint64_t RenodeControllerRuntime::virtual_time_us() const {
         throw ControllerError("virtual_time_us() before load()");
     }
     return session_->now_us();
+}
+
+std::int64_t RenodeControllerRuntime::renode_pid() const noexcept {
+    if (!session_) {
+        return -1;
+    }
+    return session_->child_pid();
 }
 
 std::uint64_t RenodeControllerRuntime::periods_run() const noexcept {

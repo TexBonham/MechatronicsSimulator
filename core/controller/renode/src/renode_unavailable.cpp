@@ -68,6 +68,9 @@ std::int32_t RenodeControllerRuntime::renode_seed() const noexcept {
 std::uint64_t RenodeControllerRuntime::virtual_time_us() const {
     refuse();
 }
+std::int64_t RenodeControllerRuntime::renode_pid() const noexcept {
+    return -1;
+}
 std::uint64_t RenodeControllerRuntime::periods_run() const noexcept {
     return 0;
 }

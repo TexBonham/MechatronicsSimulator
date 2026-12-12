@@ -61,6 +61,9 @@ struct RenodeRuntimeConfig {
     std::uint32_t startup_limit_periods = 100;  // periods allowed before the firmware's first application tick
     double connect_timeout_s = 60.0;            // wall clock: Renode's start, the platform, the models, the server
     double run_for_timeout_s = 10.0;            // wall clock per period
+    // Wall clock: the longest wait for any one reply from Renode, run_for's included; past it the connection is
+    // failed and the run ends (round 7 ruling 19). Every timeout is positive and at most an hour.
+    double reply_timeout_s = 10.0;
     std::uint64_t run_seed = 0;                 // Renode's seed is derived from it (invariant 4)
     // The board layer's blocks (board interface 3.0); unset: the ELF's symbols mechsim_board_constants and
     // mechsim_board_debug.
@@ -97,6 +100,7 @@ public:
     [[nodiscard]] std::uint16_t port() const noexcept;
     [[nodiscard]] std::int32_t renode_seed() const noexcept;
     [[nodiscard]] std::uint64_t virtual_time_us() const;     // Renode's current virtual time
+    [[nodiscard]] std::int64_t renode_pid() const noexcept;    // the Renode child's process (group) id; -1 unloaded
     [[nodiscard]] std::uint64_t periods_run() const noexcept;  // run_for calls
     [[nodiscard]] std::uint32_t firmware_ticks() const noexcept;  // the debug block's tick counter as last read
     [[nodiscard]] bool armed() const noexcept;  // the first application tick since the last reset has been seen
