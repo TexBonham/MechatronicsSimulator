@@ -54,3 +54,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2b brief (`round-07/m4-r2b.md`) | inline | ~10K | fresh writer |
 | 2026-12-12 | K3b gantry baseline on the buses, run-twice with corruption (`m4-k3b.md`, 0e53e04) | module-writer (fresh) | 227K | 100 calls; acceptance at -n 2 after -n 4 was killed for memory |
 | 2026-12-12 | K3 review brief (`round-07/review-m4-k3.md`) | inline | ~8K | |
+| 2026-12-12 | K3 and K3b review: accept with fixes (two majors predating K3) | Fable review | 203K | 49 calls |
+| 2026-12-12 | K3 and K3b invariant audit: one style minor | invariant-auditor (Sonnet) | 43K | 7 calls |
+| 2026-12-12 | K3c brief (`round-07/m4-k3c.md`) | inline | ~10K | fresh writer |

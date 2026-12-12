@@ -93,8 +93,14 @@ unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, 0
 status change; only G6 `lift_stopped` 209.06 to 210.16 mm and `set_down` in the eighth digit, the 80 Hz conversions
 and a one-tick delay), the run-twice test with two `bus_corrupt` windows (byte-identical archives, the windows'
 patterns differ), archives +3.5 to +4.0 percent; one acceptance failure left, `test_phy_023` (G1's noisy slow-path
-reference changes no dataset now that the load amplifier's noise no longer reaches a recorded ADC pin). K3 and K3b in
-review (Fable, `review-m4-k3.md`; Sonnet audit beside it); the `test_phy_023` fix follows it.
+reference changes no dataset now that the load amplifier's noise no longer reaches a recorded ADC pin). K3 review (Fable,
+203K): accept with fixes; K3's own diff checks out (pins, the IMU's registers and factors, 429496.73 counts per kilogram, the
+builder macros, the baseline entry by entry). Majors, both older than K3: joint sensors (encoders, limit switches) never
+receive noise, delay or sample rate (`core_wiring.py` never called `_fidelity` for them, so `test_phy_023`'s encoder and
+switch noise was always dead); the coupling digest leaves out the bus and frame fields (ruling 20). Audit (Sonnet, 43K):
+one style minor. For the owner on ruling 16: the 21.1 cm bound was itself rounded down from its own worst case 21.118 cm
+(ruling 35), and K3's 21.25 cm counts two 80 Hz samplers where the HX711 is the only one (one sampler: 112.8 ms,
+21.13 cm). K3c (fresh, `m4-k3c.md`) in flight: the wiring fix, `test_phy_023` sharpened, the digest fields, minors.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
@@ -347,6 +353,7 @@ Briefs of record in `docs/briefs/round-07/`.
 | 17 | E12b2 changed three rules of the tier's active-set loop, written in the spec: a revisited set closes a cycle (a rope chain cycled through three sets to the cap); an empty set is the smooth step (factoring zero rows was undefined behaviour); a step whose smooth class changed takes the start rule's `a` (counted in `StepHealth::class_changes`; with the carried `a` the default chain's drop rose 0.19 of E_0) | As written, reviewed with E12b2's group | planned default; for the owner |
 | 18 | ADR 0019 decision 6: R2 measures first and the owner sets the CI job limit from it | R2 continues whatever the prediction; if G1 to G4 emulated would exceed 60 minutes, its report says by how much and which batching lever closes it | planned default |
 | 19 | R2: the pinned External Control socket client calls `exit(EXIT_FAILURE)` on a socket error, blocks forever on a clean close and sends without `MSG_NOSIGNAL`, so a lost Renode kills or hangs the host process (invariant 7); options: patch the client, or a helper process per run | Patch the vendored client locally, minimally (an error return, receive timeouts, `MSG_NOSIGNAL`), the patch file and each change listed beside the licence record; each failure mode tested as a `ControllerError` (R2b) | planned default; the owner confirms the deviation from ADR 0019 decision 5 (vendored unchanged) at the gate |
+| 20 | K3 review: the canonical coupling digest (`canonical.cpp`, the Python oracle) leaves out every bus and frame field of the pin inputs and outputs, so REC-028's run-twice coverage of the co-simulation traffic is not met for buses and frames | Add the fields to both canonical forms now (K3c), regenerating the 99 gantry baseline digests with no measured value moving; the canonical form's change goes to the owner at the gate | planned default; for the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
