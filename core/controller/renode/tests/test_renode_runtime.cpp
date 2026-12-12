@@ -472,9 +472,12 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         CHECK(seconds < 30.0);
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
         // stands still), closes the connection or has exited by then: each is named.
-        const bool named = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Renode exited") != std::string::npos;
+        const std::string message = failure.value_or(Failure{}).message;
+        const bool named = message.find("while disposing") != std::string::npos ||
+                           message.find("the firmware's tick counter went from") != std::string::npos ||
+                           message.find("Renode closed the connection") != std::string::npos ||
+                           message.find("Socket reception error") != std::string::npos ||
+                           message.find("Renode exited") != std::string::npos;
         CHECK(named);
         CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode log tail:"));
     }
