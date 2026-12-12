@@ -20,3 +20,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b fix 3 and 4 review: accept with fixes (two majors in fix 3) | Fable review | 238K | 30 calls |
 | 2026-12-12 | E12b series invariant audit: three minors | invariant-auditor (Sonnet) | 72K | 16 calls |
 | 2026-12-12 | E12b fix 5 brief (`round-07/m4-e12b-fix5.md`) | inline | ~10K | fresh writer per the resume lesson |
+| 2026-12-12 | K2 buses, board interface 3.0, native shim (`m4-k2.md`; 05a7c2c, c19ae4f) | module-writer | 381K | 120 calls; cap reached, handoff to K2b |
+| 2026-12-12 | K2b brief (`round-07/m4-k2b.md`) | inline | ~10K | fresh writer |

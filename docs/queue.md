@@ -8,8 +8,10 @@ Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confir
 report"); the close commit 19e3000 merged as 9294643; PR #8 merged to main 2026-12-12 as cba35e0 (merge commit).
 The owner answered the gate confirmations on 2026-12-12 ("Owner answers" below). Round 7 STARTED 2026-12-12 on the
 owner's go ("go with your defaults, I will come with my rulings while it goes"): `round/07-milestone-4` cut from main
-at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight: E12b-fix4 (`wip/06-e12b`), K2 (`wip/07-k2`, cut from K1); K1 done (b572fb8,
-`wip/07-k1`, 309K, reviewed with K2 and K3 as one group).
+at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. K1 done (b572fb8, `wip/07-k1`, 309K). K2 (`wip/07-k2`, cut from K1; 381K, cap): Part A 05a7c2c (board interface
+3.0, the native shim, the controller party's bus rules; FW-040, CTL-025, CTL-026) and Part B1 c19ae4f (bus timing and
+capacity, register-map device, frame channel; SIG-042 to SIG-044; every oracle as derived, first refusal at tick 20);
+K2b (fresh, `m4-k2b.md`) finishes Part B and Part C. No recording or baseline moved.
 R1 done (eab5631, ddd3001 on `wip/07-r1`, 317K): the overlay feasibility check of ADR 0019 decision 0 passes (both
 models compiled C#, 1000 of 1000 periods each, about 3.6 s per 1000); the H7 board layer, the `stm32h7` preset and
 its CI step, FW-034 to FW-039. Review (Fable, 180K): accept with fixes, no blocker; the reviewer's own rerun
@@ -264,6 +266,9 @@ Briefs of record in `docs/briefs/round-07/`.
 | 5 | K1: the LSM6DSO's 14-byte burst of ADR 0018 is 0x20 to 0x2D (temperature, unmapped, then the outputs), not from the status register | A read over an unmapped or reserved address of a mapped device is acknowledged and returns 0x00 for those bytes, auto-increment continuing; an unmapped write follows `write_policy`; no device at the address is a NACK (ADR 0018) | planned default |
 | 6 | K1 sourced the HX711's settling (4 conversions) and power-down (PD_SCK high 60 microseconds); native frame fields cannot hold PD_SCK | Native mode does not represent power-down (emulated mode does, R2); settling modelled as the datasheet states, or else conversions delivered at the new selection with one approximation line in the report | planned default |
 | 7 | K1's "within one LSB" check (from the K1 brief) is false for the datasheet's printed sensitivities | K1's tests check the accelerometer within the printing tolerance and the gyroscope register spanning at least its range; the brief's check was the coordinator's error | planned default |
+| 8 | K2 assumed the LSM6DSO's SPI convention (bit 7 of the first byte set means read) in code; ADR 0018 states none | The read convention is part data on the serial device (K1's `serial_device`), the LSM6DSO's bit 7; a part declaring none is refused for SPI at load (K2b) | planned default |
+| 9 | K2: devices latch their register image and execute transactions on controller-tick boundaries | Exact when the signal layer runs at the controller rate; coarser when faster: stated in the SIG row, with one approximation line in the run's report when the layer's rate exceeds the controller's on a design with a bound bus | planned default |
+| 10 | Plan: K1 to K3 reviewed as one group; K2 needed a handoff (K2b) and K3 and R1b both build on the 3.0 header | K1, K2 and K2b reviewed as one group when K2b ends, then landed; K3 and R1b reviewed with each other after them. The 3.0 header (05a7c2c) goes to the owner with that review | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
