@@ -67,3 +67,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2b client patch and pin map (`m4-r2b.md`; 4a82d5e, 9fa4c82, e0bc414) | module-writer (fresh) | 383K | 148 calls; cap |
 | 2026-12-12 | R2c brief, R2 review brief, R2 branch merge of landing 4 | inline | ~15K | |
 | 2026-12-12 | Landing 5: Windows C4459 fix (bc0c6d8) | inline | ~5K | MSVC flags a parameter hiding a global; g++ and clang do not |
+| 2026-12-12 | R2 Parts A to C review: accept with fixes (three majors folded into R2c) | Fable review | review | see the notification |

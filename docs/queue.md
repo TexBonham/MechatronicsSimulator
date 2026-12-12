@@ -29,7 +29,14 @@ CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, 383K, c
 the pin map with a callback barrier (CTL-034, CTL-035); found: the encoder wrap crash (ruling 22), the ADC at whole
 millivolts (within 10 codes at 16 bits), UART receive paced by the baud rate; R2's Renode tests now skip without Renode.
 R2c (fresh, `m4-r2c.md`, on R2's branch with landing 4 merged, aef0922): ruling 22, Part D (buses, frames), Part E
-(wiring, CTL-022, G1 to G4 emulated against native). Parts A to C in review (Fable, `review-m4-r2.md`). For the owner: ADR 0019
+(wiring, CTL-022, G1 to G4 emulated against native). Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
+wrong after a reset in two of four quadrature phases (fix: reset the phase), the Renode test target and the probe
+firmware not building on Windows; the patch reverses byte for byte; ruling 18 holds with about four times headroom
+(step callbacks cost nothing measurable). For R3 and the owner: the client's process-wide callback table (never
+released, about 170 gantry loads per process, unsynchronised: a second patch or one process per emulated run); a
+skipped Renode test counts as passed (R3's job must build the `stm32h7` image first and fail on a skip); ADR 0019
+deviations to record (output levels read each period, the ADC within 10 codes, reset and UART receive through
+`run_script`). For the owner: ADR 0019
 decision 6's measured row (proposed by R2). Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
 a burst of at least 40 kHz, margin 75 microseconds at 64 kHz; the reviewer confirms the writer); the copied MIT
 platform file's notice at the licence gate; no SVD vendored (none ships with Renode, the one found has no licence
