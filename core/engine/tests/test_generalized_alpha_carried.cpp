@@ -281,7 +281,7 @@ TEST_CASE("carried on the tier: the energy balance of a carriage crossing a vibr
     // momentum form's work. Asserted: max abs(R) within the bound at 1 ms; the seam-off run outside it by at least 100
     // bounds (the oracle sees the form: absent, or flipped, which doubles the miss). Printed: max abs(R) at 1, 0.5 and
     // 0.25 ms and its ratios per halving, and the momentum form's work in bounds. Not met (open, the spec's U36 row):
-    // the brief's 3.5 per halving (an h-independent part of R, of order 1e-4 of E_s over the run, remains) and its
+    // the brief's 3.5 per halving with the seam on and the carriage moving (a start transient of the rig, see U36) and its
     // sizing of the work itself at 100 bounds (80 here: within one lever interval the travel is 5 cm).
     const MomentumRig m = momentum_rig();
     std::vector<Balance> runs;
