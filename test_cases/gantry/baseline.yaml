@@ -17,8 +17,9 @@ note: "placeholder-geometry: G1 to G16 on the native adapter, the default since 
   regenerated whole by M4-K3c (2026-12-12): the pin payloads' digest gained the serial bus and frame fields (REC-028) and
   the sensors on joints their noise, delay and sample rate (the shipped parts' 0, 0 and 1 kHz): no entry moved, every archive
   digest and design hash changed, README.md baseline note; regenerated whole by M4-R2d (2026-12-12): the pin payloads' digest
-  gained emulated mode's register images, conversion words and bus log (REC-028), at their defaults in a native run: no entry
-  moved, every archive digest changed, README.md baseline note"
+  gained emulated mode's register images, conversion words and bus log (REC-028), the images and log at their defaults in
+  a native run and the frame word the amplifier's pending HX711 word: no entry moved, every archive digest changed, README.md
+  baseline note"
 entries:
   - case: G1
     criterion: hold_band

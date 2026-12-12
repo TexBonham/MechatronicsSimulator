@@ -105,3 +105,15 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
         f"{PREDICTED_S[0]:.0f} to {PREDICTED_S[1]:.0f} s"
     )
     assert failures == []
+
+
+@pytest.mark.req("CTL-015")
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "stub: the pin-output half of CTL-015 needs the owner's cross-mode tolerance (not set); the differences "
+        "are recorded by test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded"
+    ),
+)
+def test_ctl_015_recorded_pin_outputs_within_the_cross_mode_tolerance() -> None:
+    raise NotImplementedError

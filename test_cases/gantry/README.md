@@ -391,7 +391,8 @@ Regenerated whole once by brief M4-R2d on 86fcb2e plus its own changes (`mechsim
 --write-baseline`, one run, 2026-12-12, 866 s on a shared machine), written canonically with the note kept and
 extended. One change reaches the archives: the pin payloads' canonical text (REC-028) now holds emulated mode's
 fields (`bus_image`, `bus_image_count` and `frame_word` in the inputs, `bus_log` and `bus_log_count` in the outputs),
-which cross the coupling in an emulated run and stay at their defaults in a native one, so every coupling digest of the
+which cross the coupling in an emulated run; in a native run the images and the log stay at their defaults while
+`frame_word` carries the amplifier's pending HX711 word; so every coupling digest of the
 pin payloads changed. Compared entry by entry with brief M4-K3c's file: 99 entries, none added or removed, no status,
 measured value, limit, worst time, run id or design hash changed; every archive digest changed (99 of 99).
 
