@@ -33,8 +33,16 @@ R2c (fresh, 373K, cap; 67293b6, f6f2fea, 86fcb2e): ruling 22 (encoder timers at 
 layer publishes the devices' register images and the frame word, the runtime writes them into the overlay models and
 replays their logs; CTRL3_C now agrees across modes), the review's majors and most minors, Part E in part (the
 run-configuration fields `controller.renode`, schema regenerated: a contract change for the owner; the wiring; the
-refusals). R2d (fresh, `m4-r2d.md`): the image flags, the digest decision for the new pin fields, the gantry emulated,
-CTL-022, CTL-015's table of G1 to G4 with wall times, the kernel time in `ControllerError`. Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
+refusals). R2d (fresh, 390K, 212 calls: past its cap; 98cedb3, 6dd3fde): the target image had been compiled for the default ARM
+core (the `-D` flags replaced the preset's CPU flags; no emulated run could have started): fixed with cache variables;
+the five new pin fields in both canonical forms (99 digests regenerated, no measured value moved); a startup hold (Renode's
+USART drops bytes before the firmware enables it: the startup periods' UART bytes and counter deltas held until the
+firmware's first tick, CTL-029); CTL-022 (G1 twice emulated, byte-identical); CTL-015's table: every criterion of G1 to G4
+passes in both modes, the differences 1 ms (G2, G3, G4: the startup hold delays a command sent at 0 s by one tick) and
+3.5e-8 m (G3's lift travel); the four emulated in 333 s against R2's predicted 450 to 750 s; the kernel time in
+`ControllerError` (CTL-019). For the owner: CTL-015's tolerance; the one-tick startup hold; ADR 0019 edits (the startup
+hold, the image settings as cache variables, the measured 333 s, Renode ignoring the USART FIFO enable). R2c and R2d in
+review (Fable, `review-m4-r2cd.md`; a Sonnet audit of the whole R2 series beside it). Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
 wrong after a reset in two of four quadrature phases (fix: reset the phase), the Renode test target and the probe
 firmware not building on Windows; the patch reverses byte for byte; ruling 18 holds with about four times headroom
 (step callbacks cost nothing measurable). For R3 and the owner: the client's process-wide callback table (never
