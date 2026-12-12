@@ -17,3 +17,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R1 re-review on resume: accept | Fable review | 203K | 4 calls; resumed |
 | 2026-12-12 | E12b fix round 4 (`m4-e12b-fix4.md`; 238a815 merge, d37299c) | module-writer | 287K | 85 calls |
 | 2026-12-12 | E12b fix 3 and 4 review brief (`round-07/review-m4-e12b-fix34.md`) | inline | ~8K | fresh reviewer per the resume lesson |
+| 2026-12-12 | E12b fix 3 and 4 review: accept with fixes (two majors in fix 3) | Fable review | 238K | 30 calls |
+| 2026-12-12 | E12b series invariant audit: three minors | invariant-auditor (Sonnet) | 72K | 16 calls |
+| 2026-12-12 | E12b fix 5 brief (`round-07/m4-e12b-fix5.md`) | inline | ~10K | fresh writer per the resume lesson |
