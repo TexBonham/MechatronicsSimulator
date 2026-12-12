@@ -164,6 +164,12 @@
 #define GANTRY_IMU_REG_CTRL1_XL 0x10u
 #define GANTRY_IMU_REG_CTRL2_G 0x11u
 #define GANTRY_IMU_REG_BURST 0x22u
+/* CTRL3_C 0x44: BDU (bit 6), so an output word's two bytes always come from one sample and a burst never mixes two,
+ * with IF_INC (bit 2, its reset value) kept for the burst's auto-increment; written first (FW-060). */
+#define GANTRY_IMU_REG_CTRL3_C 0x12u
+#ifndef GANTRY_IMU_CTRL3_C
+#define GANTRY_IMU_CTRL3_C 0x44u
+#endif
 /* CTRL2_G 0x60: ODR_G 0110 = 416 Hz, FS_G 00 and FS_125 0 = +-250 dps (8.75 mdps/LSB). CTRL1_XL 0x68: ODR_XL 0110 =
  * 416 Hz, FS_XL 10 = +-4 g (0.122 mg/LSB). The swing at sqrt(g / L) = 5.15 rad/s (0.82 Hz) and 0.1 rad peaks at
  * 0.515 rad/s (29.5 dps), so +-250 dps leaves 8.5 times margin at 1.53e-4 rad/s per LSB; 416 Hz samples every 2.4 ms,
@@ -188,7 +194,45 @@
 #define GANTRY_IMU_TAG_CTRL1_XL 1u
 #define GANTRY_IMU_TAG_CTRL2_G 2u
 #define GANTRY_IMU_TAG_READ 3u
+#define GANTRY_IMU_TAG_CTRL3_C 4u
 
+/* Anti-sway policy (FW-033; the derivation and the prediction in docs/spec/fw.md, Open parameters, anti-sway). The
+ * swing is a pendulum of L = 0.37 m (the rope fitting 0.02 m below the hook_swing pivot, the 0.3 m rope, half the
+ * 0.1 m payload box), omega_0 = sqrt(g / L) = 5.149 rad/s, period 1.220 s: theta'' + omega_0^2 theta = -a / L.
+ * Rate feedback a = c theta' damps it at zeta = c / (2 L omega_0); c = L omega_0 = 1.905 m/s^2 per rad/s gives
+ * zeta 0.5. Saturated at the axis limit a_max (FW-022) it is Coulomb friction on the swing, 4 a_max / g = 0.0204 rad
+ * less amplitude per period, down to a_max / (c omega_0) = a_max / g = 0.0051 rad, then exp(-zeta omega_0 t) (0.39 s
+ * time constant). Acceleration in um/s^2 = rate in urad/s x GANTRY_SWAY_RATE_GAIN_MILLI / 1000. */
+#ifndef GANTRY_SWAY_RATE_GAIN_MILLI
+#define GANTRY_SWAY_RATE_GAIN_MILLI 1905
+#endif
+/* Rates within three standard deviations of the gyroscope's noise count as no swing: 3.8e-3 dps/sqrt(Hz) x
+ * sqrt(416 Hz / 2) = 0.0548 dps = 957 urad/s (SIG-045), 3 sigma 2870 urad/s; the swing it leaves is at most
+ * 2870e-6 / omega_0 = 5.6e-4 rad, inside the 0.01 rad band. The rate beyond it drives the feedback. */
+#ifndef GANTRY_SWAY_DEADBAND_URAD_S
+#define GANTRY_SWAY_DEADBAND_URAD_S 2870
+#endif
+/* The outer position loop returns the cart's offset from its target critically damped at omega_p (milli rad/s):
+ * 1 rad/s, a fifth of omega_0, so it barely forces the swing (9e-3 m/s^2 at a 9 mm offset, under 2 x 9e-3 / g =
+ * 1.8e-3 rad); with the rate feedback the linear loop s^4 + (2 omega_p + c / L) s^3 + (omega_p^2 + omega_0^2) s^2
+ * + 2 omega_p omega_0^2 s + omega_p^2 omega_0^2 is Hurwitz. */
+#ifndef GANTRY_SWAY_POSITION_RATE_MILLI
+#define GANTRY_SWAY_POSITION_RATE_MILLI 1000
+#endif
+/* PLACEHOLDER (the IMU mounting, gantry team): the IMU's axes are the hook's, world-aligned at rest, so a swing
+ * toward +x (SCO-030) turns the hook about -y (theta_x' = -gyro_y) and one toward +y about +x (theta_y' = gyro_x). */
+#ifndef GANTRY_SWAY_GYRO_AXIS_X
+#define GANTRY_SWAY_GYRO_AXIS_X 1u
+#endif
+#ifndef GANTRY_SWAY_GYRO_SIGN_X
+#define GANTRY_SWAY_GYRO_SIGN_X (-1)
+#endif
+#ifndef GANTRY_SWAY_GYRO_AXIS_Y
+#define GANTRY_SWAY_GYRO_AXIS_Y 0u
+#endif
+#ifndef GANTRY_SWAY_GYRO_SIGN_Y
+#define GANTRY_SWAY_GYRO_SIGN_Y 1
+#endif
 /* PLACEHOLDER (ruling 6): heartbeat toggle period, 10 ms at 1 kHz (FW-025). */
 #ifndef GANTRY_HEARTBEAT_PERIOD_TICKS
 #define GANTRY_HEARTBEAT_PERIOD_TICKS 10u

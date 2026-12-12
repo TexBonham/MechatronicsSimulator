@@ -56,13 +56,20 @@ static void clear_values(gantry_imu *imu)
     imu->valid = 0u;
 }
 
+static void reconfigure(gantry_imu *imu)
+{
+    clear_values(imu);
+    imu->sampled = 0u;
+    imu->configure = 1u;
+}
+
 static void succeed(gantry_imu *imu, gantry_imu_events *events)
 {
     imu->failures = 0u;
     if (imu->faulted != 0u) {
         /* The failures may have been the device's power loss, which returns its registers to power-down. */
         imu->faulted = 0u;
-        imu->configure = 1u;
+        reconfigure(imu);
         add_event(events, GANTRY_EVENT_IMU_RECOVERED, 0u);
     }
 }
@@ -75,6 +82,7 @@ static void fail(gantry_imu *imu, gantry_imu_events *events, uint8_t status)
     if ((imu->faulted == 0u) && (imu->failures >= (uint32_t)GANTRY_IMU_FAULT_REPLIES)) {
         imu->faulted = 1u;
         clear_values(imu);
+        imu->sampled = 0u;
         add_event(events, GANTRY_EVENT_IMU_FAULT, (uint16_t)status);
     }
 }
@@ -91,13 +99,45 @@ static void store_burst(gantry_imu *imu, const uint8_t *bytes)
     imu->valid = 1u;
 }
 
+static uint8_t burst_is_zero(const uint8_t *bytes)
+{
+    uint32_t index;
+    for (index = 0u; index < IMU_BURST_BYTES; index = index + 1u) {
+        if (bytes[index] != 0u) {
+            return 0u;
+        }
+    }
+    return 1u;
+}
+
+/* A configured accelerometer reads gravity (about 8200 LSB at 4 g), so twelve zero bytes are the reset values of a
+ * device in power-down: before its first sample after a configuration they are no sample, after one the device has
+ * lost its configuration (a power blip shorter than a fault) and is configured again. */
+static void take_burst(gantry_imu *imu, const uint8_t *bytes)
+{
+    if ((imu->configure != 0u) || (imu->config_outstanding != 0u)) {
+        clear_values(imu);
+        return;
+    }
+    if (burst_is_zero(bytes) == 1u) {
+        if (imu->sampled != 0u) {
+            reconfigure(imu);
+        } else {
+            clear_values(imu);
+        }
+        return;
+    }
+    store_burst(imu, bytes);
+    imu->sampled = 1u;
+}
+
 static void settle(gantry_imu *imu, gantry_imu_events *events, uint16_t tag, uint8_t status, const uint8_t *bytes)
 {
     if (tag == GANTRY_IMU_TAG_READ) {
         imu->read_outstanding = 0u;
         if (status == MECHSIM_BUS_OK) {
-            store_burst(imu, bytes);
             succeed(imu, events);
+            take_burst(imu, bytes);
         } else {
             fail(imu, events, status);
         }
@@ -110,13 +150,15 @@ static void settle(gantry_imu *imu, gantry_imu_events *events, uint16_t tag, uin
         succeed(imu, events);
     } else {
         imu->configure = 1u;
+        clear_values(imu);
         fail(imu, events, status);
     }
 }
 
 static uint8_t is_imu_tag(uint16_t tag)
 {
-    if ((tag == GANTRY_IMU_TAG_CTRL1_XL) || (tag == GANTRY_IMU_TAG_CTRL2_G) || (tag == GANTRY_IMU_TAG_READ)) {
+    if ((tag == GANTRY_IMU_TAG_CTRL3_C) || (tag == GANTRY_IMU_TAG_CTRL1_XL) || (tag == GANTRY_IMU_TAG_CTRL2_G)
+        || (tag == GANTRY_IMU_TAG_READ)) {
         return 1u;
     }
     return 0u;
@@ -130,6 +172,7 @@ void gantry_imu_init(gantry_imu *imu)
     imu->configure = 1u;
     imu->config_outstanding = 0u;
     imu->read_outstanding = 0u;
+    imu->sampled = 0u;
 }
 
 gantry_imu_events gantry_imu_receive(gantry_imu *imu, const mechsim_board_inputs *inputs)
@@ -194,11 +237,12 @@ static uint8_t write_register(mechsim_board_outputs *outputs, uint16_t tag, uint
 void gantry_imu_request(gantry_imu *imu, mechsim_board_outputs *outputs)
 {
     if ((imu->configure != 0u) && (imu->config_outstanding == 0u)
-        && (outputs->bus_request_count <= (uint8_t)(MECHSIM_BUS_TRANSACTION_COUNT - 2u))) {
+        && (outputs->bus_request_count <= (uint8_t)(MECHSIM_BUS_TRANSACTION_COUNT - 3u))) {
+        (void)write_register(outputs, GANTRY_IMU_TAG_CTRL3_C, GANTRY_IMU_REG_CTRL3_C, GANTRY_IMU_CTRL3_C);
         (void)write_register(outputs, GANTRY_IMU_TAG_CTRL1_XL, GANTRY_IMU_REG_CTRL1_XL, GANTRY_IMU_CTRL1_XL);
         (void)write_register(outputs, GANTRY_IMU_TAG_CTRL2_G, GANTRY_IMU_REG_CTRL2_G, GANTRY_IMU_CTRL2_G);
         imu->configure = 0u;
-        imu->config_outstanding = 2u;
+        imu->config_outstanding = 3u;
     }
     if (imu->read_outstanding == 0u) {
         mechsim_bus_request *request = next_request(outputs);
