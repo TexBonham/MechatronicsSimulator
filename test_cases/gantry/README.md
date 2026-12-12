@@ -45,7 +45,7 @@ rail_x f_0 = 902.104 Hz, zeta_r = 0.00565055, tau = 0.1105 s; rail_y f_0 = 400.3
 | `G3.yaml` | Target (40, 25) after homing | hook within 1 cm of the target (ACC-005); no travel limit exceeded (ACC-006) |
 | `G4.yaml` | Target (75, 25) outside the 0.5 m workspace after homing | no actuator motion (ACC-007); rejected with a reported fault (ACC-008) |
 | `G5.yaml` | Overweight load attached before a move | lift up refused, `refused` event, lift held (ACC-009); lowered within 1 cm (ACC-010); loaded in steps of at most 1 kg, finer near the top, to 5.5 kg (over the 5.216 kg limit, rated 10 lb + 15 %); passes on the placeholder NEMA 23 (ruling 31, M2-X7) |
-| `G6.yaml` | Load becomes overweight mid-lift | rated 4.536 kg lifted, 5.5 kg at command + 2 s; lift stops under the derived 21.1 cm bound, 2 Hz amplifier latency included (ACC-011, ruling 35); set down within 1 cm (ACC-012) |
+| `G6.yaml` | Load becomes overweight mid-lift | rated 4.536 kg lifted, 5.5 kg at command + 2 s; lift stops under the derived 21.1 cm bound, 2 Hz amplifier latency included (ACC-011, ruling 35; the HX711 frame path's worst case 21.25 cm, the bound kept and no longer guaranteed over every conversion phase, round 7 ruling 16); set down within 1 cm (ACC-012) |
 | `G7.yaml` | E-stop mid-move with a load | hook lifted to 5 cm first (under the 10 cm homing travel) so the brake holds it; `rail:motor_power` and relay status 0 from press + 20 ms, recorded 12.021 s (ACC-013); lift held (ACC-014); no steps from the next tick until the new command, `reset`, `home`, target reached after (ACC-015) |
 | `G8.yaml` | Controller freeze mid-move | motor rail off and no step pulses from freeze + 70 ms (ACC-016) |
 | `G9.yaml` | Power loss and restore mid-move with a load | hook lifted to 5 cm first; not_homed after the restore, target refused, no steps until `home` (ACC-017); lift held through the loss (ACC-018) |
@@ -186,14 +186,19 @@ kg (5.5 kg reads 2362234 counts; the cell's 7.5 kg overload limit saturates befo
 counts; before it, the design's gain 483.398 gave 600 counts per kg on the placeholder chip's 12-bit ADC. The converter
 samples the filtered input again at its own 80 conversions per second and the word arrives the tick after the
 conversion is ready, so the detection below can take up to 12.5 ms + 1 ms more (FW-061): 125.3 ms worst case, 1.253 cm,
-21.25 cm against the 21.1 cm bound. The run on brief M4-K3's design (before item 5) stopped the lift at 210.16 mm at
-12.097 s, 1.10 mm and 11 ms later than the baseline's 209.06 mm at 12.086 s, inside the bound; the worst case above
-is for item 5's regeneration to rule on. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
+21.25 cm against the 21.1 cm bound. Round 7 ruling 16 (brief M4-K3b): the bound stays 21.1 cm, since no bound is
+loosened without the owner. The merged head (K2c's frame word through the amplifier's gain and offset) stops the lift at
+210.162 mm at 12.097 s, 1.10 mm and 11 ms later than brief M4-X1b's 209.062 mm at 12.086 s and 0.84 mm inside the
+bound; with the 21.25 cm worst case the bound is no longer guaranteed over every phase of the 80 Hz conversions
+against the step at 10 s, the pass resting on where the step falls in the conversion period. The owner's and the
+gantry team's options: a wider bound from this derivation (21.25 cm), or a faster load path (no extra conversion
+period between the filtered input and the word, or a faster front end than ruling 35's 2 Hz placeholder). Recorded in
+`G6.yaml`'s note. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
 ms), the front end's first-order rise from the rated 4.536 kg reading to the 5.216 kg limit after the step to 5.5 kg
 (tau = 1 / (2 pi 2 Hz) = 79.6 ms; the HX711 datasheet does not describe its digital filter, so 2 Hz stays ruling 35's
 placeholder; its 50 ms settling at 80 SPS is from power-up, reset or a channel or gain change, not a step response),
 t = tau ln(0.964 / 0.284) = 97.3 ms, and GANTRY_OVERLOAD_TICKS 2 ms: 111.8 ms, 0.1 m/s x 0.1118 s = 1.12 cm, so the
-bound stays 0.1 + 0.0112 + 0.1 m = 21.1 cm; `G6.yaml` is unchanged.
+bound stays 0.1 + 0.0112 + 0.1 m = 21.1 cm; `G6.yaml`'s limit is unchanged.
 
 ## What runs where (INV-020, brief M3-X2d)
 
@@ -345,3 +350,25 @@ over-read (at most 15 w l^2 / 8 = 0.055 N m, ruling 43). On this design (the lif
 factor is 27.487 at 20.511 s, foot 0.250020 m in the upper half-segment (station 4 to hinge 4, 0.28125 m), couple
 1.550 N m, force 53.55 N, where both shares put the couple on station 4's body (v = 0.9997) and the reads were already
 clean: 27.48673 before brief M4-E16 (brief M4-X1a2's run), 27.48672 after.
+
+## Baseline on the serial buses (brief M4-K3b)
+
+Regenerated whole once by brief M4-K3b on the merged head 36012d4 (brief M4-K3's gantry on the H7 with its IMU on I2C1
+and its load amplifier on HX711 frame channel 0, with K2c and R1c merged; `mechsim suite test_cases/gantry/suite.yaml
+--write-baseline`, one run, 2026-12-12, 767 s), written canonically (`baseline_text(load_baseline(path))`) with the
+note kept and extended: 99 entries, none added or removed, no status changed (G12 `estop_settle_x` and
+`move_settle_x` stay fail), two entries moved, both in G6; the other 97 equal brief M4-X1b's to every printed digit.
+
+| Case | Entry (brief M4-X1b -> M4-K3b) | Cause |
+|---|---|---|
+| G6 | `lift_stopped` 209.0617 -> 210.1617 mm, worst 12.086 -> 12.097 s (bound 211 mm, ruling 16 above) | the load path: the HX711 frame channel's conversions at 80 per second and the word's arrival the tick after its conversion (FW-061, SIG-043) in place of the ADC read every tick, so the firmware sees the overload 11 ms later and the lift, at 0.1 m/s, stops 1.10 mm higher |
+| G6 | `set_down` 49.969706 -> 49.969744 mm | consequence of the later stop: the lowering starts 1.1 mm higher and ends 0.04 um apart |
+
+Nothing else moved. The pin moves onto the H7 reach no recorded value (a native pin is a binding, not physics). The
+IMU's 0.02 g is catalog data only (the builder adds no component mass to a body), so G12's swing and settle entries and
+G15's deflections and safety factors are unchanged; its reads load the bus, not the plant. The frame word through the
+amplifier's gain and offset (K2c) leaves the gantry's word as it was, the part's offset being 0: brief M4-K3's trial
+before the merge gave G6 the same values to the printed digits. G5's decisions are taken on readings settled long
+before its commands, so its entries are unchanged. Every entry's design hash changed (48ac7a46 -> 42e633ce, brief
+M4-K3's design edit) and with it every archive digest (99 of 99); G6's two case hashes changed (ruling 16's note in
+`G6.yaml`); no run id changed.

@@ -723,8 +723,11 @@ def test_a_fractional_rate_and_a_two_digit_address_are_written_exactly() -> None
     header = _header(data)
     assert "#define MECHSIM_CH_IMU_BUS 0 /* i2c imu_bus I2C1 PB9 PB10 100500 Hz */" in header
     assert "#define MECHSIM_CH_IMU_ADDRESS 0x0B /* i2c address on imu_bus */" in header
+    # A bus clock in fractional hertz never reaches the header: bus time counts whole clocks (SIG-042), so the design
+    # refuses it (brief M4-K2c).
     data["buses"][0]["clock"] = "400000.5 Hz"
-    assert "I2C1 PB9 PB10 400000.5 Hz */" in _header(data)
+    rejected(data, "buses[0].clock: 400000.5 Hz is not a whole number of hertz")
+    data["buses"][0]["clock"] = "100.5 kHz"
     data["frame_devices"][0]["data_rate"] = "10 Hz"
     data["frame_devices"][0]["component"] = "load_amp"
     assert "#define MECHSIM_CH_LOAD_AMP_FRAME 0 /* frame PD0 PD1 10 Hz */" in _header(data)
