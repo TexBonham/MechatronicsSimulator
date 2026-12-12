@@ -52,3 +52,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b2 fix brief (`round-07/m4-e12b2-fix.md`) | inline | ~12K | fresh writer |
 | 2026-12-12 | R2 Renode runtime Parts A and B (`m4-r2.md`; b6832a4, 851c285) | module-writer | 384K | 130 calls; cap, handoff; ~50 min waiting on the build lock |
 | 2026-12-12 | R2b brief (`round-07/m4-r2b.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | K3b gantry baseline on the buses, run-twice with corruption (`m4-k3b.md`, 0e53e04) | module-writer (fresh) | 227K | 100 calls; acceptance at -n 2 after -n 4 was killed for memory |
+| 2026-12-12 | K3 review brief (`round-07/review-m4-k3.md`) | inline | ~8K | |

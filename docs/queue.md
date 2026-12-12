@@ -89,8 +89,12 @@ six flags, the blocks' extern declarations in the header the application include
 owner's yes is needed; the noise band (ideal Nyquist band against a first-order filter, about 25 percent apart). K3 (`wip/07-k3` c6cd0b1, 387K): items 1 to 4 and 6 (the gantry on
 the H7 with every channel number kept, the LSM6DSO on I2C1 at 0x6A read each tick, the load amplifier on frame channel
 0 at 80 Hz with 429497 counts per kilogram, the builder's bus and frame defines, FW-060, FW-061, BLD-043); suite status
-unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, `m4-k3b.md`): the baseline once, the
-whole-run determinism check with bus corruption, the tiers whole, the archive size.
+unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, 0e53e04, 227K): the baseline regenerated once (99 entries, no
+status change; only G6 `lift_stopped` 209.06 to 210.16 mm and `set_down` in the eighth digit, the 80 Hz conversions
+and a one-tick delay), the run-twice test with two `bus_corrupt` windows (byte-identical archives, the windows'
+patterns differ), archives +3.5 to +4.0 percent; one acceptance failure left, `test_phy_023` (G1's noisy slow-path
+reference changes no dataset now that the load amplifier's noise no longer reaches a recorded ADC pin). K3 and K3b in
+review (Fable, `review-m4-k3.md`; Sonnet audit beside it); the `test_phy_023` fix follows it.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
