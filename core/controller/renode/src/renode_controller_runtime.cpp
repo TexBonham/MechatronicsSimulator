@@ -591,7 +591,7 @@ std::optional<std::uint64_t> repl_peripheral_address(const fs::path& repl, const
     std::string line;
     while (std::getline(in, line)) {
         const std::string text = trim(line);
-        if (text.rfind(head, 0) != 0) {
+        if (!text.starts_with(head)) {
             continue;
         }
         const std::size_t at = text.find("@ sysbus", head.size());
@@ -612,8 +612,14 @@ std::optional<std::uint64_t> repl_peripheral_address(const fs::path& repl, const
             used = 0;
         }
         if (used == 0 || used != number.size()) {
-            throw ControllerConfigError("emulated mode: " + repl.string() + " places " + peripheral +
-                                        " at an address that is not a number: '" + number + "'");
+            std::string message = "emulated mode: ";
+            message += repl.string();
+            message += " places ";
+            message += peripheral;
+            message += " at an address that is not a number: '";
+            message += number;
+            message += "'";
+            throw ControllerConfigError(message);
         }
         return address;
     }
@@ -745,8 +751,8 @@ public:
         }
         std::ranges::copy(bus_log, outputs.bus_log.begin());
         outputs.bus_log_count = static_cast<std::uint8_t>(bus_log.size());
-        if (frame_read.has_value() && config_.frame_source.has_value()) {
-            outputs.frame_read.at(config_.frame_source->channel) = *frame_read;
+        if (frame_read.has_value()) {
+            outputs.frame_read.at(source_channel_) = *frame_read;
         }
         read_levels(outputs);
         publish_steps(pulses, outputs);
@@ -831,15 +837,21 @@ private:
             return *found;
         };
         if (config_.bus_target.has_value()) {
-            target_address_ = locate(config_.bus_target->peripheral, "I2C target");
+            const RenodeBusTarget& target = *config_.bus_target;
+            target_base_ = locate(target.peripheral, "I2C target");
+            target_bus_ = target.bus;
+            has_target_ = true;
         }
         if (config_.frame_source.has_value()) {
-            if (config_.frame_source->channel >= pins::frame_channels) {
-                throw ControllerConfigError("emulated mode: frame channel " +
-                                            std::to_string(config_.frame_source->channel) + " is beyond the " +
-                                            std::to_string(pins::frame_channels) + " the board interface has");
+            const RenodeFrameSource& source = *config_.frame_source;
+            if (source.channel >= pins::frame_channels) {
+                throw ControllerConfigError("emulated mode: frame channel " + std::to_string(source.channel) +
+                                            " is beyond the " + std::to_string(pins::frame_channels) +
+                                            " the board interface has");
             }
-            source_address_ = locate(config_.frame_source->peripheral, "HX711 frame source");
+            source_base_ = locate(source.peripheral, "HX711 frame source");
+            source_channel_ = source.channel;
+            has_source_ = true;
         }
     }
 
@@ -984,10 +996,19 @@ private:
             }
         }
         for (const auto& [channel, lines] : counters) {
+            if (lines.size() != 2) {
+                continue;
+            }
             Encoder encoder;
             encoder.channel = channel;
             encoder.a = Line{gpio(lines.at(0)->peripheral), lines.at(0)->index};
             encoder.b = Line{gpio(lines.at(1)->peripheral), lines.at(1)->index};
+            for (const auto& [other, handle] : counters) {
+                if (handle.size() == 1 && handle.at(0)->peripheral == lines.at(1)->peripheral &&
+                    handle.at(0)->index == lines.at(1)->index) {
+                    encoder.partners.push_back(other);
+                }
+            }
             encoders_.push_back(encoder);
         }
         for (const std::size_t axis : step_axes_) {
@@ -1049,7 +1070,16 @@ private:
                 check(renode_set_gpio_state(encoder.b.gpio, encoder.b.index, encoder.quadrature.b()), "encoder line B");
                 encoder.redrive = false;
             }
-            const std::int32_t delta = inputs.counter_delta.at(encoder.channel);
+            std::int64_t sum = inputs.counter_delta.at(encoder.channel);
+            for (const std::size_t partner : encoder.partners) {
+                sum += inputs.counter_delta.at(partner);
+            }
+            if (sum > encoder_delta_limit || sum < -encoder_delta_limit) {
+                fail("counter_delta channel " + std::to_string(encoder.channel) + " with its B line's channels: " +
+                     std::to_string(sum) + " counts in one tick, beyond the 16-bit encoder timer's " +
+                     std::to_string(encoder_delta_limit) + " (FW-039)");
+            }
+            const auto delta = static_cast<std::int32_t>(sum);
             if (delta > encoder_delta_limit || delta < -encoder_delta_limit) {
                 fail("counter_delta channel " + std::to_string(encoder.channel) + ": " + std::to_string(delta) +
                      " counts in one tick, beyond the 16-bit encoder timer's " + std::to_string(encoder_delta_limit) +
@@ -1135,11 +1165,11 @@ private:
     // run_for, only the words that changed; after a reset every slot is written whole.
     void apply_bus_images(const PinInputs& inputs) {
         const std::size_t count = inputs.bus_image_count;
-        if (count > 0 && !target_address_.has_value()) {
+        if (count > 0 && !has_target_) {
             fail("the signal layer serves " + std::to_string(count) +
                  " bus devices' register images, but the run configures no emulated I2C target");
         }
-        if (!target_address_.has_value()) {
+        if (!has_target_) {
             return;
         }
         if (count > target_slots) {
@@ -1150,10 +1180,10 @@ private:
             TargetSlot wanted{};
             if (slot < count) {
                 const pins::BusImage& image = inputs.bus_image.at(slot);
-                if (image.bus != config_.bus_target->bus) {
+                if (image.bus != target_bus_) {
                     fail("a register image for bus " + std::to_string(image.bus) + " device " +
                          std::to_string(image.device) + ": the emulated I2C target answers bus " +
-                         std::to_string(config_.bus_target->bus) + " only");
+                         std::to_string(target_bus_) + " only");
                 }
                 std::uint32_t flags = target_flag_present;
                 if (image.nack != 0U) {
@@ -1167,7 +1197,7 @@ private:
     }
 
     void write_target_slot(std::size_t slot, const TargetSlot& wanted) {
-        const std::uint64_t base = *target_address_ + (slot * target_slot_stride);
+        const std::uint64_t base = target_base_ + (slot * target_slot_stride);
         std::optional<TargetSlot>& known = target_image_.at(slot);
         if (!known.has_value()) {
             check(renode_sysbus_write(sysbus_, base, AW_DOUBLE_WORD, wanted.data(),
@@ -1197,7 +1227,7 @@ private:
     // The frame source's unread word and ready flag before run_for (FW-052's DOUT): the word when it changed, the
     // flag when it changed or after a read consumed the word inside Renode.
     void apply_frame(const PinInputs& inputs) {
-        if (!source_address_.has_value()) {
+        if (!has_source_) {
             for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
                 if (inputs.frame_ready.at(channel) != 0U) {
                     fail("frame channel " + std::to_string(channel) +
@@ -1206,19 +1236,19 @@ private:
             }
             return;
         }
-        const std::size_t channel = config_.frame_source->channel;
+        const std::size_t channel = source_channel_;
         const std::uint32_t word = static_cast<std::uint32_t>(inputs.frame_word.at(channel)) & source_word_mask;
         std::uint32_t ready = 0;
         if (inputs.frame_ready.at(channel) != 0U) {
             ready = 1;
         }
         if (source_word_ != word) {
-            check(renode_sysbus_write(sysbus_, *source_address_ + source_word, AW_DOUBLE_WORD, &word, 1),
+            check(renode_sysbus_write(sysbus_, source_base_ + source_word, AW_DOUBLE_WORD, &word, 1),
                   "frame source word write");
             source_word_ = word;
         }
         if (source_ready_ != ready || source_read_) {
-            check(renode_sysbus_write(sysbus_, *source_address_ + source_ready, AW_DOUBLE_WORD, &ready, 1),
+            check(renode_sysbus_write(sysbus_, source_base_ + source_ready, AW_DOUBLE_WORD, &ready, 1),
                   "frame source ready write");
             source_ready_ = ready;
             source_read_ = false;
@@ -1228,11 +1258,11 @@ private:
     // The I2C target's log after run_for, cleared once read: the firmware's writes and reads in order (route 2).
     std::vector<pins::BusLogEntry> read_bus_log() {
         std::vector<pins::BusLogEntry> entries;
-        if (!target_address_.has_value()) {
+        if (!has_target_) {
             return entries;
         }
         std::array<std::uint32_t, 2> header{};
-        check(renode_sysbus_read(sysbus_, *target_address_ + target_log, AW_DOUBLE_WORD, header.data(),
+        check(renode_sysbus_read(sysbus_, target_base_ + target_log, AW_DOUBLE_WORD, header.data(),
                                  static_cast<std::uint32_t>(header.size())),
               "I2C target log read");
         if (header[1] != 0U || header[0] > target_log_capacity) {
@@ -1243,16 +1273,16 @@ private:
             return entries;
         }
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(header[0]) * target_log_entry_bytes);
-        check(renode_sysbus_read(sysbus_, *target_address_ + target_log_entries, AW_DOUBLE_WORD, bytes.data(),
+        check(renode_sysbus_read(sysbus_, target_base_ + target_log_entries, AW_DOUBLE_WORD, bytes.data(),
                                  static_cast<std::uint32_t>(bytes.size() / 4U)),
               "I2C target log read");
         const std::uint32_t zero = 0;
-        check(renode_sysbus_write(sysbus_, *target_address_ + target_log, AW_DOUBLE_WORD, &zero, 1),
+        check(renode_sysbus_write(sysbus_, target_base_ + target_log, AW_DOUBLE_WORD, &zero, 1),
               "I2C target log clear");
         for (std::size_t index = 0; index < header[0]; ++index) {
             const std::uint8_t* entry = bytes.data() + (index * target_log_entry_bytes);
             pins::BusLogEntry out;
-            out.bus = config_.bus_target->bus;
+            out.bus = target_bus_;
             out.device = entry[0];
             out.reg = entry[1];
             out.count = entry[2];
@@ -1272,14 +1302,14 @@ private:
     // to the signal layer as that period's frame_read code.
     std::optional<std::uint8_t> read_frame_log() {
         std::optional<std::uint8_t> code;
-        if (!source_address_.has_value()) {
+        if (!has_source_) {
             return code;
         }
         std::array<std::uint32_t, 2> header{};
-        check(renode_sysbus_read(sysbus_, *source_address_ + source_log_count, AW_DOUBLE_WORD, header.data(),
+        check(renode_sysbus_read(sysbus_, source_base_ + source_log_count, AW_DOUBLE_WORD, header.data(),
                                  static_cast<std::uint32_t>(header.size())),
               "frame source log read");
-        const std::size_t channel = config_.frame_source->channel;
+        const std::size_t channel = source_channel_;
         if (header[1] != 0U || header[0] > source_log_capacity) {
             fail("frame channel " + std::to_string(channel) + ": the HX711 frame source's log overflowed (more than " +
                  std::to_string(source_log_capacity) + " reads in one period)");
@@ -1288,11 +1318,11 @@ private:
             return code;
         }
         std::vector<std::uint32_t> words(header[0]);
-        check(renode_sysbus_read(sysbus_, *source_address_ + source_log_entries, AW_DOUBLE_WORD, words.data(),
+        check(renode_sysbus_read(sysbus_, source_base_ + source_log_entries, AW_DOUBLE_WORD, words.data(),
                                  static_cast<std::uint32_t>(words.size())),
               "frame source log read");
         const std::uint32_t zero = 0;
-        check(renode_sysbus_write(sysbus_, *source_address_ + source_log_count, AW_DOUBLE_WORD, &zero, 1),
+        check(renode_sysbus_write(sysbus_, source_base_ + source_log_count, AW_DOUBLE_WORD, &zero, 1),
               "frame source log clear");
         source_read_ = true;
         if (words.size() > 1) {
@@ -1569,6 +1599,9 @@ private:
         detail::Quadrature quadrature;
         bool redrive = true;  // after a reset, drive both lines to the phase before the next edge
         std::int64_t net = 0;  // counts applied since the last reset
+        // Channels bound to the B line alone (a design counting A and B edges apart): the x4 timer counts both, so
+        // their counts are driven on this encoder's lines too.
+        std::vector<std::size_t> partners;
     };
     struct AdcInput {
         std::size_t channel = 0;
@@ -1576,8 +1609,12 @@ private:
         std::int32_t index = 0;
     };
     std::vector<Encoder> encoders_;
-    std::optional<std::uint64_t> target_address_;
-    std::optional<std::uint64_t> source_address_;
+    bool has_target_ = false;
+    bool has_source_ = false;
+    std::uint64_t target_base_ = 0;
+    std::uint64_t source_base_ = 0;
+    std::uint8_t target_bus_ = 0;
+    std::size_t source_channel_ = 0;
     std::array<std::optional<TargetSlot>, target_slots> target_image_{};  // unset: the slot's model state unknown
     std::optional<std::uint32_t> source_word_;
     std::optional<std::uint32_t> source_ready_;
@@ -1654,7 +1691,23 @@ void check_config(const RenodeRuntimeConfig& config) {
         const auto handles = std::count_if(config.pins.begin(), config.pins.end(), [&entry](const RenodePinHandle& pin) {
             return pin.slot == entry.slot && pin.channel == entry.channel;
         });
-        if (entry.slot == PinSlot::counter_delta && handles != 2) {
+        const bool b_line_alone =
+            handles == 1 && std::any_of(config.pins.begin(), config.pins.end(), [&entry, &config](const RenodePinHandle& b) {
+                if (b.slot != PinSlot::counter_delta || b.channel == entry.channel) {
+                    return false;
+                }
+                const auto own = std::find_if(config.pins.begin(), config.pins.end(), [&entry](const RenodePinHandle& pin) {
+                    return pin.slot == entry.slot && pin.channel == entry.channel;
+                });
+                const auto lines = std::count_if(config.pins.begin(), config.pins.end(), [&b](const RenodePinHandle& pin) {
+                    return pin.slot == PinSlot::counter_delta && pin.channel == b.channel;
+                });
+                const auto last = std::find_if(config.pins.rbegin(), config.pins.rend(), [&b](const RenodePinHandle& pin) {
+                    return pin.slot == PinSlot::counter_delta && pin.channel == b.channel;
+                });
+                return lines == 2 && &*last == &b && b.peripheral == own->peripheral && b.index == own->index;
+            });
+        if (entry.slot == PinSlot::counter_delta && handles != 2 && !b_line_alone) {
             throw ControllerConfigError("emulated mode: signal " + entry.signal + " on counter_delta channel " +
                                         std::to_string(entry.channel) + " needs the encoder's A and B lines, " +
                                         std::to_string(handles) + " Renode handle(s) given");

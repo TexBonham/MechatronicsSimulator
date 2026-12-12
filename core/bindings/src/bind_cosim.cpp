@@ -20,6 +20,7 @@
 #include "mechsim/controller/controller_party.hpp"
 #include "mechsim/controller/controller_runtime.hpp"
 #include "mechsim/controller/native_controller_runtime.hpp"
+#include "mechsim/controller/renode_controller_runtime.hpp"
 #include "mechsim/kernel/coupling.hpp"
 #include "mechsim/kernel/cosim_kernel.hpp"
 #include "mechsim/kernel/kernel.hpp"
@@ -686,7 +687,8 @@ void bind_cosim(py::module_& m) {
         .def_readwrite("actuators", &signals::SignalLayerConfig::actuators)
         .def_readwrite("velocity_dofs", &signals::SignalLayerConfig::velocity_dofs)
         .def_readwrite("serial_devices", &signals::SignalLayerConfig::serial_devices)
-        .def_readwrite("frame_devices", &signals::SignalLayerConfig::frame_devices);
+        .def_readwrite("frame_devices", &signals::SignalLayerConfig::frame_devices)
+        .def_readwrite("serve_bus_images", &signals::SignalLayerConfig::serve_bus_images);
     py::class_<signals::SignalLayer, kernel::Party, py::smart_holder>(
         m, "SignalLayer", "The signal layer party (SIG-024); add components before registering it with a kernel.")
         .def(py::init<signals::SignalLayerConfig>(), py::arg("config"))
@@ -768,6 +770,61 @@ void bind_cosim(py::module_& m) {
         .def("frozen", &controller::NativeControllerRuntime::frozen)
         .def("held_in_reset", &controller::NativeControllerRuntime::held_in_reset)
         .def("supply_voltage", &controller::NativeControllerRuntime::supply_voltage);
+
+    // Emulated mode (ADR 0019): standard types only cross (CTL-017); on a host other than Linux every entry refuses.
+    m.def("renode_runtime_available", &controller::renode_runtime_available);
+    m.def("renode_lock_build", [](const std::filesystem::path& lock) { return controller::read_renode_lock(lock).build; },
+          py::arg("lock_file"));
+    m.def("repl_peripheral_address", &controller::repl_peripheral_address, py::arg("repl"), py::arg("peripheral"));
+    py::class_<controller::RenodePinHandle>(m, "RenodePinHandle")
+        .def(py::init<>())
+        .def_readwrite("slot", &controller::RenodePinHandle::slot)
+        .def_readwrite("channel", &controller::RenodePinHandle::channel)
+        .def_readwrite("peripheral", &controller::RenodePinHandle::peripheral)
+        .def_readwrite("index", &controller::RenodePinHandle::index);
+    py::class_<controller::RenodeBusTarget>(m, "RenodeBusTarget")
+        .def(py::init<>())
+        .def_readwrite("peripheral", &controller::RenodeBusTarget::peripheral)
+        .def_readwrite("bus", &controller::RenodeBusTarget::bus);
+    py::class_<controller::RenodeFrameSource>(m, "RenodeFrameSource")
+        .def(py::init<>())
+        .def_readwrite("peripheral", &controller::RenodeFrameSource::peripheral)
+        .def_readwrite("channel", &controller::RenodeFrameSource::channel);
+    using RenodeConfig = controller::RenodeRuntimeConfig;
+    py::class_<RenodeConfig>(m, "RenodeRuntimeConfig")
+        .def(py::init<>())
+        .def_readwrite("control_rate", &RenodeConfig::control_rate)
+        .def_readwrite("renode_path", &RenodeConfig::renode_path)
+        .def_readwrite("pinned_build", &RenodeConfig::pinned_build)
+        .def_readwrite("work_dir", &RenodeConfig::work_dir)
+        .def_readwrite("platform_description", &RenodeConfig::platform_description)
+        .def_readwrite("platform_overlay", &RenodeConfig::platform_overlay)
+        .def_readwrite("peripheral_models", &RenodeConfig::peripheral_models)
+        .def_readwrite("unregister_peripherals", &RenodeConfig::unregister_peripherals)
+        .def_readwrite("machine_name", &RenodeConfig::machine_name)
+        .def_readwrite("vector_table_offset", &RenodeConfig::vector_table_offset)
+        .def_readwrite("quantum_us", &RenodeConfig::quantum_us)
+        .def_readwrite("startup_limit_periods", &RenodeConfig::startup_limit_periods)
+        .def_readwrite("connect_timeout_s", &RenodeConfig::connect_timeout_s)
+        .def_readwrite("run_for_timeout_s", &RenodeConfig::run_for_timeout_s)
+        .def_readwrite("reply_timeout_s", &RenodeConfig::reply_timeout_s)
+        .def_readwrite("callback_timeout_s", &RenodeConfig::callback_timeout_s)
+        .def_readwrite("run_seed", &RenodeConfig::run_seed)
+        .def_readwrite("brownout_threshold_v", &RenodeConfig::brownout_threshold_v)
+        .def_readwrite("adc_resolution_bits", &RenodeConfig::adc_resolution_bits)
+        .def_readwrite("adc_reference_v", &RenodeConfig::adc_reference_v)
+        .def_readwrite("channels", &RenodeConfig::channels)
+        .def_readwrite("pins", &RenodeConfig::pins)
+        .def_readwrite("bus_target", &RenodeConfig::bus_target)
+        .def_readwrite("frame_source", &RenodeConfig::frame_source);
+    py::class_<controller::RenodeControllerRuntime, controller::ControllerRuntime, py::smart_holder>(
+        m, "RenodeControllerRuntime", "The target build on Renode in lockstep (CTL-008, ADR 0019).")
+        .def(py::init<RenodeConfig>(), py::arg("config"))
+        .def("session_dir", &controller::RenodeControllerRuntime::session_dir)
+        .def("periods_run", &controller::RenodeControllerRuntime::periods_run)
+        .def("firmware_ticks", &controller::RenodeControllerRuntime::firmware_ticks)
+        .def("renode_pid", &controller::RenodeControllerRuntime::renode_pid)
+        .def("log_tail", &controller::RenodeControllerRuntime::log_tail);
 }
 
 }  // namespace mechsim::bindings

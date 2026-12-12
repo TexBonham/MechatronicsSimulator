@@ -63,6 +63,7 @@ from mechsim.testing.driver import (
     IntegrityResults,
     MaterialOverridesRecord,
     MemberSection,
+    RenodeRunSettings,
     RunConfig,
     RunMetadata,
     RunReport,
@@ -493,6 +494,22 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         physics_substeps=case.physics.substeps,
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
+        renode=_renode_settings(case),
+    )
+
+
+def _renode_settings(case: Case) -> RenodeRunSettings | None:
+    if case.controller_mode != "emulated":
+        return None
+    renode = case.controller.renode
+    return RenodeRunSettings(
+        path=renode.path,
+        quantum=renode.quantum,
+        startup_limit=renode.startup_limit,
+        connect_timeout=renode.connect_timeout,
+        run_for_timeout=renode.run_for_timeout,
+        reply_timeout=renode.reply_timeout,
+        callback_timeout=renode.callback_timeout,
     )
 
 
