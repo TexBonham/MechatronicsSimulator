@@ -25,13 +25,16 @@ platform file's notice at the licence gate; no SVD vendored (none ships with Ren
 notice) against the root "Chip" row. For the owner: the
 writer reports ADR 0019's step window arithmetic is wrong (W at least 2T/10, a burst of at least 40 kHz, not 27 kHz);
 the harness refused the writer's report file `report-r1-feasibility.md`, which two R1 files cite; the coordinator
-asked the owner before filing it on the writer's behalf. Landing 1 of round 7 (`wip/07-land1` 7ce8457 = round head + R1): local firmware host 103 of 103, `stm32h7` build
-clean, traceability and imports clean; CI running. Coordinator's lesson: resuming an agent on a long transcript cost
+asked the owner before filing it on the writer's behalf. Landing 1 of round 7 (`wip/07-land1` = round head + R1): CI red on 7ce8457 (ruff: four stub reasons over 120
+characters; the coordinator's local check skipped lint), fixed on the integration head (4cca5e2), CI rerunning.
+Coordinator's lesson: every landing's local check runs ruff, format, mypy, imports and traceability, whatever the
+brief touched. Coordinator's lesson: resuming an agent on a long transcript cost
 358K for 13 calls (R1's fix) and 203K for 4 (its re-review), against medians of 40K and 44K: above about 80 calls, a
 fix round gets a fresh spawn with a written handoff. E12b: fix round 4 (238a815 merge of the round 6 head, d37299c the owner's bounds; 287K) reviewed by a fresh Fable
 reviewer (238K): accept with fixes, two majors in fix round 3 (a false two-cycle declared after the correction; U19
 cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minors. Fix round 5 (fresh writer,
-`m4-e12b-fix5.md`) in flight. Found and sized by the review, for E12c's approximation lines and the owner: the DEFAULT
+`m4-e12b-fix5.md`, b5613bd, 217K): the history reset, a counter of passes after the correction, U19's plate 18
+(fails with fix round 3's re-read removed: -1.405e-2 N), the minors; re-review fresh and narrow (cap 20). Found and sized by the review, for E12c's approximation lines and the owner: the DEFAULT
 tier's first-order contact activation gives a one-step energy rise on entry (points entering during a step carry
 no force that step; at most w K_n (h u)^2 / 2 per point, K_n h^2 / m_eff of the approach energy: 3.86 of
 K_n delta^2 / 2 on a 0.05 kg flush landing, none at 0.5 kg or at 0.25 ms; with the gantry's K_n 1e5 N/m and 1 ms it

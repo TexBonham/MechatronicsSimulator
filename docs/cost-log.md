@@ -22,3 +22,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b fix 5 brief (`round-07/m4-e12b-fix5.md`) | inline | ~10K | fresh writer per the resume lesson |
 | 2026-12-12 | K2 buses, board interface 3.0, native shim (`m4-k2.md`; 05a7c2c, c19ae4f) | module-writer | 381K | 120 calls; cap reached, handoff to K2b |
 | 2026-12-12 | K2b brief (`round-07/m4-k2b.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | E12b fix round 5 (`m4-e12b-fix5.md`, b5613bd) | module-writer (fresh) | 217K | 56 calls |
+| 2026-12-12 | Landing 1 (round 7): R1's stub file lint fix on the integration head | inline | ~5K | |
