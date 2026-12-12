@@ -531,9 +531,9 @@ private:
     [[nodiscard]] std::vector<TierPoint> tier_points(double t, const Eigen::VectorXd& q) const;
     // The tier's drag tangent (brief M4-E12b2 Part A): adds k J^T u_hat u_hat^T J per body and rope segment to D.
     void add_drag_tangent(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
-    // The tier's rope classes (brief M4-E12b2 Part B): a segment is smooth when taut at the step's start, in the
-    // taut set step() read from the end (rope_set_) and not held; every other segment is a unilateral row. Held: a
-    // segment smooth in an earlier solve from the same start that ended slack stays a row for the rest of the step.
+    // The tier's rope classes (brief M4-E12b2 Part B, M4-E12b2-fix): a segment taut at the step's start is smooth, a
+    // slack one carries nothing; a segment whose state in the taut set step() read from the end (rope_set_) differs
+    // from its start state is InvalidConfigError naming the rope, the segment and the time.
     void tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
     void tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     // The tier's carried-joint terms (brief M4-E12b2 Part D): the lever-rule share's derivative in q through s in K,
@@ -543,14 +543,7 @@ private:
     [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
                                                   double moment) const;
     [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
-    mutable double tier_rope_time_ = 0.0;
-    mutable Eigen::VectorXd tier_rope_q_;
-    mutable Eigen::VectorXd tier_rope_v_;
-    mutable std::vector<std::vector<std::uint8_t>> tier_rope_start_;
-    mutable std::vector<std::vector<std::uint8_t>> tier_rope_held_;
     mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
-    // The previous step's start and the classes of its last solve, kept when a new start resets the above.
-    mutable std::vector<std::vector<std::uint8_t>> tier_rope_previous_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;
     mutable std::vector<ContactOutput> tier_contacts_;

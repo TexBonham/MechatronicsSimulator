@@ -86,11 +86,12 @@ step whose accepted set has an active row takes one more `evaluate_forces` at th
 solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
 E12b-fix3: `factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
 is read again after the correction and a changed set continues the loop (later passes corrected), same cap.
-E12b2: ropes (`tier_rope_classes`: smooth = taut at the start, in step()'s end set and not held; every other segment a
-row g = -n^T (J_b - J_a), c = 1 / (h^2 k), b = (d - l) / h, key 5 << 40 + (r << 20) + s; `tier_evaluate` swaps the
-smooth set into the mutable `rope_set_` around evaluate); any revisited set closes a cycle (history since the reset);
-an empty set is the smooth step; a class change at a step's start (`smooth_class_changed`) takes the start rule's a
-(`StepHealth::class_changes`, not a restart).
+E12b2: ropes (`tier_rope_classes`: a segment taut at the start is smooth, a slack one carries nothing; a segment whose
+state in step()'s end set differs from its start is `InvalidConfigError` naming rope, segment, direction and the step's
+start time (brief M4-E12b2-fix, ADR 0017's rule: rope transitions stay on the default tier; diagnosis in the spec);
+`tier_evaluate` swaps the smooth set into the mutable `rope_set_` around evaluate); any revisited set closes a cycle
+(history since the reset); an empty set is the smooth step; a class change at a step's start (`smooth_class_changed`:
+E10's stop row that acted) takes the start rule's a (`StepHealth::class_changes`, not a restart).
 E12b2 Part C, E10's loss: the re-solve's stop rows are one-sided rigid rows s e_shaft, key 6 << 40 + r, with the cap
 `UnilateralRows::upper` = L h (empty `upper`: no caps); a row past its cap is a fixed impulse (`Factors::capped`: y =
 upper in the Schur complement, out of P), back to holding its rate when c upper + u > b; capped keys enter the set as

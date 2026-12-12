@@ -599,11 +599,10 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             }
         }
         start_ = start;
-        // Brief M4-E12b2: an element that changed class at this step's start (a rope segment between the smooth
-        // class and a row) is a force jump the carried a does not hold, and the end velocity takes (1 - gamma) h of
-        // a stale a; on a light rope node that is the segment's tension over the node's mass. The step then takes the
-        // start rule's a and lambda (filtered: never raising energy, oracle 8), not counted as a restart: the state
-        // is the last step's end and a transition step is first order (its rows are backward Euler) in any case.
+        // Brief M4-E12b2: an element that changed class at this step's start (E10's stop row that acted in the last
+        // step's accepted solve, Part C) is a force jump the carried a does not hold, and the end velocity takes (1 -
+        // gamma) h of a stale a. The step then takes the start rule's a and lambda (filtered: never raising energy,
+        // oracle 8), not counted as a restart: the state is the last step's end.
         Carried carried = start;
         if (!start.fresh && provider.smooth_class_changed(state)) {
             carried = start_rule();

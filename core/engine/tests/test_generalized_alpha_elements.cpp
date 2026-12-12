@@ -101,10 +101,10 @@ double rope_energy(const MultibodyProvider& provider, const State& state, const 
     return energy;
 }
 
-// A 1 kg load on a Translation joint hung from a world anchor 2 m up by an undamped rope of rest length 1 m (mass
-// ratio 0.01, N segments), released at rest with the rope slack by `drop` (nodes straight along the shortened line),
-// axial x = omega_axial h, omega_axial^2 = EA / (L M).
-MultibodyModel rope_drop(int segments, double x, double drop) {
+// A 1 kg load on a Translation joint hung from a world anchor 2 m up by a rope of rest length 1 m (N segments, mass
+// per length 0.01 kg/m unless given, undamped unless given), released with the rope slack by `drop` (nodes straight
+// along the shortened line), axial x = omega_axial h, omega_axial^2 = EA / (L M).
+MultibodyModel rope_drop(int segments, double x, double drop, double mass_per_length = 0.01, double damping = 0.0) {
     MultibodyModel model;
     model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
     const Eigen::Vector3d anchor(0.0, 0.0, 2.0);
@@ -116,10 +116,61 @@ MultibodyModel rope_drop(int segments, double x, double drop) {
     rope.to_body = bob;
     rope.segments = segments;
     rope.axial_rigidity = (x / h) * (x / h);
-    rope.mass_per_length = 0.01;
+    rope.mass_per_length = mass_per_length;
+    rope.damping = damping;
     rope.rest_length = 1.0;
     static_cast<void>(add_rope(model, rope, anchor, load));
     return model;
+}
+
+// The stretch d - l of segment s of rope 0 at the state (l = rest / N).
+double segment_stretch(const MultibodyProvider& provider, const State& state, Eigen::Index segment) {
+    const Rope& rope = provider.model().ropes[0];
+    const std::vector<BodyOutput> bodies = provider.body_states(state.q, state.v);
+    const auto point = [&](Eigen::Index i) {
+        if (i == 0) {
+            return rope.from_point;
+        }
+        if (i == rope.segments) {
+            return body_point(bodies[static_cast<std::size_t>(rope.to_body)], rope.to_point);
+        }
+        return body_point(bodies[static_cast<std::size_t>(rope.nodes[static_cast<std::size_t>(i - 1)])],
+                          Eigen::Vector3d::Zero());
+    };
+    return (point(segment + 1) - point(segment)).norm() - (rope.rest_length / rope.segments);
+}
+
+// One run of a rope case on the tier until it ends: the step it ended at (-1: it did not), the error's time and cause,
+// the state it left (unchanged by the failed step) and the largest rise of the energy above E_0 before it.
+struct TierRopeRun {
+    int failed_at = -1;
+    double time = 0.0;
+    std::string cause;
+    State state;
+    double e0 = 0.0;
+    double rise = 0.0;
+};
+
+TierRopeRun run_rope_on_tier(const MultibodyModel& model, double vx, int steps) {
+    MultibodyProvider provider(model);
+    const std::unique_ptr<Integrator> tier = make_integrator(tier_config(), provider);
+    TierRopeRun run;
+    run.state = State{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    run.state.v[provider.velocity_offset(model.ropes[0].to_body)] = vx;
+    const std::vector<double> rest{1.0};
+    run.e0 = rope_energy(provider, run.state, rest);
+    for (int n = 0; n < steps; ++n) {
+        try {
+            provider.step(*tier, run.state);
+        } catch (const InvalidConfigError& error) {
+            run.failed_at = n;
+            run.time = error.time();
+            run.cause = error.cause();
+            return run;
+        }
+        run.rise = std::max(run.rise, rope_energy(provider, run.state, rest) - run.e0);
+    }
+    return run;
 }
 
 State free_start(const MultibodyProvider& provider, const Eigen::Vector3d& velocity) {
@@ -237,53 +288,88 @@ TEST_CASE("tier drag A3: drag only removes energy on a fall", "[ENG-053][ENG-055
 
 // ===== Part B: ropes =======================================================
 
-TEST_CASE("tier rope B1: a load dropped onto a rope never rises above E_0 (ADR 0017 reference oracle 7, the gate)",
+TEST_CASE("tier rope B1: a rope segment changing class ends the run on the tier, named (ADR 0017's rule)",
           "[ENG-047][ENG-055]") {
-    // Slack to taut and back, one segment and the default chain, undamped. The transition is a row with backward
-    // Euler's spring alone (dissipative: the row's work over the step is -(k / 2)(h u)^2 below the spring energy it
-    // stores); taut at both ends a segment is a linear spring in the smooth class (the drop is vertical: no geometric
-    // stiffness acts), where generalized-alpha at rho_inf 0.5 never gains energy; free fall is exact. So the total
-    // energy never exceeds E_0: rise 1e-9 of E_0 (ADR item 7).
+    // Brief M4-E12b2-fix, B1: an oblique slack-to-taut transition blew up on the tier without an error (N 8, EA 1e6,
+    // 1 cm slack, 0.5 m/s across: 2.0e12 J from E_0 10.17 J). The axial mode of a light node is unresolved (x of order
+    // 100), the tier damps it by rho_inf 0.5 a step with alternating sign, so segments change class step after step,
+    // and a node that turns within a step lengthens its segment by |Delta_perp|^2 / (2 d) beyond any linearisation at
+    // the start (a row's frozen direction, the smooth class's tangent); backward Euler's 1 / (1 + x^2) removes that on
+    // the default tier, the tier's 0.5 does not. Not fixed within the brief: ADR 0017's own rule holds instead, rope-
+    // transition cases stay on the default tier. Asserted on the tier: the free fall before the first taut step is
+    // exact (rise above E_0 at most 1e-9 of E_0, ADR item 7's bound, met up to the error), then the run ends with
+    // InvalidConfigError at the step whose end set differs from its start, its time that step's start (the state left
+    // unchanged), its cause naming rope 0 and a segment slack there, "from slack to taut". The default tier runs each
+    // case to its end (printed for the report; ENG-047's rule, no bound asserted here).
+    struct Case {
+        int segments;
+        double x;
+        double drop;
+        double vx;
+        double mass_per_length;
+        double damping;
+        int steps;
+    };
+    std::vector<Case> cases;
     for (const int segments : {1, Rope::default_segments}) {
         for (const double x : {0.1, 1.0, 10.0, 100.0}) {
             for (const double drop : {1e-4, 1e-2, 0.1}) {
-                MultibodyProvider provider(rope_drop(segments, x, drop));
-                const std::unique_ptr<Integrator> tier = make_integrator(tier_config(), provider);
-                State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-                const std::vector<double> rest{1.0};
-                const double e0 = rope_energy(provider, state, rest);
-                double rise = 0.0;
-                int taut_steps = 0;
-                int slack_after_taut = 0;
-                int rows = 0;
-                for (int n = 0; n < 500; ++n) {
-                    const StepHealth health = provider.step(*tier, state);
-                    rise = std::max(rise, rope_energy(provider, state, rest) - e0);
-                    if (provider.outputs().ropes[0].load_end_tension > 0.0) {
-                        ++taut_steps;
-                    } else if (taut_steps > 0) {
-                        ++slack_after_taut;
-                    }
-                    if (health.unilateral_passes > 0) {
-                        ++rows;
-                    }
-                }
-                std::printf("B1 N %d x %g drop %g m: E_0 %.6f J, largest rise %.3e (%.3e of E_0), taut steps %d, slack "
-                            "after taut %d, steps with a row %d\n",
-                            segments, x, drop, e0, rise, rise / e0, taut_steps, slack_after_taut, rows);
-                CHECK(rise <= 1e-9 * e0);
-                CHECK(taut_steps > 0);
+                cases.push_back(Case{segments, x, drop, 0.0, 0.01, 0.0, 500});
             }
         }
     }
+    // The oblique cases (EA 1e6 is x = 1 at 1 ms for L 1 m, M 1 kg): 1 cm slack at 0.05 and 0.5 m/s across, 5 cm at
+    // 2 m/s, and a damped rope (N 4, 0.05 kg/m, 2000 N s/m), 2 s each.
+    cases.push_back(Case{Rope::default_segments, 1.0, 0.01, 0.05, 0.01, 0.0, 2000});
+    cases.push_back(Case{Rope::default_segments, 1.0, 0.01, 0.5, 0.01, 0.0, 2000});
+    cases.push_back(Case{Rope::default_segments, 1.0, 0.05, 2.0, 0.01, 0.0, 2000});
+    cases.push_back(Case{4, 1.0, 0.01, 0.5, 0.05, 2000.0, 2000});
+    for (const Case& c : cases) {
+        const MultibodyModel model = rope_drop(c.segments, c.x, c.drop, c.mass_per_length, c.damping);
+        const TierRopeRun run = run_rope_on_tier(model, c.vx, c.steps);
+        CAPTURE(c.segments, c.x, c.drop, c.vx, c.damping, run.cause);
+        REQUIRE(run.failed_at > 0);
+        CHECK(run.time == run.state.t);
+        CHECK(run.rise <= 1e-9 * run.e0);
+        const std::string named = "rope 0 segment ";
+        const std::size_t at = run.cause.find(named);
+        REQUIRE(at != std::string::npos);
+        const Eigen::Index segment = std::stol(run.cause.substr(at + named.size()));
+        MultibodyProvider shape(model);
+        CHECK(segment_stretch(shape, run.state, segment) < 0.0);
+        CHECK(run.cause.find("from slack to taut") != std::string::npos);
+
+        MultibodyProvider reference(model);
+        const std::unique_ptr<Integrator> fallback = make_integrator(default_config(), reference);
+        State state{reference.neutral_positions(), Eigen::VectorXd::Zero(reference.velocity_size()), 0.0};
+        state.v[reference.velocity_offset(model.ropes[0].to_body)] = c.vx;
+        const std::vector<double> rest{1.0};
+        const double e0 = rope_energy(reference, state, rest);
+        double rise = 0.0;
+        int first_taut = -1;
+        for (int n = 0; n < c.steps; ++n) {
+            reference.step(*fallback, state);
+            rise = std::max(rise, rope_energy(reference, state, rest) - e0);
+            if (first_taut < 0 && reference.outputs().ropes[0].max_tension > 0.0) {
+                first_taut = n;
+            }
+        }
+        std::printf("B1 N %d x %g drop %g m vx %g m/s damping %g: tier ends at step %d (t %.3f s, rope 0 segment %ld, "
+                    "rise before %.3e of E_0); default tier first taut at step %d, rise above E_0 %.3e of E_0 over %d "
+                    "steps\n",
+                    c.segments, c.x, c.drop, c.vx, c.damping, run.failed_at, run.time, static_cast<long>(segment),
+                    run.rise / run.e0, first_taut, rise / e0, c.steps);
+    }
 }
 
-TEST_CASE("tier rope B4: a snap mid-swing and a length change run on without a restart", "[ENG-034][ENG-047][ENG-055]") {
-    // ADR 0017 Mid-run changes: a and lambda are carried through the snap (the removed segment carries no
-    // multiplier: rope rows' impulses are per step) and through a winch's rest-length change. After the snap the bob
-    // flies free (gravity alone: exact on the tier) and the remnant chain hangs from the anchor; the rope's damper and
-    // the rows only remove energy, so E after the snap never exceeds E before it (the released bob counted); the snapped
-    // segment's stored spring energy is lost with it. Round-off 1e-9 of E.
+TEST_CASE("tier rope B4: a snap mid-swing ends the run at the remnant's recoil; a winch on a taut rope runs on",
+          "[ENG-034][ENG-047][ENG-055]") {
+    // ADR 0017 Mid-run changes: a and lambda are carried through the snap (no restart) and through a winch's
+    // rest-length change. After the snap the bob flies free (gravity alone: exact on the tier) and the remnant chain,
+    // released from its tension, recoils: its segments go from taut to slack, a rope transition the tier does not carry
+    // (B1, brief M4-E12b2-fix), so the run ends with InvalidConfigError naming rope 0 and a segment taut at the failed
+    // step's start, "from taut to slack". Up to it the energy after the snap never exceeds that at the snap step's end
+    // (the released bob counted, the snapped segment's spring gone with it): round-off 1e-9 of E.
     mechsim::engine::test::RopePendulum p = mechsim::engine::test::rope_pendulum(4, 1.0, 0.01, 0.3, 0.0);
     p.model.ropes[0].breaking_tension = 1.05 * g * (p.bob_mass + p.rope_mass);
     MultibodyProvider provider(p.model);
@@ -292,9 +378,19 @@ TEST_CASE("tier rope B4: a snap mid-swing and a length change run on without a r
     const std::vector<double> rest{1.0};
     double before = rope_energy(provider, state, rest);
     int snapped_at = -1;
+    int failed_at = -1;
+    std::string cause;
     double largest = 0.0;
     for (int n = 0; n < 1500; ++n) {
-        const StepHealth health = provider.step(tier, state);
+        StepHealth health;
+        try {
+            health = provider.step(tier, state);
+        } catch (const InvalidConfigError& error) {
+            failed_at = n;
+            cause = error.cause();
+            CHECK(error.time() == state.t);
+            break;
+        }
         CHECK(health.scheme_restarts == 0);
         const double energy = rope_energy(provider, state, rest);
         if (snapped_at < 0 && !provider.rope_attached(0)) {
@@ -306,33 +402,69 @@ TEST_CASE("tier rope B4: a snap mid-swing and a length change run on without a r
             largest = std::max(largest, energy - before);
         }
     }
-    std::printf("B4 snap at step %d (t %.3f s): energy rise after it %.3e J on %.6f J; starts %d\n", snapped_at,
-                0.001 * snapped_at, largest, before, tier.starts());
+    std::printf("B4 snap at step %d (t %.3f s), the run ends at step %d (%s): energy rise after the snap %.3e J on %.6f "
+                "J; starts %d\n",
+                snapped_at, 0.001 * snapped_at, failed_at, cause.c_str(), largest, before, tier.starts());
     REQUIRE(snapped_at > 0);
+    REQUIRE(failed_at > snapped_at);
+    CAPTURE(cause);
+    const std::string named = "rope 0 segment ";
+    const std::size_t at = cause.find(named);
+    REQUIRE(at != std::string::npos);
+    const Eigen::Index segment = std::stol(cause.substr(at + named.size()));
+    CHECK(segment < p.model.ropes[0].segments - 1);
+    CHECK(segment_stretch(provider, state, segment) >= 0.0);
+    CHECK(cause.find("from taut to slack") != std::string::npos);
     CHECK(largest <= 1e-9 * std::abs(before));
     CHECK(tier.starts() == 1);
     CHECK(tier.restarts() == 0);
 
-    const mechsim::engine::test::RopePendulum winch = mechsim::engine::test::rope_pendulum(4, 1.0, 0.01, 0.3, 0.0);
-    MultibodyProvider paid(winch.model);
-    GeneralizedAlpha second(tier_config());
-    State swing{paid.neutral_positions(), Eigen::VectorXd::Zero(paid.velocity_size()), 0.0};
-    for (int n = 0; n < 1000; ++n) {
-        if (n == 400) {
-            paid.set_rope_rest_length(0, 1.05);
+    // A winch's rest-length change on a taut rope runs on (a and lambda carried, no restart) while every segment stays
+    // taut: paying out 2e-6 m at 0.4 s, below the smallest stretch along the swing (the turning points' tension (M +
+    // m_r) g cos 0.3 = 9.4 N over EA 1e6 N on 1 m: 9.4e-6 m; the sudden change at most doubles its own 2e-6 m in the
+    // axial response). Paying out 5 cm at once slackens the rope and the load falls: its return to taut is a class
+    // change, so that run ends with the error, "from slack to taut", after the payout.
+    for (const double payout : {2e-6, 0.05}) {
+        const mechsim::engine::test::RopePendulum winch = mechsim::engine::test::rope_pendulum(4, 1.0, 0.01, 0.3, 0.0);
+        MultibodyProvider paid(winch.model);
+        GeneralizedAlpha second(tier_config());
+        State swing{paid.neutral_positions(), Eigen::VectorXd::Zero(paid.velocity_size()), 0.0};
+        int ended = -1;
+        std::string why;
+        for (int n = 0; n < 1000; ++n) {
+            if (n == 400) {
+                paid.set_rope_rest_length(0, 1.0 + payout);
+            }
+            StepHealth health;
+            try {
+                health = paid.step(second, swing);
+            } catch (const InvalidConfigError& error) {
+                ended = n;
+                why = error.cause();
+                break;
+            }
+            CHECK(health.scheme_restarts == 0);
         }
-        const StepHealth health = paid.step(second, swing);
-        CHECK(health.scheme_restarts == 0);
+        std::printf("B4 winch paying out %g m at 0.4 s: %s at step %d\n", payout, why.c_str(), ended);
+        CHECK(second.starts() == 1);
+        if (payout < 1e-3) {
+            CHECK(ended < 0);
+            CHECK(paid.outputs().ropes[0].rest_length == 1.0 + payout);
+            CHECK(paid.outputs().ropes[0].load_end_tension > 0.0);
+        } else {
+            CHECK(ended > 400);
+            CHECK(why.find("from slack to taut") != std::string::npos);
+        }
     }
-    CHECK(second.starts() == 1);
-    CHECK(paid.outputs().ropes[0].rest_length == 1.05);
-    CHECK(paid.outputs().ropes[0].load_end_tension > 0.0);
 }
 
 TEST_CASE("tier rope B5: a rope case twice is bit-identical", "[ENG-047][ENG-055]") {
+    // The taut pendulum swing (carried on the tier) 300 steps twice, and B1's chain at x 10, 1e-2 m twice up to the
+    // error that ends it (the same step, the same state).
     std::vector<State> runs;
     for (int run = 0; run < 2; ++run) {
-        MultibodyProvider provider(rope_drop(Rope::default_segments, 10.0, 1e-2));
+        const mechsim::engine::test::RopePendulum swing = mechsim::engine::test::rope_pendulum(4, 1.0, 0.05, 0.3, 0.0);
+        MultibodyProvider provider(swing.model);
         GeneralizedAlpha tier(tier_config());
         State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
         for (int n = 0; n < 300; ++n) {
@@ -343,6 +475,13 @@ TEST_CASE("tier rope B5: a rope case twice is bit-identical", "[ENG-047][ENG-055
     CHECK(runs[0].q == runs[1].q);
     CHECK(runs[0].v == runs[1].v);
     CHECK(runs[0].t == runs[1].t);
+    const TierRopeRun first = run_rope_on_tier(rope_drop(Rope::default_segments, 10.0, 1e-2), 0.0, 300);
+    const TierRopeRun second = run_rope_on_tier(rope_drop(Rope::default_segments, 10.0, 1e-2), 0.0, 300);
+    REQUIRE(first.failed_at > 0);
+    CHECK(first.failed_at == second.failed_at);
+    CHECK(first.cause == second.cause);
+    CHECK(first.state.q == second.state.q);
+    CHECK(first.state.v == second.state.v);
 }
 
 // ===== Oracle 8: the default tier's bit identity ===========================

@@ -3636,7 +3636,6 @@ constexpr std::int64_t tier_limit_key = std::int64_t{1} << 40;
 constexpr std::int64_t tier_lock_key = std::int64_t{2} << 40;
 constexpr std::int64_t tier_friction_key = std::int64_t{3} << 40;
 constexpr std::int64_t tier_contact_key = std::int64_t{4} << 40;
-constexpr std::int64_t tier_rope_key = std::int64_t{5} << 40;
 constexpr std::int64_t tier_loss_key = std::int64_t{6} << 40;
 
 // Rows are written into storage sized for the step's largest count (reserve_rows) and trimmed once (trim_rows): no
@@ -3737,93 +3736,58 @@ void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, cons
     add_carried_tier_terms(q, v, terms, true);
 }
 
-// Ropes on the tier (brief M4-E12b2 Part B, ADR 0017 "Rope taut set on the tier"). A segment taut at both the start
-// and the end of the step is smooth: its law's force at each evaluation point, its stiffness k n n^T + (T / d)(I -
-// n n^T) and damper in K and D, so the swing through the geometric stiffness keeps second order. A segment whose state
-// differs between start and end is a unilateral row with ENG-047's in-step rule, the spring alone from rest length:
-// row g = -n^T (J_b - J_a) at the start pose (the shortening rate; B = I there), impulse y = h T_end >= 0 with T_end =
-// k (e - h u), e = d - l the start stretch and u = g v_{n+1}, so c = 1 / (h^2 k), b = e / h (a contact point without
-// its damper); backward Euler along the row (the coupled solve's P), so the transition is first order and L-stable
-// at the step's end, and joined only while the end stretch e - h u is positive. The end of the step is read twice:
-// step() re-solves with the taut set read from the end until two agree (its loop, its cap: the smooth class),
-// the coupled solve's active set settles the rows within each solve (two equal sets, ruling 89's two-cycle hold,
-// the cap). A segment smooth in a solve that ended slack is held as a row for the rest of the step: a row that
-// then ends taut would put it back in the smooth class, where it ended slack, a two-cycle of step()'s loop (the
-// tier's smooth force on a taut start, alpha_f of it explicit, can overshoot zero stretch where the spring alone
-// from the same start does not); held, it ends where its row ends and the next read agrees. The row's impulse never
-// enters a (as every row's); energy across a transition: the row is backward Euler's spring, dissipative, and a
-// segment entering the smooth class at a step's start is a force jump for the carried a (the spec's force jump).
+// Ropes on the tier (brief M4-E12b2 Part B, ADR 0017 "Rope taut set on the tier"; brief M4-E12b2-fix). A segment
+// taut at the step's start is smooth: its law's force at each evaluation point, its stiffness k n n^T + (T / d)(I -
+// n n^T) and damper in K and D, so the swing through the geometric stiffness keeps second order. A slack segment
+// carries nothing. A segment whose taut state in the set step() read from the end (rope_set_) differs from its state
+// at the start changes class within the step, and the tier does not carry that: the run ends with an error naming
+// the rope, the segment and the step's start time (invariant 7; ADR 0017's own rule, "until it passes, rope-transition
+// cases stay on the default tier"). Why (brief M4-E12b2-fix, B1): an oblique slack-to-taut transition on a light node
+// rings the unresolved axial mode (x = omega h of order 100 per node) at the tier's high-frequency radius rho_inf per
+// step, sign alternating, so segments change class step after step; a row frozen at the start direction misses the
+// lengthening of a node that turns, |Delta_perp|^2 / (2 d), and the smooth class's single linearisation misses k
+// |Delta_perp|^2 / (2 d) of force; the energy each injects outgrows the damping and the run blows up silently. Backward
+// Euler's 1 / (1 + x^2) removes the same misses on the default tier.
 void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const {
     if (model_.ropes.empty()) {
         tier_rope_smooth_.clear();
         return;
     }
-    const bool same = t == tier_rope_time_ && tier_rope_q_.size() == q.size() && tier_rope_v_.size() == v.size() &&
-                      (tier_rope_q_.array() == q.array()).all() && (tier_rope_v_.array() == v.array()).all() &&
-                      tier_rope_smooth_.size() == model_.ropes.size();
-    if (!same) {
-        tier_rope_previous_ = tier_rope_smooth_;
-        tier_rope_time_ = t;
-        tier_rope_q_ = q;
-        tier_rope_v_ = v;
-        tier_rope_start_ = rope_length_set(q, v);
-        tier_rope_held_.clear();
-        for (const std::vector<std::uint8_t>& rope : tier_rope_start_) {
-            tier_rope_held_.emplace_back(rope.size(), 0);
-        }
-        tier_rope_smooth_.clear();
+    tier_rope_smooth_ = rope_length_set(q, v);
+    if (!rope_set_active_ || rope_set_.size() != tier_rope_smooth_.size()) {
+        return;
     }
-    std::vector<std::vector<std::uint8_t>> guess = tier_rope_start_;
-    if (rope_set_active_ && rope_set_.size() == tier_rope_start_.size()) {
-        guess = rope_set_;
-    }
-    for (std::size_t r = 0; r < tier_rope_start_.size(); ++r) {
-        for (std::size_t s = 0; s < tier_rope_start_[r].size(); ++s) {
-            if (same && tier_rope_smooth_[r][s] != 0 && guess[r][s] == 0) {
-                tier_rope_held_[r][s] = 1;
+    for (Eigen::Index r = 0; r < count(tier_rope_smooth_.size()); ++r) {
+        const std::vector<std::uint8_t>& start = at(tier_rope_smooth_, r);
+        const std::vector<std::uint8_t>& end = at(rope_set_, r);
+        for (Eigen::Index s = 0; s < count(start.size()) && s < count(end.size()); ++s) {
+            if (s == at(model_.ropes, r).segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
             }
-        }
-    }
-    tier_rope_smooth_ = tier_rope_start_;
-    for (std::size_t r = 0; r < tier_rope_start_.size(); ++r) {
-        for (std::size_t s = 0; s < tier_rope_start_[r].size(); ++s) {
-            std::uint8_t smooth = 0;
-            if (tier_rope_start_[r][s] != 0 && guess[r][s] != 0 && tier_rope_held_[r][s] == 0) {
-                smooth = 1;
+            if (at(start, s) == at(end, s)) {
+                continue;
             }
-            tier_rope_smooth_[r][s] = smooth;
+            std::string change = "from taut to slack";
+            if (at(start, s) == 0) {
+                change = "from slack to taut";
+            }
+            throw InvalidConfigError(t, "rope " + std::to_string(r) + " segment " + std::to_string(s) + " goes " +
+                                            change +
+                                            " in the step from this time: the second-order tier does not carry a rope "
+                                            "segment changing class (ADR 0017: rope-transition cases run on the "
+                                            "default tier; brief M4-E12b2-fix)");
         }
     }
 }
 
-// A segment changing class at a step's start (generalized_alpha.cpp, the start rule's a on such a step). E10's stop
-// row (brief M4-E12b2 Part C) likewise: a step whose accepted solve's stop row acted realised the loss torque as L - y
+// E10's stop row (brief M4-E12b2 Part C): a step whose accepted solve's stop row acted realised the loss torque as L - y
 // / h (y = L h at the cap: none), while the residual, and so the carried a, held the whole -s L; the next step's pass 1
-// has the loss back as the frozen damper. On the coast's stop the carried a is -L / J at a shaft held at rest, and
-// without the start rule's a the next steps alternate between a = -L_f / J and +L_b / J, each a re-solve whose stop
-// row binds (a shaft held at rest that re-solves every step; the default tier's stands).
-bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const {
-    if (tier_loss_changed_) {
-        return true;
-    }
-    if (tier_rope_previous_.size() != tier_rope_smooth_.size()) {
-        return false;
-    }
-    for (Eigen::Index r = 0; r < count(tier_rope_smooth_.size()); ++r) {
-        const Rope& rope = at(model_.ropes, r);
-        const std::vector<std::uint8_t>& now = at(tier_rope_smooth_, r);
-        const std::vector<std::uint8_t>& before = at(tier_rope_previous_, r);
-        for (Eigen::Index s = 0; s < count(now.size()) && s < count(before.size()); ++s) {
-            if (s == rope.segments - 1 && at(rope_attached_, r) == 0) {
-                continue;
-            }
-            if (at(now, s) != at(before, s)) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
+// has the loss back as the frozen damper, a force jump the carried a does not hold (generalized_alpha.cpp, the start
+// rule's a on such a step). On the coast's stop the carried a is -L / J at a shaft held at rest, and without the start
+// rule's a the next steps alternate between a = -L_f / J and +L_b / J, each a re-solve whose stop row binds (a shaft
+// held at rest that re-solves every step; the default tier's stands). A rope segment never changes class on the tier
+// (tier_rope_classes).
+bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const { return tier_loss_changed_; }
 
 // evaluate with the tier's smooth rope set in place of step()'s taut set, restored afterwards; without the default
 // tier's discrete momentum form (the tier's own is add_carried_tier_terms).
@@ -4139,13 +4103,8 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         }
     }
     const auto points = static_cast<Eigen::Index>(tier_start_points_.size() + end_points.size());
-    Eigen::Index rope_rows = 0;
-    for (const std::vector<std::uint8_t>& rope : tier_rope_smooth_) {
-        rope_rows += count(rope.size());
-    }
     reserve_rows(rows,
-                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows +
-                     (3 * points) + rope_rows,
+                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows + (3 * points),
                  nv_);
     for (Eigen::Index r = 0; r < count(limits_.size()); ++r) {
         const LimitRow& row = at(limits_, r);
@@ -4260,32 +4219,6 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
     for (const TierPoint& p : end_points) {
         add_point(p, displacement, false);
     }
-    if (tier_rope_smooth_.size() == model_.ropes.size() && !model_.ropes.empty()) {
-        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
-        const Kinematics& kin = *entry->kin;
-        for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
-            const Rope& rope = at(model_.ropes, r);
-            const std::vector<RopePoint> ends = rope_points(kin, r, true);
-            const double l = at(rope_rest_, r) / rope.segments;
-            for (Eigen::Index s = 0; s < rope.segments; ++s) {
-                if (at(at(tier_rope_smooth_, r), s) != 0 || (s == rope.segments - 1 && at(rope_attached_, r) == 0)) {
-                    continue;
-                }
-                const RopePoint& a = at(ends, s);
-                const RopePoint& b = at(ends, s + 1);
-                const Eigen::Vector3d chord = b.position - a.position;
-                const double d = chord.norm();
-                if (!(d > 0.0)) {
-                    continue;
-                }
-                const double k = rope.axial_rigidity / l;
-                const Eigen::RowVectorXd row = -(chord / d).transpose() * (b.jacobian - a.jacobian);
-                const double c = 1.0 / (h * h * k);
-                push_row(rows, row, c, (d - l) / h, c, (d - l) / h, true, tier_rope_key + (r << 20) + s, -1,
-                         "rope " + std::to_string(r) + " segment " + std::to_string(s));
-            }
-        }
-    }
     trim_rows(rows);
 }
 
@@ -4306,9 +4239,6 @@ void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eige
             if (y > 0.0) {
                 tier_loss_acted_ = true;
             }
-            continue;
-        }
-        if (key >= tier_rope_key) {
             continue;
         }
         if (key >= tier_contact_key) {
