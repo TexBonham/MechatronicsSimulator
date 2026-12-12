@@ -83,7 +83,7 @@ rig's start transient, not the model (the balance is second order with the seam 
 the energy class (ruling 21, U37). The coordinator applied the two spec corrections (ea67f0e). Landing 5
 (`wip/07-land5` = landing 4 + E12b2): lint set and mypy clean; CI red on 19e1e4a in `cpp-windows` only (MSVC C4459,
 warnings as errors: two test parameters named `gravity` hide `rope_helpers.hpp`'s; g++ and clang do not warn), renamed
-on the integration head (bc0c6d8), CI rerunning. Coordinator's lesson: a new parameter or local in an engine test that
+on the integration head (bc0c6d8); CI green on all nine jobs; merged. Coordinator's lesson: a new parameter or local in an engine test that
 shares a name with a test helper's global fails only the Windows job. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
