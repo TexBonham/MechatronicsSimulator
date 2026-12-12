@@ -96,3 +96,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K4c: the policy at rest (the payload pitch notch), the minors, the baseline (76c4cba..ab1149f) | firmware-builder (fresh, Opus) | 293K | 85 calls |
 | 2026-12-12 | K4c re-review (resumed): accept, two rulings | Fable review | 237K | 18 calls; resume of a probe-heavy transcript |
 | 2026-12-12 | Landing 8 built (K4 series on landing 6; README and baseline conflicts) | inline | ~20K | |
+| 2026-12-12 | K4b and K4c invariant audit: no finding | invariant-auditor (Sonnet) | 39K | 8 calls |
