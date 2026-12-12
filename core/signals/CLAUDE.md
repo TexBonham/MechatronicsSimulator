@@ -17,6 +17,8 @@ directory); tests `mechsim_signals_tests`.
 | `stepper.hpp` | `StepDirDriver` step, dir, enable, vmot -> full_steps, direction, enabled, supply; `TorqueSpeedTable`; `detent_tangent`; `BehavioralStepper` -> torque, stalled, missed_steps, `joint_drives()` |
 | `safety.hpp` | `PowerSupply` voltage (power_loss); `EStopRelay` estop_loop, reset -> status, contact_closed; `Watchdog` heartbeat -> tripped, contact_closed; `Brake(inst, BrakeParams)` release, vcc -> engaged, torque, `joint_drives()`, `stiffness()` |
 | `operator_link.hpp` | `MessageSpec`, `OperatorMessage`; `LineCodec` / `AsciiLineCodec`; `UartTransport(baud)`; `OperatorLink` uart_tx -> uart_rx (the catalog `uart_link` pins), `post`, `accept_controller_bytes`, `take_status` |
+| `serial_bus.hpp` | `BusKind` i2c/spi; `transaction_clocks(kind, w, r)`; `delivery_tick(end_scaled, f)`; register map (`SerialRegister`, `RegisterKind`, `RegisterField`, `ReadyBit`, `RateTable{codes in mHz}`, `ScaleTable{lsb SI}`, `WritePolicy`, `SerialDeviceMap`); `SerialDevice(map, outputs)`: `set_layer_rate`, `transfer(kind, write, read_count, step)` -> `DeviceReply{status, read}`, `latch(step, published)`, `power(on)`, `peek(addr)` (SIG-044); `SerialBusConfig{name, kind, index, clock_hz}`; `SerialBusHub(tick_hz)`: `add_bus`, `attach(bus, address, device&, component)`, `step(tick, requests, PinInputs&)`, `drop_all(cause)`, `outstanding()`, `take_records()` -> `BusTransactionRecord` (SIG-042) |
+| `frame_channel.hpp` | `FrameChannel(rate_num, rate_den, tick_hz, power_up 25)`: `step(tick, read_code, previous, current FrameWords)`, `ready()`, `value()`, `read_done()`, `selection()`, `conversions()`, `controller_reset()`, `power(on)`; `hx711_word(v, gain, avdd)` (SIG-043) |
 | `signal_layer.hpp` | `SignalLayer(SignalLayerConfig{..., physics_outputs, pin_outputs})` Party; `read_inputs`/`write_outputs` (names in `core/kernel/CLAUDE.md`); `ExternalInputs`, `OperatorCommands`; `add_component(ptr, Stage)`, `add_operator_link`; setters/getters for kernel-free unit tests; `record(TickRecord&)` |
 
 ## Layer step
@@ -43,6 +45,11 @@ element; counter channels may sum several signals (A + B).
 - Per-tick pin buffers (SIG-038): `controller_rate` (default the layer's); counter deltas and UART rx accumulate over layer steps until a controller boundary lies in [last step, t), outputs' step counts and UART tx are taken only at the first layer step after one; over 64 rx bytes per controller step throws.
 - ASCII line: `name *(SP value) LF`, shortest round-trip SI decimals; UART 8N1, baud / 10 bytes per s, <= 64 per tick.
 - Built-ins hold no design names; the gantry message set is test data only.
+- Serial buses (ADR 0018): bus time in integer units of 1 / (clock_hz tick_hz) s (t_k = k clock_hz, a transaction
+  of n clocks lasts n tick_hz); `SerialBusHub::step(k, ...)` accepts tick k's requests (capacity 8 outstanding over
+  all buses), executes those starting before t_{k+1} against the device image latched at the previous step, and
+  writes the replies ending by t_{k+1} for tick k + 1. Device and frame steps count controller ticks. The layer
+  wiring, `PeripheralMode`'s bus values and the bus bindings are brief K2b's.
 
 ## Milestone 2 built-ins
 
@@ -103,3 +110,6 @@ after that stage).
 | Disabled, stall and slip | tests/test_stepper.cpp | 488 |
 | Parameters and rotor inertia | tests/test_stepper.cpp | 555 |
 | Loss of synchronism (SIG-033, brief M2-A3) | tests/test_stepper.cpp | 604 |
+| Clock arithmetic | src/serial_bus.cpp | 18 |
+| SerialDevice | src/serial_bus.cpp | 38 |
+| SerialBusHub | src/serial_bus.cpp | 375 |
