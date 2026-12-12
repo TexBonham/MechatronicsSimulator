@@ -63,7 +63,7 @@ residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; s
 Schur complement (COD, minimum norm); q = integrate_positions(q_p, beta h da, h), Free joints from q_n with the whole
 Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `project_positions`;
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
-start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
+start state reuses a carried start (rope passes, re-solve) and takes a start-rule start afresh with that solve's terms (brief M4-E12b2-fix); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
 row's lambda drops. An element the tier does not carry (a carried joint whose member's parent is not Fixed up to the
 world, `carried_parent_fixed`, E12b2 Part D: `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,

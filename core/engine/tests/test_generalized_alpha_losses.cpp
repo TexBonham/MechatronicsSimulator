@@ -120,24 +120,19 @@ constexpr double loss_backward = (1.0 - 0.8) * end_n * end_f;
 
 TEST_CASE("loss on the tier: a shaft leaving rest loses its stated efficiency loss on both tiers", "[ENG-055][ENG-056]") {
     // U29, E10's oracle 1: tau = 0.1 N m > L_b > L_f. Default tier: omega_k = k h w, w = (tau - L_f) / J, to 1e-9.
-    // Tier: step 1 starts from the start rule's a_0 = tau / (J + h c_0) (filtered, with pass 1's rest damper c_0 =
-    // L_b / omega_s in A: the re-solve from the same start reuses it), so its re-solve gives omega_1 = h ((1 - gamma)
-    // a_0 + gamma w) and a_1 = w; every later step's re-solve has a_n = w and gains h w exactly: omega_k = k h w -
-    // (1 - gamma) h (w - a_0), asserted to 1e-9 (the shortfall is 1.67e-3 of omega_100, above the default tier's
-    // 1e-9: the scheme's force jump at the start, not the loss). Both: one re-solve every step, the stop row never
-    // binds (ratio 1), the slider still (exactly on the default tier; on the tier within 1e-12 m/s, the stretch's
-    // round-off over the run: eps k (n theta + |x|) h / m per step, 1e-15 m/s).
+    // Tier: step 1's re-solve takes the start rule with its own terms (brief M4-E12b2-fix: the loss torque -L_f in f,
+    // no rest damper in D; slip 1 leaves the belt's stiffness off the shaft's column), so a_0 = w; with alpha_m = 0 a
+    // constant torque gives a_{n+1} = w and every step gains h w exactly: omega_k = k h w to 1e-9 on both tiers (before
+    // the fix the re-solve reused pass 1's a_0 = tau / (J + h L_b / omega_s), short by (1 - gamma) h (w - a_0) for
+    // good). Both: one re-solve every step, the stop row never binds (ratio 1), the slider still (exactly on the
+    // default tier; on the tier within 1e-12 m/s, the stretch's round-off over the run: eps k (n theta + |x|) h / m per
+    // step, 1e-15 m/s).
     for (const bool tier : {false, true}) {
         MultibodyProvider provider(end_rate_model());
         const std::unique_ptr<Integrator> integrator = integrator_for(tier, provider);
         State state = end_rate_start(provider, 0.0);
         const double tau = 0.1;
         const double w = (tau - loss_forward) / end_j;
-        const double a0 = tau / (end_j + (h * loss_backward / omega_s));
-        double shortfall = 0.0;
-        if (tier) {
-            shortfall = (1.0 - gamma_tier) * h * (w - a0);
-        }
         for (int k = 1; k <= 100; ++k) {
             end_rate_inputs(provider, state, tau);
             const StepHealth health = provider.step(*integrator, state);
@@ -151,7 +146,7 @@ TEST_CASE("loss on the tier: a shaft leaving rest loses its stated efficiency lo
             } else {
                 REQUIRE(state.v[1] == 0.0);
             }
-            const double target = (k * h * w) - shortfall;
+            const double target = k * h * w;
             if (k == 1 || k == 2 || k == 10 || k == 100) {
                 std::printf("leaving rest %s: omega_%d %.15g against %.15g (k h w %.15g)\n", tier_name(tier), k,
                             state.v[0], target, k * h * w);
@@ -217,13 +212,13 @@ TEST_CASE("loss on the tier: a coasting shaft slows by h L / J and stops in the 
     // U31, E10's oracle 4: tau = 0, omega_0 = 10.1 rad/s, w* = h L_f / J. Default tier: each re-solved step drops w*
     // (1e-9) while the start rate is at least w*; the stop row binds at the first start rate below it (omega' = 0
     // exactly); the band is reached after floor(omega_0 / w*) or one more steps; omega never negative, kinetic energy
-    // never rising, at rest at the end. Tier: step 1 starts from the start rule's a_0 = -L_f / (J + h L_f / omega_0)
-    // (pass 1's damper c = L_f / omega_0 in A), so its drop is -h ((1 - gamma) a_0 - gamma L_f / J), short of w* by
-    // (1 - gamma) h (L_f / J + a_0) = 3.6e-3 of it; every later step until the stop drops w* exactly (a_n = -L_f / J
-    // and the held torque -L_f: 1e-9). The stop step binds the row (theta and omega exact); the step after it takes the
-    // start rule's a (a class change: the row realised L - y / h where a held -L), at rest a_0 = 0, and stands, as
-    // every later step does (no re-solve). The same bounds on the band (the drop at step 1 is 8e-4 rad/s less, below
-    // omega_0 - w* floor(omega_0 / w*) = 0.1). At rest the tier's shaft is not exactly still: the slider's round-off
+    // never rising, at rest at the end. Tier: step 1's re-solve takes the start rule with its own terms (brief
+    // M4-E12b2-fix: the held loss torque -L_f, no damper; slip 1 keeps the belt's stiffness off the shaft's column), so
+    // a_0 = -L_f / J and every step until the stop drops w* exactly, as on the default tier (1e-9; before the fix step 1
+    // kept pass 1's a_0 = -L_f / (J + h L_f / omega_0) and dropped 3.6e-3 of w* less). The stop step binds the row
+    // (theta and omega exact); the step after it takes the start rule's a (a class change: the row realised L - y / h
+    // where a held -L), at rest a_0 = 0, and stands, as every later step does (no re-solve). The same bounds on the
+    // band. At rest the tier's shaft is not exactly still: the slider's round-off
     // rate (|v_x| <= 1e-12 m/s, U29) moves the belt force by n k h |v_x| per step, which the rest damper L_f / omega_s
     // holds at |omega| <= n k (N h |v_x|) / (L_f / omega_s) = 5.4e-16 rad/s over these N = 60 steps: asserted 1e-15
     // rad/s (either sign) and a kinetic energy rise of at most J (1e-15)^2 / 2 per step; exact on the default tier.
@@ -245,7 +240,6 @@ TEST_CASE("loss on the tier: a coasting shaft slows by h L / J and stops in the 
         long stopped = -1;
         int class_changes = 0;
         double energy = 0.5 * end_j * omega0 * omega0;
-        const double a0 = -loss_forward / (end_j + (h * loss_forward / omega0));
         for (long k = 1; k <= whole + 20; ++k) {
             const double before = state.v[0];
             end_rate_inputs(provider, state, 0.0);
@@ -257,13 +251,11 @@ TEST_CASE("loss on the tier: a coasting shaft slows by h L / J and stops in the 
             REQUIRE(kinetic <= energy + (0.5 * end_j * slack * slack));
             energy = kinetic;
             if (before >= drop) {
-                double expected = drop;
-                if (tier && k == 1) {
-                    expected = -h * (((1.0 - gamma_tier) * a0) - (gamma_tier * loss_forward / end_j));
-                    std::printf("coast tier: step 1 drop %.15g against %.15g (w* %.15g)\n", before - state.v[0],
-                                expected, drop);
+                if (k == 1) {
+                    std::printf("coast %s: step 1 drop %.15g against w* %.15g\n", tier_name(tier), before - state.v[0],
+                                drop);
                 }
-                REQUIRE(std::abs((before - state.v[0]) - expected) <= 1e-9 * expected);
+                REQUIRE(std::abs((before - state.v[0]) - drop) <= 1e-9 * drop);
             }
             if (reached < 0 && state.v[0] < omega_s) {
                 reached = k;
@@ -303,10 +295,11 @@ TEST_CASE("loss on the tier: a capped stop row publishes zero loss energy and th
     // forward even with the loss cancelled: s A < 0 through the coupling, the row takes its cap h L (on the tier a
     // fixed impulse) and the step's net loss is zero. Asserted on the first step: published ratio exactly 0, energy
     // 0, omega_1' > 0, the bound beta_w n (abs(F_0) + abs(F_1 - F_0)) abs(omega') h to 1e-9, one re-solve. On the tier
-    // the fixture's 0.1 N m does not cap: the start rule's a_0 holds shaft 2 by its rest damper (filtered), so the
-    // re-solve gives shaft 2 gamma h da of its acceleration jump where backward Euler gives h, the slider's pull on
-    // belt 1 is weaker and shaft 1 ends backward (-0.0454 rad/s, the whole loss applied: ratio 1, s omega' > 0, the row
-    // inactive); asserted so. At 1 N m on shaft 2 the coupling turns shaft 1 forward on both tiers and the capped case
+    // the fixture's 0.1 N m does not cap: the re-solve's start rule a_0 (its own terms, brief M4-E12b2-fix) is backward
+    // Euler's first-step acceleration, and the tier's step weights the jump to its own end acceleration through the
+    // belts' springs by gamma h where backward Euler takes h, so the slider's pull on belt 1 within the step is weaker
+    // and shaft 1 ends backward (-0.0296 rad/s, the whole loss applied: ratio 1, s omega' > 0, the row inactive);
+    // asserted so. At 1 N m on shaft 2 the coupling turns shaft 1 forward on both tiers and the capped case
     // is asserted on both.
     const Transmission belt = lossy_belt();
     Transmission second = belt;

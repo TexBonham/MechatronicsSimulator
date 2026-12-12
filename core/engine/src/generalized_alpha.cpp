@@ -590,6 +590,12 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             start.fresh = false;
         } else if (start_.valid && same_state(state, start_.state)) {
             start = start_;
+            // Brief M4-E12b2-fix: a start the start rule made is a function of the solve's own terms; a later solve
+            // from the same state (E10's re-solve, without pass 1's efficiency damper; step()'s rope passes) takes it
+            // afresh, so neither keeps pass 1's filtering for good nor skips a class change between the solves.
+            if (start.fresh) {
+                start = start_rule();
+            }
         } else {
             start = start_rule();
             ++starts_;
