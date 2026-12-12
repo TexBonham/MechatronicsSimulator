@@ -700,6 +700,8 @@ public:
         armed_ = false;
         startup_periods_ = 0;
         last_tick_ = 0;
+        held_rx_.clear();
+        held_counts_.fill(0);
         for (std::optional<TargetSlot>& slot : target_image_) {
             slot.reset();
         }
@@ -713,12 +715,14 @@ public:
     // One control period: inputs before run_for, outputs and the debug block after it (decision 2).
     void period(const PinInputs& inputs, PinOutputs& outputs) {
         check_alive();
-        apply_inputs(inputs);
-        apply_counts(inputs);
-        apply_adc(inputs);
-        apply_uart_rx(inputs);
-        apply_bus_images(inputs);
-        apply_frame(inputs);
+        PinInputs applied = inputs;
+        const std::vector<std::uint8_t> received = hold_until_armed(applied);
+        apply_inputs(applied);
+        apply_counts(applied);
+        apply_adc(applied);
+        apply_uart_rx(received);
+        apply_bus_images(applied);
+        apply_frame(applied);
         const auto started = std::chrono::steady_clock::now();
         check(renode_run_for(renode_, period_), "run_for");
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -1135,14 +1139,44 @@ private:
     }
 
     // Received bytes through the USART's WriteChar while paused (decision 3).
-    void apply_uart_rx(const PinInputs& inputs) {
-        if (inputs.uart_rx_count == 0) {
+    // Before the firmware's first application tick (the startup rule) its peripherals are not set up: the USART drops
+    // what arrives and the board layer's encoder start value overwrites edges. So a startup period's UART bytes and
+    // counter deltas wait, and reach the firmware in the first period after its first tick, at most the startup
+    // periods later than native (ADR 0019 "Latency against native"; brief M4-R2d). Returns the bytes to write now.
+    std::vector<std::uint8_t> hold_until_armed(PinInputs& inputs) {
+        const std::size_t count = std::min<std::size_t>(inputs.uart_rx_count, inputs.uart_rx.size());
+        held_rx_.insert(held_rx_.end(), inputs.uart_rx.begin(), inputs.uart_rx.begin() + static_cast<std::ptrdiff_t>(count));
+        for (std::size_t channel = 0; channel < held_counts_.size(); ++channel) {
+            held_counts_.at(channel) += inputs.counter_delta.at(channel);
+        }
+        inputs.uart_rx_count = 0;
+        inputs.counter_delta = {};
+        if (!armed_) {
+            return {};
+        }
+        for (std::size_t channel = 0; channel < held_counts_.size(); ++channel) {
+            const std::int64_t held = held_counts_.at(channel);
+            if (held > encoder_delta_limit || held < -encoder_delta_limit) {
+                fail("counter_delta channel " + std::to_string(channel) + ": " + std::to_string(held) +
+                     " counts held over the startup periods, beyond the 16-bit encoder timer's " +
+                     std::to_string(encoder_delta_limit) + " in one tick (FW-039)");
+            }
+            inputs.counter_delta.at(channel) = static_cast<std::int32_t>(held);
+        }
+        held_counts_.fill(0);
+        std::vector<std::uint8_t> received;
+        received.swap(held_rx_);
+        return received;
+    }
+
+    void apply_uart_rx(const std::vector<std::uint8_t>& received) {
+        if (received.empty()) {
             return;
         }
         if (uart_rx_peripheral_.empty()) {
-            fail("UART receive: " + std::to_string(inputs.uart_rx_count) + " bytes for a USART with no Renode handle");
+            fail("UART receive: " + std::to_string(received.size()) + " bytes for a USART with no Renode handle");
         }
-        uart_rx_total_ += inputs.uart_rx_count;
+        uart_rx_total_ += received.size();
         if (uart_rx_total_ > uart_rx_bytes_per_run) {
             fail("UART receive: " + std::to_string(uart_rx_total_) + " bytes in this run, above the emulated runtime's " +
                  std::to_string(uart_rx_bytes_per_run) + " per run (ADR 0019 decision 3)");
@@ -1151,8 +1185,8 @@ private:
         {
             std::ofstream out(script, std::ios::trunc);
             out << "mach set \"" << config_.machine_name << "\"\n";
-            for (std::size_t i = 0; i < inputs.uart_rx_count; ++i) {
-                out << "sysbus." << uart_rx_peripheral_ << " WriteChar " << hex(inputs.uart_rx.at(i)) << "\n";
+            for (const std::uint8_t byte : received) {
+                out << "sysbus." << uart_rx_peripheral_ << " WriteChar " << hex(byte) << "\n";
             }
         }
         check(renode_run_script(renode_, script.c_str()), "UART receive");
@@ -1633,6 +1667,8 @@ private:
     std::uint32_t startup_periods_ = 0;
     std::uint32_t last_tick_ = 0;
     bool armed_ = false;
+    std::vector<std::uint8_t> held_rx_;
+    std::array<std::int64_t, pins::counter_channels> held_counts_{};
 };
 
 // ===== Runtime =========================================================================================================

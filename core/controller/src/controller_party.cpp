@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -103,6 +105,18 @@ bool holds_step(kernel::SimTime start, kernel::SimTime end, kernel::Duration per
     return first < end.count();
 }
 
+// The kernel's simulated time of a step (CTL-019): an emulator's own clock stops while the controller is frozen, slowed
+// or held in brownout, so only the kernel's time places a failure in the run.
+std::string kernel_time_text(kernel::SimTime t, const std::optional<kernel::Rate>& base_rate) {
+    std::ostringstream text;
+    text << "at kernel time ";
+    if (base_rate.has_value()) {
+        text << std::setprecision(12) << kernel::to_seconds(t, *base_rate) << " s, ";
+    }
+    text << "tick " << t.count();
+    return text.str();
+}
+
 }  // namespace
 
 void ControllerParty::check_schedulable(kernel::SimTime start, kernel::SimTime end) const {
@@ -159,6 +173,7 @@ void ControllerParty::start(const kernel::Rate& base_rate) {
         check_steps(freezes_, "freeze");
         check_steps(slowdowns_, "slow-down");
     }
+    base_rate_ = base_rate;
     started_ = true;
 }
 
@@ -248,6 +263,15 @@ void ControllerParty::read_inputs(const kernel::CouplingReader& inputs) {
 }
 
 void ControllerParty::step(kernel::SimTime t, kernel::Duration dt) {
+    try {
+        step_runtime(t, dt);
+    } catch (const ControllerError& error) {
+        throw ControllerError("controller party '" + config_.name + "' " + kernel_time_text(t, base_rate_) + ": " +
+                              error.what());
+    }
+}
+
+void ControllerParty::step_runtime(kernel::SimTime t, kernel::Duration dt) {
     if ((!freezes_.empty() || !slowdowns_.empty()) && dt != period_) {
         throw kernel::KernelConfigError("controller party '" + config_.name + "': steps every " +
                                         std::to_string(dt.count()) + " ticks, but its fault windows were checked at " +

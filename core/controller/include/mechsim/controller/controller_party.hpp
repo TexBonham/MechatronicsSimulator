@@ -93,6 +93,7 @@ private:
     void check_schedulable(kernel::SimTime start, kernel::SimTime end) const;
     // Advances one window to step time t; returns whether t lies inside it.
     bool advance(Window& window, kernel::SimTime t, const std::string& what);
+    void step_runtime(kernel::SimTime t, kernel::Duration dt);
     void publish(const PinOutputs& produced);
     void carry(const PinInputs& deliveries);
     void drop(const PinInputs& deliveries, kernel::SimTime t);
@@ -110,6 +111,7 @@ private:
     std::vector<Window> freezes_;
     std::vector<Window> slowdowns_;
     bool started_ = false;
+    std::optional<kernel::Rate> base_rate_;
     bool frozen_ = false;
     kernel::Duration period_{1};
     PinInputs carried_;

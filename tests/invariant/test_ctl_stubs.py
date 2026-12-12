@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from mechsim.record import archives_identical
+from tests.acceptance.emulated_support import mode_case, timed_run
+
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE_DIRS = (
     ROOT / "core/controller/include",
@@ -133,7 +136,18 @@ def test_ctl_017_type_check_fires_on_a_client_type() -> None:
 
 
 @pytest.mark.req("CTL-022")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_ctl_022() -> None:
-    """An emulated run shall be deterministic, with Renode's virtual time driven only by the kernel."""
-    raise NotImplementedError
+@pytest.mark.req("INV-004")
+@pytest.mark.renode
+def test_ctl_022_g1_emulated_twice_gives_identical_archives(tmp_path: Path) -> None:
+    """G1 (the gantry's 2 s case; the firmware reads the IMU over I2C every tick and answers a command over the UART)
+    run twice emulated from one case file gives byte-identical archives: Renode's virtual time moves only by the
+    kernel's run_for, its seed comes from the run's, and every coupling payload, the bus images and bus log
+    included (REC-028), reaches the archive's digests."""
+    case = mode_case("G1", "emulated", tmp_path / "case")
+    first = timed_run(case, tmp_path / "first")
+    second = timed_run(case, tmp_path / "second")
+    print(f"G1 emulated: {first.wall_s:.1f} s and {second.wall_s:.1f} s of wall time")
+    assert first.result.score.status == "pass", first.result.score
+    report = archives_identical(first.archive, second.archive)
+    print(f"G1 emulated run-twice: identical={report.identical} content_identical={report.content_identical}")
+    assert report.identical, report.first_difference

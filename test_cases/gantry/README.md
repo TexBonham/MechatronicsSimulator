@@ -394,3 +394,36 @@ fields (`bus_image`, `bus_image_count` and `frame_word` in the inputs, `bus_log`
 which cross the coupling in an emulated run and stay at their defaults in a native one, so every coupling digest of the
 pin payloads changed. Compared entry by entry with brief M4-K3c's file: 99 entries, none added or removed, no status,
 measured value, limit, worst time, run id or design hash changed; every archive digest changed (99 of 99).
+
+## G1 to G4 emulated against native (CTL-015, brief M4-R2d)
+
+`tests/acceptance/test_ctl_stubs.py` (marker `renode`) runs G1 to G4 with the same firmware in both modes, the
+emulated runs on Renode 1.17.1 with the `stm32h7` image (run 2026-12-12 on a shared four-core machine). CTL-015's
+cross-mode tolerance is not set (the owner's), so the table records each difference; every criterion passes in both
+modes.
+
+| Case | Criterion | Native | Emulated | Difference |
+|---|---|---|---|---|
+| G1 | every criterion | as the baseline | equal | 0, worst times equal |
+| G2 | `origin_x`, `origin_y` | 2.4999999998e-05 m | equal | 0 |
+| G2 | `ready`, `status_reported` | worst 5.246 s | worst 5.247 s | +1 ms |
+| G3 | `final_*`, `x_travel_*`, `y_travel_*` | as the baseline | equal | 0 |
+| G3 | `lift_travel_upper`, `lift_travel_lower` | 6.530174801e-05 m | 6.526697814e-05 m | -3.477e-08 m |
+| G3 | `ready_after_homing` | worst 5.246 s | worst 5.247 s | +1 ms |
+| G4 | `hold_band` | 4.3576e-15 m at 17.749 s | equal at 17.750 s | 0, +1 ms |
+| G4 | `no_step_pulses_*`, `rejection_reported` | as the baseline | equal | 0 |
+
+Cause of every difference: a run's first period boots the emulated firmware, so a command sent at 0 s reaches it one
+tick later than native (the startup hold, CTL-029; ADR 0019 "Latency against native": the startup periods). G1's
+`target` is cut across two ticks either way and is refused at tick 1 in both modes; G2 to G4's `home` (five bytes in
+tick 0) starts homing at tick 1 instead of 0. Shifted by that one tick, every recorded pin output of G2 and G4 equals
+native's (step, direction, enable, the switches, the encoder lines, the UART); G3's `target` at its homing time, sent
+while the firmware runs, gives the same pins to the tick without a shift, and its lift's travel differs by 3.5e-8 m.
+Events: G1 5 of 5 at the same tick; G2 106 of 107 one tick later (the command itself at 0 s); G3 106 one tick later
+(homing), 109 at the same tick (the move); G4 156 one tick later, 6 at the same tick. The firmware's transmitted UART
+bytes land in the period that wrote them, as in native mode: Renode's USART completes a byte at the TDR write, not at
+the baud rate, and the runtime reads the period's bytes from the file backend after `run_for` (ADR 0019 decision 3).
+
+Wall time of the emulated runs: G1 24.5 s, G2 98.1 s, G3 123.6 s, G4 87.1 s, 333 s (5.6 min) for the four against R2's
+prediction of 7.5 to 12.5 minutes (native: 3.1, 10.9, 18.8 and 12.1 s). CTL-022: G1 run twice emulated gives
+byte-identical archives (15 to 16 s each).

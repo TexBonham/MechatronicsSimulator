@@ -792,6 +792,38 @@ TEST_CASE("UART bytes go in through WriteChar and come out through the file back
                            Catch::Matchers::MessageMatches(ContainsSubstring("above the emulated runtime's 512 per run")));
 }
 
+TEST_CASE("a startup period's UART bytes and counter deltas wait for the firmware's first tick", "[CTL-029][CTL-035]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("startup-hold"));
+    runtime.load(FirmwareImage{probe_elf().string(), tick_hz});
+    runtime.reset(live_rail());
+    // The first period boots the firmware: its USART and encoder timer are set up only before its first tick, so the
+    // bytes and counts given with it would be lost if applied then; held, they reach the firmware's next tick whole.
+    const std::string sent = "home\n";
+    PinInputs inputs;
+    for (std::size_t i = 0; i < sent.size(); ++i) {
+        inputs.uart_rx.at(i) = static_cast<std::uint8_t>(sent[i]);
+    }
+    inputs.uart_rx_count = static_cast<std::uint16_t>(sent.size());
+    inputs.counter_delta[0] = 5;
+    PinOutputs outputs;
+    runtime.tick(inputs, outputs);
+    REQUIRE(runtime.armed());
+    CHECK(event_arg(outputs, probe_event_tick) == std::uint16_t{1});
+    CHECK(event_arg(outputs, probe_event_counter) == std::uint16_t{0});
+    CHECK(outputs.uart_tx_count == 0);
+    runtime.tick(PinInputs{}, outputs);
+    CHECK(event_arg(outputs, probe_event_tick) == std::uint16_t{2});
+    CHECK(event_arg(outputs, probe_event_counter) == std::uint16_t{5});
+    std::string echoed(reinterpret_cast<const char*>(outputs.uart_tx.data()), outputs.uart_tx_count);
+    for (int i = 0; i < 20 && echoed.size() < sent.size(); ++i) {
+        runtime.tick(PinInputs{}, outputs);
+        echoed.append(reinterpret_cast<const char*>(outputs.uart_tx.data()), outputs.uart_tx_count);
+        CHECK(event_arg(outputs, probe_event_counter) == std::uint16_t{0});
+    }
+    CHECK(echoed == sent);
+}
+
 TEST_CASE("a firmware fault ends the run naming the fault record", "[CTL-031][FW-038]") {
     skip_without_probe();
     RenodeControllerRuntime runtime(probe_config("fault"));
