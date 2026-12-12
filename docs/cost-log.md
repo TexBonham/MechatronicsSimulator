@@ -93,3 +93,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12c review brief (`round-07/review-m4-e12c.md`) | inline | ~6K | |
 | 2026-12-12 | E12c invariant audit: two minor | invariant-auditor (Sonnet) | 41K | 9 calls |
 | 2026-12-12 | R3b brief (`round-07/m4-r3b.md`) | inline | ~8K | fresh writer |
+| 2026-12-12 | K4c: the policy at rest (the payload pitch notch), the minors, the baseline (76c4cba..ab1149f) | firmware-builder (fresh, Opus) | 293K | 85 calls |
