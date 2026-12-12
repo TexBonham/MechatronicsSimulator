@@ -367,8 +367,15 @@ world is therefore refused on the tier by name (invariant 7; the tier's own lag 
 lift, is open); on a parent fixed in space the pair is feed-forward and `prepare_carried`'s check has nothing to decide,
 as on the default tier. The lag's own error (a load one step late, first order in the load's rate) stays: on E16's
 rigs at rest the load is constant, and on the coasting carriage (U35) it is below the scheme's second-order error at
-1, 0.5 and 0.25 ms. Not built (handed off): D3, the energy of a member with the carriage moving at constant speed (the
-balance needs the load's work and the momentum form's -(1/2) v^T B' v; see the brief's report).
+1, 0.5 and 0.25 ms. Energy (D3, U36, brief M4-E12b2-fix): on a fixed parent the tier's continuous model is (H + B) v' =
+f - c + Q - B'_s v (B'_s = (dB/ds) s', the momentum form), so with E = (1/2) v^T (H + B) v + V (undamped) dE/dt = Q . v
+- v^T B'_s v + (1/2) v^T B' v, B' = dB/dt along the motion. B depends on the member's nodes as well as on s (G's
+"along member y" turns with them), so B' = B'_s + B'_nodes, and the brief's balance with Q . v - (1/2) v^T B' v alone
+misses (1/2) v^T B'_nodes v, a model term that does not fall with h (measured 2.7e-4 to 2.9e-4 J over U36's run at 1 and 0.5 ms);
+U36 asserts the model's own balance, R = E - E_0 - integral of (Q . v + (1/2) v^T B' v - v^T B'_s v). Open (for the
+owner): R does not fall at second order (ratios 1.7 and 2.1 per halving where 3.5 was asked); an h-independent part of
+of order 1e-4 of E_s over 0.2 s remains (8.7e-6 J at 0.25 ms on E_s 0.1 J), its source not found (B'_s is the form's own derivative, the quadratures second
+order, the load's magnitude constant).
 
 Oracles (`core/engine/tests/test_generalized_alpha_elements.cpp`, Part C in `test_generalized_alpha_losses.cpp`, Part D
 in `test_generalized_alpha_carried.cpp`; proposed, T4, owner confirms at the gate):
@@ -391,6 +398,7 @@ in `test_generalized_alpha_carried.cpp`; proposed, T4, owner confirms at the gat
 | U33 | Loss C5, the lossy self-locking screw (eta 0.4, 0.3; J 1e-2): lift T = 2 n m g / eta_f 0.5 s, then the drive removed, held 2 s | lift within 0.5 percent of alpha t^2 / 2 (U8's closed form); the shaft stops within 20000 steps with omega exactly 0 (never negative), then theta exact for 2 s, Locked; at most one re-solve per step | lift default +2.001e-3, tier -6.43e-4 (500 re-solved steps each); stopped after 499 (default) and 500 (tier) steps, held exact; brief M4-E12b2-fix: lift default +2.001e-3, tier +9.36e-7; stopped after 499 and 500 steps, held exact |
 | U34 | Carried D1: E16's rigs (steel bar 1 m, 8 segments, 1 kg carriage, critical node damping), cantilever with the carriage at 0.5 L, pinned-pinned at 0.25 L, settled (40 beta / h steps) on both tiers | the member's coordinates on the tier within 1e-12 of the default tier's largest (static equilibrium does not depend on the integrator) | cantilever 7.5e-17, pinned-pinned 2.4e-15 (brief M4-E12b2-fix: E12b2 swapped the two) |
 | U35 | Carried D2: the gate's pinned-pinned rig (node damping 0.1 of critical), settled at L / 4, the carriage coasting at 0.25 m/s for 1 s; midspan height every millisecond | the tier at 1 ms nearer the default tier's quarter-step history than the default tier at 1 ms is (max abs(y_tier,h - y_{h/4}) <= max abs(y_h - y_{h/4}) = (3 / 4) e_h, met when the tier's error is below e_h / 2); the tier's error against its h / 8 history falling by at least 3.5 per halving from 1 ms (second order reads 4.2 and 5 against that reference) | default tier's own error at 1 ms 1.50e-6 m ((4 / 3) of 1.127e-6); tier against the quarter step 3.86e-7 m; tier errors 2.04e-8, 4.88e-9, 9.80e-10 m (ratios 4.17, 4.98) |
+| U36 | Carried D3 (brief M4-E12b2-fix): the gate's pinned-pinned bar undamped, a 20 kg carriage statically settled at 0.32 m, the member in its loaded first mode (omega_1 22.49 rad/s from the eigenproblem on the loop's null space) with kinetic energy E_s 0.1 J, the carriage at 0.25 m/s for 0.2 s (inside one lever interval); h 1, 0.5, 0.25 ms; the `carried_momentum` seam off at 1 ms | the model's balance R = E - E_0 - integral of (Q . v + (1/2) v^T B' v - v^T B'_s v) (trapezoids; Part D's derivation) within ADR 0017's bias-driven bound (omega_1 h)^2 E_s at 1 ms; with the seam off R at least 100 bounds (the form absent, or flipped, is seen); the brief's 3.5 per halving and its sizing of the form's work at 100 bounds are not met (open) | R 3.06e-5, 1.81e-5, 8.71e-6 J (ratios 1.69, 2.07) against bounds 5.06e-5, 1.27e-5, 3.16e-6 J; the form's work 4.00e-3 J (79 bounds); seam off 8.57e-3 J (169 bounds); the brief's form (no B'_nodes) 2.9e-4 and 2.7e-4 J at 1 and 0.5 ms |
 
 ## Step cost (brief M4-P2b; measurements, no requirement)
 
