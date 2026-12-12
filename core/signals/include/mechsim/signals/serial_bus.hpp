@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "mechsim/pins/pins.hpp"
+#include "mechsim/signals/bus_kind.hpp"
 #include "mechsim/signals/component_base.hpp"
 #include "mechsim/signals/signal_component.hpp"
 
@@ -16,8 +17,6 @@
 // register-map device facet, the per-bus clock arithmetic, and the hub that applies the capacity invariant across
 // every bound bus. Plain data and integer time: no physics type, no floating point in the bus timing (invariant 4).
 namespace mechsim::signals {
-
-enum class BusKind : std::uint8_t { i2c, spi };
 
 // Clocks on the wire for one transaction of w bytes written and r read (ADR 0018 "Capacity rule"): I2C 9 (1 + w) + 1,
 // plus 9 (1 + r) + 1 when r > 0, plus 1; SPI 8 (w + r) + 2.

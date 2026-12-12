@@ -8,7 +8,7 @@
 #include <string_view>
 #include <vector>
 
-#include "mechsim/signals/serial_bus.hpp"
+#include "mechsim/signals/bus_kind.hpp"
 
 namespace mechsim::signals {
 

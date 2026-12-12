@@ -176,6 +176,10 @@ typedef struct mechsim_board_outputs {
 #define MECHSIM_BOARD_FLAG_STEPS_CAPPED 0x4u
 #define MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT 0x8u
 #define MECHSIM_BOARD_FLAG_UART_OVERRUN 0x10u
+/* Set by a target board layer when the firmware's outputs break a contract size ADR 0018 lists (bus_request_count
+   above 8, a write or read count above its size, a frame_read other than 0, 25, 26 or 27); native mode ends the run on
+   these (CTL-025), the emulated runtime on any nonzero board flag. */
+#define MECHSIM_BOARD_FLAG_CONTRACT_ERROR 0x20u
 
 /* Board interface version and tick rate as built; read once at load. */
 typedef struct mechsim_board_constant_block {
