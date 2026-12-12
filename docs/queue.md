@@ -173,7 +173,12 @@ with it): two 32 ms low-pass stages, a dated re-prediction written before the fi
 following it (0.0125, 0.0060, 0.0007, 0.0003 rad against 0.0125, 0.0056, 0.0008, 0.0005); the travel ends capped
 (offsets 0 to 13 mm both ends); a 1 dps offset learned (ruling 23, the catalog field default 0); G7's cause confirmed
 (0.05197 with the policy compiled out), G7 scored at 34 s, its share 0.05962 plus or minus 0.01 in `phy.md`; the
-baseline regenerated, no status moved. Re-review fresh and narrow in flight. The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
+baseline regenerated, no status moved. Re-review (Fable): the four majors fixed; a new major: the policy never
+comes to rest in G12 (both axes still stepping 6 to 7.5 s after arrival; a 3.0 Hz component of the hook's rate the swing
+angle lacks, inside the filter's pass band, and 32.5 Hz residual peaks of 4084 microrad/s keep the filtered rate past
+the deadband on 41 to 66 percent of ticks; present in K4's record too; the fw.md row compared an rms with the deadband);
+six minors. K4c (fresh, `m4-k4c.md`): diagnose the 3 Hz component with a gain-0 run, fix, each axis's time to rest
+asserted, the minors. The K4 line has cost about 1.3M so far (K4, its review, K4b, the re-review). The plan's first estimate, as written: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
 Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
