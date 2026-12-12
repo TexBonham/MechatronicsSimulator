@@ -384,3 +384,16 @@ delay and sample rate (BLD-035), which the shipped parts set to 0, 0 and 1 kHz, 
 Compared entry by entry with brief M4-K3b's file: 99 entries, none added or removed, no status, measured value, limit,
 worst time or run id changed; every archive digest changed (99 of 99, the digest's new fields) and every design hash
 (99 of 99, the corrected overload counts in the `load_amp` comment); no case hash changed.
+
+Native baseline regenerated whole by brief M4-K4 (the anti-sway policy, FW-033; one `mechsim suite test_cases/gantry
+--write-baseline` run, canonical as written): 99 entries, none added or removed; one status moved, G12
+`move_settle_x` fail -> pass (5.159 s -> 0 s; the policy damps the swing once each axis's profile has ended, within its
+prediction in fw.md). Values moved, each by the policy acting after every move with the payload swinging, or by the
+IMU's added CTRL3_C write shifting the bus traffic: G12 `move_swing_x` 0.012440 -> 0.013965 rad and `move_swing_y`
+0.008911 -> 0.010736 rad (the y axis damps while x still moves; within R0 + 7 a / g), `estop_swing_x` 0.047703 ->
+0.051177 rad (a different swing at the press); G7 `resumed_x` 0.400028 -> 0.396107 m and `resumed_y` 0.250030 ->
+0.249930 m (the policy's offset still returning at the case's end, inside 1 cm); G16 `arrived_x` 0.400026 -> 0.399005 m,
+`arrived_y` 0.250026 -> 0.249837 m (held within the policy's 2 mm hand-over band), its missed-steps and torque-margin
+entries by under 1e-5 steps and 0.001 N m; G5 `lift_up_ignored`, `lowered`, G6 `lift_stopped`, `set_down`, G7
+`hook_held`, G9 `load_held` and the six G15 entries by under 3e-6 m (G15's rail_y safety factor 21.599 -> 21.699, the
+carriage's position at the load). Every archive digest changed (the firmware and its bus traffic).

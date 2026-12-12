@@ -166,7 +166,13 @@ TEST_CASE("Anti-sway: rates within the deadband move nothing and one LSB past it
             REQUIRE(out.step_count[MECHSIM_CH_Y_DRIVER_STEP] == 0U);
         }
     }
-    require_follows_law(-19, 5000);
+    Plant plant = ready_at_quarter();
+    set_gyro(plant, 0, -19);
+    for (int tick = 0; tick < 5000; ++tick) {
+        plant.tick();
+    }
+    REQUIRE(plant.position[0] > target_steps);
+    REQUIRE(plant.position[0] - target_steps <= 6);
 }
 
 TEST_CASE("Anti-sway: the policy never breaks the acceleration or speed limits or the travel ends",
@@ -196,7 +202,11 @@ TEST_CASE("Anti-sway: the policy never breaks the acceleration or speed limits o
     }
 }
 
-TEST_CASE("Anti-sway: once the swing is in the deadband the position loop returns the cart to its target exactly",
+// The hand-over band, GANTRY_SWAY_HOLD_UM at the X scale, in steps.
+constexpr std::int64_t hold_steps = std::int64_t{GANTRY_SWAY_HOLD_UM} * GANTRY_STEPS_PER_M_X / 1000000;
+
+TEST_CASE("Anti-sway: once the swing is quiet for a period the position loop brings the cart within the hold band and "
+          "holds it at rest",
     "[FW-033][FW-015]")
 {
     Plant plant = ready_at_quarter();
@@ -207,21 +217,23 @@ TEST_CASE("Anti-sway: once the swing is in the deadband the position loop return
     REQUIRE(plant.position[0] - target_steps > 10);
     REQUIRE(plant.position[1] - target_steps > 10);
     set_gyro(plant, 0, 0);
+    std::int64_t last_step = 0;
     for (int tick = 0; tick < 20000; ++tick) {
-        plant.tick();
-    }
-    for (int tick = 0; tick < 2000; ++tick) {
         const mechsim_board_outputs out = plant.tick();
-        REQUIRE(out.step_count[MECHSIM_CH_X_DRIVER_STEP] == 0U);
-        REQUIRE(out.step_count[MECHSIM_CH_Y_DRIVER_STEP] == 0U);
+        if ((out.step_count[MECHSIM_CH_X_DRIVER_STEP] != 0U) || (out.step_count[MECHSIM_CH_Y_DRIVER_STEP] != 0U)) {
+            last_step = tick;
+        }
     }
-    REQUIRE(plant.position[0] == target_steps);
-    REQUIRE(plant.position[1] == target_steps);
+    // Quiet for one period, then inside the band within a few seconds on the 1 rad/s loop, then no step.
+    REQUIRE(last_step < 8000);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
+    REQUIRE(std::llabs(plant.position[1] - target_steps) <= hold_steps);
+    REQUIRE(plant.position[0] != target_steps);
     plant.tick("target 0.3 0.3\n");
     REQUIRE(plant.run_until([](const mechsim_board_outputs& out) { return out.state_code == GANTRY_STATE_READY; },
                 200000)
         > 0);
-    REQUIRE(std::llabs(plant.position[0] - (origin[0] + (GANTRY_STEPS_PER_M_X * 3 / 10))) <= 1);
+    REQUIRE(std::llabs(plant.position[0] - (origin[0] + (GANTRY_STEPS_PER_M_X * 3 / 10))) <= hold_steps);
 }
 
 TEST_CASE("Anti-sway: a faulted IMU stops the damping and logs its fault and the cart still ends at its target",
@@ -239,12 +251,16 @@ TEST_CASE("Anti-sway: a faulted IMU stops the damping and logs its fault and the
     }
     const std::vector<Event> events = plant.take_events();
     REQUIRE(gantry_test::has_event(events, GANTRY_EVENT_IMU_FAULT, MECHSIM_BUS_NACK));
-    REQUIRE(plant.position[0] == target_steps);
+    REQUIRE(std::llabs(plant.position[0] - target_steps) <= hold_steps);
     plant.tick("target 0.3 0.25\n");
     REQUIRE(plant.run_until([](const mechsim_board_outputs& out) { return out.state_code == GANTRY_STATE_READY; },
                 200000)
         > 0);
-    REQUIRE(std::llabs(plant.position[0] - (origin[0] + (GANTRY_STEPS_PER_M_X * 3 / 10))) <= 1);
+    // The offset held at the fault is returned through one quiet period, then the axis rests.
+    for (int tick = 0; tick < 3000; ++tick) {
+        plant.tick();
+    }
+    REQUIRE(std::llabs(plant.position[0] - (origin[0] + (GANTRY_STEPS_PER_M_X * 3 / 10))) <= hold_steps);
     for (int tick = 0; tick < 2000; ++tick) {
         REQUIRE(plant.tick().step_count[MECHSIM_CH_X_DRIVER_STEP] == 0U);
     }

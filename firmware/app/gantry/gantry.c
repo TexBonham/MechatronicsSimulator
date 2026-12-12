@@ -13,6 +13,9 @@
 #if (GANTRY_SWAY_RATE_GAIN_MILLI < 0) || (GANTRY_SWAY_DEADBAND_URAD_S < 0) || (GANTRY_SWAY_POSITION_RATE_MILLI < 1)
 #error "anti-sway parameters out of range"
 #endif
+#if (GANTRY_SWAY_QUIET_MS < 1) || (GANTRY_SWAY_HOLD_UM < 0)
+#error "anti-sway hand-over parameters out of range"
+#endif
 #if (GANTRY_SWAY_GYRO_AXIS_X > 2) || (GANTRY_SWAY_GYRO_AXIS_Y > 2)
 #error "anti-sway gyroscope axes are 0, 1 or 2"
 #endif
@@ -83,6 +86,8 @@ typedef struct gantry_axis {
     int64_t sway_speed_q32;
     int64_t profile_tick_q16;
     int64_t profile_speed_q16;
+    uint32_t sway_quiet_ticks;
+    uint8_t sway_holding;
 } gantry_axis;
 
 /* Every length, speed and acceleration in each axis's own steps (its GANTRY_STEPS_PER_M_*). */
@@ -98,6 +103,7 @@ typedef struct gantry_limits {
     int32_t slow_zone_steps[GANTRY_AXIS_COUNT];
     int64_t mismatch_counts[GANTRY_AXIS_COUNT];
     int64_t um_s2_q32[GANTRY_AXIS_COUNT];
+    int64_t sway_hold_q32[GANTRY_AXIS_COUNT];
 } gantry_limits;
 
 #define GANTRY_QUEUED_NONE 0u
@@ -910,17 +916,20 @@ static void start_queued_target(void)
 
 // ===== Anti-sway ======================================================================================================
 
-/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope beyond the noise deadband; 0
- * while the IMU has no valid sample or is faulted (FW-060), so the policy reads sensor values only (invariant 1). */
-static int64_t sway_rate_urad_s(uint32_t index)
+/* FW-033: the swing rate of an axis's vertical plane (urad/s) from the IMU's gyroscope; 0 while the IMU has no valid
+ * sample or is faulted (FW-060), so the policy reads sensor values only (invariant 1). */
+static int64_t sway_swing_rate_urad_s(uint32_t index)
 {
     static const uint32_t gyro_axis[2] = {GANTRY_SWAY_GYRO_AXIS_X, GANTRY_SWAY_GYRO_AXIS_Y};
     static const int64_t gyro_sign[2] = {GANTRY_SWAY_GYRO_SIGN_X, GANTRY_SWAY_GYRO_SIGN_Y};
-    int64_t rate;
     if ((g_app.imu.valid == 0u) || (g_app.imu.faulted != 0u)) {
         return 0;
     }
-    rate = gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]];
+    return gyro_sign[index] * (int64_t)g_app.imu.gyro_urad_s[gyro_axis[index]];
+}
+
+static int64_t sway_rate_urad_s(int64_t rate)
+{
     if (rate > (int64_t)GANTRY_SWAY_DEADBAND_URAD_S) {
         return rate - (int64_t)GANTRY_SWAY_DEADBAND_URAD_S;
     }
@@ -930,9 +939,9 @@ static int64_t sway_rate_urad_s(uint32_t index)
     return 0;
 }
 
-static int64_t sway_rate_accel_q32(uint32_t index, int64_t accel_q32)
+static int64_t sway_rate_accel_q32(uint32_t index, int64_t rate, int64_t accel_q32)
 {
-    int64_t accel_um_s2 = (sway_rate_urad_s(index) * (int64_t)GANTRY_SWAY_RATE_GAIN_MILLI) / 1000;
+    int64_t accel_um_s2 = (sway_rate_urad_s(rate) * (int64_t)GANTRY_SWAY_RATE_GAIN_MILLI) / 1000;
     accel_um_s2 = clamp64(accel_um_s2, -(int64_t)GANTRY_MAX_ACCEL_UM_S2, (int64_t)GANTRY_MAX_ACCEL_UM_S2);
     return clamp64((accel_um_s2 * g_app.limits.um_s2_q32[index]) / UM_PER_M, -accel_q32, accel_q32);
 }
@@ -1008,6 +1017,7 @@ static void sway_axis(uint32_t index)
     const int64_t profile_q32 = axis->profile_tick_q16 * Q16_ONE;
     const int64_t profile_accel_q32 = (axis->profile_tick_q16 - axis->profile_speed_q16) * Q16_ONE;
     const int64_t position_q16 = (int64_t)axis->position_steps * Q16_ONE;
+    const uint32_t quiet_ticks = (uint32_t)(((uint64_t)GANTRY_SWAY_QUIET_MS * (uint64_t)MECHSIM_APP_TICK_HZ) / 1000u);
     int64_t rate_q32 = 0;
     int64_t below_q32;
     int64_t above_q32;
@@ -1016,7 +1026,25 @@ static void sway_axis(uint32_t index)
     int32_t delta;
     axis->profile_speed_q16 = axis->profile_tick_q16;
     if ((axis->profile_active == 0u) && (axis->profile_tick_q16 == 0)) {
-        rate_q32 = sway_rate_accel_q32(index, accel_q32);
+        const int64_t rate = sway_swing_rate_urad_s(index);
+        rate_q32 = sway_rate_accel_q32(index, rate, accel_q32);
+        if (abs64(rate) <= 2 * (int64_t)GANTRY_SWAY_DEADBAND_URAD_S) {
+            if (axis->sway_quiet_ticks < quiet_ticks) {
+                axis->sway_quiet_ticks = axis->sway_quiet_ticks + 1u;
+            }
+        } else {
+            axis->sway_quiet_ticks = 0u;
+            axis->sway_holding = 0u;
+        }
+        if ((axis->sway_quiet_ticks >= quiet_ticks) && (abs64(axis->sway_offset_q32) <= limits->sway_hold_q32[index])) {
+            axis->sway_holding = 1u;
+        }
+    } else {
+        axis->sway_quiet_ticks = 0u;
+        axis->sway_holding = 0u;
+    }
+    if (axis->sway_holding != 0u) {
+        rate_q32 = 0;
     }
     if ((rate_q32 == 0) && (profile_q32 == 0) && (profile_accel_q32 == 0) && (abs64(axis->sway_offset_q32) < Q32_HALF)
         && (abs64(axis->sway_speed_q32) <= accel_q32)) {
@@ -1024,7 +1052,11 @@ static void sway_axis(uint32_t index)
         axis->sway_speed_q32 = 0;
         return;
     }
-    speed = axis->sway_speed_q32 + rate_q32 + sway_position_accel_q32(axis);
+    if (axis->sway_holding != 0u) {
+        speed = axis->sway_speed_q32 - clamp64(axis->sway_speed_q32, -accel_q32, accel_q32);
+    } else {
+        speed = axis->sway_speed_q32 + rate_q32 + sway_position_accel_q32(axis);
+    }
     speed = clamp64(speed, min64(0, (-sway_speed_cap_q16(index, position_q16) * Q16_ONE) - profile_q32),
         max64(0, (sway_speed_cap_q16(index, limits->workspace_q16[index] - position_q16) * Q16_ONE) - profile_q32));
     sway_room(axis, index, &below_q32, &above_q32);
@@ -1062,6 +1094,8 @@ static void sway_reset(void)
         g_app.axis[index].sway_offset_q32 = 0;
         g_app.axis[index].sway_speed_q32 = 0;
         g_app.axis[index].profile_speed_q16 = 0;
+        g_app.axis[index].sway_quiet_ticks = 0u;
+        g_app.axis[index].sway_holding = 0u;
     }
 }
 
@@ -1366,6 +1400,7 @@ void mechsim_app_init(void)
         g_app.limits.homing_max_q16[index] = length_to_q16(index, GANTRY_HOMING_MAX_TRAVEL_UM);
         g_app.limits.slow_zone_steps[index] = um_to_steps(index, GANTRY_SLOW_ZONE_UM);
         g_app.limits.mismatch_counts[index] = ((int64_t)GANTRY_ENCODER_MISMATCH_UM * counts_per_m[index]) / UM_PER_M;
+        g_app.limits.sway_hold_q32[index] = (((int64_t)GANTRY_SWAY_HOLD_UM * steps_per_m[index]) / UM_PER_M) * Q32_ONE;
         g_app.limits.um_s2_q32[index] =
             (steps_per_m[index] * Q32_ONE) / ((int64_t)MECHSIM_APP_TICK_HZ * (int64_t)MECHSIM_APP_TICK_HZ);
     }

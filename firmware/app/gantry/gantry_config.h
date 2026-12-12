@@ -219,6 +219,16 @@
 #ifndef GANTRY_SWAY_POSITION_RATE_MILLI
 #define GANTRY_SWAY_POSITION_RATE_MILLI 1000
 #endif
+/* Hand-over: once the swing rate has stayed within twice the deadband (6 sigma, a swing under 1.1e-3 rad) for one swing
+ * period and the offset is within a fifth of the 1 cm position accuracy (G2, G3), the policy brakes its speed to zero
+ * and holds, so the cart comes to rest instead of creeping home on the slow loop (G16 read the x motor still moving
+ * 1 mm from its target 5 s after arrival, brief M4-K4); a new move or a swing past 6 sigma releases it. */
+#ifndef GANTRY_SWAY_QUIET_MS
+#define GANTRY_SWAY_QUIET_MS 1220
+#endif
+#ifndef GANTRY_SWAY_HOLD_UM
+#define GANTRY_SWAY_HOLD_UM 2000
+#endif
 /* PLACEHOLDER (the IMU mounting, gantry team): the IMU's axes are the hook's, world-aligned at rest, so a swing
  * toward +x (SCO-030) turns the hook about -y (theta_x' = -gyro_y) and one toward +y about +x (theta_y' = gyro_x). */
 #ifndef GANTRY_SWAY_GYRO_AXIS_X
