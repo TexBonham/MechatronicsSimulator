@@ -4,6 +4,7 @@ device's register map and part data (SIG-040, SIG-043, ruling 8), and the test c
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -116,6 +117,41 @@ def test_the_gyroscope_zero_rate_offset_reaches_the_core_as_one_vector() -> None
     core.make_signal_component("serial_imu", "imu", params)
     defaults = default_registry().part("st_lsm6dso")
     assert all(defaults.parameter_values()[f"gyro_offset_{axis}"] == 0.0 for axis in ("x", "y", "z"))
+
+
+def _imu_parameters(values: dict[str, float]) -> dict[str, Any]:
+    """`component_parameters` of a serial IMU on the second of two bodies with the part values `values`, the rate
+    tables from the shipped LSM6DSO."""
+    instance: Any = SimpleNamespace(
+        type="serial_imu",
+        category="sensor",
+        name="imu",
+        part="st_lsm6dso",
+        parameters=values,
+        senses=SimpleNamespace(body="hook"),
+    )
+    model: Any = SimpleNamespace(
+        bodies=[SimpleNamespace(name="frame"), SimpleNamespace(name="hook")], gravity=(0.0, 0.0, -9.81)
+    )
+    return core_wiring.component_parameters(instance, {}, model, registry=default_registry())
+
+
+@pytest.mark.req("SIG-045")
+def test_the_gyroscope_zero_rate_offsets_map_to_the_vector_by_axis() -> None:
+    """`component_parameters` (brief M4-K4c): `gyro_offset_x`, `_y` and `_z` become `gyro_offset` in x, y, z order,
+    each alone and all three distinct; unset or all 0 leaves `gyro_offset` out (the shipped part wires as before); the
+    mapped parameters bind in the core."""
+    assert "gyro_offset" not in _imu_parameters({})
+    assert "gyro_offset" not in _imu_parameters({"gyro_offset_x": 0.0, "gyro_offset_y": 0.0, "gyro_offset_z": 0.0})
+    for index, axis in enumerate(("x", "y", "z")):
+        expected = [0.0, 0.0, 0.0]
+        expected[index] = 0.01745 * (index + 1)
+        assert _imu_parameters({f"gyro_offset_{axis}": 0.01745 * (index + 1)})["gyro_offset"] == tuple(expected)
+    params = _imu_parameters({"gyro_offset_x": 0.01, "gyro_offset_y": -0.02, "gyro_offset_z": 0.03})
+    assert params["gyro_offset"] == (0.01, -0.02, 0.03)
+    assert params["body"] == 1
+    assert params["gravity"] == (0.0, 0.0, -9.81)
+    core.make_signal_component("serial_imu", "imu", params)
 
 
 @pytest.mark.req("SIG-041")
