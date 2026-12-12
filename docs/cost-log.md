@@ -88,6 +88,8 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R3: emulated mode in CI, client patch 0002, the R2 reviews' R3 items (78b0a5c) | module-writer (Opus) | 286K | 112 calls |
 | 2026-12-12 | R3 review brief (`round-07/review-m4-r3.md`) | inline | ~6K | |
 | 2026-12-12 | Landing 6 CI fix (clang job's C compiler; MSVC C4702) and landing 7 built (2dc6874) | inline | ~25K | |
-| 2026-12-12 | R3 review | Fable review | | in flight |
+| 2026-12-12 | R3 review: accept with one fix (the mode check), four low | Fable review | 168K | 39 calls |
 | 2026-12-12 | E12c: the tier selectable per run, approximation lines, cases on the tier (aef95b8, cb8e4eb) | module-writer (Opus) | 428K | 182 calls |
 | 2026-12-12 | E12c review brief (`round-07/review-m4-e12c.md`) | inline | ~6K | |
+| 2026-12-12 | E12c invariant audit: two minor | invariant-auditor (Sonnet) | 41K | 9 calls |
+| 2026-12-12 | R3b brief (`round-07/m4-r3b.md`) | inline | ~8K | fresh writer |
