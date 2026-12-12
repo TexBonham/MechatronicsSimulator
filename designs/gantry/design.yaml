@@ -937,7 +937,9 @@ components:
   # 49.05 N = 5 kg capacity (9.81 m/s**2, the design's gravity) = 1.0e-3 V/kg; the HX711 at channel A gain 128 maps
   # its full scale 0.5 AVDD / gain = 0.5 x 5 V / 128 = 19.531 mV to 2**23 counts, 429496729.6 counts/V; so 1.0e-3 V/kg
   # x 429496729.6 counts/V = 429496.73 counts/kg, 429497 in the firmware (0.6 ppm high); zero 0 counts (the ideal cell
-  # has no offset). The overload limit 5.216 kg reads 2240256 counts; the cell's 73.575 N overload limit (7.5 kg)
+  # has no offset). The overload limit 5.216 kg reads 2240254.94 counts (2240255); the firmware's threshold with the
+  # rounded 429497 is 5216 x 429497 / 1000 = 2240256.35 counts, so it trips at 2240257 counts or more (5.216005 kg).
+  # The cell's 73.575 N overload limit (7.5 kg)
   # saturates before the HX711's 19.53 kg full scale. The chip's ADC no longer reads any gantry signal, so no ADC
   # scale is recomputed for the H7's 16-bit 3.3 V ADC (ruling 12).
   - name: load_cell

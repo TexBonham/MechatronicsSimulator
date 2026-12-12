@@ -130,8 +130,10 @@
 /* Load cell scale in HX711 counts (FW-061), from the REPLACEABLE sourced parts (no weight sensor declared by the gantry
  * team, 2026-11-11): TAL220B 1.0e-3 V/V x 5 V over 5 kg = 1.0e-3 V/kg; HX711 channel A gain 128, 2^23 counts over
  * 0.5 x 5 V / 128, so 429496.73 counts per kg (docs/spec/fw.md Open parameters). Gantry team 2026-11-11: overload
- * limit = rated 10 lb (4.536 kg) + 15 percent = 5.216 kg (FW-018, FW-019). Over the limit means strictly above it;
- * mid-lift it must hold for GANTRY_OVERLOAD_TICKS ticks of the last conversion read. */
+ * limit = rated 10 lb (4.536 kg) + 15 percent = 5.216 kg (FW-018, FW-019), 2240254.94 counts at the exact scale. Over
+ * the limit means strictly above it: counts x 1000 > 5216 x 429497 puts the threshold at 2240256.35 counts, so the
+ * trip is at 2240257 counts or more (5.216005 kg). Mid-lift it must hold for GANTRY_OVERLOAD_TICKS ticks of the last
+ * conversion read; one over-limit conversion is held between reads, so it counts for both ticks. */
 #ifndef GANTRY_LOAD_COUNTS_PER_KG
 #define GANTRY_LOAD_COUNTS_PER_KG 429497
 #endif

@@ -20,6 +20,9 @@
 
 #define IMU_BURST_BYTES 12u
 
+/* A refused transaction carries no reply, so its settle reads no bytes; this stands in for them. */
+static const uint8_t g_no_reply_bytes[MECHSIM_BUS_READ_BYTES] = {0u};
+
 static int32_t word_at(const uint8_t *bytes, uint32_t index)
 {
     int32_t value = (int32_t)((uint32_t)bytes[index] | ((uint32_t)bytes[index + 1u] << 8u));
@@ -149,7 +152,7 @@ gantry_imu_events gantry_imu_receive(gantry_imu *imu, const mechsim_board_inputs
     for (index = 0u; (index < (uint32_t)inputs->bus_refused_count) && (index < MECHSIM_BUS_TRANSACTION_COUNT);
          index = index + 1u) {
         if (is_imu_tag(inputs->bus_refused_tag[index]) == 1u) {
-            settle(imu, &events, inputs->bus_refused_tag[index], (uint8_t)MECHSIM_BUS_REFUSED, inputs->bus_reply[0].read);
+            settle(imu, &events, inputs->bus_refused_tag[index], (uint8_t)MECHSIM_BUS_REFUSED, g_no_reply_bytes);
         }
     }
     return events;
