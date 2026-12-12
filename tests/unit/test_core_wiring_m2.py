@@ -181,6 +181,43 @@ def test_load_cell_reads_its_payload_and_the_amplifier_the_chip_adc(built: objec
         core_wiring.component_parameters(_instances(built)["load_amp"], places, model, [], None)  # type: ignore[arg-type]
 
 
+@pytest.mark.req("BLD-035", "SIG-002", "SIG-003", "SIG-004")
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("x_min_switch", "limit_switch"), ("x_encoder", "linear_encoder"), ("x_encoder", "incremental_encoder")],
+)
+def test_noise_delay_and_sample_rate_of_a_joint_sensor_reach_its_core_parameters(
+    built: object, name: str, kind: str
+) -> None:
+    """M4-K3c M1: a switch's and an encoder's fidelity values reach the core as the load cell's do; the shipped
+    parts carry noise 0, delay 0 and 1 kHz, an override replaces each, and a part without them leaves the keys out
+    so the core keeps its own defaults (SIG-002 to SIG-004)."""
+    model = built.physics  # type: ignore[attr-defined]
+    places, _ = core_wiring.joint_places(model)
+    original: Any = _instances(built)[name]
+    if kind == "incremental_encoder":
+        rotary = {**original.parameters, "resolution": 2.0 * math.pi / 4000.0}
+        senses = original.senses.model_copy(update={"joint": "x_motor_spin"})
+        original = original.model_copy(
+            update={"type": kind, "length_parameters": (), "parameters": rotary, "senses": senses}
+        )
+    shipped = core_wiring.component_parameters(original, places, model)
+    assert (shipped["noise"], shipped["delay"], shipped["sample_rate"]) == (0.0, 0.0, 1000.0)
+    noisy = original.model_copy(
+        update={"parameters": {**original.parameters, "noise": 2.5e-5, "delay": 0.003, "sample_rate": 250.0}}
+    )
+    params = core_wiring.component_parameters(noisy, places, model)
+    assert (params["noise"], params["delay"], params["sample_rate"]) == (2.5e-5, 0.003, 250.0)
+    assert ("linear" in params) == (kind == "linear_encoder")
+    core_type = "incremental_encoder"
+    if kind == "limit_switch":
+        core_type = kind
+    assert core.make_signal_component(core_type, name, params) is not None
+    bare = {key: value for key, value in original.parameters.items() if key not in ("noise", "delay", "sample_rate")}
+    without = core_wiring.component_parameters(original.model_copy(update={"parameters": bare}), places, model)
+    assert not {"noise", "delay", "sample_rate"} & set(without)
+
+
 @pytest.mark.req("BLD-036")
 @pytest.mark.req("SIG-014")
 def test_load_cell_without_a_payload_in_the_run_has_no_target(built: object) -> None:
