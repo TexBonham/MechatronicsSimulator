@@ -31,3 +31,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R1b H7 board layer on header 3.0 (`m4-r1b.md`, c49f19a) | firmware-builder (Opus) | 308K | 73 calls |
 | 2026-12-12 | K2b buses wired, serial IMU, faults (`m4-k2b.md`; 63e687e, 9054473) | module-writer (fresh) | 489K | 139 calls |
 | 2026-12-12 | K1/K2/K2b group review brief, K3 brief (`review-m4-k1-k2.md`, `m4-k3.md`), K3 worktree merge | inline | ~20K | |
+| 2026-12-12 | K1/K2/K2b group review: accept with fixes (two majors) | Fable review | 245K | 47 calls |
+| 2026-12-12 | K1/K2/K2b invariant audit: no finding | invariant-auditor (Sonnet) | 47K | 8 calls |
+| 2026-12-12 | K2c brief (`round-07/m4-k2c.md`) | inline | ~10K | fresh writer |
