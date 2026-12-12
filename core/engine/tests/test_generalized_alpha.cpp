@@ -65,9 +65,9 @@ StepConfig tier_config(double h = StepConfig::default_step_s) {
 
 // One body on a prismatic joint along x with a joint spring (rest 0), no gravity: u'' + (k / m) u = 0, plus an
 // optional gravity along -x.
-MultibodyModel oscillator(double mass, double stiffness, double gravity) {
+MultibodyModel oscillator(double mass, double stiffness, double g_along) {
     MultibodyModel model;
-    model.gravity = Eigen::Vector3d(-gravity, 0.0, 0.0);
+    model.gravity = Eigen::Vector3d(-g_along, 0.0, 0.0);
     Body body;
     body.name = "mass";
     body.joint.type = JointType::Prismatic;

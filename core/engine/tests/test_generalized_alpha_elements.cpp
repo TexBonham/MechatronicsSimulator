@@ -48,9 +48,9 @@ StepConfig default_config(double step = h) {
 }
 
 // A free sphere-shaped body (mass m, inertia of a solid sphere of radius 0.1 m) with the given drag, at height z0.
-MultibodyModel drag_body(double mass, const Drag& drag, double gravity, double z0) {
+MultibodyModel drag_body(double mass, const Drag& drag, double g_down, double z0) {
     MultibodyModel model;
-    model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g_down);
     model.air_density = air;
     Body body = free_body("ball", mass, solid_sphere_inertia(mass, 0.1));
     body.drag = drag;
