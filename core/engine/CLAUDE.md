@@ -65,8 +65,8 @@ Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `pro
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. An element the tier does not carry yet (carried joint until E12b2 Part D:
-`unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
+row's lambda drops. An element the tier does not carry (a carried joint whose member's parent is not Fixed up to the
+world, `carried_parent_fixed`, E12b2 Part D: `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
 `unilateral_rows(t, start, q_end, displacement, h)` gives `UnilateralRows` (limits rigid s e_k target -max(gap, 0) / h,
@@ -97,6 +97,10 @@ upper in the Schur complement, out of P), back to holding its rate when c upper 
 -1 - key; a cycle holds a capped-capable row at its cap. A stop row that acted (y > 0) makes the next step a class change
 (`tier_loss_acted_`, latched per start in `evaluate_smooth`). `evaluate_forces` moves a slipping offset with the shaft
 from the step's start (`tier_step_q_`; `slip_offset_` is mutable for it, restored after).
+E12b2 Part D, carried joints (fixed parent only): `add_carried_tier_terms` (evaluate_smooth with K and D,
+evaluate_forces force only) adds -dQ/ds (ds/dq) to K (`tier_pair_force` at s -+ 1e-6 L) and the continuous momentum form
+-B' v with its tangent in D; `tier_evaluate` clears `carried_momentum_active_` (mutable) around evaluate, so the default
+tier's discrete form stays out. The lagged load and its check are unchanged.
 E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
 `check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 

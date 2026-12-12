@@ -3533,6 +3533,7 @@ void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, cons
     attachment_point_ = std::move(points);
     lock_rows_ = std::move(locks);
     loss_rows_ = std::move(losses);
+    add_carried_tier_terms(q, v, terms, false);
     terms.stiffness.resize(0, 0);
     terms.damping.resize(0, 0);
 }
@@ -3579,12 +3580,35 @@ void MultibodyProvider::bilateral_rows(double /*t*/, const Eigen::VectorXd& q, B
 
 std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     std::vector<std::string> out;
-    out.reserve(carried_.size());
     for (const CarriedJoint& joint : carried_) {
+        if (carried_parent_fixed(joint)) {
+            continue;
+        }
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
-                      at(model_.bodies, joint.body).name + "; lag and momentum form not re-derived for the tier)");
+                      at(model_.bodies, joint.body).name +
+                      "; its member's parent moves: the lagged load is not damped on the tier, Part D)");
     }
     return out;
+}
+
+// Brief M4-E12b2 Part D, the lag on the tier. The load applied in step n is the reaction recorded by step n - 1
+// (member_loads.hpp, Timing); where the parent can move in the bending plane the lag feeds back through the modes, u''
+// - r u''_{n-1} + omega^2 u = 0 (Stability), which to leading order in h is (1 - r) u'' - r h omega^2 u' + omega^2 u =
+// 0 (u''' = -omega^2 u' on the mode): a negative damping growing the mode by r x^2 / (2 (1 - r)) per step, x = omega
+// h. Backward Euler's own loss, x^2 / 2 per step, offsets it while r < 1/2, which the carried mass guarantees (the
+// default tier's check); the tier has no first-order loss at low frequency (rho -> 1 as x -> 0), so any r > 0 grows
+// there. A carried joint whose member's parent can move (any joint but Fixed up to the world) is therefore refused on
+// the tier by name; on a parent fixed in space J_P = 0, r = 0, the pair is feed-forward (gravity, applied loads) and
+// the check of prepare_carried has nothing to decide, as on the default tier.
+bool MultibodyProvider::carried_parent_fixed(const CarriedJoint& joint) const {
+    Eigen::Index body = at(model_.members, joint.member).parent;
+    while (body >= 0) {
+        if (at(model_.bodies, body).joint.type != JointType::Fixed) {
+            return false;
+        }
+        body = at(model_.bodies, body).parent;
+    }
+    return true;
 }
 
 void MultibodyProvider::record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda,
@@ -3710,6 +3734,7 @@ void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, cons
     }
     tier_smooth_ = false;
     add_drag_tangent(q, v, terms);
+    add_carried_tier_terms(q, v, terms, true);
 }
 
 // Ropes on the tier (brief M4-E12b2 Part B, ADR 0017 "Rope taut set on the tier"). A segment taut at both the start
@@ -3800,11 +3825,20 @@ bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const {
     return false;
 }
 
-// evaluate with the tier's smooth rope set in place of step()'s taut set, restored afterwards.
+// evaluate with the tier's smooth rope set in place of step()'s taut set, restored afterwards; without the default
+// tier's discrete momentum form (the tier's own is add_carried_tier_terms).
 void MultibodyProvider::tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                       DynamicsTerms& terms) const {
+    const bool momentum = carried_momentum_active_;
+    carried_momentum_active_ = false;
     if (model_.ropes.empty() || !rope_set_active_ || tier_rope_smooth_.size() != rope_set_.size()) {
-        evaluate(t, q, v, terms);
+        try {
+            evaluate(t, q, v, terms);
+        } catch (...) {
+            carried_momentum_active_ = momentum;
+            throw;
+        }
+        carried_momentum_active_ = momentum;
         return;
     }
     std::vector<std::vector<std::uint8_t>> saved = tier_rope_smooth_;
@@ -3813,9 +3847,102 @@ void MultibodyProvider::tier_evaluate(double t, const Eigen::VectorXd& q, const 
         evaluate(t, q, v, terms);
     } catch (...) {
         rope_set_ = std::move(saved);
+        carried_momentum_active_ = momentum;
         throw;
     }
     rope_set_ = std::move(saved);
+    carried_momentum_active_ = momentum;
+}
+
+// The pair's generalized force at a given lever position (the joint's rerouted force F y and couple M z), as
+// add_carried_wrenches applies it: Q = J^T of the wrenches on the load nodes, the stations' bodies and the parent.
+Eigen::VectorXd MultibodyProvider::tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
+                                                   double moment) const {
+    std::vector<Vector6d> wrenches(model_.bodies.size(), Vector6d::Zero());
+    const auto apply = [&](Eigen::Index body, const Eigen::Vector3d& point, const Eigen::Vector3d& torque,
+                           const Eigen::Vector3d& value) {
+        if (body >= 0) {
+            at(wrenches, body) += to_body(at(kin.world, body), point, torque, value);
+        }
+    };
+    const Eigen::Index parent = at(model_.members, pair.output.member).parent;
+    const Eigen::Vector3d f = force * pair.axis_y;
+    const Eigen::Vector3d m = moment * pair.axis_z;
+    const Eigen::Vector3d none = Eigen::Vector3d::Zero();
+    const double w = pair.output.weight;
+    const double c = pair.couple_weight;
+    apply(pair.body_lower, pair.point_lower, none, w * f);
+    apply(pair.body_upper, pair.point_upper, none, (1.0 - w) * f);
+    apply(parent, pair.point_lower, none, -w * f);
+    apply(parent, pair.point_upper, none, -(1.0 - w) * f);
+    apply(pair.couple_body_lower, pair.foot, c * m, none);
+    apply(pair.couple_body_upper, pair.foot, (1.0 - c) * m, none);
+    apply(parent, pair.foot, -c * m, none);
+    apply(parent, pair.foot, -(1.0 - c) * m, none);
+    std::vector<Vector6d> forces;
+    return -inverse_dynamics(kin, Eigen::VectorXd::Zero(nv_), Vector6d::Zero(), wrenches, false, forces);
+}
+
+// Carried joints on the tier (ENG-052, brief M4-E12b2 Part D; member_loads.hpp for the share and the carried mass).
+// Load: evaluate applies the lagged reaction (F along y, M about z, constant over the step) by E16's lever rule at
+// the configuration it is evaluated at, so the residual holds it at s and the nodes of each evaluation point. K: the
+// share's derivative in q through s. Within a node interval w and v_c are linear in s, so dQ/ds is the central
+// difference of Q at s -+ delta (exact inside an interval, the mean slope at a node or station), and s = (r_c -
+// r_root) . x moves with the carriage only (the parent is fixed on the tier: J_P = 0), ds/dq = x^T J_C(r_c): K +=
+// -dQ/ds (ds/dq), rank one per joint. M_p = M + (r_c - p) x F does not change with s (r_c and p move together along
+// x). Left out, each an O(h^2) force error at most (the end position differs from the predictor's by beta h^2 da):
+// the dead load's geometric stiffness through the node Jacobians (as the engine leaves out gravity's) and the
+// lumped kinks of w at nodes. Momentum form: the carried mass B = m_c G^T G (G the lever-weighted deflection-rate
+// row at s) is in M at every evaluation point; a carriage travelling along the member changes B, and the momentum
+// form of ruling 73 adds the force -B' v, B' = (dB/ds) s', dB/ds = m_c (G_s^T G + G^T G_s), G_s = dG/ds (G linear in s
+// inside an interval: the same central difference), s' = (ds/dq) v. The default tier's discrete form -(B_n -
+// B'_{n-1}) v_n / h is its backward difference (first order); taken at the predictor it would span two steps, so
+// tier_evaluate leaves it out and the continuous form is added here at each evaluation point, its tangent in D:
+// m_c [(G_s^T G + G^T G_s) s' + (G_s^T G v + G^T G_s v)(ds/dq)]. It needs no previous position, so it acts from the
+// first step of a travel (the default tier's from the second).
+void MultibodyProvider::add_carried_tier_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                               DynamicsTerms& terms, bool jacobians) const {
+    if (carried_.empty()) {
+        return;
+    }
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
+    const std::vector<CarriedPair> pairs = carried_pairs(kin, carried_load_);
+    const bool momentum = config_.carried_momentum && config_.carried_added_mass;
+    for (Eigen::Index i = 0; i < count(pairs.size()); ++i) {
+        const CarriedPair& pair = at(pairs, i);
+        const CarriedJoint& joint = at(carried_, i);
+        const double length = at(model_.members, joint.member).length;
+        const double delta = 1e-6 * length;
+        const double s = pair.output.position;
+        const double above = std::min(s + delta, length);
+        const double below = std::max(s - delta, 0.0);
+        const CarriedPair upper = carried_pair_at_position(kin, i, above);
+        const CarriedPair lower = carried_pair_at_position(kin, i, below);
+        const Eigen::Vector3d axis = pair.axis_y.cross(pair.axis_z);
+        const Eigen::Vector3d origin = at(kin.world, joint.body).translation;
+        const Eigen::RowVectorXd rate = axis.transpose() * point_jacobian(kin, joint.body, origin);
+        if (jacobians) {
+            const Eigen::VectorXd slope =
+                (tier_pair_force(kin, upper, pair.output.force, pair.output.moment) -
+                 tier_pair_force(kin, lower, pair.output.force, pair.output.moment)) /
+                (above - below);
+            terms.stiffness.noalias() -= slope * rate;
+        }
+        if (!momentum) {
+            continue;
+        }
+        const Eigen::RowVectorXd g = carried_rate_row(kin, pair);
+        const Eigen::RowVectorXd g_s = (carried_rate_row(kin, upper) - carried_rate_row(kin, lower)) / (above - below);
+        const double mass = carried_mass(i);
+        const double travel = rate.dot(v);
+        const Eigen::VectorXd change = mass * ((g_s.transpose() * g.dot(v)) + (g.transpose() * g_s.dot(v)));
+        terms.force -= travel * change;
+        if (jacobians) {
+            terms.damping.noalias() += (mass * travel) * ((g_s.transpose() * g) + (g.transpose() * g_s));
+            terms.damping.noalias() += change * rate;
+        }
+    }
 }
 
 // Air drag on the tier (ENG-053, brief M4-E12b2 Part A). The law F = -c A(u_hat) abs(u) u, c = rho C_d / 2, is a

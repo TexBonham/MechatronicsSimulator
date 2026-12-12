@@ -486,7 +486,7 @@ private:
     std::vector<double> carried_previous_position_;
     std::vector<double> carried_start_position_;  // s at this step's start, from prepare_carried
     bool carried_has_previous_ = false;
-    bool carried_momentum_active_ = false;
+    mutable bool carried_momentum_active_ = false;  // the tier's tier_evaluate clears it around evaluate (restored)
     double carried_step_ = 0.0;  // h of the step in progress, s
     std::vector<MemberOutput> member_validity_;  // the running fields of MemberOutput, per member
     // Written by the const step hooks for step(); single-threaded by ENG-023.
@@ -536,6 +536,13 @@ private:
     // segment smooth in an earlier solve from the same start that ended slack stays a row for the rest of the step.
     void tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
     void tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    // The tier's carried-joint terms (brief M4-E12b2 Part D): the lever-rule share's derivative in q through s in K,
+    // and the continuous momentum form -B' v with its tangent in D (jacobians false: the force only).
+    void add_carried_tier_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms,
+                                bool jacobians) const;
+    [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
+                                                  double moment) const;
+    [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
     mutable double tier_rope_time_ = 0.0;
     mutable Eigen::VectorXd tier_rope_q_;
     mutable Eigen::VectorXd tier_rope_v_;

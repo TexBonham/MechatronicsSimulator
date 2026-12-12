@@ -228,8 +228,10 @@ TEST_CASE("generalized_alpha: the scheme fields are refused by name when inconsi
 TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused until E12b2",
           "[ENG-055]") {
     // Brief M4-E12b lifts the refusals of contact pairs, joint limits, the screw lock row and joint friction (the
-    // coupled solve, test_generalized_alpha_unilateral.cpp); brief E12b2 those of drag and ropes (Parts A, B) and of
-    // efficiency below one (Part C, test_generalized_alpha_losses.cpp); carried joints stay refused by name (Part D).
+    // coupled solve, test_generalized_alpha_unilateral.cpp); brief E12b2 those of drag and ropes (Parts A, B), of
+    // efficiency below one (Part C, test_generalized_alpha_losses.cpp) and of carried joints on a member whose parent
+    // is fixed (Part D, test_generalized_alpha_carried.cpp); a carried joint on a moving parent stays refused by name
+    // (its lagged load grows the coupled modes on the tier, multibody_provider.cpp above carried_parent_fixed).
     SECTION("contact pair, joint limit and joint friction are carried") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d(0.0, 0.0, -standard_gravity);
@@ -316,16 +318,22 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
         const MultibodyProvider dragged(rope.model);
         CHECK(dragged.unilateral_elements().empty());
     }
-    SECTION("carried joint (ENG-052: lag and momentum form not re-derived for the tier)") {
-        const mechsim::engine::test::CarriedRig rig =
-            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, true);
-        const MultibodyProvider provider(rig.model);
-        const std::string name = "carried joint of member 0 (body " + std::to_string(rig.carriage) + ": ";
+    SECTION("carried joint: carried on a fixed parent, refused on a moving one (brief M4-E12b2 Part D)") {
+        for (const mechsim::engine::test::ParentKind kind :
+             {mechsim::engine::test::ParentKind::World, mechsim::engine::test::ParentKind::Fixed}) {
+            const mechsim::engine::test::CarriedRig rig =
+                mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, true, kind);
+            const MultibodyProvider provider(rig.model);
+            CHECK(provider.unilateral_elements().empty());
+            CHECK_NOTHROW(make_integrator(tier_config(), provider));
+        }
+        const mechsim::engine::test::CarriedRig sliding = mechsim::engine::test::carried_rig(
+            BeamEnds::Cantilever, 8, 1.0, 0.5, true, mechsim::engine::test::ParentKind::Sliding);
+        const MultibodyProvider provider(sliding.model);
+        const std::string name = "carried joint of member 0 (body " + std::to_string(sliding.carriage) + ": ";
         expect_configuration_refusal(provider, name);
-        const mechsim::engine::test::CarriedRig plain =
-            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, false);
-        const MultibodyProvider uncarried(plain.model);
-        CHECK(uncarried.unilateral_elements().empty());
+        CHECK(provider.unilateral_elements().size() == 1);
+        CHECK(provider.unilateral_elements().front().find("parent moves") != std::string::npos);
     }
 }
 
