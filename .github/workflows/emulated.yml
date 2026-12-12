@@ -53,18 +53,31 @@ jobs:
         with:
           path: ~/renode-archive
           key: renode-${{ steps.lock.outputs.version }}-${{ steps.lock.outputs.sha256 }}
-      - name: Download the pinned release
-        if: steps.cache.outputs.cache-hit != 'true'
+      - name: Fetch, check the SHA-256 and unpack
+        # Checked on every run, a cache hit included: a cached archive failing the check is deleted and fetched once
+        # more from the lock's URL, the step failing only if the fresh archive fails too (brief M4-R3b). The unpacked
+        # tree is never cached.
         run: |
-          mkdir -p ~/renode-archive
-          curl --fail --location --silent --show-error --proto '=https' --output ~/renode-archive/renode.tar.gz \
-            "${{ steps.lock.outputs.url }}"
-      - name: Check the SHA-256 and unpack
-        # Checked on every run, a cache hit included; the unpacked tree is never cached.
-        run: |
-          echo "${{ steps.lock.outputs.sha256 }}  $HOME/renode-archive/renode.tar.gz" | sha256sum --check --strict -
+          archive="$HOME/renode-archive/renode.tar.gz"
+          fetch() {
+            rm -f "$archive"
+            mkdir -p ~/renode-archive
+            curl --fail --location --silent --show-error --proto '=https' --output "$archive" \
+              "${{ steps.lock.outputs.url }}"
+          }
+          check() {
+            echo "${{ steps.lock.outputs.sha256 }}  $archive" | sha256sum --check --strict -
+          }
+          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+            fetch
+            check
+          elif ! check; then
+            echo "the cached archive fails the lock's SHA-256: deleted, fetched once more"
+            fetch
+            check
+          fi
           mkdir -p ~/renode
-          tar -xzf ~/renode-archive/renode.tar.gz -C ~/renode --strip-components=1
+          tar -xzf "$archive" -C ~/renode --strip-components=1
           echo "MECHSIM_RENODE_PATH=$HOME/renode/renode" >> "$GITHUB_ENV"
       - name: Check the version
         run: |

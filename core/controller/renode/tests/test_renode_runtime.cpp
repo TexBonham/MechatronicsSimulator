@@ -8,11 +8,13 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1170,13 +1172,18 @@ TEST_CASE("a connection's callbacks are released on its disconnect: loads past t
 TEST_CASE("two runtimes loading in parallel threads hold distinct callbacks and both run", "[CTL-037]") {
     skip_without_renode();
     const std::int32_t before = callbacks_in_use();
+    REQUIRE(before == 0);
     std::vector<std::unique_ptr<RenodeControllerRuntime>> runtimes;
     runtimes.push_back(std::make_unique<RenodeControllerRuntime>(watched_config("parallel-0")));
     runtimes.push_back(std::make_unique<RenodeControllerRuntime>(watched_config("parallel-1")));
     std::vector<std::string> errors(runtimes.size());
+    // Both loads leave the latch together so that their registrations overlap: an unlocked table loses a counter
+    // update or hands one entry to both (the count while both are live), and ThreadSanitizer sees the race.
+    std::latch start(static_cast<std::ptrdiff_t>(runtimes.size()));
     std::vector<std::thread> threads;
     for (std::size_t i = 0; i < runtimes.size(); ++i) {
-        threads.emplace_back([i, &runtimes, &errors]() {
+        threads.emplace_back([i, &runtimes, &errors, &start]() {
+            start.arrive_and_wait();
             try {
                 runtimes.at(i)->load(FirmwareImage{stub_elf().string(), tick_hz});
             } catch (const std::exception& error) {
@@ -1188,7 +1195,7 @@ TEST_CASE("two runtimes loading in parallel threads hold distinct callbacks and 
         thread.join();
     }
     REQUIRE(errors == std::vector<std::string>{"", ""});
-    CHECK(callbacks_in_use() == before + static_cast<std::int32_t>(2 * watched_callbacks));
+    CHECK(callbacks_in_use() == static_cast<std::int32_t>(2 * watched_callbacks));
     // Each runtime's step barrier counts only its own connection's callbacks: a shared or crossed entry would hand
     // one runtime's line changes to the other's tally.
     for (const auto& runtime : runtimes) {
@@ -1202,7 +1209,7 @@ TEST_CASE("two runtimes loading in parallel threads hold distinct callbacks and 
         }
     }
     runtimes.clear();
-    CHECK(callbacks_in_use() == before);
+    CHECK(callbacks_in_use() == 0);
 }
 
 TEST_CASE("a registration past the table's capacity is a ControllerConfigError at load, the host alive", "[CTL-037][CTL-034]") {

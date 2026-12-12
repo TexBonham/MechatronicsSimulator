@@ -166,19 +166,30 @@ renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_tim
 
 static renode_error_t *connect_and_check_version(const renode_connection_config_t *cfg, renode_t **renode)
 {
+    //  mechsim: the handle exists before its connection and is the connection's server request user data, so an event
+    //  finds its callback entry by the handle that registered it, never by a connection pointer that a close has freed
+    renode_t *handle = xmalloc(sizeof(renode_t));
+    renode_connection_config_t config = *cfg;
+    config.server_request_ud = handle;
+
     renode_connection_t *conn;
-    return_error_if_fails(renode_connection_open(&conn, cfg));
-
-    renode_error_t *err = renode_connection_send_request(conn, check_version_handler, NULL, REQUEST_HEADER(CHECK_VERSION),
-                                                         { &PROTOCOL_VERSION, sizeof(PROTOCOL_VERSION) });
-
+    renode_error_t *err = renode_connection_open(&conn, &config);
     if(err != NO_ERROR) {
-        renode_connection_close(conn, /*blocking=*/true);
+        free(handle);
         return err;
     }
 
-    *renode = xmalloc(sizeof(renode_t));
-    (*renode)->conn = conn;
+    err = renode_connection_send_request(conn, check_version_handler, NULL, REQUEST_HEADER(CHECK_VERSION),
+                                         { &PROTOCOL_VERSION, sizeof(PROTOCOL_VERSION) });
+
+    if(err != NO_ERROR) {
+        renode_connection_close(conn, /*blocking=*/true);
+        free(handle);
+        return err;
+    }
+
+    handle->conn = conn;
+    *renode = handle;
 
     return NO_ERROR;
 }
@@ -194,7 +205,7 @@ renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking)
 
     return_error_if_fails(renode_connection_close((*renode)->conn, blocking));
     //  mechsim: the closed connection's threads are joined, so none of its callbacks runs any more; the handle is
-    //  freed only after its entries are released, so no later connection can share its address while they are held
+    //  freed only after its entries are released, so no later handle can share its address while they are held
     release_callbacks(*renode);
     free(*renode);
     *renode = NULL;
@@ -212,7 +223,6 @@ typedef void (*raw_callback_t)(void *, void *);
 //  released client gave it. The event descriptor is the entry's index, as released
 typedef struct {
     renode_t *owner;
-    renode_connection_t *conn;
     raw_command_t command;
     raw_callback_t callback;
     void *user_data;
@@ -229,7 +239,6 @@ static renode_error_t *register_entry(renode_t *owner, raw_command_t command, ra
         if(callback_entries[index].owner == NULL) {
             callback_entries[index] = (callback_entry_t) {
                 .owner = owner,
-                .conn = owner->conn,
                 .command = command,
                 .callback = callback,
                 .user_data = user_data,
@@ -254,12 +263,12 @@ static renode_error_t *register_callback(renode_t *owner, raw_callback_t callbac
     return register_entry(owner, NULL, callback, user_data, ed);
 }
 
-//  mechsim: an event descriptor names an entry only on the connection that registered it
-static bool find_entry(renode_connection_t *conn, int32_t ed, callback_entry_t *entry)
+//  mechsim: an event descriptor names an entry only on the connection whose handle registered it
+static bool find_entry(renode_t *owner, int32_t ed, callback_entry_t *entry)
 {
     bool found = false;
     pthread_mutex_lock(&callback_table_lock);
-    if(ed >= 0 && ed < MAX_CALLBACK_COUNT && callback_entries[ed].owner != NULL && callback_entries[ed].conn == conn) {
+    if(owner != NULL && ed >= 0 && ed < MAX_CALLBACK_COUNT && callback_entries[ed].owner == owner) {
         *entry = callback_entries[ed];
         found = true;
     }
@@ -293,11 +302,11 @@ typedef enum {
     SPI_EVENT_FINISH_TRANSMISSION = 1,
 } spi_event_t;
 
-static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, api_command_t cmd, int32_t ed, const void *data,
-                                       size_t size)
+static renode_error_t *invoke_callback(renode_connection_t *conn, renode_t *owner, uint16_t id, api_command_t cmd, int32_t ed,
+                                       const void *data, size_t size)
 {
     callback_entry_t entry;
-    assert_response(find_entry(conn, ed, &entry), "Tried to invoke callback for an invalid event descriptor");
+    assert_response(find_entry(owner, ed, &entry), "Tried to invoke callback for an invalid event descriptor");
     switch(cmd) {
         case GPIO:
             assert_response(size == sizeof(renode_gpio_event_data_t), ERRMSG_UNEXPECTED_RESPONSE_PAYLOAD_SIZE);
@@ -1085,7 +1094,8 @@ static renode_error_t *parse_response(const void *response, size_t size, message
 static renode_error_t *generic_request_handler(renode_connection_t *conn, uint16_t id, const void *response, size_t size,
                                                void *ud)
 {
-    (void)ud;
+    //  mechsim: the connection's handle (connect_and_check_version)
+    renode_t *owner = ud;
 
     message_payload_t header;
     const void *data = NULL;
@@ -1101,7 +1111,7 @@ static renode_error_t *generic_request_handler(renode_connection_t *conn, uint16
         assert_fmsg(sizeof(ed) <= data_size, "Expected at least %zu bytes of an event descriptor, but got only %zu", sizeof(ed),
                     size);
         memcpy(&ed, data, sizeof(ed));
-        return invoke_callback(conn, id, header.command, ed, data + sizeof(ed), data_size - sizeof(ed));
+        return invoke_callback(conn, owner, id, header.command, ed, data + sizeof(ed), data_size - sizeof(ed));
     }
 
     return create_fatal_error_static("Current client implementation cannot service direct requests");

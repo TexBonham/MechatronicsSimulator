@@ -649,7 +649,9 @@ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, r
 
     while((*header)->type == TYPE_EVENT_REQUEST || (*header)->type == TYPE_REQUEST) {
         //  Handle the request
-        err = conn->request_callback(conn, id, data, size, ud);
+        //  mechsim: a server request gets the connection's server request user data, as on the default handler thread,
+        //  not the user data of the request awaiting its reply
+        err = conn->request_callback(conn, id, data, size, conn->default_handler_ud);
         free(data);
         if(err != NO_ERROR) {
             renode_free_error(err);
