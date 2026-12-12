@@ -78,14 +78,14 @@ def build(
         base=base,
         rigid_members=rigid_members,
     )
+    ropes: tuple[Rope, ...] = ()
+    if physics.model is not None:
+        ropes = payload_ropes(design, registry, collector)
     wiring, chip = build_wiring(design, registry, chips, collector)
     if len(collector.failures) > 0:
         raise BuildError(collector.failures)
     if len(collector.pending) > 0 and design.status == "release":
         raise BuildError([f"release design holds an open value at {path}" for path in collector.pending])
-    ropes: tuple[Rope, ...] = ()
-    if physics.model is not None:
-        ropes = payload_ropes(design, registry)
     return BuildResult.model_validate(
         {
             "design": design,

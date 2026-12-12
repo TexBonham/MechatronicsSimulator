@@ -3,6 +3,7 @@
 import copy
 import io
 import itertools
+import json
 import math
 import re
 import shutil
@@ -12,17 +13,21 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 from ruamel.yaml import YAML
 
+from mechsim import _core as core
+from mechsim.builder.build import build
 from mechsim.cli import default_services, main
-from mechsim.design.schema import shipped_materials
+from mechsim.design.schema import design_materials, load_design, shipped_materials
+from mechsim.design.urdf import XmlUrdfImporter, import_urdf
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
 from mechsim.scoring.score import CriterionResult, available_torque, score_run
 from mechsim.testing.core_driver import CoreDriver, core_services
-from mechsim.testing.runner import RunResult, Services, prepare, run_case, stepper_drives, sweep_runs
+from mechsim.testing.runner import RunResult, Services, Variant, prepare, run_case, stepper_drives, sweep_runs
 from mechsim.testing.schema import ROOT, ValueCriterion, load_suite_file
 from tests.conftest import CaseRuns
 
@@ -265,9 +270,10 @@ def test_acc_009(gantry: dict[str, RunResult]) -> None:
 
     On native the payload hangs on its rope; the load cell reads the shackle's reaction, 3308 counts at 5.5 kg
     against the bridge's 3301 on its fixed payload, so the firmware's overload decision is the bridge's (the lift
-    held within 2.2e-7 m). The refusal's reason is asserted, not only its presence: without the suite's 9 s
-    evaluation start the release transient snaps the rope at 0.012 s (6011 N against 5000 N), the cell reads empty,
-    `lift 0.4` is accepted and a `busy` refusal of the 20 s command would satisfy `lift_up_refused` alone (M3-X2c).
+    held within 2.2e-7 m). The refusal's reason is asserted, not only its presence: a run whose rope snapped (the
+    release transient of a start from unstretched, 6011 N against 5000 N at 0.012 s before the static start, M3-X2c)
+    reads an empty cell, accepts `lift 0.4`, and a `busy` refusal of the 20 s command would satisfy `lift_up_refused`
+    alone. The case starts static since brief M4-X1a (TST-048): the rope starts at its static tension.
     """
     result = gantry["G5"]
     _passes(result, "lift_up_refused", "lift_up_ignored")
@@ -1054,7 +1060,8 @@ def test_acc_030(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None
     target.
 
     Target 1 cm (ACC-030 row), the dynamic node-pose peak from 8 s (the conservative reading). Settled (14 s to 15 s,
-    both carriages at mid-travel): the case's own criterion within 2 percent of the closed form (G15 header; the
+    both carriages at mid-travel): the case's own criterion within 2 percent of its target, rail_x's closed form and,
+    since brief M4-X1a2, rail_y's calibrated chain under the carried force and the hang point's couple (README; the
     table's factor is 1, the case carrying the design load). Peak: the engine's printed dynamic ratio at most 2.04
     with no flag (what no flag bounds, ENG-052: the base is the larger of the windowed quasi-static peak under the
     actual loads and the worst-case static carried deflection, not the mid-travel static value), at least the static
@@ -1095,6 +1102,102 @@ def test_acc_030(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None
         assert peak.status == "pass"
         assert peak.measured >= (1.0 - G15_CHAIN) * static
         assert peak.measured * G15_FLAG_LIMIT / ratio < 0.01
+
+
+# The mirror case (brief M4-X1b item 2; ACC-030, ENG-052): G15 with the lift hung 3 cm off the trolley's centre in -y
+# instead of +y. ENG-052's couple share is mirror-symmetric (F with C_z at s and F with -C_z at L - s give mirrored
+# deflections), so the two settled rail_y readings (the largest node deflection, 14 s to 15 s mean) agree up to the
+# asymmetries that remain, each bounded before the mirror was run:
+# - the payload's residual swing: the y_axis reaction moment about the bending axis (world x) is C_0 + d(t) with the
+#   lift in +y and -(C_0 - d(t)) in -y, d the same in both (the same masses on the same drives under the same
+#   commands), so the window means differ in size by 2 mean(d), and the mean over any window of an oscillation of half
+#   range A is at most A (A from the +y run's window: (1.864 - 1.449) / 2 = 0.208 N m);
+# - the largest node deflection's slope in the couple's size, K_C, on the calibrated chain under ENG-052's share (8
+#   segments, (E I)_c = 0.98437444 E I, F = 60.215891 N at s = 0.250024 m: the couple on mid-span station's body, the
+#   largest node 0.28125 m with the lift in +y, 0.21875 m in -y): K_C = l / (E I)_c sum_j m_j G(x_n, x_j), m_j the
+#   moment of a unit couple at s at hinge x_j, G the deflection at the node per unit kink at x_j: 4.169e-7 m per N m;
+# - the foot: both runs put it at the same s, 24 micrometres past mid-span, not at s and L - s; a deflection's slope in
+#   the foot's position is at most (F L^2 / 16 + |C| L / 4) / (E I)_c = 3.742e-4 m/m (the largest rotation under a
+#   unit force and the largest moment under a unit couple, Maxwell's reciprocity; ENG-052's step bound), times
+#   |s_+ + s_- - L|.
+# So |u_+ - u_-| <= 2 K_C A + 3.742e-4 |s_+ + s_- - L| (about 1.9e-7 m, 0.36 percent; ENG-052's old share put the two
+# 7 percent apart), and, with the measured window couples, |u_+ - u_- - K_C (|C_+| - |C_-|)| <= 3.742e-4
+# |s_+ + s_- - L|.
+# The copy ends at 15 s: part (a) alone carries the window (the E-stop of part (b) dropped; the run to 15 s is
+# bit-identical to the full run's first 15 s, brief M4-X1b). The frame's two end-post boxes move 6 cm in -y with the
+# hang point: at the reference pose the mirrored lift carriage overlaps a post (BLD-022), and at home the payload box
+# would sit 3 cm inside it; moved, the posts keep the 3 cm the +y design has. The frame is welded to the world and
+# neither run records a contact, so the move changes no dynamics.
+G15_MIRROR_SLOPE_COUPLE = 4.169e-7
+G15_MIRROR_SLOPE_FOOT = 3.742e-4
+G15_MIRROR_HANG = "position: [0 m, 0.03 m, -0.65 m]"
+G15_MIRROR_POSTS = ("position: [0.05 m, 0 m, 0.6 m]", "position: [0.65 m, 0 m, 0.6 m]")
+G15_MIRROR_FAULT = "faults:\n  - kind: estop_press\n    target: estop\n    start: 16.5 s\n    duration: 1 s\n"
+G15_MIRROR_END = "end:\n  at: 22 s\n  max_duration: 22 s\n"
+
+
+def _g15_window(result: RunResult) -> tuple[float, float, float, int]:
+    """Over G15's settled window (14 s to 15 s): the mean and the half range of the y_axis reaction moment about world
+    x (the couple the trolley puts on rail_y), the mean y_axis coordinate (the foot) and the recorded contact rows."""
+    assert result.archive is not None
+    with h5py.File(result.archive, "r") as archive:
+        joints = [joint[0] for joint in json.loads(archive.attrs["meta_kinematics"])["joints"]]
+        times = np.asarray(archive["time/seconds"][...], dtype=np.float64)
+        moment = np.asarray(archive["physics/joints/reaction_moment"][...], dtype=np.float64)
+        positions = np.asarray(archive["physics/joint_positions"][...], dtype=np.float64)
+        contacts = int(archive["physics/contacts/body_a"].shape[0])
+    assert positions.shape[1] == len(joints)
+    inside = (times >= 14.0 - 1e-9) & (times <= 15.0 + 1e-9)
+    couple = moment[inside, joints.index("y_axis"), 0]
+    foot = positions[inside, joints.index("y_axis")]
+    return float(np.mean(couple)), float(np.max(couple) - np.min(couple)) / 2.0, float(np.mean(foot)), contacts
+
+
+@pytest.mark.req("ACC-030")
+@pytest.mark.req("ENG-052")
+@pytest.mark.long_run
+def test_acc_030_mirrored_hang_point(native_gantry: dict[str, tuple[RunResult, CoreDriver]], tmp_path: Path) -> None:
+    """G15's settled rail_y deflection with the lift hung 3 cm off the trolley's centre in +y (the design) and in -y (a
+    copy in the test's folder, the case unchanged but ended at 15 s) agrees within the bound derived above the test."""
+    plus, _ = native_gantry["G15"]
+    designs = tmp_path / "designs" / "gantry"
+    designs.mkdir(parents=True)
+    text = (ROOT / "designs" / "gantry" / "design.yaml").read_text(encoding="utf-8")
+    assert text.count(G15_MIRROR_HANG) == 1
+    text = text.replace(G15_MIRROR_HANG, "position: [0 m, -0.03 m, -0.65 m]")
+    for post in G15_MIRROR_POSTS:
+        assert text.count(post) == 1
+        text = text.replace(post, post.replace(" 0 m,", " -0.06 m,"))
+    (designs / "design.yaml").write_text(text, encoding="utf-8")
+    shutil.copy(ROOT / "designs" / "gantry" / "integrity.yaml", designs / "integrity.yaml")
+    case = G15_CASE.read_text(encoding="utf-8")
+    assert case.count(G15_MIRROR_FAULT) == 1
+    assert case.count(G15_MIRROR_END) == 1
+    case = case.replace(G15_MIRROR_FAULT, "").replace(G15_MIRROR_END, "end:\n  at: 15 s\n  max_duration: 15 s\n")
+    case_path = tmp_path / "G15.yaml"
+    case_path.write_text(case, encoding="utf-8")
+    driver = CoreDriver()
+    services = core_services(designs_root=tmp_path / "designs")
+    minus = run_case(case_path, replace(services, driver=lambda: driver), None, tmp_path / "out")
+    assert minus.report is not None, minus.score
+    assert not minus.report.errored, minus.report.error
+    u_plus = float(_criterion(plus, "settled_deflection_rail_y").measured)
+    u_minus = float(_criterion(minus, "settled_deflection_rail_y").measured)
+    couple_plus, swing, foot_plus, contacts_plus = _g15_window(plus)
+    couple_minus, _, foot_minus, contacts_minus = _g15_window(minus)
+    offset = abs(foot_plus + foot_minus - 0.5)
+    explained = G15_MIRROR_SLOPE_COUPLE * (abs(couple_plus) - abs(couple_minus))
+    bound = 2.0 * G15_MIRROR_SLOPE_COUPLE * swing + G15_MIRROR_SLOPE_FOOT * offset
+    print(
+        f"G15 mirror: settled rail_y +y {u_plus!r} m, -y {u_minus!r} m, difference {u_plus - u_minus!r} m against "
+        f"{bound!r} m; window couples {couple_plus!r} and {couple_minus!r} N m (half range {swing!r}), the couples' "
+        f"share of the difference {explained!r} m, residual {u_plus - u_minus - explained!r} m against "
+        f"{G15_MIRROR_SLOPE_FOOT * offset!r} m; feet {foot_plus!r} and {foot_minus!r} m"
+    )
+    assert (contacts_plus, contacts_minus) == (0, 0)
+    assert couple_plus > 0.0 > couple_minus
+    assert abs(u_plus - u_minus) <= bound
+    assert abs(u_plus - u_minus - explained) <= G15_MIRROR_SLOPE_FOOT * offset
 
 
 @pytest.mark.req("INV-014")
@@ -1444,9 +1547,10 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
     Per motor and run, from the record (`_g16_missed`), at rest before the first move (6 s) and at the end (26 s).
     Each count must be a whole number of steps to within a quarter step (a half step is what identifies it uniquely;
     at rest the remainder is only the drive's predicted lead, which the sine law gives from the recorded torque).
-    Derivation of which motor must lose steps: the payload is released at t = 0 on its unstretched rope and snatches;
-    the recorded end tension F peaks in the first tens of milliseconds, before the lift has moved. Holding the hook
-    against it needs at least (F eta + m_c g) c on the lift shaft (back-driven through the 0.95 belt, the lower of the
+    Derivation of which motor must lose steps: F is the largest recorded end tension of the run (before brief M4-X1a
+    the payload was released at t = 0 on its unstretched rope and snatched in the first tens of milliseconds; the case
+    starts static since, TST-048, so F is the rope's largest load in the lift's moves). Holding the hook against it
+    needs at least (F eta + m_c g) c on the lift shaft (back-driven through the 0.95 belt, the lower of the
     two efficiencies; m_c the lift carriage and hook); a lift motor whose holding torque is below that has a negative
     margin there and must lose steps. Every other motor and part has a positive margin by that bound (the x and y
     belts carry no part of a vertical snatch) and by the cruise margins of ACC-031 (all positive), so it loses none,
@@ -1454,7 +1558,7 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
     counts are printed with the recorded stall events of each motor.
 
     The report's own count (`missed_steps_<motor>`, SCO-031, final) judges the span from the last rest at or before
-    the 9 s evaluation start (rulings 91, 93; for the lift the rest before its first move, so its move is judged
+    the case's evaluation start (rulings 91, 93; for the lift the rest before its first move, so its move is judged
     whole): it names the run's part, is 0 for every motor and part (every stall event precedes the rest), and equals
     the test's count at the end less its count at that rest within 1e-6 steps. The steps lost before the rest are on
     the report's before-span note, which must give the test's count at the rest and, for a lift motor that must lose
@@ -1487,7 +1591,7 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
             print(
                 f"G16 sweep {result.score.sweep}: {motor} {part}: missed full steps {before:.4f} before the first "
                 f"move, {at_rest:.4f} at the span's rest {rest_time} s, {after:.4f} at the end; stall events at "
-                f"{stalls}; release snatch {snatch:.3f} N, lift demand bound {bound:.4f} N m against holding "
+                f"{stalls}; largest rope tension {snatch:.3f} N, lift demand bound {bound:.4f} N m against holding "
                 f"{holding} N m"
             )
             print(f"  note: {line}")
@@ -1499,9 +1603,16 @@ def test_acc_032(g16: list[tuple[RunResult, CoreDriver]]) -> None:
             if _g16_margin(motor, part, masses[motor]) < 0.0:
                 # Ruling 99 (d): a negative derived margin (ACC-031) loses steps in the move: the report counts at
                 # least one in the span and fails, and the record's count is whole up to the first move and rises by
-                # at least one step after it (a pull-out while stepping is counted, not a stall event, SIG-033). The
-                # drive is disabled at the fault, so the count at the end is not a whole number of steps and is
+                # at least one step after it. Every tick that loses a whole step raises the stall output, commanded
+                # steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events after the rest.
+                # The drive is disabled at the fault, so the count at the end is not a whole number of steps and is
                 # printed, not rounded.
+                # The record holds the stall output only as `<motor>.stalled` events on its rising edges (SIG-033),
+                # not its level per tick nor the stepper's own missed-step output, so the same-tick rule is checked in
+                # the unit tier (test_stepper.cpp); here: a motor that loses whole steps in the move has at least one
+                # stall event, and every one lies inside the span in which it loses them, after the rest.
+                assert len(stalls) >= 1
+                assert all(time > rest_time for time in stalls)
                 assert measured >= 1.0
                 assert reported.status == "fail"
                 assert abs(before - round(before)) <= 0.25
@@ -1547,11 +1658,13 @@ def _g16_before_values(line: str) -> tuple[float, float, float, float]:
 # ===== In motion, evaluation start 0 (ACC-032, rulings 93, 95) ==============
 # The suite's cases judge from the rest at or before 9 s, so G16's and G10's losses (homing, G10's 8.5 s stall) fall
 # before the span. Ruling 95: the in-motion demonstration runs test-local copies of the cases evaluated from the
-# start, data only; the suite's cases keep their derived start. The record's first sample is at one physics step, 1 ms,
-# and the span starts at a rest sample at or before the evaluation start (ruling 93), so `evaluate_from: 0 s` has no
-# sample to start from (unevaluable); the start is the first sample, 1 ms, where every motor is still at rest (homing
-# applies its first microstep tens of ticks later).
-G16_FIRST_SAMPLE = "1 ms"
+# start, data only; the suite's cases keep their derived start. The cases start static (TST-048, brief M4-X1a): the
+# first recorded row (1 ms) holds the start pose and the solve precedes the second step, so the earliest evaluation
+# start is two physics steps, 2 ms (an earlier one is refused), and the span starts at a rest sample at or before it
+# (ruling 93): at 2 ms every motor is still at rest (the shaft's jump to the solved pose, at most 6.6e-5 rad on the
+# lift at the rated load, is under the rest rule's tenth of a microstep, 1.96e-4 rad; homing applies its first
+# microstep tens of ticks later).
+G16_FIRST_SAMPLE = "2 ms"
 
 
 def _start_at_zero(case: Path, directory: Path) -> Path:
@@ -1627,11 +1740,12 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     that plus m_x a c / eta against 0.019 N m, more than the 20 percent short ruling 91 asks (asserted). At rest the
     axis needs no torque (no gravity load; Coulomb friction only resists motion), so the hold is ample and every
     loss is in motion. Asserted: both shortfalls; the whole missed-step count from the record (`_g16_missed`) rising
-    at least once, each rise and any stall event while the x driver is stepping (SIG-033 raises `stalled`, the stall
-    event, only on a tick with no commanded microstep, so a pull-out while stepping is counted, not flagged; the
-    events are printed); the report's missed steps over the span from the first sample at least one whole step (a
-    count within 0.25 of a whole one is the report's own criterion; at least one means abs(count) above 0.75) and
-    failing, its least margin negative at a time the driver is stepping and failing, both naming the part."""
+    at least once and each rise while the x driver is stepping; every tick that loses a whole step raises the motor's
+    `stalled` output, commanded steps or not (owner ruling 6, SIG-033), so the in-motion losses carry stall events
+    while the driver is stepping (printed; at least one, at most the steps lost plus one); the report's missed steps
+    over the span from the first sample at least one whole step (a count within 0.25 of a whole one is the report's
+    own criterion; at least one means abs(count) above 0.75) and failing, its least margin negative at a time the
+    driver is stepping and failing, both naming the part."""
     case = _start_at_zero(G16_CASE, tmp_path)
     registry = _g16_weak_registry(tmp_path)
     drivers: list[CoreDriver] = []
@@ -1677,6 +1791,9 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
         assert _stepping(drivers[0], "x_motor", loss), loss
     for stall in stalls:
         assert _stepping(drivers[0], "x_motor", stall), stall
+    # The record holds the stall output only as rising-edge events (SIG-033): the losses are in motion, so at least
+    # one stall event, each while the driver is stepping (above).
+    assert len(stalls) >= 1
     assert abs(missed_value) > 0.75
     assert missed.status == "fail"
     assert margin_value < 0.0
@@ -1687,6 +1804,7 @@ def test_acc_032_weak_x_motor_loses_steps_in_motion(tmp_path: Path) -> None:
 
 @pytest.mark.req("ACC-032")
 @pytest.mark.req("SCO-031")
+@pytest.mark.req("SIG-033")
 @pytest.mark.long_run
 def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None:
     """G10, evaluated from the first sample (test-local copy, ruling 95): its x motor is stalled for 0.5 s from 8.5 s
@@ -1726,6 +1844,10 @@ def test_acc_032_g10_stalled_motor_loses_steps_in_motion(tmp_path: Path) -> None
     assert reported.measured is not None, reported.note
     assert abs(reported.measured) > 0.75
     assert reported.status == "fail"
+    # The record holds the stall output only as rising-edge events (SIG-033): the motor loses steps while stalled
+    # during its move, so at least one stall event, each inside the stall window [8.5 s, 9 s) in which it loses them.
+    assert len(stalls) >= 1
+    assert all(8.5 <= time < 9.0 for time in stalls)
 
 
 # ===== ACC-033 to ACC-034 ===================================================
@@ -1783,12 +1905,105 @@ def test_acc_034(tmp_path: Path) -> None:
 
 # ===== ACC-035 to ACC-045 ===================================================
 @pytest.mark.req("ACC-035")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_acc_035() -> None:
+@pytest.mark.req("DES-021")
+def test_acc_035(tmp_path: Path) -> None:
     """Acceptance criterion 1: the simulator shall build the reference design from data files or an
     imported URDF with no design-specific code.
+
+    Shown on the pendulum (no URDF of the gantry exists, decisions log row 21): `tests/fixtures/urdf/pendulum.urdf`,
+    written by hand from `designs/pendulum/design.yaml`, imported by `mechsim.design.urdf` with the material and
+    process given on the command line (DES-037). URDF carries no gravity or ambient temperature: the test supplies the
+    shipped design's `environment` block, the one field the oracle puts in by hand. The joint damping rides in the
+    URDF's `<dynamics>`. (1) The imported design builds with the shipped library; (2) its neutral model equals the
+    shipped one in every body's mass, centre of mass, inertia and every joint's placement, axis and DOF values to
+    1e-12 relative (a zero entry absolutely to 1e-15: sin(pi/4) and cos(pi/4) round one ulp apart, 1.1e-16, so the
+    placement quaternions differ at that size); (3) P1 on the imported design gives the shipped period to the last
+    printed digit (7 decimals, the case's closed-form precision) and lies within the case's 0.1 percent of the
+    closed form from the URDF's own numbers.
+
+    Closed form: d = |com| = 0.25 m, I = izz + m d^2 = 1/48 + 1/16 = 1/12 kg m^2 about the pivot, m = 1 kg,
+    g = 9.81 m/s^2: T0 = 2 pi sqrt(I / (m g d)) = 1.1582031 s. The URDF's damping c = 0.04520785330006282 N m s/rad
+    gives zeta = c / (2 I omega0), omega0 = sqrt(m g d / I), = 0.05, and the damped period T_d = T0 / sqrt(1 - zeta^2)
+    = 1.1596536 s, the case's own target; T0 alone sits 0.125 percent below T_d, outside 0.1 percent, so the damping
+    is part of the closed form, not a correction to it.
     """
-    raise NotImplementedError
+    urdf = ROOT / "tests" / "fixtures" / "urdf" / "pendulum.urdf"
+    designs = tmp_path / "designs"
+    (designs / "pendulum").mkdir(parents=True)
+    out = designs / "pendulum" / "design.yaml"
+    imported = import_urdf(urdf, out, "aluminium_6063_t5_extrusion", "extrusion")
+    yaml = YAML()
+    data = yaml.load(out.read_text(encoding="utf-8"))
+    shipped_data = yaml.load((ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8"))
+    data["environment"] = shipped_data["environment"]
+    stream = io.StringIO()
+    yaml.dump(data, stream)
+    out.write_text(stream.getvalue(), encoding="utf-8")
+
+    def model(path: Path) -> Any:
+        design = load_design(path)
+        result = build(design, default_registry(), design_materials(design))
+        assert result.physics is not None
+        return result.physics
+
+    def same(got: float, want: float, what: str) -> None:
+        if want == 0.0:
+            assert abs(got) <= 1e-15, f"{what}: {got} against 0"
+        else:
+            assert abs(got - want) <= 1e-12 * abs(want), f"{what}: {got} against {want}"
+
+    ours = model(out)
+    theirs = model(ROOT / "designs" / "pendulum" / "design.yaml")
+    assert [body.name for body in ours.bodies] == [body.name for body in theirs.bodies]
+    for body, reference in zip(ours.bodies, theirs.bodies, strict=True):
+        same(body.mass, reference.mass, f"{body.name} mass")
+        for got, want in zip(body.com, reference.com, strict=True):
+            same(got, want, f"{body.name} com")
+        for key in ("ixx", "iyy", "izz", "ixy", "ixz", "iyz"):
+            same(getattr(body.inertia, key), getattr(reference.inertia, key), f"{body.name} {key}")
+        assert body.parent == reference.parent
+        assert body.joint is not None
+        assert reference.joint is not None
+        joint, shipped = body.joint, reference.joint
+        assert (joint.name, joint.type) == (shipped.name, shipped.type)
+        for got, want in zip(
+            [*joint.position, *joint.orientation, *joint.axis],
+            [*shipped.position, *shipped.orientation, *shipped.axis],
+            strict=True,
+        ):
+            same(got, want, f"{joint.name} placement")
+        assert len(joint.angular) == len(shipped.angular)
+        assert len(joint.linear) == len(shipped.linear)
+        for dof, shipped_dof in zip([*joint.linear, *joint.angular], [*shipped.linear, *shipped.angular], strict=True):
+            assert (dof.lower, dof.upper) == (shipped_dof.lower, shipped_dof.upper)
+            for key in ("friction", "damping", "stiffness", "rest"):
+                same(getattr(dof, key), getattr(shipped_dof, key), f"{joint.name} {key}")
+
+    imported_run = run_case(PENDULUM_CASE, core_services(designs), None, None)
+    shipped_run = run_case(PENDULUM_CASE, core_services(), None, None)
+    for result in (imported_run, shipped_run):
+        assert result.report is not None
+        assert not result.report.errored, result.report.error
+    period = imported_run.score.criteria[0].measured
+    shipped_period = shipped_run.score.criteria[0].measured
+    assert period is not None
+    assert shipped_period is not None
+
+    body = XmlUrdfImporter().import_file(urdf).bodies[0].mass_properties
+    joint = imported.joints[0]
+    g = 9.81
+    m = body.mass
+    d = math.sqrt(sum(value * value for value in body.center_of_mass))
+    inertia = body.inertia[2] + m * d * d
+    omega0 = math.sqrt(m * g * d / inertia)
+    period0 = 2.0 * math.pi / omega0
+    zeta = joint.damping / (2.0 * inertia * omega0)
+    damped = period0 / math.sqrt(1.0 - zeta * zeta)
+    print(f"closed form T0 {period0:.7f} s, zeta {zeta:.6f}, T_d {damped:.7f} s")
+    print(f"P1 period: imported {period:.7f} s ({period!r}), shipped {shipped_period:.7f} s ({shipped_period!r})")
+    assert f"{period:.7f}" == f"{shipped_period:.7f}"
+    assert abs(period - damped) <= 0.001 * damped
+    assert imported_run.score.status == "pass"
 
 
 @pytest.mark.req("ACC-036")
@@ -1836,7 +2051,7 @@ def test_acc_036(tmp_path: Path) -> None:
 
 @pytest.mark.req("ACC-037")
 @pytest.mark.long_run
-def test_acc_037() -> None:
+def test_acc_037(tmp_path: Path) -> None:
     """Acceptance criterion 3, rewritten: the rope pendulum's period and swing decay shall match their
     closed-form values within tolerance.
 
@@ -1846,7 +2061,12 @@ def test_acc_037() -> None:
     (1 + x^2)^(-pi / atan x) kept per period at x = omega h = 1.57e-4, 1 percent over 20 periods (ruling 45).
     Tolerances (ACC-037 row, proposed): period 0.1 percent, amplitude after 20 periods 2 percent. The case's own
     criteria carry both; a rope 5 percent longer (placed at its own loaded length) lengthens the period by
-    sqrt(1.05) - 1 = 2.5 percent and must fail the period criterion.
+    sqrt(1.05) - 1 = 2.5 percent and must fail the period criterion. Released from 0.021 rad at the same loaded
+    length, the amplitude grows by sin(0.021) / sin(0.02) - 1 = 5.0 percent, kept at 0.99 to 1 of it after 20 periods
+    by the scheme, so 3.95 to 5.0 percent over the target: outside its 2 percent, the amplitude criterion must fail;
+    the period moves only by the amplitude term theta^2 / 16, (0.021^2 - 0.02^2) / 16 = 2.6e-6 relative (the scheme's
+    frequency ratio depends on omega h alone), so the period must stay within 1e-5 of the nominal run's. Both
+    perturbed runs use an edited copy of the release design (round 5 ruling 62).
     """
     m, m_r, l0, ea, g, n = 1.0, 0.035, 1.0, 5e5, 9.81, 8
     length = l0 + g * l0 * (m + m_r / 2.0) / ea
@@ -1863,39 +2083,207 @@ def test_acc_037() -> None:
     assert abs(float(amplitude.measured) / release - 1.0) <= 0.02
     assert result.score.status == "pass", result.score
     longer = 1.05 + g * 1.05 * (m + m_r * 1.05 / 2.0) / ea
-    perturbed = _reference_run(
+    perturbed = _perturbed_run(
         ROPE_PENDULUM_CASE,
+        "rope_pendulum",
         (
-            ("bob_x", f"{longer * math.sin(0.02)!r} m"),
-            ("bob_y", f"{-longer * math.cos(0.02)!r} m"),
-            ("rope_length", "1.05 m"),
+            (BOB_RELEASE, f"position: [{longer * math.sin(0.02)!r} m, {-longer * math.cos(0.02)!r} m, 0 m]"),
+            ("rest_length: 1 m", "rest_length: 1.05 m"),
         ),
+        tmp_path / "longer",
     )
     print(f"ACC-037 perturbed period: {_criterion(perturbed, 'period').measured!r} s")
     assert _criterion(perturbed, "period").status == "fail"
     assert perturbed.score.status == "fail"
+    wider = _perturbed_run(
+        ROPE_PENDULUM_CASE,
+        "rope_pendulum",
+        ((BOB_RELEASE, f"position: [{length * math.sin(0.021)!r} m, {-length * math.cos(0.021)!r} m, 0 m]"),),
+        tmp_path / "wider",
+    )
+    wider_amplitude = _criterion(wider, "amplitude_after_20_periods")
+    print(
+        f"ACC-037 released at 0.021 rad: amplitude {wider_amplitude.measured!r} m, period "
+        f"{_criterion(wider, 'period').measured!r} s"
+    )
+    assert wider_amplitude.status == "fail"
+    assert abs(float(_criterion(wider, "period").measured) / float(period.measured) - 1.0) <= 1e-5
+    assert wider.score.status == "fail"
 
 
 @pytest.mark.req("ACC-038")
 @pytest.mark.xfail(
     strict=True,
-    reason="not convertible (brief M3-X2c): the shipped parts' torque_speed_curve points are placeholders with no "
-    "datasheet assigned (stepper_behavioral.yaml: nema17_class_generic, nema23_class_generic), so there is no "
-    "published curve to match; and the behavioral stepper takes that table as its pull-out limit (SIG-033: pull-out "
-    "when the drive torque exceeds table(abs(omega)) or the lead exceeds two step angles), so a measured pull-out "
-    "torque reads the input table back and cannot test it against an independent curve; the only design with a "
-    "stepper is the gantry, which has no case that loads a shaft at constant speed to pull-out. Owed: a datasheet "
-    "curve (owner) and a measurement independent of the table (the electrical tier, phase current against back EMF)",
+    reason="stub (brief M4-X1a2): open; the behavioral stepper takes the catalog curve as its pull-out threshold "
+    "(SIG-033), so no test in this tier can compare the model with the motor independently; that needs the electrical "
+    "tier (phase current against back EMF), the owner's call at the gate. What is built verifies SIG-033: "
+    "test_sig_033_pull_out_follows_the_catalog_curve",
 )
 def test_acc_038() -> None:
     """Acceptance criterion 3, rewritten: the stepper's pull-out torque shall match its published curve
-    within tolerance.
-    """
+    within tolerance (proposed: 0.01 N m at each plotted point, the graph read by eye at about 1 N cm; ACC-038 row)."""
     raise NotImplementedError
 
 
+@pytest.mark.req("SIG-033")
+def test_sig_033_pull_out_follows_the_catalog_curve() -> None:
+    """The behavioral stepper (SIG-033) implements the catalog's pull-out curve it is given, at the plotted speeds of
+    the part every gantry axis uses (`designs/gantry/design.yaml`: stepperonline_23hs22_2804s on a
+    step_dir_driver_generic at 16 microsteps). Not ACC-038: the curve is the model's own threshold, so this checks
+    the model's dynamics against the curve the catalog holds, not against the motor (ACC-038 row, brief M4-X1a2).
+
+    Harness: the stepper built from the catalog part, driven through the C++ interface as the signal layer drives it
+    at the gantry's 1 kHz tick, on its bare rotor stepped as PHY-034 steps a driven joint (backward Euler, the drive at
+    the step's end state, its torque read back as K (rest - theta') - D omega'). At 75, 150, 300 and 600 rpm (4, 8, 16
+    and 32 microsteps per tick, exactly) the shaft is ramped up unloaded at one microstep per tick every 4 ticks, then
+    a dead load torque against the rotation ramps from 0 over T = 0.2 s and holds 0.3 s; the pull-out torque is the
+    largest load with no step lost, bisected to 1.26 / 2^14 = 7.7e-5 N m.
+
+    Tolerance (ACC-038 row), from the model's own discretisation and the harness, not the curve's reading accuracy:
+    the model adds no microstep term (the driver passes fractional full steps and the detent is a continuous sine
+    about the commanded angle) and no current-ripple term (no phase current in the behavioral tier). What separates
+    the pull-out from the curve is the load ramp's end: the drive is a spring K and damper D on the rotor J (both read
+    from the model: K = 63 N m/rad, the holding torque 1.26 N m times the 50 rotor teeth, D = 8e-3 N m s/rad), a load
+    rising at r = T_p / T stops rising and the read-back rings past the held load by at most r / omega_d, omega = sqrt(K
+    / J), zeta = D / (2 sqrt(K J)) = 0.092, omega_d = omega sqrt(1 - zeta^2) = 1443 rad/s (the undamped ramp ring r /
+    omega, the damping's lag r D / K shrinking it); backward Euler at omega h = 1.45 only damps it further. So the
+    model pulls out between T_p - r / omega_d and T_p: 2.81e-3, 2.63e-3, 2.43e-3 and 1.49e-3 N m at the four speeds.
+    The bisection's bracket is under a tenth of each; its lower end (a load held) is at least T_p - r / omega_d and its
+    upper end (a load lost) at most T_p plus the bisection's resolution, 1.26 / 2^14 = 7.7e-5 N m (brief M4-X1b: the
+    upper bound was T_p + r / omega_d, wider than the row).
+    Measured shortfalls 1.12e-3, 1.19e-3, 1.17e-3 and 0.72e-3 N m
+    (0.40 to 0.48 of the bound), ten times smaller with a ten times slower ramp (brief M4-X1a2, the ring's signature).
+    The graph's last point, 900 rpm, is its own test below."""
+    for rpm, published in zip(PULL_OUT_SPEEDS_RPM[:-1], PULL_OUT_PUBLISHED[:-1], strict=True):
+        _pull_out_compare(rpm, published)
+
+
+@pytest.mark.req("SIG-033")
+@pytest.mark.xfail(
+    strict=True,
+    reason="model and data defect (briefs M4-X1a, M4-X1a2; ACC-038 row): at the published graph's last point, 900 "
+    "rpm, the model cannot run unloaded: the catalog curve ends at 900 rpm with no torque above it (LIB-034, the "
+    "part's source) and the stepper reads its speed from the shaft angle's difference, so the rotor's overshoot at the "
+    "last commanded increment (94.2504 against 94.2478 rad/s) reads zero available torque and the motor pulls out at 0 "
+    "N m against the published 0.215 N m. Owed: the curve's behaviour past its last point (catalog data, the gantry "
+    "team's part) or the pull-out judged at the commanded rate (the signal layer's owner, with ruling 37's note on the "
+    "stepper's speed)",
+)
+def test_sig_033_pull_out_at_the_curve_s_last_speed() -> None:
+    """test_sig_033_pull_out_follows_the_catalog_curve's harness and tolerance at the graph's last plotted speed (900
+    rpm, 48 microsteps per tick): r / omega_d = 7.45e-4 N m."""
+    _pull_out_compare(PULL_OUT_SPEEDS_RPM[-1], PULL_OUT_PUBLISHED[-1])
+
+
+PULL_OUT_PART = "stepperonline_23hs22_2804s"
+PULL_OUT_SPEEDS_RPM = (75.0, 150.0, 300.0, 600.0, 900.0)
+# The published graph's plotted points (the part's source: "(2.5A/P 24V half step)", read by eye).
+PULL_OUT_PUBLISHED = (0.81, 0.76, 0.70, 0.43, 0.215)
+PULL_OUT_LOAD_RAMP = 0.2
+
+
+def _pull_out_stepper(values: dict[str, float], curve: tuple[tuple[float, float], ...]) -> Any:
+    motor = core.make_signal_component(
+        "stepper_behavioral",
+        "motor",
+        {
+            "step_angle": float(values["step_angle"]),
+            "rotor_inertia": float(values["rotor_inertia"]),
+            "holding_torque": float(values["holding_torque"]),
+            "damping": float(values["viscous_damping"]),
+            "joint": 0,
+            "torque_speed": list(curve),
+            "transmission": 0,
+        },
+    )
+    motor.start(core.ComponentClock(core.Rate(1000), core.Duration(1), 0))
+    return motor
+
+
+def _pull_out_tick(motor: Any, tick: int, theta: float, torque: float, commanded: float) -> float:
+    state = core.PhysicsOutputs()
+    state.joint_positions = [theta]
+    read_back = core.JointDriveTorque()
+    read_back.joint = 0
+    read_back.torque = torque
+    state.joint_drive_torques = [read_back]
+    state.transmissions = [core.TransmissionState()]
+    motor.begin_tick(core.SimTime(tick))
+    out = core.signal_component_tick(motor, state, [commanded, 1.0, 1.0, 24.0])
+    return float(out[2])
+
+
+def _pull_out_ring(values: dict[str, float], curve: tuple[tuple[float, float], ...], published: float) -> float:
+    """r / omega_d of the drive the model sets at rest (test_sig_033_pull_out_follows_the_catalog_curve)."""
+    motor = _pull_out_stepper(values, curve)
+    _pull_out_tick(motor, 0, 0.0, 0.0, 0.0)
+    drive = motor.joint_drives()[0]
+    inertia = float(values["rotor_inertia"])
+    omega = math.sqrt(drive.stiffness / inertia)
+    zeta = drive.damping / (2.0 * math.sqrt(drive.stiffness * inertia))
+    return published / PULL_OUT_LOAD_RAMP / (omega * math.sqrt(1.0 - zeta * zeta))
+
+
+def _pull_out_compare(rpm: float, published: float) -> None:
+    """The bisection at one plotted speed against the catalog's pull-out torque there."""
+    part = default_registry().part(PULL_OUT_PART)
+    curve = _g16_curve(PULL_OUT_PART)
+    microsteps = int(default_registry().part("step_dir_driver_generic").values["microsteps"])
+    step = float(part.values["step_angle"])
+    speed = rpm * 2.0 * math.pi / 60.0
+    per_tick = round(speed * 1e-3 / (step / microsteps))
+    assert abs(per_tick * step / microsteps / 1e-3 - speed) <= 1e-9
+    assert available_torque(curve, speed) == pytest.approx(published, abs=1e-12)
+    tolerance = _pull_out_ring(part.values, curve, published)
+    low = 0.0
+    high = float(part.values["holding_torque"])
+    assert _pull_out_holds(part.values, curve, microsteps, per_tick, low)
+    assert not _pull_out_holds(part.values, curve, microsteps, per_tick, high)
+    for _ in range(14):
+        middle = (low + high) / 2.0
+        if _pull_out_holds(part.values, curve, microsteps, per_tick, middle):
+            low = middle
+        else:
+            high = middle
+    print(
+        f"SIG-033 pull-out at {rpm:g} rpm: catalog {published!r} N m, pull-out {low!r} to {high!r} N m, "
+        f"tolerance r / omega_d {tolerance!r} N m"
+    )
+    assert high - low <= tolerance / 10.0
+    assert published - tolerance <= low
+    assert high <= published + float(part.values["holding_torque"]) / 2.0**14
+
+
+def _pull_out_holds(
+    values: dict[str, float], curve: tuple[tuple[float, float], ...], microsteps: int, per_tick: int, load: float
+) -> bool:
+    """True when the motor turns at `per_tick` microsteps per 1 ms tick under a dead `load` torque without losing a
+    step: ramp unloaded, ramp the load over 200 ticks, hold it 300 ticks."""
+    motor = _pull_out_stepper(values, curve)
+    inertia = float(values["rotor_inertia"])
+    h = 1e-3
+    ramp = 4 * per_tick
+    load_ticks = round(PULL_OUT_LOAD_RAMP / h)
+    theta = 0.0
+    omega = 0.0
+    torque = 0.0
+    missed = 0.0
+    for k in range(ramp + load_ticks + 300):
+        steps = min(per_tick, k // 4)
+        missed += _pull_out_tick(motor, k, theta, torque, steps / microsteps)
+        applied = load * min(1.0, max(0.0, (k - ramp) / load_ticks))
+        drive = motor.joint_drives()[0]
+        assert drive.enabled
+        omega = (inertia * omega / h + drive.stiffness * (drive.rest - theta) - applied) / (
+            inertia / h + drive.damping + drive.stiffness * h
+        )
+        theta += h * omega
+        torque = drive.stiffness * (drive.rest - theta) - drive.damping * omega
+    return missed == 0.0
+
+
 @pytest.mark.req("ACC-039")
-def test_acc_039() -> None:
+def test_acc_039(tmp_path: Path) -> None:
     """Acceptance criterion 3, rewritten: the settle time of a step response shall match its closed-form
     value within tolerance.
 
@@ -1906,8 +2294,11 @@ def test_acc_039() -> None:
     45), inside the tolerance; that corrected value is printed beside it. The last exit from the band lies at a peak
     under the envelope, at most half a damped period pi / omega_d before the envelope reaches the band. Tolerance
     (ACC-039 row, proposed): t_s (1 - 0.02) - pi / omega_d <= measured <= t_s (1 + 0.02), both bounds in the case. A
-    rope 5 percent longer lowers k and c by 1 / 1.05: x_s grows 5 percent (2.5 band widths), so the series never
-    settles about the stated target and the upper settle criterion fails.
+    perturbation must fail on the settle time, not on the band (round 5 ruling 62): a viscous damper of c_j = 5 N s/m
+    (0.1 c) on the bob's vertical coordinate, in an edited copy of the release design, leaves x_s unchanged (a damper
+    carries nothing at rest) and shortens the settle time to t_s / 1.1 = 0.144745 s, the scheme only shortening it
+    further, so the measured time falls below the lower limit t_s (1 - 0.02) - pi / omega_d = 0.151551 s: the lower
+    criterion fails and the upper one passes.
     """
     m, k, c, h = 1.0175, 5e5, 50.0, 1e-6
     omega = math.sqrt(k / m)
@@ -1927,16 +2318,37 @@ def test_acc_039() -> None:
     assert continuous * 0.98 - math.pi / damped <= measured <= continuous * 1.02
     assert _criterion(result, "settle_not_early").measured == late.measured
     assert result.score.status == "pass", result.score
-    perturbed = _reference_run(ROPE_SPRING_CASE, (("bob_y", "-1.05 m"), ("rope_length", "1.05 m")))
-    print(f"ACC-039 perturbed: {_criterion(perturbed, 'settle_not_late')}")
-    assert _criterion(perturbed, "settle_not_late").status == "fail"
+    free_joint = (
+        "    linear:\n      - {friction: 0 N, damping: 0 N*s/m, backlash: 0 m}\n"
+        "      - {friction: 0 N, damping: 0 N*s/m, backlash: 0 m}\n"
+    )
+    perturbed = _perturbed_run(
+        ROPE_SPRING_CASE,
+        "rope_spring",
+        (
+            (
+                free_joint,
+                free_joint.replace(
+                    "m}\n      - {friction: 0 N, damping: 0 N*s/m", "m}\n      - {friction: 0 N, damping: 5 N*s/m"
+                ),
+            ),
+        ),
+        tmp_path / "damped",
+    )
+    early = _criterion(perturbed, "settle_not_early")
+    print(f"ACC-039 perturbed: closed form {continuous / 1.1!r} s, measured {early.measured!r} s")
+    assert float(early.measured) <= continuous / 1.1
+    assert early.status == "fail"
+    assert _criterion(perturbed, "settle_not_late").status == "pass"
     assert perturbed.score.status == "fail"
 
 
-def _beam(case: Path, static: float, frequency: float, perturb: bool) -> None:
+def _beam(case: Path, static: float, frequency: float, folder: Path) -> None:
     """Settled deflection and first frequency of the case against the closed forms within the lumped chain's 2
-    percent (rulings 31, 32); with `perturb`, a second moment 5 percent larger lowers the static deflection by
-    1 - 1 / 1.05 = 4.8 percent and must fail the settled-deflection criterion."""
+    percent (rulings 31, 32). An edited copy of the release design (round 5 ruling 62) with a second moment 10 percent
+    larger lowers the static deflection to 1 / 1.1 = 0.909 and raises the first frequency by sqrt(1.1) = 1.0488:
+    wherever the nominal run lies in its 2 percent bands, the perturbed one lies at or below 1.02 / 1.1 = 0.927 and at
+    or above 0.98 x 1.0488 = 1.028 of the closed forms, so both criteria must fail."""
     result = _reference_run(case)
     settled = _criterion(result, "settled_deflection")
     first = _criterion(result, "first_frequency")
@@ -1945,15 +2357,23 @@ def _beam(case: Path, static: float, frequency: float, perturb: bool) -> None:
     assert abs(float(settled.measured) / static - 1.0) <= 0.02
     assert abs(float(first.measured) / frequency - 1.0) <= 0.02
     assert result.score.status == "pass", result.score
-    if perturb:
-        stiffer = _reference_run(case, (("bar_second_moment", f"{BEAM_I * 1.05!r} m**4"),))
-        print(f"{case.stem} perturbed: settled {_criterion(stiffer, 'settled_deflection').measured!r} m")
-        assert _criterion(stiffer, "settled_deflection").status == "fail"
-        assert stiffer.score.status == "fail"
+    stiffer = _perturbed_run(
+        case,
+        case.parent.name,
+        (("second_moment: 8.333333333333334e-10 m**4", f"second_moment: {BEAM_I * 1.1!r} m**4"),),
+        folder,
+    )
+    print(
+        f"{case.stem} perturbed: settled {_criterion(stiffer, 'settled_deflection').measured!r} m, first frequency "
+        f"{_criterion(stiffer, 'first_frequency').measured!r} Hz"
+    )
+    assert _criterion(stiffer, "settled_deflection").status == "fail"
+    assert _criterion(stiffer, "first_frequency").status == "fail"
+    assert stiffer.score.status == "fail"
 
 
 @pytest.mark.req("ACC-040")
-def test_acc_040() -> None:
+def test_acc_040(tmp_path: Path) -> None:
     """Acceptance criterion 4, rewritten: a cantilever beam's static deflection shall match the closed-form
     value within tolerance.
 
@@ -1963,11 +2383,11 @@ def test_acc_040() -> None:
     final second (SCO-028). Closed form w L^4 / (8 E I); tolerance the lumped chain's 2 percent at N = 8 (rulings 31,
     32; the chain's own value under the distributed load is 0.78 percent low).
     """
-    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), True)
+    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), tmp_path)
 
 
 @pytest.mark.req("ACC-041")
-def test_acc_041() -> None:
+def test_acc_041(tmp_path: Path) -> None:
     """Acceptance criterion 4, rewritten: a cantilever beam's first natural frequency shall match the
     closed-form value within tolerance.
 
@@ -1978,11 +2398,11 @@ def test_acc_041() -> None:
     """
     x = 2.0 * math.pi * _cantilever_frequency() * 1e-3
     assert 1.0 - math.atan(x) / x <= 1e-3
-    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), False)
+    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), tmp_path)
 
 
 @pytest.mark.req("ACC-042")
-def test_acc_042() -> None:
+def test_acc_042(tmp_path: Path) -> None:
     """Acceptance criterion 4, rewritten: a simply supported beam's static deflection shall match the closed-form
     value within tolerance.
 
@@ -1991,11 +2411,11 @@ def test_acc_042() -> None:
     the far end) over the final half second (SCO-028). Closed form 5 w L^4 / (384 E I); tolerance the lumped chain's 2
     percent at N = 8 (rulings 31, 32; the chain's own value under the distributed load is 0.625 percent low).
     """
-    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), True)
+    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), tmp_path)
 
 
 @pytest.mark.req("ACC-043")
-def test_acc_043() -> None:
+def test_acc_043(tmp_path: Path) -> None:
     """Acceptance criterion 4, rewritten: a simply supported beam's first natural frequency shall match the
     closed-form value within tolerance.
 
@@ -2006,7 +2426,7 @@ def test_acc_043() -> None:
     """
     x = 2.0 * math.pi * _simple_frequency() * 2.5e-4
     assert 1.0 - math.atan(x) / x <= 1e-3
-    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), False)
+    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), tmp_path)
 
 
 def _cantilever_frequency() -> float:
@@ -2026,11 +2446,59 @@ def test_acc_044() -> None:
     raise NotImplementedError
 
 
+ACC045_SUFFIXES = (".h5", ".integrity.json", ".load_case.csv", ".load_case.json")
+
+
+def _acc_045_run(out: Path, bindings: dict[str, str] | None, variant: Variant | None) -> tuple[RunResult, CoreDriver]:
+    driver = CoreDriver()
+    result = run_case(
+        GANTRY_CASES / "G1.yaml", replace(core_services(), driver=lambda: driver), bindings, out, variant=variant
+    )
+    assert result.report is not None, result.score
+    assert not result.report.errored, result.report.error
+    assert result.score.run is not None
+    assert result.archive is not None
+    return result, driver
+
+
+def _acc_045_files(result: RunResult) -> dict[str, bytes]:
+    assert result.archive is not None
+    stem = result.archive.with_suffix("")
+    return {suffix: Path(f"{stem}{suffix}").read_bytes() for suffix in ACC045_SUFFIXES}
+
+
+def _acc_045_values(driver: CoreDriver) -> dict[str, bytes]:
+    recording = driver.recording().recording
+    return {path: np.asarray(series.values).tobytes() for path, series in recording.series.items()}
+
+
 @pytest.mark.req("ACC-045")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_acc_045() -> None:
-    """Acceptance criterion 6: rerunning any case with the same seed shall give identical results."""
-    raise NotImplementedError
+def test_acc_045(tmp_path: Path) -> None:
+    """Acceptance criterion 6: rerunning any case with the same seed shall give identical results.
+
+    G1, the shortest gantry case (2 s, native, static start, integrity beside the archive), run twice with its own seed
+    into two folders: the archive's sha256 (the digest the baseline records per entry), every file written beside it,
+    every recorded series' values and every event, and the run report are identical, byte for byte. The comparison is
+    shown to see a change: the same case with another seed gives another archive (the seed is part of the run's
+    record), and with another start (open parameter start_x 0.1 -> 0.11 m) another recording."""
+    first, one = _acc_045_run(tmp_path / "first", None, None)
+    second, two = _acc_045_run(tmp_path / "second", None, None)
+    reseeded, _ = _acc_045_run(tmp_path / "reseeded", None, Variant(seed=2))
+    _, three = _acc_045_run(tmp_path / "moved", {"start_x": "0.11 m"}, None)
+    assert first.score.run is not None
+    assert second.score.run is not None
+    assert reseeded.score.run is not None
+    print(
+        f"ACC-045: G1 archive sha256 {first.score.run.archive_sha256} twice, seed 2 {reseeded.score.run.archive_sha256}"
+    )
+    assert first.score.run.archive_sha256 == second.score.run.archive_sha256
+    assert _acc_045_files(first) == _acc_045_files(second)
+    assert _acc_045_values(one) == _acc_045_values(two)
+    assert one.recording().recording.events == two.recording().recording.events
+    assert first.report == second.report
+    assert first.score.criteria == second.score.criteria
+    assert reseeded.score.run.archive_sha256 != first.score.run.archive_sha256
+    assert _acc_045_values(three) != _acc_045_values(one)
 
 
 # ===== PHY-016 ==============================================================
@@ -2048,7 +2516,9 @@ BEAM_EI = 205e9 * BEAM_I
 BEAM_RHO_A = 7850.0 * 1e-4
 BEAM_LENGTH = 1.0
 BEAM_W = BEAM_RHO_A * 9.81
+BOB_RELEASE = "position: [0.019999065933715813 m, -0.9998199660240408 m, 0 m]"
 _REFERENCE_RUNS: dict[tuple[Path, tuple[tuple[str, str], ...]], RunResult] = {}
+_PERTURBED_RUNS: dict[tuple[Path, tuple[tuple[str, str], ...]], RunResult] = {}
 
 
 def _reference_run(case: Path, bindings: tuple[tuple[str, str], ...] = ()) -> RunResult:
@@ -2061,3 +2531,23 @@ def _reference_run(case: Path, bindings: tuple[tuple[str, str], ...] = ()) -> Ru
         assert not result.report.errored, result.report.error
         _REFERENCE_RUNS[key] = result
     return _REFERENCE_RUNS[key]
+
+
+def _perturbed_run(case: Path, design: str, edits: tuple[tuple[str, str], ...], folder: Path) -> RunResult:
+    """One run of `case` on a copy of its release design under `folder` with each edit's text replaced, found exactly
+    once (round 5 ruling 62: the shipped design stays fixed)."""
+    key = (case, edits)
+    if key not in _PERTURBED_RUNS:
+        root = folder / "designs"
+        shutil.copytree(ROOT / "designs" / design, root / design)
+        path = root / design / "design.yaml"
+        text = path.read_text(encoding="utf-8")
+        for old, new in edits:
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        path.write_text(text, encoding="utf-8")
+        result = run_case(case, core_services(root), None, None)
+        assert result.report is not None, result.score
+        assert not result.report.errored, result.report.error
+        _PERTURBED_RUNS[key] = result
+    return _PERTURBED_RUNS[key]

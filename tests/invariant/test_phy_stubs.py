@@ -276,3 +276,30 @@ def test_phy_011_no_mujoco_header_anywhere() -> None:
     assert offenders == []
     assert not (ROOT / "core" / "physics" / "mujoco").exists()
     assert not (ROOT / "core" / "cmake" / "MuJoCo.cmake").exists()
+
+
+@pytest.mark.req("PHY-011")
+@pytest.mark.req("PHY-026")
+@pytest.mark.parametrize(
+    ("line", "fires"),
+    [
+        ("#include <mujoco/mujoco.h>", True),
+        ('#include "mujoco.h"', True),
+        ("  #  include <mujoco/mjdata.h>", True),
+        ("int x;\n\t#include <mujoco/mujoco.h>\n", True),
+        ("#include <mujocolike.h>", True),
+        ("// #include <mujoco/mujoco.h>", False),
+        ("the mujoco include was removed; see #include notes on mujoco", False),
+        ('const char* text = "#include <mujoco/mujoco.h>";', False),
+        ("#include <Eigen/Dense>", False),
+    ],
+)
+def test_phy_011_the_include_check_fires_on_a_mujoco_include(line: str, fires: bool) -> None:
+    """The C++ include check has a firing case (a regex that matches nothing would pass the scan above): an include
+    directive naming a MuJoCo header fires, at any indentation and spacing; a commented-out line, prose and a string
+    do not. The match is a prefix match on purpose (PHY-026): any include path beginning `mujoco` fires, so
+    `<mujocolike.h>` does; bare `mj*.h` headers and path-prefixed includes are not matched. The CI step's grep
+    (`.github/workflows/cpp.yml`) uses the same pattern."""
+    assert (_MUJOCO_INCLUDE.search(line) is not None) == fires
+    workflow = (ROOT / ".github" / "workflows" / "cpp.yml").read_text(encoding="utf-8")
+    assert f"grep -rnE '{_MUJOCO_INCLUDE.pattern}'" in workflow

@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -12,6 +13,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "json.hpp"
@@ -66,10 +68,12 @@ struct Doc {
     std::string ropes = "[]";
     std::string contact = "null";
     std::string payloads = "[]";
+    std::string rope_payloads = "[]";  // empty string: the key is left out (an older document)
     std::string starts = "[]";
     int substeps = 0;  // 0: the key is left out (one engine step per adapter step)
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
     std::string snap_start;        // empty: rope_snap_evaluation_start left out (the snap from 0)
+    std::string static_start;      // empty: static_start left out (no static start, ENG-054)
 
     [[nodiscard]] std::string text() const {
         std::string list;
@@ -90,7 +94,14 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               substeps_key() + evaluation_key() + snap_key() + "}";
+               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + "}";
+    }
+
+    [[nodiscard]] std::string rope_payloads_key() const {
+        if (rope_payloads.empty()) {
+            return "";
+        }
+        return R"(, "rope_payloads": )" + rope_payloads;
     }
 
     [[nodiscard]] std::string substeps_key() const {
@@ -105,6 +116,13 @@ struct Doc {
             return "";
         }
         return R"(, "carried_evaluation_start": )" + evaluation_start;
+    }
+
+    [[nodiscard]] std::string static_start_key() const {
+        if (static_start.empty()) {
+            return "";
+        }
+        return R"(, "static_start": )" + static_start;
     }
 
     [[nodiscard]] std::string snap_key() const {
@@ -162,7 +180,7 @@ TEST_CASE("native adapter: calls before load throw and outputs are empty", "[PHY
     CHECK_THROWS_AS(adapter.set_transmission_slip(0, 0.5), AdapterError);
     CHECK(adapter.outputs().bodies.empty());
     CHECK(adapter.health().steps == 0);
-    CHECK(adapter.supported_elements().size() == 21);
+    CHECK(adapter.supported_elements().size() == 22);
 }
 
 TEST_CASE("native adapter: free fall advances one step per call with the step's time", "[PHY-002][PHY-032][PHY-031]") {
@@ -553,15 +571,18 @@ TEST_CASE("native adapter: a drive law handed over between ticks adds no energy 
     }
 }
 
-TEST_CASE("native adapter: a belt shaft released from rest publishes its efficiency damping ratio",
-          "[ENG-043][PHY-031]") {
-    // E9 (transmission.hpp (iv), brief M3-X2i). The carriage (m = 2 kg) starts on a belt stretched to m g / k, the
-    // shaft (J = 1e-4) at rest with no drive: the first step releases it. At rest the switch takes the larger loss
-    // beta = max(1 / 0.95 - 1, 1 - 0.95) = 1 / 0.95 - 1, so c = beta n F / omega_s, and the gain is n. Backward Euler
-    // on the shaft row: (J + h c + n^2 (h^2 k + h c_b) (1 - rho)) omega_1 = h n F, rho = (h^2 k + h c_b) / (m + h^2 k +
-    // h c_b) the carriage's share (it starts in equilibrium, F = m g). The ratio published is omega_1 / omega_s, so
-    //   r = n F h / (omega_s J + h beta n F) / (1 + e),  0 <= e <= n^2 (h^2 k + h c_b) / (J + h c)  (1.5e-4 here),
-    // about 1 / beta = 19 because h c >> J: the frozen damping removes 19 times the loss in that step.
+TEST_CASE("native adapter: a belt shaft released from rest loses its stated efficiency loss", "[ENG-056][PHY-031]") {
+    // E9 (transmission.hpp (iv), briefs M3-X2i, M4-E10). The carriage (m = 2 kg) starts on a belt stretched to the
+    // document's start value x_0 (m g / k as printed, so F_0 = -k x_0 is m g to the print's six digits), the shaft
+    // (J = 1e-4) at rest with no drive: the first step releases it. Pass 1 takes the larger loss at rest and ends near
+    // omega_s / beta = 19 omega_s (the frozen form M3-X2i measured), outside the band, so the step is re-solved with
+    // the loss as the torque (1 - eta_b) n F_0 against the pass-1 direction (the load back-drives the shaft), no c.
+    // The re-solve is backward Euler on (shaft, carriage) with a = b = [n, -1], s = h c_b + h^2 k:
+    //   S = [[J + n^2 s, -n s], [-n s, m + s]],  f = [-n F_0 eta_b, F_0 - m g],  omega_1 = h (S^-1 f)_0
+    // exactly (start at rest, so the -h^2 K v term is zero); asserted to 1e-9 relative (round-off only).
+    // The record: over the first steps the belt unloads while the shaft turns, so the re-solved steps sum a loss
+    // energy E > 0 and a bound B > 0 (evaluation start 0 here; whether B exceeds 0.05 E is the line's business, tested
+    // in Python); a reload clears the record.
     NativeAdapter adapter;
     Doc doc = belt("0.0", "0.95");
     const double m = 2.0;
@@ -570,35 +591,42 @@ TEST_CASE("native adapter: a belt shaft released from rest publishes its efficie
     const double n = 0.01;
     const double h = 1e-3;
     const double J = 1e-4;
-    const double omega_s = 1e-4;
-    const double F = m * g;
-    doc.starts = R"([{"body": 1, "value": )" + std::to_string(-F / k) + "}]";
+    const std::string start = std::to_string(-m * g / k);
+    doc.starts = R"([{"body": 1, "value": )" + start + "}]";
     load(adapter, doc);
     REQUIRE(adapter.efficiency_damping_record()->values.empty());
     adapter.step();
-    const double beta = 1.0 / 0.95 - 1.0;
-    const double c = beta * n * F / omega_s;
-    const double predicted = n * F * h / (omega_s * J + h * beta * n * F);
-    const double e = n * n * (h * h * k + h * c_b) / (J + h * c);
+    const double f0 = -k * std::stod(start);
+    const double s = h * c_b + h * h * k;
+    const double s00 = J + n * n * s;
+    const double s01 = -n * s;
+    const double s11 = m + s;
+    const double f_shaft = -n * f0 * 0.95;
+    const double f_carriage = f0 - m * g;
+    const double predicted = std::abs(h * (s11 * f_shaft - s01 * f_carriage) / (s00 * s11 - s01 * s01));
     const double omega_1 = std::abs(adapter.outputs().bodies[0].angular_velocity[2]);
-    std::printf("E9 release: r predicted %.6g (1 / beta %.6g), omega_1 / omega_s %.6g\n", predicted, 1.0 / beta,
-                omega_1 / omega_s);
+    std::printf("E9 release, end-rate form: omega_1 predicted %.9g, measured %.9g rad/s\n", predicted, omega_1);
+    CHECK_THAT(omega_1, WithinRel(predicted, 1e-9));
+    for (int step = 0; step < 50; ++step) {
+        adapter.step();
+    }
     const auto record = adapter.efficiency_damping_record();
     REQUIRE(record->values.size() == 1);
     CHECK(record->values[0].transmission == 0);
-    CHECK_THAT(record->values[0].time, WithinAbs(h, 1e-15));
-    CHECK_THAT(record->values[0].ratio, WithinRel(omega_1 / omega_s, 1e-12));
-    CHECK(record->values[0].ratio <= predicted * (1.0 + 1e-12));
-    CHECK(record->values[0].ratio >= predicted / (1.0 + e));
-    CHECK(record->values[0].ratio > mechsim::physics::native::kEfficiencyDampingFactor);
+    std::printf("E9 release: loss energy %.6g J, bound %.6g J, ratio %.4g\n", record->values[0].energy,
+                record->values[0].error, record->values[0].error / record->values[0].energy);
+    CHECK(record->values[0].energy > 0.0);
+    CHECK(record->values[0].error > 0.0);
+    adapter.reset();
+    load(adapter, doc);
+    CHECK(adapter.efficiency_damping_record()->values.empty());
 }
 
-TEST_CASE("native adapter: a steadily turning belt shaft publishes no efficiency damping", "[ENG-043][PHY-031]") {
+TEST_CASE("native adapter: a steadily turning belt shaft keeps paying its efficiency loss", "[ENG-056][PHY-031]") {
     // The shaft lifts the carriage at 2 rad/s under a drive whose rest runs at that rate, offset by the forward load
-    // torque n m g / (eta K). Whatever the spin-up records stays as it is (here nothing: its first step starts with
-    // the belt unstretched, F = 0, so no efficiency damping, and the shaft is already moving when the load comes on);
-    // from 0.5 s on the rate stays within [1.5, 2.5] rad/s (checked), so every step's ratio abs(omega_end) /
-    // omega_start is at most 2.5 / 1.5 < 2 and nothing is added.
+    // torque n m g / (eta K). From 0.5 s on the rate stays within [1.5, 2.5] rad/s (checked) and the motion is steady
+    // to the band's 1e-9 (transmission.hpp (iv)): every step stands (the frozen form, exact there), none is re-solved,
+    // so the sums the spin-up left in the record do not move.
     NativeAdapter adapter;
     load(adapter, belt("0.0", "0.95"));
     const double rate = 2.0;
@@ -623,14 +651,49 @@ TEST_CASE("native adapter: a steadily turning belt shaft publishes no efficiency
     REQUIRE(highest <= 2.5);
     REQUIRE(record->values.size() == spin_up.size());
     for (std::size_t i = 0; i < spin_up.size(); ++i) {
-        CHECK(record->values[i].ratio == spin_up[i].ratio);
-        CHECK(record->values[i].time == spin_up[i].time);
+        CHECK(record->values[i].energy == spin_up[i].energy);
+        CHECK(record->values[i].error == spin_up[i].error);
     }
+}
+
+TEST_CASE("native adapter: efficiency loss before the evaluation start is not summed", "[ENG-056][PHY-031]") {
+    // The release fixture above (carriage on a belt stretched to m g / k, shaft at rest, no drive). Its large force
+    // change is the release: the belt unloads over the first steps while the shaft spins up, which is where the
+    // start-force bound is large against the loss (B / E per step 0.12 to 0.4 over steps 1 to 12, recorded); later
+    // the carriage and shaft fall together at a nearly steady belt force (per step 0.01 to 0.05, recorded). Run for
+    // 36 steps: evaluated from 0 the sums hold the release, B / E about 0.07, above PHY-031's 0.05 limit
+    // (EFFICIENCY_LOSS_ERROR_LIMIT, translate.py), so a line is stated; evaluated from 0.02 s the same run sums only
+    // the fall, about 0.03, no line. The gate is on the engine step's end time (`carried_evaluation_start`).
+    const std::string start = std::to_string(-2.0 * g / 1e5);
+    NativeAdapter early;
+    Doc open = belt("0.0", "0.95");
+    open.starts = R"([{"body": 1, "value": )" + start + "}]";
+    open.evaluation_start = "0.0";
+    load(early, open);
+    NativeAdapter late;
+    Doc gated = open;
+    gated.evaluation_start = "0.02";
+    load(late, gated);
+    for (int step = 1; step <= 36; ++step) {
+        early.step();
+        late.step();
+    }
+    const auto from_zero = early.efficiency_damping_record();
+    const auto from_late = late.efficiency_damping_record();
+    REQUIRE(from_zero->values.size() == 1);
+    REQUIRE(from_late->values.size() == 1);
+    const double zero_ratio = from_zero->values[0].error / from_zero->values[0].energy;
+    const double late_ratio = from_late->values[0].error / from_late->values[0].energy;
+    std::printf("E9 gate: B / E from 0 %.4g (E %.6g J), from 0.02 s %.4g (E %.6g J)\n", zero_ratio,
+                from_zero->values[0].energy, late_ratio, from_late->values[0].energy);
+    CHECK(from_late->values[0].energy < from_zero->values[0].energy);
+    CHECK(zero_ratio > 0.05);
+    CHECK(late_ratio <= 0.05);
 }
 
 TEST_CASE("native adapter: a lossless or unloaded belt publishes no efficiency damping", "[ENG-043][PHY-031]") {
     // Efficiency 1: the loss and c are zero, so no step applies efficiency damping. Gravity off and nothing applied:
-    // F = 0, so c = beta n abs(F) / omega_s = 0 as well. A reload clears the record.
+    // F = 0, so c = beta n abs(F) / omega_s = 0 as well.
     NativeAdapter adapter;
     Doc released = belt("0.0", "1.0");
     released.starts = R"([{"body": 1, "value": -1.962e-4}])";
@@ -647,15 +710,6 @@ TEST_CASE("native adapter: a lossless or unloaded belt publishes no efficiency d
         idle.step();
     }
     CHECK(idle.efficiency_damping_record()->values.empty());
-    NativeAdapter again;
-    Doc lossy = belt("0.0", "0.95");
-    lossy.starts = R"([{"body": 1, "value": -1.962e-4}])";
-    load(again, lossy);
-    again.step();
-    REQUIRE(again.efficiency_damping_record()->values.size() == 1);
-    again.reset();
-    load(again, lossy);
-    CHECK(again.efficiency_damping_record()->values.empty());
 }
 
 // ===== Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) ===
@@ -1138,6 +1192,66 @@ TEST_CASE("native adapter: payload mass change, release and a second release", "
 
 namespace {
 
+TEST_CASE("native adapter: a payload entry's explicit weld gains set its static compliance", "[PHY-006][INT-030]") {
+    // The entry's weld (a breakable fastening's, sized by the build for the composite it holds) replaces the default
+    // m w^2 gains: with k = 4 m w^2 the 1 kg payload sags m g / k = g / (4 w^2) = 6.2122e-8 m below
+    // its start, a quarter of the default weld's g / w^2 (the default entry beside it, unchanged). At rest the weld
+    // force is m g exactly; the 4x weld is overdamped (zeta 2), settled to far below 1e-12 m in 300 steps.
+    const double w = 2.0 * std::numbers::pi * 1000.0;
+    const std::string k = std::to_string(4.0 * w * w);
+    const std::string c = std::to_string(2.0 * 4.0 * w);
+    for (const bool explicit_gains : {false, true}) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.elements = R"(["body", "joint.prismatic", "joint.free"])";
+        doc.bodies.push_back(body("carrier", -1, "prismatic", "[1, 0, 0]", 5.0));
+        doc.bodies.push_back(body("payload", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -0.2]"));
+        doc.payloads = R"([{"body": 1, "carrier": 0}])";
+        if (explicit_gains) {
+            doc.payloads = R"([{"body": 1, "carrier": 0, "weld": {"frequency": 1000.0, "stiffness": )";
+            doc.payloads += k;
+            doc.payloads += R"(, "damping": )";
+            doc.payloads += c;
+            doc.payloads +=
+                R"(, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]}}])";
+        }
+        load(adapter, doc);
+        const double z0 = adapter.outputs().bodies[1].position[2];
+        for (int n = 0; n < 300; ++n) {
+            adapter.step();
+        }
+        const double sag = z0 - adapter.outputs().bodies[1].position[2];
+        double expected = g / (w * w);
+        if (explicit_gains) {
+            expected = g / std::stod(k);
+        }
+        std::printf("weld sag (explicit %d): target %.6e m, measured %.6e m\n", static_cast<int>(explicit_gains),
+                    expected, sag);
+        CHECK(std::abs(sag - expected) <= 1e-12);
+        CHECK_THAT(adapter.outputs().payloads[0].force[2], WithinRel(g, 1e-9));
+    }
+}
+
+TEST_CASE("native adapter: a malformed payload weld entry is refused", "[PHY-006][INT-030]") {
+    const std::vector<std::string> welds = {
+        R"({"stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": -1, "damping": 1e3, "rotational_stiffness": [1, 0, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+        R"({"frequency": 1000, "stiffness": 1e6, "damping": 1e3, "rotational_stiffness": [1, 2, 0, 0, 1, 0, 0, 0, 1], "rotational_damping": [0, 0, 0, 0, 0, 0, 0, 0, 0]})",
+    };
+    for (const std::string& weld : welds) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.elements = R"(["body", "joint.prismatic", "joint.free"])";
+        doc.bodies.push_back(body("carrier", -1, "prismatic", "[1, 0, 0]", 5.0));
+        doc.bodies.push_back(body("payload", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -0.2]"));
+        doc.payloads = R"([{"body": 1, "carrier": 0, "weld": )";
+        doc.payloads += weld;
+        doc.payloads += "}]";
+        CHECK_THROWS_AS(load(adapter, doc), AdapterError);
+    }
+}
+
 // A load hung on a 4-segment rope from a fitting fixed to the world (no weld, no payloads entry): the rope starts
 // straight at its rest length. Body 0 the fitting, body 1 the load.
 constexpr double kFittingMass = 0.25;
@@ -1155,7 +1269,15 @@ Doc hung_load(double mass) {
                 R"("segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
                 R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
                 R"("attachment_friction": 0.0}])";
+    doc.rope_payloads = "[1]";
     return doc;
+}
+
+std::string rope_json(int from_body, const std::string& from_point, int to_body, const std::string& to_point) {
+    return R"({"from_body": )" + std::to_string(from_body) + R"(, "from_point": )" + from_point +
+           R"(, "to_body": )" + std::to_string(to_body) + R"(, "to_point": )" + to_point +
+           R"(, "segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
+           R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, "attachment_friction": 0.0})";
 }
 
 struct HungReading {
@@ -1260,6 +1382,141 @@ TEST_CASE("native adapter: a rope-hung payload releases with its rope and takes 
         load(adapter, hung_load(1.0));
         CHECK(adapter.outputs().payloads.empty());
     }
+}
+
+TEST_CASE("native adapter: the rope payloads are the document's list, never inferred", "[DES-050][PHY-006][PHY-008]") {
+    SECTION("a document without the list is refused at load, naming the key") {
+        NativeAdapter adapter;
+        Doc doc = hung_load(1.0);
+        doc.rope_payloads.clear();
+        CHECK_THROWS_WITH(load(adapter, doc), Catch::Matchers::ContainsSubstring("rope_payloads"));
+    }
+    SECTION("an empty list: the hung free body is no payload") {
+        NativeAdapter adapter;
+        Doc doc = hung_load(1.0);
+        doc.rope_payloads = "[]";
+        load(adapter, doc);
+        adapter.step();
+        CHECK_THROWS_WITH(adapter.set_payload_mass(1, 2.0), Catch::Matchers::ContainsSubstring("'load'"));
+        CHECK_THROWS_WITH(adapter.release_load(1), Catch::Matchers::ContainsSubstring("release_load: body 1 'load'"));
+        CHECK_THROWS_AS(adapter.set_payload_attachment(1, mechsim::kernel::kWorldBody), AdapterError);
+        adapter.release_load(2);
+        adapter.step();
+        REQUIRE(adapter.events().size() == 1);
+        CHECK(adapter.events()[0].source == "rope");
+    }
+    SECTION("a listed body must be a free body under world at the load end of a rope, and not welded") {
+        Doc fixed = hung_load(1.0);
+        fixed.rope_payloads = "[0]";
+        NativeAdapter a;
+        CHECK_THROWS_WITH(load(a, fixed), Catch::Matchers::ContainsSubstring("'fitting'"));
+        Doc ropeless = hung_load(1.0);
+        ropeless.bodies.push_back(body("loose", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[2, 0, 0]"));
+        ropeless.rope_payloads = "[2]";
+        NativeAdapter b;
+        CHECK_THROWS_WITH(load(b, ropeless), Catch::Matchers::ContainsSubstring("no rope"));
+        Doc twice = hung_load(1.0);
+        twice.rope_payloads = "[1, 1]";
+        NativeAdapter c;
+        CHECK_THROWS_WITH(load(c, twice), Catch::Matchers::ContainsSubstring("twice"));
+        Doc welded = hung_load(1.0);
+        welded.payloads = R"([{"body": 1, "carrier": 0}])";
+        NativeAdapter d;
+        CHECK_THROWS_WITH(load(d, welded), Catch::Matchers::ContainsSubstring("welded"));
+        Doc outside = hung_load(1.0);
+        outside.rope_payloads = "[5]";
+        NativeAdapter f;
+        CHECK_THROWS_AS(load(f, outside), AdapterError);
+    }
+}
+
+TEST_CASE("native adapter: a counterweight on an unnamed rope is no payload; the named payload still changes",
+          "[DES-050][PHY-006][PHY-008][BLD-032]") {
+    // Body 0 a fitting fixed to the world; body 1 the named payload (m1 = 1 kg) on rope 0 from the fitting's origin;
+    // body 2 a counterweight (m_c = 3 kg) on rope 1 from the fitting's point 0.5 m along x, both straight down at rest
+    // length. Each rope's statics are the one-rope oracle's (brief M3-N5): the load end carries its body plus its end
+    // half-mass s = mu L / (2 N) = 1.25e-3 kg, (m + s) g. A mass change on the counterweight is refused naming it, so
+    // its rope still reads (m_c + s) g = 29.4422625 N after the payload goes to m2 = 2 kg, whose rope reads (m2 + s) g
+    // = 19.6322625 N. Settling as in the one-rope case: the slowest axial mode is the counterweight's,
+    // omega = sqrt(EA / (L m_c)) = 183 rad/s, damping rate (D / L) / (2 m_c) = 33 1/s, so the 1e-4 m step transient
+    // falls under 1e-9 relative in ln(1e9) / 33 = 0.62 s; 3 s is used before and after the change.
+    constexpr double m1 = 1.0;
+    constexpr double m2 = 2.0;
+    constexpr double counterweight = 3.0;
+    constexpr int settle = 3000;
+    const double share = kRopeMu * kRopeLength / (2.0 * kRopeSegments);
+    Doc doc = hung_load(m1);
+    doc.bodies.push_back(body("counterweight", -1, "free", "[0, 0, 1]", counterweight, "[]", "[]", {}, "[0.5, 0, -1]"));
+    doc.ropes = "[" + rope_json(0, "[0, 0, 0]", 1, "[0, 0, 0]") + ", " + rope_json(0, "[0.5, 0, 0]", 2, "[0, 0, 0]") +
+                "]";
+    NativeAdapter adapter;
+    load(adapter, doc);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    CHECK_THROWS_WITH(adapter.set_payload_mass(2, 5.0), Catch::Matchers::ContainsSubstring("'counterweight'"));
+    CHECK_THROWS_WITH(adapter.release_load(2), Catch::Matchers::ContainsSubstring("'counterweight'"));
+    adapter.set_payload_mass(1, m2);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    const std::vector<double> tensions = adapter.rope_load_end_tensions();
+    REQUIRE(tensions.size() == 2);
+    std::printf("named payload %.12g target %.12g; counterweight %.12g target %.12g\n", tensions[0],
+                (m2 + share) * g, tensions[1], (counterweight + share) * g);
+    CHECK_THAT(tensions[0], WithinRel((m2 + share) * g, 1e-9));
+    CHECK_THAT(tensions[1], WithinRel((counterweight + share) * g, 1e-9));
+}
+
+TEST_CASE("native adapter: a payload on two ropes shares the load and releases both ropes in one step",
+          "[DES-050][PHY-008][BLD-032][ENG-047]") {
+    // Two identical vertical ropes from a world-fixed fitting's points (+-0.2, 0, 0) to the payload's points
+    // (+-0.2, 0, 0), payload m = 1 kg at rest length below: by symmetry each rope carries half the payload plus its own
+    // end half-mass s = mu L / (2 N) = 1.25e-3 kg, as the one-rope oracle counts it (9.8222625 N for 1 kg on one
+    // rope), so each load-end tension is (m / 2 + s) g = 4.9172625 N. Settling: each rope's axial mode on half the
+    // mass, omega = sqrt(EA / (L m / 2)) = 447 rad/s, damping rate (D / L) / m = 200 1/s: 3 s is far past rounding.
+    // release_load(payload) releases both ropes in the step that follows: two rope events, both read slack, and the
+    // payload falls freely from rest. Semi-implicit Euler from z0 at rest: v_k = -g h k,
+    // z_n = z0 - h sum_{k=1..n} g h k = z0 - g h^2 n (n + 1) / 2, exact to rounding (no other force acts: no contact, no drag). A second release ends
+    // the run.
+    constexpr double mass = 1.0;
+    constexpr int settle = 3000;
+    constexpr double h = 1e-3;
+    const double share = kRopeMu * kRopeLength / (2.0 * kRopeSegments);
+    Doc doc = hung_load(mass);
+    doc.ropes = "[" + rope_json(0, "[0.2, 0, 0]", 1, "[0.2, 0, 0]") + ", " +
+                rope_json(0, "[-0.2, 0, 0]", 1, "[-0.2, 0, 0]") + "]";
+    NativeAdapter adapter;
+    load(adapter, doc);
+    for (int n = 0; n < settle; ++n) {
+        adapter.step();
+    }
+    const std::vector<double> held = adapter.rope_load_end_tensions();
+    REQUIRE(held.size() == 2);
+    std::printf("two ropes: tensions %.12g, %.12g target %.12g\n", held[0], held[1], (mass / 2.0 + share) * g);
+    CHECK_THAT(held[0], WithinRel((mass / 2.0 + share) * g, 1e-9));
+    CHECK_THAT(held[1], WithinRel((mass / 2.0 + share) * g, 1e-9));
+    const double z0 = adapter.outputs().bodies[1].position[2];
+    adapter.release_load(1);
+    adapter.step();
+    REQUIRE(adapter.events().size() == 2);
+    CHECK(adapter.events()[0].kind == "load_released");
+    CHECK(adapter.events()[0].source == "rope");
+    CHECK(adapter.events()[1].kind == "load_released");
+    CHECK(adapter.events()[1].source == "rope");
+    REQUIRE(adapter.outputs().ropes.size() == 2);
+    CHECK(adapter.outputs().ropes[0].slack);
+    CHECK(adapter.outputs().ropes[1].slack);
+    constexpr int fall = 99;
+    for (int n = 0; n < fall; ++n) {
+        adapter.step();
+    }
+    const double steps = fall + 1.0;
+    const double drop = g * h * h * steps * (steps + 1.0) / 2.0;
+    std::printf("free fall after %g steps: %.15g target %.15g\n", steps, z0 - adapter.outputs().bodies[1].position[2],
+                drop);
+    CHECK_THAT(z0 - adapter.outputs().bodies[1].position[2], WithinRel(drop, 1e-12));
+    CHECK_THROWS_AS(adapter.release_load(1), AdapterError);
 }
 
 TEST_CASE("native adapter: a joint spring offset and stiffness change move the rest", "[PHY-008]") {
@@ -1786,4 +2043,363 @@ TEST_CASE("native adapter: every body index in the document is range-checked wit
                        R"("position": [0, 0, 0], "orientation": [1, 0, 0, 0], "radius": 0.1, "length": 0, )"
                        R"("size": [0, 0, 0], "vertices": [], "material": "steel"}]})";
     refused(geometry, "geometry body");
+}
+
+// ===== Static start (PHY-038; ENG-054) =====================================
+// The first adapter step of a static start is held: the start pose at rest, time advancing by the step. The solve runs
+// at the start of the second step with the drives published at tick 0 (set_inputs between the two steps here, as the
+// kernel's tick-0 exchange delivers them), then that step integrates from the solved state.
+
+TEST_CASE("native adapter: a static start holds the first step and starts the second from the static state",
+          "[PHY-038][ENG-054]") {
+    // Slider m along +z on a joint spring k about 0 under gravity -z: the held first row is the start pose exactly
+    // with zero velocity; the static state is q = -m g / k at v = 0, the step from it its own fixed point (f = c), so
+    // the second row reads -m g / k to the spec's 1e-9 and the speed is the residual's, below 1e-9 sqrt(g m / k).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.static_start = "true";
+    load(adapter, doc);
+    const auto record = adapter.static_start_record();
+    CHECK(record->requested);
+    adapter.step();
+    CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
+    adapter.step();
+    CHECK(record->applied);
+    CHECK(record->iterations > 0);
+    CHECK(record->undriven.empty());
+    CHECK_THAT(record->largest_change, WithinRel(m * g / k, 1e-9));
+    CHECK_THAT(record->coordinate, Catch::Matchers::ContainsSubstring("slider"));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    CHECK(std::abs(adapter.outputs().bodies[0].linear_velocity[2]) < 1e-9 * std::sqrt(g * m / k));
+    const int solves = record->iterations;
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: the static start holds the tick-0 drive as a spring about its rest",
+          "[PHY-038][PHY-034][ENG-054][ENG-051]") {
+    // No model spring; the drive published at tick 0 (rest r, K) is the only stiffness: K (r - q) = m g.
+    const double m = 1.5;
+    const double stiffness = 300.0;
+    const double rest = 0.02;
+    NativeAdapter adapter;
+    Doc doc = slider(m);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    drive(adapter, rest, stiffness, 1.0);
+    adapter.step();
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(rest - m * g / stiffness, 1e-9));
+}
+
+TEST_CASE("native adapter: a belt carriage held by its shaft's tick-0 drive sags by the series compliance",
+          "[PHY-038][ENG-054][ENG-051][PHY-033]") {
+    // Oracle 3 through the adapter. Belt E = n theta - x, F = k_b E on the carriage (+z), -n F on the shaft; at rest
+    // the efficiency gain is the lossless n (the loss is Coulomb-like and vanishes at zero speed). With the drive a
+    // spring K_d about 0: F = m g, theta = -n m g / K_d, x = -(m g / k_b + n^2 m g / K_d). Held first row: the start
+    // pose exactly at zero speed, the belt unstretched so its force and the shaft's load torque (what a sensor
+    // latches) are 0. After the solve, every step re-publishing the drive stays at the static state: the speed is
+    // the residual's, below 1e-9 sqrt(g m / k_b), over 200 steps.
+    const double m = 2.0;
+    const double n = 0.01;
+    const double belt_k = 1e5;
+    const double drive_k = 50.0;
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto& held = adapter.outputs();
+    CHECK(held.joint_positions[0] == 0.0);
+    CHECK(held.joint_positions[1] == 0.0);
+    CHECK(held.bodies[1].linear_velocity[2] == 0.0);
+    CHECK(held.bodies[0].angular_velocity[2] == 0.0);
+    CHECK(held.transmissions[0].force == 0.0);
+    CHECK(held.joints[0].generalized_force[0] == 0.0);
+    drive(adapter, 0.0, drive_k, 0.5);
+    adapter.step();
+    const double sag = m * g / belt_k + n * n * m * g / drive_k;
+    CHECK_THAT(adapter.outputs().joint_positions[1], WithinRel(-sag, 1e-9));
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-n * m * g / drive_k, 1e-9));
+    CHECK(adapter.static_start_record()->undriven.empty());
+    double fastest = 0.0;
+    for (int step = 0; step < 200; ++step) {
+        drive(adapter, 0.0, drive_k, 0.5);
+        adapter.step();
+        fastest = std::max(fastest, std::abs(adapter.outputs().bodies[1].linear_velocity[2]));
+    }
+    std::printf("  belt carriage: fastest %.3g m/s after the static start\n", fastest);
+    CHECK(fastest < 1e-9 * std::sqrt(g * m / belt_k));
+}
+
+TEST_CASE("native adapter: a drive published one tick late leaves its shaft free in the solve and listed",
+          "[PHY-038][ENG-054][ENG-013]") {
+    // The same belt carriage with a lower travel bound at -0.05 m and no drive at tick 0: the shaft is free, so the
+    // carriage's only support is the bound; the solve puts it on the bound exactly (the active limit row's
+    // coordinate is set to the bound, asserted ==), the shaft follows with the belt unstretched, and the record lists
+    // the shaft as solved free. The limit row then keeps it there in the step (v = 0 against the bound, ENG-013).
+    NativeAdapter adapter;
+    Doc doc = belt("0.0", "0.9");
+    doc.bodies[1] = body("carriage", -1, "prismatic", "[0, 0, 1]", 2.0, "[]", "[]", DofSpec{"0.0", "-0.05", "null"},
+                         "[0.5, 0, 0]");
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    REQUIRE(record->undriven.size() == 1);
+    CHECK(record->undriven[0] == "shaft");
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+    drive(adapter, adapter.outputs().joint_positions[0], 50.0, 0.5);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[1] == -0.05);
+}
+
+TEST_CASE("native adapter: two static starts are bit-identical", "[PHY-038][PHY-010][ENG-054]") {
+    std::vector<double> first;
+    std::vector<double> second;
+    for (std::vector<double>* out : {&first, &second}) {
+        NativeAdapter adapter;
+        Doc doc = belt("0.0", "0.9");
+        doc.static_start = "true";
+        load(adapter, doc);
+        for (int step = 0; step < 50; ++step) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().joint_positions[1]);
+            drive(adapter, 0.0, 50.0, 0.5);
+        }
+    }
+    CHECK(first == second);
+}
+
+TEST_CASE("native adapter: static_start false steps bit-identically to a document without the key",
+          "[PHY-038][ENG-054]") {
+    // Oracle 7: without the request nothing changes, bit for bit, over 1000 steps of a sprung slider released at its
+    // spring's rest (the oscillation the static start would remove).
+    std::vector<double> absent;
+    std::vector<double> off;
+    for (std::vector<double>* out : {&absent, &off}) {
+        NativeAdapter adapter;
+        Doc doc;
+        doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", 1.0, "[100]", "[0.1]"));
+        if (out == &off) {
+            doc.static_start = "false";
+        }
+        load(adapter, doc);
+        for (int n = 0; n < 1000; ++n) {
+            adapter.step();
+            out->push_back(adapter.outputs().joint_positions[0]);
+            out->push_back(adapter.outputs().bodies[0].linear_velocity[2]);
+        }
+        CHECK_FALSE(adapter.static_start_record()->requested);
+        CHECK_FALSE(adapter.static_start_record()->applied);
+    }
+    CHECK(absent == off);
+}
+
+TEST_CASE("native adapter: a static start at four substeps holds every substep of the first adapter step",
+          "[PHY-038][ENG-054]") {
+    // The hold is one adapter step, all its substeps (PHY-038): after the first step the slider is at its start pose
+    // exactly with zero speed; the solve runs once, at the second step's first substep, and the second row reads
+    // -m g / k to the spec's 1e-9 (a residual within 1e-9 of the scale m g puts a linear spring within 1e-9 relative).
+    const double m = 2.0;
+    const double k = 100.0;
+    NativeAdapter adapter;
+    Doc doc;
+    doc.bodies.push_back(body("slider", -1, "prismatic", "[0, 0, 1]", m, "[100]"));
+    doc.substeps = 4;
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const auto record = adapter.static_start_record();
+    CHECK_FALSE(record->applied);
+    CHECK(adapter.outputs().steps == 1);
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    CHECK(adapter.outputs().bodies[0].linear_velocity[2] == 0.0);
+    adapter.step();
+    CHECK(record->applied);
+    const int solves = record->iterations;
+    CHECK_THAT(adapter.outputs().joint_positions[0], WithinRel(-m * g / k, 1e-9));
+    adapter.step();
+    CHECK(record->iterations == solves);
+}
+
+TEST_CASE("native adapter: after the hold and the solve a carried member starts at its static deflection",
+          "[PHY-038][ENG-054][ENG-052][PHY-035]") {
+    // The carried bar (2 kg carriage at x = 0.35 m on the pinned-pinned steel bar, node damping 0). The hold sets the
+    // carried pair's load to the held pose's reaction; the solve reads the static carried load at each iterate, so the
+    // static state carries the carriage's weight with no lag. The undamped chain would ring at the full static
+    // deflection if the pair's load at the second step differed from the static one by a fraction of the weight;
+    // from the static state a residual b within 1e-9 of the scale (the weight) moves it by at most 2 b / k (a
+    // constant force's oscillation about its own offset), 2e-9 of the static deflection: the deflection under the
+    // carriage at the second row equals the one 300 rows later to 2e-9 (ENG-054 row). A dropped carried load would
+    // hold that too (the chain would sit at its own-weight deflection), so the deflection is also held to the
+    // continuum value P a^2 b^2 / (3 E I L) + w a (L^3 - 2 L a^2 + a^3) / (24 E I) within the lumped chain's 2 %
+    // (ENG-022): the carriage's term is 79 % of it. The carriage, undriven and unsprung on its prismatic joint, has
+    // nothing acting along it (the carried pair is one-way: the member's rows see the carriage, the carriage's row of
+    // the tangent is zero), so its axis is an unloaded neutral direction of the constrained tangent (static_start.hpp,
+    // Neutrality (e)): no step, and the second row has it exactly at its start, 0.35 m (ENG-054). The member's
+    // roller, named by the roller constraint, is not neutral in the loop rows' null space (it rides the chain's
+    // shortening) and moves with the chain: the deflection 300 rows later equals the second row's to 2e-9 (with the
+    // roller held at its start instead, the chain drifted 3.9e-8 m, brief M4-E11e).
+    const CarriedBar bar;
+    NativeAdapter adapter;
+    Doc doc = bar.doc(1);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    const double held = adapter.carried_record()->members.at(0).deflection;
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    const double second = adapter.carried_record()->members.at(0).deflection;
+    const double carriage_x = adapter.outputs().joint_positions[0];
+    for (int n = 0; n < 300; ++n) {
+        adapter.step();
+    }
+    const double later = adapter.carried_record()->members.at(0).deflection;
+    std::printf("  carried bar: carriage 300 rows later %.17g m, speed %.3e m/s\n", adapter.outputs().joint_positions[0],
+                adapter.outputs().bodies[0].linear_velocity[0]);
+    const double a = 0.35;
+    const double continuum = (bar.carriage * g * a * a * (1.0 - a) * (1.0 - a) / (3.0 * bar.ei)) +
+                             (bar.rho_a * g * a * (1.0 - (2.0 * a * a) + (a * a * a)) / (24.0 * bar.ei));
+    std::printf("  carried bar: held row %.6e m, second row %.15g m, 300 rows later %.15g m, continuum %.6e m\n", held,
+                second, later, continuum);
+    std::printf("  carried bar: %d solves, residual %.3e, coordinate %s\n", adapter.static_start_record()->iterations,
+                adapter.static_start_record()->residual, adapter.static_start_record()->coordinate.c_str());
+    CHECK_THAT(second, WithinRel(continuum, 0.02));
+    CHECK(carriage_x == 0.35);
+    CHECK_THAT(later, WithinRel(second, 2e-9));
+}
+
+TEST_CASE("native adapter: after the hold and the solve a rope at its rest length is taut with the static tensions",
+          "[PHY-038][ENG-054][ENG-047][PHY-004]") {
+    // A 1 kg load on a 4-segment rope from the world, the rope's length equal to its rest length: the held row is
+    // the start pose (zero stretch, the load end reads zero), and ENG-047's end-state rule counts the segments taut in
+    // the solve, so the second row has the taut set and the static tensions: the load end carries the load plus half
+    // the last segment, (1 + 0.01 * 0.125) g, the top segment the load plus 3.5 segments, each to the spec's 1e-9 (a
+    // residual within 1e-9 of the weight leaves a tension within 1e-9 relative).
+    NativeAdapter adapter;
+    Doc doc;
+    doc.elements = R"(["body", "joint.free", "rope"])";
+    doc.bodies.push_back(body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]"));
+    doc.ropes = R"([{"from_body": -1, "from_point": [0, 0, 0], "to_body": 0, "to_point": [0, 0, 0], )"
+                R"("segments": 4, "axial_rigidity": 1e5, "damping": 50.0, "mass_per_length": 0.01, )"
+                R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                R"("attachment_friction": 0.0}])";
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().ropes.at(0).tension == 0.0);
+    adapter.step();
+    REQUIRE(adapter.static_start_record()->applied);
+    CHECK_FALSE(adapter.outputs().ropes[0].slack);
+    CHECK_THAT(adapter.outputs().ropes[0].tension, WithinRel((1.0 + 0.01 * 0.125) * g, 1e-9));
+    CHECK_THAT(adapter.outputs().ropes[0].max_tension, WithinRel((1.0 + 0.01 * 0.875) * g, 1e-9));
+    const std::vector<std::vector<double>> segments = adapter.rope_segment_tensions();
+    for (const double tension : segments.at(0)) {
+        CHECK(tension > 0.0);
+    }
+}
+
+TEST_CASE("native adapter: a static start with nothing holding a coordinate ends the run naming it",
+          "[PHY-038][PHY-009][ENG-054]") {
+    // Oracle 6 through the adapter: a free slider under gravity has no static state; the held first step passes and
+    // the second throws AdapterError naming the body (invariant 7).
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "true";
+    load(adapter, doc);
+    adapter.step();
+    CHECK(adapter.outputs().joint_positions[0] == 0.0);
+    try {
+        adapter.step();
+        FAIL("the static start of a free slider must fail");
+    } catch (const AdapterError& error) {
+        const std::string what = error.what();
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("static start"));
+        CHECK_THAT(what, Catch::Matchers::ContainsSubstring("slider"));
+    }
+}
+
+TEST_CASE("native adapter: static_start must be a boolean", "[PHY-038]") {
+    NativeAdapter adapter;
+    Doc doc = slider(1.0);
+    doc.static_start = "1";
+    CHECK_THROWS_AS(load(adapter, doc), AdapterError);
+}
+
+TEST_CASE("native adapter: a static start refuses a rope's or its hung body's drag in a wind by name", "[ENG-053][ENG-054]") {
+    // ENG-054's limit: the static start does not hold a stiff rope under a side load, so a rope with drag in a wind
+    // under a static start is refused at load, naming the rope and the wind (invariant 7), not left to the solve's
+    // generic "no stiffness holds it". Still air, no request, or no rope drag: the document loads.
+    const auto document = [](bool requested, const std::string& wind, bool rope_drag) {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        std::string drag;
+        if (rope_drag) {
+            drag = R"(, "drag_coefficient": 1.2, "diameter": 0.003)";
+        }
+        doc.ropes = R"([{"from_body": 0, "from_point": [0, 0, 0], "to_body": 1, "to_point": [0, 0, 0], )"
+                    R"("segments": 4, "axial_rigidity": 1e5, "damping": 200.0, "mass_per_length": 0.01, )"
+                    R"("rest_length": 1.0, "breaking_tension": null, "attachment_damping": 0.0, )"
+                    R"("attachment_friction": 0.0)" +
+                    drag + "}]";
+        if (requested) {
+            doc.static_start = "true";
+        }
+        std::string text = doc.text();
+        text.pop_back();
+        return text + R"(, "air_density": 1.2, "wind": )" + wind + "}";
+    };
+    const auto load_text = [](NativeAdapter& adapter, const std::string& text) {
+        adapter.load(PreparedModel{text, "", "1.0.0"}, Rate(1000));
+    };
+    {
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, document(true, "[0.5, 0, 0]", true));
+            FAIL("a rope's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load')") != std::string::npos);
+            CHECK(what.find("wind (0.5, 0, 0) m/s") != std::string::npos);
+            CHECK(what.find("static start") != std::string::npos);
+        }
+    }
+    {
+        Doc doc = hung_load(1.0);
+        doc.elements = R"(["body", "joint.free", "joint.fixed", "rope", "drag"])";
+        doc.bodies[1] = body("load", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, -1]");
+        doc.bodies[1].insert(doc.bodies[1].size() - 1,
+                             R"(, "drag": {"shape": "area", "coefficient": 1.05, "area": 0.01, )"
+                             R"("orientation": [1, 0, 0, 0]})");
+        doc.static_start = "true";
+        std::string text = doc.text();
+        text.pop_back();
+        NativeAdapter adapter;
+        try {
+            load_text(adapter, text + R"(, "air_density": 1.2, "wind": [10, 0, 0]})");
+            FAIL("a rope-hung body's drag in a wind under a static start loaded");
+        } catch (const AdapterError& error) {
+            const std::string what = error.what();
+            CAPTURE(what);
+            CHECK(what.find("rope 0 (from body 'fitting' to body 'load') has a hung body with air drag ('load') in "
+                            "the wind (10, 0, 0) m/s") != std::string::npos);
+        }
+    }
+    for (const auto& [requested, wind, rope_drag] :
+         {std::tuple{true, std::string("[0, 0, 0]"), true}, std::tuple{false, std::string("[0.5, 0, 0]"), true},
+          std::tuple{true, std::string("[0.5, 0, 0]"), false}}) {
+        NativeAdapter adapter;
+        CAPTURE(requested, wind, rope_drag);
+        CHECK_NOTHROW(load_text(adapter, document(requested, wind, rope_drag)));
+    }
 }

@@ -22,6 +22,7 @@ from ruamel.yaml import YAML
 
 from mechsim.library.schema import QUANTITY_PATTERN
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_fresh
 from mechsim.units import Voltage
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "chip.json"
@@ -196,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--validate", type=Path, nargs="*", default=[], help="chip files to validate")
     arguments = parser.parse_args(argv)
     if arguments.write_schema:
-        SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+        write_fresh(SCHEMA_PATH, schema_text())
         return 0
     if len(arguments.validate) > 0:
         status = 0

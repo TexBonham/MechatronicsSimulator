@@ -355,6 +355,7 @@ def test_rope_between_bodies_is_a_neutral_lumped_chain() -> None:
     assert rope.mass_per_length == pytest.approx(0.035, rel=1e-15)
     assert rope.rest_length == pytest.approx(0.3, rel=1e-15)
     assert ("rope", "test_rope") in element_kinds(model)
+    assert rope.payload is False
 
 
 @pytest.mark.req("BLD-032")
@@ -370,13 +371,16 @@ def test_rope_to_a_case_payload_is_noted_and_not_emitted() -> None:
     result = _build(gantry(), rigid_members=True)
     assert result.physics is not None
     assert result.physics.ropes == ()
-    assert result.notes == (
+    assert result.notes[0] == (
         "rope 'payload_rope': its to end is case payload 'payload'; not emitted until the case places the payload "
-        "(BLD-032)",
+        "(BLD-032)"
     )
+    # The design's rope declares drag since brief M4-X1a: its default coefficient's note follows (BLD-042).
+    assert len(result.notes) == 2
+    assert result.notes[1].startswith("rope 'payload_rope': drag coefficient 1.2 (rope, BLD-042")
 
 
-@pytest.mark.req("BLD-032")
+@pytest.mark.req("BLD-032", "BLD-039", "DES-050")
 def test_rope_to_a_case_payload_is_listed_for_the_run() -> None:
     result = _build(gantry(), rigid_members=True)
     assert len(result.payload_ropes) == 1
@@ -385,8 +389,11 @@ def test_rope_to_a_case_payload_is_listed_for_the_run() -> None:
     assert rope.from_point == (0.0, 0.0, -0.02)
     assert rope.to_point == (0.0, 0.0, 0.0)
     assert rope.rest_length == pytest.approx(0.3, rel=1e-15)
+    assert rope.payload is True
     between = _build(_rope_design({"body": "frame"}), rigid_members=True)
     assert between.payload_ropes == ()
+    assert between.physics is not None
+    assert [item.payload for item in between.physics.ropes] == [False]
 
 
 # The shipped rope part's end fitting (LIB-020): its default, 1 g.

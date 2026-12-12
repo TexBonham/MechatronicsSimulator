@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -282,6 +283,12 @@ const std::vector<Value>& array(const Value& object, std::string_view key, std::
     return value.items;
 }
 
+// An optional key: absent or null.
+bool present(const Value& object, std::string_view key) {
+    const auto found = object.fields.find(key);
+    return found != object.fields.end() && found->second.kind != Value::Kind::null;
+}
+
 Support support(const Value& entry, const std::string& where) {
     Support out;
     out.at = number(entry, "at", where);
@@ -441,6 +448,13 @@ Limits parse_limits(std::string_view json) {
     limits.deflection = flag(checks, "deflection", "checks");
     limits.fastener = flag(checks, "fastener", "checks");
     limits.yield_offset = flag(checks, "yield_offset", "checks");
+    if (present(checks, "buckling_collapse")) {
+        const double r = number(checks, "buckling_collapse", "checks");
+        if (r <= 0.0 || r >= 1.0 || std::isnan(r)) {
+            throw LimitsError("limits table: checks.buckling_collapse must lie strictly between 0 and 1");
+        }
+        limits.buckling_collapse = r;
+    }
     std::size_t k = 0;
     for (const Value& entry : array(root, "members", "root")) {
         limits.members.push_back(member(entry, k));
@@ -458,7 +472,22 @@ Limits parse_limits(std::string_view json) {
         FasteningLimits f;
         f.name = text(entry, "name", where);
         f.joint = count(entry, "joint", where);
-        f.load_limit = positive(entry, "load_limit", where);
+        f.load_limit = std::numeric_limits<double>::infinity();
+        if (field(entry, "load_limit", where).kind != Value::Kind::null) {
+            f.load_limit = positive(entry, "load_limit", where);
+        }
+        if (present(entry, "weld")) {
+            f.weld = count(entry, "weld", where);
+        }
+        if (present(entry, "breaking_load")) {
+            f.breaking_load = positive(entry, "breaking_load", where);
+            if (!f.weld.has_value()) {
+                throw LimitsError("limits table: " + where + " has a breaking_load and no weld (INT-030)");
+            }
+        }
+        if (!f.breaking_load.has_value() && !std::isfinite(f.load_limit)) {
+            throw LimitsError("limits table: " + where + " is neither rated nor breakable");
+        }
         if (field(entry, "member", where).kind != Value::Kind::null) {
             f.member = count(entry, "member", where);
             if (f.member.value() >= limits.members.size()) {

@@ -48,6 +48,10 @@ void validate_rope_parameters(const Rope& rope, Eigen::Index index) {
     require(non_negative(rope.attachment_damping), index, "attachment damping must be finite and not negative");
     require(non_negative(rope.attachment_friction), index, "attachment friction must be finite and not negative");
     require(rope.from_point.allFinite() && rope.to_point.allFinite(), index, "attach point is not finite");
+    require(non_negative(rope.drag_coefficient) && non_negative(rope.diameter), index,
+            "drag coefficient and diameter must be finite and not negative");
+    require((rope.drag_coefficient > 0.0) == (rope.diameter > 0.0), index,
+            "drag needs both a coefficient and a diameter (ENG-053)");
 }
 
 Eigen::Index add_rope(MultibodyModel& model, Rope rope, const Eigen::Vector3d& from_world,

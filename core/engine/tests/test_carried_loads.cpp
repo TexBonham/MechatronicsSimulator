@@ -235,3 +235,147 @@ TEST_CASE("carried: validation refuses a wrong parent, a joint carried twice, a 
         CHECK(state.t == 0.0);
     }
 }
+
+TEST_CASE("carried couple: the share is the lever rule between the stations, continuous and mirror-symmetric",
+          "[ENG-052]") {
+    // member_loads.hpp, The couple's share. Pinned-pinned, N = 8, l = 1 / 8: stations X_m = m l, station m on load node
+    // m's body (0: the pin segment). The share v_c = (X_{c+1} - s) / l on station c's body: at s = 0.3 (between X_2 and
+    // X_3) v = (0.375 - 0.3) / 0.125 = 0.6 on node 2's body (0.3 is not dyadic: 1e-15); at a hinge (2.5 l) one half
+    // each side; at a station weight 1 on it and continuous across it (1e-12 m below X_3 the share is all but 8e-12 on
+    // station 3's body, 1e-12 m above it likewise); the ends: all on the pin segment at 0, all on the last segment at
+    // L; mirrored at L - s: station m's weight is station N - m's at s (1e-15: one rounding of L - s). Dyadic s give
+    // exact weights (differences and quotients of multiples of 1 / 16).
+    const CarriedRig rig = carried_rig(BeamEnds::SimplySupported, 8, 1.0, 0.0, true);
+    const MultibodyProvider provider(rig.model);
+    const LumpedBeam& beam = provider.model().members.front();
+    const std::vector<mechsim::engine::LoadNode> nodes = mechsim::engine::load_nodes(beam);
+    std::vector<Eigen::Matrix3d> rotation(rig.model.bodies.size(), Eigen::Matrix3d::Identity());
+    std::vector<Eigen::Vector3d> origin(rig.model.bodies.size(), Eigen::Vector3d::Zero());
+    const auto at = [&](double s) { return mechsim::engine::carried_pair_at(beam, s, rotation, origin); };
+    {
+        const mechsim::engine::CarriedPair p = at(0.3);
+        CHECK(p.couple_node == 2);
+        CHECK(std::abs(p.couple_weight - 0.6) <= 1e-15);
+        CHECK(p.couple_body_lower == nodes[2].body);
+        CHECK(p.couple_body_upper == nodes[3].body);
+        CHECK(p.output.node == 2);
+        CHECK(p.output.weight == (0.3125 - 0.3) / 0.125);
+    }
+    {
+        const mechsim::engine::CarriedPair p = at(2.5 / 8.0);
+        CHECK(p.couple_node == 2);
+        CHECK(p.couple_weight == 0.5);
+        CHECK(p.output.node == 3);
+        CHECK(p.output.weight == 1.0);
+    }
+    {
+        const mechsim::engine::CarriedPair below = at(0.375 - 1e-12);
+        const mechsim::engine::CarriedPair on = at(0.375);
+        const mechsim::engine::CarriedPair above = at(0.375 + 1e-12);
+        CHECK(below.couple_body_upper == on.couple_body_lower);
+        CHECK(on.couple_body_lower == above.couple_body_lower);
+        CHECK(on.couple_node == 3);
+        CHECK(on.couple_weight == 1.0);
+        CHECK(below.couple_weight <= 1e-10);
+        CHECK(above.couple_weight >= 1.0 - 1e-10);
+    }
+    {
+        const mechsim::engine::CarriedPair root = at(0.0);
+        const mechsim::engine::CarriedPair tip = at(1.0);
+        CHECK(root.couple_node == 0);
+        CHECK(root.couple_weight == 1.0);
+        CHECK(root.couple_body_lower == beam.bodies.front());
+        CHECK(tip.couple_node == 7);
+        CHECK(tip.couple_weight == 0.0);
+        CHECK(tip.couple_body_upper == beam.bodies.back());
+    }
+    const auto shares = [](const mechsim::engine::CarriedPair& p) {
+        std::array<double, 9> out{};
+        out.at(static_cast<std::size_t>(p.couple_node)) += p.couple_weight;
+        out.at(static_cast<std::size_t>(p.couple_node) + 1) += 1.0 - p.couple_weight;
+        return out;
+    };
+    for (const double s : {0.03125, 0.1, 0.3125, 0.4, 0.4375, 0.5, 0.6875}) {
+        const std::array<double, 9> here = shares(at(s));
+        const std::array<double, 9> mirror = shares(at(1.0 - s));
+        CAPTURE(s);
+        for (std::size_t m = 0; m < here.size(); ++m) {
+            CAPTURE(m, here.at(m), mirror.at(8 - m));
+            CHECK(std::abs(here.at(m) - mirror.at(8 - m)) <= 1e-15);
+        }
+    }
+}
+
+TEST_CASE("carried couple: a mirrored load on a symmetric span gives the mirrored deflections", "[ENG-052]") {
+    // Oracle 1 (brief M4-E16). The pinned-pinned chain is symmetric under x -> L - x (the pin segment [0, l / 2] and
+    // the last segment [L - l / 2, L], equal springs, the roller's weight on its own joint), and so are its load nodes
+    // and the couple's stations; a reflection reverses a couple's sense. So F at s with C_z and F at L - s with -C_z
+    // (the carried body's centre of mass at -lever) give spring moments M_j(s, C) = M_{N-1-j}(L - s, -C) and node
+    // deflections y_a = y'_{N+1-a}. This holds with geometric nonlinearity too: the mirror image of the settled
+    // configuration, shifted along x by the axial shortening (the roller slides), satisfies the mirrored problem's
+    // supports and loads (the loads keep their magnitudes and directions, the weights depend on s only), and the
+    // equilibrium is unique. What is left: the settling transient (below 1e-24, carried_helpers.hpp) and round-off in
+    // the y coordinates (sums of products of small rotations and lengths, relative 1e-15 of the deflection). Asserted:
+    // every node's difference below 1e-12 of the largest deflection, for the foot at an end node (s = 0), at a hinge
+    // (2.5 l), mid-segment (a station, 2 l) and 1e-6 m either side of the hinge 3.5 l. Under the E7 rule (the couple
+    // on the force's weights) the same pairs differ by 6 to 9 percent of the deflection.
+    const double lever = mechsim::engine::test::couple_rig::couple / mechsim::engine::test::couple_rig::force;
+    const double l = mechsim::engine::test::couple_rig::length / 8.0;
+    for (const double s : {0.0, 2.5 * l, 2.0 * l, (3.5 * l) - 1e-6, (3.5 * l) + 1e-6}) {
+        const mechsim::engine::test::CoupleSettled here = mechsim::engine::test::settle_couple(8, s, lever);
+        const mechsim::engine::test::CoupleSettled mirror =
+            mechsim::engine::test::settle_couple(8, mechsim::engine::test::couple_rig::length - s, -lever);
+        double largest = 0.0;
+        double worst = 0.0;
+        const std::size_t count = here.nodes.size();
+        for (std::size_t a = 0; a < count; ++a) {
+            largest = std::max(largest, std::abs(here.nodes[a]));
+            worst = std::max(worst, std::abs(here.nodes[a] - mirror.nodes[count - 1 - a]));
+        }
+        std::printf("carried couple mirror s = %.9f: couple %.9f / %.9f N m, largest deflection %.9e m, worst mirror "
+                    "difference %.3e (%.3e relative)\n",
+                    s, here.moment, mirror.moment, largest, worst, worst / largest);
+        CAPTURE(s);
+        CHECK(std::abs(here.moment + mirror.moment) <= 1e-12 * std::abs(here.moment));
+        CHECK(worst <= 1e-12 * largest);
+    }
+}
+
+TEST_CASE("carried couple: the pair with a couple stays internal on a parent free to move and turn", "[ENG-052]") {
+    // Oracle 5 (brief M4-E16). A 5 kg parent on a planar joint (slides along x and y, turns about z) carries the member
+    // and a body welded to it at (s, 0.05) with its centre of mass 0.0275 m along +x: under gravity the member gets
+    // F_y and a couple C_z = -0.0275 m g at the foot, the couple on the stations' bodies by its share and the opposite
+    // on the parent. Internal: its generalized force on the parent's three coordinates (the whole tree's momentum and
+    // angular momentum rows) is zero, and on the carried body's (a weld: none). Round-off: each component is a sum of
+    // about 2 N products of the 19.6 N weight and the 0.054 N m couple with unit vectors and arms within 1 m: 1e-14
+    // each, asserted below 1e-12. The member's own coordinates carry it (norm above the couple's share alone).
+    for (const double s : {0.3, 2.5 / 8.0, 0.375, 0.9}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, -rig_gravity, 0.0);
+        Body parent;
+        parent.parent = -1;
+        parent.joint.type = mechsim::engine::JointType::Planar;
+        parent.joint.axis = Eigen::Vector3d::UnitZ();
+        parent.mass = 5.0;
+        parent.inertia = 0.1 * Eigen::Matrix3d::Identity();
+        model.bodies.push_back(parent);
+        const mechsim::engine::BeamSpec spec = mechsim::engine::test::steel_bar(1.0, BeamEnds::SimplySupported, 8);
+        static_cast<void>(add_lumped_beam(model, spec, 0));
+        Body carried;
+        carried.parent = 0;
+        carried.joint.type = mechsim::engine::JointType::Fixed;
+        carried.joint.position = Eigen::Vector3d(s, 0.05, 0.0);
+        carried.mass = 2.0;
+        carried.com = Eigen::Vector3d(0.0275, 0.0, 0.0);
+        carried.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+        model.bodies.push_back(carried);
+        const auto index = static_cast<Eigen::Index>(model.bodies.size()) - 1;
+        model.members.back().carried.push_back(index);
+        const MultibodyProvider provider(model);
+        const Eigen::VectorXd q = provider.carried_generalized_forces(provider.neutral_positions());
+        const Eigen::Index first = provider.velocity_offset(0);
+        CAPTURE(s, q.segment(first, 3).transpose());
+        CHECK(q.segment(first, 3).cwiseAbs().maxCoeff() <= 1e-12);
+        CHECK(q.norm() > 1.0);
+    }
+}

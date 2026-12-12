@@ -32,7 +32,8 @@ nothing.
   (N m: `available_torque(curve, omega)` less abs(shaft load torque column of the motor's transmission)) through
   `_StepperView`, from `score_run(..., stepper_drives=)` (`StepperDrive`, built by `runner.stepper_drives(build)`);
   each count relative to the first sample; a value criterion on one gets note `part <part>`; no description, driver,
-  rotor or load column is unevaluable. Span (rulings 91, 93): both from the last rest sample (step pin idle,
+  rotor or load column is unevaluable. With no sample at or before the start the span starts at the first sample when it rests (ruling
+  97); a lone sample rests at speed 0; an empty record is unevaluable, naming it. Span (rulings 91, 93): both from the last rest sample (step pin idle,
   abs(speed) x interval < microstep / 10) at or before the case's `integrity.evaluate_from` (TST-044), missed steps
   differenced there and unevaluable unless the final sample rests; with a start above 0 a `note:` line per motor a
   criterion reads gives the count at that rest and the least margin before it (`_StepperView.before_line`).
@@ -50,7 +51,7 @@ nothing.
 | Criteria | score.py | 117 |
 | Structural and swing views | score.py | 216 |
 | Steppers | score.py | 410 |
-| Not valid, crossings and approximations | score.py | 640 |
-| Case scoring | score.py | 707 |
-| Criterion evaluation | score.py | 750 |
-| Suite, baseline and report | score.py | 1032 |
+| Not valid, crossings and approximations | score.py | 650 |
+| Case scoring | score.py | 717 |
+| Criterion evaluation | score.py | 760 |
+| Suite, baseline and report | score.py | 1042 |

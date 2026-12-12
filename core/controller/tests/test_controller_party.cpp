@@ -177,7 +177,32 @@ TEST_CASE("Physics, signal layer and controller parties exchange every crossing 
     }
     SECTION("signal layer: pin outputs from the controller, physics state for the stepper") {
         CHECK(layer_view->signal_value("x_driver.full_steps") == 1.0);
-        CHECK(layer_view->signal_value("x_motor.stalled") == 0.0);
+        // SIG-033 with step s = pi / 100 and the shaft at 0.01 (k + 1) rad on layer step k (omega h = 0.01, theta_p =
+        // theta + 0.01): step 0 is disabled (theta_cmd = theta = 0.01); steps 1 to 4 each add one full step, so on step
+        // k theta_cmd = 0.01 + k s against theta_p = 0.01 k + 0.02, a lead delta = k s - 0.01 k - 0.01.
+        // |slip| = |0.01 - s| = 0.0214 < s, so no loss of synchronism; pull-out needs |delta| > 2 s = 0.0628: step 3
+        // has delta 0.0542 (none lost), step 4 has 0.0757, re-synchronizing by round(0.0757 / s) = round(2.41) = 2
+        // whole steps. Step 4 is the last, so the run ends with stalled high and two missed steps.
+        CHECK(layer_view->signal_value("x_motor.stalled") == 1.0);
+        CHECK(layer_view->signal_value("x_motor.missed_steps") == 2.0);
+    }
+    SECTION("signal layer: one tick earlier no whole step is lost, so stalled is low") {
+        auto shorter_seen = std::make_shared<Seen>();
+        kernel::CoSimKernel shorter{kernel::RunConfig{}};
+        shorter.register_party(std::make_unique<kernel::PhysicsParty>(std::make_unique<ShaftAdapter>(shorter_seen),
+                                                                      kernel::PhysicsPartyConfig{}));
+        auto shorter_layer = chain_layer();
+        const signals::SignalLayer* shorter_view = shorter_layer.get();
+        shorter.register_party(std::move(shorter_layer));
+        shorter.register_party(
+            std::make_unique<controller::ControllerParty>(std::make_unique<PulsingRuntime>(shorter_seen), config));
+        kernel::InMemoryRecorderSink shorter_sink;
+        REQUIRE(shorter.run(kernel::EndCondition{kernel::Seconds(4, 1000), {}}, shorter_sink).outcome ==
+                kernel::RunOutcome::end_condition_met);
+        // Layer step 3 (derivation above): delta = 3 s - 0.04 = 0.0542 < 2 s, nothing lost.
+        CHECK(shorter_view->signal_value("x_driver.full_steps") == 1.0);
+        CHECK(shorter_view->signal_value("x_motor.stalled") == 0.0);
+        CHECK(shorter_view->signal_value("x_motor.missed_steps") == 0.0);
     }
     SECTION("physics party: the layer's stepper drive on the shaft joint, its torque never fed forward") {
         REQUIRE(seen->physics_inputs.size() == 5);

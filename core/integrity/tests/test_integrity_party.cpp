@@ -223,7 +223,7 @@ TEST_CASE("a fastening under a ramping load crosses its rating at t*", "[INT-023
     // |F| = k t along (3, 4, 0) / 5; |F| > rating first at t > t* = rating / k.
     integrity::Limits limits;
     limits.fastener = true;
-    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 1, 250.0, std::nullopt});
+    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 1, 250.0, std::nullopt, std::nullopt, std::nullopt});
     const double t_star = 0.0075;
     const double rate = 250.0 / t_star;
     const auto load = [rate](double t) {
@@ -466,29 +466,33 @@ std::vector<kernel::BodyState> pinned_nodes(const std::vector<double>& moments, 
 
 // The chain's samples under a force P (down, sagging positive) and a couple C at a on the pinned span (beam.py
 // header): the true moment M(x) = R0 x - P (x - a)+ - C H(x - a), R0 = P b / L + C / L, so M(a+) - M(a-) = -C in the
-// spring sense; the spring at x_{k+1} (the lever node above a) has only w_k C on its left where the point couple puts
-// all of C, so it reads w_{k+1} C more. Every other sample is the true moment.
+// spring sense. The chain's spring moments by its own statics, from the left: the force's lever shares at the load
+// nodes give the point force's moment at every node (a share at a node has no arm there); the couple's station shares
+// (brief M4-E16: stations X_0 = 0, X_m = m l, X_N = L; v_c = (X_{c+1} - a) / l of C on station c's body, the rest on
+// station c + 1's, station m's body the one left of spring m) put v_c C left of spring c, all of C left of the springs
+// past it and none left of those before it. So spring c, at the hinge (c + 1/2) l whose tributary holds a, reads
+// v_c C where the point couple gives C H(x - a); every other sample is the true moment.
 std::vector<double> chain_samples(double load, double couple, double a) {
     const auto moment = [&](double s) {
         double value = (load * (span_length - a) / span_length + couple / span_length) * s;
         if (s > a) {
-            value += -load * (s - a) - couple;
+            value += -load * (s - a);
         }
         return value;
     };
-    std::vector<double> nodes{0.0};
-    for (std::size_t j = 0; j < span_segments; ++j) {
-        nodes.push_back((static_cast<double>(j) + 0.5) * span_l);
+    std::size_t c = 0;
+    while (c + 1 < span_segments && static_cast<double>(c + 1) * span_l <= a) {
+        ++c;
     }
-    nodes.push_back(span_length);
-    std::size_t k = 0;
-    while (k + 2 < nodes.size() && nodes[k + 1] <= a) {
-        ++k;
-    }
-    const double upper = (a - nodes[k]) / (nodes[k + 1] - nodes[k]);
+    const double share = (static_cast<double>(c + 1) * span_l - a) / span_l;
     std::vector<double> out = sampled(moment);
-    if (k + 1 >= 1 && k + 1 <= span_segments) {
-        out[k] += upper * couple;
+    for (std::size_t j = 0; j < span_segments; ++j) {
+        if (j > c) {
+            out[j] -= couple;
+        }
+        if (j == c) {
+            out[j] -= share * couple;
+        }
     }
     return out;
 }
@@ -507,10 +511,14 @@ TEST_CASE("the moments just left and right of a carried force and couple are the
     const integrity::MemberLimits m = span_member(true, integrity::SupportCondition::pinned);
     const double load = 120.0;
     const double couple = 9.0;
-    // a in the start's half segment (the pin's start line), interior segments, on a spring (0.3125 = 2.5 l) and in
-    // the end's half segment (the end's line): M(a-) = P a b / L + C a / L, M(a+) = P a b / L - C b / L exactly, the
-    // step -C of the header.
-    for (const double a : {0.03, 0.1, 0.3125, 0.5, 0.77, 0.98}) {
+    // a in the start's half segment (the pin's start line, o = 1), in the lower half of a lever segment (0.1 and 0.6 in
+    // (x_k, X_k): o = k, line A through k - 2, k - 1, line B through k + 1, k + 2), in its upper half (0.66 and 0.77 in
+    // (X_k, x_{k+1}): o = k + 1), on a hinge (0.3125 = 2.5 l: o = k, the off sample at s carries C / 2), on a station
+    // (0.5 = 4 l: every sample clean) and in the end's half segment (0.98, o = N: the end's line). On the pinned span the
+    // chain is statically determinate, so the clean samples are the continuum's moments and the reads its M(a-) = P a b
+    // / L + C a / L, M(a+) = P a b / L - C b / L exactly (lumping error zero; rounding 1e-12 on numbers of one size),
+    // never the off sample's: under the E7 lines the lower-half reads were off by v C (0.2 C at 0.1, 0.5 C at 0.3125).
+    for (const double a : {0.03, 0.1, 0.3125, 0.5, 0.6, 0.66, 0.77, 0.98}) {
         CAPTURE(a);
         const double b = span_length - a;
         const std::vector<integrity::CarriedAt> carried{{a, -load, couple}};
@@ -545,14 +553,16 @@ TEST_CASE("two forces within two segments read exactly by the chord, whatever th
 }
 
 TEST_CASE("a couple in a cluster, three loads and a clamped root's stub are bounded", "[INT-005][INT-023]") {
-    // U = sum abs(F) (b - a) / 4 + sum abs(C), [a, b] = [x_{k1}, x_{km + 2}] the clean samples bracketing the cluster;
-    // in a clamped root's stub plus abs(F) l / 8 + abs(C) for the load there (beam.py header).
+    // U = sum abs(F) (b - a) / 4 + sum abs(C), [a, b] = [x_{o1 - 1}, x_{om + 1}] the clean samples bracketing the
+    // cluster (x_{k1}, x_{km + 2} for forces and couples in the upper half); in a clamped root's stub plus abs(F) l / 8 +
+    // abs(C) for the load there (beam.py header).
     const integrity::MemberLimits pinned = span_member(true, integrity::SupportCondition::pinned);
     const kernel::MemberEndLoads none;
     const std::vector<double> flat(span_segments, 0.0);
-    // 0.46 and 0.54 in [0.4375, 0.5625] (k = 4): a = 0.4375, b = x_6 = 0.6875.
+    // 0.46 and 0.54 in [0.4375, 0.5625] (k = 4): the couple at 0.46 lies below the station X_4 = 0.5 (o = 4, its
+    // spring at x_4 holds part of it), the force at 0.54 has o = 5: a = x_3 = 0.3125, b = x_6 = 0.6875.
     const std::vector<integrity::CarriedAt> coupled{{0.46, -10.0, 2.0}, {0.54, -20.0, 0.0}};
-    CHECK_THAT(integrity::carried_reads(none, flat, pinned, coupled).bound, WithinRel(30.0 * 0.25 / 4.0 + 2.0, 1e-12));
+    CHECK_THAT(integrity::carried_reads(none, flat, pinned, coupled).bound, WithinRel(30.0 * 0.375 / 4.0 + 2.0, 1e-12));
     const std::vector<integrity::CarriedAt> crowded{{0.46, -10.0, 0.0}, {0.54, -20.0, 0.0}, {0.70, 5.0, 0.0}};
     // k = 4, 4, 6 (0.70 >= x_6 = 0.6875), one cluster: b = x_8 = 0.9375.
     CHECK_THAT(integrity::carried_reads(none, flat, pinned, crowded).bound,
@@ -563,7 +573,41 @@ TEST_CASE("a couple in a cluster, three loads and a clamped root's stub are boun
     const integrity::CarriedReads reads = integrity::carried_reads(none, flat, clamped, stub);
     CHECK(reads.reads.size() == 1);
     CHECK_THAT(reads.bound, WithinRel(50.0 * 0.1875 / 4.0 + 1.0 + 50.0 * span_l / 8.0 + 1.0, 1e-12));
-    // Clusters more than two segments apart are separate and exact.
+    // A couple at 0.1 in (x_1, X_1) = (0.0625, 0.125) by a clamped root: station 0 is the parent, which keeps v_0 C,
+    // so x = 0 is not clean and o = 1: the stub's bound over [0, x_2] (beam.py header); a force alone there (o = 2)
+    // reads both sides, x = 0 clean.
+    const std::vector<integrity::CarriedAt> near{{0.1, -50.0, 1.0}};
+    const integrity::CarriedReads near_reads = integrity::carried_reads(none, flat, clamped, near);
+    CHECK(near_reads.reads.size() == 1);
+    CHECK_THAT(near_reads.bound, WithinRel(50.0 * 0.1875 / 4.0 + 1.0 + 50.0 * span_l / 8.0 + 1.0, 1e-12));
+    const std::vector<integrity::CarriedAt> near_force{{0.1, -50.0, 0.0}};
+    CHECK(integrity::carried_reads(none, flat, clamped, near_force).reads.size() == 2);
+    CHECK(integrity::carried_reads(none, flat, clamped, near_force).bound == 0.0);
+    // A force at 0.45 before a couple at 0.48, both in the lower half of [x_4, x_5] = [0.4375, 0.5625] (X_4 = 0.5): the
+    // force's o = 5, the couple's o = 4 (its station interval [0.375, 0.5]), one below the force before it: one cluster
+    // with o from 4 to 5, line A through x_2, x_3 at 0.45 and line B through x_6, x_7 at 0.48, both clean and exact
+    // (the chain's samples superposed: the force alone, the couple alone), and U over [x_3, x_6] = [0.3125, 0.6875].
+    {
+        const double load = 120.0;
+        const double couple = 9.0;
+        std::vector<double> samples = chain_samples(load, 0.0, 0.45);
+        const std::vector<double> coupled_part = chain_samples(0.0, couple, 0.48);
+        for (std::size_t j = 0; j < samples.size(); ++j) {
+            samples[j] += coupled_part[j];
+        }
+        kernel::MemberEndLoads loads = pinned_with_couple(load, 0.0, 0.45);
+        const kernel::MemberEndLoads other = pinned_with_couple(0.0, couple, 0.48);
+        loads.start.force[1] += other.start.force[1];
+        loads.end.force[1] += other.end.force[1];
+        const double start = load * (span_length - 0.45) / span_length + couple / span_length;
+        const std::vector<integrity::CarriedAt> mixed{{0.48, 0.0, couple}, {0.45, -load, 0.0}};
+        const integrity::CarriedReads cluster = integrity::carried_reads(loads, samples, pinned, mixed);
+        REQUIRE(cluster.reads.size() == 2);
+        CHECK_THAT(cluster.reads[0].value, WithinAbs(start * 0.45, 1e-12));
+        CHECK_THAT(cluster.reads[1].value, WithinAbs(start * 0.48 - load * 0.03 - couple, 1e-12));
+        CHECK_THAT(cluster.bound, WithinRel(load * 0.375 / 4.0 + couple, 1e-12));
+    }
+    // Clusters more than two off samples apart are separate and exact.
     const std::vector<integrity::CarriedAt> apart{{0.1, -10.0, 1.0}, {0.6, -20.0, 1.0}};
     CHECK(integrity::carried_reads(none, flat, pinned, apart).bound == 0.0);
     CHECK(integrity::carried_reads(none, flat, pinned, apart).reads.size() == 4);
@@ -896,7 +940,7 @@ TEST_CASE("a value exactly at the limit is not a crossing and the next represent
     // equals the limit 250 N bit for bit on ticks 1 to 5 and is nextafter(250, +inf) from tick 6.
     integrity::Limits limits;
     limits.fastener = true;
-    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 0, 250.0, std::nullopt});
+    limits.fastenings.push_back(integrity::FasteningLimits{"bolts", 0, 250.0, std::nullopt, std::nullopt, std::nullopt});
     const double above = std::nextafter(250.0, 1e9);
     const auto load = [above](double t) {
         kernel::PhysicsOutputs out;
@@ -1115,7 +1159,7 @@ integrity::Limits held_member() {
     limits.stress = true;
     limits.fastener = true;
     limits.members.push_back(cantilever());
-    limits.fastenings.push_back(integrity::FasteningLimits{"mount", 1, 250.0, std::size_t{0}});
+    limits.fastenings.push_back(integrity::FasteningLimits{"mount", 1, 250.0, std::size_t{0}, std::nullopt, std::nullopt});
     return limits;
 }
 

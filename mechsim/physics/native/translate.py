@@ -26,6 +26,7 @@ from mechsim.physics.neutral import (
     Capsule,
     ConvexHull,
     Cylinder,
+    Drag,
     GearPair,
     HingeConstraint,
     LeadScrew,
@@ -59,6 +60,7 @@ SUPPORTED_ELEMENTS: tuple[str, ...] = (
     "transmission.lead_screw",
     "transmission.gear_pair",
     "rope",
+    "drag",
 )
 WORLD_ANCHOR = "world.anchor"
 SLIP_VELOCITY = 1e-4
@@ -114,6 +116,10 @@ def element_kinds(model: PhysicsModel) -> tuple[str, ...]:
     kinds += [f"transmission.{transmission.type}" for transmission in model.transmissions]
     if len(model.ropes) > 0:
         kinds.append("rope")
+    if any(body.drag is not None for body in model.bodies) or any(
+        rope.drag_coefficient is not None for rope in model.ropes
+    ):
+        kinds.append("drag")
     return tuple(dict.fromkeys(kinds))
 
 
@@ -212,7 +218,7 @@ def _joint(body: Body) -> dict[str, Any]:
 
 def _body(body: Body, parent: int) -> dict[str, Any]:
     i = body.inertia
-    return {
+    out: dict[str, Any] = {
         "name": body.name,
         "parent": parent,
         "mass": float(body.mass),
@@ -220,6 +226,52 @@ def _body(body: Body, parent: int) -> dict[str, Any]:
         "inertia": _floats([i.ixx, i.ixy, i.ixz, i.ixy, i.iyy, i.iyz, i.ixz, i.iyz, i.izz]),
         "joint": _joint(body),
     }
+    if body.drag is not None:
+        out["drag"] = _drag(body.drag)
+    return out
+
+
+def _drag(drag: Drag) -> dict[str, Any]:
+    """Engine drag entry (ENG-053): written only for a body with drag data, so a model without drag translates to the
+    document it gave before (invariant 6); the orientation normalised as the joints' are."""
+    norm = math.sqrt(sum(float(value) * float(value) for value in drag.orientation))
+    out: dict[str, Any] = {
+        "shape": drag.shape,
+        "coefficient": float(drag.coefficient),
+        "orientation": [float(value) / norm for value in drag.orientation],
+    }
+    if drag.area is not None:
+        out["area"] = float(drag.area)
+    if drag.radius is not None:
+        out["radius"] = float(drag.radius)
+    if drag.face_areas is not None:
+        out["face_areas"] = _floats(drag.face_areas)
+    if drag.diameter is not None:
+        out["diameter"] = float(drag.diameter)
+    if drag.length is not None:
+        out["length"] = float(drag.length)
+    return out
+
+
+def _drag_lines(model: PhysicsModel) -> list[str]:
+    """One approximation line per element with drag data (SCO-013, ENG-053)."""
+    lines: list[str] = []
+    for body in model.bodies:
+        if body.drag is not None:
+            lines.append(
+                f"air drag on body '{body.name}': F = -(1/2) rho C_d A abs(u) u at the centre of mass, C_d = "
+                f"{float(body.drag.coefficient):.3g} constant ({body.drag.shape}); the magnitude is frozen at the "
+                "step's start (exact for drag alone); a step starting at rest relative to the air applies none "
+                "(ENG-053)"
+            )
+    for rope in model.ropes:
+        if rope.drag_coefficient is not None:
+            lines.append(
+                f"air drag on rope '{rope.name}': each segment a cylinder of diameter {float(rope.diameter or 0.0):.3g}"
+                f" m in cross flow, C_d = {float(rope.drag_coefficient):.3g} constant, half at each end; axial flow "
+                "along the rope neglected (ENG-053)"
+            )
+    return lines
 
 
 def _anchor() -> dict[str, Any]:
@@ -381,8 +433,10 @@ def _member(member: LumpedMember, index: Mapping[str, int], h: float, report: li
         carried = ", ".join(f"'{name}'" for name in member.carries)
         report.append(
             f"lumped member '{member.name}': carries {carried} by load-path coupling (ENG-052, ruling 63): their "
-            "in-plane transverse force and bending moment reach the parent through the member's nodes (lever rule, "
-            "one step lagged); the carried bodies move with the parent and do not ride the deflected member, a "
+            "in-plane transverse force and bending moment reach the parent through the member's nodes, one step "
+            "lagged: the force by the lever rule between the load nodes, the moment by its share between the "
+            "stations (the supports and the segment midpoints), with the lumping error second order in the segment "
+            "length (brief M4-E16); the carried bodies move with the parent and do not ride the deflected member, a "
             "position error equal to the member's deflection at each carried body; their mass (each carried body "
             "and its tree descendants) loads the member's inertia at the foot point for its deflection motion, no "
             "added weight and no rotary inertia (brief M3-E7d, ruling 70 b), its momentum carried as a carriage "
@@ -429,7 +483,7 @@ def _rope(rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, r
     breaking: float | None = None
     if rope.breaking_tension is not None:
         breaking = float(rope.breaking_tension)
-    return {
+    out: dict[str, Any] = {
         "from_body": index.get(rope.from_body, -1),
         "from_point": _floats(rope.from_point),
         "to_body": index.get(rope.to_body, -1),
@@ -443,6 +497,10 @@ def _rope(rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, r
         "attachment_damping": 0.0,
         "attachment_friction": 0.0,
     }
+    if rope.drag_coefficient is not None and rope.diameter is not None:
+        out["drag_coefficient"] = float(rope.drag_coefficient)
+        out["diameter"] = float(rope.diameter)
+    return out
 
 
 def _gravity(model: PhysicsModel) -> float:
@@ -604,23 +662,47 @@ def driven_mode_lines(model: PhysicsModel, decays: Sequence[tuple[int, float]]) 
     return tuple(lines)
 
 
-EFFICIENCY_DAMPING_FACTOR = 2.0
+EFFICIENCY_LOSS_ERROR_LIMIT = 0.05
+
+
+def static_start_lines(
+    values: tuple[bool, bool, int, float, str, float, Sequence[str]],
+) -> tuple[str, ...]:
+    """The run report's static start line from `NativeAdapter.static_start_record().values()` (ENG-054, PHY-038):
+    one line when the second step applied a static start (the first is held at the start pose): solves, the largest
+    coordinate change in m or rad with the engine's label of that coordinate, the largest residual generalized force,
+    and every transmission shaft that had no drive in the solve ("static start: <joint> had no drive: solved free");
+    none otherwise."""
+    _requested, applied, solves, change, coordinate, residual, undriven = values
+    if not applied:
+        return ()
+    moved = "no coordinate moved"
+    if coordinate != "":
+        moved = f"largest coordinate change {change:.6g} m or rad ({coordinate})"
+    free = "".join(f"; static start: {joint} had no drive: solved free" for joint in undriven)
+    return (
+        f"static start (ENG-054): the second step started from the static equilibrium of the start pose after "
+        f"{solves} solves, {moved}, largest residual {residual:.3g} N or N m{free}",
+    )
 
 
 def efficiency_damping_lines(model: PhysicsModel, values: Sequence[tuple[int, float, float]]) -> tuple[str, ...]:
-    """One line per transmission whose frozen efficiency damping removed, in some step, more than
-    `EFFICIENCY_DAMPING_FACTOR` times the loss it stands for (E9, ruling 94, brief M3-X2i; engine transmission.hpp
-    (iv)): the run's largest ratio abs(omega_end) / max(abs(omega_start), omega_s) and its time."""
+    """One line per transmission in `NativeAdapter.efficiency_damping_record()` whose summed loss-energy bound B
+    exceeds `EFFICIENCY_LOSS_ERROR_LIMIT` times the loss energy E applied, both from the case's evaluation start (E9,
+    ENG-056, brief M4-E10; engine transmission.hpp (iv)): the engine takes the loss at the step's start coupling force,
+    so B bounds how wrong the loss energy can be."""
     lines: list[str] = []
-    for index, ratio, time in values:
+    for index, error, energy in values:
+        if not float(error) > EFFICIENCY_LOSS_ERROR_LIMIT * float(energy):
+            continue
         name = model.transmissions[int(index)].name
+        share = "unbounded"
+        if float(energy) > 0.0:
+            share = f"{float(error) / float(energy):.4g} of it"
         lines.append(
-            f"transmission '{name}': efficiency loss applied as shaft damping frozen at the step's start rate "
-            f"(ruling 47) removed up to {float(ratio):.4g} times the loss it stands for in one step, at "
-            f"t = {float(time):.6g} s (a shaft leaving rest is held back: lag at most 1 + ln(beta^2 a h / omega_s) / "
-            f"ln((1 + beta) / (2 beta)) + 1/2 steps plus a logarithmic tail; flagged above "
-            f"{EFFICIENCY_DAMPING_FACTOR:g}; the end-rate form is milestone 4 item E9; a time before the case's "
-            f"evaluation start is the unloaded start of the belts and rails, ruling 87; PHY-031, ruling 94)"
+            f"transmission '{name}': efficiency loss taken at each step's start coupling force: loss energy "
+            f"{float(energy):.6g} J from the evaluation start, wrong by at most {float(error):.6g} J ({share}; "
+            f"stated above {EFFICIENCY_LOSS_ERROR_LIMIT:g}; ENG-056, PHY-031)"
         )
     return tuple(lines)
 
@@ -714,12 +796,15 @@ def translate(
     starts: Mapping[str, float] | None = None,
     substeps: int = 1,
     evaluation_start: float = 0.0,
+    static_start: bool = False,
 ) -> Translation:
     """The engine model document and the approximation report (SCO-013); `step` (s) is the run's physics step when
     it is not the model's, `payloads` maps payload bodies to carriers, `starts` single-DOF joints to coordinates,
     `substeps` the engine steps per adapter step (written when above one; every line then uses h / substeps),
     `evaluation_start` (s) the time from which the carried-load validity flag is evaluated and a rope may snap (both
-    keys written when above zero; ENG-052, PHY-035, ruling 74; ENG-047, PHY-036, ruling 75)."""
+    keys written when above zero; ENG-052, PHY-035, ruling 74; ENG-047, PHY-036, ruling 75), `static_start` the
+    run's request for a static start (ENG-054, PHY-038: `static_start` written only when true, so an unrequested
+    document keeps its bytes)."""
     if substeps < 1:
         raise UnmappableElementError(f"substeps {substeps}", "at least one engine step per adapter step")
     if not (math.isfinite(evaluation_start) and evaluation_start >= 0.0):
@@ -796,6 +881,20 @@ def translate(
             f"payload '{payload}': weld as an implicit 6-DOF spring-damper critically damped at {WELD_FREQUENCY:.0f} "
             f"Hz (ruling 23), static sag g / w^2 = {_gravity(model) / (2 * math.pi * WELD_FREQUENCY) ** 2:.3g} m"
         )
+    welded = {entry["body"] for entry in payload_entries}
+    rope_payloads: list[int] = []
+    for rope in model.ropes:
+        if not rope.payload:
+            continue
+        body = model.bodies[index[rope.to_body]]
+        if body.joint is None or body.joint.type != "free" or body.parent != WORLD:
+            raise UnmappableElementError(
+                f"rope '{rope.name}'", f"payload '{rope.to_body}' is not a free body under world"
+            )
+        if index[rope.to_body] in welded:
+            raise UnmappableElementError(f"rope '{rope.name}'", f"payload '{rope.to_body}' is also welded to a carrier")
+        if index[rope.to_body] not in rope_payloads:
+            rope_payloads.append(index[rope.to_body])
     start_entries: list[dict[str, Any]] = []
     chosen = _shaft_starts(model, dict(starts or {}))
     for name in sorted(chosen):
@@ -830,10 +929,17 @@ def translate(
         "transmissions": transmissions,
         "contact": contact,
         "payloads": payload_entries,
+        "rope_payloads": sorted(rope_payloads),
         "starts": start_entries,
     }
+    if model.air_density is not None:
+        document["air_density"] = float(model.air_density)
+        document["wind"] = _floats(model.wind)
+        report += _drag_lines(model)
     if substeps > 1:
         document["substeps"] = substeps
+    if static_start:
+        document["static_start"] = True
     if evaluation_start > 0.0:
         document["carried_evaluation_start"] = float(evaluation_start)
         document["rope_snap_evaluation_start"] = float(evaluation_start)

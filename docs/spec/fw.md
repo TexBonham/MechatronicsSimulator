@@ -61,6 +61,8 @@ proposed <value>)".
 | FW-029 | Reference design (gantry): the firmware shall accept the operator messages "target (x, y)" and "home" and report "current position, ready / fault". | Requirements doc, Controller requirements (gantry messages); ADR 0012, D2 | M1 | acceptance | n/a |
 | FW-030 | Reference design (gantry): the firmware shall log every state change, command and fault through the runtime's fault log. | Requirements doc, Controller requirements (logging) | M1 | acceptance | n/a |
 | FW-031 | Reference design (gantry): the committed `firmware/app/gantry/channels.h` shall be the builder's generated channel header for the gantry design (`MECHSIM_CH_<SIGNAL>`), byte for byte, and the firmware shall name channels only through it. | M1-X3 coordinator ruling 4 (2026-11-04), for owner confirmation | M1 | unit | n/a |
+| FW-032 | The firmware shall read the IMU over its serial bus through the board interface only (invariant 8). | M4-4 (`docs/queue.md`); Architecture doc, Repository starting point (invariant 8) | M4 | unit | n/a |
+| FW-033 | The firmware shall act against load swing using the IMU's measured swing rate, while moving and after a stop, so that the swing settles within the G12 limits; the policy reads sensor values only (invariant 1). | M4-4 (`docs/queue.md`); ruling 4 of the plan rulings of 2026-12-08 (`docs/briefs/round-06/plan.md`); Requirements doc, Test cases, G12 | M4 | acceptance | the G12 limits of ACC-025 and ACC-026 (placeholders, owed by gantry team) |
 
 ## Open parameters
 

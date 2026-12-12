@@ -4,6 +4,7 @@
 #include <string>
 #include <utility>
 
+#include "bitwise_equal.hpp"
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/integrator.hpp"
 
@@ -50,12 +51,16 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
     require_size(state.q, nq, t, "q");
     require_size(state.v, nv, t, "v");
 
+    terms_.transport.resize(0);
     provider.evaluate(t, state.q, state.v, terms_);
     require_square(terms_.mass, nv, t, "mass matrix");
     require_square(terms_.stiffness, nv, t, "stiffness Jacobian");
     require_square(terms_.damping, nv, t, "damping Jacobian");
     require_size(terms_.bias, nv, t, "bias force");
     require_size(terms_.force, nv, t, "applied force");
+    if (terms_.transport.size() != 0) {
+        require_size(terms_.transport, nv, t, "transport force");
+    }
 
     Eigen::VectorXd v_new = state.v;
     int iterations = 0;
@@ -68,16 +73,29 @@ StepHealth SemiImplicitEuler::step(const DynamicsProvider& provider, State& stat
             throw InvalidModelError(t, "mass matrix is not symmetric");
         }
         const Eigen::MatrixXd lower = terms_.mass.selfadjointView<Eigen::Lower>();
-        const Eigen::LLT<Eigen::MatrixXd> mass_check(lower);
-        if (mass_check.info() != Eigen::Success) {
-            throw InvalidModelError(t, "mass matrix is not positive definite");
+        if (!detail::bitwise_equal(lower, checked_mass_)) {
+            const Eigen::LLT<Eigen::MatrixXd> mass_check(lower);
+            if (mass_check.info() != Eigen::Success) {
+                throw InvalidModelError(t, "mass matrix is not positive definite");
+            }
+            checked_mass_ = lower;
         }
         const Eigen::MatrixXd system = lower + h * terms_.damping + (h * h) * terms_.stiffness;
-        const Eigen::VectorXd rhs = h * (terms_.force - terms_.bias) - (h * h) * (terms_.stiffness * state.v);
-        const Eigen::VectorXd dv = Eigen::PartialPivLU<Eigen::MatrixXd>(system).solve(rhs);
+        Eigen::VectorXd rhs;
+        if (terms_.transport.size() == 0) {
+            rhs = h * (terms_.force - terms_.bias) - (h * h) * (terms_.stiffness * state.v);
+        } else {
+            rhs = h * (terms_.force - (terms_.bias - terms_.transport)) - (h * h) * (terms_.stiffness * state.v);
+        }
+        if (!detail::bitwise_equal(system, factored_system_)) {
+            factored_system_.resize(0, 0);
+            factor_.compute(system);
+            factored_system_ = system;
+        }
+        const Eigen::VectorXd dv = factor_.solve(rhs);
         require_finite(dv, t, "velocity increment dv");
         v_new += dv;
-        iterations = provider.solve_constraints(t, h, state.q, system, v_new);
+        iterations = provider.solve_constraints_factored(t, h, state.q, system, factor_, v_new);
         require_finite(v_new, t, "constrained v");
     }
 

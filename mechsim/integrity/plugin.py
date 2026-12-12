@@ -204,7 +204,9 @@ class MemberInputs:
     run recorded none (rulings 29, 34, 60: every check reading them reports the member not evaluated). `axis_body` is
     the member axis in its body frame (the direction for direction-dependent strengths); `natural_frequency` the
     calibrated first frequency (Hz) when the design records one (BLD-019); `spring_offsets` (rows, N) rad the permanent
-    rest offset of each node spring in effect at each sample (the tier 2 yield, INT-028; None: none requested)."""
+    rest offset of each node spring in effect at each sample (the tier 2 yield, INT-028; None: none requested);
+    `spring_stiffness` (rows, N) N m/rad each node spring's stiffness in effect at each sample, NaN where the built
+    k holds (the tier 2 buckling collapse, INT-029; None: none requested)."""
 
     name: str
     material: str
@@ -217,6 +219,7 @@ class MemberInputs:
     nodes: NodeChain | None = None
     spring_offsets: FloatArray | None = None
     carried: tuple[CarriedLoad, ...] = ()
+    spring_stiffness: FloatArray | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +243,91 @@ class JointLoads:
     force: FloatArray
     moment: FloatArray
     member: str | None = None
+
+
+@dataclass(frozen=True)
+class BearingPart:
+    """A catalog bearing part's ratings (LIB-038), SI: C and C0 (N), the axial factor Y, roller (life exponent 10/3)
+    or ball (3), `rating_distance` 0 for a bearing rated per million revolutions else the travel (m) a linear guide's
+    C is rated for, and the rolling diameter (m) a wheel or roller rolls on a rail with (None: not given). A radial
+    ball bearing's factor table: `static_factor` f0 and `load_factors` rows (f0 Fa / C0r, e, X, Y), empty without; its
+    ISO 76 static factors X0, Y0 (0: not given)."""
+
+    name: str
+    dynamic_rating: float
+    static_rating: float
+    axial_factor: float = 0.0
+    roller: bool = False
+    rating_distance: float = 0.0
+    rolling_diameter: float | None = None
+    static_factor: float = 0.0
+    load_factors: tuple[tuple[float, float, float, float], ...] = ()
+    static_radial_factor: float = 0.0
+    static_axial_factor: float = 0.0
+
+    @classmethod
+    def from_values(
+        cls,
+        name: str,
+        values: Mapping[str, float | bool],
+        load_factors: tuple[tuple[float, float, float, float], ...] = (),
+    ) -> BearingPart:
+        """From a resolved catalog part's values and its factor table rows (f0 Fa / C0r, e, X, Y); a missing or
+        non-positive C or C0 is an `IntegrityError`, and so is a table without a positive f0."""
+        ratings: list[float] = []
+        for key in ("dynamic_load_rating", "static_load_rating"):
+            value = values.get(key)
+            if not isinstance(value, float) or not math.isfinite(value) or value <= 0.0:
+                raise IntegrityError(f"bearing part {name!r}: no {key} (INT-013, LIB-038)")
+            ratings.append(value)
+        axial = values.get("axial_factor", 0.0)
+        distance = values.get("rating_distance", 0.0)
+        diameter = values.get("rolling_diameter")
+        rolling: float | None = None
+        if isinstance(diameter, float):
+            rolling = diameter
+        factor = float(values.get("static_factor", 0.0))
+        if len(load_factors) > 0 and not factor > 0.0:
+            raise IntegrityError(f"bearing part {name!r}: a factor table needs a positive static_factor (INT-013)")
+        return cls(
+            name,
+            ratings[0],
+            ratings[1],
+            float(axial),
+            values.get("roller", False) is True,
+            float(distance),
+            rolling,
+            factor,
+            tuple(load_factors),
+            float(values.get("static_radial_factor", 0.0)),
+            float(values.get("static_axial_factor", 0.0)),
+        )
+
+    def exponent(self) -> float:
+        """ISO 281 life exponent p: 3 for ball bearings, 10 / 3 for roller bearings."""
+        if self.roller:
+            return 10.0 / 3.0
+        return 3.0
+
+
+@dataclass(frozen=True)
+class BearingSet:
+    """The bearings a design declares on one revolute or prismatic joint (DES-054, INT-013) with that joint's
+    recorded reaction (parent on child) turned into the child body's frame, the moment about the child origin, (rows,
+    3) each, and its recorded coordinate (rows,) (m or rad). `axis` is the joint axis in the child frame; per bearing
+    its part, position (n, 3) and rotation axis (n, 3) in the child frame and turns per joint turn."""
+
+    joint: str
+    joint_type: Literal["revolute", "prismatic"]
+    axis: tuple[float, float, float]
+    names: tuple[str, ...]
+    parts: tuple[BearingPart, ...]
+    positions: FloatArray
+    axes: FloatArray
+    turns: tuple[float, ...]
+    force: FloatArray
+    moment: FloatArray
+    coordinate: FloatArray
 
 
 Excitation = Callable[[str], tuple[FloatArray, FloatArray]]
@@ -269,6 +357,7 @@ class RunInputs:
     design_tension: float | None = None
     bodies: BodyPoses | None = None
     gravity: float = 0.0
+    bearings: tuple[BearingSet, ...] = ()
 
     def windowed(self, start: float) -> RunInputs:
         """These inputs from the first sample at or after `start` (s) on (TST-044): every per-sample array and the
@@ -304,13 +393,22 @@ class RunInputs:
             offsets = member.spring_offsets
             if offsets is not None:
                 offsets = cut(offsets)
+            stiffness = member.spring_stiffness
+            if stiffness is not None:
+                stiffness = cut(stiffness)
             carried = tuple(replace(item, force=cut(item.force), moment=cut(item.moment)) for item in member.carried)
-            members.append(replace(member, loads=loads, spring_offsets=offsets, carried=carried))
+            members.append(
+                replace(member, loads=loads, spring_offsets=offsets, carried=carried, spring_stiffness=stiffness)
+            )
         joints = tuple(replace(joint, force=cut(joint.force), moment=cut(joint.moment)) for joint in self.joints)
         ropes = tuple(replace(rope, tension=cut(rope.tension)) for rope in self.ropes)
         bodies = self.bodies
         if bodies is not None:
             bodies = BodyPoses(cut(bodies.positions), cut(bodies.orientations))
+        bearings = tuple(
+            replace(item, force=cut(item.force), moment=cut(item.moment), coordinate=cut(item.coordinate))
+            for item in self.bearings
+        )
         reader = self.series
 
         def series(reference: str) -> tuple[FloatArray, FloatArray]:
@@ -326,6 +424,7 @@ class RunInputs:
             ropes=ropes,
             bodies=bodies,
             series=series,
+            bearings=bearings,
         )
 
     def material(self, name: str) -> MaterialView:
@@ -425,6 +524,8 @@ class IntegrityCheck(ABC):
 
 
 __all__ = [
+    "BearingPart",
+    "BearingSet",
     "CheckResult",
     "CheckRow",
     "ForceQuantity",

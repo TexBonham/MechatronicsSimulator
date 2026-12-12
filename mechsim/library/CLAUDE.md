@@ -9,7 +9,9 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 |---|---|
 | `schema.py` | pydantic models, `load_catalog_file`, `--write-schema` |
 | `catalog/*.yaml` | One file per type: `types:` plus `parts:`; hook validates against `component.json` |
-| `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir)`, `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError` |
+| `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, signal categories `SIGNAL_CATEGORIES`); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
+| `slow_path/` | `SlowPathComponent` (Python base: names, faults, clock, `SignalRng` from the clock seed, notes) and the counterparts `LimitSwitch`, `IncrementalEncoder` (also `linear_encoder`), `LoadCell` (`cls(instance, params)` with `make_signal_component`'s keys; operation order in `sig.md`, SIG-030); needs the built extension |
+| `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>`, unknown raises) |
 
 ## Model
 
@@ -35,7 +37,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   need an `attach` mount; only an end_effector lists `events` (LIB-031).
 - `linear_encoder`: the incremental encoder with length `resolution`/`noise` (ruling 32); the wiring builds it from its
   `plugin.cpp` with `linear: true` from the length dimension.
-- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both.
+- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both. Signal types with both run C++ unless the run's `signals.slow_path` names them (LIB-009); `limit_switch`, `incremental_encoder`, `linear_encoder`, `load_cell` carry both.
 - `load_catalog_file` errors start with the file path.
 - Safety types `estop_relay` and `watchdog` both carry a `heartbeat` input port; `watchdog` has `timeout` and gates its
   rail through `contact_in`/`contact_out` (LIB-019 watchdog half).
@@ -47,14 +49,19 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   second_moment, length, elastic_modulus, density; mass from geometry; a design body takes the section by naming the
   part), `hook` (end_effector; mounts attach and rope), `rope` (category rope; `ROPE_PARAMETERS` axial_stiffness,
   damping (strain-rate, N s), mass_per_length, breaking_tension, rest_length are required; breaking_tension in tier
-  `breaking`). Plugins point at `mechsim.builder.structure`.
+  `breaking`; optional nominal `diameter` in tier `drag`, the cross-flow width for rope drag, BLD-042). Plugins point at `mechsim.builder.structure`.
+- Milestone 4 integrity data (LIB-038, LIB-039): `bearing` (category bearing, `BEARING_PARAMETERS`; tier
+  `rated` C, C0, axial_factor, static_factor f0 (0: not given), static_radial_factor X0 and static_axial_factor Y0 (0: not given), roller flag, rating_distance (0: per million revolutions); part-level `load_factor_table` (`LoadFactorPoint` ratio f0 Fa / C0r, e, x, y; bearing category only, ratios increasing, needs f0 > 0); tier `rolling` adds
+  rolling_diameter; parts cite datasheet URLs in `source`), `fastener_grade` (category fastener,
+  `FASTENER_GRADE_PARAMETERS`: proof_load, ultimate_load, stress_area, pitch; ISO 898-1 classes 4.6 to 12.9, M3 to
+  M10). Plugins point at the integrity checks that read them.
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Parameters | schema.py | 111 |
-| Facets | schema.py | 202 |
-| ComponentType | schema.py | 275 |
-| CatalogPart | schema.py | 383 |
-| CatalogFile | schema.py | 553 |
+| Parameters | schema.py | 129 |
+| Facets | schema.py | 220 |
+| ComponentType | schema.py | 293 |
+| CatalogPart | schema.py | 401 |
+| CatalogFile | schema.py | 604 |

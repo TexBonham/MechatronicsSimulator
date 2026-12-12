@@ -1,5 +1,11 @@
 # core/signals: history
 
+## Round 6 close (2026-12-10)
+
+- Moved from `CLAUDE.md`: brief M2-C2 reference (provenance only).
+- Moved from `CLAUDE.md`: brief M2-A3 reference (provenance only).
+- Moved from `CLAUDE.md`: brief M2-A2 reference (provenance only).
+
 ## 2026-11-11: Round 4 close sweep
 
 - Stepper loss of synchronism, rationale (SIG-033, brief M2-A3): without the brake drive, a shaft spinning past the motor was re-synced every tick with the tangent's rest moving along at theta + omega h, so the drive sustained the motion (X2's G7 runaway). The rule stays in the contract under Stepper.

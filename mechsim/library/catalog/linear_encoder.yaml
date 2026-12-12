@@ -67,6 +67,7 @@ types:
       temperature: "298.15 K"
     failure_modes: [stuck, noisy, dropped]
     plugin:
+      python: mechsim.library.slow_path:IncrementalEncoder
       cpp: incremental_encoder
 parts:
   - name: linear_encoder_generic

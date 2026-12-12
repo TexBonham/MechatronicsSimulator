@@ -28,13 +28,6 @@ def test_des_020() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-021")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_des_021() -> None:
-    """URDF files shall be parsed directly into bodies and joints."""
-    raise NotImplementedError
-
-
 @pytest.mark.req("DES-022")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_des_022() -> None:
@@ -53,10 +46,15 @@ def test_des_023() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("DES-024")
+@pytest.mark.req("DES-052")
 @pytest.mark.xfail(strict=True, reason="stub")
-def test_des_024() -> None:
-    """A URDF joint type with no matching library joint type shall be rejected at import with an error naming the
-    joint.
-    """
+def test_des_052() -> None:
+    """The chip peripheral-mode vocabulary carries I2C and SPI modes."""
+    raise NotImplementedError
+
+
+@pytest.mark.req("DES-053")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_des_053() -> None:
+    """The pin-binding table binds a serial bus and rejects an address or chip-select used twice on one bus."""
     raise NotImplementedError

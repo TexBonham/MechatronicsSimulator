@@ -405,6 +405,8 @@ class RecordArchiveReader:
             variation=_variation(extra.get("variation", "null")),
             integrity=_integrity(extra),
             physics_adapter=identity.physics_adapter,
+            physics_static_start=identity.physics_static_start,
+            signals_slow_path=identity.signals_slow_path,
         )
         labels = json.loads(extra.get("labels", "{}"))
         actuators = json.loads(extra.get("actuators", "{}"))

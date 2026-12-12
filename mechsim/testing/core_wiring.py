@@ -36,10 +36,14 @@ the `fault:<name>` criterion ref reads them).
 
 from __future__ import annotations
 
+import contextlib
+import errno
 import hashlib
 import math
+import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
@@ -49,11 +53,14 @@ from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring
 from mechsim.design.chip import Chip, shipped_chips
-from mechsim.library.registry import default_registry
+from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
+from mechsim.library.registry import Registry, default_registry
+from mechsim.library.schema import ComponentType
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT
+from mechsim.textfiles import write_fresh
 
 STAGES: dict[str, Any] = {
     "power": core.Stage.power,
@@ -97,6 +104,13 @@ SIGNAL_PORT_KINDS = ("power", "ground")
 CONTROLLER_OUTPUTS = "controller.pin_outputs"
 ESTOP_TYPE = "estop_relay"
 OPERATOR_LINK_TYPE = "uart_link"
+# Tiers a type accepts in data and its component does not evaluate (sig.md note "Tiers accepted, not evaluated"):
+# each instance at one gets an approximation line (`tier_approximations`). An evaluated tier leaves this table.
+UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
+    "power_supply": ("resistive",),
+    "step_dir_driver": ("timing",),
+    "stepper_behavioral": ("electrical",),
+}
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
 _LIBRARIES: dict[tuple[str, int, str], str] = {}
@@ -578,26 +592,119 @@ def _message_specs(build: CoreBuild) -> tuple[list[Any], dict[str, str]]:
 
 
 # ===== Controller build =====================================================
+def tree_key(tree: Path) -> str:
+    """A firmware tree's identity in the host build cache: the hash of its resolved path."""
+    return hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
+
+
 def host_build_dir(tree: Path, tick_hz: int, target: str) -> Path:
     """One host build directory per firmware tree, target and tick rate: a CMake build tree binds to one source tree,
     so two checkouts sharing a temp directory must not share a build."""
-    tree_key = hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
-    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key}"
+    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key(tree)}"
+
+
+LOCK_WAIT_S = 3600.0
+"""The longest a process waits for a host build lock: far above one host build (minutes), so reaching it means a
+holder is stuck, and the wait ends in an error naming the lock file (invariant 7)."""
+_CONTENTION = (errno.EACCES, errno.EAGAIN, errno.EDEADLK)
+
+
+def _try_lock(handle: Any) -> bool:
+    """One non-blocking attempt: True when taken, False on contention; any other failure is raised."""
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as error:
+        if error.errno in _CONTENTION:
+            return False
+        raise
+    return True
+
+
+def _unlock(handle: Any) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def exclusive_lock(path: Path, wait: float = LOCK_WAIT_S) -> Iterator[None]:
+    """Hold an exclusive lock on `path` (created if absent) across processes until the block ends; a second holder
+    retries every 50 ms on contention only (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows; the lock goes with
+    the process if it dies) and after `wait` seconds raises `WiringError` naming the lock file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        deadline = time.monotonic() + wait
+        while not _try_lock(handle):
+            if time.monotonic() >= deadline:
+                raise WiringError(f"host build lock {path} still held after {wait:g} s")
+            time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(handle)
+
+
+_BUILD_SESSION: list[str] = []
+
+
+def set_build_session(token: str) -> None:
+    """Name the session the calling process shares host builds with (every pytest-xdist worker of one run gives the
+    same token). Inside one session a finished build is reused by the next process without rebuilding; without a
+    token every process runs the (incremental) build once, so a firmware edit is never missed across sessions."""
+    _BUILD_SESSION.clear()
+    _BUILD_SESSION.append(token)
+
+
+def shared_build(directory: Path, build: Callable[[], str]) -> str:
+    """The library `build` makes in `directory`, built by one process at a time under `<directory>.lock`. A process
+    of the same build session that finds the stamp `<directory>.done` naming its session and an existing library
+    takes that library and does not call `build`."""
+    stamp = directory.with_name(directory.name + ".done")
+    with exclusive_lock(directory.with_name(directory.name + ".lock")):
+        if _BUILD_SESSION and stamp.is_file():
+            lines = stamp.read_text(encoding="utf-8").splitlines()
+            if len(lines) == 2 and lines[0] == _BUILD_SESSION[0] and Path(lines[1]).is_file():
+                return lines[1]
+        library = build()
+        session = ""
+        if _BUILD_SESSION:
+            session = _BUILD_SESSION[0]
+        write_fresh(stamp, f"{session}\n{library}\n")
+        return library
 
 
 def _library(tree: Path, tick_hz: int, target: str) -> str:
     key = (str(tree), tick_hz, target)
     if key not in _LIBRARIES:
-        request = core.HostBuildRequest()
-        request.firmware_tree = str(tree)
-        request.work_dir = str(host_build_dir(tree, tick_hz, target))
-        request.tick_hz = tick_hz
-        request.app_target = target
-        try:
-            result = core.build_host_firmware(request)
-        except core.ControllerConfigError as error:
-            raise WiringError(f"firmware host build failed: {error}") from error
-        _LIBRARIES[key] = str(result.library)
+        directory = host_build_dir(tree, tick_hz, target)
+
+        def build() -> str:
+            request = core.HostBuildRequest()
+            request.firmware_tree = str(tree)
+            request.work_dir = str(directory)
+            request.tick_hz = tick_hz
+            request.app_target = target
+            try:
+                result = core.build_host_firmware(request)
+            except core.ControllerConfigError as error:
+                raise WiringError(f"firmware host build failed: {error}") from error
+            return str(result.library)
+
+        _LIBRARIES[key] = shared_build(directory, build)
     return _LIBRARIES[key]
 
 
@@ -708,9 +815,27 @@ def signal_layer(
     control_rate: Fraction | None = None,
     payloads: Sequence[str] = (),
     case_payload: str | None = None,
-) -> tuple[Any, dict[str, float], dict[str, str], int]:
-    """A brake that cannot be carried (on a transmission's driven joint, whose one drive is the transmission's,
-    PHY-034) ends the build with an error naming the brake and the joint (invariant 7, ruling 29)."""
+    registry: Registry | None = None,
+    slow_path: Sequence[str] = (),
+) -> tuple[Any, dict[str, float], dict[str, str], int, list[tuple[str, str, int]]]:
+    """Each instance runs as its type's plugin (LIB-009): the C++ built-in `plugin.cpp` names, or the Python class
+    of `plugin.python` when the type has no built-in or the run's `slow_path` names it; the Python class is called
+    as `cls(instance, params)` with the parameters the built-in would get, or the part's SI values for a type with no
+    built-in. The fifth value lists (instance, type, calls into Python per layer step) of every slow-path
+    instance. `registry` is the run's catalog
+    (default the shipped one). A brake that cannot be carried (on a transmission's driven joint, whose one drive is
+    the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
+    ruling 29)."""
+    if registry is None:
+        registry = default_registry()
+    try:
+        check_slow_path(
+            slow_path,
+            registry,
+            [(instance.type, instance.category) for instance in build.wiring.instances],
+        )
+    except PluginError as error:
+        raise WiringError(str(error)) from error
     places, dofs = joint_places(model)
     chip = design_chip(build)
     wiring = build.wiring
@@ -743,7 +868,9 @@ def signal_layer(
             for port in DRIVER_TO_MOTOR:
                 connections.append(core.Connection(f"{source}.{port}", f"{destination}.{port}"))
             continue
-        if not coil and _signal_wire(instances[source], wire.source, instances[destination], wire.destination):
+        if not coil and _signal_wire(
+            instances[source], wire.source, instances[destination], wire.destination, registry
+        ):
             connections.append(core.Connection(wire.source, wire.destination))
     config.connections = connections
     externals: dict[str, float] = {}
@@ -788,21 +915,94 @@ def signal_layer(
                 raise WiringError(f"fault '{fault.kind}': unknown instance '{target}'")
             by_instance.setdefault(str(target), []).append(fault)
     specs, labels = _message_specs(build)
+    slow: list[tuple[str, str, int]] = []
     for instance in wiring.instances:
         if instance.type == OPERATOR_LINK_TYPE:
             layer.add_operator_link(core.make_operator_link(instance.name, specs, int(instance.parameters["baud"])))
             continue
         if instance.category not in STAGES:
             continue
-        component = core.make_signal_component(
-            core_type(instance),
-            instance.name,
-            component_parameters(instance, places, model, payloads, chip, case_payload),
+        component = _component(
+            instance,
+            registry,
+            slow_path,
+            lambda item: component_parameters(item, places, model, payloads, chip, case_payload),
         )
+        if isinstance(component, SlowPathMark):
+            slow.append((instance.name, instance.type, python_calls(type(component.component), core.SignalComponent)))
+            component = component.component
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
         layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
-    return layer, externals, labels, dofs
+    return layer, externals, labels, dofs, slow
+
+
+def tier_parameters(kind: ComponentType, tier: str, values: Mapping[str, float | bool]) -> dict[str, float | bool]:
+    """The values a component at `tier` is built from: its tier's parameters and every lower tier's (invariant 6,
+    SIG-031). A part that also lists a higher tier's values leaves the lower tier's component unchanged."""
+    active = set(kind.tier_parameters(tier))
+    return {name: value for name, value in values.items() if name in active}
+
+
+def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
+    """One line per signal-layer instance whose part selects a tier its component does not evaluate
+    (`UNEVALUATED_TIERS`, SIG-031): the results are those of the highest evaluated tier below it."""
+    if registry is None:
+        registry = default_registry()
+    lines: list[str] = []
+    for instance in build.wiring.instances:
+        skipped = UNEVALUATED_TIERS.get(instance.type, ())
+        if instance.category not in STAGES or len(skipped) == 0 or not registry.has_part(instance.part):
+            continue
+        tier = registry.part(instance.part).tier
+        if tier not in skipped:
+            continue
+        lower = tier
+        for candidate in registry.component_type(instance.type).tiers:
+            if candidate.name == tier:
+                break
+            if candidate.name not in skipped:
+                lower = candidate.name
+        lines.append(f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s")
+    return lines
+
+
+@dataclass(frozen=True)
+class SlowPathMark:
+    """A component built from its Python class (the slow path)."""
+
+    component: Any
+
+
+def _component(
+    instance: InstanceWiring,
+    registry: Registry,
+    slow_path: Sequence[str],
+    parameters: Callable[[InstanceWiring], dict[str, Any]],
+) -> Any:
+    """The instance's component by the LIB-009 resolution rule, given only its part's tier's parameters (SIG-031);
+    a plugin that cannot be loaded or built is a WiringError naming the type, the module path and the cause."""
+    if not registry.has_type(instance.type):
+        return core.make_signal_component(core_type(instance), instance.name, parameters(instance))
+    kind = registry.component_type(instance.type)
+    if registry.has_part(instance.part):
+        tier = registry.part(instance.part).tier
+        instance = instance.model_copy(update={"parameters": tier_parameters(kind, tier, instance.parameters)})
+    try:
+        plugin = resolve_signal_plugin(kind, slow_path, core.SignalComponent)
+    except PluginError as error:
+        raise WiringError(str(error)) from error
+    if plugin.python is None:
+        return core.make_signal_component(core_type(instance), instance.name, parameters(instance))
+    params: dict[str, Any] = dict(instance.parameters)
+    if kind.plugin.cpp is not None:
+        params = parameters(instance)
+    try:
+        return SlowPathMark(plugin.python(instance.name, params))
+    except Exception as error:
+        raise WiringError(
+            f"type '{instance.type}': plugin.python '{plugin.path}': {type(error).__name__}: {error}"
+        ) from error
 
 
 # ===== Event and operator wiring ============================================
@@ -835,8 +1035,9 @@ def design_chip(build: CoreBuild) -> Chip | None:
     return chips[build.chip.name]
 
 
-def _port_kind(instance: InstanceWiring, port: str) -> tuple[str, str] | None:
-    registry = default_registry()
+def _port_kind(instance: InstanceWiring, port: str, registry: Registry | None = None) -> tuple[str, str] | None:
+    if registry is None:
+        registry = default_registry()
     if not registry.has_type(instance.type):
         return None
     for pin in registry.component_type(instance.type).electrical.pins:
@@ -845,12 +1046,18 @@ def _port_kind(instance: InstanceWiring, port: str) -> tuple[str, str] | None:
     return None
 
 
-def _signal_wire(source: InstanceWiring, source_port: str, destination: InstanceWiring, destination_port: str) -> bool:
+def _signal_wire(
+    source: InstanceWiring,
+    source_port: str,
+    destination: InstanceWiring,
+    destination_port: str,
+    registry: Registry | None = None,
+) -> bool:
     """An output port wired to an input port, neither power nor ground: a signal-layer connection (DES-041)."""
     if source.category not in STAGES or destination.category not in STAGES:
         return False
-    out = _port_kind(source, source_port.split(".")[1])
-    into = _port_kind(destination, destination_port.split(".")[1])
+    out = _port_kind(source, source_port.split(".")[1], registry)
+    into = _port_kind(destination, destination_port.split(".")[1], registry)
     if out is None or into is None:
         return False
     if out[1] in SIGNAL_PORT_KINDS or into[1] in SIGNAL_PORT_KINDS:

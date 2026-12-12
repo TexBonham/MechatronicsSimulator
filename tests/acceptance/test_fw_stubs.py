@@ -43,3 +43,10 @@ def test_fw_025(case_runs: CaseRuns) -> None:
     off = [time for time, value in zip(rail.times, rail.values, strict=True) if value == 0.0 and time >= 9.0]
     print(f"G8 motor rail off at {off[0]} s (bound 9.0 s to 9.07 s)")
     assert 9.0 < off[0] <= 9.07
+
+
+@pytest.mark.req("FW-033")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_fw_033() -> None:
+    """The anti-sway policy settles the load swing within the G12 limits from IMU readings only."""
+    raise NotImplementedError

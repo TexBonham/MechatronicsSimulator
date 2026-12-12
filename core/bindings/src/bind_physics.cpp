@@ -276,11 +276,22 @@ void bind_adapter(py::module_& m) {
                 std::vector<std::tuple<std::size_t, double, double>> out;
                 out.reserve(record.values.size());
                 for (const physics::native::EfficiencyDamping& d : record.values) {
-                    out.emplace_back(d.transmission, d.ratio, d.time);
+                    out.emplace_back(d.transmission, d.error, d.energy);
                 }
                 return out;
             },
-            "A copy: [(transmission, largest ratio, time s)] in transmission order.");
+            "A copy: [(transmission, loss error bound J, loss energy J)] in transmission order.");
+
+    py::class_<physics::native::StaticStartRecord, py::smart_holder>(
+        m, "StaticStartRecord", "The native run's static start (ENG-054, PHY-038): requested, applied, and its solve.")
+        .def(
+            "values",
+            [](const physics::native::StaticStartRecord& record) {
+                return std::make_tuple(record.requested, record.applied, record.iterations, record.largest_change,
+                                       record.coordinate, record.residual, record.undriven);
+            },
+            "A copy: (requested, applied, solves, largest coordinate change m or rad, that coordinate's engine label, "
+            "largest residual generalized force N or N m, transmission shafts solved free without a drive).");
 
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",
@@ -341,6 +352,13 @@ void bind_adapter(py::module_& m) {
             },
             "Per transmission whose frozen efficiency damping removed more than twice its loss in some step (E9): "
             "take it before PhysicsParty takes the adapter, read it after the run.")
+        .def(
+            "static_start_record",
+            [](const physics::native::NativeAdapter& adapter) {
+                return std::const_pointer_cast<physics::native::StaticStartRecord>(adapter.static_start_record());
+            },
+            "The static start of this load (ENG-054): take it before PhysicsParty takes the adapter, read it after the "
+            "run.")
         .def(
             "carried_record",
             [](const physics::native::NativeAdapter& adapter) {

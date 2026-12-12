@@ -27,12 +27,15 @@ import numpy as np
 
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
-from mechsim.builder.payload import with_payload
+from mechsim.builder.breakable import breakable_fastenings, weld_gains
+from mechsim.builder.drag import payload_note
+from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import rules_for_build
 from mechsim.integrity.service import IntegrityService
 from mechsim.integrity.table import window_note
 from mechsim.integrity.tier1 import (
@@ -55,19 +58,33 @@ from mechsim.physics.native.translate import (
     driven_mode_lines,
     efficiency_damping_lines,
     member_node_names,
+    static_start_lines,
     steps_before,
 )
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
 from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
 from mechsim.record.archive import write_archive as write_record_archive
-from mechsim.record.layout import DRIVE_DRIVEN, DRIVE_TORQUE, JOINT_POSITIONS, MEMBER_SERIES, ROPE_SERIES, Columns
+from mechsim.record.layout import (
+    CONTACT_ROW,
+    COUPLING_DIGEST,
+    COUPLING_VALUE,
+    DIGEST_LENGTH,
+    DRIVE_DRIVEN,
+    DRIVE_TORQUE,
+    JOINT_POSITIONS,
+    MEMBER_SERIES,
+    NAMED_GROUPS,
+    ROPE_MAX_TENSION,
+    ROPE_SERIES,
+    Columns,
+)
 from mechsim.record.reader import DriverError as DriverError
 from mechsim.record.reader import JointKinematics as JointKinematics
 from mechsim.record.reader import Kinematics as Kinematics
 from mechsim.record.reader import RecordArchiveReader as RecordArchiveReader
 from mechsim.record.reader import RecordingView as RecordingView
-from mechsim.record.stream import Recorder
+from mechsim.record.stream import Recorder, RowBlock, RowLayout
 from mechsim.record.tick import (
     WORLD_BODY,
     BodyState,
@@ -98,6 +115,7 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
+    tier_approximations,
     work_directory,
 )
 from mechsim.testing.driver import (
@@ -161,21 +179,46 @@ def _canonical(value: Any) -> Any:
 
 
 def payload_digest(value: Any) -> str:
-    """SHA-256 of a coupling payload's canonical content: every public field, floats by repr (REC-022 coverage)."""
-    text = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    """SHA-256 of a coupling payload's canonical content: every public field, floats by repr (REC-022, REC-028). A
+    bound payload object's text is built in C++ (`canonical_payload_text`), byte for byte the Python form's."""
+    text = core.canonical_payload_text(value)
+    if text is None:
+        text = json.dumps(_canonical(value), sort_keys=True, separators=(",", ":"))
+    return _text_digest(text)
 
 
-def coupling_sample(name: str, value: Any) -> CouplingSample:
-    if value is None:
-        return CouplingSample(name, "none")
-    if isinstance(value, bool):
-        return CouplingSample(name, "flag", float(value))
-    if isinstance(value, int):
-        return CouplingSample(name, "integer", float(value))
-    if isinstance(value, float):
-        return CouplingSample(name, "real", value)
-    return CouplingSample(name, "payload", float("nan"), payload_digest(value))
+def _text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
+class CouplingDigests:
+    """Digests of the payload texts of one run's rows, per coupling name: a text equal to the name's previous one
+    reuses its digest (the digest is a function of the text alone), so an unchanged payload is hashed once."""
+
+    def __init__(self) -> None:
+        self._last: dict[str, tuple[str, str]] = {}
+
+    def digest(self, name: str, text: str) -> str:
+        last = self._last.get(name)
+        if last is not None and last[0] == text:
+            return last[1]
+        digest = _text_digest(text)
+        self._last[name] = (text, digest)
+        return digest
+
+
+def coupling_samples(row: Any, digests: CouplingDigests | None = None) -> tuple[CouplingSample, ...]:
+    """A bound row's coupling samples in name order (REC-028), payload texts from C++
+    (`TickRecord.coupling_samples`)."""
+    if digests is None:
+        digests = CouplingDigests()
+    samples: list[CouplingSample] = []
+    for name, kind, value, text in sorted(row.coupling_samples(), key=lambda entry: entry[0]):
+        if kind == "payload":
+            samples.append(CouplingSample(name, kind, value, digests.digest(name, text)))
+        else:
+            samples.append(CouplingSample(name, kind, value))
+    return tuple(samples)
 
 
 def _body_index(value: Any) -> int:
@@ -186,10 +229,13 @@ def _body_index(value: Any) -> int:
     return index
 
 
-def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None) -> TickRecord:
+def tick_record(
+    row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None, digests: CouplingDigests | None = None
+) -> TickRecord:
     """The record module's frozen mirror of one bound `TickRecord` (REC-020: a copy, never kernel memory); `events`
-    maps a tick to decoded firmware events, which follow the row's own events."""
-    data = row.to_dict()
+    maps a tick to decoded firmware events, which follow the row's own events; `digests` carries payload digests
+    from row to row (one per run)."""
+    data = row.to_dict(coupling=False)
     physics = data["physics"]
     bodies = tuple(
         BodyState(
@@ -253,7 +299,6 @@ def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None
         PayloadState(int(p["body"]), int(p["carrier"]), bool(p["attached"]), _vec(p["force"]))
         for p in physics.get("payloads", [])
     )
-    coupling = data["coupling"]
     row_events = tuple(RowEvent(int(e["time"]), e["source"], e["kind"], e["detail"]) for e in data["events"])
     return TickRecord(
         time=int(data["time"]),
@@ -275,8 +320,145 @@ def tick_record(row: Any, events: Mapping[int, Sequence[RowEvent]] | None = None
         actuator_efforts=samples(data["actuator_efforts"]),
         controller_state=str(data["controller_state"]),
         events=row_events + tuple((events or {}).get(int(data["time"]), ())),
-        coupling=tuple(coupling_sample(name, coupling[name]) for name in sorted(coupling)),
+        coupling=coupling_samples(row, digests),
     )
+
+
+_BLOCK_PATHS = {
+    "time": "time/tick",
+    "steps": "physics/steps",
+    "body_position": "physics/bodies/position",
+    "body_orientation": "physics/bodies/orientation",
+    "body_angular_velocity": "physics/bodies/angular_velocity",
+    "body_linear_velocity": "physics/bodies/linear_velocity",
+    "joint_force": "physics/joints/generalized_force",
+    "reaction_moment": "physics/joints/reaction_moment",
+    "reaction_force": "physics/joints/reaction_force",
+    "constraint_force": "physics/constraints/force",
+    "translational_error": "physics/constraints/translational_error",
+    "rotational_error": "physics/constraints/rotational_error",
+    "contact_row": CONTACT_ROW,
+    "contact_tick": "physics/contacts/tick",
+    "contact_body_a": "physics/contacts/body_a",
+    "contact_body_b": "physics/contacts/body_b",
+    "contact_point": "physics/contacts/point",
+    "contact_force": "physics/contacts/force",
+    "member_start_moment": "physics/members/start_moment",
+    "member_start_force": "physics/members/start_force",
+    "member_end_moment": "physics/members/end_moment",
+    "member_end_force": "physics/members/end_force",
+    "rope_tension": "physics/ropes/tension",
+    "rope_slack": "physics/ropes/slack",
+    "rope_max_tension": "physics/ropes/max_tension",
+    "transmission_slip": "physics/transmissions/slip",
+    "transmission_slipping": "physics/transmissions/slipping",
+    "transmission_shaft_load_torque": "physics/transmissions/shaft_load_torque",
+    "transmission_force": "physics/transmissions/force",
+    "transmission_stretch": "physics/transmissions/stretch",
+    "transmission_power_flow": "physics/transmissions/power_flow",
+    "joint_positions": JOINT_POSITIONS,
+    "drive_torque": DRIVE_TORQUE,
+    "drive_driven": DRIVE_DRIVEN,
+    "payload_body": "physics/payloads/body",
+    "payload_carrier": "physics/payloads/carrier",
+    "payload_attached": "physics/payloads/attached",
+    "payload_force": "physics/payloads/force",
+}
+_PAYLOAD_KIND = 4
+
+
+def row_block(
+    raw: Mapping[str, Any],
+    decoded: Sequence[RowEvent] = (),
+    not_valid: Mapping[str, CarriedValidity] | None = None,
+    base_rate: Fraction = Fraction(1000),
+    digests: CouplingDigests | None = None,
+) -> RowBlock:
+    """One `InMemoryRecorderSink.drain_blocks()` block as the recorder's `RowBlock`: the rows `tick_record` would give,
+    as columns (REC-019 bulk intake). `decoded` (firmware events in time order, not yet attached) go with the first row
+    at or after their tick, after its own events; integrity crossings are canonicalised as `_canonical_crossings` does
+    (`time` the row's seconds); payload digests come from `digests` (one per run, REC-028)."""
+    if digests is None:
+        digests = CouplingDigests()
+    layout_values = raw["layout"]
+    layout = RowLayout(
+        bodies=int(layout_values["bodies"]),
+        joint_dofs=tuple(int(value) for value in layout_values["joint_dofs"]),
+        constraint_rows=tuple(int(value) for value in layout_values["constraint_rows"]),
+        members=int(layout_values["members"]),
+        ropes=int(layout_values["ropes"]),
+        transmissions=int(layout_values["transmissions"]),
+        joint_coordinates=int(layout_values["joint_coordinates"]),
+        payloads=int(layout_values["payloads"]),
+        named=tuple(tuple((str(name), str(unit)) for name, unit in group) for group in layout_values["named"]),
+        coupling=tuple(str(name) for name in layout_values["coupling"]),
+    )
+    columns: dict[str, Any] = {path: raw[key] for key, path in _BLOCK_PATHS.items()}
+    for group, entries, values in zip(NAMED_GROUPS, layout.named, raw["named"], strict=True):
+        for (name, _), column in zip(entries, values, strict=True):
+            columns[f"{group}/{name}"] = column
+    kinds: dict[str, Any] = {}
+    for name, codes, values, texts in raw["coupling"]:
+        columns[f"{COUPLING_VALUE}/{name}"] = values
+        digest_column = [b""] * len(texts)
+        for index in np.flatnonzero(codes == _PAYLOAD_KIND):
+            digest_column[index] = digests.digest(name, texts[index]).encode("ascii")
+        columns[f"{COUPLING_DIGEST}/{name}"] = np.array(digest_column, dtype=f"S{DIGEST_LENGTH}")
+        kinds[name] = codes
+    ticks = raw["time"]
+    own: dict[int, list[RowEvent]] = {}
+    for row, time, source, kind, detail in raw["events"]:
+        own.setdefault(int(row), []).append(RowEvent(int(time), source, kind, detail))
+    due: dict[int, list[RowEvent]] = {}
+    for event in decoded[: _taken_count(ticks, decoded)]:
+        due.setdefault(int(np.searchsorted(ticks, event.time, side="left")), []).append(event)
+    events: list[tuple[int, RowEvent]] = []
+    for row in sorted(set(own) | set(due)):
+        tick = int(ticks[row])
+        record = _canonical_crossings(
+            TickRecord(time=tick, events=(*own.get(row, ()), *due.get(row, ()))),
+            not_valid,
+            float(Fraction(tick) / base_rate),
+        )
+        events.extend((row, event) for event in record.events)
+    drive_error: tuple[int, int, str] | None = None
+    if raw["drive_error"] is not None:
+        row, joint, reason = raw["drive_error"]
+        drive_error = (int(row), int(joint), str(reason))
+    return RowBlock(layout, columns, kinds, tuple(raw["states"]), raw["state_index"], tuple(events), drive_error)
+
+
+def _taken_count(ticks: Any, decoded: Sequence[RowEvent]) -> int:
+    """How many of the time-ordered `decoded` events fall at or before the block's last tick."""
+    if len(ticks) == 0:
+        return 0
+    last = int(ticks[-1])
+    count = 0
+    while count < len(decoded) and decoded[count].time <= last:
+        count += 1
+    return count
+
+
+def _taken(block: RowBlock, decoded: Sequence[RowEvent]) -> int:
+    return _taken_count(block.columns["time/tick"], decoded)
+
+
+def _hold_rope_peaks(held: list[float], block: RowBlock, held_steps: int) -> None:
+    """The largest rope tension of the rows stamped within the first `held_steps` steps (rows end their step,
+    KER-009), as the per-row `max(held, tension)` gives it: a value replaces the peak only when larger, NaN never."""
+    ticks = block.columns["time/tick"]
+    maxima = block.columns[ROPE_MAX_TENSION]
+    rows = np.flatnonzero(ticks - 1 < held_steps)
+    if rows.size == 0:
+        return
+    for index in range(min(len(held), maxima.shape[1])):
+        values = maxima[rows, index]
+        values = values[~np.isnan(values)]
+        if values.size == 0:
+            continue
+        peak = float(values.max())
+        if peak > held[index]:
+            held[index] = peak
 
 
 # ===== Driver ===========================================================
@@ -313,13 +495,17 @@ class CoreDriver:
         subscribers: Sequence[Callable[[Any], None]] = (),
         designs_root: Path = DESIGNS_ROOT,
         tier1: Tier1Service | None = None,
+        registry: Registry | None = None,
     ) -> None:
         """`subscribers` receive each row as the kernel writes it (REC-019); one that raises is a recorder error,
         which ends the scoring as a run error and lands in the archive metadata (invariant 7). The physics adapter is
         the run configuration's `physics.adapter`, set by `configure`. The design's `integrity.yaml` (tier 1 party,
-        INT-023; tier 2 rope snap, INT-031) is read from `<designs_root>/<design name>/`, `designs_root` the shipped
-        `designs/` folder by default; `tier1` replaces that lookup (a `Tier1Service` with its own configuration)."""
+        INT-023; tier 2 rope snap, INT-031) is read beside the design file the run loaded, wherever it lives
+        (`integrity.tier1.design_folder`); `designs_root` serves only a design not loaded from a file; `tier1` replaces
+        that lookup (a `Tier1Service` with its own configuration)."""
         self._subscribers = tuple(subscribers)
+        self._registry = registry
+        self.slow_path: list[tuple[str, str, int]] = []
         self._tier1: Tier1Service = Tier1Service(designs_root)
         if tier1 is not None:
             self._tier1 = tier1
@@ -338,6 +524,7 @@ class CoreDriver:
         self._runner: RunnerState | None = None
         self.labels: dict[str, str] = {}
         self._payload: tuple[str, str, float, bool] | None = None
+        self._payload_drag = True
         self._physics_faults: list[ScheduledFault] = []
         self._freezes: list[ScheduledFault] = []
 
@@ -403,9 +590,11 @@ class CoreDriver:
         """The case payload becomes a neutral body (BLD-036) on `initial_state.payload.body`; a case that attaches
         none gets no body, and a load cell reading a payload then has no target and reads zero (A4)."""
         self._payload = None
+        self._payload_drag = True
         if state.payload is not None and state.payload.attached:
             name = self._payload_name()
             self._payload = (name, str(state.payload.body), _si(state.payload.mass, "payload"), True)
+            self._payload_drag = state.payload.drag is None
         starts: dict[str, float] = {}
         for joint in state.joints:
             if _si(joint.velocity, joint.joint) != 0.0:
@@ -471,21 +660,43 @@ class CoreDriver:
                 fitting, line = self._fitting(rope.name, name)
                 fitting_lines = (line,)
             try:
-                model = with_payload(model, name, carrier, mass, fixed, rope, self._starts, fitting)
+                model = with_payload(model, name, carrier, mass, fixed, rope, self._starts, fitting, self._payload_drag)
             except BuildError as failure:
                 raise DriverError(str(failure)) from failure
+            if self._payload_drag and model.air_density is not None:
+                fitting_lines = (*fitting_lines, payload_note(name, PAYLOAD_EDGE))
             if not fixed:
                 payloads[name] = carrier
+        gains: dict[str, dict[str, Any]] = {}
+        if integrity is not None and len(integrity.fastener_break()) > 0:
+            try:
+                model, welds = breakable_fastenings(model, sorted(integrity.fastener_break()))
+                payloads.update(welds)
+                listed = integrity.fastener_break()
+                named = {str(item.body_b): str(item.name) for item in model.fastenings if str(item.name) in listed}
+                for welded in sorted(welds):
+                    gains[welded] = weld_gains(model, welded, payloads, self._heaviest_payload(), named.get(welded))
+            except BuildError as failure:
+                raise DriverError(str(failure)) from failure
         step = float(1 / config.physics_rate)
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
-        prepared_native = prepare_native_model(model, self._starts, step, payloads, config.physics_substeps)
+        prepared_native = prepare_native_model(
+            model, self._starts, step, payloads, config.physics_substeps, static_start=config.physics_static_start
+        )
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
+        if gains:
+            names = [str(body.name) for body in model.bodies]
+            for entry in document["payloads"]:
+                welded = names[int(entry["body"])]
+                if welded in gains:
+                    entry["weld"] = gains[welded]
         if self._evaluate_from() > 0.0:
             document["carried_evaluation_start"] = self._evaluate_from()
             document["rope_snap_evaluation_start"] = self._evaluate_from()
+        if gains or self._evaluate_from() > 0.0:
             prepared = core.PreparedModel(json.dumps(document), "", prepared_native.version)
         tier1 = self._tier1_setup(model, document)
         springs = self._first_springs(document)
@@ -505,11 +716,12 @@ class CoreDriver:
         signals = self._signals()
         if signals:
             party.inputs = ["signals.physics_inputs"]
-        if tier1 is not None and tier1.yield_offset:
+        if tier1 is not None and tier1.publishes_requests:
             party.model_requests = MODEL_REQUESTS
         decay_record = adapter.scheme_decay_record()
         efficiency_record = adapter.efficiency_damping_record()
         carried_record = adapter.carried_record()
+        static_record = adapter.static_start_record()
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
@@ -567,24 +779,14 @@ class CoreDriver:
         if self._runner is not None:
             decoded = [RowEvent(tick, "controller", kind, detail) for tick, kind, detail in self._runner.events]
             decoded.sort(key=lambda event: event.time)
-        taken = 0
         held = [0.0] * len(model.ropes)
         held_steps = steps_before(self._evaluate_from(), config.physics_rate, config.physics_substeps)
-        for row in sink.drain():
-            # Rows are stamped at the end of their step (KER-009), so an event of the first controller step (tick 0)
-            # has no row of its own: it goes with the first row at or after its tick.
-            row_tick = int(row.time.count())
-            due: list[RowEvent] = []
-            while taken < len(decoded) and decoded[taken].time <= row_tick:
-                due.append(decoded[taken])
-                taken += 1
-            record = _canonical_crossings(
-                tick_record(row, {row_tick: due}), not_valid, float(Fraction(row_tick) / config.base_rate)
-            )
-            if row_tick - 1 < held_steps:
-                for index, tension in enumerate(record.physics.ropes[: len(held)]):
-                    held[index] = max(held[index], tension.max_tension)
-            recorder.write_row(record)
+        digests = CouplingDigests()
+        for raw in sink.drain_blocks():
+            block = row_block(raw, decoded, not_valid, config.base_rate, digests)
+            decoded = decoded[_taken(block, decoded) :]
+            _hold_rope_peaks(held, block, held_steps)
+            recorder.write_block(block)
         self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, default_registry())
@@ -605,6 +807,11 @@ class CoreDriver:
         if end.at_tick is not None and end.at_tick <= end.max_tick:
             reason = "end_time"
         notes: tuple[str, ...] = fitting_lines
+        if static_record is not None:
+            notes = (*notes, *static_start_lines(static_record.values()))
+        if len(self.slow_path) > 0:
+            period = int(config.base_rate / config.physics_rate)
+            notes = (*notes, slow_path_line(self.slow_path, -(-int(report.ticks) // period)))
         if tier1 is not None and self.integrity_trace is not None:
             notes = (*notes, *trace_notes(tier1.limits, self.integrity_trace))
         if report.end_reason == core.EndReason.party_state:
@@ -740,6 +947,17 @@ class CoreDriver:
                 return value, line
         raise DriverError(f"rope '{rope}': not a rope of the design")
 
+    def _heaviest_payload(self) -> dict[str, float]:
+        """The case payload's heaviest mass over the run (its start mass and every payload change), which a
+        breakable fastening holding it is sized for (INT-030)."""
+        if self._payload is None:
+            return {}
+        heaviest = self._payload[2]
+        for fault in self._physics_faults:
+            if fault.kind == "payload_change":
+                heaviest = max(heaviest, float(dict(fault.parameters)["mass"]))
+        return {self._payload[0]: heaviest}
+
     def _payload_fixed(self) -> bool:
         """Ruling 24: a payload attached at t = 0 that no fault releases is a fixed child of its carrier; a released
         or never-attached one is welded (BLD-036)."""
@@ -786,7 +1004,7 @@ class CoreDriver:
             raise DriverError("run before load")
         seeds = dict(config.module_seeds)
         try:
-            layer, externals, labels, _ = signal_layer(
+            layer, externals, labels, _, self.slow_path = signal_layer(
                 build,
                 model,
                 config.physics_rate,
@@ -796,7 +1014,10 @@ class CoreDriver:
                 config.control_rate,
                 payloads,
                 self._case_payload(),
+                self._registry,
+                config.signals_slow_path,
             )
+            self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
             firmware = build.design.firmware
             if firmware is not None and config.control_rate is not None:
@@ -923,20 +1144,41 @@ def _pairs(pairs: tuple[tuple[str, str], ...] | None) -> list[list[str]] | None:
     return [list(item) for item in pairs]
 
 
-def _case_file(case_hash: str, root: Path) -> bytes:
-    for path in sorted(root.rglob("*.yaml")):
-        if blob_hash(path) == case_hash:
+def _case_file(case_hash: str, candidates: Sequence[Path]) -> bytes:
+    for path in candidates:
+        if path.is_file() and blob_hash(path) == case_hash:
             return path.read_bytes()
     return b""
 
 
 class RecordArchiver:
-    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file."""
+    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. A run
+    that names its files (`for_run`) records the design file under the run's designs root, as the runner resolved it,
+    and the case file the runner ran among the case files it named (matched by the blob hash the runner took of it;
+    FAC-013, REC-013); the default roots serve only a run that named none."""
 
-    def __init__(self, designs_root: Path, cases_root: Path = CASES_ROOT, repository: Path = ROOT) -> None:
+    def __init__(
+        self,
+        designs_root: Path,
+        cases_root: Path = CASES_ROOT,
+        repository: Path = ROOT,
+        case_files: Sequence[Path] | None = None,
+    ) -> None:
         self._designs_root = designs_root
         self._cases_root = cases_root
         self._repository = repository
+        self._case_files: tuple[Path, ...] | None = None
+        if case_files is not None:
+            self._case_files = tuple(case_files)
+
+    def for_run(self, designs_root: Path, case_files: Sequence[Path]) -> RecordArchiver:
+        """This archiver for a run over `designs_root` that ran one of `case_files`."""
+        return RecordArchiver(designs_root, self._cases_root, self._repository, case_files)
+
+    def _candidates(self) -> Sequence[Path]:
+        if self._case_files is not None:
+            return self._case_files
+        return sorted(self._cases_root.rglob("*.yaml"))
 
     def write(self, path: Path, recording: Any, metadata: RunMetadata) -> str:
         if not isinstance(recording, RecordingView):
@@ -962,8 +1204,10 @@ class RecordArchiver:
             repository_commit=repository_commit(self._repository),
             tool_version=tool_version(),
             design_file=design_file,
-            test_case_file=_case_file(metadata.case_hash, self._cases_root),
+            test_case_file=_case_file(metadata.case_hash, self._candidates()),
             physics_adapter=metadata.physics_adapter,
+            physics_static_start=metadata.physics_static_start,
+            signals_slow_path=metadata.signals_slow_path,
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"
@@ -1035,6 +1279,16 @@ def _rope_snap_gate(model: PhysicsModel, integrity: IntegrityConfig | None) -> t
 
 
 # ===== Services =========================================================
+def slow_path_line(instances: Sequence[tuple[str, str, int]], layer_steps: int) -> str:
+    """The report line of a run with slow-path components (LIB-009): each instance, its type and the calls into
+    Python the layer makes on it per layer step (`python_calls`: the layer methods its class defines in Python), and
+    their total over the run's layer steps."""
+    names = ", ".join(f"{instance} ({kind}, {calls} per step)" for instance, kind, calls in instances)
+    total = sum(calls for _, _, calls in instances) * layer_steps
+    return (
+        f"slow path: {len(instances)} component(s) on the Python tier: {names}; {total} calls into Python over "
+        f"{layer_steps} layer steps"
+    )
 
 
 def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registry: Registry | None = None) -> CoreBuild:
@@ -1054,16 +1308,20 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
     """The runner's real services: a fresh `CoreDriver` per run, the builder, the record archiver, and integrity
-    over the recording when the design has an `integrity.yaml` beside its design file (INT-022). `registry` (default
-    the shipped catalog) is the run's: overrides are checked and the design is built against it (LIB-016)."""
+    over the recording when the design has an `integrity.yaml` beside its design file (INT-022), and its build-time
+    design rules before the run (INT-038). `registry` (default the shipped catalog) is the run's: overrides are checked
+    and the design is built against it (LIB-016). The driver, integrity and the rules read the run's own design folder;
+    `designs_root` is where the runner finds a case's design by name, and the archiver's root until a run names its
+    files (`RecordArchiver.for_run`, FAC-013)."""
     builder: Builder = core_builder
     if registry is not None:
         builder = partial(core_builder, registry=registry)
     return Services(
-        driver=partial(CoreDriver, designs_root=designs_root),
+        driver=partial(CoreDriver, designs_root=designs_root, registry=registry),
         builder=builder,
         registry=registry,
         archiver=RecordArchiver(designs_root),
         designs_root=designs_root,
         integrity=IntegrityService(designs_root),
+        rules=rules_for_build,
     )

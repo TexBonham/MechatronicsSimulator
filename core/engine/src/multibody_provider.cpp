@@ -10,11 +10,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "bitwise_equal.hpp"
 #include "mechsim/engine/engine_error.hpp"
 
 namespace mechsim::engine {
@@ -125,6 +127,15 @@ Eigen::Quaterniond rotate(const Eigen::Quaterniond& r, const Eigen::Vector3d& ro
         delta = Eigen::Quaterniond(Eigen::AngleAxisd(angle, rotation_vector / angle));
     }
     return (r * delta).normalized();
+}
+
+// exp(phi^) for a rotation vector phi, the rotation rotate() applies; exactly the identity for phi = 0.
+Eigen::Matrix3d exponential(const Eigen::Vector3d& phi) {
+    const double angle = phi.norm();
+    if (angle > 0.0) {
+        return Eigen::AngleAxisd(angle, phi / angle).toRotationMatrix();
+    }
+    return Eigen::Matrix3d::Identity();
 }
 
 bool is_unit(const Eigen::Vector3d& a, double tolerance) {
@@ -309,6 +320,7 @@ MultibodyProvider::MultibodyProvider(MultibodyModel model, MultibodyConfig confi
     if (!model_.gravity.allFinite()) {
         throw InvalidModelError(0.0, "gravity is not finite");
     }
+    validate_drag_model();
     const Eigen::Index n = count(model_.bodies.size());
     for (Eigen::Index i = 0; i < n; ++i) {
         const Body& body = at(model_.bodies, i);
@@ -468,6 +480,64 @@ MultibodyProvider::Kinematics MultibodyProvider::kinematics(const Eigen::VectorX
     return kin;
 }
 
+namespace {
+
+constexpr std::size_t kinematics_memo_capacity = 16;
+
+}  // namespace
+
+MultibodyProvider::KinematicsMemo::KinematicsMemo(const KinematicsMemo& other) {
+    entries.reserve(other.entries.size());
+    for (const std::shared_ptr<KinematicsEntry>& entry : other.entries) {
+        entries.push_back(std::make_shared<KinematicsEntry>(*entry));
+    }
+}
+
+MultibodyProvider::KinematicsMemo& MultibodyProvider::KinematicsMemo::operator=(const KinematicsMemo& other) {
+    if (this != &other) {
+        KinematicsMemo copy(other);
+        entries = std::move(copy.entries);
+    }
+    return *this;
+}
+
+std::shared_ptr<MultibodyProvider::KinematicsEntry> MultibodyProvider::kinematics_entry(const Eigen::VectorXd& q,
+                                                                                        const Eigen::VectorXd& v,
+                                                                                        bool positions_only) const {
+    for (auto it = kinematics_memo_.entries.begin(); it != kinematics_memo_.entries.end(); ++it) {
+        const KinematicsEntry& entry = **it;
+        if (detail::bitwise_equal(entry.q, q) && (positions_only || detail::bitwise_equal(entry.v, v))) {
+            std::shared_ptr<KinematicsEntry> found = *it;
+            kinematics_memo_.entries.erase(it);
+            kinematics_memo_.entries.push_back(found);
+            return found;
+        }
+    }
+    auto entry = std::make_shared<KinematicsEntry>();
+    entry->q = q;
+    entry->v = v;
+    entry->kin = std::make_shared<const Kinematics>(kinematics(q, v));
+    if (kinematics_memo_.entries.size() >= kinematics_memo_capacity) {
+        kinematics_memo_.entries.erase(kinematics_memo_.entries.begin());
+    }
+    kinematics_memo_.entries.push_back(entry);
+    return entry;
+}
+
+const std::vector<MultibodyProvider::ConstraintRows>& MultibodyProvider::entry_rows(KinematicsEntry& entry) const {
+    if (!entry.rows) {
+        entry.rows = std::make_shared<const std::vector<ConstraintRows>>(all_rows(*entry.kin));
+    }
+    return *entry.rows;
+}
+
+const Eigen::MatrixXd& MultibodyProvider::entry_mass(KinematicsEntry& entry) const {
+    if (!entry.mass) {
+        entry.mass = std::make_shared<const Eigen::MatrixXd>(mass_matrix(*entry.kin));
+    }
+    return *entry.mass;
+}
+
 // ===== Dynamics ==========================================================
 
 // Composite rigid body algorithm; the lower triangle is computed and mirrored so H is exactly symmetric.
@@ -561,8 +631,9 @@ std::vector<Vector6d> MultibodyProvider::applied_body_wrenches(const Kinematics&
 
 void MultibodyProvider::evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                  DynamicsTerms& terms) const {
-    const Kinematics kin = kinematics(q, v);
-    terms.mass = mass_matrix(kin);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
+    terms.mass = entry_mass(*entry);
     Vector6d base = Vector6d::Zero();
     base.tail<3>() = -model_.gravity;
     const std::vector<Vector6d> none(model_.bodies.size(), Vector6d::Zero());
@@ -581,12 +652,96 @@ void MultibodyProvider::evaluate(double t, const Eigen::VectorXd& q, const Eigen
     add_joint_friction(v, terms);
     add_transmission_terms(q, v, terms);
     add_rope_terms(kin, terms);
+    add_drag_terms(kin, v, terms);
     try {
         contact_cache_ = add_contact_terms(kin, v, terms);
     } catch (const SolverNonConvergenceError& error) {
         throw SolverNonConvergenceError(t, "contact detection: " + error.cause());
     }
     add_attachment_terms(kin, v, terms);
+    record_free_transport(v, terms);
+}
+
+// Default tier's Free update (ENG-011, briefs M4-E15, M4-E15b). A Free root's velocity is its body twist (omega, v_o)
+// at the body origin in body coordinates; c is its com in the body frame, v_c = v_o + omega x c, I_c its inertia about
+// c. Its bias at the origin is I a_g + V x* I V, and V x* I V = [omega x I_c omega + m c x (omega x v_c); m omega x
+// v_c] exactly (v_o x m v_c and omega x (m c x v_c) combine by the Jacobi identity): Euler's gyroscopic torque about
+// the com, which is physics and stays explicit, plus the force f_t = m omega x v_c acting at the com, which is the
+// frame transport (the rate at which a body frame turning at omega sees a constant world com velocity change). The
+// split holds for any c; with c = 0 the transport is [0; m omega x v_o]. The step replaces only the transport:
+//   1. evaluate forms the whole bias (the second-order tier uses it as it is) and returns its transport part c_t =
+//      [c x f_t; f_t] in DynamicsTerms::transport;
+//   2. the default integrator solves (H + h D + h^2 K) dv = h (f - (c - c_t)) - h^2 K v_n for w = v_n + dv and
+//      solve_constraints solves the rows on w: the velocity solve and the rows stay in the start frame, the frame in
+//      which K's and D's Jacobians (formed at q_n) express the body's motion;
+//   3. then the com velocity is carried to the end frame: v_c' = exp(-omega^ h) (w_o + omega x c), v_o' = v_c' -
+//      omega x c, omega = omega_w unchanged;
+//   4. integrate_positions: R_{n+1} = R_n exp(omega^ h), p_c' = p_c + h R_{n+1} v_c', p_o' = p_c' - R_{n+1} c.
+// So R_{n+1} v_c' = R_n v_c(w): the com's world velocity gains h times its world acceleration at the step start and
+// the com moves by h times its end velocity, a particle's semi-implicit Euler step whatever the spin. Force-free, the
+// solve of H = [I_c + m c^ c^T, m c^; m c^T, m I] against [-h omega x I_c omega; 0] gives dv_o = c x domega, so
+// v_c(w) = v_c,n and a constant world com velocity stays constant to round-off. Carrying v_n before the solve instead
+// would apply the start frame's impulse in the end frame, h omega x (h F / m) per step (sideways h omega x g under
+// gravity). Scope: a Free root without children; any other Free joint keeps the explicit velocity transport and takes
+// step 4, consistent with it to first order (R_{n+1} (I - h omega^) = R_n + O(h^2)). A body whose velocity
+// coordinates are all exactly 0 at the step start (static_start's pseudo-steps evaluate there; their rate is not a
+// velocity) is not carried: its w is O(h), so the omitted rotation is O(h^3) once. The recorded reactions use the
+// pre-carry w and leave c_t out of the Newton-Euler balance (record_outputs), the same split as the step.
+void MultibodyProvider::record_free_transport(const Eigen::VectorXd& v, DynamicsTerms& terms) const {
+    free_transport_.clear();
+    free_carry_.resize(0);
+    free_split_ = false;
+    terms.transport.resize(0);
+    const Eigen::Index n = count(model_.bodies.size());
+    std::vector<char> has_child(model_.bodies.size(), 0);
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const Eigen::Index parent = at(model_.bodies, i).parent;
+        if (parent >= 0) {
+            at(has_child, parent) = 1;
+        }
+    }
+    for (Eigen::Index i = 0; i < n; ++i) {
+        const Body& body = at(model_.bodies, i);
+        if (body.joint.type != JointType::Free || body.parent >= 0 || at(has_child, i) != 0) {
+            continue;
+        }
+        FreeTransport record;
+        record.offset = at(v_offset_, i);
+        record.body = i;
+        record.com = body.com;
+        const Eigen::Vector3d omega = v.segment<3>(record.offset);
+        const Eigen::Vector3d com_velocity = v.segment<3>(record.offset + 3) + omega.cross(body.com);
+        const Eigen::Vector3d force = body.mass * omega.cross(com_velocity);
+        record.moving = (v.segment<6>(record.offset).array() != 0.0).any();
+        if (record.moving) {
+            record.force << body.com.cross(force), force;
+        }
+        if ((record.force.array() != 0.0).any()) {
+            if (terms.transport.size() == 0) {
+                terms.transport = Eigen::VectorXd::Zero(nv_);
+            }
+            terms.transport.segment<6>(record.offset) = record.force;
+        }
+        free_transport_.push_back(record);
+    }
+}
+
+void MultibodyProvider::transport_free_velocities(double h, Eigen::VectorXd& v) const {
+    free_split_ = true;
+    for (const FreeTransport& record : free_transport_) {
+        const Eigen::Vector3d omega = v.segment<3>(record.offset);
+        if (!record.moving || (omega.array() == 0.0).all()) {
+            continue;
+        }
+        const Eigen::Vector3d spin = omega.cross(record.com);
+        const Eigen::Vector3d com_velocity = v.segment<3>(record.offset + 3) + spin;
+        const Eigen::Vector3d carried = (exponential(h * omega).transpose() * com_velocity) - spin;
+        if (free_carry_.size() == 0) {
+            free_carry_ = Eigen::VectorXd::Zero(nv_);
+        }
+        free_carry_.segment<3>(record.offset + 3) = carried - v.segment<3>(record.offset + 3);
+        v.segment<3>(record.offset + 3) = carried;
+    }
 }
 
 // Linear velocity of the world point rigidly attached to body, per generalized velocity; zero for the world (-1).
@@ -629,7 +784,12 @@ std::vector<ContactOutput> MultibodyProvider::add_contact_terms(const Kinematics
             continue;
         }
         const ContactParameters& parameters = contact_parameters(contact_model_, ga.material, gb.material);
-        for (const ContactPoint& c : collide(contact_shapes_[i], poses[i], contact_shapes_[j], poses[j])) {
+        CollisionLimits limits;
+        limits.face_manifold = contact_model_.face_manifold;
+        for (const ContactPoint& c : collide(contact_shapes_[i], poses[i], contact_shapes_[j], poses[j], limits)) {
+            if (!(c.depth > 0.0)) {
+                continue;
+            }
             const Eigen::MatrixXd g = point_jacobian(kin, gb.body, c.point) - point_jacobian(kin, ga.body, c.point);
             const ContactForce f = contact_force(parameters, contact_model_.slip_velocity, c, g * v);
             ContactOutput record;
@@ -690,10 +850,18 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
         const Eigen::Matrix3d inertia = rp * payload.inertia * rp.transpose();
         Matrix6d k = Matrix6d::Zero();
         Matrix6d d = Matrix6d::Zero();
-        k.topLeftCorner<3, 3>() = w * w * inertia;
-        k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
-        d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
-        d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        if (a.gains.has_value()) {
+            const WeldGains& gains = *a.gains;
+            k.topLeftCorner<3, 3>() = rp * gains.rotational_stiffness * rp.transpose();
+            k.bottomRightCorner<3, 3>() = gains.stiffness * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = rp * gains.rotational_damping * rp.transpose();
+            d.bottomRightCorner<3, 3>() = gains.damping * Eigen::Matrix3d::Identity();
+        } else {
+            k.topLeftCorner<3, 3>() = w * w * inertia;
+            k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
+            d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
+            d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
+        }
         Vector6d error;
         error << angle, offset;
         const Vector6d wrench = -k * error - d * rate;
@@ -713,8 +881,9 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
 
 // Transmissions (ENG-043 to ENG-048): f gets the shaft torque input, F on the output and -g F on the shaft; in
 // contact K += k a b^T and D += c a b^T, a = [g_k, -1], b = [n_eff, -1] over (shaft, output), and the shaft gets the
-// efficiency loss as implicit damping at every speed (ruling 47, brief M3-E6); self-locking rows recorded for solve_constraints in
-// transmission order (ruling 48); derivation in transmission.hpp.
+// efficiency loss as implicit damping at every speed (ruling 47, brief M3-E6), or, in step()'s re-solve for a
+// transmission outside the band, as the torque -s L with its capped stop row (ENG-056); self-locking rows recorded for
+// solve_constraints in transmission order (ruling 48); derivation in transmission.hpp.
 TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, const Eigen::VectorXd& q,
                                                  const Eigen::VectorXd& v) const {
     const Transmission& t = at(model_.transmissions, transmission);
@@ -733,7 +902,8 @@ TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, cons
             drive += -drive_stiffness_[in_v] * (q[in_q] - drive_rest_[in_v]) - drive_damping_[in_v] * v[in_v];
         }
         drive += joint_spring_forces(q, v)[in_v];
-        const Kinematics kin = kinematics(q, v);
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+        const Kinematics& kin = *entry->kin;
         std::vector<Vector6d> forces;
         drive -= inverse_dynamics(kin, Eigen::VectorXd::Zero(nv_), Vector6d::Zero(), applied_body_wrenches(kin), false,
                                   forces)[in_v];
@@ -745,12 +915,23 @@ TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, cons
 void MultibodyProvider::add_transmission_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                                DynamicsTerms& terms) const {
     lock_rows_.clear();
+    loss_rows_.clear();
     for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
         const Transmission& t = at(model_.transmissions, i);
         const Eigen::Index in = at(v_offset_, t.input_body);
         const Eigen::Index out = at(v_offset_, t.output_body);
         const TransmissionCoupling c = coupling(i, q, v);
-        terms.force[in] += at(shaft_torque_, i) + c.shaft_torque;
+        bool torque_form = false;
+        if (i < count(loss_torque_.size())) {
+            torque_form = at(loss_torque_, i).active;
+        }
+        if (torque_form) {
+            const LossTorque& loss = at(loss_torque_, i);
+            terms.force[in] += at(shaft_torque_, i) - c.stiffness_gain * c.output.force - loss.sign * loss.loss;
+            loss_rows_.push_back(LossRow{i, in, loss.sign, loss.loss});
+        } else {
+            terms.force[in] += at(shaft_torque_, i) + c.shaft_torque;
+        }
         terms.force[out] += c.output.force;
         if (c.lock) {
             lock_rows_.push_back(LockRow{i, in, c.lock_sign, c.lock_bilateral});
@@ -758,7 +939,9 @@ void MultibodyProvider::add_transmission_terms(const Eigen::VectorXd& q, const E
         if (!c.output.in_contact) {
             continue;
         }
-        terms.damping(in, in) += c.shaft_damping;
+        if (!torque_form) {
+            terms.damping(in, in) += c.shaft_damping;
+        }
         const Eigen::Vector2d a(c.stiffness_gain, -1.0);
         const Eigen::Vector2d b(c.n_eff, -1.0);
         const Eigen::Matrix2d ab = a * b.transpose();
@@ -851,9 +1034,22 @@ Eigen::VectorXd MultibodyProvider::integrate_positions(const Eigen::VectorXd& q,
                 break;
             }
             case JointType::Free: {
+                // ENG-011: the com moves by h R_{n+1} v_c (derivation above record_free_transport); for a zero
+                // rotation that is h R_n v_o, the same arithmetic as before.
                 const Eigen::Quaterniond r = quaternion_at(q, oq + 3);
-                out.segment<3>(oq) += h * (r.toRotationMatrix() * v.segment<3>(ov + 3));
-                store_quaternion(out, oq + 3, rotate(r, h * v.segment<3>(ov)));
+                const Eigen::Vector3d turn = h * v.segment<3>(ov);
+                const Eigen::Quaterniond end = rotate(r, turn);
+                if ((turn.array() == 0.0).all()) {
+                    out.segment<3>(oq) += h * (r.toRotationMatrix() * v.segment<3>(ov + 3));
+                } else {
+                    const Eigen::Vector3d& c = at(model_.bodies, i).com;
+                    const Eigen::Matrix3d start_rotation = r.toRotationMatrix();
+                    const Eigen::Matrix3d end_rotation = end.toRotationMatrix();
+                    const Eigen::Vector3d com_velocity = v.segment<3>(ov + 3) + v.segment<3>(ov).cross(c);
+                    out.segment<3>(oq) +=
+                        (start_rotation * c) - (end_rotation * c) + (h * (end_rotation * com_velocity));
+                }
+                store_quaternion(out, oq + 3, end);
                 break;
             }
         }
@@ -928,9 +1124,9 @@ std::vector<MultibodyProvider::ConstraintRows> MultibodyProvider::all_rows(const
 }
 
 std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::VectorXd& q) const {
-    const Kinematics kin = kinematics(q, Eigen::VectorXd::Zero(nv_));
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, Eigen::VectorXd::Zero(nv_), true);
     std::vector<ConstraintError> errors;
-    for (const ConstraintRows& rows : all_rows(kin)) {
+    for (const ConstraintRows& rows : entry_rows(*entry)) {
         errors.push_back(rows.error);
     }
     return errors;
@@ -942,19 +1138,41 @@ std::vector<ConstraintError> MultibodyProvider::constraint_errors(const Eigen::V
 // s v >= -max(gap, 0) / h with gap = s (q - bound) at the step start, so a step that would pass the bound lands on
 // it and a coordinate on or (within the drift threshold) past the bound gets s v >= 0 (push only, zero
 // restitution), then every self-locking screw row (ruling 48) in transmission order: J = s e_shaft, lambda >= 0,
-// s omega >= 0. A binding scalar row sets its velocity to its target exactly.
+// s omega >= 0, then, in step()'s efficiency re-solve, every stop row (ENG-056) in transmission order: J = s e_shaft,
+// s omega >= 0, 0 <= lambda <= L h. A binding scalar row below its cap sets its velocity to its target exactly.
 // A start coordinate past its bound by more than the drift threshold is an invalid state, never moved silently.
 int MultibodyProvider::solve_constraints(double t, double h, const Eigen::VectorXd& q,
                                          const Eigen::MatrixXd& system, Eigen::VectorXd& v) const {
+    const int iterations = solve_constraint_rows(t, h, q, system, nullptr, v);
+    transport_free_velocities(h, v);
+    return iterations;
+}
+
+int MultibodyProvider::solve_constraints_factored(double t, double h, const Eigen::VectorXd& q,
+                                                  const Eigen::MatrixXd& system,
+                                                  const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                                  Eigen::VectorXd& v) const {
+    const int iterations = solve_constraint_rows(t, h, q, system, &factor, v);
+    transport_free_velocities(h, v);
+    return iterations;
+}
+
+// factor: the integrator's LU of system when it hands one over (not owned); else the solve factors system itself.
+int MultibodyProvider::solve_constraint_rows(double t, double h, const Eigen::VectorXd& q,
+                                             const Eigen::MatrixXd& system,
+                                             const Eigen::PartialPivLU<Eigen::MatrixXd>* factor,
+                                             Eigen::VectorXd& v) const {
     const Eigen::Index constraints = count(model_.constraints.size());
     impulse_.clear();
     limit_impulse_.assign(limits_.size(), 0.0);
     lock_impulse_.assign(lock_rows_.size(), 0.0);
+    loss_impulse_.assign(loss_rows_.size(), 0.0);
     struct ScalarRow {
         Eigen::Index dof = 0;
         double sign = 1.0;
         double target = 0.0;
         bool bilateral = false;
+        double cap = std::numeric_limits<double>::infinity();
     };
     std::vector<ScalarRow> scalar;
     for (const LimitRow& row : limits_) {
@@ -971,14 +1189,25 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
     for (const LockRow& row : lock_rows_) {
         scalar.push_back(ScalarRow{row.dof, row.sign, 0.0, row.bilateral});
     }
+    for (const LossRow& row : loss_rows_) {
+        scalar.push_back(ScalarRow{row.dof, row.sign, 0.0, false, row.loss * h});
+    }
     if (constraints == 0 && scalar.empty()) {
         return 0;
     }
-    const Eigen::PartialPivLU<Eigen::MatrixXd> lu(system);
-    std::vector<ConstraintRows> rows;
-    if (constraints > 0) {
-        rows = all_rows(kinematics(q, v));
+    std::optional<Eigen::PartialPivLU<Eigen::MatrixXd>> own;
+    if (factor == nullptr) {
+        own.emplace(system);
+        factor = &*own;
     }
+    const Eigen::PartialPivLU<Eigen::MatrixXd>& lu = *factor;
+    std::shared_ptr<const std::vector<ConstraintRows>> held = std::make_shared<const std::vector<ConstraintRows>>();
+    if (constraints > 0) {
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, true);
+        static_cast<void>(entry_rows(*entry));
+        held = entry->rows;
+    }
+    const std::vector<ConstraintRows>& rows = *held;
     std::vector<Eigen::MatrixXd> response;
     std::vector<Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>> block;
     for (const ConstraintRows& r : rows) {
@@ -995,6 +1224,7 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         scalar_response.push_back(m);
     }
     const Eigen::Index limit_rows = count(limits_.size());
+    const Eigen::Index lock_end = limit_rows + count(lock_rows_.size());
     const Eigen::Index scalar_rows = count(scalar.size());
     std::vector<double> lambda_of(scalar.size(), 0.0);
     for (int iteration = 1; iteration <= config_.iteration_cap; ++iteration) {
@@ -1009,13 +1239,13 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
             const double rate = row.sign * v[row.dof] - row.target;
             double updated = lambda - rate / at(scalar_compliance, r);
             if (!row.bilateral) {
-                updated = std::max(0.0, updated);
+                updated = std::clamp(updated, 0.0, row.cap);
             }
             if (updated != lambda) {
                 v += at(scalar_response, r) * (updated - lambda);
                 lambda = updated;
             }
-            if (lambda > 0.0 || row.bilateral) {
+            if ((lambda > 0.0 && lambda < row.cap) || row.bilateral) {
                 v[row.dof] = row.sign * row.target;
             }
         }
@@ -1026,7 +1256,9 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         for (Eigen::Index r = 0; r < scalar_rows; ++r) {
             const ScalarRow& row = at(scalar, r);
             const double rate = row.sign * v[row.dof] - row.target;
-            if (at(lambda_of, r) > 0.0 || row.bilateral) {
+            if (at(lambda_of, r) >= row.cap) {
+                residual = std::max(residual, rate);
+            } else if (at(lambda_of, r) > 0.0 || row.bilateral) {
                 residual = std::max(residual, std::abs(rate));
             } else {
                 residual = std::max(residual, -rate);
@@ -1034,13 +1266,16 @@ int MultibodyProvider::solve_constraints(double t, double h, const Eigen::Vector
         }
         if (residual <= config_.velocity_tolerance) {
             for (Eigen::Index r = 0; r < scalar_rows; ++r) {
-                if (at(lambda_of, r) > 0.0 || at(scalar, r).bilateral) {
+                const bool capped = at(lambda_of, r) >= at(scalar, r).cap;
+                if ((at(lambda_of, r) > 0.0 && !capped) || at(scalar, r).bilateral) {
                     v[at(scalar, r).dof] = at(scalar, r).sign * at(scalar, r).target;
                 }
                 if (r < limit_rows) {
                     at(limit_impulse_, r) = at(lambda_of, r);
-                } else {
+                } else if (r < lock_end) {
                     at(lock_impulse_, r - limit_rows) = at(lambda_of, r);
+                } else {
+                    at(loss_impulse_, r - lock_end) = at(lambda_of, r);
                 }
             }
             return iteration;
@@ -1068,7 +1303,8 @@ double MultibodyProvider::project_positions(double t, Eigen::VectorXd& q, Eigen:
     }
     const Eigen::VectorXd zero = Eigen::VectorXd::Zero(nv_);
     for (int iteration = 0; iteration < config_.projection_iterations; ++iteration) {
-        const std::vector<ConstraintRows> rows = all_rows(kinematics(q, zero));
+        const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, zero, true);
+        const std::vector<ConstraintRows>& rows = entry_rows(*entry);
         Eigen::Index total = 0;
         for (const ConstraintRows& r : rows) {
             total += r.jacobian.rows();
@@ -1303,7 +1539,8 @@ std::vector<std::vector<std::uint8_t>> MultibodyProvider::rope_length_set(const 
     if (model_.ropes.empty()) {
         return out;
     }
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const double l = at(rope_rest_, r) / at(model_.ropes, r).segments;
         std::vector<std::uint8_t> taut;
@@ -1444,12 +1681,19 @@ void MultibodyProvider::add_carried_wrenches(const Kinematics& kin, const std::v
         const Eigen::Index parent = at(model_.members, pair.output.member).parent;
         const double w_lower = pair.output.weight;
         const double w_upper = 1.0 - w_lower;
+        const double v_lower = pair.couple_weight;
+        const double v_upper = 1.0 - v_lower;
         const Eigen::Vector3d force = pair.output.force * pair.axis_y;
         const Eigen::Vector3d torque = pair.output.moment * pair.axis_z;
-        apply(pair.body_lower, pair.point_lower, w_lower * torque, w_lower * force);
-        apply(pair.body_upper, pair.point_upper, w_upper * torque, w_upper * force);
-        apply(parent, pair.point_lower, -w_lower * torque, -w_lower * force);
-        apply(parent, pair.point_upper, -w_upper * torque, -w_upper * force);
+        const Eigen::Vector3d none = Eigen::Vector3d::Zero();
+        apply(pair.body_lower, pair.point_lower, none, w_lower * force);
+        apply(pair.body_upper, pair.point_upper, none, w_upper * force);
+        apply(parent, pair.point_lower, none, -w_lower * force);
+        apply(parent, pair.point_upper, none, -w_upper * force);
+        apply(pair.couple_body_lower, pair.foot, v_lower * torque, none);
+        apply(pair.couple_body_upper, pair.foot, v_upper * torque, none);
+        apply(parent, pair.foot, -v_lower * torque, none);
+        apply(parent, pair.foot, -v_upper * torque, none);
     }
 }
 
@@ -1618,7 +1862,8 @@ void MultibodyProvider::prepare_carried(const State& before, double h) {
     if (carried_.empty()) {
         return;
     }
-    const Kinematics kin = kinematics(before.q, before.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+    const Kinematics& kin = *entry->kin;
     if (!carried_ready_) {
         member_validity_.assign(model_.members.size(), MemberOutput{});
         check_carried_stability(before, h);
@@ -1637,134 +1882,374 @@ void MultibodyProvider::prepare_carried(const State& before, double h) {
     }
 }
 
-// The lag's stability at load (member_loads.hpp, Stability): modes of K and M on the loop constraints' null space,
-// the pair's lagged generalized force m_c (J_P - J_n)^T J_c in them, every joint and every elastic mode together.
+namespace {
+
+// The foot points a carried joint reaches (member_loads.hpp, Travel): [low, high] along the member and ds/dq, the
+// rate of a prismatic coordinate along it (0: the foot does not move with a coordinate the check can place).
+struct FootTravel {
+    double low = 0.0;
+    double high = 0.0;
+    double rate = 0.0;
+    bool moves = true;  // false: the foot cannot move along the member (one position, the load)
+};
+
+constexpr int travel_grid = 16;                     // uniform samples per node interval (Travel)
+constexpr double travel_search_tolerance = 1e-6;    // golden-section bracket, relative to the member's length
+
+FootTravel foot_travel(const LumpedBeam& beam, const Joint& joint, const Eigen::Matrix3d& parent_rotation,
+                       const CarriedPair& pair, const Eigen::VectorXd& q, Eigen::Index offset) {
+    FootTravel out;
+    out.high = beam.length;
+    const bool fixed_foot =
+        joint.type == JointType::Revolute || joint.type == JointType::Fixed || joint.type == JointType::Spherical;
+    if (joint.type == JointType::Prismatic) {
+        const Eigen::Vector3d axis = parent_rotation * (joint.orientation * joint.axis);
+        out.rate = axis.dot(pair.axis_y.cross(pair.axis_z));
+    }
+    if (fixed_foot || (joint.type == JointType::Prismatic && std::abs(out.rate) <= 1e-12)) {
+        out.low = pair.output.position;
+        out.high = pair.output.position;
+        out.rate = 0.0;
+        out.moves = false;
+    } else if (joint.type == JointType::Prismatic && joint.lower.size() == 1 && joint.upper.size() == 1 &&
+               std::isfinite(joint.lower[0]) && std::isfinite(joint.upper[0])) {
+        const double a = pair.output.position + (out.rate * (joint.lower[0] - q[offset]));
+        const double b = pair.output.position + (out.rate * (joint.upper[0] - q[offset]));
+        out.low = std::clamp(std::min(a, b), 0.0, beam.length);
+        out.high = std::clamp(std::max(a, b), 0.0, beam.length);
+    }
+    return out;
+}
+
+}  // namespace
+
+// The lag's stability (member_loads.hpp, Stability, Moment channel, Travel): modes of K and M on the loop
+// constraints' null space, the pair's lagged generalized force in them through both rerouted components, the force
+// m_c (J_P - J_n)^T J_c and the moment (R_P - R_n)^T L, every joint and every elastic mode together; at the load
+// configuration and at each sampled foot point of every coupled prismatic joint along the member.
 void MultibodyProvider::check_carried_stability(const State& before, double h) {
+    struct Linear {
+        Eigen::MatrixXd elastic_modes;
+        Eigen::VectorXd omega_squared;
+        Eigen::MatrixXd damping;
+        std::vector<CarriedLoadOutput> joints;
+        std::vector<std::uint8_t> coupled;
+        Eigen::Index critical = -1;
+        double damped = 0.0;
+        double undamped = 0.0;
+    };
     const Eigen::VectorXd rest = Eigen::VectorXd::Zero(nv_);
-    const Kinematics kin = kinematics(before.q, rest);
-    DynamicsTerms terms;
-    evaluate(before.t, before.q, rest, terms);
-    Eigen::MatrixXd basis = Eigen::MatrixXd::Identity(nv_, nv_);
-    const std::vector<ConstraintRows> rows = all_rows(kin);
-    Eigen::Index row_count = 0;
-    for (const ConstraintRows& r : rows) {
-        row_count += r.jacobian.rows();
-    }
-    if (row_count > 0) {
-        Eigen::MatrixXd g(row_count, nv_);
-        Eigen::Index next = 0;
+    const auto linearise = [&](const Eigen::VectorXd& q) {
+        Linear out;
+        const Kinematics kin = kinematics(q, rest);
+        DynamicsTerms terms;
+        evaluate(before.t, q, rest, terms);
+        Eigen::MatrixXd basis = Eigen::MatrixXd::Identity(nv_, nv_);
+        const std::vector<ConstraintRows> rows = all_rows(kin);
+        Eigen::Index row_count = 0;
         for (const ConstraintRows& r : rows) {
-            g.middleRows(next, r.jacobian.rows()) = r.jacobian;
-            next += r.jacobian.rows();
+            row_count += r.jacobian.rows();
         }
-        const Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(g.transpose());
-        const Eigen::MatrixXd q_full = qr.householderQ();
-        basis = q_full.rightCols(nv_ - qr.rank());
-    }
-    const Eigen::MatrixXd stiffness = 0.5 * (terms.stiffness + terms.stiffness.transpose());
-    const Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> solver(
-        basis.transpose() * stiffness * basis, basis.transpose() * terms.mass * basis);
-    const Eigen::MatrixXd modes = basis * solver.eigenvectors();
-    const Eigen::VectorXd& omega_squared = solver.eigenvalues();
-
-    std::vector<Eigen::Index> elastic;
-    const double largest = std::max(omega_squared.maxCoeff(), 0.0);
-    for (Eigen::Index k = 0; k < omega_squared.size(); ++k) {
-        // Rigid modes (omega^2 round-off) carry no lever and no stiffness: they decouple from the elastic ones.
-        if (omega_squared[k] > 1e-12 * largest) {
-            elastic.push_back(k);
+        if (row_count > 0) {
+            Eigen::MatrixXd g(row_count, nv_);
+            Eigen::Index next = 0;
+            for (const ConstraintRows& r : rows) {
+                g.middleRows(next, r.jacobian.rows()) = r.jacobian;
+                next += r.jacobian.rows();
+            }
+            const Eigen::ColPivHouseholderQR<Eigen::MatrixXd> qr(g.transpose());
+            const Eigen::MatrixXd q_full = qr.householderQ();
+            basis = q_full.rightCols(nv_ - qr.rank());
         }
-    }
-    const auto elastic_count = count(elastic.size());
-    Eigen::MatrixXd lag = Eigen::MatrixXd::Zero(elastic_count, elastic_count);
-    Eigen::VectorXd elastic_omega_squared(elastic_count);
-    Eigen::MatrixXd elastic_modes(nv_, elastic_count);
-    for (Eigen::Index p = 0; p < elastic_count; ++p) {
-        elastic_omega_squared[p] = omega_squared[at(elastic, p)];
-        elastic_modes.col(p) = modes.col(at(elastic, p));
-    }
-    const Eigen::MatrixXd modal_damping = elastic_modes.transpose() * terms.damping * elastic_modes;
-    compute_member_compliance(kin, elastic_modes, elastic_omega_squared, modal_damping, h);
+        const Eigen::MatrixXd stiffness = 0.5 * (terms.stiffness + terms.stiffness.transpose());
+        const Eigen::GeneralizedSelfAdjointEigenSolver<Eigen::MatrixXd> solver(
+            basis.transpose() * stiffness * basis, basis.transpose() * terms.mass * basis);
+        const Eigen::MatrixXd modes = basis * solver.eigenvectors();
+        const Eigen::VectorXd& omega_squared = solver.eigenvalues();
 
+        std::vector<Eigen::Index> elastic;
+        const double largest = std::max(omega_squared.maxCoeff(), 0.0);
+        for (Eigen::Index k = 0; k < omega_squared.size(); ++k) {
+            // Rigid modes (omega^2 round-off) carry no lever and no stiffness: they decouple from the elastic ones.
+            if (omega_squared[k] > 1e-12 * largest) {
+                elastic.push_back(k);
+            }
+        }
+        const auto elastic_count = count(elastic.size());
+        Eigen::MatrixXd lag = Eigen::MatrixXd::Zero(elastic_count, elastic_count);
+        out.omega_squared.resize(elastic_count);
+        out.elastic_modes.resize(nv_, elastic_count);
+        for (Eigen::Index p = 0; p < elastic_count; ++p) {
+            out.omega_squared[p] = omega_squared[at(elastic, p)];
+            out.elastic_modes.col(p) = modes.col(at(elastic, p));
+        }
+        out.damping = out.elastic_modes.transpose() * terms.damping * out.elastic_modes;
+
+        const std::vector<CarriedPair> pairs =
+            carried_pairs(kin, std::vector<Vector6d>(carried_.size(), Vector6d::Zero()));
+        out.joints.assign(carried_.size(), CarriedLoadOutput{});
+        out.coupled.assign(carried_.size(), 0);
+        double closest = -std::numeric_limits<double>::infinity();
+        for (Eigen::Index i = 0; i < count(carried_.size()); ++i) {
+            const CarriedJoint& c = at(carried_, i);
+            const CarriedPair& pair = at(pairs, i);
+            const Eigen::Index parent = at(model_.members, c.member).parent;
+            const Eigen::RowVector3d y = pair.axis_y.transpose();
+            const Eigen::RowVector3d z = pair.axis_z.transpose();
+            const double w = pair.output.weight;
+            const Eigen::RowVectorXd j_parent = (w * y * point_jacobian(kin, parent, pair.point_lower)) +
+                                                ((1.0 - w) * y * point_jacobian(kin, parent, pair.point_upper));
+            const Eigen::RowVectorXd j_nodes = (w * y * point_jacobian(kin, pair.body_lower, pair.point_lower)) +
+                                               ((1.0 - w) * y * point_jacobian(kin, pair.body_upper, pair.point_upper));
+            const Eigen::RowVectorXd r_parent = z * angular_jacobian(kin, parent);
+            const double v = pair.couple_weight;
+            const Eigen::RowVectorXd r_nodes = (v * z * angular_jacobian(kin, pair.couple_body_lower)) +
+                                               ((1.0 - v) * z * angular_jacobian(kin, pair.couple_body_upper));
+            double carried_mass = 0.0;
+            double spin = 0.0;
+            Eigen::RowVectorXd j_carried = Eigen::RowVectorXd::Zero(nv_);
+            Eigen::RowVectorXd j_angular = Eigen::RowVectorXd::Zero(nv_);
+            for (Eigen::Index b = 0; b < count(model_.bodies.size()); ++b) {
+                Eigen::Index up = b;
+                while (up >= 0 && up != c.body) {
+                    up = at(model_.bodies, up).parent;
+                }
+                if (up != c.body) {
+                    continue;
+                }
+                const Body& body = at(model_.bodies, b);
+                const Eigen::Vector3d com = world_point(at(kin.world, b), body.com);
+                const Eigen::MatrixXd linear = point_jacobian(kin, b, com);
+                j_carried += body.mass * y * linear;
+                carried_mass += body.mass;
+                const Eigen::Matrix3d rotation = at(kin.world, b).rotation.transpose();
+                const Eigen::Matrix3d inertia = rotation * body.inertia * rotation.transpose();
+                const Eigen::Vector3d arm = com - pair.foot;
+                j_angular += z * ((inertia * angular_jacobian(kin, b)) + (body.mass * spatial::skew(arm) * linear));
+                spin += pair.axis_z.dot(inertia * pair.axis_z) + (body.mass * arm.cross(pair.axis_z).squaredNorm());
+            }
+            CarriedLoadOutput& joint = at(out.joints, i);
+            joint.inverse_inertia = (j_parent * modes).squaredNorm();
+            joint.rotational_inverse_inertia = (r_parent * modes).squaredNorm();
+            if (carried_mass <= 0.0 ||
+                (joint.inverse_inertia * carried_mass <= 1e-12 && joint.rotational_inverse_inertia * spin <= 1e-12)) {
+                continue;
+            }
+            at(out.coupled, i) = 1;
+            j_carried /= carried_mass;
+            const Eigen::RowVectorXd carried_modal = j_carried * out.elastic_modes;
+            const Eigen::RowVectorXd lever_modal = (j_parent - j_nodes) * out.elastic_modes;
+            const Eigen::RowVectorXd angular_modal = j_angular * out.elastic_modes;
+            const Eigen::RowVectorXd turn_modal = (r_parent - r_nodes) * out.elastic_modes;
+            lag += carried_mass * lever_modal.transpose() * carried_modal;
+            lag += turn_modal.transpose() * angular_modal;
+            double joint_closest = -std::numeric_limits<double>::infinity();
+            for (Eigen::Index p = 0; p < elastic_count; ++p) {
+                const double r =
+                    (carried_mass * carried_modal[p] * lever_modal[p]) + (turn_modal[p] * angular_modal[p]);
+                const double x = std::sqrt(out.omega_squared[p]) * h;
+                const double closeness =
+                    std::max(r / lag_stability_boundary(x), r / lag_stability_lower_boundary(x));
+                if (closeness > joint_closest) {
+                    joint_closest = closeness;
+                    joint.lag_ratio = r;
+                    joint.lag_omega_h = x;
+                }
+            }
+            if (joint_closest > closest) {
+                closest = joint_closest;
+                out.critical = i;
+            }
+        }
+        if (out.critical >= 0) {
+            out.damped = lag_spectral_radius(lag, out.omega_squared, out.damping, h);
+            out.undamped = lag_spectral_radius(lag, out.omega_squared,
+                                               Eigen::MatrixXd::Zero(elastic_count, elastic_count), h);
+        }
+        return out;
+    };
+
+    const Linear load = linearise(before.q);
+    const Kinematics kin = kinematics(before.q, rest);
+    compute_member_compliance(kin, load.elastic_modes, load.omega_squared, load.damping, h);
     const std::vector<CarriedPair> pairs =
         carried_pairs(kin, std::vector<Vector6d>(carried_.size(), Vector6d::Zero()));
     compute_travel_floor(kin, before, pairs);
-    carried_stability_.assign(carried_.size(), CarriedLoadOutput{});
-    std::vector<std::uint8_t> coupled(carried_.size(), 0);
-    Eigen::Index critical = -1;
-    double closest = -std::numeric_limits<double>::infinity();
+    carried_stability_ = load.joints;
     for (Eigen::Index i = 0; i < count(carried_.size()); ++i) {
-        const CarriedJoint& c = at(carried_, i);
-        const CarriedPair& pair = at(pairs, i);
-        const Eigen::Index parent = at(model_.members, c.member).parent;
-        const Eigen::RowVector3d y = pair.axis_y.transpose();
-        const double w = pair.output.weight;
-        const Eigen::RowVectorXd j_parent = (w * y * point_jacobian(kin, parent, pair.point_lower)) +
-                                            ((1.0 - w) * y * point_jacobian(kin, parent, pair.point_upper));
-        const Eigen::RowVectorXd j_nodes = (w * y * point_jacobian(kin, pair.body_lower, pair.point_lower)) +
-                                           ((1.0 - w) * y * point_jacobian(kin, pair.body_upper, pair.point_upper));
-        double carried_mass = 0.0;
-        Eigen::RowVectorXd j_carried = Eigen::RowVectorXd::Zero(nv_);
-        for (Eigen::Index b = 0; b < count(model_.bodies.size()); ++b) {
-            Eigen::Index up = b;
-            while (up >= 0 && up != c.body) {
-                up = at(model_.bodies, up).parent;
-            }
-            if (up != c.body) {
-                continue;
-            }
-            const Body& body = at(model_.bodies, b);
-            const Eigen::Vector3d com = world_point(at(kin.world, b), body.com);
-            j_carried += body.mass * y * point_jacobian(kin, b, com);
-            carried_mass += body.mass;
-        }
         CarriedLoadOutput& out = at(carried_stability_, i);
-        out.inverse_inertia = (j_parent * modes).squaredNorm();
-        if (carried_mass <= 0.0 || out.inverse_inertia * carried_mass <= 1e-12) {
-            continue;
-        }
-        at(coupled, i) = 1;
-        j_carried /= carried_mass;
-        const Eigen::RowVectorXd carried_modal = j_carried * elastic_modes;
-        const Eigen::RowVectorXd lever_modal = (j_parent - j_nodes) * elastic_modes;
-        lag += carried_mass * lever_modal.transpose() * carried_modal;
-        double joint_closest = -std::numeric_limits<double>::infinity();
-        for (Eigen::Index p = 0; p < elastic_count; ++p) {
-            const double r = carried_mass * carried_modal[p] * lever_modal[p];
-            const double x = std::sqrt(elastic_omega_squared[p]) * h;
-            if (r / lag_stability_boundary(x) > joint_closest) {
-                joint_closest = r / lag_stability_boundary(x);
-                out.lag_ratio = r;
-                out.lag_omega_h = x;
-            }
-        }
-        if (joint_closest > closest) {
-            closest = joint_closest;
-            critical = i;
+        out.travel.position = at(pairs, i).output.position;
+        out.travel.samples = 1;
+        if (at(load.coupled, i) != 0) {
+            out.lag_factor = load.damped;
+            out.travel.lag_ratio = out.lag_ratio;
+            out.travel.lag_omega_h = out.lag_omega_h;
+            out.travel.lag_factor = load.damped;
+            out.travel.radius = load.undamped;
         }
     }
-    if (critical < 0) {
+    if (load.critical < 0) {
         return;
     }
-    const double damped = lag_spectral_radius(lag, elastic_omega_squared, modal_damping, h);
+    // Travel: each coupled joint's foot moved along the member (Travel), the others held at their load positions.
     for (Eigen::Index i = 0; i < count(carried_.size()); ++i) {
-        if (at(coupled, i) != 0) {
-            at(carried_stability_, i).lag_factor = damped;
+        if (at(load.coupled, i) == 0) {
+            continue;
+        }
+        const CarriedJoint& c = at(carried_, i);
+        const LumpedBeam& beam = at(model_.members, c.member);
+        const CarriedPair& pair = at(pairs, i);
+        Eigen::Matrix3d parent_rotation = Eigen::Matrix3d::Identity();
+        if (beam.parent >= 0) {
+            parent_rotation = at(kin.world, beam.parent).rotation.transpose();
+        }
+        const Joint& joint = at(model_.bodies, c.body).joint;
+        const FootTravel travel = foot_travel(beam, joint, parent_rotation, pair, before.q, position_offset(c.body));
+        if (!travel.moves || !(travel.high > travel.low)) {
+            continue;
+        }
+        // The joint's own velocity that moves the child origin along the member without turning it: 1 / rate on a
+        // prismatic coordinate, a least-squares solve for any other joint (none: the foot does not move with it).
+        Eigen::VectorXd direction = Eigen::VectorXd::Zero(nv_);
+        const Eigen::Index first = velocity_offset(c.body);
+        const Eigen::Index size = joint_velocities(joint.type);
+        if (joint.type == JointType::Prismatic) {
+            direction[first] = 1.0 / travel.rate;
+        } else {
+            const Eigen::Vector3d origin = at(kin.world, c.body).translation;
+            // Only the turn and the rate of s are prescribed: a joint that moves the foot at all does so by a
+            // translation of the origin with some component along the member, the transverse part left free (it
+            // is the minimum-norm solution's choice); none means no motion of the joint changes s without turning.
+            Eigen::MatrixXd motion(4, size);
+            motion.topRows(3) = angular_jacobian(kin, c.body).middleCols(first, size);
+            motion.row(3) = pair.axis_y.cross(pair.axis_z).transpose() *
+                            point_jacobian(kin, c.body, origin).middleCols(first, size);
+            Eigen::VectorXd along = Eigen::VectorXd::Zero(4);
+            along[3] = 1.0;
+            const Eigen::VectorXd rate = motion.completeOrthogonalDecomposition().solve(along);
+            if ((motion * rate - along).norm() > 1e-9) {
+                continue;
+            }
+            direction.segment(first, size) = rate;
+        }
+        CarriedTravel& worst = at(carried_stability_, i).travel;
+        const double position = pair.output.position;
+        const auto probe = [&](double s) {
+            const Linear sample = linearise(integrate_positions(before.q, direction, s - position));
+            ++worst.samples;
+            double radius = 0.0;
+            if (sample.critical >= 0) {
+                radius = sample.undamped;
+            }
+            if (radius > worst.radius) {
+                worst.position = s;
+                worst.lag_ratio = at(sample.joints, i).lag_ratio;
+                worst.lag_omega_h = at(sample.joints, i).lag_omega_h;
+                worst.lag_factor = sample.damped;
+                worst.radius = radius;
+            }
+            return radius;
+        };
+        // A search, not a bound (Travel): every load node and both ends, travel_grid uniform samples per node
+        // interval, then a golden-section refinement about each interval's largest sample.
+        std::vector<double> bounds{travel.low};
+        for (const LoadNode& node : load_nodes(beam)) {
+            if (node.x > travel.low && node.x < travel.high) {
+                bounds.push_back(node.x);
+            }
+        }
+        bounds.push_back(travel.high);
+        const double tolerance = travel_search_tolerance * beam.length;
+        const double golden = 0.5 * (std::sqrt(5.0) - 1.0);
+        double previous_end = probe(bounds.front());
+        for (std::size_t k = 0; k + 1 < bounds.size(); ++k) {
+            const double a = bounds[k];
+            const double b = bounds[k + 1];
+            const double width = (b - a) / static_cast<double>(travel_grid);
+            std::vector<double> values{previous_end};
+            for (int g = 1; g <= travel_grid; ++g) {
+                values.push_back(probe(a + (width * static_cast<double>(g))));
+            }
+            previous_end = values.back();
+            const auto best = static_cast<int>(std::max_element(values.begin(), values.end()) - values.begin());
+            double lo = a + (width * static_cast<double>(std::max(best - 1, 0)));
+            double hi = a + (width * static_cast<double>(std::min(best + 1, travel_grid)));
+            double left = hi - (golden * (hi - lo));
+            double right = lo + (golden * (hi - lo));
+            double left_value = probe(left);
+            double right_value = probe(right);
+            while (hi - lo > tolerance) {
+                if (left_value >= right_value) {
+                    hi = right;
+                    right = left;
+                    right_value = left_value;
+                    left = hi - (golden * (hi - lo));
+                    left_value = probe(left);
+                } else {
+                    lo = left;
+                    left = right;
+                    left_value = right_value;
+                    right = lo + (golden * (hi - lo));
+                    right_value = probe(right);
+                }
+            }
         }
     }
-    const double undamped =
-        lag_spectral_radius(lag, elastic_omega_squared, Eigen::MatrixXd::Zero(elastic_count, elastic_count), h);
-    if (undamped > 1.0 && config_.refuse_unstable_carried) {
-        const CarriedJoint& c = at(carried_, critical);
-        const CarriedLoadOutput& out = at(carried_stability_, critical);
-        throw InvalidModelError(
-            before.t, "member " + std::to_string(c.member) + ": carried joint of body " + std::to_string(c.body) +
-                          ": the one-step-lagged load path grows on a parent free across the member (r = " +
-                          std::to_string(out.lag_ratio) + ", single-mode boundary (1 + x^2) / 2 = " +
-                          std::to_string(lag_stability_boundary(out.lag_omega_h)) + " at omega h = " +
-                          std::to_string(out.lag_omega_h) + ", undamped growth factor " + std::to_string(undamped) +
-                          " per step; ENG-052, ruling 67)");
+    if (!config_.refuse_unstable_carried) {
+        return;
     }
+    Eigen::Index refused = -1;
+    CarriedTravel named;
+    if (load.undamped > 1.0) {
+        refused = load.critical;
+        const CarriedLoadOutput& out = at(carried_stability_, refused);
+        named.position = at(pairs, refused).output.position;
+        named.lag_ratio = out.lag_ratio;
+        named.lag_omega_h = out.lag_omega_h;
+        named.radius = load.undamped;
+    } else {
+        for (Eigen::Index i = 0; i < count(carried_.size()); ++i) {
+            const CarriedTravel& travel = at(carried_stability_, i).travel;
+            if (travel.radius > 1.0 && travel.radius > named.radius) {
+                refused = i;
+                named = travel;
+            }
+        }
+    }
+    if (refused < 0) {
+        return;
+    }
+    const CarriedJoint& c = at(carried_, refused);
+    std::string branch = ", single-mode boundary above: (1 + x^2) / 2 = " +
+                         std::to_string(lag_stability_boundary(named.lag_omega_h));
+    if (named.lag_ratio < 0.0) {
+        branch = ", single-mode boundary below: -(1 + x^2 / 4) = " +
+                 std::to_string(lag_stability_lower_boundary(named.lag_omega_h));
+    }
+    throw InvalidModelError(
+        before.t, "member " + std::to_string(c.member) + ": carried joint of body " + std::to_string(c.body) +
+                      " at s = " + std::to_string(named.position) +
+                      " m: the one-step-lagged load path grows on a parent free across the member or in rotation "
+                      "about its bending axis (r = " +
+                      std::to_string(named.lag_ratio) + branch + " at omega h = " +
+                      std::to_string(named.lag_omega_h) + ", undamped spectral radius " +
+                      std::to_string(named.radius) + " per step; ENG-052, rulings 67, 68)");
+}
+
+std::vector<Vector6d> MultibodyProvider::static_carried_loads_at(const Eigen::VectorXd& q) const {
+    return static_carried_loads(kinematics(q, Eigen::VectorXd::Zero(nv_)));
+}
+
+std::string MultibodyProvider::coordinate_label(Eigen::Index dof) const {
+    for (Eigen::Index b = 0; b < count(model_.bodies.size()); ++b) {
+        const Eigen::Index first = at(v_offset_, b);
+        const Eigen::Index size = joint_velocities(at(model_.bodies, b).joint.type);
+        if (dof >= first && dof < first + size) {
+            return "body " + std::to_string(b) + " (" + at(model_.bodies, b).name + ") dof " +
+                   std::to_string(dof - first) + " (velocity index " + std::to_string(dof) + ")";
+        }
+    }
+    return "velocity index " + std::to_string(dof);
 }
 
 Eigen::VectorXd MultibodyProvider::carried_generalized_forces(const Eigen::VectorXd& q) const {
@@ -1869,31 +2354,15 @@ void MultibodyProvider::compute_travel_floor(const Kinematics& kin, const State&
         if (compliance.force.rows() == 0) {
             continue;
         }
-        double s_lo = 0.0;
-        double s_hi = beam.length;
-        const Joint& joint = at(model_.bodies, c.body).joint;
-        const bool fixed_foot = joint.type == JointType::Revolute || joint.type == JointType::Fixed ||
-                                joint.type == JointType::Spherical;
-        double rate = 0.0;
-        if (joint.type == JointType::Prismatic) {
-            Eigen::Matrix3d parent_rotation = Eigen::Matrix3d::Identity();
-            if (beam.parent >= 0) {
-                parent_rotation = at(kin.world, beam.parent).rotation.transpose();
-            }
-            const Eigen::Vector3d axis = parent_rotation * (joint.orientation * joint.axis);
-            rate = axis.dot(pair.axis_y.cross(pair.axis_z));
+        Eigen::Matrix3d parent_rotation = Eigen::Matrix3d::Identity();
+        if (beam.parent >= 0) {
+            parent_rotation = at(kin.world, beam.parent).rotation.transpose();
         }
-        if (fixed_foot || (joint.type == JointType::Prismatic && std::abs(rate) <= 1e-12)) {
-            s_lo = pair.output.position;
-            s_hi = pair.output.position;
-        } else if (joint.type == JointType::Prismatic && joint.lower.size() == 1 && joint.upper.size() == 1 &&
-                   std::isfinite(joint.lower[0]) && std::isfinite(joint.upper[0])) {
-            const double q = before.q[position_offset(c.body)];
-            const double a = pair.output.position + (rate * (joint.lower[0] - q));
-            const double b = pair.output.position + (rate * (joint.upper[0] - q));
-            s_lo = std::clamp(std::min(a, b), 0.0, beam.length);
-            s_hi = std::clamp(std::max(a, b), 0.0, beam.length);
-        }
+        const FootTravel travel =
+            foot_travel(beam, at(model_.bodies, c.body).joint, parent_rotation, pair, before.q,
+                        position_offset(c.body));
+        const double s_lo = travel.low;
+        const double s_hi = travel.high;
         const auto collocated = [&compliance](const CarriedPair& at_s) {
             const Eigen::Index k = at_s.output.node;
             const double w = at_s.output.weight;
@@ -1937,10 +2406,23 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
         return (wi * wj * matrix(ki, kj)) + (wi * (1.0 - wj) * matrix(ki, kj + 1)) +
                ((1.0 - wi) * wj * matrix(ki + 1, kj)) + ((1.0 - wi) * (1.0 - wj) * matrix(ki + 1, kj + 1));
     };
+    const auto weighted_moment = [](const Eigen::MatrixXd& matrix, const CarriedPair& i, const CarriedPair& j) {
+        const Eigen::Index ki = i.output.node;
+        const Eigen::Index cj = j.couple_node;
+        const double wi = i.output.weight;
+        const double vj = j.couple_weight;
+        return (wi * vj * matrix(ki, cj)) + (wi * (1.0 - vj) * matrix(ki, cj + 1)) +
+               ((1.0 - wi) * vj * matrix(ki + 1, cj)) + ((1.0 - wi) * (1.0 - vj) * matrix(ki + 1, cj + 1));
+    };
     const auto at_node = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
         const Eigen::Index kj = j.output.node;
         const double wj = j.output.weight;
         return (wj * matrix(a, kj)) + ((1.0 - wj) * matrix(a, kj + 1));
+    };
+    const auto at_node_moment = [](const Eigen::MatrixXd& matrix, Eigen::Index a, const CarriedPair& j) {
+        const Eigen::Index cj = j.couple_node;
+        const double vj = j.couple_weight;
+        return (vj * matrix(a, cj)) + ((1.0 - vj) * matrix(a, cj + 1));
     };
     for (Eigen::Index i = 0; i < count(pairs.size()); ++i) {
         const CarriedPair& pair = at(pairs, i);
@@ -1956,9 +2438,10 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
             ((1.0 - w) * y *
              (point_jacobian(kin, pair.body_upper, pair.point_upper) -
               point_jacobian(kin, beam.parent, pair.point_upper)));
+        const double v = pair.couple_weight;
         const Eigen::RowVectorXd lever_moment =
-            z * ((w * angular_jacobian(kin, pair.body_lower)) + ((1.0 - w) * angular_jacobian(kin, pair.body_upper)) -
-                 angular_jacobian(kin, beam.parent));
+            z * ((v * angular_jacobian(kin, pair.couple_body_lower)) +
+                 ((1.0 - v) * angular_jacobian(kin, pair.couple_body_upper)) - angular_jacobian(kin, beam.parent));
         running.carried_work +=
             h * ((pair.output.force * lever_force.dot(after.v)) + (pair.output.moment * lever_moment.dot(after.v)));
         running.carried_force = std::max(running.carried_force, std::abs(pair.output.force));
@@ -1972,7 +2455,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                 continue;
             }
             carried += (weighted(compliance.force, pair, other) * other.output.force) +
-                       (weighted(compliance.moment, pair, other) * other.output.moment);
+                       (weighted_moment(compliance.moment, pair, other) * other.output.moment);
         }
         running.quasi_static_deflection = std::max(running.quasi_static_deflection, std::abs(own_weight + carried));
         running.static_floor = std::max(running.static_floor, at(carried_travel_floor_, i));
@@ -2002,7 +2485,7 @@ void MultibodyProvider::record_carried_validity(const Kinematics& kin, const std
                     continue;
                 }
                 carried += (at_node(compliance.force, a, other) * other.output.force) +
-                           (at_node(compliance.moment, a, other) * other.output.moment);
+                           (at_node_moment(compliance.moment, a, other) * other.output.moment);
             }
             running.relative_deflection =
                 std::max(running.relative_deflection, std::abs(at(deflection, a) - compliance.gravity[a]));
@@ -2096,7 +2579,8 @@ void MultibodyProvider::record_members_and_ropes(const State& before, const Stat
             outputs_.members.push_back(member_end_loads(beam, poses, outputs_.joints, outputs_.constraints));
         }
         if (!carried_.empty()) {
-            const Kinematics kin = kinematics(before.q, before.v);
+            const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+            const Kinematics& kin = *entry->kin;
             const std::vector<CarriedPair> pairs = carried_pairs(kin, carried_load_);
             for (const CarriedPair& pair : pairs) {
                 outputs_.carried.push_back(pair.output);
@@ -2106,6 +2590,8 @@ void MultibodyProvider::record_members_and_ropes(const State& before, const Stat
                 published.lag_ratio = stable.lag_ratio;
                 published.lag_omega_h = stable.lag_omega_h;
                 published.lag_factor = stable.lag_factor;
+                published.rotational_inverse_inertia = stable.rotational_inverse_inertia;
+                published.travel = stable.travel;
                 double& largest = at(outputs_.members, pair.output.member).carried_deflection;
                 largest = std::max(largest, std::abs(pair.output.deflection));
             }
@@ -2193,7 +2679,8 @@ double MultibodyProvider::drive_omega_squared(Eigen::Index body, Eigen::Index do
 // state.
 void MultibodyProvider::record_scheme_decay(const State& after, double h) {
     const double g = model_.gravity.norm();
-    const Kinematics kin = kinematics(after.q, after.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(after.q, after.v, false);
+    const Kinematics& kin = *entry->kin;
     for (Eigen::Index r = 0; r < count(outputs_.ropes.size()); ++r) {
         RopeOutput& out = at(outputs_.ropes, r);
         double length = 0.0;
@@ -2208,8 +2695,13 @@ void MultibodyProvider::record_scheme_decay(const State& after, double h) {
     if (model_.transmissions.empty() && !driven) {
         return;
     }
-    const Eigen::MatrixXd inertia = mass_matrix(kin);
-    const Eigen::LLT<Eigen::MatrixXd> mass(inertia);
+    const Eigen::MatrixXd& inertia = entry_mass(*entry);
+    if (!scheme_llt_.has_value() || !detail::bitwise_equal(inertia, scheme_mass_)) {
+        scheme_mass_.resize(0, 0);
+        scheme_llt_.emplace(inertia);
+        scheme_mass_ = inertia;
+    }
+    const Eigen::LLT<Eigen::MatrixXd>& mass = *scheme_llt_;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()) && driven; ++i) {
         JointOutput& joint = at(outputs_.joints, i);
         const Eigen::Index ov = at(v_offset_, i);
@@ -2250,7 +2742,8 @@ std::vector<RopeOutput> MultibodyProvider::rope_states(const Eigen::VectorXd& q,
     if (q.size() != nq_ || v.size() != nv_) {
         throw InvalidModelError(0.0, "rope state needs q and v of the model's sizes");
     }
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<RopeOutput> out;
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         RopeOutput rope;
@@ -2315,6 +2808,7 @@ void MultibodyProvider::check_constraint_change(Eigen::Index constraint) const {
 void MultibodyProvider::disable_constraint(Eigen::Index constraint) {
     check_constraint_change(constraint);
     at(constraint_enabled_, constraint) = 0;
+    kinematics_memo_.entries.clear();
     pending_events_.push_back(change_event(ModelChange::ConstraintDisabled, constraint, -1, 0.0, outputs_.time));
 }
 
@@ -2333,6 +2827,7 @@ ModelChangeEvent MultibodyProvider::release_load(LoadSource source, Eigen::Index
     if (source == LoadSource::Constraint) {
         check_constraint_change(target);
         at(constraint_enabled_, target) = 0;
+        kinematics_memo_.entries.clear();
     } else if (source == LoadSource::Payload) {
         index = release_payload(target);
     } else {
@@ -2375,6 +2870,105 @@ void MultibodyProvider::set_rope_rest_length(Eigen::Index rope, double length) {
     changed.rest_length = length;
     validate_rope_parameters(changed, rope);
     at(rope_rest_, rope) = length;
+}
+
+// ===== Air drag ==========================================================
+
+// ENG-053; the law, the frozen-magnitude form and the rope lumping are derived in drag.hpp.
+void MultibodyProvider::validate_drag_model() const {
+    const double rho = model_.air_density;
+    if (!std::isfinite(rho) || rho < 0.0) {
+        throw InvalidModelError(0.0, "air density must be finite and not negative (ENG-053)");
+    }
+    if (!model_.wind.allFinite()) {
+        throw InvalidModelError(0.0, "wind is not finite");
+    }
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Body& body = at(model_.bodies, i);
+        validate_drag(body.drag, body_label(i) + body.name);
+    }
+    const std::vector<std::string> owners = drag_owners();
+    if (!owners.empty() && !(rho > 0.0)) {
+        throw InvalidModelError(0.0, owners.front() + " has drag data but the model states no air density (ENG-053)");
+    }
+}
+
+std::vector<std::string> MultibodyProvider::drag_owners() const {
+    std::vector<std::string> out;
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        if (at(model_.bodies, i).drag.shape != DragShape::None) {
+            out.push_back(body_label(i) + at(model_.bodies, i).name);
+        }
+    }
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        if (at(model_.ropes, r).drag_coefficient > 0.0) {
+            out.push_back("rope " + std::to_string(r));
+        }
+    }
+    return out;
+}
+
+void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const {
+    drag_cache_.clear();
+    const double rho = model_.air_density;
+    if (!(rho > 0.0)) {
+        return;
+    }
+    const Eigen::Vector3d& wind = model_.wind;
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Body& body = at(model_.bodies, i);
+        if (body.drag.shape == DragShape::None) {
+            continue;
+        }
+        const Transform& x = at(kin.world, i);
+        const Eigen::Vector3d point = world_point(x, body.com);
+        const Eigen::MatrixXd j = point_jacobian(kin, i, point);
+        const Eigen::Vector3d relative = (j * v) - wind;
+        const double speed = relative.norm();
+        if (!(speed > 0.0)) {
+            continue;
+        }
+        const Eigen::Vector3d direction = body.drag.orientation.conjugate() * (x.rotation * (relative / speed));
+        const double k = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
+        terms.force -= k * (j.transpose() * relative);
+        terms.damping += k * (j.transpose() * j);
+        drag_cache_.push_back(DragRecord{i, point, -k * relative});
+    }
+    const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const Rope& rope = at(model_.ropes, r);
+        if (!(rope.drag_coefficient > 0.0)) {
+            continue;
+        }
+        const std::vector<RopePoint> points = rope_points(kin, r, true);
+        const double l = at(rope_rest_, r) / rope.segments;
+        for (Eigen::Index s = 0; s < rope.segments; ++s) {
+            if (s == rope.segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
+            }
+            const RopePoint& a = at(points, s);
+            const RopePoint& b = at(points, s + 1);
+            Eigen::Vector3d n = b.position - a.position;
+            if (n.norm() > 0.0) {
+                n.normalize();
+            }
+            const Eigen::Matrix3d across = identity - (n * n.transpose());
+            const Eigen::Vector3d relative = across * ((0.5 * (a.velocity + b.velocity)) - wind);
+            const double speed = relative.norm();
+            if (!(speed > 0.0)) {
+                continue;
+            }
+            const double k = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
+            const Eigen::MatrixXd mid = 0.5 * (a.jacobian + b.jacobian);
+            terms.force -= k * (mid.transpose() * relative);
+            terms.damping += k * (mid.transpose() * across * mid);
+            for (const RopePoint* end : {&a, &b}) {
+                if (end->body >= 0) {
+                    drag_cache_.push_back(DragRecord{end->body, end->position, -0.5 * k * relative});
+                }
+            }
+        }
+    }
 }
 
 // ===== Inputs and outputs ================================================
@@ -2489,7 +3083,8 @@ std::vector<TransmissionOutput> MultibodyProvider::transmission_states(const Eig
 }
 
 std::vector<BodyOutput> MultibodyProvider::body_states(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const {
-    const Kinematics kin = kinematics(q, v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<BodyOutput> out;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
         const Transform& x = at(kin.world, i);
@@ -2507,47 +3102,112 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     const State before = state;
     StepHealth health;
     int passes = 0;
-    try {
-        prepare_carried(before, integrator.config().h);
-        carried_momentum_active_ = config_.carried_momentum && config_.carried_added_mass && carried_has_previous_;
-        carried_step_ = integrator.config().h;
-        rope_set_ = rope_length_set(before.q, before.v);
-        rope_set_active_ = true;
+    const Eigen::Index transmissions = count(model_.transmissions.size());
+    const double h = integrator.config().h;
+    loss_torque_.assign(model_.transmissions.size(), LossTorque{});
+    std::vector<std::uint8_t> efficiency_damped(model_.transmissions.size(), 0);
+    std::vector<double> start_lossless(model_.transmissions.size(), 0.0);
+    // The rope's taut set settles within each solve of the step (rope.hpp); the efficiency re-solve (ENG-056,
+    // transmission.hpp (iv)) is one more such solve, from the same start, with the set the first one settled on.
+    const auto settle = [&]() {
+        int count_passes = 0;
         bool settled = false;
         while (!settled) {
             state = before;
             health = integrator.step(*this, state);
-            ++passes;
+            ++count_passes;
             std::vector<std::vector<std::uint8_t>> end = rope_length_set(state.q, state.v);
             settled = end == rope_set_;
-            if (!settled && passes >= config_.iteration_cap) {
+            if (!settled && count_passes >= config_.iteration_cap) {
                 throw SolverNonConvergenceError(before.t, "rope segments' taut set did not settle within " +
                                                               std::to_string(config_.iteration_cap) + " passes");
             }
             rope_set_ = std::move(end);
         }
+        return count_passes;
+    };
+    try {
+        prepare_carried(before, h);
+        carried_momentum_active_ = config_.carried_momentum && config_.carried_added_mass && carried_has_previous_;
+        carried_step_ = h;
+        for (Eigen::Index i = 0; i < transmissions; ++i) {
+            const TransmissionCoupling start = coupling(i, before.q, before.v);
+            if (start.output.in_contact && start.shaft_damping > 0.0) {
+                at(efficiency_damped, i) = 1;
+            }
+            at(start_lossless, i) = -start.n * start.output.force;
+        }
+        rope_set_ = rope_length_set(before.q, before.v);
+        rope_set_active_ = true;
+        passes = settle();
+        bool resolve = false;
+        for (Eigen::Index i = 0; i < transmissions; ++i) {
+            if (at(efficiency_damped, i) == 0) {
+                continue;
+            }
+            const Transmission& t = at(model_.transmissions, i);
+            const Eigen::Index in_v = at(v_offset_, t.input_body);
+            const double end_rate = state.v[in_v];
+            const double ratio =
+                std::abs(end_rate) / std::max(std::abs(before.v[in_v]), config_.friction_slip_threshold);
+            if (std::abs(end_rate) < config_.friction_slip_threshold ||
+                std::abs(ratio - 1.0) <= efficiency_ratio_band) {
+                continue;
+            }
+            double sign = 1.0;
+            if (end_rate < 0.0) {
+                sign = -1.0;
+            }
+            const double loss = efficiency_loss(t, at(start_lossless, i), sign);
+            if (loss > 0.0) {
+                at(loss_torque_, i) = LossTorque{true, sign, loss};
+                resolve = true;
+            }
+        }
+        if (resolve) {
+            passes += settle();
+        }
     } catch (...) {
         state = before;
         carried_momentum_active_ = false;
         rope_set_active_ = false;
+        loss_torque_.assign(model_.transmissions.size(), LossTorque{});
         clear_inputs();
         throw;
     }
-    std::vector<std::uint8_t> efficiency_damped(model_.transmissions.size(), 0);
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
-        const TransmissionCoupling start = coupling(i, before.q, before.v);
-        if (start.output.in_contact && start.shaft_damping > 0.0) {
-            at(efficiency_damped, i) = 1;
-        }
+    std::vector<double> realised(model_.transmissions.size(), 1.0);
+    for (Eigen::Index r = 0; r < count(loss_impulse_.size()); ++r) {
+        const LossRow& row = at(loss_rows_, r);
+        at(realised, row.transmission) = 1.0 - at(loss_impulse_, r) / (row.loss * h);
     }
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+    for (Eigen::Index i = 0; i < transmissions; ++i) {
         const Transmission& t = at(model_.transmissions, i);
         const Eigen::Index in_q = at(q_offset_, t.input_body);
         at(slip_offset_, i) += at(slip_, i) * output_per_input(t) * (state.q[in_q] - before.q[in_q]);
     }
-    record_outputs(before, state, integrator.config().h);
+    record_outputs(before, state, h);
     outputs_.transmissions = transmission_states(state.q, state.v);
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+    for (Eigen::Index i = 0; i < transmissions; ++i) {
+        if (at(loss_torque_, i).active) {
+            TransmissionOutput& out = at(outputs_.transmissions, i);
+            out.efficiency_damping_ratio = at(realised, i);
+            const LossTorque& loss = at(loss_torque_, i);
+            const double start_force = at(start_lossless, i) / -output_per_input(at(model_.transmissions, i));
+            const double rate = std::abs(state.v[at(v_offset_, at(model_.transmissions, i).input_body)]);
+            out.efficiency_loss_energy = at(realised, i) * loss.loss * h * rate;
+            const Transmission& t = at(model_.transmissions, i);
+            const double change = std::abs(out.force - start_force);
+            const double widest = std::max(1.0 / t.efficiency - 1.0, 1.0 - t.back_efficiency);
+            const double n = std::abs(output_per_input(t));
+            if (at(realised, i) <= 0.0) {
+                out.efficiency_loss_error = widest * n * (std::abs(start_force) + change) * rate * h;
+            } else if (out.force * start_force < 0.0) {
+                out.efficiency_loss_error = widest * n * change * rate * h;
+            } else {
+                out.efficiency_loss_error = loss.loss * change / std::abs(start_force) * rate * h;
+            }
+            continue;
+        }
         if (at(efficiency_damped, i) == 0) {
             continue;
         }
@@ -2555,12 +3215,12 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         const double start_rate = std::max(std::abs(before.v[in_v]), config_.friction_slip_threshold);
         at(outputs_.transmissions, i).efficiency_damping_ratio = std::abs(state.v[in_v]) / start_rate;
     }
+    loss_torque_.assign(model_.transmissions.size(), LossTorque{});
     for (Eigen::Index r = 0; r < count(lock_impulse_.size()); ++r) {
         const LockRow& row = at(lock_rows_, r);
-        at(outputs_.transmissions, row.transmission).lock_torque =
-            row.sign * at(lock_impulse_, r) / integrator.config().h;
+        at(outputs_.transmissions, row.transmission).lock_torque = row.sign * at(lock_impulse_, r) / h;
     }
-    record_members_and_ropes(before, state, integrator.config().h);
+    record_members_and_ropes(before, state, h);
     rope_set_active_ = false;
     outputs_.rope_passes = passes;
     ++step_index_;
@@ -2577,10 +3237,11 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
 }
 
 void MultibodyProvider::record_outputs(const State& before, const State& after, double h) {
-    const Kinematics kin = kinematics(before.q, before.v);
+    const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
+    const Kinematics& kin = *entry->kin;
     std::vector<Vector6d> external = applied_body_wrenches(kin);
     outputs_.constraints.clear();
-    const std::vector<ConstraintRows> rows = all_rows(kin);
+    const std::vector<ConstraintRows>& rows = entry_rows(*entry);
     for (Eigen::Index c = 0; c < count(rows.size()); ++c) {
         const LoopConstraint& lc = at(model_.constraints, c);
         const ConstraintRows& r = at(rows, c);
@@ -2612,6 +3273,9 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
             at(external, c.body_b) += to_body(at(kin.world, c.body_b), c.point, Eigen::Vector3d::Zero(), -c.force);
         }
     }
+    for (const DragRecord& d : drag_cache_) {
+        at(external, d.body) += to_body(at(kin.world, d.body), d.point, Eigen::Vector3d::Zero(), d.force);
+    }
     for (std::size_t i = 0; i < payload_cache_.size(); ++i) {
         const PayloadOutput& p = payload_cache_[i];
         const Vector6d& w = attachment_wrench_[i];
@@ -2623,10 +3287,18 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
     }
     Vector6d base = Vector6d::Zero();
     base.tail<3>() = -model_.gravity;
-    const Eigen::VectorXd qdd = (after.v - before.v) / h;
+    Eigen::VectorXd qdd = (after.v - before.v) / h;
+    if (free_split_ && free_carry_.size() == nv_) {
+        qdd = ((after.v - free_carry_) - before.v) / h;
+    }
     add_carried_inertia_wrenches(kin, qdd, before.v, h, external);
     std::vector<Vector6d> forces;
     static_cast<void>(inverse_dynamics(kin, qdd, base, external, true, forces));
+    if (free_split_) {
+        for (const FreeTransport& record : free_transport_) {
+            at(forces, record.body) -= record.force;
+        }
+    }
     outputs_.joints.clear();
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
         const Transform& x = at(kin.world, i);
@@ -2704,8 +3376,34 @@ void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
     b.inertia *= total / b.mass;
     b.mass = total;
     at(inertia_, body) = spatial::inertia(b.mass, b.com, b.inertia);
+    kinematics_memo_.entries.clear();
     pending_events_.push_back({ModelChange::PayloadMass, body, -1, mass, 0.0, outputs_.time});
 }
+
+namespace {
+
+bool symmetric_tensor(const Eigen::Matrix3d& m) {
+    return m.allFinite() && (m - m.transpose()).cwiseAbs().maxCoeff() <= 1e-12 * std::max(1.0, m.cwiseAbs().maxCoeff());
+}
+
+void check_gains(const WeldGains& gains) {
+    if (!std::isfinite(gains.stiffness) || !(gains.stiffness > 0.0) || !std::isfinite(gains.damping) ||
+        !(gains.damping >= 0.0)) {
+        throw InvalidModelError(0.0, "weld gains need finite stiffness > 0 and damping >= 0");
+    }
+    if (!symmetric_tensor(gains.rotational_stiffness) || !symmetric_tensor(gains.rotational_damping)) {
+        throw InvalidModelError(0.0, "weld gains need finite symmetric rotational tensors");
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> k(gains.rotational_stiffness, Eigen::EigenvaluesOnly);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> c(gains.rotational_damping, Eigen::EigenvaluesOnly);
+    if (!(k.eigenvalues().minCoeff() > 0.0) || !(c.eigenvalues().minCoeff() >= 0.0)) {
+        throw InvalidModelError(0.0,
+                                "weld gains need a positive definite rotational stiffness and a positive "
+                                "semidefinite rotational damping");
+    }
+}
+
+}  // namespace
 
 void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, bool attached,
                                        const Eigen::VectorXd& q, double frequency) {
@@ -2754,6 +3452,17 @@ void MultibodyProvider::set_attachment(Eigen::Index body, Eigen::Index carrier, 
     attachments_.push_back(a);
 }
 
+void MultibodyProvider::set_weld_gains(Eigen::Index body, const WeldGains& gains) {
+    check_gains(gains);
+    for (WeldAttachment& existing : attachments_) {
+        if (existing.body == body && existing.attached) {
+            existing.gains = gains;
+            return;
+        }
+    }
+    throw InvalidModelError(0.0, body_label(body) + "has no held weld to give gains");
+}
+
 const std::vector<WeldAttachment>& MultibodyProvider::attachments() const noexcept { return attachments_; }
 
 Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
@@ -2765,5 +3474,204 @@ Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
     }
     throw InvalidModelError(0.0, body_label(body) + "has no weld to release");
 }
+
+
+// ===== Second-order tier hooks ===========================================
+
+// The tier's predictor evaluation (ADR 0017, Smooth solve): the caches the step's outputs read (contacts, payloads,
+// welds, lock and stop rows) stay as the start-of-step evaluate left them.
+void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                        DynamicsTerms& terms) const {
+    std::vector<ContactOutput> contacts = contact_cache_;
+    std::vector<PayloadOutput> payloads = payload_cache_;
+    std::vector<spatial::Vector6d> wrenches = attachment_wrench_;
+    std::vector<Eigen::Vector3d> points = attachment_point_;
+    std::vector<LockRow> locks = lock_rows_;
+    std::vector<LossRow> losses = loss_rows_;
+    try {
+        evaluate(t, q, v, terms);
+    } catch (...) {
+        contact_cache_ = std::move(contacts);
+        payload_cache_ = std::move(payloads);
+        attachment_wrench_ = std::move(wrenches);
+        attachment_point_ = std::move(points);
+        lock_rows_ = std::move(locks);
+        loss_rows_ = std::move(losses);
+        throw;
+    }
+    contact_cache_ = std::move(contacts);
+    payload_cache_ = std::move(payloads);
+    attachment_wrench_ = std::move(wrenches);
+    attachment_point_ = std::move(points);
+    lock_rows_ = std::move(locks);
+    loss_rows_ = std::move(losses);
+    terms.stiffness.resize(0, 0);
+    terms.damping.resize(0, 0);
+}
+
+// Rows that are identically zero (a point row normal to a planar mechanism, a disabled constraint) carry no
+// multiplier and would only make the Schur complement singular, so they are left out.
+void MultibodyProvider::bilateral_rows(double /*t*/, const Eigen::VectorXd& q, BilateralRows& rows) const {
+    rows.keys.clear();
+    const Eigen::Index constraints = count(model_.constraints.size());
+    if (constraints == 0) {
+        rows.jacobian.resize(0, nv_);
+        rows.residual.resize(0);
+        return;
+    }
+    const Kinematics kin = kinematics(q, Eigen::VectorXd::Zero(nv_));
+    std::vector<ConstraintRows> all;
+    Eigen::Index total = 0;
+    for (Eigen::Index c = 0; c < constraints; ++c) {
+        if (at(constraint_enabled_, c) == 0) {
+            all.emplace_back();
+            continue;
+        }
+        all.push_back(constraint_rows(kin, c));
+        total += all.back().jacobian.rows();
+    }
+    rows.jacobian.resize(total, nv_);
+    rows.residual.resize(total);
+    Eigen::Index next = 0;
+    for (Eigen::Index c = 0; c < constraints; ++c) {
+        const ConstraintRows& r = at(all, c);
+        for (Eigen::Index k = 0; k < r.jacobian.rows(); ++k) {
+            if ((r.jacobian.row(k).array() == 0.0).all()) {
+                continue;
+            }
+            rows.jacobian.row(next) = r.jacobian.row(k);
+            rows.residual[next] = r.error.residual[k];
+            rows.keys.push_back((16 * c) + k);
+            ++next;
+        }
+    }
+    rows.jacobian.conservativeResize(next, nv_);
+    rows.residual.conservativeResize(next);
+}
+
+std::vector<std::string> MultibodyProvider::unilateral_elements() const {
+    std::vector<std::string> out;
+    const std::vector<Geometry>& geometries = contact_model_.geometries;
+    for (std::size_t i = 0; i < geometries.size(); ++i) {
+        for (std::size_t j = i + 1; j < geometries.size(); ++j) {
+            const Geometry& ga = geometries[i];
+            const Geometry& gb = geometries[j];
+            if (ga.body == gb.body || excluded(contact_model_, ga.body, gb.body)) {
+                continue;
+            }
+            out.push_back("contact pair of geometry " + std::to_string(i) + " (body " + std::to_string(ga.body) +
+                          ") and geometry " + std::to_string(j) + " (body " + std::to_string(gb.body) + ")");
+        }
+    }
+    for (const LimitRow& row : limits_) {
+        std::string side = "upper";
+        if (row.sign > 0.0) {
+            side = "lower";
+        }
+        out.push_back("joint limit (" + side + ") of " + body_label(row.body) + at(model_.bodies, row.body).name);
+    }
+    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+        const Transmission& t = at(model_.transmissions, i);
+        if (t.self_locking) {
+            out.push_back("self-locking lock row of transmission " + std::to_string(i));
+        }
+        if (t.efficiency < 1.0 || t.back_efficiency < 1.0) {
+            out.push_back("efficiency loss of transmission " + std::to_string(i) + " (efficiency below one)");
+        }
+    }
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        out.push_back("rope " + std::to_string(r) + " (taut-set transitions)");
+    }
+    for (const std::string& owner : drag_owners()) {
+        out.push_back("air drag of " + owner);
+    }
+    for (const CarriedJoint& joint : carried_) {
+        out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
+                      at(model_.bodies, joint.body).name + "; lag and momentum form not re-derived for the tier)");
+    }
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        const Eigen::Index ov = at(v_offset_, i);
+        const Eigen::Index dofs = at(model_.bodies, i).joint.friction.size();
+        if (dofs > 0 && (friction_.segment(ov, dofs).array() > 0.0).any()) {
+            out.push_back("joint friction of " + body_label(i) + at(model_.bodies, i).name +
+                          " (stick-slip transition at the slip speed)");
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// V(phi) = I + (1 - cos a) / a^2 phi^ + (a - sin a) / a^3 phi^2, a = |phi|, the left Jacobian of SO(3): the
+// translation of the SE(3) exponential is V(phi) rho. Below a = 1e-2 the coefficients are their series through a^4;
+// the first dropped terms, a^6 / 40320 and a^6 / 362880, are at most 2.5e-17, under double rounding, while the
+// closed forms there lose about eps / a^2 (2e-12 relative) to cancellation.
+Eigen::Matrix3d left_jacobian(const Eigen::Vector3d& phi) {
+    const double a = phi.norm();
+    const double a2 = a * a;
+    double first = 0.0;
+    double second = 0.0;
+    if (a < 1e-2) {
+        first = 0.5 - (a2 / 24.0) + (a2 * a2 / 720.0);
+        second = (1.0 / 6.0) - (a2 / 120.0) + (a2 * a2 / 5040.0);
+    } else {
+        first = (1.0 - std::cos(a)) / a2;
+        second = (a - std::sin(a)) / (a2 * a);
+    }
+    const Eigen::Matrix3d hat = spatial::skew(phi);
+    return Eigen::Matrix3d::Identity() + (first * hat) + (second * (hat * hat));
+}
+
+}  // namespace
+
+// The default tier's integrate_positions moves a Free com along the end rotation R_{n+1} for the whole step (ENG-011),
+// first order in the rotation within the step for a constant body twist; on the tier that error is h^2 omega x v / 2
+// per step, secular (brief M4-E12a2). The exponential
+// map of the body twist increment (omega, v) h is exact for a constant body twist.
+Eigen::VectorXd MultibodyProvider::integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                               double h) const {
+    Eigen::VectorXd out = integrate_positions(q, v, h);
+    for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
+        if (at(model_.bodies, i).joint.type != JointType::Free) {
+            continue;
+        }
+        const Eigen::Index oq = at(q_offset_, i);
+        const Eigen::Index ov = at(v_offset_, i);
+        const Eigen::Matrix3d r = quaternion_at(q, oq + 3).toRotationMatrix();
+        out.segment<3>(oq) =
+            q.segment<3>(oq) + (r * (left_jacobian(h * v.segment<3>(ov)) * (h * v.segment<3>(ov + 3))));
+    }
+    return out;
+}
+
+void MultibodyProvider::record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda,
+                                           double h) const {
+    impulse_.clear();
+    for (const LoopConstraint& c : model_.constraints) {
+        Eigen::Index size = 3;
+        if (c.type == ConstraintType::Hinge) {
+            size = 5;
+        }
+        impulse_.emplace_back(Eigen::VectorXd::Zero(size));
+    }
+    for (std::size_t i = 0; i < rows.keys.size(); ++i) {
+        const std::int64_t key = rows.keys[i];
+        at(impulse_, key / 16)[key % 16] = -lambda[static_cast<Eigen::Index>(i)] * h;
+    }
+    limit_impulse_.assign(limits_.size(), 0.0);
+    lock_impulse_.assign(lock_rows_.size(), 0.0);
+    loss_impulse_.assign(loss_rows_.size(), 0.0);
+}
+
+bool MultibodyProvider::static_start_applied(const State& state) const {
+    if (!static_start_state_.has_value()) {
+        return false;
+    }
+    const State& marked = *static_start_state_;
+    return state.t == marked.t && state.q.size() == marked.q.size() && state.v.size() == marked.v.size() &&
+           (state.q.array() == marked.q.array()).all() && (state.v.array() == 0.0).all();
+}
+
+void MultibodyProvider::mark_static_start(const State& state) { static_start_state_ = state; }
 
 }  // namespace mechsim::engine

@@ -15,6 +15,7 @@ One subpackage per module (R-14, ADR 0005). Python 3.12, uv, ruff, mypy strict (
 | `scoring/` | Pass criteria, suite reports, regression diffs | SCO |
 | `facade/` | Facade service and protocol (ADR 0006) | FAC |
 | `viewer/` | Replay and event timeline, served through `facade/` | VIE |
+| `textfiles.py` | `write_fresh(path, text)` (LF on every platform, CRLF in `text` turned to LF), `write_back(path, text)` (the existing file's endings, `newline_style`: its first line's; LF when absent), `lf_text`; every text write goes through these or passes `newline` (round 6 ruling 18; scan `tests/invariant/test_line_ending_writers.py`) | INV-021 |
 | `schema_base.py` | `StrictModel` (extra forbid, strict) every data-file model derives from; `format_errors` (one line per validation error) | INV |
 
 Physics adapters: everything under `physics/`. Only the neutral model crosses into an adapter (invariant 5).
@@ -38,7 +39,7 @@ Checked by the invariant tier's import-boundary test.
 - Signal names dotted `instance.signal`, unique per design; operator messages use requirements doc labels verbatim (D2).
 - One integer seed per run; SeedSequence spawns one child generator per module instance in fixed order (D1).
 - HDF5 archives record design file, test case, seed, mode, git hashes (L8).
-- CLI (`cli.py`, console script `mechsim` -> `cli:main_exit`): argparse, commands validate, run, suite (a suite file or a case folder; `--report <path>`, `--write-baseline <path>`), replay (L9);
+- CLI (`cli.py`, console script `mechsim` -> `cli:main_exit`): argparse, commands validate, run, suite (a suite file or a case folder; `--report <path>`, `--write-baseline <path>`), replay (L9), serve, import-urdf, fea-import (FAC-021, FAC-022; paths under `--files-root`, default the current folder);
   `run`/`suite` take `--set name=value`, `--out`, `--design <designs>/<name>/design.yaml`. Exit 0 passed (or all
   files valid), 1 a criterion failed (or a file invalid), 2 error: run error, case not run, unknown file kind, missing
   path, usage error, or no driver wired. `default_services()` wires `testing.core_driver` (unwired if the extension is
@@ -63,6 +64,7 @@ Checked by the invariant tier's import-boundary test.
 
 | Section | File | Line |
 |---|---|---|
-| validate | cli.py | 39 |
-| run, suite, replay | cli.py | 64 |
-| serve | cli.py | 127 |
+| validate | cli.py | 40 |
+| run, suite, replay | cli.py | 65 |
+| imports | cli.py | 128 |
+| serve | cli.py | 155 |

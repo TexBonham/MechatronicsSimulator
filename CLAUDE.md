@@ -33,10 +33,11 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 | Physics step | 1 ms default, run configuration | Native adapter; own engine per ADR 0013 | P2, ENG-002 |
 | Control tick | 1 kHz, equal to physics step | Gantry default, data not code; unequal rates supported | C4 |
 | Design-load rule | Rated load + 15% (hoist, trolley) | Gantry example; rule is per design | Requirements, Physics |
-| Rated load | not set | Gantry; owed by gantry team | Rulings, still open |
+| Rated load | 10 lb = 4.536 kg; overload limit 5.216 kg | Gantry (gantry team 2026-11-11) | `docs/gantry-team-inputs.md` |
 | Position accuracy | 1 cm | Gantry (G2, G3) | Requirements |
-| Deflection target | 1 cm; static or dynamic not set | Gantry (G15) | Decisions row 17 |
-| Min safety factor, G12 limits | not set | Gantry; owed by gantry team | ADR 0009 |
+| Deflection target | 1 cm; static, dynamic reported (planning default) | Gantry (G15) | Decisions row 17 |
+| Min safety factor | 1.5, in the design | Gantry (gantry team 2026-11-11) | ADR 0009 |
+| G12 limits | 0.1 rad swing, 5 s settle into 0.01 rad; placeholders | Gantry; owed by gantry team | `docs/gantry-team-inputs.md` |
 | Python | 3.12 floor | All | L1 |
 | C++ | C++20 | `core/` | R-04 |
 | Firmware C | C11 | `firmware/` | C1 |
@@ -45,7 +46,7 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 
 ```
 core/            C++ core runtime, one library, own CMake tree
-  engine/ kernel/ signals/ controller/ physics/ (adapter: native/; MuJoCo retired, ADR 0004) bindings/ viewer_debug/
+  engine/ kernel/ signals/ controller/ integrity/ physics/ (adapter: native/; MuJoCo retired, ADR 0004) bindings/ viewer_debug/
 mechsim/         Python package, one subpackage per module
   library/ materials/ design/ builder/ physics/ testing/ record/ integrity/ scoring/ facade/ viewer/
 board_interface/ C header firmware writes against
@@ -75,7 +76,7 @@ docs/            adr/ spec/ rulings/ queue.md cost-log.md
 | Agent | `.claude/agents/<name>.md`, Agents table below | First run logged, reference size recorded |
 | Tolerance | `docs/spec/<module>.md` only (T4) | Reviewed spec edit; never edit the test alone |
 | Run the suite | `uv run pytest` | All tiers green, stubs xfail |
-| Run the C++ build | Iterate: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`; before a landing: `debug-sanitize` with `-LE reference` (the reference label runs at the gate and in CI, W-08); shared builds through `tools/locked_build.sh` (`-L reference` = reference tier; `run` takes the lock for the extension sync only) | Clean, green |
+| Run the C++ build | Iterate: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`; before a landing: `debug-sanitize` with `-LE reference` (the reference label runs at the gate and in CI, W-08); shared builds through `tools/locked_build.sh` (`-L reference` = reference tier; `run` takes the lock for the extension sync only); in a cloud session build and run filtered tests only, the full verification is the three workflows green on the pushed head (W-09) | Clean, green |
 
 ## Test conventions
 
@@ -102,6 +103,12 @@ C11, fixed-width types. Application code includes nothing outside `board_interfa
 ## Agents and dispatch
 
 Measured on the spike and phase 1 (2026-11-03) and round 4 (2026-11-11, marked per row). Supersedes the global dispatch defaults (override rule).
+Round 5 (150 runs, 19.9M; rows in `docs/cost-log-archive.md`): module-writer brief median 231K (84K-364K, 55 runs), fix round
+on resume median 50K, Fable stage review median 128K (65K-183K), re-review median 50K, invariant audit median 30K; about
+360K per writer brief all in.
+Round 6 (159 runs, 22.7M; rows in the archive): module-writer brief median 255K (140K-448K, 39 runs), fix round on
+resume median 40K, Fable stage review median 186K (134K-266K; engine reviews rebuilding oracles 200K-270K),
+re-review median 44K, Sonnet invariant audit median 36K, Opus gate audit 105K (whole-round diff).
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -126,12 +133,13 @@ Detail: `docs/milestones.md`.
 
 | Phase | Content |
 |---|---|
-| M2 | Gantry milestone 2 on the real stack (round 4 closed); gate pending owner review 2026-11-11 |
-| M3-M5 | Requirements doc milestone plan |
+| M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
+| M4 | In flight over two rounds: round 6 (`round/06-milestone-4`) physics, CAD, FEA, integrity; round 7 serial buses, anti-sway, emulated mode; plan `docs/briefs/round-06/plan.md` |
+| M5 | Requirements doc milestone plan |
 
 ## Decisions
 
-Decisions log rows 1-51 in the architecture doc; ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-51 at the round 5 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 
@@ -139,5 +147,5 @@ Decisions log rows 1-51 in the architecture doc; ADRs in `docs/adr/`. A new deci
 |---|---|---|
 | designs and runs | web/app.js | 61 |
 | replay | web/app.js | 125 |
-| probes | web/app.js | 350 |
-| wiring | web/app.js | 381 |
+| probes | web/app.js | 358 |
+| wiring | web/app.js | 389 |

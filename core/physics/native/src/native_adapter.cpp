@@ -8,9 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <iomanip>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +21,7 @@
 
 #include "json.hpp"
 #include "mechsim/engine/contact.hpp"
+#include "mechsim/engine/drag.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/integrator.hpp"
@@ -27,6 +31,7 @@
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "mechsim/engine/state.hpp"
+#include "mechsim/engine/static_start.hpp"
 #include "mechsim/engine/step_config.hpp"
 #include "mechsim/engine/transmission.hpp"
 
@@ -39,7 +44,7 @@ using kernel::AdapterError;
 // Mirrored by mechsim/physics/native/translate.py SUPPORTED_ELEMENTS (tests/unit/test_native_translation.py checks).
 namespace {
 
-constexpr std::array<std::string_view, 21> supported_kinds{
+constexpr std::array<std::string_view, 22> supported_kinds{
     "body",
     "joint.revolute",
     "joint.prismatic",
@@ -61,6 +66,7 @@ constexpr std::array<std::string_view, 21> supported_kinds{
     "transmission.lead_screw",
     "transmission.gear_pair",
     "rope",
+    "drag",
 };
 // ===== End supported elements ===========================================
 
@@ -151,6 +157,43 @@ eng::BeamEnds beam_ends(const std::string& name) {
         return eng::BeamEnds::Clamped;
     }
     throw json::ParseError("member ends '" + name + "': unknown");
+}
+
+Eigen::Matrix3d matrix3(const json::Value& value, const std::string& what) {
+    const Eigen::VectorXd numbers = vecx(value, what);
+    if (numbers.size() != 9) {
+        throw json::ParseError(what + " takes 9 numbers, row major");
+    }
+    Eigen::Matrix3d m;
+    for (Eigen::Index r = 0; r < 3; ++r) {
+        for (Eigen::Index c = 0; c < 3; ++c) {
+            m(r, c) = numbers[(r * 3) + c];
+        }
+    }
+    return m;
+}
+
+// A breakable fastening's weld (INT-030): explicit gains written by the build, rotational tensors in the held body's
+// frame; frequency is the one the gains were computed with (the weld's own frequency is then unused by the engine).
+struct WeldEntry {
+    double frequency = eng::WeldAttachment::default_frequency;
+    std::optional<eng::WeldGains> gains;
+};
+
+WeldEntry weld_entry(const json::Value& payload) {
+    WeldEntry entry;
+    if (!payload.has("weld")) {
+        return entry;
+    }
+    const json::Value& w = payload.at("weld");
+    entry.frequency = w.at("frequency").number("payload weld frequency");
+    eng::WeldGains gains;
+    gains.stiffness = w.at("stiffness").number("payload weld stiffness");
+    gains.damping = w.at("damping").number("payload weld damping");
+    gains.rotational_stiffness = matrix3(w.at("rotational_stiffness"), "payload weld rotational_stiffness");
+    gains.rotational_damping = matrix3(w.at("rotational_damping"), "payload weld rotational_damping");
+    entry.gains = gains;
+    return entry;
 }
 
 eng::ContactParameters contact_parameters(const json::Value& value) {
@@ -286,6 +329,14 @@ public:
         return inner_.solve_constraints(t, h, q, system, v);
     }
 
+    // system reaches here unmodified (evaluate adds the extras before the integrator forms it), so the integrator's
+    // LU is the factorisation the inner solve would compute itself (brief M4-P2c).
+    int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                                   const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                   Eigen::VectorXd& v) const override {
+        return inner_.solve_constraints_factored(t, h, q, system, factor, v);
+    }
+
     double project(Eigen::VectorXd& q, Eigen::VectorXd& v) const override { return inner_.project(q, v); }
 
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override {
@@ -341,7 +392,7 @@ struct NativeAdapter::Engine {
     std::vector<Eigen::Index> shaft_of;          // per neutral body: its transmission when it is a shaft, else -1
     std::vector<std::pair<Eigen::Index, Eigen::Index>> springs;  // (v DOF, -1) or (member, node), spring order
     std::vector<Eigen::Index> payload_bodies;
-    std::vector<std::pair<Eigen::Index, std::size_t>> rope_payloads;  // (free body under world, rope ending at it)
+    std::vector<std::pair<Eigen::Index, std::vector<std::size_t>>> rope_payloads;  // (named payload, its ropes)
     std::vector<Eigen::Index> neutral_dof_to_engine;  // neutral velocity DOF -> engine velocity DOF
     std::vector<kernel::JointDrive> drives;           // this step's drives, input order
     std::vector<Eigen::Index> driven;                 // joints carrying an engine drive (set_joint_drive)
@@ -354,11 +405,76 @@ struct NativeAdapter::Engine {
     std::vector<Eigen::Index> node_bodies;  // member chain bodies, published after the neutral bodies, in order
     std::vector<kernel::JointDrive> previous_drives;  // last tick's enabled drives: joint, end rest, K, D
     std::shared_ptr<DrivenSchemeDecayRecord> scheme_decay;       // joint order, largest over the run
-    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, above the factor (E9)
+    std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, sums (E9)
     std::shared_ptr<CarriedRecord> carried;                      // per member, deflection and lag (ENG-052)
+    std::shared_ptr<StaticStartRecord> static_start;             // ENG-054: requested, applied by the first step
 };
 
 namespace {
+
+// ENG-053: present only on a body with drag data, so a document without drag reads as before.
+eng::Drag parse_drag(const json::Value& d, const std::string& body) {
+    eng::Drag drag;
+    drag.shape = eng::drag_shape(d.at("shape").string("drag shape"));
+    drag.coefficient = d.at("coefficient").number("drag coefficient");
+    drag.orientation = quat(d.at("orientation"), "drag orientation");
+    switch (drag.shape) {
+        case eng::DragShape::Area:
+            drag.area = d.at("area").number("drag area");
+            break;
+        case eng::DragShape::Sphere:
+            drag.radius = d.at("radius").number("drag radius");
+            break;
+        case eng::DragShape::Box:
+            drag.face_areas = vec3(d.at("face_areas"), "drag face_areas");
+            break;
+        case eng::DragShape::Cylinder:
+            drag.diameter = d.at("diameter").number("drag diameter");
+            drag.length = d.at("length").number("drag length");
+            break;
+        case eng::DragShape::None:
+            throw json::ParseError("body '" + body + "': drag without a shape");
+    }
+    return drag;
+}
+
+// ENG-054 limit: the static start refuses a stiff rope under a side load (its geometric stiffness T / d reads within
+// the difference noise), so drag in a wind on a rope or a body it hangs is refused by name here rather than as "no
+// stiffness holds it".
+void refuse_static_start_rope_drag(const eng::MultibodyModel& model, const eng::Rope& rope, std::size_t index,
+                                   bool static_start) {
+    if (!static_start || model.wind.isZero(0.0)) {
+        return;
+    }
+    std::string what;
+    if (rope.drag_coefficient > 0.0) {
+        what = "air drag";
+    }
+    for (const Eigen::Index end : {rope.from_body, rope.to_body}) {
+        if (end >= 0 && model.bodies[static_cast<std::size_t>(end)].drag.shape != eng::DragShape::None) {
+            if (!what.empty()) {
+                what += " and ";
+            }
+            what += "a hung body with air drag ('" + model.bodies[static_cast<std::size_t>(end)].name + "')";
+        }
+    }
+    if (what.empty()) {
+        return;
+    }
+    const auto label = [&model](Eigen::Index body) {
+        if (body < 0) {
+            return std::string("world");
+        }
+        return "body '" + model.bodies[static_cast<std::size_t>(body)].name + "'";
+    };
+    std::ostringstream wind;
+    wind << std::setprecision(17) << "(" << model.wind.x() << ", " << model.wind.y() << ", " << model.wind.z()
+         << ") m/s";
+    throw AdapterError(0, "load: rope " + std::to_string(index) + " (from " + label(rope.from_body) + " to " +
+                              label(rope.to_body) + ") has " + what + " in the wind " + wind.str() +
+                              " and the run requests a static start: the static start does not hold a rope under a "
+                              "side load (ENG-054); drop the static start, the wind or the rope's drag (ENG-053)");
+}
 
 void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
     for (const json::Value& b : doc.at("bodies").array("bodies")) {
@@ -412,6 +528,9 @@ void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
                 body.joint.upper = Eigen::VectorXd::Constant(1, upper[k].number("joint upper"));
             }
         }
+        if (b.has("drag")) {
+            body.drag = parse_drag(b.at("drag"), body.name);
+        }
         model.bodies.push_back(std::move(body));
     }
 }
@@ -460,6 +579,8 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     e->efficiency_damping = efficiency_record_;
     carried_record_->members.clear();
     e->carried = carried_record_;
+    *static_start_record_ = StaticStartRecord{};
+    e->static_start = static_start_record_;
     e->rate = physics_rate;
     try {
         const json::Value doc = json::Value::parse(prepared.neutral_model_json);
@@ -471,6 +592,9 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
             if (e->substeps < 1) {
                 throw json::ParseError("substeps: at least 1 engine step per adapter step");
             }
+        }
+        if (doc.has("static_start")) {
+            e->static_start->requested = doc.at("static_start").boolean("static_start");
         }
         e->h = static_cast<double>(physics_rate.denominator()) /
                (static_cast<double>(physics_rate.numerator()) * static_cast<double>(e->substeps));
@@ -507,6 +631,10 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
 
         eng::MultibodyModel& model = e->model;
         model.gravity = vec3(doc.at("gravity"), "gravity");
+        if (doc.has("air_density")) {
+            model.air_density = doc.at("air_density").number("air_density");
+            model.wind = vec3(doc.at("wind"), "wind");
+        }
         parse_bodies(doc, model);
         const std::size_t doc_bodies = model.bodies.size();
         const int neutral = doc.at("neutral_bodies").integer("neutral_bodies");
@@ -637,6 +765,11 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                 }
                 rope.attachment_damping = r.at("attachment_damping").number("rope attachment_damping");
                 rope.attachment_friction = r.at("attachment_friction").number("rope attachment_friction");
+                if (r.has("drag_coefficient")) {
+                    rope.drag_coefficient = r.at("drag_coefficient").number("rope drag_coefficient");
+                    rope.diameter = r.at("diameter").number("rope diameter");
+                }
+                refuse_static_start_rope_drag(model, rope, model.ropes.size(), e->static_start->requested);
                 const Eigen::Vector3d from_world = world(rope.from_body, rope.from_point);
                 const Eigen::Vector3d to_world = world(rope.to_body, rope.to_point);
                 eng::add_rope(model, rope, from_world, to_world);
@@ -734,19 +867,41 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         for (const json::Value& p : payloads) {
             const Eigen::Index body = body_index(p.at("body"), "payload body", e->neutral_bodies, false);
             const Eigen::Index carrier = body_index(p.at("carrier"), "payload carrier", e->neutral_bodies, false);
-            provider.set_attachment(body, carrier, true, q);
+            const WeldEntry weld = weld_entry(p);
+            provider.set_attachment(body, carrier, true, q, weld.frequency);
+            if (weld.gains.has_value()) {
+                provider.set_weld_gains(body, *weld.gains);
+            }
             e->payload_bodies.push_back(body);
         }
-        for (std::size_t r = 0; r < model.ropes.size(); ++r) {
-            const Eigen::Index body = model.ropes[r].to_body;
-            if (body < 0 || static_cast<std::size_t>(body) >= e->neutral_bodies ||
-                std::ranges::find(e->payload_bodies, body) != e->payload_bodies.end()) {
-                continue;
-            }
+        if (!doc.has("rope_payloads")) {
+            throw AdapterError(0, "load: the document has no 'rope_payloads' key; a rope-hung payload is named by the "
+                                  "document, never inferred (DES-050)");
+        }
+        for (const json::Value& p : doc.at("rope_payloads").array("rope_payloads")) {
+            const Eigen::Index body = body_index(p, "rope payload body", e->neutral_bodies, false);
             const eng::Body& hung = item(provider.model().bodies, body);
-            if (hung.joint.type == eng::JointType::Free && hung.parent == -1) {
-                e->rope_payloads.emplace_back(body, r);
+            if (hung.joint.type != eng::JointType::Free || hung.parent != -1) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is not a free body under world");
             }
+            if (std::ranges::find(e->payload_bodies, body) != e->payload_bodies.end()) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is also a welded payload");
+            }
+            for (const auto& listed : e->rope_payloads) {
+                if (listed.first == body) {
+                    throw AdapterError(0, "load: rope payload '" + hung.name + "' listed twice");
+                }
+            }
+            std::vector<std::size_t> hung_ropes;
+            for (std::size_t r = 0; r < model.ropes.size(); ++r) {
+                if (model.ropes[r].to_body == body) {
+                    hung_ropes.push_back(r);
+                }
+            }
+            if (hung_ropes.empty()) {
+                throw AdapterError(0, "load: rope payload '" + hung.name + "' is the load end of no rope");
+            }
+            e->rope_payloads.emplace_back(body, std::move(hung_ropes));
         }
 
         for (const eng::LumpedBeam& beam : model.members) {
@@ -1022,10 +1177,12 @@ void NativeAdapter::keep_scheme_decay(Engine& e) {
 }
 
 void NativeAdapter::keep_efficiency_damping(Engine& e) {
+    if (e.state.t < e.provider->config().carried_evaluation_start) {
+        return;
+    }
     const std::vector<eng::TransmissionOutput>& out = e.provider->outputs().transmissions;
     for (std::size_t t = 0; t < out.size(); ++t) {
-        const double ratio = out[t].efficiency_damping_ratio;
-        if (!(ratio > kEfficiencyDampingFactor)) {
+        if (out[t].efficiency_loss_energy == 0.0 && out[t].efficiency_loss_error == 0.0) {
             continue;
         }
         std::vector<EfficiencyDamping>& kept = e.efficiency_damping->values;
@@ -1033,10 +1190,8 @@ void NativeAdapter::keep_efficiency_damping(Engine& e) {
         if (at == kept.end() || at->transmission != t) {
             at = kept.insert(at, EfficiencyDamping{t, 0.0, 0.0});
         }
-        if (ratio > at->ratio) {
-            at->ratio = ratio;
-            at->time = e.state.t;
-        }
+        at->error += out[t].efficiency_loss_error;
+        at->energy += out[t].efficiency_loss_energy;
     }
 }
 
@@ -1104,6 +1259,34 @@ void collect_events(const std::vector<eng::ModelChangeEvent>& events, std::vecto
 
 }  // namespace
 
+// ENG-054, PHY-038: the solve at the second step's start, with this tick's drives (set_substep_rests applied them).
+// Every transmission shaft without an enabled drive in the solve is listed: it was solved free.
+void NativeAdapter::apply_static_start(Engine& e) {
+    eng::MultibodyProvider& provider = *e.provider;
+    for (std::size_t b = 0; b < e.neutral_bodies; ++b) {
+        if (e.shaft_of[b] < 0) {
+            continue;
+        }
+        bool driven = false;
+        for (const kernel::JointDrive& drive : e.drives) {
+            if (drive.enabled && drive.joint == b) {
+                driven = true;
+            }
+        }
+        if (!driven) {
+            e.static_start->undriven.push_back(provider.model().bodies[b].name);
+        }
+    }
+    const eng::StaticStartResult start = provider.static_start(e.state);
+    e.static_start->applied = true;
+    e.static_start->iterations = start.iterations;
+    e.static_start->largest_change = start.largest_change;
+    e.static_start->residual = start.residual;
+    if (start.coordinate >= 0) {
+        e.static_start->coordinate = provider.coordinate_label(start.coordinate);
+    }
+}
+
 void NativeAdapter::step() {
     Engine& e = engine("step");
     eng::MultibodyProvider& provider = *e.provider;
@@ -1113,13 +1296,21 @@ void NativeAdapter::step() {
     double drift = 0.0;
     int iterations = 0;
     bool converged = true;
+    const bool held = e.static_start->requested && e.steps == 0;
     for (int sub = 0; sub < e.substeps; ++sub) {
         try {
             if (sub > 0) {
                 apply_inputs(e, e.inputs);
             }
-            set_substep_rests(e, sub);
-            e.last_health = provider.step(*e.integrator, e.state);
+            if (held) {
+                e.last_health = provider.hold(e.state, e.h);
+            } else {
+                set_substep_rests(e, sub);
+                if (e.static_start->requested && !e.static_start->applied) {
+                    apply_static_start(e);
+                }
+                e.last_health = provider.step(*e.integrator, e.state);
+            }
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "engine: " + error.cause());
         } catch (const std::exception& error) {
@@ -1323,6 +1514,8 @@ std::vector<DrivenSchemeDecay> NativeAdapter::driven_scheme_decay() const {
 
 std::shared_ptr<const DrivenSchemeDecayRecord> NativeAdapter::scheme_decay_record() const { return decay_record_; }
 
+std::shared_ptr<const StaticStartRecord> NativeAdapter::static_start_record() const { return static_start_record_; }
+
 std::shared_ptr<const EfficiencyDampingRecord> NativeAdapter::efficiency_damping_record() const {
     return efficiency_record_;
 }
@@ -1392,15 +1585,23 @@ void NativeAdapter::disable_constraint(std::size_t constraint) {
 
 namespace {
 
-// A free body under world at a rope's load end is a payload hung on that rope (never welded): its mass changes as a
-// welded payload's does, its release is the rope's, and an attach to a carrier has no rope form.
-Eigen::Index hanging_rope(const std::vector<std::pair<Eigen::Index, std::size_t>>& rope_payloads, std::size_t payload) {
-    for (const auto& [body, rope] : rope_payloads) {
+// A rope payload is named by the document (DES-050): its mass changes as a welded payload's does, its release is
+// every rope ending on it, and an attach to a carrier has no rope form.
+const std::vector<std::size_t>* hanging_ropes(
+    const std::vector<std::pair<Eigen::Index, std::vector<std::size_t>>>& rope_payloads, std::size_t payload) {
+    for (const auto& [body, ropes] : rope_payloads) {
         if (static_cast<std::size_t>(body) == payload) {
-            return static_cast<Eigen::Index>(rope);
+            return &ropes;
         }
     }
-    return -1;
+    return nullptr;
+}
+
+std::string body_label(const eng::MultibodyProvider& provider, std::size_t neutral_bodies, std::size_t body) {
+    if (body < neutral_bodies) {
+        return "body " + std::to_string(body) + " '" + provider.model().bodies[body].name + "'";
+    }
+    return "body " + std::to_string(body);
 }
 
 }  // namespace
@@ -1419,6 +1620,11 @@ void NativeAdapter::release_load(std::size_t load) {
             e.provider->release_rope(index_of(rope));
             return;
         }
+        if (std::ranges::find(e.payload_bodies, index_of(load)) == e.payload_bodies.end() &&
+            hanging_ropes(e.rope_payloads, load) == nullptr) {
+            throw AdapterError(e.steps, "release_load: " + body_label(*e.provider, e.neutral_bodies, load) +
+                                            " is not a payload the document names");
+        }
         set_payload_attachment(load, kernel::kWorldBody);
     } catch (const eng::EngineError& error) {
         throw AdapterError(e.steps, "release_load: engine: " + error.cause());
@@ -1428,8 +1634,9 @@ void NativeAdapter::release_load(std::size_t load) {
 void NativeAdapter::set_payload_mass(std::size_t payload, double mass) {
     Engine& e = engine("set_payload_mass");
     if (std::ranges::find(e.payload_bodies, index_of(payload)) == e.payload_bodies.end() &&
-        hanging_rope(e.rope_payloads, payload) < 0) {
-        throw AdapterError(e.steps, "set_payload_mass: body " + std::to_string(payload) + " is not a payload");
+        hanging_ropes(e.rope_payloads, payload) == nullptr) {
+        throw AdapterError(e.steps, "set_payload_mass: " + body_label(*e.provider, e.neutral_bodies, payload) +
+                                        " is not a payload the document names");
     }
     try {
         e.provider->set_body_mass(index_of(payload), mass);
@@ -1440,21 +1647,24 @@ void NativeAdapter::set_payload_mass(std::size_t payload, double mass) {
 
 void NativeAdapter::set_payload_attachment(std::size_t payload, std::size_t body) {
     Engine& e = engine("set_payload_attachment");
-    const Eigen::Index rope = hanging_rope(e.rope_payloads, payload);
-    if (rope >= 0) {
+    const std::vector<std::size_t>* ropes = hanging_ropes(e.rope_payloads, payload);
+    if (ropes != nullptr) {
         if (body != kernel::kWorldBody) {
             throw AdapterError(e.steps, "set_payload_attachment: payload " + std::to_string(payload) +
                                             " hangs on a rope; attaching it to a carrier has no rope form");
         }
         try {
-            e.provider->release_rope(rope);
+            for (const std::size_t rope : *ropes) {
+                e.provider->release_rope(index_of(rope));
+            }
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "set_payload_attachment: engine: " + error.cause());
         }
         return;
     }
     if (std::ranges::find(e.payload_bodies, index_of(payload)) == e.payload_bodies.end()) {
-        throw AdapterError(e.steps, "set_payload_attachment: body " + std::to_string(payload) + " is not a payload");
+        throw AdapterError(e.steps, "set_payload_attachment: " + body_label(*e.provider, e.neutral_bodies, payload) +
+                                        " is not a payload the document names");
     }
     Eigen::Index carrier = -1;
     bool attached = false;

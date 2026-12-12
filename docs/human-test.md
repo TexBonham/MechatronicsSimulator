@@ -1,6 +1,7 @@
 # Hands-on test of the tool (owner, after the round 5 close)
 
-Branch `round/05-milestone-3` at or after d7c4c5f. Every command runs from the repository root. The first command
+Branch `wip/06-human-test`, cut from main at d619725 (PR #7, milestone 3 landed 2026-11-18); fixes from the test land
+on this branch. Every command runs from the repository root. The first command
 after a pull rebuilds the extension once (about 20 s warm, 5 min cold); later commands do not. Findings go to the
 coordinating session in any form; they feed the round 6 plan before the PR to main opens.
 
@@ -13,6 +14,8 @@ coordinating session in any form; they feed the round 6 plan before the PR to ma
 | `uv run mechsim replay runs/G3-seed3.h5` | The run's event timeline from the archive | seconds |
 | `uv run mechsim suite test_cases/gantry --design designs/gantry/design.yaml --report runs/gantry.md` | G1 to G16 in one batch, the pass/fail report per case and criterion as Markdown | tens of minutes (the long tier runs it) |
 | `uv run mechsim serve` | Facade service plus the browser client on 127.0.0.1; prints one URL with a token | until stopped (Ctrl-C) |
+| `uv run mechsim import-urdf tests/fixtures/urdf/pendulum.urdf --out runs/pendulum_urdf.yaml --material aluminium_6063_t5_extrusion --process extrusion` | Imports a URDF as a design file (DES-021); prints `wrote <file>`; paths must lie under `--files-root` (default the current folder) | seconds |
+| `uv run mechsim fea-import <result.yaml> --design <design.yaml>` | Writes FEA calibrations into a design file (INT-034); a result for another design version is refused and the file left as it was | seconds |
 
 `--out <folder>` moves archives and reports out of `runs/`. `--dry` configures and schedules without running. Do not
 use `--write-baseline`: `test_cases/gantry/baseline.yaml` is the record the acceptance tier compares against.

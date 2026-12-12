@@ -4,6 +4,9 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "mechsim/engine/contact.hpp"
@@ -12,6 +15,7 @@
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/spatial.hpp"
 #include "mechsim/engine/state.hpp"
+#include "mechsim/engine/static_start.hpp"
 #include "mechsim/engine/step_health.hpp"
 #include "mechsim/engine/transmission.hpp"
 
@@ -117,7 +121,27 @@ public:
                                                       double h) const override;
     int solve_constraints(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
                           Eigen::VectorXd& v) const override;
+    int solve_constraints_factored(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                                   const Eigen::PartialPivLU<Eigen::MatrixXd>& factor,
+                                   Eigen::VectorXd& v) const override;
     double project_positions(double t, Eigen::VectorXd& q, Eigen::VectorXd& v) const override;
+    // Second-order tier (ENG-055, ADR 0017): evaluate at (q, v) with the step's records restored afterwards; the
+    // enabled loop constraints' non-zero rows (key 16 c + row); contact pairs, joint limits, the screw lock row,
+    // ropes, transmissions with efficiency below one, carried joints and joint friction as the elements the tier
+    // refuses until E12b; multipliers as constraint impulses
+    // -lambda h on body_a.
+    void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                         DynamicsTerms& terms) const override;
+    void bilateral_rows(double t, const Eigen::VectorXd& q, BilateralRows& rows) const override;
+    [[nodiscard]] std::vector<std::string> unilateral_elements() const override;
+    // integrate_positions with each Free joint moved by the exponential map on SE(3) of its body twist increment.
+    [[nodiscard]] Eigen::VectorXd integrate_positions_on_tier(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                              double h) const override;
+    void record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override;
+    [[nodiscard]] bool static_start_applied(const State& state) const override;
+    // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
+    // while the state passed to the tier's first step equals it exactly (velocity zero).
+    void mark_static_start(const State& state);
 
     [[nodiscard]] const MultibodyModel& model() const noexcept;
     [[nodiscard]] const MultibodyConfig& config() const noexcept;
@@ -158,6 +182,10 @@ public:
     // than the weld's, throws. set_body_mass sets the body's own mass; a rope end's half-segment share stays on.
     void set_attachment(Eigen::Index body, Eigen::Index carrier, bool attached, const Eigen::VectorXd& q,
                         double frequency = WeldAttachment::default_frequency);
+    // Gives body's held weld explicit gains (finite; k > 0, c >= 0, symmetric tensors, rotational stiffness positive
+    // definite, damping positive semidefinite), replacing its mass-and-frequency gains (contact.hpp) until the weld
+    // is next made; no held weld or bad gains throw InvalidModelError. No event: the weld is the same element.
+    void set_weld_gains(Eigen::Index body, const WeldGains& gains);
     [[nodiscard]] const std::vector<WeldAttachment>& attachments() const noexcept;
     // Mid-run model changes (ENG-031 to ENG-034, PHY-008), persistent from the next step on; each is listed in the
     // next step's outputs().events. Node j of a member is member_nodes(beam)[j], root to tip.
@@ -180,6 +208,16 @@ public:
     [[nodiscard]] Eigen::MatrixXd carried_mass_matrix(const Eigen::VectorXd& q) const;
 
     StepHealth step(Integrator& integrator, State& state);
+    // Static start (ENG-054, static_start.hpp): moves state to the static equilibrium of its pose with the model, the
+    // pending inputs and the joint drives as they stand, v = 0, t unchanged. Throws SolverNonConvergenceError naming
+    // the coordinate with the largest residual when it does not converge, leaving state as it was.
+    StaticStartResult static_start(State& state);
+    // Held step (ENG-054, a static start's first step): the state stays at its pose with v = 0 and t advances by h; the
+    // outputs are the pose's at rest (reactions by inverse dynamics with zero accelerations, no constraint, limit or
+    // lock impulses), the inputs are cleared and the step counts as a step (evaluation starts, carried loads).
+    StepHealth hold(State& state, double h);
+    // "body b (name) dof d (velocity index i)" for a velocity index, as the static start's error names it.
+    [[nodiscard]] std::string coordinate_label(Eigen::Index dof) const;
     [[nodiscard]] const MultibodyOutputs& outputs() const noexcept;
 
     struct Kinematics;
@@ -187,6 +225,38 @@ public:
 
 private:
     [[nodiscard]] Kinematics kinematics(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    // Kinematics memo (brief M4-P2b): the kinematics at a state, and the constraint rows and the mass matrix at its
+    // q, are computed once and reused, keyed by bitwise equality of q and v (the tier's same_state idiom); the 16
+    // most recently used states are kept. Kinematics' world, up and subspace depend on q alone, so a caller that
+    // reads only those (rows) takes an entry with the same q and any v. Kinematics depends on q, v and the
+    // construction only; the rows also on constraint_enabled_ and the mass matrix on inertia_ and the body masses:
+    // their writers (disable_constraint, release_load of a constraint, set_body_mass) clear the memo.
+    struct KinematicsEntry {
+        Eigen::VectorXd q;
+        Eigen::VectorXd v;
+        std::shared_ptr<const Kinematics> kin;
+        std::shared_ptr<const std::vector<ConstraintRows>> rows;
+        std::shared_ptr<const Eigen::MatrixXd> mass;
+    };
+    [[nodiscard]] std::shared_ptr<KinematicsEntry> kinematics_entry(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                                    bool positions_only) const;
+    [[nodiscard]] const std::vector<ConstraintRows>& entry_rows(KinematicsEntry& entry) const;
+    [[nodiscard]] const Eigen::MatrixXd& entry_mass(KinematicsEntry& entry) const;
+    // A copied provider gets its own entries (brief M4-P2c), so the two never fill the same entry's rows or mass;
+    // the payloads already filled are immutable and stay shared. An entry holds what the original would compute at
+    // its key with the model as it stands, which the copy has the same, so copying changes no bits.
+    struct KinematicsMemo {
+        KinematicsMemo() = default;
+        KinematicsMemo(const KinematicsMemo& other);
+        KinematicsMemo& operator=(const KinematicsMemo& other);
+        KinematicsMemo(KinematicsMemo&& other) noexcept = default;
+        KinematicsMemo& operator=(KinematicsMemo&& other) noexcept = default;
+        ~KinematicsMemo() = default;
+        std::vector<std::shared_ptr<KinematicsEntry>> entries;
+    };
+    mutable KinematicsMemo kinematics_memo_;
+    int solve_constraint_rows(double t, double h, const Eigen::VectorXd& q, const Eigen::MatrixXd& system,
+                              const Eigen::PartialPivLU<Eigen::MatrixXd>* factor, Eigen::VectorXd& v) const;
     [[nodiscard]] Eigen::MatrixXd mass_matrix(const Kinematics& kin) const;
     Eigen::VectorXd inverse_dynamics(const Kinematics& kin, const Eigen::VectorXd& qdd,
                                      const spatial::Vector6d& base_acceleration,
@@ -206,7 +276,26 @@ private:
     std::vector<ContactOutput> add_contact_terms(const Kinematics& kin, const Eigen::VectorXd& v,
                                                  DynamicsTerms& terms) const;
     void add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    // The default tier's Free update (ENG-011, briefs M4-E15, M4-E15b; derivation in multibody_provider.cpp, section
+    // Dynamics).
+    struct FreeTransport {
+        Eigen::Index offset = 0;                              // the body's first velocity coordinate
+        Eigen::Index body = 0;
+        Eigen::Vector3d com = Eigen::Vector3d::Zero();         // body frame, m
+        spatial::Vector6d force = spatial::Vector6d::Zero();  // the bias's transport part, body frame at the origin;
+                                                              // zero unless moving
+        bool moving = false;                                  // a velocity coordinate non-zero at the step start
+    };
+    void record_free_transport(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    void transport_free_velocities(double h, Eigen::VectorXd& v) const;
     struct RopePoint;
+    struct StaticTrial;
+    struct StaticSetup;
+    [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step, const Eigen::MatrixXd& raw,
+                                           const StaticSetup& setup);
+    [[nodiscard]] Eigen::VectorXd static_residual(double t, const Eigen::VectorXd& q) const;
+    [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q);
+    [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;
     [[nodiscard]] RopePoint rope_point(const Kinematics& kin, Eigen::Index body, const Eigen::Vector3d& local,
                                        bool jacobian) const;
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;
@@ -214,6 +303,14 @@ private:
                                                          Eigen::Index rope) const;
     void add_rope_wrenches(const Kinematics& kin, std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
+    void validate_drag_model() const;
+    [[nodiscard]] std::vector<std::string> drag_owners() const;
+    void add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    struct DragRecord {
+        Eigen::Index body = 0;
+        Eigen::Vector3d point = Eigen::Vector3d::Zero();  // world
+        Eigen::Vector3d force = Eigen::Vector3d::Zero();  // world, start-of-step value
+    };
     // Per rope, per segment (from end first): 1 when the segment's length at (q, v) is at or above its rest length.
     [[nodiscard]] std::vector<std::vector<std::uint8_t>> rope_length_set(const Eigen::VectorXd& q,
                                                                          const Eigen::VectorXd& v) const;
@@ -253,6 +350,12 @@ private:
     ModelChangeEvent release_load(LoadSource source, Eigen::Index target, double time);
     Eigen::Index release_payload(Eigen::Index body);
     void record_scheme_decay(const State& after, double h);
+    // record_scheme_decay's LLT of H at the end state, kept while the next end state's H is bitwise the same matrix:
+    // a configuration or mass change (set_body_mass, a carried mass) changes H and so refactors it (brief M4-P2b).
+    // Empty until the first factorisation: a default-constructed LLT leaves its info unset, which copying the
+    // provider would read (brief M4-P2c).
+    Eigen::MatrixXd scheme_mass_;
+    std::optional<Eigen::LLT<Eigen::MatrixXd>> scheme_llt_;
     void add_joint_friction(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     [[nodiscard]] Eigen::Index drive_index(Eigen::Index joint, Eigen::Index dof) const;
@@ -275,8 +378,25 @@ private:
         bool bilateral = false;  // omega = 0, impulse of either sign
     };
 
+    // E9 end-rate form (ENG-056, transmission.hpp (iv)): a transmission whose pass-1 end rate left the band takes its
+    // efficiency loss as a torque of magnitude `loss` against `sign` in step()'s one re-solve, with a stop row
+    // sign omega >= 0 whose impulse is capped at loss h.
+    struct LossTorque {
+        bool active = false;
+        double sign = 1.0;
+        double loss = 0.0;  // L = beta n abs(F), N m
+    };
+
+    struct LossRow {
+        Eigen::Index transmission = 0;
+        Eigen::Index dof = 0;
+        double sign = 1.0;
+        double loss = 0.0;
+    };
+
     MultibodyModel model_;
     MultibodyConfig config_;
+    std::optional<State> static_start_state_;  // the state static_start produced, when marked (ENG-055 start rule)
     std::vector<Eigen::Index> q_offset_;
     std::vector<Eigen::Index> v_offset_;
     std::vector<spatial::Transform> placement_;
@@ -353,13 +473,20 @@ private:
     mutable Eigen::VectorXd limit_overshoot_;      // per velocity DOF
     mutable std::vector<LockRow> lock_rows_;       // from the last evaluate, transmission order (ruling 48)
     mutable std::vector<double> lock_impulse_;     // per lock_rows_ row, >= 0
+    std::vector<LossTorque> loss_torque_;          // per transmission; active only in step()'s re-solve (ENG-056)
+    mutable std::vector<LossRow> loss_rows_;       // from the last evaluate, transmission order
+    mutable std::vector<double> loss_impulse_;     // per loss_rows_ row, in [0, loss h]
     ContactModel contact_model_;
     std::vector<Shape> contact_shapes_;
     std::vector<WeldAttachment> attachments_;
     mutable std::vector<ContactOutput> contact_cache_;   // from the last evaluate
+    mutable std::vector<DragRecord> drag_cache_;         // from the last evaluate (ENG-053)
     mutable std::vector<PayloadOutput> payload_cache_;   // from the last evaluate
     mutable std::vector<spatial::Vector6d> attachment_wrench_;  // on the payload, world-aligned [torque; force]
     mutable std::vector<Eigen::Vector3d> attachment_point_;     // payload com, world
+    mutable std::vector<FreeTransport> free_transport_;         // from the last evaluate, per Free root leaf
+    mutable Eigen::VectorXd free_carry_;   // v change by the last carry (empty: none since the last evaluate)
+    mutable bool free_split_ = false;      // solve_constraints ran on the last evaluate (the default tier's step)
 };
 
 }  // namespace mechsim::engine

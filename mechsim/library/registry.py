@@ -102,12 +102,33 @@ class Registry:
             raise RegistryError(f"part {part!r} is a {found.type!r}, not a {type_name!r}")
         return found
 
+    def fastener_grade(self, grade: str, size: str) -> CatalogPart:
+        """The ISO 898-1 part of property class `grade` ("8.8") and thread size `size` ("M5", "M3.5") (LIB-039):
+        part `iso898_<grade>_<size>` of type `fastener_grade`; an unknown class or size raises."""
+        name = fastener_grade_name(grade, size)
+        if name not in self._parts or self._parts[name].type != FASTENER_GRADE_TYPE:
+            raise RegistryError(f"no fastener grade {grade!r} in size {size!r} in the catalog (part {name!r}, LIB-039)")
+        return self._parts[name]
 
-def load_registry(directory: Path = CATALOG_DIR) -> Registry:
-    """Load every `*.yaml` catalog file in `directory` into one registry; a duplicate type or part name raises."""
-    files = sorted(directory.glob("*.yaml"))
-    if len(files) == 0:
-        raise RegistryError(f"{directory}: no catalog files")
+
+FASTENER_GRADE_TYPE = "fastener_grade"
+
+
+def fastener_grade_name(grade: str, size: str) -> str:
+    """The catalog part name of an ISO 898-1 class and size: dots to underscores, the size in lower case."""
+    return f"iso898_{grade.strip().replace('.', '_')}_{size.strip().lower().replace('.', '_')}"
+
+
+def load_registry(directory: Path = CATALOG_DIR, *extra: Path) -> Registry:
+    """Load every `*.yaml` catalog file in `directory`, then in each `extra` folder (a user's catalog beside the
+    shipped one, LIB-009), into one registry; a folder without catalog files or a duplicate type or part name
+    raises."""
+    files: list[Path] = []
+    for folder in (directory, *extra):
+        found = sorted(folder.glob("*.yaml"))
+        if len(found) == 0:
+            raise RegistryError(f"{folder}: no catalog files")
+        files.extend(found)
     types: dict[str, ComponentType] = {}
     type_files: dict[str, Path] = {}
     entries: dict[str, PartEntry] = {}

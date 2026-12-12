@@ -51,6 +51,7 @@ struct IntegrityTrace {
     std::vector<Crossing> before_evaluation;  // crossings before the evaluation start, recorded and not counted
     std::vector<Crossing> not_valid;          // crossings of a flagged member or its mounts, recorded and not counted
     std::vector<kernel::ModelChangeRequest> requests;  // every model change requested, in order
+    std::vector<kernel::SimTime> request_times;        // the row time of the tick each request was issued in
     // Per member (ruling 79): the own-weight bound 3 w l^2 (N m) once a carried couple has been applied at a foot point
     // where the own weight's moment hogs, at or after the evaluation start (0: never), and the largest read magnitude
     // under the carried loads in those ticks (N m).
@@ -71,8 +72,11 @@ struct IntegrityPartyConfig {
 // The tier 1 integrity party (INT-023 to INT-028, ADR 0010, round 5 rulings 24 to 26, 34, 35). Every step it reads
 // the physics outputs, evaluates each member's stress, buckling margin and deflection and each fastening's load
 // against the limits table, and raises one event per (element, quantity) at the first tick strictly past the limit
-// (no re-arm). With yield on it publishes `<name>.model_requests` (ModelChangeRequests): the permanent offset of the
-// node spring nearest the end with the larger moment.
+// (no re-arm). With a tier 2 change on it publishes `<name>.model_requests` (ModelChangeRequests): yield, the
+// permanent offset of the node spring nearest the end with the larger moment (INT-028); buckling collapse, every node
+// spring of a member whose compression passes its critical load to r k (INT-029); fastener break, the release of a
+// breakable fastening's weld once its load passes the breaking load (INT-030). Each from the evaluation start, never
+// for a member the engine flags or a mount holding it, once per member or weld per run.
 class IntegrityParty final : public kernel::Party {
 public:
     IntegrityParty(Limits limits, IntegrityPartyConfig config, std::shared_ptr<IntegrityTrace> trace = nullptr);
@@ -113,18 +117,23 @@ private:
         // at (ruling 75); empty before the first tick.
         std::vector<CarriedAt> carried;
         bool has_carried = false;
+        bool collapsed = false;
     };
 
     struct FasteningState {
         bool counted = false;
         bool early = false;
+        bool broken = false;
     };
 
     void cross(kernel::SimTime t, const std::string& element, std::string_view quantity, double value, double limit);
     void crossed(kernel::SimTime t, bool counts, bool not_valid, bool& counted, bool& early,
                  const std::string& element, std::string_view quantity, double value, double limit);
-    void yield(const MemberLimits& member, const kernel::MemberEndLoads& loads, MemberState& state);
-    void apply_offset(const kernel::ModelChangeRequest& request);
+    void yield(kernel::SimTime t, const MemberLimits& member, const kernel::MemberEndLoads& loads, MemberState& state);
+    void apply_own(const kernel::ModelChangeRequest& request);
+    void request(kernel::SimTime t, kernel::ModelChangeKind kind, std::size_t index, double value);
+    void collapse(kernel::SimTime t, const MemberLimits& member, MemberState& state);
+    void fastening(kernel::SimTime t, bool counts, const std::vector<bool>& flagged, std::size_t f);
     void hogging(std::size_t m, const kernel::MemberEndLoads& loads, const MemberState& state);
 
     Limits limits_;
@@ -134,6 +143,7 @@ private:
     std::vector<std::string> consumed_;
     std::vector<MemberState> members_;
     std::vector<FasteningState> fastenings_;
+    std::vector<std::size_t> released_;  // welds whose release was requested
     kernel::PhysicsOutputs outputs_;
     bool has_outputs_ = false;
     kernel::ModelChangeRequests requests_;

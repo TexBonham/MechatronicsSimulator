@@ -47,6 +47,8 @@ VALID: dict[str, dict[str, Any]] = {
     "step": {"run_id": "r", "direction": "backward"},
     "advance": {"run_id": "r", "dt": 0.016},
     "list_runs": {},
+    "import_urdf": {"urdf": "robot.urdf", "out": "designs/robot/design.yaml", "material": "m", "process": "molded"},
+    "fea_import": {"result": "fea/result.yaml", "design": "designs/robot/design.yaml"},
     "ok": {"request_id": "c-1", "result": {"designs": ["a", "b"], "count": 2, "nested": {"x": None}}},
     "error": {"request_id": None, "code": "invalid_message", "message": "not JSON"},
     "run_progress": {"run_id": "r", "t": 1.0, "t_end": 2.0},
@@ -76,6 +78,7 @@ OPTIONAL: dict[str, set[str]] = {
     "run_progress": {"t_end"},
     "run_ended": {"requirement_id"},
     "run_case": {"sets"},
+    "import_urdf": {"material", "process"},
 }
 
 WRONG_TYPES: dict[str, dict[str, Any]] = {
@@ -88,6 +91,8 @@ WRONG_TYPES: dict[str, dict[str, Any]] = {
     "pause": {"paused": "yes"},
     "step": {"direction": 1},
     "advance": {"dt": "16 ms"},
+    "import_urdf": {"material": 3},
+    "fea_import": {"design": ["d.yaml"]},
     "ok": {"result": [1, 2]},
     "error": {"code": 404},
     "run_progress": {"t": None},
@@ -217,6 +222,11 @@ def test_non_object_rejected(text: str) -> None:
         ("error", "message"),
         ("timeline_event", "label"),
         ("run_ended", "message"),
+        ("import_urdf", "urdf"),
+        ("import_urdf", "out"),
+        ("import_urdf", "material"),
+        ("fea_import", "result"),
+        ("fea_import", "design"),
     ],
 )
 def test_empty_text_rejected(kind: str, field: str) -> None:
@@ -258,6 +268,7 @@ def test_step_direction_enumerated(value: str) -> None:
         ("run_ended", "reason", "crashed"),
         ("timeline_event", "category", "status"),
         ("error", "code", "teapot"),
+        ("import_urdf", "process", "cast"),
     ],
 )
 def test_enumerated_value_rejected(kind: str, field: str, value: str) -> None:
@@ -482,3 +493,27 @@ def test_error_request_id_may_be_null_but_present() -> None:
     payload = copy.deepcopy(VALID["error"])
     del payload["request_id"]
     _expect_invalid(_envelope("error", payload), "request_id")
+
+
+@pytest.mark.req("FAC-021", "FAC-022", "FAC-004")
+@pytest.mark.parametrize("kind", ["import_urdf", "fea_import"])
+def test_the_import_requests_round_trip_through_the_generated_schema(kind: str) -> None:
+    import jsonschema
+
+    schema = json.loads(protocol.SCHEMA_PATH.read_text(encoding="utf-8"))
+    data = _envelope(kind, VALID[kind])
+    jsonschema.validate(data, schema)
+    dumped = json.loads(protocol.dump_message(_parse(data)))
+    assert dumped == data
+    jsonschema.validate(dumped, schema)
+    extra = _envelope(kind, {**VALID[kind], "unexpected": 1})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(extra, schema)
+    _expect_invalid(extra, "unexpected")
+
+
+@pytest.mark.req("FAC-021")
+def test_an_import_urdf_request_may_leave_material_and_process_out() -> None:
+    bare = {"urdf": "robot.urdf", "out": "robot.yaml"}
+    message = _parse(_envelope("import_urdf", bare))
+    assert message.payload.model_dump() == {**bare, "material": None, "process": None}

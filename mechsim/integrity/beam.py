@@ -209,7 +209,8 @@ def node_moments(
     rotation of each node body relative to the one before it (the root frame, the parent's pose times the member
     placement, before a clamped root's node 0; a pinned root's node 0 is the spring-free pin segment), k = E I / l the
     chain's node stiffness. `offsets` (rows, N), rad: each spring's permanent rest offset in effect at the row (the
-    tier 2 yield, INT-028, ruling 35); the spring carries k times its elastic rotation, the total minus the offset.
+    tier 2 yield, INT-028, ruling 35); the spring carries k times its elastic rotation, the total minus the offset,
+    k the member's `spring_stiffness` in effect at the row where it is set (the tier 2 buckling collapse, INT-029).
     Returns the moments (rows, N) in the spring's sense and the springs' positions along the member (N,),
     x_j = (j + 1/2) l."""
     chain = member.nodes
@@ -247,7 +248,16 @@ def node_moments(
                 f"member {member.name!r}: spring offsets {offsets.shape} against {rotation.shape} spring rotations"
             )
         rotation = rotation - offsets
-    result: FloatArray = chain.stiffness * rotation
+    stiffness = np.full(rotation.shape, float(chain.stiffness), dtype=np.float64)
+    if member.spring_stiffness is not None:
+        if member.spring_stiffness.shape != rotation.shape:
+            raise IntegrityError(
+                f"member {member.name!r}: spring stiffness {member.spring_stiffness.shape} against {rotation.shape} "
+                "spring rotations"
+            )
+        changed = ~np.isnan(member.spring_stiffness)
+        stiffness[changed] = member.spring_stiffness[changed]
+    result: FloatArray = stiffness * rotation
     return result, where
 
 
@@ -259,52 +269,78 @@ def node_moments(
 # (`core/engine/.../member_loads.hpp`, lever rule; `load_nodes`): node 0 is a clamped root's parent or a pinned root's
 # pin segment at x = 0, node i >= 1 at a spring is the node body that starts there (the body to the spring's right),
 # node N + 1 the last body's tip. A carried joint at s in [x_k, x_{k+1}] (k the largest with x_k <= s, at most N)
-# puts w_k F at x_k and w_{k+1} F at x_{k+1}, w_k = (x_{k+1} - s) / l_k, w_k + w_{k+1} = 1, and the torques w_k C on
-# node k's body and w_{k+1} C on node k + 1's (F = F . y, C = M_p . z about the foot point, ENG-052).
+# puts w_k F at x_k and w_{k+1} F at x_{k+1}, w_k = (x_{k+1} - s) / l_k, w_k + w_{k+1} = 1 (the lever rule), and its
+# couple by the station share (brief M4-E16, the engine's "The couple's share"): with the stations X_0 = 0,
+# X_m = (x_m + x_{m+1}) / 2 = m l (the segments' midpoints, the edges of the springs' tributaries) and X_N = L, and c
+# the largest with X_c <= s (at most N - 1), v_c C on station c's body and (1 - v_c) C on station c + 1's,
+# v_c = (X_{c+1} - s) / (X_{c+1} - X_c); station m's body is load node m's (F = F . y, C = M_p . z about the foot
+# point, ENG-052).
 #
 # Which samples are clean (equal the moment of a force F and a couple C at s). A sample at x_i is the moment at the
-# cut x_i, from the loads on one side. The two force shares are statically equivalent to F at s, so every cut outside
-# the open interval (x_k, x_{k+1}) sees the point force's moment exactly, and a share applied at the cut has no arm.
-# The torque shares sit on the bodies right of x_k and of x_{k+1}: the cut at x_i <= x_k has both on its right, like
-# C at s > x_i; the cut at x_i >= x_{k+2} has both on its left, like C at s < x_i; the cut at x_{k+1} has w_k C on its
-# left where the point couple puts all of C: off by w_{k+1} C. So samples 0 .. k and k + 2 .. N + 1 are clean, sample
-# k + 1 is off by w_{k+1} C (clean under a force alone). The end samples are the support reactions: clean at a pinned
-# or roller end (the share at x = 0 or L goes straight into the support), a free tip (zero) and a clamped far end
-# (the chain's own statics, its clamp moment within the chain's row); a clamped root's x = 0 is clean unless a load
-# lies in its half-segment stub [0, l / 2], whose share w_0 goes to the parent and bypasses the member.
+# cut x_i, from the loads on one side. The force: its two shares are statically equivalent to F at s, and every sample
+# is a load node, never inside (x_k, x_{k+1}), so every sample sees the point force's moment exactly (a share at the
+# cut has no arm). The couple: station m's body (node m's) lies right of the cut x_i exactly when m >= i. The cut at
+# x_i <= x_c has both shares on its right, like C at s >= X_c > x_c; the cut at x_i >= x_{c+2} has both on its left,
+# like C at s <= X_{c+1} < x_{c+2}; the cut at x_{c+1}, the hinge whose tributary [X_c, X_{c+1}] holds s, has v_c C on
+# its left where the point couple puts all of C (s < x_{c+1}) or none (s > x_{c+1}): off by (1/2 - abs(s - x_{c+1}) /
+# l) C, zero at the stations, C / 2 at the hinge itself. So every sample but o = c + 1 is clean. In terms of k: o =
+# k + 1 when s lies in the upper half [X_k, x_{k+1}) of its segment (the E7 rule's off sample, so nothing moves there),
+# o = k in its lower half [x_k, X_k) (k >= 1; X_N = L, so o = N for k = N). A couple at or below the floor counts as
+# none: o = k + 1, every sample clean for the force, the E7 choice. The end samples are the support reactions: clean at
+# a pinned or roller end (the shares at x = 0 or L go straight into the support), a free tip (zero) and a clamped far
+# end (the chain's own statics, its clamp moment within the chain's row; station N is the last segment, on the
+# member); a clamped root's x = 0 is the member's side of the clamp and misses what the engine leaves on the parent
+# (node 0 and station 0 are the parent): the force's share w_0 F when k = 0 and the couple's v_0 C when c = 0, so it is
+# clean only when o >= 2.
 #
 # The rule. Where no other load acts, the moment is linear each side of s with a jump C at s. Line A through the clean
-# samples k - 1 and k, evaluated at s, is the moment just left of the load, A(s) = M(s-); line B through the clean
-# samples k + 2 and k + 3 gives B(s) = M(s+); M(s+) - M(s-) = -C in the spring sense (a weight P offset by +e along
+# samples o - 2 and o - 1, evaluated at s, is the moment just left of the load, A(s) = M(s-); line B through the clean
+# samples o + 1 and o + 2 gives B(s) = M(s+); M(s+) - M(s-) = -C in the spring sense (a weight P offset by +e along
 # the member gives C = -P e and a step +P e, brief M3-I5c's closure test). The peak under the load is the larger
-# magnitude of the two: exact for a force and a couple, no bound, nothing needed but s. Fewer than two samples on a
-# side:
-#   left, k = 0: a pinned root's start line (value M(0) = 0, slope the pin's reaction F_y0), clean; a clamped root's
-#     stub has no clean left line (bounded below);
-#   right, k + 3 > N + 1: the end's line (value M(L) = M_z1, slope -F_y1), clean at every end condition (above).
+# magnitude of the two: exact for a force and a couple, no bound, nothing needed but s and whether C is above the
+# floor. Against the continuum: on a statically determinate span (pinned-roller, cantilever) the clean samples are the
+# continuum's moments at those points by statics, so the reads are its M(s-) and M(s+) exactly, lumping error zero; on
+# an indeterminate one (a clamped end) they are the chain's own moments exactly, whose redundants carry the chain's
+# second-order lumping error (its springs are the tributary averages of the couple's moment and the point values of
+# the force's, ENG-052). Fewer than two samples on a side:
+#   left, o = 1 (k = 0, or a couple in [x_1, X_1)): a pinned root's start line (value M(0) = 0, slope the pin's
+#     reaction F_y0; the pin's reactions are the continuum's whatever the share), clean; a clamped root's stub (o = 1:
+#     sample 0 misses the parent's share) has no clean left line (bounded below);
+#   right, o + 2 > N + 1: the end's line (value M(L) = M_z1, slope -F_y1), clean at every end condition (above).
 # s is the carried body's origin projected on the member axis of the root frame (the parent's pose times the member
 # placement, `_root_frame`) at the step's start, the state the engine placed the pair at: the previous row's poses
 # and the reaction recorded by the previous row (the engine applies the reaction of the step before; the first row,
 # and the first row of an evaluation window, use their own). Tier 1 does the same with the carried bodies and joints
 # its limits table lists (`core/integrity`, `carried_reads`).
 #
-# Clusters. Loads whose segments k differ by at most 2 share samples (a load's line B would cross the next load, or its
-# off sample k + 1 would be the next load's line A) and are read together: line A of the first at its s_1 and line B
-# of the last at its s_m. Two forces without couples are exact: between them the moment is linear (no load between),
-# the chord from A(s_1) to B(s_2), so the peak over the cluster is the larger of the two magnitudes, whatever their
-# signs or whether they share a segment. Not resolved, a bound U added to the row (conservative, with a line): a
-# couple in a cluster of two or more, three or more loads, and a clamped root's stub. With a = x_{k_1} and b =
-# x_{k_m + 2} (L when beyond the end), both clean samples bracketing the cluster, the true moment on [a, b] is the
-# chord between M(a) and M(b), at most the read of the two samples, plus each load's moment on a simply supported span
-# [a, b]: abs(F_i) u (b - a - u) / (b - a) <= abs(F_i) (b - a) / 4 for a force and at most abs(C_i) for a couple; so
-# U = sum abs(F_i) (b - a) / 4 + sum abs(C_i). In the stub the sample at a = 0 misses the share w_0 F s + w_0 C, at most
-# abs(F) l / 8 + abs(C) (w_0 s <= l / 8 for s in [0, l / 2]), added. A couple below 1e-9 abs(F) L counts as none for
-# the two-force rule (rounding of a joint on the member axis). F and C are rebuilt from the recorded reaction like s.
+# Clusters. Loads whose off samples lie within two of each other share samples (a load's line B would reach the next
+# load's off sample or past it) and are read together. Taken in order of s, a load starts a new cluster when every load
+# from it on has o at least 3 above the largest o of the cluster so far: for forces o = k + 1 rises with s and this is
+# the E7 grouping by k, but a couple in the lower half of a segment has o = k, one below a force before it in the same
+# segment, hence the look at the rest. A cluster with off samples o_min .. o_max reads line A through o_min - 2,
+# o_min - 1 at its first s_1 and line B through o_max + 1, o_max + 2 at its last s_m: every load's o is in between,
+# x_{o_min - 1} <= x_{o_1 - 1} <= s_1 and x_{o_max + 1} >= x_{o_m + 1} > s_m (x_{c + 2} > X_{c + 1} >= s, x_c < X_c <= s
+# for a couple, x_k <= s < x_{k + 2} for a force), and the next cluster's o_min - 2 is at least this one's o_max + 1, so
+# neighbouring clusters' lines are clean and lie between them. Two forces without couples are exact: between them the
+# moment is linear (no load between), the chord from A(s_1) to B(s_2), so the peak over the cluster is the larger of the
+# two magnitudes, whatever their signs or whether they share a segment. Not resolved, a bound U added to the row
+# (conservative, with a line): a couple in a cluster of two or more, three or more loads, and a clamped root's stub.
+# With a = x_{o_min - 1} and b = x_{o_max + 1} (L when beyond the end), the nearest clean samples bracketing the cluster
+# (a = x_{k_1}, b = x_{k_m + 2} for forces), the true moment on [a, b] is the chord between M(a) and M(b), at most the
+# read of the two samples, plus each load's moment on a simply supported span [a, b]: abs(F_i) u (b - a - u) / (b - a)
+# <= abs(F_i) (b - a) / 4 for a force and at most abs(C_i) for a couple; so U = sum abs(F_i) (b - a) / 4 + sum abs(C_i).
+# In the stub (o = 1 on a clamped root, a = 0) the sample at a misses what the parent keeps: the couple's v_0 C <=
+# abs(C) (c = 0) and, for k = 0, the force's w_0 F at x = 0 with w_0 s <= l / 8 for s in [0, l / 2]; abs(F) l / 8 +
+# abs(C) is added for each load there. A couple below 1e-9 abs(F) L counts as none for the two-force rule and the choice
+# of o (rounding of a joint on the member axis; o = k + 1 leaves it off by at most half of it). F and C are rebuilt from
+# the recorded reaction like s.
 #
 # Own weight within the loaded span: the member's weight w per length makes the moment between the samples a parabola,
-# not a line, so the extrapolated lines miss its curvature: A reaches s from x_k (at most l), B from x_{k+2} (at most
-# 2 l), and a secant of a parabola extended by d beyond its chord of length l departs from it by (w / 2) d (d + l):
-# up to w l^2 for A and 3 w l^2 for B. The line lies on the outside of the curvature: above a sagging moment (an
+# not a line, so the extrapolated lines miss its curvature: a secant of a parabola extended by d beyond its chord of
+# length l departs from it by (w / 2) d (d + l). For a force (o = k + 1) A reaches s from x_k (at most l) and B from
+# x_{k+2} (at most 2 l): up to w l^2 for A and 3 w l^2 for B; for a couple's lines (o = c + 1) both reach s from at
+# most 3 l / 2 (x_{c} and x_{c+2} against s in [X_c, X_{c+1}]): up to 15 w l^2 / 8 < 3 w l^2, so 3 w l^2 stays the
+# bound of record. The line lies on the outside of the curvature: above a sagging moment (an
 # over-read, conservative) and, in a hogging region (a clamped end's), below it by the same at most 3 w l^2. The reads
 # stay the rule's values (exact without own weight); the peak a check takes is the largest magnitude over the ends,
 # every spring and the reads (`member_normal_stress`, tier 1 the same), so it is never below a plain sample (brief
@@ -388,7 +424,10 @@ class CarriedReads:
     causes: tuple[str, ...]
 
 
-STUB = "a carried load in a clamped root's half-segment stub (no clean sample left of it)"
+STUB = (
+    "a carried load by a clamped root, a force in its half-segment stub or a couple within its first segment length "
+    "(no clean sample left of it)"
+)
 CROWDED = "three or more carried loads within two segments of each other"
 COUPLED = "a carried couple among several loads within two segments of each other"
 
@@ -445,6 +484,28 @@ def _at(line: tuple[float, float, float], s: float) -> float:
     return line[1] + line[2] * (s - line[0])
 
 
+def _off_sample(x: FloatArray, at: float, k: int, force: float, couple: float) -> int:
+    """o of the header: c + 1, the sample the couple's station share leaves off (c the engine's station interval:
+    stations x_0, the midpoints of x_m and x_{m+1}, x_{N+1}); k + 1 without a couple above the floor."""
+    last = x.size - 1
+    length = float(x[last])
+    if not abs(couple) > COUPLE_FLOOR * abs(force) * length:
+        return k + 1
+    c = 0
+    while c + 2 < last and _station(x, c + 1) <= at:
+        c += 1
+    return c + 1
+
+
+def _station(x: FloatArray, m: int) -> float:
+    last = x.size - 1
+    if m == 0:
+        return float(x[0])
+    if m + 1 == last:
+        return float(x[last])
+    return 0.5 * (float(x[m]) + float(x[m + 1]))
+
+
 def row_reads(
     x: FloatArray,
     m: FloatArray,
@@ -464,11 +525,16 @@ def row_reads(
         k = 0
         while k + 1 < last and x[k + 1] <= at:
             k += 1
-        placed.append((at, k, f, c))
+        placed.append((at, _off_sample(x, at, k, f, c), f, c))
     placed.sort(key=lambda item: item[0])
+    rest = [0] * len(placed)
+    lowest = last + 3
+    for index in range(len(placed) - 1, -1, -1):
+        lowest = min(lowest, placed[index][1])
+        rest[index] = lowest
     clusters: list[list[tuple[float, int, float, float]]] = []
-    for item in placed:
-        if len(clusters) > 0 and item[1] - clusters[-1][-1][1] <= 2:
+    for index, item in enumerate(placed):
+        if len(clusters) > 0 and rest[index] < max(o for _, o, _, _ in clusters[-1]) + 3:
             clusters[-1].append(item)
         else:
             clusters.append([item])
@@ -477,25 +543,27 @@ def row_reads(
     causes: set[str] = set()
     for cluster in clusters:
         first, final = cluster[0], cluster[-1]
+        low = min(o for _, o, _, _ in cluster)
+        high = max(o for _, o, _, _ in cluster)
         left: tuple[float, float, float] | None = None
-        if first[1] >= 1:
-            left = _line(x, m, first[1] - 1)
+        if low >= 2:
+            left = _line(x, m, low - 2)
         elif pinned_root:
             left = (0.0, float(m[0]), start_slope)
         right = (length, float(m[last]), end_slope)
-        if final[1] + 3 <= last:
-            right = _line(x, m, final[1] + 2)
+        if high + 2 <= last:
+            right = _line(x, m, high + 1)
         if left is not None:
             reads.append((_at(left, first[0]), first[0]))
         reads.append((_at(right, final[0]), final[0]))
         coupled = any(abs(c) > COUPLE_FLOOR * abs(f) * length for _, _, f, c in cluster)
         if left is not None and (len(cluster) == 1 or (len(cluster) == 2 and not coupled)):
             continue
-        a = float(x[first[1]])
-        b = float(x[min(final[1] + 2, last)])
+        a = float(x[low - 1])
+        b = float(x[min(high + 1, last)])
         value = sum(abs(f) for _, _, f, _ in cluster) * (b - a) / 4.0 + sum(abs(c) for _, _, _, c in cluster)
         if left is None:
-            value = value + sum(abs(f) * segment / 8.0 + abs(c) for _, k, f, c in cluster if k == 0)
+            value = value + sum(abs(f) * segment / 8.0 + abs(c) for _, o, f, c in cluster if o == 1)
             causes.add(STUB)
         elif len(cluster) > 2:
             causes.add(CROWDED)

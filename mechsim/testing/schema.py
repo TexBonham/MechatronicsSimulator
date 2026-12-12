@@ -57,6 +57,7 @@ from mechsim.design.schema import (
 )
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import StrictModel, format_errors
+from mechsim.textfiles import write_fresh
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schemas" / "test_case.json"
@@ -243,6 +244,8 @@ DEFAULT_PHYSICS_ADAPTER: PhysicsAdapterName = NATIVE_ADAPTER
 PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
+STATIC_START_SETTING = "physics.static_start"
+SLOW_PATH_SETTING = "signals.slow_path"
 
 
 def adapter_refusal(adapter: str) -> str | None:
@@ -262,10 +265,12 @@ class PhysicsSettings(StrictModel):
     """The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only
     one since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming
     the retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the
-    control tick unchanged."""
+    control tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its
+    start pose; false, the default, leaves the start unchanged."""
 
     adapter: PhysicsAdapterName = DEFAULT_PHYSICS_ADAPTER
     substeps: int = Field(default=1, ge=1)
+    static_start: bool = False
 
     @field_validator("adapter", mode="before")
     @classmethod
@@ -275,6 +280,24 @@ class PhysicsSettings(StrictModel):
             if refusal is not None:
                 raise ValueError(refusal)
         return value
+
+
+class SignalSettings(StrictModel):
+    """The run configuration's signals section (LIB-009): `slow_path` names catalog types that have both a
+    C++ built-in and a Python class and should run as the Python class; empty, the default, runs every type with a
+    `plugin.cpp` as its C++ built-in. `--set signals.slow_path=<type>,<type>` replaces it. A name given twice is
+    refused; the list is kept sorted, so two orders of one set are one run identity. That each name is the type of a
+    signal-layer instance with a `plugin.python` is checked against the design and catalog (`prepare`)."""
+
+    slow_path: list[str] = Field(default_factory=list)
+
+    @field_validator("slow_path")
+    @classmethod
+    def _sorted_once(cls, value: list[str]) -> list[str]:
+        repeated = sorted({name for name in value if value.count(name) > 1})
+        if len(repeated) > 0:
+            raise ValueError(f"type(s) named more than once: {', '.join(repeated)}")
+        return sorted(value)
 
 
 class IntegritySettings(StrictModel):
@@ -355,6 +378,11 @@ class Payload(StrictModel):
     attached: bool
     body: Name | None = None
     mass: Mass | None = None
+    drag: Literal["none"] | None = Field(
+        default=None,
+        description="'none': the payload carries no air drag; absent: with the design's air density it carries its "
+        "box's drag (BLD-036, BLD-042)",
+    )
 
     @model_validator(mode="after")
     def _attached_needs_body_and_mass(self) -> Payload:
@@ -365,6 +393,8 @@ class Payload(StrictModel):
                 raise ValueError(f"payload mass must be positive, got {self.mass}")
         elif self.body is not None or self.mass is not None:
             raise ValueError("a payload that is not attached takes no body or mass")
+        elif self.drag is not None:
+            raise ValueError("a payload that is not attached takes no drag")
         return self
 
 
@@ -894,6 +924,7 @@ class Case(StrictModel):
     seed: int = Field(ge=0, le=2**64 - 1)
     rates: Rates | None = None
     physics: PhysicsSettings = Field(default_factory=PhysicsSettings)
+    signals: SignalSettings = Field(default_factory=SignalSettings)
     integrity: IntegritySettings | None = None
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     parameters: dict[str, str] = Field(
@@ -1412,9 +1443,9 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.write_schema or arguments.write_suite_schema:
         if arguments.write_schema:
-            SCHEMA_PATH.write_text(schema_text(), encoding="utf-8")
+            write_fresh(SCHEMA_PATH, schema_text())
         if arguments.write_suite_schema:
-            SUITE_SCHEMA_PATH.write_text(suite_schema_text(), encoding="utf-8")
+            write_fresh(SUITE_SCHEMA_PATH, suite_schema_text())
         return 0
     if len(arguments.validate) > 0:
         status = 0

@@ -391,16 +391,61 @@ TEST_CASE("A load above the curve at a sub-half-step lead loses a step every tic
     }
 }
 
-TEST_CASE("A commanded jump past the pull-out angle re-synchronizes to the shaft's step and misses it all",
+TEST_CASE("A commanded jump past the pull-out angle re-synchronizes to the shaft's step, misses it all and stalls",
           "[SIG-033]") {
     // 3 steps in one tick: |delta| = 3 step angles > 2, round(delta / step) = 3 steps lost, theta_cmd back on the
-    // shaft; steps were commanded, so no stall.
+    // shaft. Whole steps were lost while stepping, so the tick is a stall (owner ruling 6, 2026-12-08).
     BehavioralStepper motor("x_motor", holding_params(5.4e-6));
     Stepper run(motor);
     const std::span<const double> out = run.step(state_at(0.0, 0.0), drive(3.0));
     CHECK(out[2] == 3.0);
-    CHECK(out[1] == 0.0);
+    CHECK(out[1] == 1.0);
     CHECK(near(motor.joint_drives()[0].rest, 0.0));
+}
+
+TEST_CASE("A drive torque above the curve while stepping at a sub-step lead loses one step and stalls", "[SIG-033]") {
+    // Priming tick at theta = 0 puts the command on the shaft. Next tick the shaft is at 0.3 step (omega h = 0.3 step,
+    // a slip of 0.3 step: in synchronism), so the predicted angle is 0.6 step; one commanded step gives a lead of
+    // 0.4 step, round = 0, under the pull-out angle. The drive reads back 0.5 N m, above tau_avail <= 0.40 N m at any
+    // speed: the motor re-synchronizes one step toward the load (the sign of the lead), counting one missed step, and
+    // since a whole step was lost the stall is high although a step was commanded. The command lands on 0, a lead of
+    // -0.6 step from the predicted angle, and the drive is the detent's tangent there.
+    const double step = pi / 100.0;
+    BehavioralStepper motor("x_motor", holding_params(5.4e-6));
+    Stepper run(motor);
+    run.step(state_at(0.0, 0.0), drive(0.0));
+    PhysicalState state = state_at(0.3 * step, 0.0);
+    state.joint_drive_torques.push_back(JointDriveTorque{0, 0.5});
+    const std::span<const double> out = run.step(state, drive(1.0));
+    CHECK(out[2] == 1.0);
+    CHECK(out[1] == 1.0);
+    const DetentTangent tangent = detent_tangent(0.40, step, -0.6 * step);
+    CHECK(std::fabs(motor.joint_drives()[0].rest - ((0.6 * step) + tangent.offset)) < tight);
+    CHECK(near(motor.joint_drives()[0].stiffness, tangent.stiffness));
+}
+
+TEST_CASE("Out of synchronism, a tick that loses whole steps stalls whether or not steps were commanded",
+          "[SIG-033]") {
+    // Priming tick at theta = 0. Next tick the shaft is at 2 steps: omega h = 2 steps with none applied last tick, a
+    // slip of 2 steps > one step, so the motor is out of synchronism and the command re-synchronizes to the step
+    // nearest the predicted angle 4 steps. Commanding 4 steps puts the command there already: round(0) = 0, nothing
+    // lost, no stall. Commanding 1 step leaves it 3 steps behind: 3 lost, counted missed, and the stall is high.
+    // Commanding none: 4 lost, a stall as before.
+    const double step = pi / 100.0;
+    struct Case {
+        double steps;
+        double lost;
+    };
+    for (const Case c : {Case{4.0, 0.0}, Case{1.0, 3.0}, Case{0.0, 4.0}}) {
+        BehavioralStepper motor("x_motor", holding_params(5.4e-6));
+        Stepper run(motor);
+        run.step(state_at(0.0, 0.0), drive(0.0));
+        const std::span<const double> out = run.step(state_at(2.0 * step, 0.0), drive(c.steps));
+        INFO("commanded " << c.steps << " steps");
+        CHECK(out[2] == c.lost);
+        CHECK(out[1] == static_cast<double>(c.lost != 0.0));
+        CHECK(near(motor.joint_drives()[0].rest, (4.0 * step) - step));
+    }
 }
 
 TEST_CASE("At a constant commanded speed under the curve the stepper tracks with the spring-damper lag",
@@ -457,6 +502,13 @@ TEST_CASE("A disabled stepper or a dead rail drives nothing and the loaded shaft
     CHECK(out[1] == 1.0);
     CHECK(out[2] == 1.0);
     CHECK_FALSE(dead.joint_drives()[0].enabled);
+    BehavioralStepper disabled("x_motor", holding_params(5.4e-6));
+    Stepper disabled_run(disabled);
+    const std::span<const double> off = disabled_run.step(state_at(0.0, 0.0), drive(2.0, 1.0, 0.0));
+    CHECK(off[0] == 0.0);
+    CHECK(off[1] == 1.0);
+    CHECK(off[2] == 2.0);
+    CHECK_FALSE(disabled.joint_drives()[0].enabled);
 }
 
 TEST_CASE("Stall and slip faults scale the hold and miss steps for the window", "[SIG-034][SIG-033]") {
@@ -489,6 +541,7 @@ TEST_CASE("Stall and slip faults scale the hold and miss steps for the window", 
     Stepper slip_run(slipping);
     const std::span<const double> slipped = slip_run.step(state_at(0.0, 0.0, 0.0), drive(2.0));
     CHECK(slipped[2] == 0.5);
+    CHECK(slipped[1] == 0.0);
     const DetentTangent ahead = detent_tangent(0.40, pi / 100.0, 1.5 * pi / 100.0);
     CHECK(near(slipping.joint_drives()[0].rest, ahead.offset));
     CHECK(near(slipping.joint_drives()[0].stiffness, ahead.stiffness));

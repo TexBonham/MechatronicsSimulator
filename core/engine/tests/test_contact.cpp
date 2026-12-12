@@ -106,17 +106,25 @@ TEST_CASE("hull and box pairs through GJK/EPA", "[ENG-016]") {
             }
         }
     }
+    // Face on face (brief M4-E14): the face manifold, the box's bottom face inside the hull's top face, so its four
+    // corners at depth 0.05 with a quarter of K_n each.
     const Shape hull = hull_shape(corners);
     std::vector<ContactPoint> c =
         collide(hull, pose_at({0, 0, 0}), box_shape(Eigen::Vector3d::Constant(0.2)), pose_at({0.1, 0.0, 0.65}));
-    REQUIRE(c.size() == 1);
-    CHECK(std::abs(c[0].depth - 0.05) <= tol);
-    CHECK(angle_between(c[0].normal, Eigen::Vector3d::UnitZ()) <= 1e-6);
+    REQUIRE(c.size() == 4);
+    for (const ContactPoint& p : c) {
+        CHECK(std::abs(p.depth - 0.05) <= tol);
+        CHECK(std::abs(p.weight - 0.25) <= 1e-12);
+        CHECK(angle_between(p.normal, Eigen::Vector3d::UnitZ()) <= 1e-6);
+    }
     // Hull against hull, exactly concentric: the origin is inside the Minkowski difference at its center; the
-    // depth is the smallest face distance, 0.5 + 0.5 = 1.0 along a face normal.
+    // depth is the smallest face distance, 0.5 + 0.5 = 1.0 along a face normal, where b's opposite face (one cube
+    // width away) is the incident face: four corners, each at depth 1.0.
     c = collide(hull, pose_at({0, 0, 0}), hull, pose_at({0, 0, 0}));
-    REQUIRE(c.size() == 1);
-    CHECK(std::abs(c[0].depth - 1.0) <= tol);
+    REQUIRE(c.size() == 4);
+    for (const ContactPoint& p : c) {
+        CHECK(std::abs(p.depth - 1.0) <= tol);
+    }
     // Capsule standing on a box: bottom cap center at z = 0.5 + 0.1 - 0.02 over the top face: depth 0.02, normal box
     // to capsule +z. Near the closest point the Minkowski boundary is the translated face, flat, so EPA is exact.
     c = collide(box_shape(Eigen::Vector3d::Constant(0.5)), pose_at({0, 0, 0}), capsule_shape(0.1, 0.3),
@@ -294,13 +302,38 @@ TEST_CASE("the contact law: spring-damper, never adhesive, regularized Coulomb",
     CHECK(std::abs(f.force_on_b.x() + 250.0) <= 1e-9);
     CHECK(std::abs(f.damping(0, 0) - 5e6) <= 1e-3);
     CHECK(std::abs(f.damping(1, 1) - 5e6) <= 1e-3);
-    // Sliding at 0.2 m/s along y: -mu lambda = -500 N along y; damping mu lambda / |u_t| = 2500 across the slip
-    // (x), none along it (y).
+    // Below v_s the frozen rate is mu lambda / v_s, the regularised form of the M2 law, bit for bit (contact.hpp
+    // (d)): the same expressions, so the same doubles.
+    const double old_rate = (0.5 * 1000.0) / v_s;
+    CHECK(f.force_on_b.x() == -(old_rate * 5e-5));
+    CHECK(f.damping(0, 0) == old_rate);
+    // Sliding at 0.2 m/s along y (contact.hpp (b)): F = -mu lambda u / |u| = -500 N along y, and the frozen rate
+    // mu lambda / |u_t| = 2500 N s/m over the whole tangent plane (x and y), none along n beyond C_n.
     f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, 0));
     CHECK(std::abs(f.force_on_b.y() + 500.0) <= 1e-9);
     CHECK(std::abs(f.damping(0, 0) - 2500.0) <= 1e-9);
-    CHECK(std::abs(f.damping(1, 1)) <= 1e-9);
+    CHECK(std::abs(f.damping(1, 1) - 2500.0) <= 1e-9);
+    CHECK(std::abs(f.damping(2, 2) - 1e3) <= 1e-9);
     CHECK((f.damping - f.damping.transpose()).norm() == 0.0);
+    // (a) The step's tangential force is F(u_end) = F_start - D_t (u_end - u_start) = -D_t u_end (D_t = rate P):
+    // F . u_end = -rate |u_t,end|^2 <= 0 for any end velocity, reversed and turned ones included; (c) a slip that
+    // halves in the step carries mu lambda / 2.
+    const Eigen::Matrix3d tangent_part = f.damping - (1e3 * Eigen::Matrix3d(Eigen::Vector3d::UnitZ().asDiagonal()));
+    for (const Eigen::Vector3d& end : {Eigen::Vector3d(0, 0.1, 0), Eigen::Vector3d(0, -0.3, 0), Eigen::Vector3d(0.2, 0, 0),
+                                       Eigen::Vector3d(-0.05, 0.4, 0)}) {
+        const Eigen::Vector3d at_end = f.force_on_b - (1000.0 * Eigen::Vector3d::UnitZ()) -
+                                       (tangent_part * (end - Eigen::Vector3d(0, 0.2, 0)));
+        CHECK(at_end.dot(end) <= 0.0);
+        CHECK((at_end + (2500.0 * end)).norm() <= 1e-9);
+    }
+    // Approaching at 0.5 m/s while sliding at 0.2 m/s: lambda = K d + C v_n = 1500 N carries the damper's rate, so
+    // the friction is mu 1500 = 750 N.
+    f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, -0.5));
+    CHECK(std::abs(f.force_on_b.y() + 750.0) <= 1e-9);
+    // A point whose lambda clamps to zero at the start carries no friction in the step (no D either).
+    f = contact_force(p, v_s, c, Eigen::Vector3d(0, 0.2, 2.0));
+    CHECK(f.force_on_b.isZero());
+    CHECK(f.damping.isZero());
     // Frictionless: no tangential force.
     f = contact_force({1e5, 1e3, 0.0}, v_s, c, Eigen::Vector3d(0, 0.2, 0));
     CHECK(f.force_on_b.head<2>().isZero());
@@ -540,4 +573,100 @@ TEST_CASE("payload calls reject bad arguments", "[ENG-035]") {
     CHECK_THROWS_AS(rig.provider.set_attachment(1, -2, true, rig.state.q), InvalidModelError);
     CHECK_THROWS_AS(rig.provider.set_attachment(1, 0, true, Eigen::VectorXd::Zero(2)), InvalidModelError);
     CHECK_THROWS_AS(rig.provider.set_attachment(1, 0, true, rig.state.q, 0.0), InvalidModelError);
+}
+
+TEST_CASE("explicit weld gains equal to the default ones leave the run bit-identical", "[ENG-035]") {
+    // The payload keeps the identity orientation (gravity acts at its com, where the weld acts: no moment), so
+    // R K R^T multiplies by exact identities and the explicit gains m w^2, 2 m w, w^2 I_c, 2 w I_c reproduce the
+    // default weld's matrices bit for bit; a run without gains is the default path itself.
+    Rig plain = carrier_and_payload();
+    Rig given = carrier_and_payload();
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double w = 2.0 * std::numbers::pi * WeldAttachment::default_frequency;
+    const Body& payload = given.provider.model().bodies[1];
+    WeldGains gains;
+    gains.stiffness = w * w * payload.mass;
+    gains.damping = 2.0 * w * payload.mass;
+    gains.rotational_stiffness = w * w * payload.inertia;
+    gains.rotational_damping = 2.0 * w * payload.inertia;
+    plain.provider.set_attachment(1, 0, true, plain.state.q);
+    given.provider.set_attachment(1, 0, true, given.state.q);
+    given.provider.set_weld_gains(1, gains);
+    run(plain, integrator, 100);
+    run(given, integrator, 100);
+    CHECK(plain.state.q == given.state.q);
+    CHECK(plain.state.v == given.state.v);
+    CHECK(plain.provider.outputs().payloads[0].force == given.provider.outputs().payloads[0].force);
+    CHECK_FALSE(plain.provider.attachments()[0].gains.has_value());
+    REQUIRE(given.provider.attachments()[0].gains.has_value());
+}
+
+TEST_CASE("explicit weld gains set the weld's static compliance", "[ENG-035]") {
+    // A weld sized for a composite of M = 8 kg holding the 2 kg payload: k = M w^2, c = 2 M w. At rest the weld
+    // force balances m g exactly (equilibrium of the implicit step), so the sag is m g / k = (m / M) g / w^2 =
+    // 6.2122e-8 m, a quarter of the default g / w^2. The 8 kg weld on 2 kg is overdamped (zeta = sqrt(M / m) = 2)
+    // and backward Euler at w h = 6.3 damps it further, so after 300 steps the residual transient is far below the
+    // 1e-12 m asserted: the slow root of the continuous system decays as exp(-(2 - sqrt 3) w t), 1e-200 at 0.3 s.
+    Rig rig = carrier_and_payload();
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double w = 2.0 * std::numbers::pi * WeldAttachment::default_frequency;
+    const double composite = 8.0;
+    WeldGains gains;
+    gains.stiffness = composite * w * w;
+    gains.damping = 2.0 * composite * w;
+    gains.rotational_stiffness = 4.0 * w * w * rig.provider.model().bodies[1].inertia;
+    gains.rotational_damping = 8.0 * w * rig.provider.model().bodies[1].inertia;
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    rig.provider.set_weld_gains(1, gains);
+    run(rig, integrator, 300);
+    const double expected = 2.0 * g / gains.stiffness;
+    const double sag = 0.8 - rig.state.q[2];
+    std::printf("explicit weld sag: target %.6e m, measured %.6e m\n", expected, sag);
+    CHECK(std::abs(sag - expected) <= 1e-12);
+    // The weld force k times the offset carries k times the rounding of the positions near 0.8 m (ulp 1.1e-16):
+    // within 4 k eps = 2.8e-7 N of m g.
+    CHECK(std::abs(rig.provider.outputs().payloads[0].force.z() - 2.0 * g) <=
+          4.0 * gains.stiffness * std::numeric_limits<double>::epsilon());
+}
+
+TEST_CASE("bad explicit weld gains are refused", "[ENG-035]") {
+    Rig rig = carrier_and_payload();
+    WeldGains good;
+    good.stiffness = 1e6;
+    good.damping = 1e3;
+    good.rotational_stiffness = Eigen::Matrix3d::Identity();
+    good.rotational_damping = Eigen::Matrix3d::Zero();
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, good), InvalidModelError);
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    WeldGains bad = good;
+    bad.stiffness = 0.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.stiffness = std::numeric_limits<double>::infinity();
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.damping = -1.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.damping = std::nan("");
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_stiffness(0, 1) = 0.5;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_stiffness(2, 2) = 0.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_damping(1, 1) = -1.0;
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    bad = good;
+    bad.rotational_damping(0, 0) = std::nan("");
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, bad), InvalidModelError);
+    CHECK_FALSE(rig.provider.attachments()[0].gains.has_value());
+    rig.provider.set_weld_gains(1, good);
+    CHECK(rig.provider.attachments()[0].gains.has_value());
+    rig.provider.set_attachment(1, 0, false, rig.state.q);
+    CHECK_THROWS_AS(rig.provider.set_weld_gains(1, good), InvalidModelError);
+    rig.provider.set_attachment(1, 0, true, rig.state.q);
+    CHECK_FALSE(rig.provider.attachments()[0].gains.has_value());
 }

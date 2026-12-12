@@ -1,5 +1,129 @@
 {
   "$defs": {
+    "BearingCheckEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "const": "bearing",
+          "title": "Check",
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/$defs/BearingParameters"
+        },
+        "tier": {
+          "const": 1,
+          "default": 1,
+          "description": "Fidelity tier (INT-003).",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "title": "BearingCheckEntry",
+      "type": "object"
+    },
+    "BearingParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "minimum_repetitions": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least life in repetitions of the test case; absent: not judged.",
+          "title": "Minimum Repetitions"
+        },
+        "minimum_static_safety": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Least static safety factor s0 = C0 / max P (ISO 76); absent: 1 for ball parts, 1.5 for roller parts (normal operation).",
+          "title": "Minimum Static Safety"
+        }
+      },
+      "title": "BearingParameters",
+      "type": "object"
+    },
+    "BreakingRating": {
+      "additionalProperties": false,
+      "description": "A fastening's breaking load: given (`breaking_load`), or the catalog ultimate load of its ISO 898-1 class\nand size times the fastener count (LIB-039).",
+      "properties": {
+        "breaking_load": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Breaking load of the fastening.",
+          "title": "Breaking Load"
+        },
+        "count": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Fasteners sharing the load.",
+          "title": "Count"
+        },
+        "grade": {
+          "anyOf": [
+            {
+              "pattern": "^\\d+\\.\\d$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO 898-1 property class.",
+          "title": "Grade"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "pattern": "^M\\d+(\\.\\d+)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Metric coarse thread size.",
+          "title": "Size"
+        }
+      },
+      "title": "BreakingRating",
+      "type": "object"
+    },
     "BucklingCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -25,6 +149,37 @@
       "title": "BucklingCheckEntry",
       "type": "object"
     },
+    "BucklingCollapseEntry": {
+      "additionalProperties": false,
+      "description": "Tier 2 buckling collapse (INT-029): at the first tick, from the evaluation start, at which a member's axial\ncompression exceeds its critical load pi^2 E I / (K L)^2, every node spring of the member goes from k to r k for\nthe rest of the run. r is a modelling choice the design states (no default): the elastic post-buckling picture,\na buckled column carrying little more than its critical load, stands behind a residual fraction of the stiffness.",
+      "properties": {
+        "check": {
+          "const": "buckling_collapse",
+          "title": "Check",
+          "type": "string"
+        },
+        "residual_stiffness_fraction": {
+          "description": "r: each node spring's stiffness after the collapse over its stiffness before.",
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Residual Stiffness Fraction",
+          "type": "number"
+        },
+        "tier": {
+          "const": 2,
+          "default": 2,
+          "description": "Fidelity tier (INT-003); buckling collapse is tier 2 only.",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "residual_stiffness_fraction"
+      ],
+      "title": "BucklingCollapseEntry",
+      "type": "object"
+    },
     "BucklingParameters": {
       "additionalProperties": false,
       "properties": {
@@ -38,6 +193,137 @@
         }
       },
       "title": "BucklingParameters",
+      "type": "object"
+    },
+    "CantileverRatioParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_cantilever_to_depth": {
+          "default": 8.0,
+          "description": "Largest free overhang over the section depth in the bending plane (dimensionless). Default 8, placeholder, not sourced.",
+          "exclusiveMinimum": 0.0,
+          "title": "Max Cantilever To Depth",
+          "type": "number"
+        }
+      },
+      "title": "CantileverRatioParameters",
+      "type": "object"
+    },
+    "CantileverRatioRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/CantileverRatioParameters"
+        },
+        "rule": {
+          "const": "cantilever_ratio",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "CantileverRatioRuleEntry",
+      "type": "object"
+    },
+    "ClearanceParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "ignore": {
+          "description": "Pairs never judged.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Ignore",
+          "type": "array"
+        },
+        "include_jointed": {
+          "description": "Pairs joined directly by a joint that are judged all the same.",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "title": "Include Jointed",
+          "type": "array"
+        },
+        "max_configurations": {
+          "default": 4096,
+          "description": "Most sampled configurations per pair (the product of the per-joint sample counts); above it an error asks for coarser sampling.",
+          "minimum": 1,
+          "title": "Max Configurations",
+          "type": "integer"
+        },
+        "min_clearance": {
+          "default": "0 m",
+          "description": "Least distance between two bodies' shapes anywhere in their joint ranges. Default 0 m, placeholder, not sourced: the bare interference condition, no clearance.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Min Clearance",
+          "type": "string"
+        },
+        "samples_per_prismatic_joint": {
+          "default": 0,
+          "description": "Interior uniform samples over a limited prismatic joint's range, besides its limits and its reference; the minimum between samples is found exactly, so they only tighten the revolute bound of a prismatic joint below a revolute one.",
+          "minimum": 0,
+          "title": "Samples Per Prismatic Joint",
+          "type": "integer"
+        },
+        "samples_per_rotary_joint": {
+          "default": 9,
+          "description": "Uniform samples over a revolute joint's range (its limits included), or over a whole turn when it is unlimited; the bound on what lies between samples shrinks with the spacing.",
+          "minimum": 2,
+          "title": "Samples Per Rotary Joint",
+          "type": "integer"
+        }
+      },
+      "title": "ClearanceParameters",
+      "type": "object"
+    },
+    "ClearanceRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/ClearanceParameters"
+        },
+        "rule": {
+          "const": "clearance",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "ClearanceRuleEntry",
       "type": "object"
     },
     "DeflectionCheckEntry": {
@@ -88,6 +374,39 @@
       "title": "ExcitationSource",
       "type": "object"
     },
+    "FastenerBreakEntry": {
+      "additionalProperties": false,
+      "description": "Tier 2 fastener break (INT-030): each listed fastening is built breakable (its held body welded to its\ncarrier) and its weld is released at the first tick, from the evaluation start, at which its load exceeds the\nbreaking load. Fastenings not listed are built as before.",
+      "properties": {
+        "check": {
+          "const": "fastener_break",
+          "title": "Check",
+          "type": "string"
+        },
+        "fastenings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/BreakingRating"
+          },
+          "description": "Breaking load per fastening name.",
+          "minProperties": 1,
+          "title": "Fastenings",
+          "type": "object"
+        },
+        "tier": {
+          "const": 2,
+          "default": 2,
+          "description": "Fidelity tier (INT-003); fastener break is tier 2 only.",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check",
+        "fastenings"
+      ],
+      "title": "FastenerBreakEntry",
+      "type": "object"
+    },
     "FastenerCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -113,9 +432,41 @@
       "title": "FastenerCheckEntry",
       "type": "object"
     },
+    "FastenerGrade": {
+      "additionalProperties": false,
+      "description": "An ISO 898-1 property class (\"8.8\") and thread size (\"M5\") (LIB-039).",
+      "properties": {
+        "grade": {
+          "description": "ISO 898-1 property class, for example '8.8'.",
+          "pattern": "^\\d+\\.\\d$",
+          "title": "Grade",
+          "type": "string"
+        },
+        "size": {
+          "description": "Metric coarse thread size, for example 'M5'.",
+          "pattern": "^M\\d+(\\.\\d+)?$",
+          "title": "Size",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grade",
+        "size"
+      ],
+      "title": "FastenerGrade",
+      "type": "object"
+    },
     "FastenerParameters": {
       "additionalProperties": false,
       "properties": {
+        "grades": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FastenerGrade"
+          },
+          "description": "ISO 898-1 class and size per fastening name; its proof load is the rating unless `ratings` gives one (LIB-039).",
+          "title": "Grades",
+          "type": "object"
+        },
         "ratings": {
           "additionalProperties": {
             "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
@@ -166,6 +517,55 @@
         }
       },
       "title": "FatigueParameters",
+      "type": "object"
+    },
+    "GuidePair": {
+      "additionalProperties": false,
+      "properties": {
+        "clearance": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Lateral clearance the run-out is judged by.",
+          "title": "Clearance"
+        },
+        "first": {
+          "description": "First joint of the pair (prismatic guide or revolute shaft).",
+          "title": "First",
+          "type": "string"
+        },
+        "second": {
+          "description": "Second joint, of the same type.",
+          "title": "Second",
+          "type": "string"
+        },
+        "travel": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Travel of a prismatic pair (needs clearance).",
+          "title": "Travel"
+        }
+      },
+      "required": [
+        "first",
+        "second"
+      ],
+      "title": "GuidePair",
       "type": "object"
     },
     "ImpactCheckEntry": {
@@ -225,6 +625,56 @@
       "type": "object"
     },
     "JsonValue": {},
+    "MisalignmentParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_misalignment": {
+          "default": "2 arcmin",
+          "description": "Largest angle between the axes of a guide pair. Default 2 arcmin, placeholder, not sourced.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Max Misalignment",
+          "type": "string"
+        },
+        "pairs": {
+          "description": "The guide pairs judged.",
+          "items": {
+            "$ref": "#/$defs/GuidePair"
+          },
+          "title": "Pairs",
+          "type": "array"
+        }
+      },
+      "title": "MisalignmentParameters",
+      "type": "object"
+    },
+    "MisalignmentRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/MisalignmentParameters"
+        },
+        "rule": {
+          "const": "misalignment",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "MisalignmentRuleEntry",
+      "type": "object"
+    },
     "NoParameters": {
       "additionalProperties": false,
       "description": "A check without parameters.",
@@ -333,6 +783,48 @@
       "title": "StrengthCheckEntry",
       "type": "object"
     },
+    "SupportSpacingParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "max_span_to_depth": {
+          "default": 20.0,
+          "description": "Largest span between supports over the section depth in the bending plane (dimensionless). Default 20, placeholder, not sourced.",
+          "exclusiveMinimum": 0.0,
+          "title": "Max Span To Depth",
+          "type": "number"
+        }
+      },
+      "title": "SupportSpacingParameters",
+      "type": "object"
+    },
+    "SupportSpacingRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/SupportSpacingParameters"
+        },
+        "rule": {
+          "const": "support_spacing",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "title": "SupportSpacingRuleEntry",
+      "type": "object"
+    },
     "ThermalSlot": {
       "additionalProperties": false,
       "description": "Thermal check slot (INT-036): accepted and recorded, not evaluated in v1.",
@@ -347,6 +839,123 @@
       },
       "title": "ThermalSlot",
       "type": "object"
+    },
+    "TipOverParameters": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "description": "The body the footprint points are on.",
+          "title": "Base",
+          "type": "string"
+        },
+        "configurations": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit configurations (joint name to coordinate, a length or an angle) in place of the sampled limits, judged as given with no bound between them; required when the sampled configurations exceed max_configurations.",
+          "title": "Configurations"
+        },
+        "footprint": {
+          "description": "Support points in the base body's frame; their plane is the support plane.",
+          "items": {
+            "items": {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "minItems": 3,
+          "title": "Footprint",
+          "type": "array"
+        },
+        "margin": {
+          "default": "0 m",
+          "description": "Least distance inside the hull. Default 0 m, placeholder, not sourced: the bare static stability condition, no safety margin.",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Margin",
+          "type": "string"
+        },
+        "max_configurations": {
+          "default": 4096,
+          "description": "Most sampled configurations (the product of the per-joint sample counts); above it an error asks for coarser sampling or explicit configurations.",
+          "minimum": 1,
+          "title": "Max Configurations",
+          "type": "integer"
+        },
+        "payload_body": {
+          "description": "The body the design load hangs from.",
+          "title": "Payload Body",
+          "type": "string"
+        },
+        "payload_point": {
+          "description": "Where the design load acts, in the payload body's frame.",
+          "items": {
+            "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Payload Point",
+          "type": "array"
+        },
+        "samples_per_rotary_joint": {
+          "default": 9,
+          "description": "Uniform samples over a limited revolute joint's range, both limits included; the bound on what lies between samples shrinks as 1 / (samples - 1).",
+          "minimum": 2,
+          "title": "Samples Per Rotary Joint",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "footprint",
+        "payload_body"
+      ],
+      "title": "TipOverParameters",
+      "type": "object"
+    },
+    "TipOverRuleEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "parameters": {
+          "$ref": "#/$defs/TipOverParameters"
+        },
+        "rule": {
+          "const": "tip_over",
+          "title": "Rule",
+          "type": "string"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row ends the command before any simulation; warn: a report line (INT-038).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule",
+        "parameters"
+      ],
+      "title": "TipOverRuleEntry",
+      "type": "object"
     }
   },
   "$id": "integrity.json",
@@ -358,9 +967,12 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "bearing": "#/$defs/BearingCheckEntry",
             "buckling": "#/$defs/BucklingCheckEntry",
+            "buckling_collapse": "#/$defs/BucklingCollapseEntry",
             "deflection": "#/$defs/DeflectionCheckEntry",
             "fastener": "#/$defs/FastenerCheckEntry",
+            "fastener_break": "#/$defs/FastenerBreakEntry",
             "fatigue": "#/$defs/FatigueCheckEntry",
             "impact": "#/$defs/ImpactCheckEntry",
             "resonance": "#/$defs/ResonanceCheckEntry",
@@ -370,6 +982,9 @@
           "propertyName": "check"
         },
         "oneOf": [
+          {
+            "$ref": "#/$defs/BearingCheckEntry"
+          },
           {
             "$ref": "#/$defs/BucklingCheckEntry"
           },
@@ -393,10 +1008,50 @@
           },
           {
             "$ref": "#/$defs/RopeSnapEntry"
+          },
+          {
+            "$ref": "#/$defs/BucklingCollapseEntry"
+          },
+          {
+            "$ref": "#/$defs/FastenerBreakEntry"
           }
         ]
       },
       "title": "Checks",
+      "type": "array"
+    },
+    "rules": {
+      "description": "Build-time design rules (INT-038), evaluated after the build and before the first step; absent: none.",
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "cantilever_ratio": "#/$defs/CantileverRatioRuleEntry",
+            "clearance": "#/$defs/ClearanceRuleEntry",
+            "misalignment": "#/$defs/MisalignmentRuleEntry",
+            "support_spacing": "#/$defs/SupportSpacingRuleEntry",
+            "tip_over": "#/$defs/TipOverRuleEntry"
+          },
+          "propertyName": "rule"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/CantileverRatioRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/ClearanceRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/MisalignmentRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/SupportSpacingRuleEntry"
+          },
+          {
+            "$ref": "#/$defs/TipOverRuleEntry"
+          }
+        ]
+      },
+      "title": "Rules",
       "type": "array"
     },
     "schema_version": {

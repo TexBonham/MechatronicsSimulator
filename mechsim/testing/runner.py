@@ -35,7 +35,9 @@ from mechsim.design.schema import (
 )
 from mechsim.integrity.export import write_beside
 from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
+from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import format_errors
@@ -73,6 +75,8 @@ from mechsim.testing.schema import (
     DEFAULT_PHYSICS_ADAPTER,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
+    SLOW_PATH_SETTING,
+    STATIC_START_SETTING,
     SUITE_FILE,
     Case,
     DesignRef,
@@ -300,6 +304,14 @@ def apply_instance_overrides(
                 entries[name]["part"] = value
             else:
                 stored = registry.parameter_override(component.type, field_name, value)
+                part = str(entries[name].get("part", component.part))
+                if registry.has_part(part):
+                    problem = override_tier_problem(
+                        registry.component_type(component.type), part, registry.part(part).tier, field_name
+                    )
+                    if problem is not None:
+                        problems.append(f"{key}: instance {name!r}: {problem}")
+                        continue
                 overrides_data = entries[name].setdefault("overrides", {})
                 overrides_data[field_name] = stored
         except RegistryError as error:
@@ -311,6 +323,15 @@ def _binding_text(value: str | dict[str, str]) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, sort_keys=True)
+
+
+def _static_start_value(text: str, case_path: Path) -> bool:
+    """`--set physics.static_start=` takes `true` or `false` exactly (TST-048); anything else names the field."""
+    if text == "true":
+        return True
+    if text == "false":
+        return False
+    raise RunnerError(f"{case_path}: {STATIC_START_SETTING}: {text!r} is not true or false")
 
 
 def prepare(
@@ -326,6 +347,8 @@ def prepare(
     first; each applied override is listed in the prepared bindings, so the archive records it."""
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
+    static_start = given_all.pop(STATIC_START_SETTING, None)
+    slow_path = given_all.pop(SLOW_PATH_SETTING, None)
     given, given_instances = split_instance_values(given_all)
     raw_case = _plain(case_path, "test case")
     written = _validate_case(raw_case, case_path)
@@ -334,6 +357,17 @@ def prepare(
         if not isinstance(physics, dict):
             physics = {}
         raw_case["physics"] = {**physics, "adapter": adapter}
+    if static_start is not None:
+        physics = raw_case.get("physics")
+        if not isinstance(physics, dict):
+            physics = {}
+        raw_case["physics"] = {**physics, "static_start": _static_start_value(static_start, case_path)}
+    if slow_path is not None:
+        signals = raw_case.get("signals")
+        if not isinstance(signals, dict):
+            signals = {}
+        names = [name.strip() for name in slow_path.split(",") if name.strip() != ""]
+        raw_case["signals"] = {**signals, "slow_path": names}
     design_path = designs_root / written.design.name / "design.yaml"
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
@@ -395,6 +429,15 @@ def prepare(
     if len(unresolved) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in unresolved))
     errors = cross_check(case, design)
+    if len(case.signals.slow_path) > 0:
+        if registry is None:
+            registry = default_registry()
+        instances = [
+            (component.type, registry.component_type(component.type).category)
+            for component in design.components
+            if registry.has_type(component.type)
+        ]
+        errors.extend(slow_path_problems(case.signals.slow_path, registry, instances))
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
@@ -430,6 +473,8 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         if case.rates.control_rate is not None:
             control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
     physics = 1 / seconds_fraction(step)
+    if case.physics.static_start:
+        _check_static_start_window(case, physics)
     base = physics
     if control is not None:
         base = rational_lcm(physics, control)
@@ -443,7 +488,24 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         dry=dry,
         physics_adapter=case.physics.adapter,
         physics_substeps=case.physics.substeps,
+        physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
+
+
+def _check_static_start_window(case: Case, physics: Fraction) -> None:
+    """TST-048: with a static start the first recorded row holds the start pose at rest and the solve precedes the
+    second step, so the case's evaluation start (TST-044, absent: 0 s) must be at or after two physics steps for the
+    judged state to be the solved one; earlier is a validation error naming both fields."""
+    start = 0.0
+    if case.integrity is not None:
+        start = case.integrity.start_seconds()
+    earliest = 2 / physics
+    if Fraction(repr(start)) < earliest:
+        raise RunnerError(
+            f"{STATIC_START_SETTING}: true needs integrity.evaluate_from at or after two physics steps "
+            f"({float(earliest):.6g} s), the first step being held at the start pose; it is {start:.6g} s"
+        )
 
 
 def module_seeds(seed: int, instances: Sequence[str]) -> tuple[tuple[str, int], ...]:
@@ -555,6 +617,7 @@ class Services:
     designs_root: Path = DESIGNS_ROOT
     registry: Registry | None = None
     integrity: IntegrityCheck | None = None
+    rules: Callable[[Any, Path], RulesReport | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -675,8 +738,10 @@ def run_case(
     case = prepared.case
     if variant.seed is not None:
         case = case.model_copy(update={"seed": variant.seed})
+    rules: RulesReport | None = None
     try:
         build = services.builder(prepared.design, case.physics.adapter)
+        rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)
         faults = fault_timeline(case, config.base_rate)
@@ -692,7 +757,8 @@ def run_case(
         for fault in faults:
             driver.schedule_fault(fault)
     except RunnerError as error:
-        return RunResult(_scored(not_run(case, case.id, case.design, case.seed, str(error), variant.sweep), variant))
+        text = with_rule_lines(str(error), rules)
+        return RunResult(_scored(not_run(case, case.id, case.design, case.seed, text, variant.sweep), variant))
     if dry:
         score = not_run(case, case.id, case.design, case.seed, "dry run: configured, not run", variant.sweep)
         return RunResult(_scored(score, variant), config=config, commands=tuple(commands), faults=tuple(faults))
@@ -704,11 +770,13 @@ def run_case(
             integrity = services.integrity(build, case, recording)
     except (RunnerError, IntegrityError) as error:
         return RunResult(
-            _scored(run_failed(case, str(error), variant.sweep), variant),
+            _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
             config=config,
             commands=tuple(commands),
             faults=tuple(faults),
         )
+    if rules is not None:
+        report = replace(report, notes=(*rules.lines(), *report.notes))
     if isinstance(integrity, IntegrityReport) and len(integrity.notes) > 0:
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
     adapter = case.physics.adapter
@@ -733,6 +801,8 @@ def run_case(
         variation=variant.variation,
         integrity=integrity,
         physics_adapter=adapter,
+        physics_static_start=case.physics.static_start,
+        signals_slow_path=tuple(case.signals.slow_path),
     )
     archive: Path | None = None
     identity: RunIdentity | None = None
@@ -760,6 +830,28 @@ def run_case(
         stepper_drives(build),
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def design_rules(services: Services, build: Any) -> RulesReport | None:
+    """The build-time design rules (INT-038) after the build and before the driver: a flagged `fail` row, or a rule
+    that cannot be evaluated, ends the case before any simulation (invariant 7)."""
+    if services.rules is None:
+        return None
+    try:
+        report = services.rules(build, services.designs_root)
+    except IntegrityError as error:
+        raise RunnerError(str(error)) from error
+    if report is not None and len(report.failures()) > 0:
+        others = [result.line() for result in report.results if not (result.row.flagged and result.severity == "fail")]
+        raise RunnerError("\n".join((*report.failures(), *others)))
+    return report
+
+
+def with_rule_lines(error: str, rules: RulesReport | None) -> str:
+    """A run error's text with the design rules' report lines after it, so warn rows ride in the error report."""
+    if rules is None or len(rules.lines()) == 0:
+        return error
+    return "\n".join((error, *rules.lines()))
 
 
 def design_gravity(design: Design) -> tuple[float, float, float] | None:

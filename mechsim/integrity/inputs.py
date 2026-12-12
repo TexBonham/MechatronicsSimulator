@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 
 from mechsim.integrity.plugin import (
+    BearingPart,
+    BearingSet,
     BodyPoses,
     CarriedLoad,
     FloatArray,
@@ -23,6 +25,7 @@ from mechsim.integrity.plugin import (
     SectionProperties,
     Wrenches,
 )
+from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.testing.driver import RecordView
 
 MEMBER_SERIES = (
@@ -36,6 +39,7 @@ REACTION_MOMENT = "physics/joints/reaction_moment"
 ROPE_MAX_TENSION = "physics/ropes/max_tension"
 BODY_POSITION = "physics/bodies/position"
 BODY_ORIENTATION = "physics/bodies/orientation"
+JOINT_POSITIONS = "physics/joint_positions"
 
 
 # ===== Section and series readers ===========================================
@@ -134,7 +138,8 @@ def node_chains(model: Any, names: tuple[str, ...] = ()) -> dict[str, NodeChain]
     (the recorder's, or the prepared native model's) the chain and its parent are found by name, so bodies a case adds
     at run time (a payload and its shackle) shift nothing; without them by the build's layout. A parent that is neither
     the world nor a body, or that names another member's node, is an `IntegrityError` (INT-006), never the world. A
-    model without lumped members (the bridge builds members rigid) gives none."""
+    model without lumped members (for example one built with the rigid build option, BLD-033, which no run selects
+    since ADR 0004) gives none."""
     out: dict[str, NodeChain] = {}
     if model is None:
         return out
@@ -200,6 +205,7 @@ def _carried_places(lumped: Any, bodies: tuple[Any, ...], index: Mapping[str, in
 
 # ===== Spring offsets =======================================================
 SPRING_OFFSET_EVENT = "spring_offset spring "
+SPRING_STIFFNESS_EVENT = "spring_stiffness spring "
 SPRINGS_PER_JOINT = {"revolute": 1, "prismatic": 1, "planar": 3, "fixed": 0, "spherical": 0, "free": 0}
 
 
@@ -215,13 +221,33 @@ def spring_offsets(
     spring, which the driver takes from the document: bodies a case adds at run time shift it, ruling 72); without it
     from the model's bodies, where a joint type the order does not name is an `IntegrityError`. Only members with an
     offset appear. A spring index outside the members' springs is an `IntegrityError`."""
+    return _spring_series(model, events, rows, first_springs, SPRING_OFFSET_EVENT, 0.0)
+
+
+def spring_stiffness(
+    model: Any, events: tuple[tuple[int, Any], ...], rows: int, first_springs: Sequence[int] | None = None
+) -> dict[str, FloatArray]:
+    """Each lumped member's node spring stiffness (rows, N) N m/rad in effect at each row, NaN where the built k
+    holds, from the recorded `model_change` events `spring_stiffness spring <i> value <v>` (the tier 2 buckling
+    collapse, INT-029; absolute, in effect from the row that lists it on), keyed and ordered as `spring_offsets`."""
+    return _spring_series(model, events, rows, first_springs, SPRING_STIFFNESS_EVENT, math.nan)
+
+
+def _spring_series(
+    model: Any,
+    events: tuple[tuple[int, Any], ...],
+    rows: int,
+    first_springs: Sequence[int] | None,
+    prefix: str,
+    fill: float,
+) -> dict[str, FloatArray]:
     out: dict[str, FloatArray] = {}
     if model is None:
         return out
     changes = [
         (int(row), str(event.detail))
         for row, event in events
-        if str(event.kind) == "model_change" and str(event.detail).startswith(SPRING_OFFSET_EVENT)
+        if str(event.kind) == "model_change" and str(event.detail).startswith(prefix)
     ]
     if len(changes) == 0:
         return out
@@ -248,7 +274,7 @@ def spring_offsets(
         blocks.append((name, first, int(lumped.segments)))
         first += int(lumped.segments)
     for row, detail in changes:
-        index_text, _, value_text = detail[len(SPRING_OFFSET_EVENT) :].partition(" value ")
+        index_text, _, value_text = detail[len(prefix) :].partition(" value ")
         index = int(index_text)
         owner = None
         for name, start, count in blocks:
@@ -258,7 +284,7 @@ def spring_offsets(
             raise IntegrityError(f"model change {detail!r}: spring {index} is no member node spring (INT-028)")
         name, node, count = owner
         if name not in out:
-            out[name] = np.zeros((rows, count), dtype=np.float64)
+            out[name] = np.full((rows, count), fill, dtype=np.float64)
         out[name][row:, node] = float(value_text)
     return out
 
@@ -350,6 +376,7 @@ def run_inputs(
     if raw is not None:
         events = tuple(getattr(raw, "events", ()))
     offsets = spring_offsets(model, events, rows, getattr(recording, "first_springs", None))
+    stiffnesses = spring_stiffness(model, events, rows, getattr(recording, "first_springs", None))
     carried = carried_loads(model, series, rows, names)
     members: list[MemberInputs] = []
     holder: dict[str, str] = {}
@@ -372,6 +399,7 @@ def run_inputs(
                 mounts=mounts,
                 nodes=chains.get(name),
                 spring_offsets=offsets.get(name),
+                spring_stiffness=stiffnesses.get(name),
                 carried=carried.get(name, ()),
             )
         )
@@ -405,6 +433,7 @@ def run_inputs(
         design_tension=design_tension,
         bodies=_bodies(series, rows, model, chains, names),
         gravity=float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64))),
+        bearings=bearing_sets(build, series, rows, names),
     )
 
 
@@ -513,6 +542,99 @@ def _joints(build: Any, series: Mapping[str, Any], holder: Mapping[str, str], ro
                 force=forces[:, index, :].reshape(rows, 3),
                 moment=moments[:, index, :].reshape(rows, 3),
                 member=holder.get(str(fastening.joint)),
+            )
+        )
+    return tuple(out)
+
+
+# ===== Bearings =============================================================
+def _conjugate_rotate(orientation: FloatArray, vectors: FloatArray) -> FloatArray:
+    """World vectors (rows, 3) in the frame of the unit quaternions (rows, 4), w first: R^T v."""
+    w = orientation[:, :1]
+    u = -orientation[:, 1:]
+    t = 2.0 * np.cross(u, vectors)
+    result: FloatArray = vectors + w * t + np.cross(u, t)
+    return result
+
+
+def bearing_sets(
+    build: Any, series: Mapping[str, Any], rows: int, names: tuple[str, ...] = (), registry: Registry | None = None
+) -> tuple[BearingSet, ...]:
+    """The bearings each design joint declares (DES-054, INT-013) with the joint's recorded reaction (parent on child,
+    world-aligned, moment about the child origin) turned into the child body's frame by its recorded orientation, and
+    the joint's recorded coordinate (`physics/joint_positions`). A declared joint with no recorded reaction,
+    orientation or coordinate, and a part that is not a bearing part, are `IntegrityError`s. None without a physics
+    model (a draft build)."""
+    model = getattr(build, "physics", None)
+    design = getattr(build, "design", None)
+    if model is None or design is None:
+        return ()
+    declared = [joint for joint in getattr(design, "joints", ()) if len(getattr(joint, "bearings", ())) > 0]
+    if len(declared) == 0:
+        return ()
+    if registry is None:
+        registry = default_registry()
+    bodies = tuple(model.bodies)
+    order = [str(body.joint.name) for body in bodies if body.joint is not None]
+    out: list[BearingSet] = []
+    for joint in declared:
+        label = f"bearings {[str(item.name) for item in joint.bearings]} on joint {joint.name!r}"
+        if str(joint.name) not in order or REACTION_FORCE not in series or REACTION_MOMENT not in series:
+            raise IntegrityError(f"{label}: the joint has no recorded reaction (INT-013)")
+        index = order.index(str(joint.name))
+        forces = np.asarray(series[REACTION_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)[:, index, :]
+        moments = np.asarray(series[REACTION_MOMENT].values, dtype=np.float64).reshape(rows, -1, 3)[:, index, :]
+        child = str(joint.child)
+        place = [str(body.name) for body in bodies].index(child)
+        if len(names) > 0:
+            if child not in names:
+                raise IntegrityError(f"{label}: the recording has no pose of body {child!r}")
+            place = names.index(child)
+        if BODY_ORIENTATION not in series:
+            raise IntegrityError(f"{label}: the recording has no {BODY_ORIENTATION}")
+        orientation = np.asarray(series[BODY_ORIENTATION].values, dtype=np.float64).reshape(rows, -1, 4)[:, place, :]
+        if JOINT_POSITIONS not in series or str(joint.name) not in tuple(series[JOINT_POSITIONS].names):
+            raise IntegrityError(f"{label}: the recording has no coordinate of the joint in {JOINT_POSITIONS}")
+        columns = tuple(series[JOINT_POSITIONS].names)
+        coordinate = np.asarray(series[JOINT_POSITIONS].values, dtype=np.float64).reshape(rows, -1)
+        axis = tuple(float(value) for value in joint.axis)
+        parts: list[BearingPart] = []
+        for item in joint.bearings:
+            try:
+                found = registry.part(str(item.part))
+            except RegistryError as error:
+                raise IntegrityError(f"bearing {item.name!r}: {error}") from error
+            table = tuple((row.ratio, row.e, row.x, row.y) for row in found.load_factor_table or ())
+            parts.append(BearingPart.from_values(str(item.part), found.values, table))
+        axes: list[tuple[float, ...]] = []
+        turns: list[float] = []
+        for item, part in zip(joint.bearings, parts, strict=True):
+            chosen = axis
+            if item.axis is not None:
+                chosen = tuple(float(value) for value in item.axis)
+            elif joint.type == "prismatic" and part.rating_distance == 0.0:
+                raise IntegrityError(
+                    f"bearing {item.name!r} on prismatic joint {joint.name!r}: a rolling bearing must declare its "
+                    "axis (DES-054, INT-013)"
+                )
+            axes.append(chosen)
+            ratio = 1.0
+            if item.turns_per_joint_turn is not None:
+                ratio = float(item.turns_per_joint_turn)
+            turns.append(ratio)
+        out.append(
+            BearingSet(
+                joint=str(joint.name),
+                joint_type=joint.type,
+                axis=(axis[0], axis[1], axis[2]),
+                names=tuple(str(item.name) for item in joint.bearings),
+                parts=tuple(parts),
+                positions=np.asarray([[float(value) for value in item.position] for item in joint.bearings]),
+                axes=np.asarray(axes, dtype=np.float64),
+                turns=tuple(turns),
+                force=_conjugate_rotate(orientation, forces),
+                moment=_conjugate_rotate(orientation, moments),
+                coordinate=coordinate[:, columns.index(str(joint.name))].copy(),
             )
         )
     return tuple(out)

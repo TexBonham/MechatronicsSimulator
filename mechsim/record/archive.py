@@ -109,6 +109,8 @@ class RunIdentity:
     design_file: bytes = b""
     test_case_file: bytes = b""
     physics_adapter: str = DEFAULT_PHYSICS_ADAPTER
+    physics_static_start: bool = False
+    signals_slow_path: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for what, text in (("design name", self.design_name), ("test case id", self.test_case_id)):
@@ -269,6 +271,10 @@ def write_archive(
         attrs["seed"] = np.uint64(identity.seed)
         attrs["controller_mode"] = identity.controller_mode
         attrs["physics_adapter"] = identity.physics_adapter
+        if identity.physics_static_start:
+            attrs["physics_static_start"] = np.bool_(True)
+        if len(identity.signals_slow_path) > 0:
+            attrs["signals_slow_path"] = ",".join(identity.signals_slow_path)
         attrs["base_rate"] = _rate(recording.base_rate)
         attrs["physics_rate"] = _rate(identity.physics_rate)
         attrs["control_rate"] = _rate(identity.control_rate)
@@ -364,6 +370,8 @@ class RunArchive:
             design_file=self._file[_DESIGN_FILE][...].tobytes(),
             test_case_file=self._file[_TEST_CASE_FILE][...].tobytes(),
             physics_adapter=_text(attrs.get("physics_adapter", DEFAULT_PHYSICS_ADAPTER)),
+            physics_static_start=bool(attrs.get("physics_static_start", False)),
+            signals_slow_path=_slow_path(attrs.get("signals_slow_path", "")),
         )
         self.end = RunEnd(_text(attrs["end_outcome"]), int(attrs["end_time"]), int(attrs["end_ticks"]), fault)
         self.base_rate = _fraction(attrs["base_rate"])
@@ -591,3 +599,10 @@ class RunArchive:
             drive_torques,
             payloads,
         )
+
+
+def _slow_path(value: object) -> tuple[str, ...]:
+    text = _text(value)
+    if text == "":
+        return ()
+    return tuple(text.split(","))

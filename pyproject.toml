@@ -22,8 +22,10 @@ mechsim = "mechsim.cli:main_exit"
 [dependency-groups]
 dev = [
     "pytest",
+    "pytest-xdist",
     "ruff",
     "mypy",
+    "playwright>=1.65.3",
 ]
 
 [build-system]
@@ -62,6 +64,8 @@ src = [".", "tools"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "C4", "SIM", "RUF", "PT", "N"]
+# SIM108 asks for conditional expressions; the project forbids them (root CLAUDE.md, general preferences).
+ignore = ["SIM108"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -78,8 +82,11 @@ warn_unreachable = true
 testpaths = ["tests"]
 pythonpath = ["tools"]
 xfail_strict = true
-addopts = ["--strict-markers"]
+# --dist loadgroup keeps each xdist_group on one worker (tests/conftest.py groups the tests sharing a whole-case
+# run cache); without -n it does nothing.
+addopts = ["--strict-markers", "--dist", "loadgroup"]
 markers = [
     "req(id): cites the spec requirement this test verifies, e.g. ENG-001",
     "long_run: a whole native gantry run the fast tier does not need (the acceptance checks of G2 to G16), sweeps, the batch, PHY-023 (re-runs the reference tier, 191 s); CI runs these in one Linux job only (3705 s measured 2026-11-14 before PHY-023 joined, about 3900 s with it; the rest of the suite 1328 s measured 2026-11-14, brief M3-X2e)",
+    "browser: drives the browser client in a real Chromium against a served process (brief M4-W); skips without a browser unless MECHSIM_REQUIRE_BROWSER=1; MECHSIM_CHROMIUM names the executable",
 ]

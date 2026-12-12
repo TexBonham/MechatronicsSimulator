@@ -707,3 +707,427 @@ TEST_CASE("a self-locking screw lifted between n F and n F / eta_f creeps withou
         }
     }
 }
+
+// ===== Efficiency at the end rate ==========================================
+// ENG-056 (transmission.hpp (iv), brief M4-E10). Fixture: shaft J = 1e-4 on a lossy belt (n = 0.02, eta_f 0.9, eta_b
+// 0.8, k 1e5, no damping) with slip 1, gravity off, the output slider (1 kg) started at the stretch E0 = 1e-4 m
+// (F = k E0 = 10 N) and held there by an external force equal to the coupling force at each step's start, read from
+// transmission_states. With slip 1, n_eff = 0, so b = [0, -1]: the output row of K is (0, k) and its right-hand side
+// h (F - F) - h^2 k v_x is 0, so v_x stays 0 exactly; the slip offset follows n theta, so E (and F) stays at its start
+// value to round-off; the shaft row's K entries are k n n_eff = 0 on the shaft and -k n on the output, multiplied by
+// dv_x = 0. The shaft row is therefore J (omega' - omega) = h (T - n F) + loss, T its own torque: a single DOF with a
+// constant coupling force, the setting of (iv). The shaft's own torque is T = n F + tau (tau the net torque).
+//   L_f = (1 / eta_f - 1) n F = 0.0222 N m (shaft driving the load, omega > 0 with -n F < 0),
+//   L_b = (1 - eta_b) n F = 0.04 N m (load driving the shaft, omega < 0); at rest pass 1 takes the larger, L_b.
+namespace {
+
+constexpr double end_rate_j = 1e-4;
+constexpr double end_rate_n = 0.02;
+constexpr double end_rate_f = 10.0;
+
+struct EndRateRig {
+    MultibodyProvider provider;
+    SemiImplicitEuler integrator{StepConfig{}};
+    State state;
+};
+
+MultibodyModel end_rate_model() {
+    Transmission t = lossy_belt();
+    t.slip = 1.0;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(end_rate_j));
+    model.bodies.push_back(slider(1.0, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(t);
+    return model;
+}
+
+EndRateRig end_rate_rig(double omega0) {
+    EndRateRig rig{MultibodyProvider(end_rate_model()), SemiImplicitEuler{StepConfig{}}, State{}};
+    rig.state.q = rig.provider.neutral_positions();
+    rig.state.q[1] = -end_rate_f / 1e5;
+    rig.state.v = Eigen::VectorXd::Zero(2);
+    rig.state.v[0] = omega0;
+    return rig;
+}
+
+void end_rate_inputs(MultibodyProvider& provider, const State& state, double tau) {
+    const double f = provider.transmission_states(state.q, state.v).at(0).force;
+    provider.set_generalized_forces(Eigen::Vector2d(end_rate_n * f + tau, -f));
+}
+
+double loss_forward() {
+    return (1.0 / 0.9 - 1.0) * end_rate_n * end_rate_f;
+}
+
+double loss_backward() {
+    return (1.0 - 0.8) * end_rate_n * end_rate_f;
+}
+
+}  // namespace
+
+TEST_CASE("a shaft leaving rest under a constant torque loses exactly its stated efficiency loss", "[ENG-056]") {
+    // Oracle 1. tau = 0.1 N m > L_b > L_f. Step 1, pass 1 at rest: c = L_b / omega_s = 400 N m s/rad, omega_1 = h tau /
+    // (J + h c) = 2.5e-4 rad/s, above omega_s with r = 2.5, so the step is re-solved with -L_f (s = +1, P = -n F
+    // omega < 0): J omega' = J omega + h (tau - L_f), lambda = 0 because J omega + h tau >= h L_f. By induction
+    // omega_k = k h (tau - L_f) / J exactly in exact arithmetic (backward Euler with a constant torque is exact on
+    // the rate); round-off is 1e-16 per step against the asserted 1e-9. The published ratio is 1 - lambda / (L h) = 1.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double tau = 0.1;
+    const double h = rig.integrator.config().h;
+    const double rate = h * (tau - loss_forward()) / end_rate_j;
+    for (int k = 1; k <= 100; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[1] == 0.0);
+        const double ratio = rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio;
+        REQUIRE(ratio <= 1.0 + 1e-9);
+        REQUIRE(rig.provider.outputs().rope_passes == 2);
+        const TransmissionOutput& out = rig.provider.outputs().transmissions.at(0);
+        REQUIRE(out.efficiency_loss_error <= 1e-12 * out.efficiency_loss_energy);
+        if (k == 1 || k == 2 || k == 10 || k == 100) {
+            REQUIRE(close(rig.state.v[0], k * rate, 1e-9));
+        }
+    }
+}
+
+TEST_CASE("a shaft loaded below its efficiency loss creeps at omega_s tau / L", "[ENG-056][ENG-043]") {
+    // Oracle 2. tau = L_f / 2: pass 1 from rest gives about omega_s tau / L_b < omega_s, which stands; from then on the
+    // forward c = L_f / omega_s (the start rate is below omega_s), whose fixed point J w = J w + h (tau - c w) is w =
+    // omega_s tau / L_f = omega_s / 2, approached by the factor J / (J + h c) = 4.5e-7 per step: within 1e-9 after
+    // three steps. Every step stands: the rate stays below omega_s and the ratio below 1.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double tau = 0.5 * loss_forward();
+    for (int k = 1; k <= 20; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[0] > 0.0);
+        REQUIRE(rig.state.v[0] < omega_s);
+        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio < 1.0);
+        REQUIRE(rig.provider.outputs().rope_passes == 1);
+        REQUIRE(rig.provider.outputs().transmissions.at(0).efficiency_loss_energy == 0.0);
+    }
+    REQUIRE(close(rig.state.v[0], 0.5 * omega_s, 1e-9));
+}
+
+TEST_CASE("a steadily cruising shaft steps bit for bit as the frozen form and delivers n F omega / eta_f",
+          "[ENG-056][ENG-045]") {
+    // Oracle 3. omega = 50 rad/s and T = n F / eta_f: pass 1's explicit torque T - (n / eta_f) F is zero to round-off
+    // and c dv only damps it, so omega' = omega to round-off, r within 1e-9 of 1 and the step stands. The comparison:
+    // a copy of the provider stepped by the integrator alone (pass 1, no re-solve) from the same state gives the
+    // same q and v bit for bit, for 100 steps. Shaft power T omega against n F omega / eta_f to 1e-9.
+    EndRateRig rig = end_rate_rig(50.0);
+    const double tau = end_rate_n * end_rate_f / 0.9 - end_rate_n * end_rate_f;
+    for (int k = 0; k < 100; ++k) {
+        end_rate_inputs(rig.provider, rig.state, tau);
+        const MultibodyProvider twin = rig.provider;
+        State alone = rig.state;
+        static_cast<void>(rig.integrator.step(twin, alone));
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.q == alone.q);
+        REQUIRE(rig.state.v == alone.v);
+        REQUIRE(std::abs(rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio - 1.0) <= 1e-9);
+    }
+    // Then a small excess torque d = 1e-3 N m above the cruise: r = 1 + h d / (J omega) is outside the band, so the
+    // step is re-solved and the shaft gains exactly h d / J (the loss L_f taken as a torque); the frozen form (the
+    // twin, pass 1 alone) gains h d / (J + h c), c = L_f / omega, short by h c / J = 4.4e-3 of it: the old rule fails.
+    const double excess = 1e-3;
+    const double h = rig.integrator.config().h;
+    end_rate_inputs(rig.provider, rig.state, tau + excess);
+    const MultibodyProvider twin = rig.provider;
+    State alone = rig.state;
+    static_cast<void>(rig.integrator.step(twin, alone));
+    const double omega = rig.state.v[0];
+    rig.provider.step(rig.integrator, rig.state);
+    const double gain = h * excess / end_rate_j;
+    REQUIRE(close(rig.state.v[0] - omega, gain, 1e-6));
+    REQUIRE(std::abs((alone.v[0] - omega) - gain) > 1e-3 * gain);
+    REQUIRE(rig.provider.outputs().rope_passes == 2);
+}
+
+TEST_CASE("a coasting shaft slows by h L / J per step and stops in the band without reversing", "[ENG-056][ENG-043]") {
+    // Oracle 4. tau = 0 (T = n F), omega_0 = 10.1 rad/s: each re-solved step gives omega' = omega - w*, w* = h L_f / J
+    // = 0.2222 rad/s, while omega >= w* (s A = J omega >= h L_f). At the first start rate below w* the loss alone would
+    // reverse the shaft, the stop row binds with lambda = h L_f - J omega in [0, h L_f] and omega' = 0 exactly; a start
+    // rate below omega_s stands instead. So the band (|omega| < omega_s) is reached after at most floor(omega_0 / w*)
+    // + 1 steps and at least floor(omega_0 / w*) (within one step of J omega_0 / (h L)), and omega never goes negative.
+    // Energy (ruling 66): the net input is zero (T cancels the lossless n F), so the shaft's kinetic energy never
+    // increases (the coupling's elastic energy k E^2 / 2 is constant: E does not move).
+    const double omega0 = 10.1;
+    EndRateRig rig = end_rate_rig(omega0);
+    const double h = rig.integrator.config().h;
+    const double drop = h * loss_forward() / end_rate_j;
+    const long whole = static_cast<long>(std::floor(omega0 / drop));
+    long reached = -1;
+    double energy = 0.5 * end_rate_j * omega0 * omega0;
+    for (long k = 1; k <= whole + 20; ++k) {
+        const double before = rig.state.v[0];
+        end_rate_inputs(rig.provider, rig.state, 0.0);
+        rig.provider.step(rig.integrator, rig.state);
+        REQUIRE(rig.state.v[0] >= 0.0);
+        const double kinetic = 0.5 * end_rate_j * rig.state.v[0] * rig.state.v[0];
+        REQUIRE(kinetic <= energy);
+        energy = kinetic;
+        if (before >= drop) {
+            REQUIRE(std::abs((before - rig.state.v[0]) - drop) <= 1e-9 * drop);
+        }
+        if (reached < 0 && rig.state.v[0] < omega_s) {
+            reached = k;
+        }
+    }
+    std::printf("  coast: band reached after %ld steps, omega_0 / w* = %.6g\n", reached, omega0 / drop);
+    REQUIRE(reached >= whole);
+    REQUIRE(reached <= whole + 1);
+    REQUIRE(rig.state.v[0] == 0.0);
+}
+
+TEST_CASE("a reversing shaft's drive energy less the load's equals the loss integral", "[ENG-056][ENG-043]") {
+    // Oracle 5. tau = +0.1 N m for 20 steps, then -0.1 N m; abs(tau) exceeds L_f and L_b. Every re-solved step with
+    // lambda = 0 (published ratio 1) has J (omega' - omega) = h (T - n F - s L), s = sign(omega'); times omega':
+    //   T omega' h - n F omega' h = (J / 2)(omega'^2 - omega^2) + (J / 2)(omega' - omega)^2 + L abs(omega') h,
+    // drive work less the work on the load (both at the end rate, the scheme's power) less the kinetic change and the
+    // scheme's own dissipation (J / 2) dw^2 (separate term) equals the loss integral, L = L_f for omega' > 0 and L_b
+    // for omega' < 0: the loss opposes the motion on both sides. Asserted per step to 1e-9 of the step's drive work.
+    // The crossing step: the pass-1 rate turns negative (s = -1) while the re-solve with +L_b would end positive, so
+    // the stop row binds, omega' = 0 exactly: every work term is zero and the budget is -dKE - (J / 2) dw^2 = 0
+    // (bounded by L omega_s h plus one step of the regularised form, here met exactly); the next step leaves rest
+    // backwards.
+    EndRateRig rig = end_rate_rig(0.0);
+    const double h = rig.integrator.config().h;
+    const double load_torque = end_rate_n * end_rate_f;
+    double loss_integral = 0.0;
+    int crossings = 0;
+    bool negative = false;
+    for (int k = 1; k <= 60; ++k) {
+        double tau = 0.1;
+        if (k > 20) {
+            tau = -0.1;
+        }
+        const double omega = rig.state.v[0];
+        end_rate_inputs(rig.provider, rig.state, tau);
+        rig.provider.step(rig.integrator, rig.state);
+        const double w = rig.state.v[0];
+        const double ratio = rig.provider.outputs().transmissions.at(0).efficiency_damping_ratio;
+        REQUIRE(ratio <= 1.0 + 1e-9);
+        const double drive = (load_torque + tau) * w * h;
+        const double load = load_torque * w * h;
+        const double kinetic = 0.5 * end_rate_j * (w * w - omega * omega);
+        const double scheme = 0.5 * end_rate_j * (w - omega) * (w - omega);
+        if (ratio < 1.0) {
+            ++crossings;
+            REQUIRE(w == 0.0);
+            REQUIRE(std::abs(drive - load - kinetic - scheme) <= loss_backward() * omega_s * h);
+            continue;
+        }
+        double loss = loss_forward();
+        if (w < 0.0) {
+            loss = loss_backward();
+            negative = true;
+        }
+        loss_integral += loss * std::abs(w) * h;
+        REQUIRE(std::abs((drive - load - kinetic - scheme) - loss * std::abs(w) * h) <= 1e-9 * std::abs(drive));
+    }
+    std::printf("  reversal: loss integral %.12g J, crossing steps %d\n", loss_integral, crossings);
+    REQUIRE(crossings == 1);
+    REQUIRE(negative);
+    REQUIRE(rig.state.v[0] < 0.0);
+}
+
+TEST_CASE("a shaft driving a compliant belt to a loaded mass pays the loss within its force-change bound",
+          "[ENG-056][ENG-043]") {
+    // Coupled fixture: shaft J = 1e-4 on the lossy belt (n 0.02, k 1e5, no damping, no slip) to a 1 kg slider loaded
+    // by a constant F_ext = 10 N against it, gravity off, a constant drive T = 0.4 N m (above n F_ext / eta_f = 0.222),
+    // started moving at omega_0 = 5 rad/s with x' = n omega_0 and the belt at its static stretch F_ext / k. The belt
+    // force then rings about its mean within each step. Every step is re-solved (r != 1, checked by the published
+    // ratio 1). Backward Euler with the coupling in K: M (v' - v) = h (f - K (q + h v') ...), linear in q, so times v':
+    //   T omega' h - F_ext x'' h - dKE - dPE - (1/2) dv^T M dv - (1/2) k dE^2 = L_start abs(omega') h
+    // exactly (PE = k E^2 / 2, E = n theta - x the stretch, (1/2) k dE^2 the scheme's elastic term), with L_start =
+    // (1 / eta_f - 1) n abs(F_start) the loss the re-solve froze at the step's start force (the shaft drives: P < 0).
+    // The engine publishes per step E_k = L_start abs(omega') h (the row never binds here) and the bound B_k = beta n
+    // abs(F_end - F_start) abs(omega') h (transmission.hpp (iv)). Asserted: the identity per step to 1e-9 of the drive
+    // work, both published values per step against these hand formulas from the recorded forces and rates, and the
+    // sums; the run's B / E is printed (the force changes by up to a quarter of itself in a step, the energy bound is
+    // a few hundredths of a percent of the loss).
+    const Transmission t = lossy_belt();
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(end_rate_j));
+    model.bodies.push_back(slider(1.0, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(t);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const double n = t.ratio;
+    const double load = 10.0;
+    const double drive = 0.4;
+    const double beta = 1.0 / t.efficiency - 1.0;
+    State state;
+    state.q = provider.neutral_positions();
+    state.q[1] = -load / t.stiffness;
+    state.v = Eigen::Vector2d(5.0, n * 5.0);
+    double force = provider.transmission_states(state.q, state.v).at(0).force;
+    double balance = 0.0;
+    double end_loss = 0.0;
+    double bound = 0.0;
+    double published_energy = 0.0;
+    double published_error = 0.0;
+    for (int k = 0; k < 200; ++k) {
+        const State before = state;
+        provider.set_generalized_forces(Eigen::Vector2d(drive, -load));
+        provider.step(integrator, state);
+        const TransmissionOutput& out = provider.outputs().transmissions.at(0);
+        REQUIRE(out.efficiency_damping_ratio == 1.0);
+        REQUIRE(state.v[0] > 0.0);
+        const double w = state.v[0];
+        const Eigen::Vector2d dv = state.v - before.v;
+        const double e0 = n * before.q[0] - before.q[1];
+        const double e1 = n * state.q[0] - state.q[1];
+        const double work = drive * w * h - load * state.v[1] * h;
+        const double kinetic = 0.5 * end_rate_j * (w * w - before.v[0] * before.v[0]) +
+                               0.5 * (state.v[1] * state.v[1] - before.v[1] * before.v[1]);
+        const double elastic = 0.5 * t.stiffness * (e1 * e1 - e0 * e0);
+        const double scheme =
+            0.5 * (end_rate_j * dv[0] * dv[0] + dv[1] * dv[1]) + 0.5 * t.stiffness * (e1 - e0) * (e1 - e0);
+        const double paid = work - kinetic - elastic - scheme;
+        REQUIRE(std::abs(paid - beta * n * std::abs(force) * w * h) <= 1e-9 * std::abs(drive * w * h));
+        balance += paid;
+        end_loss += beta * n * std::abs(out.force) * w * h;
+        bound += beta * n * std::abs(out.force - force) * w * h;
+        REQUIRE(close(out.efficiency_loss_energy, beta * n * std::abs(force) * w * h, 1e-9));
+        REQUIRE(close(out.efficiency_loss_error, beta * n * std::abs(out.force - force) * w * h, 1e-9));
+        published_energy += out.efficiency_loss_energy;
+        published_error += out.efficiency_loss_error;
+        force = out.force;
+    }
+    std::printf("  coupled: loss paid %.12g J (published %.12g), end force %.12g J, B %.6g J, B / E %.6g\n", balance,
+                published_energy, end_loss, bound, bound / balance);
+    REQUIRE(close(published_energy, balance, 1e-9));
+    REQUIRE(close(published_error, bound, 1e-9));
+    REQUIRE(bound > 0.0);
+}
+
+namespace {
+
+// The loss energy the stated efficiency asks for at force F over the step at the end rate omega': beta(F) n abs(F)
+// abs(omega') h, beta by the side of the power -n F omega' (transmission.hpp (iv)). The bound B_k published for the
+// step must cover its difference from the published E_k for every F on the step's straight path [F_0, F_1].
+double largest_loss_miss(const Transmission& t, double f0, double f1, double omega, double h, double energy) {
+    double miss = 0.0;
+    for (int j = 0; j <= 100; ++j) {
+        const double f = f0 + (f1 - f0) * j / 100.0;
+        const double power = -t.ratio * f * omega;
+        double beta = 0.0;
+        if (power < 0.0) {
+            beta = 1.0 / t.efficiency - 1.0;
+        } else if (power > 0.0) {
+            beta = 1.0 - t.back_efficiency;
+        }
+        miss = std::max(miss, std::abs(beta * t.ratio * std::abs(f) * std::abs(omega) * h - energy));
+    }
+    return miss;
+}
+
+}  // namespace
+
+TEST_CASE("a belt force changing sign within a step widens the loss-energy bound to the larger loss",
+          "[ENG-056][ENG-043]") {
+    // Oracle 9 (transmission.hpp (iv), the sign-change case). A shaft at 5 rad/s drives a free 1 kg slider through
+    // the lossy belt (n 0.02, k 1e5, eta_f 0.9, eta_b 0.8) from a stretch of 1e-4 m (F = 10 N) with no drive: the
+    // belt rings about zero (reduced mass 0.2 kg, x = omega h = 0.71) and its force changes sign within steps while
+    // the shaft keeps turning forward. On such a step (F_0 F_1 < 0) the published bound is beta_w n abs(F_1 - F_0)
+    // abs(omega') h with beta_w = max(1 / 0.9 - 1, 1 - 0.8) = 0.2; elsewhere beta n abs(F_1 - F_0) abs(omega') h.
+    // Asserted per step: the formula to 1e-9, and that it covers the asked loss's miss on the whole path (the
+    // derivation's claim, sampled at 101 forces, to 1e-12 J of round-off); at least one sign-change step occurs.
+    const Transmission t = lossy_belt();
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(end_rate_j));
+    model.bodies.push_back(slider(1.0, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(t);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const double n = t.ratio;
+    const double widest = std::max(1.0 / t.efficiency - 1.0, 1.0 - t.back_efficiency);
+    State state;
+    state.q = provider.neutral_positions();
+    state.q[1] = -1e-4;
+    state.v = Eigen::Vector2d(5.0, n * 5.0);
+    double force = provider.transmission_states(state.q, state.v).at(0).force;
+    int crossings = 0;
+    for (int k = 0; k < 20; ++k) {
+        provider.step(integrator, state);
+        const TransmissionOutput& out = provider.outputs().transmissions.at(0);
+        const double w = std::abs(state.v[0]);
+        if (out.efficiency_loss_energy > 0.0) {
+            REQUIRE(state.v[0] > 0.0);
+            double target = 0.0;
+            if (out.force * force < 0.0) {
+                ++crossings;
+                target = widest * n * std::abs(out.force - force) * w * h;
+            } else {
+                const double side = -n * force * state.v[0];
+                double beta = 1.0 - t.back_efficiency;
+                if (side < 0.0) {
+                    beta = 1.0 / t.efficiency - 1.0;
+                }
+                target = beta * n * std::abs(out.force - force) * w * h;
+            }
+            REQUIRE(close(out.efficiency_loss_error, target, 1e-9));
+            const double miss = largest_loss_miss(t, force, out.force, state.v[0], h, out.efficiency_loss_energy);
+            REQUIRE(miss <= out.efficiency_loss_error + 1e-12);
+        }
+        force = out.force;
+    }
+    std::printf("  sign-change steps %d of 20\n", crossings);
+    REQUIRE(crossings >= 1);
+}
+
+TEST_CASE("a capped stop row publishes zero loss energy and the whole asked loss as its bound", "[ENG-056][ENG-043]") {
+    // Oracle 10 (transmission.hpp (iv), the capped case). Two lossy belts (as above) pull one 0.1 kg slider; shaft 1
+    // (1e-4 kg m^2) starts at 0.01 rad/s, shaft 2 (1e-4 kg m^2) at rest under 0.1 N m, both belts stretched 1e-5 m
+    // (F = 1 N). Pass 1 holds shaft 2 by its rest damping L / omega_s, so the slider barely moves and belt 1 turns
+    // shaft 1 backward past omega_s: s = -1. The re-solve frees shaft 2, which pulls the slider and so belt 1 turns
+    // shaft 1 forward even with the loss cancelled: s A < 0 through the coupling, the row takes its cap h L and
+    // the step's net loss is zero. A linear model of both solves (scratch, numpy) gives omega_1' about +0.031 rad/s.
+    // Asserted on the first step: published ratio exactly 0, energy 0, bound beta_w n (abs(F_0) + abs(F_1 - F_0))
+    // abs(omega') h to 1e-9, and it covers the asked loss's miss on the path.
+    const Transmission belt = lossy_belt();
+    Transmission second = belt;
+    second.input_body = 1;
+    second.output_body = 2;
+    Transmission first = belt;
+    first.input_body = 0;
+    first.output_body = 2;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d::Zero();
+    model.bodies.push_back(shaft(1e-4));
+    model.bodies.push_back(shaft(1e-4));
+    model.bodies.push_back(slider(0.1, Eigen::Vector3d::UnitX()));
+    model.transmissions.push_back(first);
+    model.transmissions.push_back(second);
+    MultibodyProvider provider(model);
+    SemiImplicitEuler integrator{StepConfig{}};
+    const double h = integrator.config().h;
+    const double n = belt.ratio;
+    const double widest = std::max(1.0 / belt.efficiency - 1.0, 1.0 - belt.back_efficiency);
+    State state;
+    state.q = provider.neutral_positions();
+    state.q[0] = 1e-5 / n;
+    state.q[1] = 1e-5 / n;
+    state.v = Eigen::Vector3d(0.01, 0.0, 0.0);
+    const double force = provider.transmission_states(state.q, state.v).at(0).force;
+    REQUIRE(close(force, 1.0, 1e-9));
+    provider.set_generalized_forces(Eigen::Vector3d(0.0, 0.1, 0.0));
+    provider.step(integrator, state);
+    const TransmissionOutput& out = provider.outputs().transmissions.at(0);
+    std::printf("  omega_1' %.12g ratio %.12g energy %.12g error %.12g\n", state.v[0], out.efficiency_damping_ratio,
+                out.efficiency_loss_energy, out.efficiency_loss_error);
+    REQUIRE(out.efficiency_damping_ratio == 0.0);
+    REQUIRE(out.efficiency_loss_energy == 0.0);
+    REQUIRE(state.v[0] > 0.0);
+    const double w = std::abs(state.v[0]);
+    const double target = widest * n * (std::abs(force) + std::abs(out.force - force)) * w * h;
+    REQUIRE(close(out.efficiency_loss_error, target, 1e-9));
+    REQUIRE(largest_loss_miss(belt, force, out.force, state.v[0], h, 0.0) <= out.efficiency_loss_error + 1e-12);
+}

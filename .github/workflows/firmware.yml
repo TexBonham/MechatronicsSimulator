@@ -2,11 +2,25 @@ name: firmware
 
 on:
   push:
+    # The coordinator's bookkeeping starts no run; a push touching anything else runs everything, and pull requests
+    # always run everything.
+    paths-ignore:
+      - "docs/briefs/**"
+      - "docs/queue.md"
+      - "docs/cost-log.md"
+      - "docs/cost-log-archive.md"
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Only a writer's branch cancels its superseded run; an integration head (round/**, main, claude/**) is always
+  # verified to the end (W-09).
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/wip/') }}
 
 jobs:
   firmware:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: firmware
@@ -23,7 +37,7 @@ jobs:
       - name: Include check
         run: cmake --build --preset host --target firmware_include_check
       - name: Test host
-        run: ctest --preset host
+        run: ctest --preset host --parallel 4
       - name: Configure arm-none-eabi
         run: cmake --preset arm-none-eabi
       - name: Build arm-none-eabi
@@ -32,6 +46,7 @@ jobs:
   firmware-windows:
     # Host preset under MSVC (open ruling 3); the arm-none-eabi cross build stays on the Linux job.
     runs-on: windows-2022
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: firmware
@@ -47,4 +62,4 @@ jobs:
       - name: Include check
         run: cmake --build --preset host --target firmware_include_check
       - name: Test host
-        run: ctest --preset host
+        run: ctest --preset host --parallel 4
