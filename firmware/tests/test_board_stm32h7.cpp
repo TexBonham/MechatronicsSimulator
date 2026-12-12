@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <type_traits>
 
 #include "board_blocks.h"
@@ -158,4 +159,428 @@ TEST_CASE("H7 encoder delta is signed across the 16-bit counter's wrap", "[FW-03
     REQUIRE(mechsim_h7_counter_delta(0x7FFFu, 0u) == 32767);
     REQUIRE(mechsim_h7_counter_delta(0x8000u, 0u) == -32768);
     REQUIRE(mechsim_h7_counter_delta(0u, 0x8001u) == 32767);
+}
+
+TEST_CASE("H7 board layer zeroes every byte of the inputs before filling them", "[FW-036]")
+{
+    mechsim_board_inputs inputs;
+    std::memset(&inputs, 0xA5, sizeof(inputs));
+    mechsim_h7_zero_inputs(&inputs);
+    const auto *bytes = reinterpret_cast<const unsigned char *>(&inputs);
+    for (std::size_t index = 0; index < sizeof(inputs); index++) {
+        REQUIRE(bytes[index] == 0u);
+    }
+}
+
+namespace {
+
+mechsim_bus_request bus_request(std::uint8_t bus, std::uint8_t device, std::uint8_t write_count,
+                                std::uint8_t read_count, std::uint16_t tag)
+{
+    mechsim_bus_request request = {};
+    request.bus = bus;
+    request.device = device;
+    request.write_count = write_count;
+    request.read_count = read_count;
+    request.tag = tag;
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_WRITE_BYTES; index++) {
+        request.write[index] = static_cast<std::uint8_t>(tag + index);
+    }
+    return request;
+}
+
+void issue(mechsim_h7_bus_queue &queue, std::initializer_list<mechsim_bus_request> requests)
+{
+    mechsim_board_outputs outputs;
+    mechsim_h7_zero_outputs(&outputs);
+    for (const mechsim_bus_request &request : requests) {
+        outputs.bus_request[outputs.bus_request_count] = request;
+        outputs.bus_request_count++;
+    }
+    mechsim_h7_bus_accept(&queue, &outputs, 0u);
+}
+
+mechsim_board_inputs begin(mechsim_h7_bus_queue &queue)
+{
+    mechsim_board_inputs inputs;
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_bus_begin_tick(&queue, &inputs);
+    return inputs;
+}
+
+std::uint16_t active_tag(const mechsim_h7_bus_queue &queue)
+{
+    const mechsim_bus_request *request = mechsim_h7_bus_active(&queue);
+    REQUIRE(request != nullptr);
+    return request->tag;
+}
+
+const std::uint8_t kRead[MECHSIM_BUS_READ_BYTES] = {0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A,
+                                                    0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25,
+                                                    0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F};
+
+}  // namespace
+
+TEST_CASE("H7 bus queue runs accepted requests one at a time in request order", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    REQUIRE(mechsim_h7_bus_active(&queue) == nullptr);
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 0x68u, 1u, 14u, 101u), bus_request(0u, 0x69u, 2u, 0u, 102u),
+                  bus_request(0u, 0x6Au, 0u, 2u, 103u)});
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 3u);
+    REQUIRE(active_tag(queue) == 101u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    REQUIRE(active_tag(queue) == 102u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    REQUIRE(active_tag(queue) == 103u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    REQUIRE(mechsim_h7_bus_active(&queue) == nullptr);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 3u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 3u);
+}
+
+TEST_CASE("H7 bus replies arrive no earlier than the next tick", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    REQUIRE(begin(queue).bus_reply_count == 0u);
+    issue(queue, {bus_request(0u, 0x68u, 1u, 14u, 7u)});
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    mechsim_board_inputs next = begin(queue);
+    REQUIRE(next.bus_reply_count == 1u);
+    REQUIRE(next.bus_reply[0].tag == 7u);
+    REQUIRE(next.bus_reply[0].bus == 0u);
+    REQUIRE(next.bus_reply[0].device == 0x68u);
+    REQUIRE(next.bus_reply[0].status == MECHSIM_BUS_OK);
+    REQUIRE(next.bus_reply[0].read_count == 14u);
+    for (std::size_t index = 0; index < 14u; index++) {
+        REQUIRE(next.bus_reply[0].read[index] == kRead[index]);
+    }
+    for (std::size_t index = 14u; index < MECHSIM_BUS_READ_BYTES; index++) {
+        REQUIRE(next.bus_reply[0].read[index] == 0u);
+    }
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 0u);
+    REQUIRE(begin(queue).bus_reply_count == 0u);
+}
+
+TEST_CASE("H7 bus reply of a transaction spanning ticks arrives in the tick after it completes", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 0x68u, 1u, 32u, 9u)});
+    REQUIRE(begin(queue).bus_reply_count == 0u);
+    REQUIRE(begin(queue).bus_reply_count == 0u);
+    REQUIRE(active_tag(queue) == 9u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    mechsim_board_inputs inputs = begin(queue);
+    REQUIRE(inputs.bus_reply_count == 1u);
+    REQUIRE(inputs.bus_reply[0].read_count == 32u);
+    REQUIRE(inputs.bus_reply[0].read[31] == 0x2Fu);
+}
+
+TEST_CASE("H7 bus replies are delivered in completion order", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 0x68u, 1u, 2u, 1u), bus_request(2u, 0x10u, 1u, 0u, 2u),
+                  bus_request(0u, 0x69u, 1u, 0u, 3u)});
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_NACK, kRead);
+    mechsim_board_inputs first = begin(queue);
+    REQUIRE(first.bus_reply_count == 2u);
+    REQUIRE(first.bus_reply[0].tag == 2u);
+    REQUIRE(first.bus_reply[0].status == MECHSIM_BUS_ERROR);
+    REQUIRE(first.bus_reply[0].read_count == 0u);
+    REQUIRE(first.bus_reply[1].tag == 1u);
+    REQUIRE(first.bus_reply[1].status == MECHSIM_BUS_NACK);
+    REQUIRE(first.bus_reply[1].read_count == 0u);
+    REQUIRE(first.bus_reply[1].read[0] == 0u);
+    issue(queue, {bus_request(1u, 0x11u, 0u, 1u, 4u)});
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    mechsim_board_inputs second = begin(queue);
+    REQUIRE(second.bus_reply_count == 2u);
+    REQUIRE(second.bus_reply[0].tag == 4u);
+    REQUIRE(second.bus_reply[0].status == MECHSIM_BUS_ERROR);
+    REQUIRE(second.bus_reply[0].bus == 1u);
+    REQUIRE(second.bus_reply[1].tag == 3u);
+    REQUIRE(second.bus_reply[1].status == MECHSIM_BUS_OK);
+    REQUIRE(second.bus_reply[1].read_count == 0u);
+}
+
+TEST_CASE("H7 bus burst of nine refuses the ninth and lists it in the next tick only", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    mechsim_board_outputs outputs;
+    mechsim_h7_zero_outputs(&outputs);
+    outputs.bus_request_count = MECHSIM_BUS_TRANSACTION_COUNT;
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        outputs.bus_request[index] = bus_request(0u, 0x68u, 1u, 0u, static_cast<std::uint16_t>(200u + index));
+    }
+    mechsim_h7_bus_accept(&queue, &outputs, 0u);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    mechsim_board_inputs second = begin(queue);
+    REQUIRE(second.bus_reply_count == 0u);
+    REQUIRE(second.bus_refused_count == 0u);
+    issue(queue, {bus_request(0u, 0x68u, 1u, 0u, 300u)});
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        REQUIRE(active_tag(queue) == 200u + index);
+        mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    }
+    mechsim_board_inputs third = begin(queue);
+    REQUIRE(third.bus_refused_count == 1u);
+    REQUIRE(third.bus_refused_tag[0] == 300u);
+    REQUIRE(third.bus_reply_count == 8u);
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        REQUIRE(third.bus_reply[index].tag == 200u + index);
+    }
+    mechsim_board_inputs fourth = begin(queue);
+    REQUIRE(fourth.bus_refused_count == 0u);
+    REQUIRE(fourth.bus_reply_count == 0u);
+}
+
+TEST_CASE("H7 bus capacity counts what is outstanding after the tick's deliveries", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    mechsim_board_outputs outputs;
+    mechsim_h7_zero_outputs(&outputs);
+    outputs.bus_request_count = MECHSIM_BUS_TRANSACTION_COUNT;
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        outputs.bus_request[index] = bus_request(0u, 0x68u, 0u, 1u, static_cast<std::uint16_t>(10u + index));
+    }
+    mechsim_h7_bus_accept(&queue, &outputs, 0u);
+    mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    mechsim_board_inputs next = begin(queue);
+    REQUIRE(next.bus_reply_count == 1u);
+    REQUIRE(next.bus_refused_count == 0u);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 7u);
+    issue(queue, {bus_request(0u, 0x68u, 0u, 1u, 20u), bus_request(0u, 0x68u, 0u, 1u, 21u)});
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    mechsim_board_inputs refused = begin(queue);
+    REQUIRE(refused.bus_reply_count == 0u);
+    REQUIRE(refused.bus_refused_count == 1u);
+    REQUIRE(refused.bus_refused_tag[0] == 21u);
+    for (std::uint16_t tag = 11u; tag <= 17u; tag++) {
+        REQUIRE(active_tag(queue) == tag);
+        mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    }
+    REQUIRE(active_tag(queue) == 20u);
+}
+
+TEST_CASE("H7 bus requests on an unbound bus complete with ERROR and hold a slot until delivered", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    mechsim_board_outputs outputs;
+    mechsim_h7_zero_outputs(&outputs);
+    outputs.bus_request_count = MECHSIM_BUS_TRANSACTION_COUNT;
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        std::uint8_t bus = static_cast<std::uint8_t>(1u + (index % 7u));
+        outputs.bus_request[index] = bus_request(bus, 0x68u, 1u, 4u, static_cast<std::uint16_t>(index));
+    }
+    mechsim_h7_bus_accept(&queue, &outputs, 0u);
+    REQUIRE(mechsim_h7_bus_active(&queue) == nullptr);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    mechsim_board_inputs next = begin(queue);
+    REQUIRE(next.bus_reply_count == 8u);
+    REQUIRE(next.bus_refused_count == 0u);
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        REQUIRE(next.bus_reply[index].tag == index);
+        REQUIRE(next.bus_reply[index].bus == 1u + (index % 7u));
+        REQUIRE(next.bus_reply[index].status == MECHSIM_BUS_ERROR);
+        REQUIRE(next.bus_reply[index].read_count == 0u);
+    }
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 0u);
+    mechsim_h7_bus_accept(&queue, &outputs, 1u);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    REQUIRE(active_tag(queue) == 0u);
+}
+
+TEST_CASE("H7 bus counts above their sizes complete with ERROR, a count above eight is cut", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 0x68u, MECHSIM_BUS_WRITE_BYTES + 1u, 0u, 1u),
+                  bus_request(0u, 0x68u, 1u, MECHSIM_BUS_READ_BYTES + 1u, 2u),
+                  bus_request(0u, 0x68u, MECHSIM_BUS_WRITE_BYTES, MECHSIM_BUS_READ_BYTES, 3u)});
+    REQUIRE(active_tag(queue) == 3u);
+    mechsim_board_inputs next = begin(queue);
+    REQUIRE(next.bus_reply_count == 2u);
+    REQUIRE(next.bus_reply[0].tag == 1u);
+    REQUIRE(next.bus_reply[0].status == MECHSIM_BUS_ERROR);
+    REQUIRE(next.bus_reply[1].tag == 2u);
+    REQUIRE(next.bus_reply[1].status == MECHSIM_BUS_ERROR);
+    mechsim_board_outputs outputs;
+    mechsim_h7_zero_outputs(&outputs);
+    outputs.bus_request_count = 200u;
+    for (std::uint8_t index = 0u; index < MECHSIM_BUS_TRANSACTION_COUNT; index++) {
+        outputs.bus_request[index] = bus_request(0u, 0x68u, 1u, 0u, static_cast<std::uint16_t>(40u + index));
+    }
+    mechsim_h7_bus_accept(&queue, &outputs, 0u);
+    REQUIRE(mechsim_h7_bus_outstanding(&queue) == 8u);
+    mechsim_board_inputs after = begin(queue);
+    REQUIRE(after.bus_refused_count == 1u);
+    REQUIRE(after.bus_refused_tag[0] == 47u);
+}
+
+TEST_CASE("H7 bus refusals keep request order across a mixed tick", "[FW-050]")
+{
+    mechsim_h7_bus_queue queue;
+    mechsim_h7_bus_reset(&queue);
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 1u, 1u, 0u, 1u), bus_request(0u, 2u, 1u, 0u, 2u), bus_request(0u, 3u, 1u, 0u, 3u),
+                  bus_request(0u, 4u, 1u, 0u, 4u), bus_request(0u, 5u, 1u, 0u, 5u), bus_request(0u, 6u, 1u, 0u, 6u)});
+    (void)begin(queue);
+    issue(queue, {bus_request(0u, 7u, 1u, 0u, 7u), bus_request(1u, 8u, 1u, 0u, 8u), bus_request(0u, 9u, 1u, 0u, 9u),
+                  bus_request(0u, 10u, 1u, 0u, 10u)});
+    mechsim_board_inputs next = begin(queue);
+    REQUIRE(next.bus_reply_count == 1u);
+    REQUIRE(next.bus_reply[0].tag == 8u);
+    REQUIRE(next.bus_refused_count == 2u);
+    REQUIRE(next.bus_refused_tag[0] == 9u);
+    REQUIRE(next.bus_refused_tag[1] == 10u);
+    for (std::uint16_t tag = 1u; tag <= 7u; tag++) {
+        REQUIRE(active_tag(queue) == tag);
+        mechsim_h7_bus_finish(&queue, MECHSIM_BUS_OK, kRead);
+    }
+    REQUIRE(mechsim_h7_bus_active(&queue) == nullptr);
+}
+
+TEST_CASE("H7 I2C clock count and timeout follow ADR 0018's capacity rule", "[FW-051]")
+{
+    REQUIRE(mechsim_h7_i2c_clocks(1u, 14u) == 156u);
+    REQUIRE(mechsim_h7_i2c_clocks(0u, 0u) == 11u);
+    REQUIRE(mechsim_h7_i2c_clocks(2u, 0u) == 29u);
+    REQUIRE(mechsim_h7_i2c_clocks(0u, 1u) == 30u);
+    REQUIRE(mechsim_h7_i2c_clocks(MECHSIM_BUS_WRITE_BYTES, MECHSIM_BUS_READ_BYTES) == 453u);
+    REQUIRE(mechsim_h7_i2c_timeout_cycles(1u, 14u, 64000000u, 400000u) == 2u * 156u * 160u);
+    REQUIRE(mechsim_h7_i2c_timeout_cycles(1u, 14u, 64000000u, 100000u) == 2u * 156u * 640u);
+    REQUIRE(mechsim_h7_i2c_timeout_cycles(1u, 14u, 64000000u, 1000000u) == 2u * 156u * 64u);
+    REQUIRE(mechsim_h7_i2c_timeout_cycles(0u, 0u, 64000000u, 3000000u) == 2u * 11u * 22u);
+}
+
+TEST_CASE("H7 I2C timing register per SCL clock", "[FW-051]")
+{
+    REQUIRE(mechsim_h7_i2c_timing(100000u) == 0xF0420F13u);
+    REQUIRE(mechsim_h7_i2c_timing(400000u) == 0x70320309u);
+    REQUIRE(mechsim_h7_i2c_timing(1000000u) == 0x30200204u);
+    REQUIRE(mechsim_h7_i2c_timing(MECHSIM_H7_I2C_HZ) != 0u);
+    REQUIRE(mechsim_h7_i2c_timing(0u) == 0u);
+    REQUIRE(mechsim_h7_i2c_timing(399999u) == 0u);
+    REQUIRE(mechsim_h7_i2c_timing(3400000u) == 0u);
+}
+
+namespace {
+
+std::int32_t clock_out(std::uint32_t raw, std::uint32_t pulses)
+{
+    std::uint32_t word = 0u;
+    for (std::uint32_t pulse = 0u; pulse < pulses; pulse++) {
+        std::uint32_t level = 1u;
+        if (pulse < 24u) {
+            level = (raw >> (23u - pulse)) & 1u;
+        }
+        word = mechsim_h7_frame_accumulate(word, pulse, level);
+    }
+    return mechsim_h7_frame_word(word);
+}
+
+}  // namespace
+
+TEST_CASE("H7 HX711 word assembly, MSB first, sign-extended, extra pulses ignored", "[FW-052]")
+{
+    for (const std::uint32_t pulses : {25u, 26u, 27u}) {
+        REQUIRE(clock_out(0x800000u, pulses) == -8388608);
+        REQUIRE(clock_out(0x7FFFFFu, pulses) == 8388607);
+        REQUIRE(clock_out(0u, pulses) == 0);
+        REQUIRE(clock_out(0xFFFFFFu, pulses) == -1);
+        REQUIRE(clock_out(0x000001u, pulses) == 1);
+        REQUIRE(clock_out(0x123456u, pulses) == 0x123456);
+        REQUIRE(clock_out(0xEDCBAAu, pulses) == -0x123456);
+    }
+    REQUIRE(mechsim_h7_frame_word(0xFF800000u) == -8388608);
+    REQUIRE(mechsim_h7_frame_word(0xFF7FFFFFu) == 8388607);
+}
+
+TEST_CASE("H7 HX711 ready is latched from DOUT low and a read is delivered the next tick", "[FW-052]")
+{
+    mechsim_h7_frame_channel frame = {};
+    mechsim_board_inputs inputs;
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_HIGH, &inputs, 0u);
+    REQUIRE(inputs.frame_ready[0] == 0u);
+    REQUIRE(inputs.frame_read_done[0] == 0u);
+    REQUIRE(inputs.frame_value[0] == 0);
+    REQUIRE(mechsim_h7_frame_request(&frame, 0u) == 0u);
+
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_LOW, &inputs, 2u);
+    REQUIRE(inputs.frame_ready[2] == 1u);
+    REQUIRE(inputs.frame_ready[0] == 0u);
+    REQUIRE(inputs.frame_read_done[2] == 0u);
+    REQUIRE(mechsim_h7_frame_request(&frame, 27u) == 27u);
+    mechsim_h7_frame_store(&frame, 0x800000u);
+
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_HIGH, &inputs, 2u);
+    REQUIRE(inputs.frame_ready[2] == 0u);
+    REQUIRE(inputs.frame_value[2] == -8388608);
+    REQUIRE(inputs.frame_read_done[2] == 1u);
+
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_HIGH, &inputs, 2u);
+    REQUIRE(inputs.frame_value[2] == -8388608);
+    REQUIRE(inputs.frame_read_done[2] == 0u);
+}
+
+TEST_CASE("H7 HX711 read while not ready clocks nothing and returns the last word again", "[FW-052]")
+{
+    mechsim_h7_frame_channel frame = {};
+    mechsim_board_inputs inputs;
+    mechsim_h7_zero_inputs(&inputs);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_LOW, &inputs, 0u);
+    REQUIRE(mechsim_h7_frame_request(&frame, 25u) == 25u);
+    mechsim_h7_frame_store(&frame, 0x7FFFFFu);
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_HIGH, &inputs, 0u);
+    REQUIRE(inputs.frame_value[0] == 8388607);
+    REQUIRE(inputs.frame_read_done[0] == 1u);
+    for (const std::uint8_t pulses : {std::uint8_t{25u}, std::uint8_t{26u}, std::uint8_t{27u}}) {
+        REQUIRE(mechsim_h7_frame_request(&frame, pulses) == 0u);
+        mechsim_h7_zero_inputs(&inputs);
+        mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_HIGH, &inputs, 0u);
+        REQUIRE(inputs.frame_ready[0] == 0u);
+        REQUIRE(inputs.frame_value[0] == 8388607);
+        REQUIRE(inputs.frame_read_done[0] == 1u);
+    }
+}
+
+TEST_CASE("H7 HX711 frame_read other than 25 to 27 asks no read", "[FW-052]")
+{
+    for (const std::uint8_t value : {std::uint8_t{0u}, std::uint8_t{1u}, std::uint8_t{24u}, std::uint8_t{28u},
+                                     std::uint8_t{255u}}) {
+        mechsim_h7_frame_channel frame = {};
+        mechsim_board_inputs inputs;
+        mechsim_h7_zero_inputs(&inputs);
+        mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_LOW, &inputs, 0u);
+        REQUIRE(mechsim_h7_frame_request(&frame, value) == 0u);
+        mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_LOW, &inputs, 0u);
+        REQUIRE(inputs.frame_ready[0] == 1u);
+        REQUIRE(inputs.frame_read_done[0] == 0u);
+    }
+    mechsim_h7_frame_channel frame = {};
+    mechsim_board_inputs inputs;
+    mechsim_h7_frame_begin_tick(&frame, MECHSIM_LEVEL_LOW, &inputs, 0u);
+    REQUIRE(mechsim_h7_frame_request(&frame, 26u) == 26u);
+    REQUIRE(mechsim_h7_frame_request(&frame, 26u) == 0u);
 }

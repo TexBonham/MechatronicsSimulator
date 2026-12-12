@@ -59,7 +59,55 @@ def test_shipped_placeholder_chip_lists_the_gantry_pins() -> None:
     assert "uart_rx" in modes["PA10"]
     for index in range(6):
         assert "counter_input" in modes[f"PC{index}"]
-    assert shipped_chips() == {"stm32_placeholder": chip}
+    assert shipped_chips()["stm32_placeholder"] == chip
+    assert set(shipped_chips()) == {"stm32_placeholder", "stm32h7"}
+
+
+@pytest.mark.req("DES-029")
+@pytest.mark.req("DES-052")
+def test_shipped_h7_chip_holds_the_board_layer_pins_with_their_renode_handles() -> None:
+    path = ROOT / "chips" / "stm32h7" / "chip.yaml"
+    assert validate_chip_file(path) == []
+    chip = load_chip(path)
+    assert chip.name == "stm32h7"
+    assert chip.status == "placeholder"
+    assert chip.svd == "placeholder"
+    assert chip.platform_description == "stm32h7_renode_reference_platform.repl"
+    assert chip.platform_overlay == "mechsim_overlay.repl"
+    assert chip_schema.check_files(chip, path.parent) == []
+    assert chip.adc.resolution_bits == 16
+    assert chip.counter_bits == 16
+    assert chip.brownout_threshold < chip.core_voltage
+    i2c1 = chip.bus_peripheral("I2C1")
+    assert i2c1 is not None
+    assert i2c1.kind == "i2c"
+    assert i2c1.max_clock == pytest.approx(1.0e6)
+    assert [peripheral.name for peripheral in chip.bus_peripherals] == ["I2C1"]
+    pins = {pin.name: pin for pin in chip.pins}
+    expected: dict[str, tuple[str, str, int | None]] = {}
+    for line in range(16):
+        expected[f"PF{line}"] = ("digital_input", "gpioPortF", line)
+        expected[f"PJ{line}"] = ("digital_output", "gpioPortJ", line)
+    for line in range(8):
+        expected[f"PK{line}"] = ("pulse_output", "gpioPortK", line)
+    for name in ("PA15", "PB3", "PA6", "PA7", "PB6", "PB7", "PH10", "PH11"):
+        expected[name] = ("counter_input", f"gpioPort{name[1]}", int(name[2:]))
+    for channel in range(4):
+        expected[f"PC{channel}"] = ("adc_input", "adcM1S2", 10 + channel)
+    expected["PA9"] = ("uart_tx", "usart1", None)
+    expected["PA10"] = ("uart_rx", "usart1", None)
+    expected["PB8"] = ("i2c_scl", "mechsimI2CTarget", None)
+    expected["PB9"] = ("i2c_sda", "mechsimI2CTarget", None)
+    expected["PE2"] = ("digital_output", "mechsimHx711", 0)
+    expected["PE3"] = ("digital_input", "mechsimHx711", 0)
+    assert set(pins) == set(expected)
+    for name, (mode, peripheral, index) in expected.items():
+        pin = pins[name]
+        assert pin.modes == [mode], name
+        handle = pin.renode[mode]
+        assert (handle.peripheral, handle.index) == (peripheral, index), name
+    assert chip.pin_peripherals()["PB8"] == {"i2c_scl": ["I2C1"]}
+    assert chip.pin_peripherals()["PB9"] == {"i2c_sda": ["I2C1"]}
 
 
 @pytest.mark.req("DES-029")

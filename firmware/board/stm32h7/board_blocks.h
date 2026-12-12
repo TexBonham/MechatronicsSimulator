@@ -1,7 +1,7 @@
-/* STM32 H7 board layer for emulated mode on Renode's reference platform (ADR 0019): the runtime-to-firmware contract
- * blocks and the tick timing, portable C11 so the host tests check them (FW-034 to FW-038). The block layouts and
- * symbol names belong in board_interface/mechsim_board.h with the 3.0 header (ADR 0019 decision 5, brief K2); they
- * are defined here until then. The application never touches them.
+/* STM32 H7 board layer for emulated mode on Renode's reference platform (ADR 0019): the block addresses, the tick
+ * timing, the bus mailbox queue and the HX711 frame channel, portable C11 so the host tests check them (FW-034 to
+ * FW-039, FW-050 to FW-052). The block layouts, symbol names, magics, flags and fault kinds are the board interface
+ * header's (FW-040). The application never touches any of this.
  */
 #ifndef MECHSIM_BOARD_STM32H7_BLOCKS_H
 #define MECHSIM_BOARD_STM32H7_BLOCKS_H
@@ -15,82 +15,9 @@
 extern "C" {
 #endif
 
-#ifdef __cplusplus
-#define MECHSIM_H7_STATIC_ASSERT(condition, message) static_assert(condition, message)
-#else
-#define MECHSIM_H7_STATIC_ASSERT(condition, message) _Static_assert(condition, message)
-#endif
-
-#define MECHSIM_BOARD_BLOCK_LAYOUT_VERSION 1u
-#define MECHSIM_BOARD_CONSTANT_MAGIC 0x4342534Du
-#define MECHSIM_BOARD_DEBUG_MAGIC 0x4442534Du
+/* Kept by the linker script's ASSERTs and the CI nm checks (FW-037). */
 #define MECHSIM_BOARD_CONSTANT_ADDRESS 0x08000400u
 #define MECHSIM_BOARD_DEBUG_ADDRESS 0x20000000u
-
-#define MECHSIM_BOARD_FAULT_NONE 0u
-#define MECHSIM_BOARD_FAULT_HARD 1u
-#define MECHSIM_BOARD_FAULT_MEMMANAGE 2u
-#define MECHSIM_BOARD_FAULT_BUS 3u
-#define MECHSIM_BOARD_FAULT_USAGE 4u
-#define MECHSIM_BOARD_FAULT_NMI 5u
-#define MECHSIM_BOARD_FAULT_UNEXPECTED_IRQ 6u
-
-#define MECHSIM_BOARD_FLAG_TICK_OVER_BOUND 0x1u
-#define MECHSIM_BOARD_FLAG_BURST_OVER_WINDOW 0x2u
-#define MECHSIM_BOARD_FLAG_STEPS_CAPPED 0x4u
-#define MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT 0x8u
-#define MECHSIM_BOARD_FLAG_UART_OVERRUN 0x10u
-
-/* Board interface version and tick rate as built; flash, read once at load (ADR 0019 decision 1, load checks). */
-typedef struct mechsim_board_constant_block {
-    uint32_t magic;
-    uint32_t board_interface_version;
-    uint32_t tick_hz;
-    uint32_t layout_version;
-} mechsim_board_constant_block;
-
-/* Written by the fault handlers before they stop the core (ADR 0019 decision 4, firmware hard fault). */
-typedef struct mechsim_board_fault_record {
-    uint32_t kind;
-    uint32_t cfsr;
-    uint32_t hfsr;
-    uint32_t mmfar;
-    uint32_t bfar;
-    uint32_t stacked_pc;
-    uint32_t stacked_lr;
-    uint32_t stacked_xpsr;
-} mechsim_board_fault_record;
-
-/* Read by the runtime once per period (ADR 0019 decision 3, debug channel). Cycle counts are SysTick cycles since the
- * SysTick expiry that started the tick. */
-typedef struct mechsim_board_debug_block {
-    uint32_t magic;
-    uint32_t tick_count;
-    uint32_t skipped_ticks;
-    uint32_t board_flags;
-    uint32_t tick_cycles;
-    uint32_t tick_cycles_max;
-    uint32_t burst_end_cycles;
-    uint8_t state_code;
-    uint8_t fault_code;
-    uint8_t event_count;
-    uint8_t reserved;
-    uint8_t event_code[MECHSIM_EVENT_LOG_COUNT];
-    uint16_t event_arg[MECHSIM_EVENT_LOG_COUNT];
-    uint32_t emitted_pulses[MECHSIM_AXIS_COUNT];
-    mechsim_board_fault_record fault;
-} mechsim_board_debug_block;
-
-extern const mechsim_board_constant_block mechsim_board_constants;
-extern volatile mechsim_board_debug_block mechsim_board_debug;
-
-MECHSIM_H7_STATIC_ASSERT(sizeof(mechsim_board_constant_block) == 16u, "constant block layout (FW-037)");
-MECHSIM_H7_STATIC_ASSERT(sizeof(mechsim_board_fault_record) == 32u, "fault record layout (FW-038)");
-MECHSIM_H7_STATIC_ASSERT(offsetof(mechsim_board_debug_block, event_code) == 32u, "debug block layout (FW-037)");
-MECHSIM_H7_STATIC_ASSERT(offsetof(mechsim_board_debug_block, event_arg) == 48u, "debug block layout (FW-037)");
-MECHSIM_H7_STATIC_ASSERT(offsetof(mechsim_board_debug_block, emitted_pulses) == 80u, "debug block layout (FW-037)");
-MECHSIM_H7_STATIC_ASSERT(offsetof(mechsim_board_debug_block, fault) == 112u, "debug block layout (FW-037)");
-MECHSIM_H7_STATIC_ASSERT(sizeof(mechsim_board_debug_block) == 144u, "debug block layout (FW-037)");
 
 /* SysTick on the reference platform: rcc_c_ck from HSI after reset, 64 MHz (report-r1-feasibility.md). Renode's
  * SysTick counts RELOAD cycles per period where the silicon counts RELOAD + 1, so this layer, shaped for emulation
@@ -101,8 +28,36 @@ MECHSIM_H7_STATIC_ASSERT(sizeof(mechsim_board_debug_block) == 144u, "debug block
 #define MECHSIM_H7_BOUND_DIVISOR 10u
 #define MECHSIM_H7_MAX_PULSES_PER_AXIS 64u
 
-MECHSIM_H7_STATIC_ASSERT((MECHSIM_H7_SYSTICK_HZ % MECHSIM_APP_TICK_HZ) == 0u, "the tick rate must divide the SysTick clock");
-MECHSIM_H7_STATIC_ASSERT(MECHSIM_H7_PERIOD_CYCLES <= 0x1000000u, "SysTick reload is 24 bits");
+MECHSIM_BOARD_STATIC_ASSERT((MECHSIM_H7_SYSTICK_HZ % MECHSIM_APP_TICK_HZ) == 0u,
+                            "the tick rate must divide the SysTick clock");
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_H7_PERIOD_CYCLES <= 0x1000000u, "SysTick reload is 24 bits");
+
+/* The board interface bus index served by I2C1 and the frame channel served by PE2 and PE3; the design binds them
+ * (DES-053) and the build may set them to match. Requests on any other bus index get MECHSIM_BUS_ERROR (ADR 0018). */
+#ifndef MECHSIM_H7_I2C_BUS
+#define MECHSIM_H7_I2C_BUS 0u
+#endif
+#ifndef MECHSIM_H7_FRAME_CHANNEL
+#define MECHSIM_H7_FRAME_CHANNEL 0u
+#endif
+/* The I2C1 SCL clock, one of 100 kHz, 400 kHz or 1 MHz (the chip file's limit, Fast-mode Plus). */
+#ifndef MECHSIM_H7_I2C_HZ
+#define MECHSIM_H7_I2C_HZ 400000u
+#endif
+
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_H7_I2C_BUS < MECHSIM_BUS_COUNT, "I2C bus index");
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_H7_FRAME_CHANNEL < MECHSIM_FRAME_COUNT, "frame channel");
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_H7_I2C_HZ == 100000u || MECHSIM_H7_I2C_HZ == 400000u ||
+                                MECHSIM_H7_I2C_HZ == 1000000u,
+                            "I2C clock: 100 kHz, 400 kHz or 1 MHz");
+/* A write goes out as one NBYTES chunk; the overlay's I2C target logs a register pointer and 28 bytes per entry. */
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_BUS_WRITE_BYTES <= 29u, "a write fits one chunk of at most 29 bytes");
+MECHSIM_BOARD_STATIC_ASSERT(MECHSIM_BUS_READ_BYTES <= 255u, "a read fits one NBYTES chunk");
+
+/* HX711 PD_SCK high and low time, 1 us each at 64 MHz: above the part's 0.2 us minimum and far below the 50 us after
+ * which a high PD_SCK powers the part down. */
+#define MECHSIM_H7_HX711_HALF_CYCLES 64u
+#define MECHSIM_H7_HX711_WORD_BITS 24u
 
 /* The burst window W = T/2 - 2q - e (ADR 0019 decision 2), in the unit of its arguments; 0 when it closes. */
 uint32_t mechsim_h7_step_window(uint32_t period, uint32_t quantum, uint32_t tick_time);
@@ -134,8 +89,97 @@ void mechsim_h7_fault(const uint32_t *frame, uint32_t kind);
 /* Every byte of the outputs to 0 before each tick (ADR 0018, outputs are per tick). */
 void mechsim_h7_zero_outputs(mechsim_board_outputs *outputs);
 
+/* Every byte of the inputs to 0 before the board layer fills them, so entries past a count read 0. */
+void mechsim_h7_zero_inputs(mechsim_board_inputs *inputs);
+
 /* Signed count since the last read of a 16-bit encoder counter, across its wrap. */
 int32_t mechsim_h7_counter_delta(uint16_t now, uint16_t last);
+
+/* ===== Bus mailbox (FW-050, ADR 0018) ================================================================================
+ * Accepted transactions wait in request order and run one at a time; each completed one waits, stamped with the tick
+ * it completed in, until the first later tick, where it is delivered in completion order. Outstanding (waiting,
+ * running, or completed and undelivered) never exceeds MECHSIM_BUS_TRANSACTION_COUNT. */
+
+typedef struct mechsim_h7_bus_entry {
+    mechsim_bus_request request;
+    mechsim_bus_reply reply;
+    uint32_t done_tick;
+} mechsim_h7_bus_entry;
+
+typedef struct mechsim_h7_bus_queue {
+    mechsim_h7_bus_entry entry[MECHSIM_BUS_TRANSACTION_COUNT];
+    /* Entry indices waiting or running, in request order; the first is the running one. */
+    uint8_t pending[MECHSIM_BUS_TRANSACTION_COUNT];
+    uint8_t pending_count;
+    /* Entry indices completed and undelivered, in completion order. */
+    uint8_t done[MECHSIM_BUS_TRANSACTION_COUNT];
+    uint8_t done_count;
+    uint16_t refused_tag[MECHSIM_BUS_TRANSACTION_COUNT];
+    uint8_t refused_count;
+    uint32_t tick;
+} mechsim_h7_bus_queue;
+
+/* Empty queue at tick 0: nothing waiting, running, undelivered or refused. */
+void mechsim_h7_bus_reset(mechsim_h7_bus_queue *queue);
+
+/* Starts the next tick: fills bus_reply with every transaction completed in an earlier tick, in completion order, and
+ * bus_refused_tag with the previous tick's refusals, in request order; both leave the queue. */
+void mechsim_h7_bus_begin_tick(mechsim_h7_bus_queue *queue, mechsim_board_inputs *inputs);
+
+/* Takes this tick's requests in order while fewer than MECHSIM_BUS_TRANSACTION_COUNT are outstanding and refuses the
+ * rest for the next tick's list. A request on a bus other than bus, or with a count above its size, completes at once
+ * with MECHSIM_BUS_ERROR; the others wait for the controller. */
+void mechsim_h7_bus_accept(mechsim_h7_bus_queue *queue, const mechsim_board_outputs *outputs, uint8_t bus);
+
+/* The running transaction (the oldest accepted one not complete), or null when none waits. */
+const mechsim_bus_request *mechsim_h7_bus_active(const mechsim_h7_bus_queue *queue);
+
+/* Completes the running transaction in this tick: status, and on MECHSIM_BUS_OK its requested read bytes from read. */
+void mechsim_h7_bus_finish(mechsim_h7_bus_queue *queue, uint8_t status, const uint8_t *read);
+
+/* Transactions accepted and not yet delivered. */
+uint32_t mechsim_h7_bus_outstanding(const mechsim_h7_bus_queue *queue);
+
+/* ===== I2C wire (FW-051) =============================================================================================
+ * ADR 0018's clock count of one transaction: 9 (1 + w) + 1, plus 9 (1 + r) + 1 when r > 0, plus 1 for the STOP. */
+uint32_t mechsim_h7_i2c_clocks(uint32_t write_count, uint32_t read_count);
+
+/* The timeout in SysTick cycles of controller service: twice the transaction's clock count at the SCL clock. */
+uint32_t mechsim_h7_i2c_timeout_cycles(uint32_t write_count, uint32_t read_count, uint32_t systick_hz,
+                                       uint32_t scl_hz);
+
+/* I2C_TIMINGR for a 64 MHz kernel clock at 100 kHz, 400 kHz or 1 MHz; 0 for any other clock. */
+uint32_t mechsim_h7_i2c_timing(uint32_t scl_hz);
+
+/* ===== HX711 frame channel (FW-052, ADR 0018) ======================================================================== */
+
+typedef struct mechsim_h7_frame_channel {
+    /* The last word read, sign-extended; held. */
+    int32_t value;
+    /* DOUT low at the start of this tick. */
+    uint8_t ready;
+    /* A read was asked this tick: frame_read_done 1 in the next. */
+    uint8_t done;
+} mechsim_h7_frame_channel;
+
+/* Latches the channel at the start of a tick from the DOUT level and writes frame_ready, frame_value and
+ * frame_read_done for channel index; the read-done mark is consumed. */
+void mechsim_h7_frame_begin_tick(mechsim_h7_frame_channel *frame, uint32_t dout_level, mechsim_board_inputs *inputs,
+                                 uint32_t index);
+
+/* PD_SCK pulses to clock for this tick's frame_read: 25, 26 or 27 when the channel was ready, 0 when it asked no read,
+ * a value other than 25 to 27, or a read while not ready (then the last word is delivered again). Any of 25 to 27
+ * marks the read done. */
+uint32_t mechsim_h7_frame_request(mechsim_h7_frame_channel *frame, uint8_t frame_read);
+
+/* The word after pulse number pulse (from 0) sampled DOUT at level: the first 24 pulses shift a bit in, MSB first. */
+uint32_t mechsim_h7_frame_accumulate(uint32_t word, uint32_t pulse, uint32_t level);
+
+/* A 24-bit two's complement word sign-extended to 32 bits; bits above 23 are ignored. */
+int32_t mechsim_h7_frame_word(uint32_t raw);
+
+/* Stores a clocked-out word as the channel's held value. */
+void mechsim_h7_frame_store(mechsim_h7_frame_channel *frame, uint32_t raw);
 
 #ifdef __cplusplus
 }

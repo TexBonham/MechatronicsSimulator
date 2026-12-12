@@ -1,0 +1,266 @@
+# STM32 H7 (STM32H753) on Renode's reference platform: the part for emulated mode (owner 2026-12-12, ADR 0019, M4-3).
+# The pin map is the board layer's assignment (firmware/board/stm32h7/, README.md), one mode per pin; each mode names
+# the Renode peripheral and index the runtime addresses. No SVD yet (owner item), so the status stays placeholder.
+name: stm32h7
+family: STM32
+status: placeholder
+description: STM32H753 on Renode's H7 reference platform with the mechsim overlay (I2C target, HX711 frame source).
+platform_description: stm32h7_renode_reference_platform.repl
+platform_overlay: mechsim_overlay.repl
+svd: placeholder  # owner item: ST's SVD carries no licence notice where it was found (README.md)
+core_voltage: "3.3 V"  # VDD of the reference platform
+# PDR falling threshold with BOR off, the factory option bytes (DS12117); to check with the SVD item
+brownout_threshold: "1.58 V"
+adc:
+  resolution_bits: 16  # ADC1, 16-bit (RM0433)
+  reference_voltage: "3.3 V"  # VREF+ tied to VDD
+counter_bits: 16  # encoder timers run with ARR 0xFFFF, TIM2 and TIM5 included (firmware/board/stm32h7/board.c)
+bus_peripherals:
+  - name: I2C1
+    kind: i2c
+    max_clock: "1 MHz"  # Fast-mode Plus, RM0433 I2C main features
+pins:
+  # digital_in[0..15]
+  - name: PF0
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 0}
+  - name: PF1
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 1}
+  - name: PF2
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 2}
+  - name: PF3
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 3}
+  - name: PF4
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 4}
+  - name: PF5
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 5}
+  - name: PF6
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 6}
+  - name: PF7
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 7}
+  - name: PF8
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 8}
+  - name: PF9
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 9}
+  - name: PF10
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 10}
+  - name: PF11
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 11}
+  - name: PF12
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 12}
+  - name: PF13
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 13}
+  - name: PF14
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 14}
+  - name: PF15
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: gpioPortF, index: 15}
+  # digital_out[0..15], direction and enable included
+  - name: PJ0
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 0}
+  - name: PJ1
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 1}
+  - name: PJ2
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 2}
+  - name: PJ3
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 3}
+  - name: PJ4
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 4}
+  - name: PJ5
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 5}
+  - name: PJ6
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 6}
+  - name: PJ7
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 7}
+  - name: PJ8
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 8}
+  - name: PJ9
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 9}
+  - name: PJ10
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 10}
+  - name: PJ11
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 11}
+  - name: PJ12
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 12}
+  - name: PJ13
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 13}
+  - name: PJ14
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 14}
+  - name: PJ15
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: gpioPortJ, index: 15}
+  # step_count[0..7], one burst per tick
+  - name: PK0
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 0}
+  - name: PK1
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 1}
+  - name: PK2
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 2}
+  - name: PK3
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 3}
+  - name: PK4
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 4}
+  - name: PK5
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 5}
+  - name: PK6
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 6}
+  - name: PK7
+    modes: [pulse_output]
+    renode:
+      pulse_output: {peripheral: gpioPortK, index: 7}
+  # counter_delta[0], [2], [4], [6]: encoder timers TIM2 to TIM5, channel A then B; the runtime drives the lines
+  - name: PA15
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortA, index: 15}
+  - name: PB3
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortB, index: 3}
+  - name: PA6
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortA, index: 6}
+  - name: PA7
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortA, index: 7}
+  - name: PB6
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortB, index: 6}
+  - name: PB7
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortB, index: 7}
+  - name: PH10
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortH, index: 10}
+  - name: PH11
+    modes: [counter_input]
+    renode:
+      counter_input: {peripheral: gpioPortH, index: 11}
+  # adc_sample[0..3]: ADC1 INP10 to INP13
+  - name: PC0
+    modes: [adc_input]
+    renode:
+      adc_input: {peripheral: adcM1S2, index: 10}
+  - name: PC1
+    modes: [adc_input]
+    renode:
+      adc_input: {peripheral: adcM1S2, index: 11}
+  - name: PC2
+    modes: [adc_input]
+    renode:
+      adc_input: {peripheral: adcM1S2, index: 12}
+  - name: PC3
+    modes: [adc_input]
+    renode:
+      adc_input: {peripheral: adcM1S2, index: 13}
+  # uart_tx, uart_rx: USART1
+  - name: PA9
+    modes: [uart_tx]
+    renode:
+      uart_tx: {peripheral: usart1}
+  - name: PA10
+    modes: [uart_rx]
+    renode:
+      uart_rx: {peripheral: usart1}
+  # I2C1 (AF4), answered by the overlay's I2C target
+  - name: PB8
+    modes: [i2c_scl]
+    peripherals:
+      i2c_scl: [I2C1]
+    renode:
+      i2c_scl: {peripheral: mechsimI2CTarget}
+  - name: PB9
+    modes: [i2c_sda]
+    peripherals:
+      i2c_sda: [I2C1]
+    renode:
+      i2c_sda: {peripheral: mechsimI2CTarget}
+  # HX711 frame channel: PD_SCK is the frame source's GPIO input 0, DOUT its output 0
+  - name: PE2
+    modes: [digital_output]
+    renode:
+      digital_output: {peripheral: mechsimHx711, index: 0}
+  - name: PE3
+    modes: [digital_input]
+    renode:
+      digital_input: {peripheral: mechsimHx711, index: 0}
