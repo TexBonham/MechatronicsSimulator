@@ -56,7 +56,10 @@ R1b review (Fable, 179K): accept with fixes; blocker: the preset-built image run
 timeout ending an emulated run (ruling 15), and for R2 and the owner: emulated bus timing is the board layer's service
 speed, not the SCL clock (Renode completes at the register write), so CTL-015 agrees with native only where native
 replies at k + 1 within the window (the gantry's one 14-byte read at 400 kHz does). R1c (fresh, `m4-r1c.md`,
-`wip/07-r1c` = landing 3 + R1b) in flight; landing 3 becomes R1c's head. K3 holds its baseline
+d758bf9, 197K; re-review 111K: accept): word-wise zero fill and the preset at -O2 -g (ruling 14): the preset gantry
+image ticks in 1046 cycles against 6400, flags 0 over 202 ticks on Renode; the contract-error function (11 mutations
+each caught); bus timeouts answer ERROR with no flag (ruling 15). Landing 3 (`wip/07-land3` 0918d41 = round head, the
+K group, R1b, R1c): local lint set, firmware host 123 of 123, both presets 0 warnings; CI running. K3 holds its baseline
 regeneration until K2c merges. For the owner from the review: the 3.0 header's bus and frame half matches ADR 0018
 field for field; its block half states what no ADR does (debug-block fields beyond ADR 0019's list, magics and
 layout version, a Cortex-M fault record (CFSR, HFSR, MMFAR, BFAR, stacked PC, LR, xPSR) in the general interface, the

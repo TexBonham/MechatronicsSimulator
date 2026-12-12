@@ -40,3 +40,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R1b review: accept with fixes, one blocker (the preset image over its tick bound) | Fable review | 179K | 26 calls |
 | 2026-12-12 | R1c brief (`round-07/m4-r1c.md`), worktree from landing 3 + R1b | inline | ~15K | |
 | 2026-12-12 | R1c review fixes (`m4-r1c.md`, d758bf9) | firmware-builder (fresh, Opus) | 197K | 36 calls |
+| 2026-12-12 | R1c re-review, fresh and narrow: accept | Fable review | 111K | 10 calls |
