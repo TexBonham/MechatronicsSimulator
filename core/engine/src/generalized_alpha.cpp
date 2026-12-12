@@ -3,6 +3,7 @@
 #include <Eigen/QR>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -124,7 +125,7 @@ void check_unilateral(const UnilateralRows& rows, Eigen::Index nq, Eigen::Index 
         rows.target.size() != m || rows.spring_compliance.size() != m || rows.spring_target.size() != m ||
         rows.one_sided.size() != n || rows.records.size() != n ||
         rows.exact_position.size() != n || rows.exact_value.size() != m || rows.exact_velocity.size() != n ||
-        rows.exact_rate.size() != m || rows.names.size() != n) {
+        rows.exact_rate.size() != m || rows.names.size() != n || (rows.upper.size() != 0 && rows.upper.size() != m)) {
         throw InvalidModelError(t, "unilateral rows have inconsistent sizes");
     }
     if (!rows.jacobian.allFinite() || !rows.compliance.allFinite() || !rows.target.allFinite() ||
@@ -137,7 +138,21 @@ void check_unilateral(const UnilateralRows& rows, Eigen::Index nq, Eigen::Index 
         if (position < -1 || position >= nq || velocity < -1 || velocity >= nv) {
             throw InvalidModelError(t, "unilateral row " + rows.names[k] + " has an exact index out of range");
         }
+        if (rows.upper.size() > 0 && !(rows.upper[static_cast<Eigen::Index>(k)] >= 0.0)) {
+            throw InvalidModelError(t, "unilateral row " + rows.names[k] + " has an impulse cap that is not >= 0");
+        }
     }
+}
+
+double upper_of(const UnilateralRows& rows, Eigen::Index i) {
+    if (rows.upper.size() == 0) {
+        return std::numeric_limits<double>::infinity();
+    }
+    return rows.upper[i];
+}
+
+bool cappable(const UnilateralRows& rows, Eigen::Index i) {
+    return rows.one_sided[static_cast<std::size_t>(i)] != 0 && std::isfinite(upper_of(rows, i));
 }
 
 bool contains(const std::vector<std::int64_t>& keys, std::int64_t key) {
@@ -158,6 +173,7 @@ void append(UnilateralRows& out, const UnilateralRows& from, Eigen::Index i, boo
     out.spring_target[m] = from.spring_target[i];
     out.exact_value[m] = from.exact_value[i];
     out.exact_rate[m] = from.exact_rate[i];
+    out.upper[m] = upper_of(from, i);
     out.one_sided.push_back(from.one_sided[k]);
     out.keys.push_back(from.keys[k]);
     out.records.push_back(from.records[k]);
@@ -190,6 +206,7 @@ UnilateralRows select(const UnilateralRows& candidates, const std::vector<std::u
     out.spring_target.resize(size);
     out.exact_value.resize(size);
     out.exact_rate.resize(size);
+    out.upper.resize(size);
     const auto n = static_cast<std::size_t>(size);
     out.one_sided.reserve(n);
     out.keys.reserve(n);
@@ -211,10 +228,27 @@ UnilateralRows select(const UnilateralRows& candidates, const std::vector<std::u
     return out;
 }
 
-std::vector<std::int64_t> sorted_keys(const UnilateralRows& rows) {
+// The set's identity: the sorted keys, a row held at its impulse cap as -1 - key (a capped row and the same row
+// holding its rate are different sets).
+std::vector<std::int64_t> sorted_keys(const UnilateralRows& rows, const std::vector<std::uint8_t>& capped) {
     std::vector<std::int64_t> keys = rows.keys;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (capped[i] != 0) {
+            keys[i] = -1 - keys[i];
+        }
+    }
     std::sort(keys.begin(), keys.end());
     return keys;
+}
+
+std::vector<std::uint8_t> capped_rows(const UnilateralRows& rows, const std::vector<std::int64_t>& capped_keys) {
+    std::vector<std::uint8_t> out(rows.keys.size(), 0);
+    for (std::size_t i = 0; i < rows.keys.size(); ++i) {
+        if (contains(capped_keys, rows.keys[i])) {
+            out[i] = 1;
+        }
+    }
+    return out;
 }
 
 std::string changed_names(const UnilateralRows& rows, const std::vector<std::int64_t>& a,
@@ -263,7 +297,12 @@ std::string changed_names(const UnilateralRows& rows, const std::vector<std::int
 // or P is zero), solved by LU of the first block and a complete orthogonal decomposition of the Schur complement on
 // (mu, y); then q_{n+1} = q_p (+) (E_0 + A_a da + A_y y), the step frame's joints from q_n with the whole Delta, and
 // a_{n+1} = a_n + da (the impulse never enters a).
-GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const UnilateralRows& rows) const {
+// A row held at its impulse cap (brief M4-E12b2 Part C, E10's stop row; transmission.hpp (iv)) is a fixed impulse:
+// its law's equation becomes y_i = upper_i (scaled by (G W)_ii so the Schur complement keeps its row scale), it stays
+// in W, A_y and the smooth block's coupling (its impulse acts on v, the position and the smooth balance as any row's),
+// and it is left out of P: its rate is not held, so the position across it is Newmark's plus the impulse's h dv.
+GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const UnilateralRows& rows,
+                                                   const std::vector<std::uint8_t>& capped) const {
     const GeneralizedAlphaParameters& p = parameters_;
     const double h = config_.h;
     const Eigen::Index nv = c.mass.rows();
@@ -272,12 +311,26 @@ GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const Unil
     const double af = 1.0 - p.alpha_f;
     const Eigen::MatrixXd& g = rows.jacobian;
     Factors f;
+    f.capped = capped;
     f.w = c.mass_llt.solve(g.transpose());
     const Eigen::MatrixXd metric = g * f.w;
     const Eigen::MatrixXd identity = Eigen::MatrixXd::Identity(nv, nv);
     Eigen::MatrixXd projection = Eigen::MatrixXd::Zero(nv, nv);
-    if (m > 0) {
+    const auto held = static_cast<Eigen::Index>(std::count(capped.begin(), capped.end(), std::uint8_t{1}));
+    if (m > 0 && held == 0) {
         projection = f.w * Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(metric).solve(g);
+    } else if (m > held) {
+        Eigen::MatrixXd g_free(m - held, nv);
+        Eigen::MatrixXd w_free(nv, m - held);
+        Eigen::Index next = 0;
+        for (Eigen::Index i = 0; i < m; ++i) {
+            if (capped[static_cast<std::size_t>(i)] == 0) {
+                g_free.row(next) = g.row(i);
+                w_free.col(next) = f.w.col(i);
+                ++next;
+            }
+        }
+        projection = w_free * Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd>(g_free * w_free).solve(g_free);
     }
     f.e_0 = projection * (h * c.v_p - c.predicted);
     f.a_a = (p.beta * h * h) * (identity - projection) + (p.gamma * h * h) * projection;
@@ -304,6 +357,19 @@ GeneralizedAlpha::Factors GeneralizedAlpha::factor(const Coupling& c, const Unil
     f.rhs_rows.resize(nb + m);
     f.rhs_rows.head(nb) = -(c.bilateral.residual + c.bilateral.jacobian * f.e_0) / gain;
     f.rhs_rows.tail(m) = rows.target - g * c.v_p;
+    for (Eigen::Index i = 0; i < m; ++i) {
+        if (capped[static_cast<std::size_t>(i)] == 0) {
+            continue;
+        }
+        double scale = metric(i, i);
+        if (!(scale > 0.0)) {
+            scale = 1.0;
+        }
+        f.left.row(nb + i).setZero();
+        corner.row(nb + i).setZero();
+        corner(nb + i, nb + i) = scale;
+        f.rhs_rows[nb + i] = scale * rows.upper[i];
+    }
     f.response = lu->solve(right);
     f.schur.compute(corner - f.left * f.response);
     return f;
@@ -334,6 +400,9 @@ GeneralizedAlpha::Solution GeneralizedAlpha::solve(const Coupling& c, const Unil
     out.a = c.a_n + da;
     for (Eigen::Index i = 0; i < m; ++i) {
         const auto k = static_cast<std::size_t>(i);
+        if (f.capped[k] != 0) {
+            continue;
+        }
         if (rows.exact_position[k] >= 0) {
             out.q[rows.exact_position[k]] = rows.exact_value[i];
         }
@@ -608,10 +677,12 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         const Coupling coupling{provider, mass,     mass_llt, system, system_lu, residual, terms_.stiffness,
                                 terms_.damping, rows_p, a_n, state.v, v_p, predicted, state.q, q_p};
         UnilateralRows current;
+        std::vector<std::uint8_t> current_capped;
         Eigen::VectorXd impulse = Eigen::VectorXd::Zero(0);
         std::vector<std::int64_t> current_set;
         std::vector<std::vector<std::int64_t>> history;
         std::vector<std::int64_t> spring_only;
+        std::vector<std::int64_t> held_capped;
         const int cap = provider.unilateral_pass_cap();
         // Brief M4-E12b-fix2 (derivation in integrator.hpp, Bias at the coupled end state): the smooth forces
         // linearised once more about a pass's end state (q_1, v_1, Delta_1) and the same set solved again with the
@@ -651,6 +722,10 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             provider.unilateral_rows(t, state, q_new, displacement, h, candidates);
             check_unilateral(candidates, nq, nv, t);
             std::vector<std::uint8_t> active(candidates.keys.size(), 0);
+            // Brief M4-E12b2 Part C: a row with an impulse cap is a box, 0 <= y <= upper: a free row whose impulse
+            // passes its cap is held there (fixed impulse, its rate free), and a held row returns to holding its rate
+            // when the cap would drive it past its law (c upper + u > b at the current end).
+            std::vector<std::int64_t> capped_keys;
             for (Eigen::Index i = 0; i < candidates.size(); ++i) {
                 const auto k = static_cast<std::size_t>(i);
                 const std::int64_t key = candidates.keys[k];
@@ -658,10 +733,27 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                     active[k] = 1;
                     continue;
                 }
+                if (contains(held_capped, key)) {
+                    active[k] = 1;
+                    capped_keys.push_back(key);
+                    continue;
+                }
                 const auto found = std::find(current.keys.begin(), current.keys.end(), key);
                 if (found != current.keys.end()) {
-                    if (impulse[static_cast<Eigen::Index>(found - current.keys.begin())] >= 0.0) {
+                    const auto index = static_cast<Eigen::Index>(found - current.keys.begin());
+                    if (current_capped[static_cast<std::size_t>(index)] != 0) {
                         active[k] = 1;
+                        const double rate = candidates.jacobian.row(i).dot(v_new);
+                        if (candidates.target[i] - (candidates.compliance[i] * upper_of(candidates, i)) - rate >= 0.0) {
+                            capped_keys.push_back(key);
+                        }
+                        continue;
+                    }
+                    if (impulse[index] >= 0.0) {
+                        active[k] = 1;
+                        if (cappable(candidates, i) && impulse[index] > upper_of(candidates, i)) {
+                            capped_keys.push_back(key);
+                        }
                     }
                     continue;
                 }
@@ -670,7 +762,8 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                 }
             }
             UnilateralRows next = select(candidates, active, spring_only, current);
-            std::vector<std::int64_t> next_set = sorted_keys(next);
+            std::vector<std::uint8_t> next_capped = capped_rows(next, capped_keys);
+            std::vector<std::int64_t> next_set = sorted_keys(next, next_capped);
             if (next_set == current_set) {
                 // Brief M4-E12b-fix3: the first time the set agrees with an active row, the bias correction is
                 // applied and the set read again at the corrected end; a set that changes there continues this
@@ -697,19 +790,37 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             // Brief M4-E12b2: a set seen at any earlier pass since the history's reset closes a cycle (two sets:
             // ruling 89's two-cycle; a chain of rope rows also cycles through three); a revisited set repeats its
             // continuation exactly, so without the hold the loop would only reach the cap. Held: every row that
-            // changed within the cycle (in some of its sets and not in all), with its spring alone.
+            // changed within the cycle (in some of its sets and not in all), with its spring alone; a row with an
+            // impulse cap (Part C) is held at its cap instead (a rigid two-sided row could push past the cap and do
+            // work; at the cap the stop row cancels the loss torque, which then does none).
             const auto seen = std::find(history.begin(), history.end(), next_set);
             if (seen != history.end()) {
                 ++two_cycles;
                 std::vector<std::vector<std::int64_t>> cycle(seen, history.end());
                 cycle.push_back(current_set);
                 for (const std::vector<std::int64_t>& set : cycle) {
-                    for (const std::int64_t key : set) {
+                    for (const std::int64_t encoded : set) {
                         const bool everywhere = std::all_of(cycle.begin(), cycle.end(),
-                                                            [key](const std::vector<std::int64_t>& other) {
-                                                                return contains(other, key);
+                                                            [encoded](const std::vector<std::int64_t>& other) {
+                                                                return contains(other, encoded);
                                                             });
-                        if (!everywhere && !contains(spring_only, key)) {
+                        if (everywhere) {
+                            continue;
+                        }
+                        std::int64_t key = encoded;
+                        if (encoded < 0) {
+                            key = -1 - encoded;
+                        }
+                        const auto found = std::find(candidates.keys.begin(), candidates.keys.end(), key);
+                        bool box = false;
+                        if (found != candidates.keys.end()) {
+                            box = cappable(candidates, static_cast<Eigen::Index>(found - candidates.keys.begin()));
+                        }
+                        if (box) {
+                            if (!contains(held_capped, key)) {
+                                held_capped.push_back(key);
+                            }
+                        } else if (!contains(spring_only, key)) {
                             spring_only.push_back(key);
                         }
                     }
@@ -718,9 +829,16 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                     if (contains(spring_only, candidates.keys[k])) {
                         active[k] = 1;
                     }
+                    if (contains(held_capped, candidates.keys[k])) {
+                        active[k] = 1;
+                        if (!contains(capped_keys, candidates.keys[k])) {
+                            capped_keys.push_back(candidates.keys[k]);
+                        }
+                    }
                 }
                 next = select(candidates, active, spring_only, current);
-                next_set = sorted_keys(next);
+                next_capped = capped_rows(next, capped_keys);
+                next_set = sorted_keys(next, next_capped);
             }
             if (passes >= cap) {
                 throw SolverNonConvergenceError(t, "unilateral active set did not settle within " +
@@ -732,7 +850,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             Factors factors;
             Solution pass = smooth;
             if (next.size() > 0) {
-                factors = factor(coupling, next);
+                factors = factor(coupling, next, next_capped);
                 pass = solve(coupling, next, factors);
                 if (correcting) {
                     pass = correct(next, factors, pass.q, pass.v, predicted + h * pass.increment);
@@ -749,6 +867,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
             impulse = pass.impulse;
             displacement = predicted + h * pass.increment;
             current = std::move(next);
+            current_capped = std::move(next_capped);
             history.push_back(std::move(current_set));
             current_set = std::move(next_set);
             ++passes;

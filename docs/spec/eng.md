@@ -101,8 +101,8 @@ transitions), transmission efficiency below one (E10's loss torque) and carried 
 momentum form are backward Euler's, to be re-derived for the tier, ADR 0017 Consequences); the refusal names the
 element and E12b2. Contact, joint limits, the screw lock row, joint friction (ENG-014: the frozen-rate damper, a
 stick-slip transition in kind) and contact friction are carried by E12b (Unilateral elements below); air drag (ENG-053)
-and ropes (ENG-047, their drag included) by E12b2 (Elements of brief M4-E12b2 below). Still refused after E12b2's
-parts A and B: transmission efficiency below one (Part C) and carried joints (Part D).
+and ropes (ENG-047, their drag included) and E10's loss torque (ENG-056, transmission efficiency below one) by E12b2
+(Elements of brief M4-E12b2 below). Still refused after E12b2's parts A to C: carried joints (Part D).
 Free joints (briefs M4-E12a2, M4-E12b-fix): the tier carries each Free joint's linear velocity in the step frame, the
 body frame at t_n, for the whole step (derivation in `integrator.hpp`): w = B v, B = blkdiag(I, E), E = R_n^T R(q) (the
 angular block stays in body rates); M_w = B M B^T, rows G B^T, F_w = B [(f - c) + M z] with z = (0, omega_b x v_b), the
@@ -138,8 +138,8 @@ tier's start drift rate (`generalized_alpha.cpp`) as well as the tier's predicto
 `step_frame_positions` overrides the Free coordinates afterwards (from q_n, brief M4-E12b-fix); a Free body with omega exactly 0 moves bit-identically to before; oracle 9
 compares the configuration path with direct construction; the suite's baseline archives are byte-identical on CI.
 The parent commit's state-stream hash in oracle 9 is not reproducible from the repository and is not relied on.
-Not yet on the tier (E12b2 parts C and D): efficiency below one and carried joints above; `record_multipliers` zeroes the
-loss impulses (the limit and lock impulses and the contact outputs come from the coupled solve, E12b); a force jump leaves v short for good by (1 - gamma) h times the
+Not yet on the tier (E12b2 Part D): carried joints above; `record_multipliers` zeroes the limit, lock and loss impulses
+before `record_unilateral` fills them from the coupled solve (E12b; the loss impulses E12b2 Part C); a force jump leaves v short for good by (1 - gamma) h times the
 acceleration jump (the scheme's, not a defect: with alpha_m = 0 the first step after the jump solves a_{n+1} = a_n +
 da with the new force, and v_{n+1} = v_n + h a_n + gamma h da takes the jump da with weight gamma h where the exact
 velocity takes it over the full h when the jump is at the step's start; later steps carry the correct acceleration,
@@ -240,7 +240,7 @@ faster than reach / (h r): 173 rad/s for r 0.05 m at 1 ms) becomes two rows for 
 spring and damper and the trial end's row with its spring alone, so that step carries the contact's spring twice and
 its damper once (test: a sphere rolling at 10 m/s). Outputs: `record_unilateral` publishes the limit and lock impulses and `outputs().contacts` (the end-state
 forces y / h of the accepted pass, depth at the end); `StepHealth::scheme_restarts` sums over `step()`'s passes. Still
-refused (E12b2 parts C and D): efficiency below one, carried joints.
+refused (E12b2 Part D): carried joints.
 
 Unilateral oracles (`core/engine/tests/test_generalized_alpha_unilateral.cpp`; proposed, T4, owner confirms at the gate;
 U10 and U18 on round 6 rulings 38 and 39, owner 2026-12-12):
@@ -254,7 +254,7 @@ U10 and U18 on round 6 rulings 38 and 39, owner 2026-12-12):
 | U5 | No active element (ball in free flight, joint inside its limits) | bit-identical to the model without the elements | | bit-identical; merged round 6 head (brief M4-E12b-fix4): unchanged |
 | U6 | Rigid pendulum with limits outside the swing, 20 periods | bit-identical to the unlimited run (the brief's 1e-12) | | bit-identical; merged round 6 head (brief M4-E12b-fix4): unchanged |
 | U7 | Friction: launched block (joint F 2 N, contact mu 0.5), creep, slope slide 30 degrees mu 0.3; held by friction (joint F 10 N under 5 N, 1 s; a box on 20 degrees, mu 0.5, Free and Prismatic joint, 1 s) | stop in [x_0 - v_s^2 / (2 a), x_0 + h v_0 / 2 + v_s^2 / a], no reversal, kinetic energy non-increasing; creep v_s L / F 1e-9 and its displacement the sum of h v to 1e-12 m; held: displacement the sum of h v to 1e-12 m, creep v_s L / F (joint) and v_s tan a / mu (box) 1e-9; slope g (sin a - mu cos a) 1 percent | | joint 0.250494 m, contact 0.204367 m; creep exact, displacement exact; held: joint 4.99995e-5 m both, box 6.8e-16 m apart (Free), 0 (Prismatic), creep 1.5e-11 and 0 (before the fix: -2.450e-3 m and -1.60e-3 m against the sums of h v); slope -0.15 percent; merged round 6 head (brief M4-E12b-fix4): unchanged |
-| U8 | Self-locking screw (the round 5 fixture with efficiency 1: below one is refused until E12b2), hold 2 s and lift 0.5 s, both tiers | hold: theta and omega exactly 0, row torque n m g 1e-6; lift within 0.5 percent of alpha t^2 / 2 (backward Euler high by 1 / N) | | hold exact on both; lift default +2.0e-3, tier +8.1e-9; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U8 | Self-locking screw (the round 5 fixture; efficiency 1 until brief M4-E12b2 Part C, its real 0.4 forward and 0.3 back since), hold 2 s and lift 0.5 s, both tiers | hold: theta and omega exactly 0, row torque n m g 1e-6, no re-solve; lift within 0.5 percent of alpha t^2 / 2, T = 2 n m g / eta_f, alpha = (T - n m g / eta_f) / (J + n^2 m / eta_f) (backward Euler high by 1 / N; the tier low by the force jump of its first step, (1 - gamma) h alpha t over alpha t^2 / 2 = 6.7e-4) | | hold exact on both; lift default +2.0e-3, tier +8.1e-9; merged round 6 head (brief M4-E12b-fix4): unchanged; brief M4-E12b2 Part C (real efficiency): hold exact on both, torque within 1e-12, no re-solve; lift default +2.001e-3, tier -6.43e-4 |
 | U9 | Active set: ball at zero depth pushed by m g; a constructed two-cycle; the cap | settles, at most 3 passes at rest; two-cycle: one held row, 2 passes; cap error names the row, state unchanged | | 1 pass at rest; as asserted; merged round 6 head (brief M4-E12b-fix4): unchanged |
 | U10 | Face manifold, guide fixture (carrier plus spherical joint), flush start, mu 0.5, 4.536, 0.5, 0.05 kg, 2 s (round 6 ruling 38) | decay rate of the rocking tail (tail = |omega| each step; rate = minus the least-squares slope of log tail over (1.8, 2] s) within 5 percent of the default tier's on the same fixture; the tail falling at every step over [1, 2] s (not oscillatory, so asserted per sample); the tail over (1.8, 2] s below v_s / a = 2e-3 rad/s; per-step energy rise at most 1e-9 of K_n delta^2 / 2; rotation gap to the step-by-step composition R_{n+1} = R_n exp(h omega_{n+1}^) of the step's own end body rates: the default tier's at most 1e-15 rad over the run (it proves the reference), the tier's growth over [1, 2] s at most 1e-7 rad (growth: the largest gap over (1, 2] s minus the gap at 1 s, how far the gap rises above its 1 s value; for a falling gap the first step's change, not the change over the window) | | merged round 6 head (brief M4-E12b-fix4), the same digits as 980607f: rate 0.5040, 0.4956, 0.5053 1/s against the default tier's 0.5038, 0.4932, 0.5106 (ratios 1.0004, 1.0050, 0.9895); no rising sample on either tier; tail 1.036e-4, 1.062e-4, 2.214e-4 rad/s (default 1.044e-4, 1.359e-4, 6.889e-4); rise 0; default tier gap 0 exactly; tier gap 2.4e-9, 1.9e-8, 2.6e-6 rad at 1 s, 1.8e-9, 1.6e-8, 2.5e-6 at 2 s, growth over [1, 2] s -6.6e-13, -2.6e-12, -6.4e-11 rad (falling: the first step's change; the change over the window, gap at 2 s minus gap at 1 s, -6.5e-10, -3.3e-9, -7.2e-8 rad, brief M4-E12b-fix5). Replaced (ruling 38: no ratio of tails is physical, both tiers damp the tail with the same stick-regime damper from different landing leftovers; the vector sum of h omega does not resolve 1e-9 rad): tail ratio 0.992, 0.779, 0.318 and rotation against the sum of h omega 2.8e-8, 3.8e-8, 5.4e-7 rad |
 | U11 | Tumbling box with friction, 2 s; pendulum on a limit | box: rise at most 1e-9 of E_0; pendulum: no rise on impact steps (1e-12 of the swing energy), between impacts (omega h)^2 of it | | box 3.4e-16 of E_0 (before the step frame 1.2e-5); pendulum: impact -3.7e-2 J, between -4.4e-14 against 4.3e-6 (1.9e-10 before E12b-fix2); merged round 6 head (brief M4-E12b-fix4): unchanged |
@@ -303,7 +303,40 @@ step's end; a transition step is first order in any case: its rows are backward 
 are mid-run changes: a and lambda carried (a rope row's impulse is per step, nothing to drop); a snapped last segment
 is neither smooth nor a row.
 
-Oracles (`core/engine/tests/test_generalized_alpha_elements.cpp`; proposed, T4, owner confirms at the gate):
+E10's loss torque (ENG-056, Part C; ADR 0017 "E10's loss torque"; derivations above `GeneralizedAlpha::factor` and
+`MultibodyProvider::smooth_class_changed`). Pass 1 is the tier's step with E10's frozen form (the efficiency damper in
+D, the explicit gain at each evaluation point). `MultibodyProvider::step` applies E10's rule (transmission.hpp (iv)) to
+pass 1's end rate unchanged and re-solves at most once, from the same start with that start's carried a and lambda:
+each transmission leaving the band takes the loss torque -s L (L frozen at the start force) at both evaluation points,
+held over the step, no efficiency damper in D, and its stop row s omega >= 0 is a one-sided rigid unilateral row with
+the impulse cap 0 <= y <= L h (`UnilateralRows::upper`, key 6 << 40); a and lambda come from the accepted solve, the
+row's impulse never enters a; `StepHealth::efficiency_resolves` counts the re-solve on both tiers (at most 1). The cap
+is a box in the active set: a free row whose impulse passes its cap is held there as a fixed impulse (its equation y =
+upper in the Schur complement, scaled by (G W)_ii; it stays in W, A_y and the smooth block's coupling, and is left out
+of P, its rate not held), and returns to holding its rate when the capped impulse would drive the rate past its law (c
+upper + u > b at the current end); a row at its cap and the same row holding its rate are different sets (key -1 - key
+in the set's identity); a cycle holds such a row at its cap, not on its spring (a rigid two-sided row could push past
+the cap and do work; at the cap the loss torque is cancelled and does none). Holding its rate the row ends the step at
+omega = 0 and theta = theta_n exactly (backward Euler along the row). `record_unilateral` fills the loss impulses, so
+`efficiency_damping_ratio`, `efficiency_loss_energy` and `efficiency_loss_error` publish as on the default tier. Class
+change (for the owner, as for a rope segment): a step whose accepted solve's stop row acted (y > 0) realised the loss as
+L - y / h while the residual, and so the carried a, held the whole -s L; the next step takes the start rule's a
+(`StepHealth::class_changes`). Without it a coast that stops alternates a = -L_f / J and +L_b / J from then on, a
+re-solve every step with the row binding and the shaft held at rest, where the default tier's stands. Slip (a defect of
+the smooth class found here, for the owner): `evaluate_forces` evaluated a slipping transmission's stretch with the
+offset frozen at the step's start, so the predictor's force took the shaft's whole n where K's b = [n_eff, -1] takes
+n_eff, an error k sigma n (theta_p - theta_n) (on E10's slip-1 fixture 2 N per rad/s against its 10 N); the offset now
+follows the shaft within the step, s_n + sigma n (theta - theta_n), the default tier's end-of-step update read at the
+evaluation point. Where the tier's numbers differ from E10's (U29 to U33): a re-solved run's first step from the start
+rule carries a_0 filtered with pass 1's dampers (a shaft at rest held by L_b / omega_s) and takes its acceleration jump
+with weight gamma h, so the rate is short by (1 - gamma) h (w - a_0) for good (the force jump above; derived and
+asserted at E10's 1e-9); below omega_s the loss is a stiff linear damper (x = h c / J = 2222 on E10's fixture) that the
+tier damps by its high-frequency spectral radius, 0.498 per step, where backward Euler damps by J / (J + h c) = 4.5e-7:
+the creep settles to 1e-9 in 40 steps against 3; and the capped case of E10's oracle 10 needs a stronger pull on the
+tier (the coupling's first-step jump weighted gamma h).
+
+Oracles (`core/engine/tests/test_generalized_alpha_elements.cpp`, Part C in `test_generalized_alpha_losses.cpp`;
+proposed, T4, owner confirms at the gate):
 
 | # | Oracle | Tolerance | Engine |
 |---|---|---|---|
@@ -316,6 +349,11 @@ Oracles (`core/engine/tests/test_generalized_alpha_elements.cpp`; proposed, T4, 
 | U26 | Rope B4: ruling 75's snap mid-swing (breaking 1.05 (M + m_r) g, 0.3 rad, N 4) and a winch paying out 5 cm at 0.4 s | no restart (starts 1); energy after the snap at most that at the snap step's end (the released bob counted, the snapped segment's spring gone) to 1e-9; the winch runs on taut | snap at 0.325 s, rise after 0, starts 1; winch: no restart, load end taut at 1 s |
 | U27 | Rope B5: B1's chain at x 10, 1e-2 m, twice | bit-identical | equal |
 | U28 | Oracle 8 (ADR 0017 reference oracle 8): 1000 states of a rope pendulum with rope and bob drag, a lossy belt (0.9, 0.8) and the carried cantilever rig through `make_integrator(backward_euler, provider)` against `SemiImplicitEuler` | bit-identical | equal on all three |
+| U29 | Loss C1, E10's oracle 1 (leaving rest): J 1e-4 on the lossy belt with slip 1 (F 10 N held), tau 0.1 N m, 100 steps, both tiers | default: omega_k = k h w, w = (tau - L_f) / J, 1e-9; tier: k h w - (1 - gamma) h (w - a_0), a_0 = tau / (J + h L_b / omega_s), 1e-9 (the force jump; E10's form misses by 1.67e-3 at k = 100); both: one re-solve every step, ratio at most 1 + 1e-9, the slider still (exact; tier 1e-12 m/s) | default 77.7777777777770 at k = 100 (0.777777777777778 at 1); tier 77.6481898044004 against 77.6481898044007 (0.648189804400752 at 1) |
+| U30 | Loss C2, E10's oracle 2 (creep): tau = L_f / 2 | every step stands (no re-solve, rate in (0, omega_s), no loss energy); rate omega_s / 2 within 1e-9 after 20 steps (default) and after N steps with rho^N <= 1e-12, rho the tier's spectral radius for J e' = -c e built from the update equations | default 5.00000000000001e-5 after 20; tier rho 0.49797, N 40, 5.00000000000355e-5, largest 0.61 omega_s |
+| U31 | Loss C3, E10's oracle 4 (coast-down): tau 0, omega_0 10.1 rad/s, w* = h L_f / J | drop w* per step while the start rate is at least w* (1e-9; tier's step 1: -h ((1 - gamma) a_0 - gamma L_f / J), a_0 = -L_f / (J + h L_f / omega_0)); band after floor(omega_0 / w*) or one more steps, the stop step's rate exactly 0; never negative, kinetic energy never rising (default exact; tier 1e-15 rad/s and J (1e-15)^2 / 2, the slider's round-off held by the rest damper); tier: one class change (the step after the stop), no re-solve after it; tier twice bit-identical | both: band after 46 steps (45.45); tier step 1 drop 0.221424869433482 against 0.221424869433481 (w* 0.2222); after the stop the tier's rate at most 1.5e-19 rad/s |
+| U32 | Loss C4, E10's oracle 10 (the capped row): two lossy belts on one 0.1 kg slider, shaft 1 at 0.01 rad/s, shaft 2 under 0.1 N m and 1 N m | capped (default at both, tier at 1 N m): ratio exactly 0, energy 0, omega_1' > 0, bound beta_w n (abs(F_0) + abs(F_1 - F_0)) abs(omega') h 1e-9, one re-solve; tier at 0.1 N m: not capped, the whole loss applied (ratio 1, omega_1' < 0) | default omega_1' 0.03133 (0.1 N m), 0.7876 (1 N m); tier -0.04543 at 0.1 N m (ratio 1, energy 1.82e-7 J), 0.05899 at 1 N m (capped) |
+| U33 | Loss C5, the lossy self-locking screw (eta 0.4, 0.3; J 1e-2): lift T = 2 n m g / eta_f 0.5 s, then the drive removed, held 2 s | lift within 0.5 percent of alpha t^2 / 2 (U8's closed form); the shaft stops within 20000 steps with omega exactly 0 (never negative), then theta exact for 2 s, Locked; at most one re-solve per step | lift default +2.001e-3, tier -6.43e-4 (500 re-solved steps each); stopped after 499 (default) and 500 (tier) steps, held exact |
 
 ## Step cost (brief M4-P2b; measurements, no requirement)
 

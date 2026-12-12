@@ -127,24 +127,6 @@ void expect_configuration_refusal(const MultibodyProvider& provider, const std::
     }
 }
 
-void expect_refusal(MultibodyProvider& provider, const std::string& element) {
-    GeneralizedAlpha integrator(tier_config());
-    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-    const State before = state;
-    try {
-        provider.step(integrator, state);
-        FAIL("no InvalidConfigError for " << element);
-    } catch (const InvalidConfigError& error) {
-        CAPTURE(error.cause());
-        CHECK(error.cause().find(element) != std::string::npos);
-        CHECK(error.cause().find("E12b") != std::string::npos);
-        CHECK(error.time() == 0.0);
-    }
-    CHECK(state.q == before.q);
-    CHECK(state.v == before.v);
-    CHECK_THROWS_AS(mechsim::engine::require_smooth_tier(provider, 0.0), InvalidConfigError);
-}
-
 std::uint64_t mix(std::uint64_t hash, const Eigen::VectorXd& x) {
     for (const double value : x) {
         std::uint64_t bits = 0;
@@ -246,8 +228,8 @@ TEST_CASE("generalized_alpha: the scheme fields are refused by name when inconsi
 TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused until E12b2",
           "[ENG-055]") {
     // Brief M4-E12b lifts the refusals of contact pairs, joint limits, the screw lock row and joint friction (the
-    // coupled solve, test_generalized_alpha_unilateral.cpp); ropes, efficiency below one and carried joints stay
-    // refused by name (brief E12b2).
+    // coupled solve, test_generalized_alpha_unilateral.cpp); brief E12b2 those of drag and ropes (Parts A, B) and of
+    // efficiency below one (Part C, test_generalized_alpha_losses.cpp); carried joints stay refused by name (Part D).
     SECTION("contact pair, joint limit and joint friction are carried") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d(0.0, 0.0, -standard_gravity);
@@ -268,7 +250,7 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
         CHECK(joint.unilateral_elements().empty());
         CHECK_NOTHROW(make_integrator(tier_config(), joint));
     }
-    SECTION("screw lock row carried, efficiency below one refused") {
+    SECTION("screw lock row and efficiency below one carried (brief M4-E12b2 Part C)") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d::Zero();
         Body shaft;
@@ -291,15 +273,11 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
         screw.back_efficiency = 0.3;
         screw.self_locking = true;
         model.transmissions.push_back(screw);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "efficiency loss of transmission 0");
-        CHECK(provider.unilateral_elements().size() == 1);
-        model.transmissions[0].efficiency = 1.0;
-        model.transmissions[0].back_efficiency = 1.0;
-        const MultibodyProvider lossless(model);
-        CHECK(lossless.unilateral_elements().empty());
+        const MultibodyProvider provider(model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
     }
-    SECTION("transmission efficiency below one") {
+    SECTION("transmission efficiency below one carried (brief M4-E12b2 Part C)") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d::Zero();
         Body shaft;
@@ -319,15 +297,13 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
         belt.ratio = 0.01;
         belt.efficiency = 0.9;
         model.transmissions.push_back(belt);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "efficiency loss of transmission 0 (efficiency below one)");
+        const MultibodyProvider provider(model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
         model.transmissions[0].efficiency = 1.0;
         model.transmissions[0].back_efficiency = 0.95;
-        MultibodyProvider back(model);
-        expect_refusal(back, "efficiency loss of transmission 0");
-        model.transmissions[0].back_efficiency = 1.0;
-        const MultibodyProvider lossless(model);
-        CHECK(lossless.unilateral_elements().empty());
+        const MultibodyProvider back(model);
+        CHECK(back.unilateral_elements().empty());
     }
     SECTION("rope and its drag are carried (brief M4-E12b2)") {
         mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
@@ -353,34 +329,55 @@ TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and
     }
 }
 
+namespace {
+
+// One coordinate of unit mass, no force, naming one element the tier does not carry (the refusal machinery once the
+// engine's own elements are all carried, brief M4-E12b2).
+class RefusedProvider final : public mechsim::engine::DynamicsProvider {
+public:
+    [[nodiscard]] Eigen::Index position_size() const override { return 1; }
+    [[nodiscard]] Eigen::Index velocity_size() const override { return 1; }
+    void evaluate(double /*t*/, const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& /*v*/,
+                  mechsim::engine::DynamicsTerms& terms) const override {
+        terms.mass = Eigen::MatrixXd::Identity(1, 1);
+        terms.bias = Eigen::VectorXd::Zero(1);
+        terms.force = Eigen::VectorXd::Zero(1);
+        terms.stiffness = Eigen::MatrixXd::Zero(1, 1);
+        terms.damping = Eigen::MatrixXd::Zero(1, 1);
+    }
+    [[nodiscard]] Eigen::VectorXd integrate_positions(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                      double step) const override {
+        return q + step * v;
+    }
+    [[nodiscard]] std::vector<std::string> unilateral_elements() const override { return {"mock element"}; }
+};
+
+}  // namespace
+
 TEST_CASE("generalized_alpha: the configuration path with the model refuses an element there; the default tier takes it",
           "[ENG-055]") {
     // Finding 4b of brief M4-E12a2: an element the model holds at configuration is refused by
-    // make_integrator(config, provider) before any step; one that appears mid-run (a rope's model change) is
-    // refused by the step's own check, as before (the section "rope" above).
-    MultibodyModel belt_model;
-    belt_model.gravity = Eigen::Vector3d::Zero();
-    Body shaft;
-    shaft.name = "shaft";
-    shaft.joint.type = JointType::Revolute;
-    shaft.mass = 0.1;
-    shaft.inertia = 1e-4 * Eigen::Matrix3d::Identity();
-    belt_model.bodies.push_back(shaft);
-    Body carriage;
-    carriage.name = "carriage";
-    carriage.joint.type = JointType::Prismatic;
-    carriage.mass = 1.0;
-    belt_model.bodies.push_back(carriage);
-    Transmission belt;
-    belt.input_body = 0;
-    belt.output_body = 1;
-    belt.ratio = 0.01;
-    belt.efficiency = 0.9;
-    belt_model.transmissions.push_back(belt);
-    const MultibodyProvider limited(belt_model);
-    expect_configuration_refusal(limited, "efficiency loss of transmission 0");
-    const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, limited);
+    // make_integrator(config, provider) before any step; one that appears mid-run is refused by the step's own
+    // check, the state unchanged. The engine's own elements are all carried after brief M4-E12b2, so a provider
+    // naming one stands in for them.
+    const RefusedProvider refused;
+    try {
+        static_cast<void>(make_integrator(tier_config(), refused));
+        FAIL("no InvalidConfigError at configuration");
+    } catch (const InvalidConfigError& error) {
+        CHECK(error.cause().find("mock element") != std::string::npos);
+        CHECK(error.cause().find("E12b") != std::string::npos);
+        CHECK(error.time() == 0.0);
+    }
+    const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, refused);
     CHECK(dynamic_cast<SemiImplicitEuler*>(euler.get()) != nullptr);
+    GeneralizedAlpha stepped(tier_config());
+    State state{Eigen::VectorXd::Constant(1, 0.25), Eigen::VectorXd::Constant(1, 1.0), 0.5};
+    const State before = state;
+    CHECK_THROWS_AS(stepped.step(refused, state), InvalidConfigError);
+    CHECK(state.q == before.q);
+    CHECK(state.v == before.v);
+    CHECK(state.t == before.t);
     const MultibodyProvider smooth(oscillator(1.0, 100.0, 0.0));
     const std::unique_ptr<Integrator> tier = make_integrator(tier_config(), smooth);
     CHECK(dynamic_cast<GeneralizedAlpha*>(tier.get()) != nullptr);

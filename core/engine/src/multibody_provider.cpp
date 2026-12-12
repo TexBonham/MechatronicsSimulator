@@ -3173,6 +3173,7 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         }
         if (resolve) {
             passes += settle();
+            health.efficiency_resolves = 1;
         }
     } catch (...) {
         state = before;
@@ -3486,9 +3487,21 @@ Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
 // ===== Second-order tier hooks ===========================================
 
 // The tier's predictor evaluation (ADR 0017, Smooth solve): the caches the step's outputs read (contacts, payloads,
-// welds, lock and stop rows) stay as the start-of-step evaluate left them.
+// welds, lock and stop rows) stay as the start-of-step evaluate left them. A slipping transmission's offset is the
+// default tier's end-of-step update read at q, s_n + sigma n (theta - theta_n) (brief M4-E12b2 Part C): K's b =
+// [n_eff, -1] linearises the force about that offset; frozen at s_n the stretch at q_p would take the shaft's whole n
+// (on E10's slip-1 fixture a force change of k n h omega, 2 N per rad/s against its 10 N).
 void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                         DynamicsTerms& terms) const {
+    const std::vector<double> offsets = slip_offset_;
+    if (tier_step_q_.size() == q.size()) {
+        for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
+            const Transmission& transmission = at(model_.transmissions, i);
+            const Eigen::Index in_q = at(q_offset_, transmission.input_body);
+            at(slip_offset_, i) +=
+                at(slip_, i) * output_per_input(transmission) * (q[in_q] - tier_step_q_[in_q]);
+        }
+    }
     std::vector<ContactOutput> contacts = contact_cache_;
     std::vector<PayloadOutput> payloads = payload_cache_;
     std::vector<spatial::Vector6d> wrenches = attachment_wrench_;
@@ -3501,6 +3514,7 @@ void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, cons
         tier_evaluate(t, q, v, terms);
     } catch (...) {
         tier_smooth_ = false;
+        slip_offset_ = offsets;
         drag_cache_ = std::move(drags);
         contact_cache_ = std::move(contacts);
         payload_cache_ = std::move(payloads);
@@ -3511,6 +3525,7 @@ void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, cons
         throw;
     }
     tier_smooth_ = false;
+    slip_offset_ = offsets;
     drag_cache_ = std::move(drags);
     contact_cache_ = std::move(contacts);
     payload_cache_ = std::move(payloads);
@@ -3564,12 +3579,7 @@ void MultibodyProvider::bilateral_rows(double /*t*/, const Eigen::VectorXd& q, B
 
 std::vector<std::string> MultibodyProvider::unilateral_elements() const {
     std::vector<std::string> out;
-    for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
-        const Transmission& t = at(model_.transmissions, i);
-        if (t.efficiency < 1.0 || t.back_efficiency < 1.0) {
-            out.push_back("efficiency loss of transmission " + std::to_string(i) + " (efficiency below one)");
-        }
-    }
+    out.reserve(carried_.size());
     for (const CarriedJoint& joint : carried_) {
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
                       at(model_.bodies, joint.body).name + "; lag and momentum form not re-derived for the tier)");
@@ -3603,6 +3613,7 @@ constexpr std::int64_t tier_lock_key = std::int64_t{2} << 40;
 constexpr std::int64_t tier_friction_key = std::int64_t{3} << 40;
 constexpr std::int64_t tier_contact_key = std::int64_t{4} << 40;
 constexpr std::int64_t tier_rope_key = std::int64_t{5} << 40;
+constexpr std::int64_t tier_loss_key = std::int64_t{6} << 40;
 
 // Rows are written into storage sized for the step's largest count (reserve_rows) and trimmed once (trim_rows): no
 // per-row reallocation.
@@ -3614,6 +3625,7 @@ void reserve_rows(UnilateralRows& rows, Eigen::Index capacity, Eigen::Index nv) 
     rows.spring_target.resize(capacity);
     rows.exact_value.resize(capacity);
     rows.exact_rate.resize(capacity);
+    rows.upper.resize(capacity);
     const auto n = static_cast<std::size_t>(capacity);
     rows.one_sided.reserve(n);
     rows.keys.reserve(n);
@@ -3632,6 +3644,7 @@ void trim_rows(UnilateralRows& rows) {
     rows.spring_target.conservativeResize(m);
     rows.exact_value.conservativeResize(m);
     rows.exact_rate.conservativeResize(m);
+    rows.upper.conservativeResize(m);
 }
 
 void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compliance, double target,
@@ -3650,6 +3663,7 @@ void push_row(UnilateralRows& rows, const Eigen::RowVectorXd& row, double compli
     rows.exact_value[m] = 0.0;
     rows.exact_velocity.push_back(-1);
     rows.exact_rate[m] = 0.0;
+    rows.upper[m] = std::numeric_limits<double>::infinity();
     rows.names.push_back(name);
 }
 
@@ -3677,6 +3691,14 @@ void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, cons
     tier_keys_.clear();
     tier_start_points_.clear();
     tier_start_q_.resize(0);
+    const bool same_start = t == tier_step_t_ && tier_step_q_.size() == q.size() && tier_step_v_.size() == v.size() &&
+                            (tier_step_q_.array() == q.array()).all() && (tier_step_v_.array() == v.array()).all();
+    if (!same_start) {
+        tier_loss_changed_ = tier_loss_acted_;
+    }
+    tier_step_t_ = t;
+    tier_step_q_ = q;
+    tier_step_v_ = v;
     contact_cache_.clear();
     tier_rope_classes(t, q, v);
     tier_smooth_ = true;
@@ -3749,8 +3771,16 @@ void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, co
     }
 }
 
-// A segment changing class at a step's start (generalized_alpha.cpp, the start rule's a on such a step).
+// A segment changing class at a step's start (generalized_alpha.cpp, the start rule's a on such a step). E10's stop
+// row (brief M4-E12b2 Part C) likewise: a step whose accepted solve's stop row acted realised the loss torque as L - y
+// / h (y = L h at the cap: none), while the residual, and so the carried a, held the whole -s L; the next step's pass 1
+// has the loss back as the frozen damper. On the coast's stop the carried a is -L / J at a shaft held at rest, and
+// without the start rule's a the next steps alternate between a = -L_f / J and +L_b / J, each a re-solve whose stop
+// row binds (a shaft held at rest that re-solves every step; the default tier's stands).
 bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const {
+    if (tier_loss_changed_) {
+        return true;
+    }
     if (tier_rope_previous_.size() != tier_rope_smooth_.size()) {
         return false;
     }
@@ -3986,7 +4016,9 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
     for (const std::vector<std::uint8_t>& rope : tier_rope_smooth_) {
         rope_rows += count(rope.size());
     }
-    reserve_rows(rows, count(limits_.size()) + count(lock_rows_.size()) + friction_rows + (3 * points) + rope_rows,
+    reserve_rows(rows,
+                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows +
+                     (3 * points) + rope_rows,
                  nv_);
     for (Eigen::Index r = 0; r < count(limits_.size()); ++r) {
         const LimitRow& row = at(limits_, r);
@@ -4018,6 +4050,17 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, !row.bilateral,
                  tier_lock_key + r, -1, "self-locking lock row of transmission " + std::to_string(row.transmission));
         set_exact(rows, position, q[position], row.dof, 0.0);
+    }
+    // E10's stop row on the re-solve (ENG-056, transmission.hpp (iv), brief M4-E12b2 Part C): s omega_end >= 0 with
+    // 0 <= y <= L h, rigid; holding its rate it stops the shaft where it starts (theta_n, omega 0 exactly, backward
+    // Euler along the row), at its cap it cancels the step's loss torque.
+    for (Eigen::Index r = 0; r < count(loss_rows_.size()); ++r) {
+        const LossRow& row = at(loss_rows_, r);
+        const Eigen::Index position = at(q_offset_, at(model_.transmissions, row.transmission).input_body);
+        push_row(rows, row.sign * Eigen::RowVectorXd::Unit(nv_, row.dof), 0.0, 0.0, 0.0, 0.0, true,
+                 tier_loss_key + r, -1, "efficiency loss stop row of transmission " + std::to_string(row.transmission));
+        set_exact(rows, position, q[position], row.dof, 0.0);
+        rows.upper[rows.size() - 1] = row.loss * h;
     }
     for (Eigen::Index k = 0; k < nv_; ++k) {
         if (!(friction_[k] > 0.0)) {
@@ -4124,12 +4167,20 @@ int MultibodyProvider::unilateral_pass_cap() const { return config_.iteration_ca
 void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eigen::VectorXd& impulse,
                                           const Eigen::VectorXd& v_end, double h) const {
     contact_cache_.clear();
+    tier_loss_acted_ = false;
     std::vector<Eigen::Vector3d> force(tier_contacts_.size(), Eigen::Vector3d::Zero());
     std::vector<std::uint8_t> used(tier_contacts_.size(), 0);
     std::vector<double> depth(tier_contacts_.size(), 0.0);
     for (Eigen::Index i = 0; i < rows.size(); ++i) {
         const std::int64_t key = at(rows.keys, i);
         const double y = impulse[i];
+        if (key >= tier_loss_key) {
+            at(loss_impulse_, key - tier_loss_key) = y;
+            if (y > 0.0) {
+                tier_loss_acted_ = true;
+            }
+            continue;
+        }
         if (key >= tier_rope_key) {
             continue;
         }

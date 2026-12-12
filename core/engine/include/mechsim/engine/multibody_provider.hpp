@@ -437,7 +437,8 @@ private:
     std::vector<spatial::Vector6d> wrench_;  // world-aligned [torque; force] at the center of mass
     std::vector<double> shaft_torque_;       // per transmission, cleared each step
     std::vector<double> slip_;               // per transmission, persistent
-    std::vector<double> slip_offset_;        // s per transmission, advanced by step()
+    // s per transmission, advanced by step(); the tier's evaluate_forces shifts it within a step (restored)
+    mutable std::vector<double> slip_offset_;
     MultibodyOutputs outputs_;
     std::vector<std::uint8_t> constraint_enabled_;  // per constraint, persistent (ENG-033)
     std::vector<double> rope_rest_;                 // per rope, current rest length, m
@@ -550,6 +551,15 @@ private:
     // The start pose's points, collided once per step (evaluate_smooth clears them; keyed by the exact start q).
     mutable std::vector<TierPoint> tier_start_points_;
     mutable Eigen::VectorXd tier_start_q_;
+    // The start of the tier's step in progress (evaluate_smooth): evaluate_forces moves a slipping transmission's
+    // offset with the shaft from its q (brief M4-E12b2 Part C).
+    mutable double tier_step_t_ = 0.0;
+    mutable Eigen::VectorXd tier_step_q_;
+    mutable Eigen::VectorXd tier_step_v_;
+    // E10's stop row on the tier (Part C): it acted (impulse > 0) in the last recorded solve; latched per step start
+    // as a class change for the next step (smooth_class_changed).
+    mutable bool tier_loss_acted_ = false;
+    mutable bool tier_loss_changed_ = false;
     mutable std::vector<FreeTransport> free_transport_;         // from the last evaluate, per Free root leaf
     mutable Eigen::VectorXd free_carry_;   // v change by the last carry (empty: none since the last evaluate)
     mutable bool free_split_ = false;      // solve_constraints ran on the last evaluate (the default tier's step)

@@ -10,7 +10,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `state.hpp` | `State { q; v; t }` |
 | `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
-| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes, class_changes }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5, E12b2) |
+| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes, class_changes, efficiency_resolves }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5, E12b2; `efficiency_resolves` both tiers, E12b2 Part C) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
@@ -65,7 +65,7 @@ Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `pro
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. An element the tier does not carry yet (efficiency below one, carried joint:
+row's lambda drops. An element the tier does not carry yet (carried joint until E12b2 Part D:
 `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
@@ -91,6 +91,12 @@ row g = -n^T (J_b - J_a), c = 1 / (h^2 k), b = (d - l) / h, key 5 << 40 + (r << 
 smooth set into the mutable `rope_set_` around evaluate); any revisited set closes a cycle (history since the reset);
 an empty set is the smooth step; a class change at a step's start (`smooth_class_changed`) takes the start rule's a
 (`StepHealth::class_changes`, not a restart).
+E12b2 Part C, E10's loss: the re-solve's stop rows are one-sided rigid rows s e_shaft, key 6 << 40 + r, with the cap
+`UnilateralRows::upper` = L h (empty `upper`: no caps); a row past its cap is a fixed impulse (`Factors::capped`: y =
+upper in the Schur complement, out of P), back to holding its rate when c upper + u > b; capped keys enter the set as
+-1 - key; a cycle holds a capped-capable row at its cap. A stop row that acted (y > 0) makes the next step a class change
+(`tier_loss_acted_`, latched per start in `evaluate_smooth`). `evaluate_forces` moves a slipping offset with the shaft
+from the step's start (`tier_step_q_`; `slip_offset_` is mutable for it, restored after).
 E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
 `check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 
@@ -160,7 +166,8 @@ active only in step()); otherwise pass 1 bit for bit. `TransmissionOutput::effic
 abs(omega_end) h (J) on re-solved steps: the loss energy applied and its bound from L frozen at F_start (header (iv));
 beta_w = max of both losses for beta when F changes sign in the step, beta_w n (abs(F_start) + abs(dF)) abs(omega_end) h
 when the stop row is capped (ratio 0).
-`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step.
+`outputs().rope_passes` sums both solves' passes. Cost: two solves on a re-solved step. `StepHealth::efficiency_resolves`
+1 on a re-solved step (both tiers). On the tier the stop row is a capped unilateral row (Generalized-alpha tier above).
 Self-locking screw (ruling 48): `lock_rows_` from `evaluate` (transmission order), scalar row s omega >= 0 after the
 limit rows in `solve_constraints`, absent when the shaft's own torque T (tau, body wrenches, drive and model joint
 spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with F = 0 and T = 0 (ruling 55); `TransmissionOutput::lock_torque` = s lambda / h; Locked when P >= 0 and T L >= 0

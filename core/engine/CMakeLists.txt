@@ -54,6 +54,7 @@ add_executable(mechsim_engine_tests
     tests/test_generalized_alpha.cpp
     tests/test_generalized_alpha_unilateral.cpp
     tests/test_generalized_alpha_elements.cpp
+    tests/test_generalized_alpha_losses.cpp
     tests/test_integrator.cpp
     tests/test_step_config.cpp
     tests/test_transmission_locking.cpp
