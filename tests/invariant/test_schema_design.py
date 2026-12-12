@@ -64,8 +64,8 @@ def test_chip_schema_is_current_and_declares_dialect_and_id() -> None:
 
 
 @pytest.mark.req("DES-029")
-def test_placeholder_chip_ships() -> None:
-    assert [path.parent.name for path in CHIPS] == ["stm32_placeholder"]
+def test_shipped_chips_are_the_placeholder_and_the_h7() -> None:
+    assert [path.parent.name for path in CHIPS] == ["stm32_placeholder", "stm32h7"]
 
 
 @pytest.mark.req("DES-029")

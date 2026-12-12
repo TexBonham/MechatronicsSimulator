@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -16,7 +17,10 @@
 #include "mechsim/kernel/physics_types.hpp"
 #include "mechsim/kernel/tick_record.hpp"
 #include "mechsim/kernel/time.hpp"
+#include "mechsim/signals/frame_channel.hpp"
+#include "mechsim/signals/front_end.hpp"
 #include "mechsim/signals/operator_link.hpp"
+#include "mechsim/signals/serial_bus.hpp"
 #include "mechsim/signals/pin_binding.hpp"
 #include "mechsim/signals/power_rail.hpp"
 #include "mechsim/signals/signal_component.hpp"
@@ -94,6 +98,28 @@ inline constexpr const char* external_inputs_kind = "ExternalInputs";
 inline constexpr const char* operator_commands_kind = "OperatorCommands";
 inline constexpr const char* operator_status_kind = "OperatorStatus";
 
+// The register map of a component a bus binding names (SIG-040, SIG-044) and the rail that powers its device (empty:
+// always powered; ADR 0018: device state returns to reset values only when that rail drops).
+struct SerialDeviceSpec {
+    std::string component;
+    SerialDeviceMap map;
+    std::string rail;
+};
+
+// A frame device's part data (SIG-043): its component (a LoadCellAmplifier, whose filtered input is channel A), the
+// part (for the report), AVDD, per selection 25 to 27 the gain and whether it reads channel A (else channel B, whose
+// input the model does not carry: 0 V), the power-up selection, the settling conversions it does not model, its rail.
+struct FrameDeviceSpec {
+    std::string component;
+    std::string part;
+    double avdd = 0.0;
+    std::array<double, 3> gains{128.0, 32.0, 64.0};
+    std::array<bool, 3> channel_a{true, false, true};
+    std::uint8_t power_up_selection = frame_selection_first;
+    std::int64_t settling_conversions = 0;
+    std::string rail;
+};
+
 struct SignalLayerConfig {
     std::string name = "signals";
     std::string physics_outputs = "physics.outputs";         // PhysicsOutputs payload
@@ -112,6 +138,8 @@ struct SignalLayerConfig {
     std::string controller_rail;  // empty: none
     std::vector<ActuatorOutput> actuators;
     std::size_t velocity_dofs = 0;
+    std::vector<SerialDeviceSpec> serial_devices;  // one per component a bus binding names
+    std::vector<FrameDeviceSpec> frame_devices;    // one per frame binding
 };
 
 // The signal layer party (KER-009, SIG-024). It owns the components, the pin tables and the rails. Per step: pin
@@ -154,6 +182,12 @@ public:
     void set_pin_outputs(const pins::PinOutputs& outputs);
     // Throws SignalConfigError on a signal not declared external.
     void set_external_input(std::string_view signal, double value);
+    // A bus fault (SIG-041) on a bound bus by name (bus_stuck) or on a bus-bound component (bus_nack, bus_corrupt),
+    // checked at start(); bus_corrupt draws from derive_child_seed(seed, component + "/bus_corrupt"). Throws
+    // std::invalid_argument after start() and on what validate_injection refuses.
+    void inject_bus_fault(std::string_view target, const FailureInjection& injection);
+    // The serial device of a bus-bound component, after start() (tests); nullptr when it has none.
+    [[nodiscard]] const SerialDevice* serial_device(std::string_view component) const;
     // Throws SignalConfigError without an operator link; the bytes leave on the following steps.
     void post_operator_message(const OperatorMessage& message);
     // Status messages decoded since the last call, in arrival order.
@@ -197,6 +231,13 @@ private:
     void update_rails(kernel::SimTime t);
     void read_pin_outputs(bool fresh);
     void write_pin_inputs(bool consumed);
+    void start_buses();
+    void step_buses(kernel::SimTime t, bool first);
+    void check_controller_requests() const;
+    void power_devices();
+    void latch_devices();
+    void step_frames(bool first);
+    void record_transactions(kernel::SimTime t);
     [[nodiscard]] bool controller_stepped_before(kernel::SimTime t) const;
     void event(kernel::SimTime t, std::string source, std::string kind, std::string detail);
 
@@ -231,6 +272,31 @@ private:
     std::vector<StatusMessage> status_;
     std::vector<StatusMessage> step_status_;
     std::optional<std::int64_t> command_sequence_;
+
+    struct SerialSlot {
+        std::size_t entry = 0;
+        std::unique_ptr<SerialDevice> device;
+        std::optional<std::size_t> rail;
+        SerialSensor* sensor = nullptr;  // non-owning: the component in entries_, when it is one
+    };
+    struct FrameSlot {
+        std::size_t entry = 0;
+        std::uint8_t channel = 0;
+        FrameDeviceSpec spec;
+        std::unique_ptr<FrameChannel> frame;
+        std::optional<std::size_t> rail;
+        const LoadCellAmplifier* amplifier = nullptr;  // non-owning: the component in entries_
+        FrameWords previous{};
+    };
+    std::unique_ptr<SerialBusHub> hub_;
+    std::vector<SerialSlot> serial_;
+    std::vector<FrameSlot> frames_;
+    std::vector<std::pair<std::string, FailureInjection>> bus_faults_;
+    std::vector<std::string> start_notes_;
+    pins::PinInputs bus_inputs_;  // the bus and frame fields for the controller's next tick, held between its ticks
+    std::int64_t controller_hz_ = 0;
+    std::int64_t consumer_tick_ = 0;  // the controller tick that reads this step's pin inputs
+    std::uint32_t peripheral_epoch_ = 0;
 };
 
 }  // namespace mechsim::signals

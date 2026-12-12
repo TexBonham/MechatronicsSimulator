@@ -15,6 +15,7 @@ inline constexpr std::string_view firmware_tree = MECHSIM_TEST_FIRMWARE_TREE;
 inline constexpr std::string_view cmake_command = MECHSIM_TEST_CMAKE;
 inline constexpr std::string_view mirror_app = MECHSIM_TEST_MIRROR_APP;
 inline constexpr std::string_view mirror_bad_version = MECHSIM_TEST_MIRROR_BAD_VERSION;
+inline constexpr std::string_view mirror_v22 = MECHSIM_TEST_MIRROR_V22;
 inline constexpr std::string_view mirror_no_version = MECHSIM_TEST_MIRROR_NO_VERSION;
 inline constexpr std::string_view mirror_250hz = MECHSIM_TEST_MIRROR_250HZ;
 

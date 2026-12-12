@@ -41,6 +41,14 @@ struct ControllerPartyConfig {
 // per-tick buffers empty (held_levels). Each window start and end is a row event (source "kernel", kind "fault").
 // Overlapping windows of one kind, or a window holding none of the party's steps at its nominal rate, are a
 // KernelConfigError at start(); a step period other than the nominal one, with windows scheduled, faults the run.
+//
+// Bus and frame deliveries (ADR 0018 "Reset, brownout, freeze, slow-down", CTL-026): the replies, refusals and frame
+// read-done flags in a step's pin inputs reach the firmware only on a step where it is ticked. On a frozen step or a
+// skipped slow-down step they wait and are delivered, in completion order, at the next step where it runs. A reset,
+// or a brownout that holds the controller, resets the controller's own peripherals: the waiting deliveries and every
+// delivery that arrives while it is held are dropped, each a row event (source the party, kind "bus_dropped", the
+// signal layer's kind for its drops), and the published PinOutputs::peripheral_epoch counts up so the signal layer
+// drops the transactions in flight.
 class ControllerParty final : public kernel::Party {
 public:
     // Throws std::invalid_argument on a null runtime.
@@ -69,6 +77,8 @@ private:
     struct FaultEvent {
         kernel::SimTime time;
         std::string detail;
+        std::string source = "kernel";
+        std::string kind = "fault";
     };
 
     struct Window {
@@ -84,6 +94,8 @@ private:
     // Advances one window to step time t; returns whether t lies inside it.
     bool advance(Window& window, kernel::SimTime t, const std::string& what);
     void publish(const PinOutputs& produced);
+    void carry(const PinInputs& deliveries);
+    void drop(const PinInputs& deliveries, kernel::SimTime t);
 
     std::unique_ptr<ControllerRuntime> runtime_;
     ControllerPartyConfig config_;
@@ -100,6 +112,9 @@ private:
     bool started_ = false;
     bool frozen_ = false;
     kernel::Duration period_{1};
+    PinInputs carried_;
+    std::uint32_t epoch_ = 0;
+    pins::PeripheralResetCause cause_ = pins::PeripheralResetCause::none;
     // Written in step(), handed to the next row by record(), which the kernel calls const once per row.
     mutable std::vector<FaultEvent> pending_events_;
 };

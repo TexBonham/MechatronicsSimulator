@@ -1,5 +1,6 @@
 # Load-cell amplifier, a sensor front end separate from the load cell it serves (LIB-019, LIB-026); its out pin binds
-# to an adc_input pin. Numeric part values are placeholders.
+# to an adc_input pin. A part with a clocked serial output declares it as its `frame_device` (LIB-037, ADR 0018 "HX711
+# representation"); a design binds it to a frame channel. Numeric generic part values are placeholders.
 types:
   - name: load_cell_amplifier
     version: 1.0.0
@@ -83,16 +84,22 @@ parts:
   - name: avia_hx711_class
     type: load_cell_amplifier
     tier: ideal
-    description: Avia Semiconductor HX711 bridge front end (24-bit ADC, channel A gain 128 or 64), as the analog type 
-      allows.
+    description: Avia Semiconductor HX711 bridge front end (24-bit ADC, channel A gain 128 or 64, channel B gain 32), as
+      the analog type allows, with its clocked serial output as a frame device.
     source: >-
-      REPLACEABLE sourced part (brief M3-GV; URLs in docs/gantry-team-inputs.md). HX711 datasheet: 24-bit converter,
+      REPLACEABLE sourced part (brief M3-GV; URLs in docs/gantry-team-inputs.md). HX711 datasheet V2.0,
+      https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/73/HX711.pdf: 24-bit converter,
       channel A gain 128 or 64 (full-scale differential input +-0.5 AVDD / gain, +-20 mV at 128 with AVDD 5 V), output
-      rate 10 or 80 SPS, settling 400 or 50 ms after power-up, reset, channel or gain change. The type is an analog
-      amplifier into the MCU's ADC; the HX711's digital output is not in the schema (finding, brief M3-GV), so a design
-      states the gain that gives its ADC the firmware's scale. Not published, kept as placeholders: the digital filter's
-      bandwidth (the datasheet does not describe the filter; 2 Hz is ruling 35's placeholder), output_full_scale (the
-      placeholder chip's 3.3 V ADC reference), mass, supply_current.
+      rate 10 or 80 SPS, settling 400 or 50 ms after power-up, reset, channel or gain change. The analog type feeds the
+      MCU's ADC, so a design states the gain that gives its ADC the firmware's scale. The digital output (LIB-037) is
+      the frame_device: Table 2 (output data coding 2's complement, 800000h to 7FFFFFh; output data rate 10 SPS at
+      RATE 0, 80 SPS at RATE DVDD; output settling time 400 ms at 10 SPS and 50 ms at 80 SPS, four conversion periods
+      at either rate), "Serial Interface" and Table 3 (25 PD_SCK pulses select channel A gain 128, 26 channel B gain
+      32, 27 channel A gain 64, for the next conversion), "Reset and Power-Down" and Fig. 3 (PD_SCK high for longer
+      than 60 us powers the part down; "After a reset or power-down event, input selection is default to Channel A
+      with a gain of 128", the frame's power_up_selection 25). Not published, kept as placeholders: the digital
+      filter's bandwidth (the datasheet does not describe the filter; 2 Hz is ruling 35's placeholder),
+      output_full_scale (the placeholder chip's 3.3 V ADC reference), mass and supply_current.
     values:
       mass: "5 g"
       gain: "128"
@@ -101,3 +108,20 @@ parts:
       supply_voltage: "5 V"
       supply_current: "1.5 mA"
     placeholders: [mass, output_full_scale, bandwidth, supply_current]
+    frame_device:
+      word_bits: 24
+      signed: true
+      data_rates: ["10 Hz", "80 Hz"]
+      selections:
+        - pulses: 25
+          channel: A
+          gain: 128
+        - pulses: 26
+          channel: B
+          gain: 32
+        - pulses: 27
+          channel: A
+          gain: 64
+      power_up_selection: 25
+      settling_conversions: 4
+      power_down_time: "60 us"

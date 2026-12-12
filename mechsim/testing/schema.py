@@ -515,6 +515,35 @@ class EstopPress(_Windowed):
     target: Name
 
 
+class BusNack(_Windowed):
+    """A bus-bound component's transactions starting in the window answer NACK (SIG-041, ADR 0018 "Fault modes")."""
+
+    kind: Literal["bus_nack"]
+    target: Name
+
+
+class BusStuck(_Windowed):
+    """A bound bus's transactions starting in the window answer ERROR after their clock time (SDA held low)."""
+
+    kind: Literal["bus_stuck"]
+    target: Name
+
+
+class BusCorrupt(_Windowed):
+    """Each reply byte of a bus-bound component's transactions starting in the window is replaced, with probability
+    `fraction`, by itself XOR a nonzero byte; both drawn from the run seed's child generator for the component."""
+
+    kind: Literal["bus_corrupt"]
+    target: Name
+    fraction: Fraction
+
+    @model_validator(mode="after")
+    def _bounded(self) -> BusCorrupt:
+        if isinstance(self.fraction, float) and not 0.0 < self.fraction <= 1.0:
+            raise ValueError(f"bus_corrupt fraction must be above 0 and at most 1, got {self.fraction}")
+        return self
+
+
 class PayloadChange(StrictModel):
     """Instantaneous: at `start` the payload on `target` becomes `mass`; 0 kg detaches it."""
 
@@ -542,6 +571,9 @@ Fault = Annotated[
     | PowerLoss
     | ControllerFreeze
     | EstopPress
+    | BusNack
+    | BusStuck
+    | BusCorrupt
     | PayloadChange,
     Field(discriminator="kind"),
 ]
@@ -1141,6 +1173,13 @@ def _check_faults(case: Case, design: Design, bodies: set[str], components: set[
         elif isinstance(fault, PayloadChange):
             if fault.target not in bodies:
                 errors.append(f"{path}.target: unknown body {fault.target!r}")
+        elif isinstance(fault, BusStuck):
+            if fault.target not in {bus.name for bus in design.buses}:
+                errors.append(f"{path}.target: unknown bus {fault.target!r} (buses)")
+        elif isinstance(fault, BusNack | BusCorrupt):
+            bound = {device.component for bus in design.buses for device in bus.devices}
+            if fault.target not in bound:
+                errors.append(f"{path}.target: {fault.target!r} is no device on a bound bus (buses)")
         elif fault.target not in components:
             errors.append(f"{path}.target: unknown component instance {fault.target!r}")
 

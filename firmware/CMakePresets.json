@@ -37,6 +37,8 @@
             "displayName": "STM32 H7 target image for emulated mode on Renode's reference platform (ADR 0019)",
             "inherits": "arm-none-eabi",
             "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+                "CMAKE_C_FLAGS_RELWITHDEBINFO": "-O2 -g",
                 "MECHSIM_FW_BOARD": "stm32h7",
                 "MECHSIM_FW_CPU_FLAGS": "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard"
             }

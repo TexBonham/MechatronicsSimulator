@@ -22,6 +22,9 @@ enum class FailureMode : std::uint8_t {
     stall,         // actuator: available torque scaled to `fraction` of nominal (SIG-034)
     slip,          // actuator: `fraction` of the commanded steps missed (SIG-034)
     power_loss,    // supply: output 0 V for the window, restored after (SIG-019)
+    bus_nack,      // serial device: its transactions answer NACK (SIG-041)
+    bus_stuck,     // serial bus: its transactions answer ERROR after their clock time (SIG-041)
+    bus_corrupt,   // serial device: reply bytes replaced with probability `fraction` (SIG-041)
 };
 
 // Active for start <= t < end. Noise draws come from the component's child generator (SIG-005); the noise

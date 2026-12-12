@@ -404,16 +404,15 @@ void LoadCell::convert(std::span<const double> quantities, std::int64_t step, st
     frame[0] = (full_scale * ratio) + (params_.nonlinearity * ratio * ratio * full_scale);
 }
 
-Imu::Imu(std::string instance, ImuParams params)
+SerialImu::SerialImu(std::string instance, SerialImuParams params)
     : SampledSensor(std::move(instance), {"accel_x", "accel_y", "accel_z", "gyro_x", "gyro_y", "gyro_z"},
-                    SensorOutputKind::analog, 6, 6, params.fidelity),
-      params_(params) {
-    const std::string name = "imu '" + std::string(instance_name()) + "' ";
-    require_positive(params_.accel_range, name + "accel range");
-    require_positive(params_.gyro_range, name + "gyro range");
+                    SensorOutputKind::analog, 6, 6, SensorFidelity{0.0, params.delay, 0.0}),
+      params_(std::move(params)) {
+    const std::string name = "serial imu '" + std::string(instance_name()) + "' ";
     require_non_negative(params_.resolution, name + "resolution");
     require_non_negative(params_.gyro_resolution, name + "gyro resolution");
-    require_non_negative(params_.gyro_noise, name + "gyro noise");
+    require_non_negative(params_.noise_density, name + "noise density");
+    require_non_negative(params_.gyro_noise_density, name + "gyro noise density");
     for (const double g : params_.gravity) {
         if (!std::isfinite(g)) {
             throw SignalConfigError(name + "gravity must be finite");
@@ -421,22 +420,35 @@ Imu::Imu(std::string instance, ImuParams params)
     }
 }
 
-void Imu::on_sensor_start() {
+void SerialImu::set_output_data_rates(double accel_hz, double gyro_hz) {
+    accel_hz_ = std::max(accel_hz, 0.0);
+    gyro_hz_ = std::max(gyro_hz, 0.0);
+}
+
+void SerialImu::select(const SerialDevice& device) {
+    set_output_data_rates(device.selected_rate_hz(params_.accel_rate), device.selected_rate_hz(params_.gyro_rate));
+}
+
+double SerialImu::noise_deviation(std::size_t quantity) const {
+    if (quantity < 3) {
+        return params_.noise_density * std::sqrt(accel_hz_ / 2.0);
+    }
+    return params_.gyro_noise_density * std::sqrt(gyro_hz_ / 2.0);
+}
+
+void SerialImu::on_sensor_start() {
     primed_ = false;
     last_velocity_ = {};
 }
 
-double Imu::part_noise(std::size_t quantity) const {
-    if (quantity < 3) {
-        return fidelity().noise;
-    }
-    return params_.gyro_noise;
+double SerialImu::part_noise(std::size_t quantity) const {
+    return noise_deviation(quantity);
 }
 
-void Imu::measure(const PhysicalState& state, std::span<double> quantities) {
+void SerialImu::measure(const PhysicalState& state, std::span<double> quantities) {
     if (params_.body >= state.bodies.size()) {
-        throw SignalRunError("imu '" + std::string(instance_name()) + "': body index " + std::to_string(params_.body) +
-                             " is outside the published state");
+        throw SignalRunError("serial imu '" + std::string(instance_name()) + "': body index " +
+                             std::to_string(params_.body) + " is outside the published state");
     }
     const kernel::BodyState& body = state.bodies[params_.body];
     if (!primed_) {
@@ -458,11 +470,10 @@ void Imu::measure(const PhysicalState& state, std::span<double> quantities) {
     }
 }
 
-void Imu::convert(std::span<const double> quantities, std::int64_t /*step*/, std::span<double> frame) {
+void SerialImu::convert(std::span<const double> quantities, std::int64_t /*step*/, std::span<double> frame) {
     for (std::size_t i = 0; i < 3; ++i) {
-        frame[i] = quantize(std::clamp(quantities[i], -params_.accel_range, params_.accel_range), params_.resolution);
-        frame[i + 3] = quantize(std::clamp(quantities[i + 3], -params_.gyro_range, params_.gyro_range),
-                                params_.gyro_resolution);
+        frame[i] = quantize(quantities[i], params_.resolution);
+        frame[i + 3] = quantize(quantities[i + 3], params_.gyro_resolution);
     }
 }
 

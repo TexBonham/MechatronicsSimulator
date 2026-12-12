@@ -75,11 +75,11 @@ AmplifierParams amplifier() {
     return p;
 }
 
-ImuParams imu_params() {
-    ImuParams p;
+SerialImuParams imu_params() {
+    SerialImuParams p;
     p.body = 0;
-    p.accel_range = 39.24;
-    p.gyro_range = 500.0 * std::numbers::pi / 180.0;
+    p.accel_rate = "accel_rate";
+    p.gyro_rate = "gyro_rate";
     return p;
 }
 
@@ -417,57 +417,75 @@ TEST_CASE("The amplifier clamps to [0, output full scale] and the ADC to [0, 2^b
 
 // ===== IMU ==========================================================================================================
 
-TEST_CASE("The IMU rejects parameters out of range", "[LIB-019][LIB-025]") {
-    ImuParams p = imu_params();
-    p.accel_range = 0.0;
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
-    p = imu_params();
-    p.gyro_range = -1.0;
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
-    p = imu_params();
+TEST_CASE("The serial IMU rejects parameters out of range", "[LIB-019][LIB-025][LIB-036]") {
+    SerialImuParams p = imu_params();
     p.resolution = -1.0;
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
     p = imu_params();
     p.gyro_resolution = -1.0;
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
     p = imu_params();
-    p.gyro_noise = -1.0;
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
+    p.noise_density = -1.0;
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
+    p = imu_params();
+    p.gyro_noise_density = -1.0;
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
+    p = imu_params();
+    p.delay = -1.0;
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
     p = imu_params();
     p.gravity = {0.0, 0.0, std::nan("")};
-    CHECK_THROWS_AS(Imu("imu", p), SignalConfigError);
-    Imu imu("imu", imu_params());
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
+    SerialImu imu("imu", imu_params());
     CHECK_THROWS_AS(imu.inject(window(FailureMode::forced_level, 0, 5)), SignalConfigError);
     Stepper run(imu);
     CHECK_THROWS_AS(run.step(PhysicalState{}), SignalRunError);
 }
 
-TEST_CASE("A tilted IMU reads gravity in its body frame; ranges clamp", "[LIB-019][LIB-025]") {
-    // Body turned +90 deg about world x: R^T (0, 0, g) = (0, g, 0). A 5 m/s^2 range clamps it to 5.
+TEST_CASE("A tilted serial IMU reads gravity in its body frame without a range clamp", "[LIB-019][LIB-025][SIG-045]") {
+    // Body turned +90 deg about world x: R^T (0, 0, g) = (0, g, 0); world omega (0, 0, -3) is R^T (0, 0, -3) =
+    // (0, -3, 0) in the body frame. The component does not clamp: its device's registers saturate (SIG-044).
     const double half = std::numbers::pi / 4.0;
     const mechsim::kernel::Quat tilted{std::cos(half), std::sin(half), 0.0, 0.0};
-    Imu imu("imu", imu_params());
+    SerialImu imu("imu", imu_params());
     Stepper run(imu);
-    const std::span<const double> out = run.step(body_state(tilted, {}, {}));
+    const std::span<const double> out = run.step(body_state(tilted, {}, {0.0, 0.0, -300.0}));
     CHECK(std::fabs(out[0]) < 1e-12);
     CHECK(std::fabs(out[1] - 9.81) < 1e-12);
     CHECK(std::fabs(out[2]) < 1e-12);
-    ImuParams narrow = imu_params();
-    narrow.accel_range = 5.0;
-    narrow.gyro_range = 1.0;
-    Imu clamped("imu", narrow);
-    Stepper clamped_run(clamped);
-    const std::span<const double> c = clamped_run.step(body_state(tilted, {}, {0.0, 0.0, -3.0}));
-    CHECK(c[1] == 5.0);
-    // World omega (0, 0, -3) in the tilted body frame is R^T (0, 0, -3) = (0, -3, 0), clamped to -1 rad/s.
-    CHECK(c[4] == -1.0);
+    CHECK(std::fabs(out[4] + 300.0) < 1e-12);
 }
 
-TEST_CASE("IMU gyro noise is drawn separately from accelerometer noise", "[LIB-025][SIG-002]") {
-    // gyro_noise > 0 with noise 0: the accelerometer reads exactly, the gyro does not.
-    ImuParams p = imu_params();
-    p.gyro_noise = 0.01;
-    Imu imu("imu", p);
+TEST_CASE("The serial IMU's noise is its density over half the selected output data rate", "[LIB-025][SIG-045]") {
+    // sd = density sqrt(ODR / 2): at 104 Hz and the LSM6DSO's 70 ug/sqrt(Hz) (6.8649e-4 m/s^2/sqrt(Hz)) the
+    // accelerometer's is 6.8649e-4 x sqrt(52) = 4.9504e-3 m/s^2; the gyro's 3.8 mdps/sqrt(Hz) (6.6323e-5 rad/s/sqrt(Hz))
+    // at 208 Hz is 6.6323e-5 x sqrt(104) = 6.7637e-4 rad/s. Powered down (0 Hz) both are 0 and no draw is made.
+    SerialImuParams p = imu_params();
+    p.noise_density = 70e-6 * 9.80665;
+    p.gyro_noise_density = 3.8e-3 * std::numbers::pi / 180.0;
+    SerialImu imu("imu", p);
+    CHECK(imu.noise_deviation(0) == 0.0);
+    CHECK(imu.noise_deviation(5) == 0.0);
+    imu.set_output_data_rates(104.0, 208.0);
+    CHECK(std::fabs(imu.noise_deviation(1) - (p.noise_density * std::sqrt(52.0))) < 1e-15);
+    CHECK(std::fabs(imu.noise_deviation(4) - (p.gyro_noise_density * std::sqrt(104.0))) < 1e-15);
+    Stepper run(imu);
+    bool moved = false;
+    for (int k = 0; k < 20; ++k) {
+        const std::span<const double> out = run.step(body_state({1.0, 0.0, 0.0, 0.0}, {}, {}));
+        if (out[2] != 9.81 || out[3] != 0.0) {
+            moved = true;
+        }
+    }
+    CHECK(moved);
+}
+
+TEST_CASE("Serial IMU gyro noise is drawn separately from accelerometer noise", "[LIB-025][SIG-002][SIG-045]") {
+    // A gyro density > 0 with an accelerometer density of 0: the accelerometer reads exactly, the gyro does not.
+    SerialImuParams p = imu_params();
+    p.gyro_noise_density = 0.01;
+    SerialImu imu("imu", p);
+    imu.set_output_data_rates(104.0, 104.0);
     Stepper run(imu);
     bool gyro_moved = false;
     for (int k = 0; k < 20; ++k) {

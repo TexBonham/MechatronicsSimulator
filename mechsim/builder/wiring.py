@@ -7,7 +7,11 @@ from typing import Literal
 
 from mechsim.builder.physics import Collector
 from mechsim.builder.result import (
+    BusDeviceWiring,
+    BusPinWiring,
+    BusWiring,
     ChipConfig,
+    FrameWiring,
     Gate,
     InstanceWiring,
     MountBinding,
@@ -18,7 +22,18 @@ from mechsim.builder.result import (
     WiringTable,
 )
 from mechsim.design.chip import Chip
-from mechsim.design.schema import ComponentInstance, Design, OpenValue, Rail, open_name
+from mechsim.design.schema import (
+    I2C_PINS,
+    SPI_PINS,
+    SPI_SELECT_MODE,
+    ComponentInstance,
+    Design,
+    I2cBus,
+    I2cDevice,
+    OpenValue,
+    Rail,
+    open_name,
+)
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.library.schema import QuantityParameter, dimensions_equal
 
@@ -380,5 +395,45 @@ def build_wiring(
         controller_rail=controller_rail,
         gating=tuple(gating),
         operator_links=tuple(links),
+        buses=_buses(design),
+        frame_devices=tuple(
+            FrameWiring(
+                component=frame.component,
+                channel=frame.channel,
+                clock_pin=frame.pins.clock,
+                data_pin=frame.pins.data,
+                data_rate=float(frame.data_rate),
+            )
+            for frame in design.frame_devices
+        ),
     )
     return table, chip
+
+
+def _buses(design: Design) -> tuple[BusWiring, ...]:
+    """The design's buses as validated at load (DES-053): pins in their bus modes, SPI chip selects included."""
+    buses: list[BusWiring] = []
+    for bus in design.buses:
+        roles = SPI_PINS
+        if isinstance(bus, I2cBus):
+            roles = I2C_PINS
+        pins = [BusPinWiring(pin=getattr(bus.pins, role), mode=mode) for role, mode in roles.items()]
+        devices: list[BusDeviceWiring] = []
+        for device in bus.devices:
+            if isinstance(device, I2cDevice):
+                devices.append(BusDeviceWiring(component=device.component, address=device.address))
+            else:
+                pins.append(BusPinWiring(pin=device.chip_select.pin, mode=SPI_SELECT_MODE))
+                devices.append(BusDeviceWiring(component=device.component, address=device.chip_select.index))
+        buses.append(
+            BusWiring(
+                name=bus.name,
+                kind=bus.kind,
+                index=bus.index,
+                peripheral=bus.peripheral,
+                clock=float(bus.clock),
+                pins=tuple(pins),
+                devices=tuple(devices),
+            )
+        )
+    return tuple(buses)

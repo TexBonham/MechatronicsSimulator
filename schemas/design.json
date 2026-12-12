@@ -617,6 +617,29 @@
       "title": "CatalogPartReference",
       "type": "object"
     },
+    "ChipSelect": {
+      "additionalProperties": false,
+      "description": "The MCU pin that selects an SPI device and the index the firmware names it by (the bus request's device).",
+      "properties": {
+        "index": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "pin": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Pin",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pin",
+        "index"
+      ],
+      "title": "ChipSelect",
+      "type": "object"
+    },
     "CircleShape": {
       "additionalProperties": false,
       "properties": {
@@ -1332,6 +1355,159 @@
       "title": "Floor",
       "type": "object"
     },
+    "FrameDevice": {
+      "additionalProperties": false,
+      "description": "A clocked serial converter (the HX711) on a frame channel, at one of its part's data rates (DES-053).",
+      "properties": {
+        "channel": {
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Channel",
+          "type": "integer"
+        },
+        "component": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Component",
+          "type": "string"
+        },
+        "data_rate": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Data Rate",
+          "type": "string"
+        },
+        "pins": {
+          "$ref": "#/$defs/FramePins"
+        }
+      },
+      "required": [
+        "component",
+        "channel",
+        "pins",
+        "data_rate"
+      ],
+      "title": "FrameDevice",
+      "type": "object"
+    },
+    "FramePins": {
+      "additionalProperties": false,
+      "description": "A frame device's clock (PD_SCK, a digital output) and data (DOUT, a digital input) pins.",
+      "properties": {
+        "clock": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Clock",
+          "type": "string"
+        },
+        "data": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Data",
+          "type": "string"
+        }
+      },
+      "required": [
+        "clock",
+        "data"
+      ],
+      "title": "FramePins",
+      "type": "object"
+    },
+    "I2cBus": {
+      "additionalProperties": false,
+      "description": "An I2C bus: its board-interface index, the chip's peripheral instance, its pins and clock, its devices.",
+      "properties": {
+        "clock": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Clock",
+          "type": "string"
+        },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/I2cDevice"
+          },
+          "minItems": 1,
+          "title": "Devices",
+          "type": "array"
+        },
+        "index": {
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "i2c",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "peripheral": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Peripheral",
+          "type": "string"
+        },
+        "pins": {
+          "$ref": "#/$defs/I2cPins"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "index",
+        "peripheral",
+        "pins",
+        "clock",
+        "devices"
+      ],
+      "title": "I2cBus",
+      "type": "object"
+    },
+    "I2cDevice": {
+      "additionalProperties": false,
+      "description": "A serial device on an I2C bus at its 7-bit address.",
+      "properties": {
+        "address": {
+          "maximum": 127,
+          "minimum": 0,
+          "title": "Address",
+          "type": "integer"
+        },
+        "component": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Component",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "address"
+      ],
+      "title": "I2cDevice",
+      "type": "object"
+    },
+    "I2cPins": {
+      "additionalProperties": false,
+      "properties": {
+        "scl": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Scl",
+          "type": "string"
+        },
+        "sda": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Sda",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scl",
+        "sda"
+      ],
+      "title": "I2cPins",
+      "type": "object"
+    },
     "InertiaTensor": {
       "additionalProperties": false,
       "description": "About the center of mass, in the body frame.",
@@ -1954,7 +2130,13 @@
             "adc_input",
             "pulse_output",
             "uart_rx",
-            "uart_tx"
+            "uart_tx",
+            "i2c_scl",
+            "i2c_sda",
+            "spi_sck",
+            "spi_mosi",
+            "spi_miso",
+            "spi_cs"
           ],
           "title": "Mode",
           "type": "string"
@@ -2786,6 +2968,113 @@
       "title": "Sphere",
       "type": "object"
     },
+    "SpiBus": {
+      "additionalProperties": false,
+      "description": "An SPI bus as an I2C bus, with its clock polarity and phase mode and chip-selected devices.",
+      "properties": {
+        "clock": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Clock",
+          "type": "string"
+        },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/SpiDevice"
+          },
+          "minItems": 1,
+          "title": "Devices",
+          "type": "array"
+        },
+        "index": {
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Index",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "spi",
+          "title": "Kind",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "peripheral": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Peripheral",
+          "type": "string"
+        },
+        "pins": {
+          "$ref": "#/$defs/SpiPins"
+        },
+        "spi_mode": {
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Spi Mode",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "index",
+        "peripheral",
+        "pins",
+        "clock",
+        "spi_mode",
+        "devices"
+      ],
+      "title": "SpiBus",
+      "type": "object"
+    },
+    "SpiDevice": {
+      "additionalProperties": false,
+      "properties": {
+        "chip_select": {
+          "$ref": "#/$defs/ChipSelect"
+        },
+        "component": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Component",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "chip_select"
+      ],
+      "title": "SpiDevice",
+      "type": "object"
+    },
+    "SpiPins": {
+      "additionalProperties": false,
+      "properties": {
+        "miso": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Miso",
+          "type": "string"
+        },
+        "mosi": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Mosi",
+          "type": "string"
+        },
+        "sck": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Sck",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sck",
+        "mosi",
+        "miso"
+      ],
+      "title": "SpiPins",
+      "type": "object"
+    },
     "StepGeometry": {
       "additionalProperties": false,
       "description": "A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.",
@@ -2962,6 +3251,27 @@
       "title": "Bodies",
       "type": "array"
     },
+    "buses": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "i2c": "#/$defs/I2cBus",
+            "spi": "#/$defs/SpiBus"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/I2cBus"
+          },
+          {
+            "$ref": "#/$defs/SpiBus"
+          }
+        ]
+      },
+      "title": "Buses",
+      "type": "array"
+    },
     "components": {
       "items": {
         "$ref": "#/$defs/ComponentInstance"
@@ -2994,6 +3304,13 @@
         }
       ],
       "default": null
+    },
+    "frame_devices": {
+      "items": {
+        "$ref": "#/$defs/FrameDevice"
+      },
+      "title": "Frame Devices",
+      "type": "array"
     },
     "joints": {
       "items": {

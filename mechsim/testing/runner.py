@@ -105,6 +105,9 @@ FAULT_OWNERS: dict[str, FaultOwner] = {
     "slip": "physics",
     "payload_change": "physics",
     "controller_freeze": "controller",
+    "bus_nack": "signals",
+    "bus_stuck": "signals",
+    "bus_corrupt": "signals",
 }
 _SAFE = re.compile(r"[^A-Za-z0-9_.\-]+")
 
@@ -563,6 +566,8 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
                 parameters.append(("fraction", _si(fault.fraction, f"{path}.fraction")))
             elif fault.kind == "motor_stall":
                 parameters.append(("available_torque", _si(fault.available_torque, f"{path}.available_torque")))
+            elif fault.kind == "bus_corrupt":
+                parameters.append(("fraction", _si(fault.fraction, f"{path}.fraction")))
         faults.append(
             ScheduledFault(FAULT_OWNERS[fault.kind], fault.kind, target, start_tick, end_tick, tuple(parameters))
         )

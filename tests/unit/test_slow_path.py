@@ -283,11 +283,11 @@ def test_plugin_resolution_rule() -> None:
     assert slow.path == "mechsim.library.slow_path:LimitSwitch"
     with pytest.raises(PluginError, match="not of the form"):
         import_plugin("t", "no_colon")
-    used = [(name, registry.component_type(name).category) for name in ("limit_switch", "load_cell", "imu")]
+    used = [(name, registry.component_type(name).category) for name in ("limit_switch", "load_cell", "serial_imu")]
     with pytest.raises(PluginError, match="'hydraulic_ram' is not a component type"):
         check_slow_path(["hydraulic_ram"], registry, used)
-    with pytest.raises(PluginError, match=r"type 'imu' has no plugin\.python"):
-        check_slow_path(["imu"], registry, used)
+    with pytest.raises(PluginError, match=r"type 'serial_imu' has no plugin\.python"):
+        check_slow_path(["serial_imu"], registry, used)
     with pytest.raises(PluginError, match="type 'load_cell' is named more than once"):
         check_slow_path(["load_cell", "load_cell"], registry, used)
     with pytest.raises(PluginError, match="type 'linear_encoder' is the type of no signal-layer instance"):
@@ -320,11 +320,11 @@ def test_python_calls_counts_the_layer_methods_a_class_defines_in_python() -> No
 def test_a_slow_path_entry_without_a_python_class_fails_before_any_step(user_package: Path) -> None:
     plugin = f"{PACKAGE}.components"
     registry = load_registry(CATALOG_DIR, _user_catalog(user_package, f"{plugin}:Ramp", f"{plugin}:Threshold"))
-    with pytest.raises(DriverError, match=r"type 'imu' has no plugin\.python"):
+    with pytest.raises(DriverError, match=r"type 'serial_imu' has no plugin\.python"):
         _run(
             user_package,
             registry,
-            replace(CONFIG, signals_slow_path=("imu",)),
+            replace(CONFIG, signals_slow_path=("serial_imu",)),
         )
 
 
@@ -343,7 +343,7 @@ def test_signals_slow_path_reaches_the_run_config_from_the_case_and_set() -> Non
     ("names", "message"),
     [
         ("hydraulic_ram", "signals.slow_path: 'hydraulic_ram' is not a component type"),
-        ("imu", r"signals.slow_path: type 'imu' has no plugin\.python"),
+        ("serial_imu", r"signals.slow_path: type 'serial_imu' has no plugin\.python"),
         ("load_cell,load_cell", r"signals\.slow_path.*named more than once: load_cell"),
     ],
 )

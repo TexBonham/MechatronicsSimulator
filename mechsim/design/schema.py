@@ -39,10 +39,16 @@ from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 from ruamel.yaml import YAML
 
-from mechsim.design.chip import Chip, PeripheralMode, shipped_chips
+from mechsim.design.chip import BUS_MODES, Chip, PeripheralMode, PositiveFrequency, shipped_chips
 from mechsim.library.plugin import override_tier_problem
 from mechsim.library.registry import Registry, RegistryError, default_registry
-from mechsim.library.schema import ROPE_PARAMETERS, SECTION_PARAMETERS, QuantityParameter, dimensions_equal
+from mechsim.library.schema import (
+    ROPE_PARAMETERS,
+    SECTION_PARAMETERS,
+    CatalogPart,
+    QuantityParameter,
+    dimensions_equal,
+)
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import DATA_DIR, Material, MaterialError, load_material_file
 from mechsim.schema_base import StrictModel, format_errors
@@ -957,7 +963,7 @@ SENSES_FIELDS: dict[str, tuple[str, ...]] = {
 SENSES_REQUIRED: dict[str, tuple[str, ...]] = {"limit_switch": ("position", "actuate_above")}
 SENSES_TARGETS: dict[str, tuple[str, ...]] = {
     "load_cell": ("joint", "payload", "joint_reaction"),
-    "imu": ("body",),
+    "serial_imu": ("body",),
 }
 SENSES_DEFAULT_TARGETS: tuple[str, ...] = ("joint",)
 ACTS_ON_TYPES: tuple[str, ...] = ("brake",)
@@ -995,6 +1001,87 @@ class PinBinding(_Strict):
     signal: SignalName
     pin: McuPin
     mode: PeripheralMode
+
+
+# A bus is bound in `buses` and a frame channel in `frame_devices`, not pin by pin (DES-053, ADR 0018 "Binding").
+I2C_PINS: dict[str, str] = {"scl": "i2c_scl", "sda": "i2c_sda"}
+SPI_PINS: dict[str, str] = {"sck": "spi_sck", "mosi": "spi_mosi", "miso": "spi_miso"}
+SPI_SELECT_MODE = "spi_cs"
+FRAME_PINS: dict[str, str] = {"clock": "digital_output", "data": "digital_input"}
+
+
+class I2cPins(_Strict):
+    scl: McuPin
+    sda: McuPin
+
+
+class SpiPins(_Strict):
+    sck: McuPin
+    mosi: McuPin
+    miso: McuPin
+
+
+class I2cDevice(_Strict):
+    """A serial device on an I2C bus at its 7-bit address."""
+
+    component: Name
+    address: int = Field(ge=0, le=127)
+
+
+class ChipSelect(_Strict):
+    """The MCU pin that selects an SPI device and the index the firmware names it by (the bus request's device)."""
+
+    pin: McuPin
+    index: int = Field(ge=0, le=255)
+
+
+class SpiDevice(_Strict):
+    component: Name
+    chip_select: ChipSelect
+
+
+class I2cBus(_Strict):
+    """An I2C bus: its board-interface index, the chip's peripheral instance, its pins and clock, its devices."""
+
+    name: Name
+    kind: Literal["i2c"]
+    index: int = Field(ge=0, le=3)
+    peripheral: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
+    pins: I2cPins
+    clock: PositiveFrequency
+    devices: list[I2cDevice] = Field(min_length=1)
+
+
+class SpiBus(_Strict):
+    """An SPI bus as an I2C bus, with its clock polarity and phase mode and chip-selected devices."""
+
+    name: Name
+    kind: Literal["spi"]
+    index: int = Field(ge=0, le=3)
+    peripheral: Annotated[str, Field(pattern=r"^[A-Z][A-Z0-9_]*$")]
+    pins: SpiPins
+    clock: PositiveFrequency
+    spi_mode: int = Field(ge=0, le=3)
+    devices: list[SpiDevice] = Field(min_length=1)
+
+
+Bus = Annotated[I2cBus | SpiBus, Field(discriminator="kind")]
+
+
+class FramePins(_Strict):
+    """A frame device's clock (PD_SCK, a digital output) and data (DOUT, a digital input) pins."""
+
+    clock: McuPin
+    data: McuPin
+
+
+class FrameDevice(_Strict):
+    """A clocked serial converter (the HX711) on a frame channel, at one of its part's data rates (DES-053)."""
+
+    component: Name
+    channel: int = Field(ge=0, le=3)
+    pins: FramePins
+    data_rate: PositiveFrequency
 
 
 # ===== Power, environment, firmware, messages ==========================
@@ -1279,6 +1366,8 @@ class Design(_Strict):
     components: list[ComponentInstance] = Field(default_factory=list)
     wiring: list[Wire] = Field(default_factory=list)
     pin_bindings: list[PinBinding] = Field(default_factory=list)
+    buses: list[Bus] = Field(default_factory=list)
+    frame_devices: list[FrameDevice] = Field(default_factory=list)
     power: Power | None = None
     firmware: Firmware | None = None
     operator_messages: list[OperatorMessage] = Field(default_factory=list)
@@ -1420,6 +1509,7 @@ def cross_check(
     for index, component in enumerate(design.components):
         _check_component(f"components[{index}]", component, design, registry, declared, errors)
     _check_signals(design, errors)
+    _check_buses(design, registry, errors)
     _check_wiring(design, registry, errors)
     _check_chip(design, chips, errors)
     _check_power(design, registry, errors)
@@ -1742,7 +1832,9 @@ def _check_signals(design: Design, errors: list[str]) -> None:
             allowed = WRITE_MODES
             if declared[binding.signal][1] == "emits":
                 allowed = READ_MODES
-            if binding.mode not in allowed:
+            if binding.mode in BUS_MODES:
+                errors.append(f"{where}.mode: bus mode {binding.mode!r} is bound through 'buses', not pin_bindings")
+            elif binding.mode not in allowed:
                 errors.append(
                     f"{where}.mode: mode {binding.mode!r} does not suit signal {binding.signal!r}, which "
                     f"{declared[binding.signal][1]}"
@@ -1754,8 +1846,141 @@ def _check_signals(design: Design, errors: list[str]) -> None:
     for name, (where, _direction) in declared.items():
         if name not in bound:
             errors.append(f"{where}: signal {name!r} has no pin binding")
-    if (len(design.pin_bindings) > 0 or len(declared) > 0) and design.firmware is None:
+    serial = len(design.buses) > 0 or len(design.frame_devices) > 0
+    if (len(design.pin_bindings) > 0 or len(declared) > 0 or serial) and design.firmware is None:
         errors.append("firmware: a design with controller-facing signals must declare its firmware and chip")
+
+
+def bus_pins(design: Design) -> list[tuple[str, str, str]]:
+    """Every MCU pin the buses and frame devices use: (path, pin, chip mode)."""
+    used: list[tuple[str, str, str]] = []
+    for index, bus in enumerate(design.buses):
+        roles = SPI_PINS
+        if isinstance(bus, I2cBus):
+            roles = I2C_PINS
+        for role, mode in roles.items():
+            used.append((f"buses[{index}].pins.{role}", getattr(bus.pins, role), mode))
+        if isinstance(bus, SpiBus):
+            for device_index, device in enumerate(bus.devices):
+                where = f"buses[{index}].devices[{device_index}].chip_select.pin"
+                used.append((where, device.chip_select.pin, SPI_SELECT_MODE))
+    for index, frame in enumerate(design.frame_devices):
+        for role, mode in FRAME_PINS.items():
+            used.append((f"frame_devices[{index}].pins.{role}", getattr(frame.pins, role), mode))
+    return used
+
+
+def _check_buses(design: Design, registry: Registry, errors: list[str]) -> None:
+    """Bus and frame-device bindings (DES-053): names, indices, devices, addresses, chip selects and pins unique."""
+    instances = {component.name: component for component in design.components}
+    bound: dict[str, str] = {}
+    names: dict[str, str] = {}
+    indices: dict[int, str] = {}
+    for index, bus in enumerate(design.buses):
+        where = f"buses[{index}]"
+        if bus.name in names:
+            errors.append(f"{where}.name: duplicate bus {bus.name!r}, first at {names[bus.name]}")
+        names.setdefault(bus.name, where)
+        if bus.index in indices:
+            errors.append(f"{where}.index: bus index {bus.index} is used twice, first at {indices[bus.index]}")
+        indices.setdefault(bus.index, where)
+        if bus.clock != round(bus.clock):
+            errors.append(
+                f"{where}.clock: {bus.clock} Hz is not a whole number of hertz (bus time counts whole clocks, SIG-042)"
+            )
+        selects: dict[int, str] = {}
+        select_pins: dict[str, str] = {}
+        addresses: dict[int, str] = {}
+        devices: list[I2cDevice | SpiDevice] = list(bus.devices)
+        for device_index, device in enumerate(devices):
+            at = f"{where}.devices[{device_index}]"
+            _check_bound_component(at, device.component, "serial", instances, registry, bound, errors, bus.kind)
+            if isinstance(device, I2cDevice):
+                if device.address in addresses:
+                    errors.append(
+                        f"{at}.address: address {device.address:#04x} is used twice on bus {bus.name!r}, first at "
+                        f"{addresses[device.address]}"
+                    )
+                addresses.setdefault(device.address, at)
+            else:
+                select = device.chip_select
+                if select.index in selects:
+                    errors.append(
+                        f"{at}.chip_select.index: chip select {select.index} is used twice on bus {bus.name!r}, first "
+                        f"at {selects[select.index]}"
+                    )
+                selects.setdefault(select.index, at)
+                if select.pin in select_pins:
+                    errors.append(
+                        f"{at}.chip_select.pin: chip-select pin {select.pin!r} is used twice on bus {bus.name!r}, "
+                        f"first at {select_pins[select.pin]}"
+                    )
+                select_pins.setdefault(select.pin, at)
+    channels: dict[int, str] = {}
+    for index, frame in enumerate(design.frame_devices):
+        where = f"frame_devices[{index}]"
+        if frame.channel in channels:
+            errors.append(
+                f"{where}.channel: frame channel {frame.channel} is used twice, first at {channels[frame.channel]}"
+            )
+        channels.setdefault(frame.channel, where)
+        part = _check_bound_component(where, frame.component, "frame", instances, registry, bound, errors, None)
+        if part is not None and part.frame_device is not None:
+            rates = part.frame_device.data_rates
+            if not any(math.isclose(frame.data_rate, rate, rel_tol=1e-9) for rate in rates):
+                errors.append(
+                    f"{where}.data_rate: {frame.data_rate} Hz is not a data rate of part {part.name!r} "
+                    f"({', '.join(f'{rate} Hz' for rate in rates)})"
+                )
+    pins = {binding.pin: f"pin_bindings[{index}]" for index, binding in enumerate(design.pin_bindings)}
+    for where, pin, _mode in bus_pins(design):
+        if pin in pins:
+            errors.append(f"{where}: MCU pin {pin!r} is bound more than once, first at {pins[pin]}")
+            continue
+        pins[pin] = where
+
+
+def _check_bound_component(
+    where: str,
+    name: str,
+    facet: Literal["serial", "frame"],
+    instances: dict[str, ComponentInstance],
+    registry: Registry,
+    bound: dict[str, str],
+    errors: list[str],
+    kind: str | None,
+) -> CatalogPart | None:
+    if name not in instances:
+        errors.append(f"{where}.component: unknown component instance {name!r}")
+        return None
+    if name in bound:
+        errors.append(f"{where}.component: component {name!r} is bound more than once, first at {bound[name]}")
+        return None
+    bound[name] = where
+    instance = instances[name]
+    if not registry.has_part(instance.part):
+        return None
+    part = registry.part(instance.part)
+    if facet == "serial":
+        if part.serial_device is None:
+            errors.append(
+                f"{where}.component: component {name!r} (part {instance.part!r}) has no serial facet, so it cannot "
+                "be bound as a serial device"
+            )
+            return None
+        if kind is not None and kind not in part.serial_device.interfaces:
+            errors.append(
+                f"{where}.component: part {instance.part!r} speaks {', '.join(part.serial_device.interfaces)}, "
+                f"not {kind}"
+            )
+        return part
+    if part.frame_device is None:
+        errors.append(
+            f"{where}.component: component {name!r} (part {instance.part!r}) has no frame facet, so it cannot be "
+            "bound as a frame device"
+        )
+        return None
+    return part
 
 
 def _check_power(design: Design, registry: Registry, errors: list[str]) -> None:
@@ -1857,6 +2082,45 @@ def _check_chip(design: Design, chips: dict[str, Chip] | None, errors: list[str]
             errors.append(f"{where}.pin: chip {name!r} has no pin {binding.pin!r}")
         elif binding.mode not in modes[binding.pin]:
             errors.append(f"{where}.mode: chip {name!r} pin {binding.pin!r} does not support mode {binding.mode!r}")
+    _check_bus_chip(design, known[name], errors)
+
+
+def _check_bus_chip(design: Design, chip: Chip, errors: list[str]) -> None:
+    """Bus pins carry their mode on the bus's peripheral instance, whose clock limit the bus keeps (DES-053)."""
+    modes = chip.pin_modes()
+    instances = chip.pin_peripherals()
+    owners: dict[str, tuple[str, str]] = {}
+    for index, bus in enumerate(design.buses):
+        peripheral = chip.bus_peripheral(bus.peripheral)
+        if peripheral is None:
+            errors.append(f"buses[{index}].peripheral: chip {chip.name!r} has no bus peripheral {bus.peripheral!r}")
+        elif peripheral.kind != bus.kind:
+            errors.append(
+                f"buses[{index}].peripheral: {bus.peripheral!r} on chip {chip.name!r} is {peripheral.kind}, the bus "
+                f"is {bus.kind}"
+            )
+        elif bus.clock > peripheral.max_clock:
+            errors.append(
+                f"buses[{index}].clock: {bus.clock} Hz is above the {peripheral.max_clock} Hz limit of "
+                f"{bus.peripheral!r} on chip {chip.name!r}"
+            )
+        owners[f"buses[{index}]"] = (bus.name, bus.peripheral)
+    for where, pin, mode in bus_pins(design):
+        if pin not in modes:
+            errors.append(f"{where}: chip {chip.name!r} has no pin {pin!r}")
+            continue
+        if mode not in modes[pin]:
+            errors.append(f"{where}: chip {chip.name!r} pin {pin!r} does not support mode {mode!r}")
+            continue
+        if mode not in BUS_MODES:
+            continue
+        bus_name, wanted = owners[where.split(".")[0]]
+        carried = instances[pin].get(mode, [])
+        if wanted not in carried:
+            errors.append(
+                f"{where}: chip {chip.name!r} pin {pin!r} carries {mode!r} on {', '.join(carried)}, not on bus "
+                f"{bus_name!r}'s peripheral {wanted!r}"
+            )
 
 
 def _unordered(pair: list[str]) -> tuple[str, str]:

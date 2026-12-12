@@ -12,7 +12,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 |---|---|
 | `design`, `module_instances` | the Design; instances in KER-009 tick order (`build.module_order`, D1 seeding) |
 | `physics` | neutral `PhysicsModel`; None for a draft with open physics (run step stays the 1 ms default) |
-| `wiring` | instances (parameters, emits, consumes, mounts, rails, `senses` `Sensing(joint, payload, joint_reaction, body, position, actuate_above, reversed)`, `acts_on` joint, `torque_speed` ((rad/s, N m), ...) from the part curve; BLD-035), `core_type` (the type's `plugin.cpp`), `length_parameters` (quantity parameters of dimension [length]), bindings (pin, mode, channel), rails, gating, operator_links |
+| `wiring` | instances (parameters, emits, consumes, mounts, rails, `senses` `Sensing(joint, payload, joint_reaction, body, position, actuate_above, reversed)`, `acts_on` joint, `torque_speed` ((rad/s, N m), ...) from the part curve; BLD-035), `core_type` (the type's `plugin.cpp`), `length_parameters` (quantity parameters of dimension [length]), bindings (pin, mode, channel), rails, gating, operator_links, `buses` (`BusWiring` name, kind, index, peripheral, clock Hz, pins (pin, bus mode; SPI chip selects as `spi_cs`), devices (component, address or chip-select index)) and `frame_devices` (`FrameWiring` component, channel, clock_pin, data_pin, data_rate Hz), from the design's `buses` and `frame_devices` (SIG-040) |
 | `chip` | name, placeholder, bindings, `channels_header` (`channels.h`) |
 | `members`, `lumped` | structural members (BLD-008: the field brief R records; each with `mounts`, the fixed joints on it); `LumpedRecord` (spans, masses, E I / l of the calibrated section, `calibrated`, recorded calibration, `stiffness_scale`, `mass_scale`) |
 | `pending`, `notes` | open-value paths (sorted); non-fatal notes |
@@ -27,7 +27,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
    or the catalog part, calibrated per BLD-019), contacts, floor, transmissions, ropes, fastenings, overlap;
    validate; supported elements.
 2. `wiring.build_wiring`: rails (power_out wires through safety instances), instances, bindings (channel per mode in
-   binding order), operator links, chip checks, `channels.h`.
+   binding order), operator links, chip checks, `channels.h`, buses and frame devices (`_buses`).
 
 ## Files
 

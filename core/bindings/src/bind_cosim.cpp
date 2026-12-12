@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -32,6 +33,7 @@
 #include "mechsim/signals/front_end.hpp"
 #include "mechsim/signals/operator_link.hpp"
 #include "mechsim/signals/safety.hpp"
+#include "mechsim/signals/serial_bus.hpp"
 #include "mechsim/signals/sensors.hpp"
 #include "mechsim/signals/signal_component.hpp"
 #include "mechsim/signals/signal_layer.hpp"
@@ -111,6 +113,79 @@ void check_known(const std::string& type, const py::dict& params, const std::vec
             throw std::invalid_argument(message);
         }
     }
+}
+
+// A part's serial_device as a plain dict (mechsim.testing.core_wiring.serial_device_map) into the C++ map.
+signals::SerialDeviceMap serial_device_map(const py::dict& data) {
+    signals::SerialDeviceMap map;
+    if (data["write_policy"].cast<std::string>() == "nack") {
+        map.write_policy = signals::WritePolicy::nack;
+    }
+    if (data.contains("spi") && !data["spi"].is_none()) {
+        const auto spi = data["spi"].cast<py::dict>();
+        map.spi = signals::SpiAccess{spi["read_bit"].cast<unsigned>(), spi["read_level"].cast<int>() != 0};
+    }
+    const std::vector<std::pair<std::string, signals::RegisterKind>> kinds{
+        {"constant", signals::RegisterKind::constant},
+        {"control", signals::RegisterKind::control},
+        {"status", signals::RegisterKind::status},
+        {"data", signals::RegisterKind::data}};
+    for (const py::handle item : data["registers"].cast<py::list>()) {
+        const auto reg = item.cast<py::dict>();
+        signals::SerialRegister out;
+        out.name = reg["name"].cast<std::string>();
+        out.address = reg["address"].cast<std::uint8_t>();
+        out.width = reg["width"].cast<std::uint8_t>();
+        out.little_endian = reg["little_endian"].cast<bool>();
+        out.is_signed = reg["signed"].cast<bool>();
+        const auto kind = reg["kind"].cast<std::string>();
+        bool known = false;
+        for (const auto& [name, value] : kinds) {
+            if (name == kind) {
+                out.kind = value;
+                known = true;
+            }
+        }
+        if (!known) {
+            throw std::invalid_argument("serial device register '" + out.name + "' has unknown kind '" + kind + "'");
+        }
+        out.value = reg["value"].cast<std::int64_t>();
+        for (const auto& [name, low, bits] :
+             reg["fields"].cast<std::vector<std::tuple<std::string, unsigned, unsigned>>>()) {
+            out.fields.push_back(signals::RegisterField{name, low, bits});
+        }
+        for (const auto& [bit, rate] : reg["ready_bits"].cast<std::vector<std::pair<unsigned, std::string>>>()) {
+            out.ready_bits.push_back(signals::ReadyBit{bit, rate});
+        }
+        out.output = reg["output"].cast<std::string>();
+        out.rate = reg["rate"].cast<std::string>();
+        out.scale = reg["scale"].cast<std::string>();
+        map.registers.push_back(std::move(out));
+    }
+    for (const py::handle item : data["rates"].cast<py::list>()) {
+        const auto table = item.cast<py::dict>();
+        signals::RateTable out;
+        out.name = table["name"].cast<std::string>();
+        out.register_name = table["register"].cast<std::string>();
+        out.field = table["field"].cast<std::string>();
+        out.power_down = table["power_down"].cast<std::int64_t>();
+        for (const auto& [code, millihertz] : table["codes"].cast<std::vector<std::pair<std::int64_t, std::int64_t>>>()) {
+            out.codes.push_back(signals::RateCode{code, millihertz});
+        }
+        map.rates.push_back(std::move(out));
+    }
+    for (const py::handle item : data["scales"].cast<py::list>()) {
+        const auto table = item.cast<py::dict>();
+        signals::ScaleTable out;
+        out.name = table["name"].cast<std::string>();
+        out.register_name = table["register"].cast<std::string>();
+        out.field = table["field"].cast<std::string>();
+        for (const auto& [code, lsb] : table["codes"].cast<std::vector<std::pair<std::int64_t, double>>>()) {
+            out.codes.push_back(signals::ScaleCode{code, lsb});
+        }
+        map.scales.push_back(std::move(out));
+    }
+    return map;
 }
 
 }  // namespace
@@ -308,23 +383,28 @@ std::unique_ptr<signals::SignalComponent> make_signal_component(const std::strin
         p.adc.reference = number(params, "adc_reference", p.adc.reference);
         return std::make_unique<signals::LoadCellAmplifier>(instance, p);
     }
-    if (type == "imu") {
-        check_known(type, params, {"body", "gravity", "accel_range", "gyro_range", "resolution", "gyro_resolution",
-                                   "gyro_noise", "noise", "delay", "sample_rate"});
-        signals::ImuParams p;
+    if (type == "serial_imu") {
+        check_known(type, params, {"body", "gravity", "resolution", "gyro_resolution", "noise", "gyro_noise", "delay",
+                                   "accel_rate", "gyro_rate"});
+        signals::SerialImuParams p;
         if (params.contains("body")) {
             p.body = params["body"].cast<std::size_t>();
         }
         if (params.contains("gravity")) {
             p.gravity = params["gravity"].cast<kernel::Vec3>();
         }
-        p.accel_range = number(params, "accel_range", p.accel_range);
-        p.gyro_range = number(params, "gyro_range", p.gyro_range);
         p.resolution = number(params, "resolution", p.resolution);
         p.gyro_resolution = number(params, "gyro_resolution", p.gyro_resolution);
-        p.gyro_noise = number(params, "gyro_noise", p.gyro_noise);
-        p.fidelity = fidelity(params);
-        return std::make_unique<signals::Imu>(instance, p);
+        p.noise_density = number(params, "noise", p.noise_density);
+        p.gyro_noise_density = number(params, "gyro_noise", p.gyro_noise_density);
+        p.delay = number(params, "delay", p.delay);
+        if (params.contains("accel_rate")) {
+            p.accel_rate = params["accel_rate"].cast<std::string>();
+        }
+        if (params.contains("gyro_rate")) {
+            p.gyro_rate = params["gyro_rate"].cast<std::string>();
+        }
+        return std::make_unique<signals::SerialImu>(instance, p);
     }
     if (type == "brake") {
         check_known(type, params, {"joint", "brake_torque", "engage_delay", "release_delay", "power_off_engaged",
@@ -344,8 +424,9 @@ std::unique_ptr<signals::SignalComponent> make_signal_component(const std::strin
         return std::make_unique<signals::Brake>(instance, p);
     }
     throw std::invalid_argument("unknown built-in component type '" + type +
-                                "'; known: brake, estop_relay, imu, incremental_encoder, limit_switch, load_cell, "
-                                "load_cell_amplifier, power_supply, step_dir_driver, stepper_behavioral, watchdog");
+                                "'; known: brake, estop_relay, incremental_encoder, limit_switch, load_cell, "
+                                "load_cell_amplifier, power_supply, serial_imu, step_dir_driver, stepper_behavioral, "
+                                "watchdog");
 }
 
 // ===== Module binding ======================================================
@@ -568,6 +649,26 @@ void bind_cosim(py::module_& m) {
         .def_readwrite("signal", &signals::ActuatorOutput::signal)
         .def_readwrite("dof", &signals::ActuatorOutput::dof)
         .def_readwrite("unit", &signals::ActuatorOutput::unit);
+    const py::class_<signals::SerialDeviceMap> device_map(
+        m, "SerialDeviceMap", "A part's register map (SIG-044); build it with serial_device_map(dict).");
+    m.def("serial_device_map", &serial_device_map, py::arg("data"));
+    py::class_<signals::SerialDeviceSpec>(m, "SerialDeviceSpec")
+        .def(py::init([](std::string component, signals::SerialDeviceMap map, std::string rail) {
+                 return signals::SerialDeviceSpec{std::move(component), std::move(map), std::move(rail)};
+             }),
+             py::arg("component"), py::arg("map"), py::arg("rail") = "")
+        .def_readwrite("component", &signals::SerialDeviceSpec::component)
+        .def_readwrite("rail", &signals::SerialDeviceSpec::rail);
+    py::class_<signals::FrameDeviceSpec>(m, "FrameDeviceSpec")
+        .def(py::init<>())
+        .def_readwrite("component", &signals::FrameDeviceSpec::component)
+        .def_readwrite("part", &signals::FrameDeviceSpec::part)
+        .def_readwrite("avdd", &signals::FrameDeviceSpec::avdd)
+        .def_readwrite("gains", &signals::FrameDeviceSpec::gains)
+        .def_readwrite("channel_a", &signals::FrameDeviceSpec::channel_a)
+        .def_readwrite("power_up_selection", &signals::FrameDeviceSpec::power_up_selection)
+        .def_readwrite("settling_conversions", &signals::FrameDeviceSpec::settling_conversions)
+        .def_readwrite("rail", &signals::FrameDeviceSpec::rail);
     py::class_<signals::SignalLayerConfig>(m, "SignalLayerConfig", "Lists are copied in and out: assign them whole.")
         .def(py::init<>())
         .def_readwrite("name", &signals::SignalLayerConfig::name)
@@ -583,13 +684,16 @@ void bind_cosim(py::module_& m) {
         .def_readwrite("rails", &signals::SignalLayerConfig::rails)
         .def_readwrite("controller_rail", &signals::SignalLayerConfig::controller_rail)
         .def_readwrite("actuators", &signals::SignalLayerConfig::actuators)
-        .def_readwrite("velocity_dofs", &signals::SignalLayerConfig::velocity_dofs);
+        .def_readwrite("velocity_dofs", &signals::SignalLayerConfig::velocity_dofs)
+        .def_readwrite("serial_devices", &signals::SignalLayerConfig::serial_devices)
+        .def_readwrite("frame_devices", &signals::SignalLayerConfig::frame_devices);
     py::class_<signals::SignalLayer, kernel::Party, py::smart_holder>(
         m, "SignalLayer", "The signal layer party (SIG-024); add components before registering it with a kernel.")
         .def(py::init<signals::SignalLayerConfig>(), py::arg("config"))
         .def("add_component", &signals::SignalLayer::add_component, py::arg("component"), py::arg("stage"),
              "Takes ownership; the Python handle is disowned.")
         .def("add_operator_link", &signals::SignalLayer::add_operator_link, py::arg("link"))
+        .def("inject_bus_fault", &signals::SignalLayer::inject_bus_fault, py::arg("target"), py::arg("injection"))
         .def("signal_value", &signals::SignalLayer::signal_value, py::arg("signal"))
         .def("rails", [](const signals::SignalLayer& layer) {
             return std::vector<pins::PowerRail>(layer.rails().begin(), layer.rails().end());
