@@ -11,7 +11,7 @@ says vendored unchanged, and these are the deviations, for the owner to confirm 
 | Release | Renode 1.17.1, build `1.17.1+20261123gite91f8232b` (`tools/renode.lock`) |
 | Source | `renode_1.17.1_source.tar.xz`, SHA-256 `e361d45b7e7ffa68f714b5bccacd40709896c617cf037540cad3f6ae5fa25a81` (`source_sha256` in the lock), directory `tools/external_control_client/` |
 | Copied | `lib/` (all eight files) and `include/renode_api.h`; `LICENSE` is the archive's root `LICENSE` |
-| Patched | `patches/0001-failure-modes-return-errors.patch`, applied in the tree: `lib/connection.c`, `lib/connection.h`, `lib/renode_api.c`, `include/renode_api.h`; then `patches/0002-callback-table-per-connection.patch`: `lib/renode_api.c`, `include/renode_api.h` |
+| Patched | `patches/0001-failure-modes-return-errors.patch`, applied in the tree: `lib/connection.c`, `lib/connection.h`, `lib/renode_api.c`, `include/renode_api.h`; then `patches/0002-callback-table-per-connection.patch`: `lib/renode_api.c`, `lib/connection.c`, `include/renode_api.h` |
 | Built | `renode_api.c` and `connection.c` (the socket transport) as the static library `mechsim_renode_client`; `connection_in_process.c` and `time_override.c` are not built |
 | Hosts | Linux only (ADR 0019 decision 7): the client uses POSIX sockets and GCC attributes; on Windows the emulated runtime is not built |
 
@@ -63,10 +63,10 @@ loads of 16), and two loads in parallel threads (ADR 0019 decision 1) race on th
 
 | Change | File | What it does |
 |---|---|---|
-| 1. Owned entries | `lib/renode_api.c` | An entry holds its owner (the `renode_t` handle that registered it, NULL when free), the owner's connection, the command or callback and its user data; a registration takes the lowest free entry, so a process's first connection gets the descriptors 0, 1, ... as released |
+| 1. Owned entries | `lib/renode_api.c` | An entry holds its owner (the `renode_t` handle that registered it, NULL when free), the command or callback and its user data; a registration takes the lowest free entry, so a process's first connection gets the descriptors 0, 1, ... as released |
 | 2. Released on disconnect | `lib/renode_api.c` | `renode_disconnect_ex` releases the handle's entries after `renode_connection_close` has joined the connection's threads (no callback of it runs any more) and before the handle is freed (no later handle can share its address while its entries are held). A close that fails releases nothing |
 | 3. Locked | `lib/renode_api.c` | The table and its counter are guarded by one mutex; an event looks its entry up under it, copies it and runs the callback after unlocking, so a callback may register or a connection close without deadlock |
-| 4. Own connection only | `lib/renode_api.c` | An event names an entry only on the connection that registered it; any other descriptor (out of range, free, another connection's) is answered as an invalid event descriptor, as the release answers one past its counter |
+| 4. Own connection only | `lib/renode_api.c`, `lib/connection.c` | An event names an entry only on the connection whose handle registered it: the handle is allocated before its connection opens and is the connection's server request user data, which `lib/connection.c` now passes to the request handler also while a reply is awaited (the release passed that request's own user data there), so an entry is matched by its owner handle, never against a connection pointer that a close has freed; any other descriptor (out of range, free, another connection's) is answered as an invalid event descriptor, as the release answers one past its counter |
 | 5. Usage | `lib/renode_api.c`, `include/renode_api.h` | `renode_callback_table_usage(&in_use, &capacity)`; the runtime's tests read it through `src/callback_table.hpp` |
 
 A full table stays an `ERR_FATAL` error, as released ("Cannot register any more callbacks", now naming the capacity
@@ -82,8 +82,8 @@ patches 0001 and 0002 applied, the tree as committed (same as the column before 
 | File | SHA-256, pristine release | SHA-256, with patch 0001 | SHA-256, with patches 0001 and 0002 |
 |---|---|---|---|
 | `include/renode_api.h` | `701b640866f6d8ac46de95f692f50e01d0a3afc44461fb564380dbce4d25fd88` | `57dfac4e9b5d132ce504ad66551136bc5d652c5d6cf49a656192604913ee87ef` | `08d7309ed40fb4e79d842ce672c7dc9d45f4cc17a91a8e2a0a06b20d4c72a365` |
-| `lib/renode_api.c` | `35ad9875f3d814cb587ca6329c162c4214427d65e5906510c7583d9e6d8f943d` | `6750f7542638d2df3c7e2bde482b4a86d5bd5eeca4386aea8181c07a674f953d` | `ee21ec2f47bdd6d24243d498961ba483a7c9edf21dfb641c7dfd7cd3574c2458` |
-| `lib/connection.c` | `d546459f337787a2f392b7467cebd716e89049622df6eb26fd23987d75eaf053` | `747806e7c1f90d1e59dec33420860a49d8ce66c1b82534b34b4f9d22089bcf56` | `747806e7c1f90d1e59dec33420860a49d8ce66c1b82534b34b4f9d22089bcf56` |
+| `lib/renode_api.c` | `35ad9875f3d814cb587ca6329c162c4214427d65e5906510c7583d9e6d8f943d` | `6750f7542638d2df3c7e2bde482b4a86d5bd5eeca4386aea8181c07a674f953d` | `2390aa14f5d0ec8f18e1a8ba05b2537fe6505d05b19c52a4e989dd66d3116b26` |
+| `lib/connection.c` | `d546459f337787a2f392b7467cebd716e89049622df6eb26fd23987d75eaf053` | `747806e7c1f90d1e59dec33420860a49d8ce66c1b82534b34b4f9d22089bcf56` | `34e77caaa643928cc115f26783d248f51bffcc763facb718b3f81e9dd54590f7` |
 | `lib/connection.h` | `6a7d6136eb1d82c0d6f3d4ac89dca1a82dfea750b817bab45a1a5e597d9b220d` | `16a6f9d5930353a2ee9abf9a793dc07746f5db330abf826e6503aaabd6afa68b` | `16a6f9d5930353a2ee9abf9a793dc07746f5db330abf826e6503aaabd6afa68b` |
 | `lib/common.h` | `abbe22fc38840e91e5cff494c78f59624ca3d27d0dfa273bbe1be9e084dd204a` | `abbe22fc38840e91e5cff494c78f59624ca3d27d0dfa273bbe1be9e084dd204a` | `abbe22fc38840e91e5cff494c78f59624ca3d27d0dfa273bbe1be9e084dd204a` |
 | `lib/connection_in_process.c` | `bc3e78502f9537da3b042a0960244234d81820efbf881c472b7e0bd440ab1192` | `bc3e78502f9537da3b042a0960244234d81820efbf881c472b7e0bd440ab1192` | `bc3e78502f9537da3b042a0960244234d81820efbf881c472b7e0bd440ab1192` |

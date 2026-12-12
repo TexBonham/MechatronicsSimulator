@@ -6,9 +6,11 @@ process that loads the gantry (16 or fewer callbacks a load) is refused after ab
 registering in parallel threads race on the counter. With this patch an entry belongs to the connection handle that
 registered it, renode_disconnect releases the connection's entries once its threads are joined (before the handle is
 freed), the table and its counter are guarded by a mutex, a registration takes the lowest free entry, and an event
-reaches an entry only from the connection that registered it. A full table stays an ERR_FATAL error, as released.
-renode_callback_table_usage reports the entries in use and the capacity. Applies with `patch -p1` in
-core/controller/renode/third_party/external_control_client/ after patch 0001.
+reaches an entry only from the connection whose handle registered it: the handle exists before its connection opens
+and reaches the request handler as the connection's server request user data (lib/connection.c passes it also while
+a reply is awaited), so no entry is compared with a connection pointer that a close has freed. A full table stays an
+ERR_FATAL error, as released. renode_callback_table_usage reports the entries in use and the capacity. Applies with
+`patch -p1` in core/controller/renode/third_party/external_control_client/ after patch 0001.
 ---
 diff --git a/include/renode_api.h b/include/renode_api.h
 index 06b751c..40d34d6 100644
@@ -33,8 +35,23 @@ index 06b751c..40d34d6 100644
  /**
   * @brief The function running a Renode script, such as a `.resc` file, which can create machines.
   *
+diff --git a/lib/connection.c b/lib/connection.c
+index 03c700d..63aba43 100644
+--- a/lib/connection.c
++++ b/lib/connection.c
+@@ -649,7 +649,9 @@ renode_error_t *renode_connection_send_request_impl(renode_connection_t *conn, r
+ 
+     while((*header)->type == TYPE_EVENT_REQUEST || (*header)->type == TYPE_REQUEST) {
+         //  Handle the request
+-        err = conn->request_callback(conn, id, data, size, ud);
++        //  mechsim: a server request gets the connection's server request user data, as on the default handler thread,
++        //  not the user data of the request awaiting its reply
++        err = conn->request_callback(conn, id, data, size, conn->default_handler_ud);
+         free(data);
+         if(err != NO_ERROR) {
+             renode_free_error(err);
 diff --git a/lib/renode_api.c b/lib/renode_api.c
-index beaba86..1fe759e 100644
+index beaba86..01cf5ff 100644
 --- a/lib/renode_api.c
 +++ b/lib/renode_api.c
 @@ -12,6 +12,7 @@
@@ -53,17 +70,53 @@ index beaba86..1fe759e 100644
  
  static renode_error_t *check_version_handler(renode_connection_t *conn, const void *response, size_t size, void *ud)
  {
-@@ -191,6 +193,9 @@ renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking)
+@@ -164,19 +166,30 @@ renode_error_t *renode_connect_with_timeout(const char *port, uint32_t reply_tim
+ 
+ static renode_error_t *connect_and_check_version(const renode_connection_config_t *cfg, renode_t **renode)
+ {
++    //  mechsim: the handle exists before its connection and is the connection's server request user data, so an event
++    //  finds its callback entry by the handle that registered it, never by a connection pointer that a close has freed
++    renode_t *handle = xmalloc(sizeof(renode_t));
++    renode_connection_config_t config = *cfg;
++    config.server_request_ud = handle;
++
+     renode_connection_t *conn;
+-    return_error_if_fails(renode_connection_open(&conn, cfg));
++    renode_error_t *err = renode_connection_open(&conn, &config);
++    if(err != NO_ERROR) {
++        free(handle);
++        return err;
++    }
+ 
+-    renode_error_t *err = renode_connection_send_request(conn, check_version_handler, NULL, REQUEST_HEADER(CHECK_VERSION),
+-                                                         { &PROTOCOL_VERSION, sizeof(PROTOCOL_VERSION) });
++    err = renode_connection_send_request(conn, check_version_handler, NULL, REQUEST_HEADER(CHECK_VERSION),
++                                         { &PROTOCOL_VERSION, sizeof(PROTOCOL_VERSION) });
+ 
+     if(err != NO_ERROR) {
+         renode_connection_close(conn, /*blocking=*/true);
++        free(handle);
+         return err;
+     }
+ 
+-    *renode = xmalloc(sizeof(renode_t));
+-    (*renode)->conn = conn;
++    handle->conn = conn;
++    *renode = handle;
+ 
+     return NO_ERROR;
+ }
+@@ -191,6 +204,9 @@ renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking)
      assert(renode != NULL && *renode != NULL);
  
      return_error_if_fails(renode_connection_close((*renode)->conn, blocking));
 +    //  mechsim: the closed connection's threads are joined, so none of its callbacks runs any more; the handle is
-+    //  freed only after its entries are released, so no later connection can share its address while they are held
++    //  freed only after its entries are released, so no later handle can share its address while they are held
 +    release_callbacks(*renode);
      free(*renode);
      *renode = NULL;
  
-@@ -201,36 +206,85 @@ renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking)
+@@ -201,36 +217,83 @@ renode_error_t *renode_disconnect_ex(renode_t **renode, bool blocking)
  
  typedef void *(*raw_command_t)(void *, void *);
  typedef void (*raw_callback_t)(void *, void *);
@@ -77,7 +130,6 @@ index beaba86..1fe759e 100644
 +//  released client gave it. The event descriptor is the entry's index, as released
 +typedef struct {
 +    renode_t *owner;
-+    renode_connection_t *conn;
 +    raw_command_t command;
 +    raw_callback_t callback;
 +    void *user_data;
@@ -102,7 +154,6 @@ index beaba86..1fe759e 100644
 +        if(callback_entries[index].owner == NULL) {
 +            callback_entries[index] = (callback_entry_t) {
 +                .owner = owner,
-+                .conn = owner->conn,
 +                .command = command,
 +                .callback = callback,
 +                .user_data = user_data,
@@ -132,12 +183,12 @@ index beaba86..1fe759e 100644
  
 -    callbacks[callbacks_count] = callback;
 -    callback_user_data[callbacks_count] = user_data;
-+//  mechsim: an event descriptor names an entry only on the connection that registered it
-+static bool find_entry(renode_connection_t *conn, int32_t ed, callback_entry_t *entry)
++//  mechsim: an event descriptor names an entry only on the connection whose handle registered it
++static bool find_entry(renode_t *owner, int32_t ed, callback_entry_t *entry)
 +{
 +    bool found = false;
 +    pthread_mutex_lock(&callback_table_lock);
-+    if(ed >= 0 && ed < MAX_CALLBACK_COUNT && callback_entries[ed].owner != NULL && callback_entries[ed].conn == conn) {
++    if(owner != NULL && ed >= 0 && ed < MAX_CALLBACK_COUNT && callback_entries[ed].owner == owner) {
 +        *entry = callback_entries[ed];
 +        found = true;
 +    }
@@ -169,17 +220,22 @@ index beaba86..1fe759e 100644
  }
  
  //  SPI event types (server -> client, in the event payload's first byte), must match SpiEvent in SPI.cs
-@@ -242,7 +296,8 @@ typedef enum {
- static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, api_command_t cmd, int32_t ed, const void *data,
-                                        size_t size)
+@@ -239,10 +302,11 @@ typedef enum {
+     SPI_EVENT_FINISH_TRANSMISSION = 1,
+ } spi_event_t;
+ 
+-static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, api_command_t cmd, int32_t ed, const void *data,
+-                                       size_t size)
++static renode_error_t *invoke_callback(renode_connection_t *conn, renode_t *owner, uint16_t id, api_command_t cmd, int32_t ed,
++                                       const void *data, size_t size)
  {
 -    assert_response(ed < callbacks_count, "Tried to invoke callback for an invalid event descriptor");
 +    callback_entry_t entry;
-+    assert_response(find_entry(conn, ed, &entry), "Tried to invoke callback for an invalid event descriptor");
++    assert_response(find_entry(owner, ed, &entry), "Tried to invoke callback for an invalid event descriptor");
      switch(cmd) {
          case GPIO:
              assert_response(size == sizeof(renode_gpio_event_data_t), ERRMSG_UNEXPECTED_RESPONSE_PAYLOAD_SIZE);
-@@ -250,7 +305,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
+@@ -250,7 +314,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
              renode_gpio_event_data_t event_data;
              memcpy(&event_data, data, sizeof(event_data));
  
@@ -188,7 +244,7 @@ index beaba86..1fe759e 100644
              return renode_connection_send_response(conn, id, RESPONSE_HEADER(cmd, TYPE_SUCCESS));
          case CAN_BUS:
              assert_response(size >= sizeof(renode_can_event_data_t), ERRMSG_UNEXPECTED_RESPONSE_PAYLOAD_SIZE);
-@@ -261,7 +316,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
+@@ -261,7 +325,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
              can_data = xmalloc(size);
              memcpy(can_data, data, size);
  
@@ -197,7 +253,7 @@ index beaba86..1fe759e 100644
              assert_response(size == sizeof(renode_can_event_data_t) + can_data->packet_length,
                              ERRMSG_UNEXPECTED_RESPONSE_PAYLOAD_SIZE);
              renode_error_t *result = renode_connection_send_response(conn, id, RESPONSE_HEADER(cmd, TYPE_SUCCESS));
-@@ -273,11 +328,11 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
+@@ -273,11 +337,11 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
              renode_time_t timestamp;
              memcpy(&timestamp, data, sizeof(timestamp));
  
@@ -211,7 +267,7 @@ index beaba86..1fe759e 100644
  
              switch(((uint8_t *)data)[0]) {
                  case SPI_EVENT_TRANSMIT:
-@@ -328,7 +383,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
+@@ -328,7 +392,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
                  memset(sysbus_event->data, 0, byte_count);
              }
  
@@ -220,7 +276,7 @@ index beaba86..1fe759e 100644
              bus_peripheral->callback(bus_peripheral->user_data, sysbus_event);
  
              renode_error_t *err;
-@@ -356,7 +411,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
+@@ -356,7 +420,7 @@ static renode_error_t *invoke_callback(renode_connection_t *conn, uint16_t id, a
              command_data->command[last_string_index] = '\0';
  
              renode_custom_command_response_data_t *response =
@@ -229,7 +285,7 @@ index beaba86..1fe759e 100644
  
              char *message = (response == NULL) ? "Callback returned nullptr" : response->response_string;
              bool command_valid = (response == NULL) ? false : response->command_valid;
-@@ -547,7 +602,7 @@ renode_error_t *renode_run_script(renode_t *renode, const char *path)
+@@ -547,7 +611,7 @@ renode_error_t *renode_run_script(renode_t *renode, const char *path)
  renode_error_t *renode_register_time_elapsed_callback(renode_t *renode, void *user_data, renode_time_elapsed_callback_t callback)
  {
      int32_t ed;
@@ -238,7 +294,7 @@ index beaba86..1fe759e 100644
  
      return renode_connection_send_request(renode->conn, generic_response_handler, NULL, REQUEST_HEADER(TIME_ELAPSED_CALLBACK),
                                            { &ed, sizeof(ed) });
-@@ -573,7 +628,7 @@ renode_error_t *renode_register_custom_command_callback(renode_t *renode, void *
+@@ -573,7 +637,7 @@ renode_error_t *renode_register_custom_command_callback(renode_t *renode, void *
              .command = CUSTOM_COMMAND_REGISTER,
          },
      };
@@ -247,7 +303,7 @@ index beaba86..1fe759e 100644
      return renode_connection_send_request(renode->conn, generic_response_handler, &cmd, REQUEST_HEADER(CUSTOM_COMMAND_CALLBACK),
                                            { &cmd.header, sizeof(cmd.header) }, { &ed, sizeof(ed) }, );
  }
-@@ -757,7 +812,7 @@ renode_error_t *renode_register_gpio_state_change_callback(renode_gpio_t *gpio,
+@@ -757,7 +821,7 @@ renode_error_t *renode_register_gpio_state_change_callback(renode_gpio_t *gpio,
                                                             void (*callback)(void *, renode_gpio_event_data_t *))
  {
      int32_t ed;
@@ -256,7 +312,7 @@ index beaba86..1fe759e 100644
  
      gpio_command_t cmd = {
          .header = {
-@@ -820,7 +875,7 @@ renode_error_t *renode_send_can_message(renode_can_t *can, void *packet, int pac
+@@ -820,7 +884,7 @@ renode_error_t *renode_send_can_message(renode_can_t *can, void *packet, int pac
  renode_error_t *renode_register_can_callback(renode_can_t *can, void *user_data, renode_can_event_callback_t callback)
  {
      int32_t ed;
@@ -265,7 +321,26 @@ index beaba86..1fe759e 100644
  
      canbus_command_t cmd = {
          .header = {
-@@ -1114,7 +1169,7 @@ renode_error_t *renode_spi_register_callbacks(renode_spi_t *spi, void *user_data
+@@ -1030,7 +1094,8 @@ static renode_error_t *parse_response(const void *response, size_t size, message
+ static renode_error_t *generic_request_handler(renode_connection_t *conn, uint16_t id, const void *response, size_t size,
+                                                void *ud)
+ {
+-    (void)ud;
++    //  mechsim: the connection's handle (connect_and_check_version)
++    renode_t *owner = ud;
+ 
+     message_payload_t header;
+     const void *data = NULL;
+@@ -1046,7 +1111,7 @@ static renode_error_t *generic_request_handler(renode_connection_t *conn, uint16
+         assert_fmsg(sizeof(ed) <= data_size, "Expected at least %zu bytes of an event descriptor, but got only %zu", sizeof(ed),
+                     size);
+         memcpy(&ed, data, sizeof(ed));
+-        return invoke_callback(conn, id, header.command, ed, data + sizeof(ed), data_size - sizeof(ed));
++        return invoke_callback(conn, owner, id, header.command, ed, data + sizeof(ed), data_size - sizeof(ed));
+     }
+ 
+     return create_fatal_error_static("Current client implementation cannot service direct requests");
+@@ -1114,7 +1179,7 @@ renode_error_t *renode_spi_register_callbacks(renode_spi_t *spi, void *user_data
      spi->on_finish = on_finish;
  
      int32_t ed;
@@ -274,7 +349,7 @@ index beaba86..1fe759e 100644
  
      assert_msg(on_transmit != NULL, "spi on_transmit callback cannot be null");
  
-@@ -1144,7 +1199,7 @@ renode_error_t *renode_register_sysbus_access_callback(renode_bus_peripheral_t *
+@@ -1144,7 +1209,7 @@ renode_error_t *renode_register_sysbus_access_callback(renode_bus_peripheral_t *
      bus_peripheral->callback = callback;
  
      int32_t ed;

@@ -221,8 +221,9 @@ def test_inv_020_the_emulated_workflow_runs_on_integration_heads_and_landings_on
 @pytest.mark.req("INV-020")
 def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_skips() -> None:
     """ADR 0019 decision 7: the pinned release from the lock's URL, its SHA-256 checked on every run, the archive
-    cached by version and checksum; the C++ tests by label and the Python ones by marker with MECHSIM_REQUIRE_RENODE=1,
-    a skip in ctest's output failing the step; 60 minutes (decision 6)."""
+    cached by version and checksum, a cached archive failing the check deleted and fetched once more (the step failing
+    only if the fresh one fails too, brief M4-R3b); the C++ tests by label and the Python ones by marker with
+    MECHSIM_REQUIRE_RENODE=1, a skip in ctest's output failing the step; 60 minutes (decision 6)."""
     jobs = _workflow("emulated")["jobs"]
     assert set(jobs) == {"renode"}
     job = jobs["renode"]
@@ -233,18 +234,28 @@ def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_ski
     cache = steps["Cached archive"]
     assert cache["uses"] == "actions/cache@v4"
     assert cache["with"]["key"] == "renode-${{ steps.lock.outputs.version }}-${{ steps.lock.outputs.sha256 }}"
-    download = steps["Download the pinned release"]
-    assert download["if"] == "steps.cache.outputs.cache-hit != 'true'"
-    assert '"${{ steps.lock.outputs.url }}"' in download["run"]
-    check = steps["Check the SHA-256 and unpack"]
-    assert "if" not in check
-    assert "sha256sum --check --strict" in check["run"]
-    assert check["run"].index("sha256sum") < check["run"].index("tar -xzf")
+    assert "Download the pinned release" not in steps
+    fetch = steps["Fetch, check the SHA-256 and unpack"]
+    assert "if" not in fetch
+    script = fetch["run"]
+    assert (
+        'fetch() {\n  rm -f "$archive"\n  mkdir -p ~/renode-archive\n'
+        "  curl --fail --location --silent --show-error --proto '=https' --output \"$archive\" \\\n"
+        '    "${{ steps.lock.outputs.url }}"\n}\n'
+    ) in script
+    assert (
+        'check() {\n  echo "${{ steps.lock.outputs.sha256 }}  $archive" | sha256sum --check --strict -\n}\n'
+    ) in script
+    assert (
+        'if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then\n  fetch\n  check\n'
+        'elif ! check; then\n  echo "the cached archive fails the lock\'s SHA-256: deleted, fetched once more"\n'
+        "  fetch\n  check\nfi\n"
+    ) in script
+    assert script.index("\nfi\n") < script.index('tar -xzf "$archive"')
     runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
     assert runs.count("curl ") == 1
     assert "wget" not in runs
     assert "://" not in runs
-    assert "--proto '=https'" in download["run"]
     assert "sed -n" in steps["Pinned release (tools/renode.lock)"]["run"]
     assert "tools/renode.lock" in steps["Pinned release (tools/renode.lock)"]["run"]
     ctest = steps["C++ Renode tests (label renode)"]["run"]
