@@ -28,8 +28,13 @@ CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, 383K, c
 `MSG_NOSIGNAL`; killed, closed and stalled Renode each a `ControllerError` with the host alive and no orphan) and Part C,
 the pin map with a callback barrier (CTL-034, CTL-035); found: the encoder wrap crash (ruling 22), the ADC at whole
 millivolts (within 10 codes at 16 bits), UART receive paced by the baud rate; R2's Renode tests now skip without Renode.
-R2c (fresh, `m4-r2c.md`, on R2's branch with landing 4 merged, aef0922): ruling 22, Part D (buses, frames), Part E
-(wiring, CTL-022, G1 to G4 emulated against native). Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
+R2c (fresh, 373K, cap; 67293b6, f6f2fea, 86fcb2e): ruling 22 (encoder timers at mid-scale; a count past
+[-32768, 32767] from reset ends the run by name before Renode's timer throws), Part D (route 2, CTL-036: the signal
+layer publishes the devices' register images and the frame word, the runtime writes them into the overlay models and
+replays their logs; CTRL3_C now agrees across modes), the review's majors and most minors, Part E in part (the
+run-configuration fields `controller.renode`, schema regenerated: a contract change for the owner; the wiring; the
+refusals). R2d (fresh, `m4-r2d.md`): the image flags, the digest decision for the new pin fields, the gantry emulated,
+CTL-022, CTL-015's table of G1 to G4 with wall times, the kernel time in `ControllerError`. Review of Parts A to C (Fable): accept with fixes; majors folded into R2c: encoder counts
 wrong after a reset in two of four quadrature phases (fix: reset the phase), the Renode test target and the probe
 firmware not building on Windows; the patch reverses byte for byte; ruling 18 holds with about four times headroom
 (step callbacks cost nothing measurable). For R3 and the owner: the client's process-wide callback table (never

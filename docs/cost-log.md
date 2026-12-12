@@ -70,3 +70,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R2 Parts A to C review: accept with fixes (three majors folded into R2c) | Fable review | 247K | 46 calls |
 | 2026-12-12 | K4 anti-sway policy (`m4-k4.md`; 747d318, 8f58383, 55cd45a) | firmware-builder (Opus) | 417K | 124 calls |
 | 2026-12-12 | K4 review brief (`round-07/review-m4-k4.md`) | inline | ~8K | |
+| 2026-12-12 | K4 invariant audit: one minor | invariant-auditor (Sonnet) | 59K | 10 calls |
+| 2026-12-12 | R2c encoder wrap, Part D, review fixes, Part E in part (`m4-r2c.md`; 67293b6, f6f2fea, 86fcb2e) | module-writer (fresh) | 373K | 149 calls; cap |
+| 2026-12-12 | R2d brief (`round-07/m4-r2d.md`) | inline | ~8K | fresh writer |
