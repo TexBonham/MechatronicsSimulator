@@ -26,3 +26,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | Landing 1 (round 7): R1's stub file lint fix on the integration head | inline | ~5K | |
 | 2026-12-12 | E12b fix 5 re-review, fresh and narrow: accept | Fable review | 107K | 15 calls (a resumed re-review cost 203K for 4) |
 | 2026-12-12 | Landing 2 (round 7) built on landing 1: E12b merged, local lint set clean | inline | ~5K | |
+| 2026-12-12 | E12b2 brief (`round-07/m4-e12b2.md`) | inline | ~20K | ADR 0017 rows read |
