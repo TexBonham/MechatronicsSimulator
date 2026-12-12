@@ -43,18 +43,28 @@ class TimedRun:
         return self.result.archive
 
 
-def timed_run(case: Path, out: Path) -> TimedRun:
-    """One run of `case` through the runner with an archive under `out`."""
+def timed_run(case: Path, out: Path, mode: str) -> TimedRun:
+    """One run of `case` through the runner with an archive under `out`; the archive records `mode` as the run's
+    controller mode, so a comparison of modes cannot pass on two runs of one mode."""
     services = core_services()
     assert isinstance(services.archiver, RecordArchiver)
     services = replace(services, archiver=services.archiver.for_run(services.designs_root, [case]))
     start = time.monotonic()
     result = run_case(case, services, None, out)
-    return TimedRun(result, time.monotonic() - start)
+    run = TimedRun(result, time.monotonic() - start)
+    if result.archive is not None:
+        check_archive_mode(result.archive, mode)
+    return run
+
+
+def check_archive_mode(archive: Path, mode: str) -> None:
+    with RunArchive(archive) as reader:
+        recorded = reader.identity.controller_mode
+    assert recorded == mode, f"{archive}: the archive records controller_mode {recorded!r}, the run asked for {mode!r}"
 
 
 def run_mode(name: str, mode: str, directory: Path) -> TimedRun:
-    return timed_run(mode_case(name, mode, directory / "case"), directory / "archive")
+    return timed_run(mode_case(name, mode, directory / "case"), directory / "archive", mode)
 
 
 def plant_events(archive: Path) -> list[RecordedEvent]:
