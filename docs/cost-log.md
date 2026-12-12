@@ -57,3 +57,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | K3 and K3b review: accept with fixes (two majors predating K3) | Fable review | 203K | 49 calls |
 | 2026-12-12 | K3 and K3b invariant audit: one style minor | invariant-auditor (Sonnet) | 43K | 7 calls |
 | 2026-12-12 | K3c brief (`round-07/m4-k3c.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | E12b2 fix round (`m4-e12b2-fix.md`; 219d66f to 6b7a5fc, f334a61 traceability by the coordinator) | module-writer (fresh) | 448K | 141 calls |

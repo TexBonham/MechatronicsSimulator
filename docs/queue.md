@@ -55,8 +55,13 @@ from 10 J; the ADR's oracle 7 is a vertical drop, met). Majors: a first step's e
 (a permanent rate shortfall; the reviewer's three-line fix makes U29 exact), and no oracle can see Part D's momentum
 form (D3 to build, sized to see it). The default tier confirmed bit-identical against f37391a's engine on four
 fixtures. B3's 0.855 derived (the straight start's transverse modes). Audit (Sonnet, 64K): two minors. Fix round
-(fresh, `m4-e12b2-fix.md`) in flight; its fallback for the rope blocker is ADR 0017's own rule (a rope transition on
-the tier ends the run by name; rope-transition cases stay on the default tier). Then E12c.
+(fresh, 448K, 219d66f to 6b7a5fc): the rope blocker diagnosed (a light node's axial mode unresolved, x about 113,
+damped only 0.5 a step with alternating sign; a node turning within a step lengthens its segment by |d|^2 / (2 d), which
+no start linearisation sees; five fixes tried, none under the bound) and ADR 0017's fallback applied: a segment changing
+class on the tier ends the run by name, taut-throughout ropes carried; U23 (ADR oracle 7) is NOT met: for the owner.
+The first step's start fixed (U29 exact again; the screw lift on the tier +9.4e-7). D3 built (U36): it detects the
+momentum term off (169 bounds), but its residual falls only 1.7 and 2.1 per halving (an h-independent part not found).
+Re-review fresh and narrow in flight. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036
