@@ -440,7 +440,8 @@ static void i2c_step(const mechsim_bus_request *request)
     }
 }
 
-/* PE low for at least three APB clocks resets the controller's state machine and releases the lines (RM0433). */
+/* PE low for at least three APB clocks resets the controller's state machine and releases the lines (RM0433). The
+ * firmware sees the timeout as ERROR and no board flag is set, as native mode answers a stuck bus (ADR 0018). */
 static void i2c_abort(void)
 {
     I2C1->CR1 = 0u;
@@ -450,7 +451,6 @@ static void i2c_abort(void)
     I2C1->ICR = I2C_ICR_STOPCF | I2C_ICR_NACKCF;
     I2C1->CR1 = I2C_CR1_PE;
     i2c.phase = H7_I2C_IDLE;
-    flag(MECHSIM_BOARD_FLAG_PERIPHERAL_TIMEOUT);
     mechsim_h7_bus_finish(&bus_queue, (uint8_t)MECHSIM_BUS_ERROR, i2c.read);
 }
 
@@ -517,6 +517,9 @@ void mechsim_h7_tick(void)
     mechsim_h7_zero_outputs(&board_outputs);
     mechsim_app_tick(&board_inputs, &board_outputs);
     uint32_t tick_cycles = cycles_since_expiry();
+    if (mechsim_h7_contract_error(&board_outputs) != 0u) {
+        flag(MECHSIM_BOARD_FLAG_CONTRACT_ERROR);
+    }
     write_levels();
     transmit();
     emit_steps();

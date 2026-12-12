@@ -57,14 +57,59 @@ static void zero_bytes(void *target, size_t size)
     }
 }
 
+MECHSIM_BOARD_STATIC_ASSERT((sizeof(mechsim_board_inputs) % 4u) == 0u, "the inputs are zeroed a word at a time");
+MECHSIM_BOARD_STATIC_ASSERT((sizeof(mechsim_board_outputs) % 4u) == 0u, "the outputs are zeroed a word at a time");
+MECHSIM_BOARD_STATIC_ASSERT(_Alignof(mechsim_board_inputs) >= 4u, "the inputs are word aligned");
+MECHSIM_BOARD_STATIC_ASSERT(_Alignof(mechsim_board_outputs) >= 4u, "the outputs are word aligned");
+
+/* The two fills run in every tick's budget e = T/10 (FW-035), so a word at a time, and volatile keeps the loop from
+ * becoming a C library call of unknown cost. Nothing in this file calls the fills, so the word stores are never inlined
+ * beside the structs' field accesses (strict aliasing). */
+static void zero_words(void *target, size_t size)
+{
+    volatile uint32_t *words = (volatile uint32_t *)target;
+    for (size_t index = 0u; index < (size / 4u); index++) {
+        words[index] = 0u;
+    }
+}
+
 void mechsim_h7_zero_outputs(mechsim_board_outputs *outputs)
 {
-    zero_bytes(outputs, sizeof(*outputs));
+    zero_words(outputs, sizeof(*outputs));
 }
 
 void mechsim_h7_zero_inputs(mechsim_board_inputs *inputs)
 {
-    zero_bytes(inputs, sizeof(*inputs));
+    zero_words(inputs, sizeof(*inputs));
+}
+
+uint32_t mechsim_h7_contract_error(const mechsim_board_outputs *outputs)
+{
+    if (outputs->bus_request_count > MECHSIM_BUS_TRANSACTION_COUNT) {
+        return 1u;
+    }
+    for (uint8_t index = 0u; index < outputs->bus_request_count; index++) {
+        const mechsim_bus_request *request = &outputs->bus_request[index];
+        if (request->write_count > MECHSIM_BUS_WRITE_BYTES || request->read_count > MECHSIM_BUS_READ_BYTES) {
+            return 1u;
+        }
+    }
+    for (uint32_t channel = 0u; channel < MECHSIM_FRAME_COUNT; channel++) {
+        uint8_t pulses = outputs->frame_read[channel];
+        if (pulses != 0u && (pulses < 25u || pulses > 27u)) {
+            return 1u;
+        }
+        if (pulses != 0u && channel != MECHSIM_H7_FRAME_CHANNEL) {
+            return 1u;
+        }
+    }
+    if (outputs->uart_tx_count > MECHSIM_UART_TX_BYTES) {
+        return 1u;
+    }
+    if (outputs->event_count > MECHSIM_EVENT_LOG_COUNT) {
+        return 1u;
+    }
+    return 0u;
 }
 
 int32_t mechsim_h7_counter_delta(uint16_t now, uint16_t last)
@@ -130,7 +175,7 @@ void mechsim_h7_bus_begin_tick(mechsim_h7_bus_queue *queue, mechsim_board_inputs
     uint8_t delivered = 0u;
     for (uint8_t index = 0u; index < queue->done_count; index++) {
         uint8_t slot = queue->done[index];
-        if (queue->entry[slot].done_tick < queue->tick) {
+        if (queue->entry[slot].done_tick != queue->tick) {
             inputs->bus_reply[delivered] = queue->entry[slot].reply;
             delivered++;
         } else {

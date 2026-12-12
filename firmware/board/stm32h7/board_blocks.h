@@ -92,13 +92,20 @@ void mechsim_h7_zero_outputs(mechsim_board_outputs *outputs);
 /* Every byte of the inputs to 0 before the board layer fills them, so entries past a count read 0. */
 void mechsim_h7_zero_inputs(mechsim_board_inputs *inputs);
 
+/* 1 when the outputs break a contract size of ADR 0018 (MECHSIM_BOARD_FLAG_CONTRACT_ERROR): bus_request_count above
+ * MECHSIM_BUS_TRANSACTION_COUNT; a write or read count above its size in one of the first min(count, 8) requests; a
+ * frame_read other than 0, 25, 26 or 27, or a nonzero one on a channel other than MECHSIM_H7_FRAME_CHANNEL;
+ * uart_tx_count above MECHSIM_UART_TX_BYTES; event_count above MECHSIM_EVENT_LOG_COUNT. Else 0. */
+uint32_t mechsim_h7_contract_error(const mechsim_board_outputs *outputs);
+
 /* Signed count since the last read of a 16-bit encoder counter, across its wrap. */
 int32_t mechsim_h7_counter_delta(uint16_t now, uint16_t last);
 
 /* ===== Bus mailbox (FW-050, ADR 0018) ================================================================================
  * Accepted transactions wait in request order and run one at a time; each completed one waits, stamped with the tick
  * it completed in, until the first later tick, where it is delivered in completion order. Outstanding (waiting,
- * running, or completed and undelivered) never exceeds MECHSIM_BUS_TRANSACTION_COUNT. */
+ * running, or completed and undelivered) never exceeds MECHSIM_BUS_TRANSACTION_COUNT. The tick stamp wraps; a
+ * delivery compares it for inequality, so a transaction completed in tick 0xFFFFFFFF is delivered in tick 0. */
 
 typedef struct mechsim_h7_bus_entry {
     mechsim_bus_request request;
