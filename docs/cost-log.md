@@ -6,3 +6,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-12 | Owner answers recorded, round 7 cut, wave 1 briefs `round-07/m4-e12b-fix4.md`, `m4-k1.md`, `m4-r1.md` | inline | ~90K | ADRs, queue, milestones |
+| 2026-12-12 | K1 serial bus vocabulary (`m4-k1.md`, b572fb8) | schema-author | 309K | 74 calls |
+| 2026-12-12 | K2 brief (`round-07/m4-k2.md`) | inline | ~25K | bus oracles checked by script |

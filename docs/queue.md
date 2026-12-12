@@ -8,9 +8,8 @@ Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confir
 report"); the close commit 19e3000 merged as 9294643; PR #8 merged to main 2026-12-12 as cba35e0 (merge commit).
 The owner answered the gate confirmations on 2026-12-12 ("Owner answers" below). Round 7 STARTED 2026-12-12 on the
 owner's go ("go with your defaults, I will come with my rulings while it goes"): `round/07-milestone-4` cut from main
-at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight, wave 1:
-E12b-fix4 (`wip/06-e12b`), K1 (`wip/07-k1`), R1 (`wip/07-r1`), each cut before the round branch from the same
-content. The owner also asked for milestone 5's plan once milestone 4 finishes.
+at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight: E12b-fix4 (`wip/06-e12b`), R1 (`wip/07-r1`), K2 (`wip/07-k2`, cut from K1); K1 done (b572fb8,
+`wip/07-k1`, 309K, reviewed with K2 and K3 as one group). The owner also asked for milestone 5's plan once milestone 4 finishes.
 
 Round 6 (milestone 4, first of two rounds) ran on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
 d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
@@ -236,6 +235,9 @@ Briefs of record in `docs/briefs/round-07/`.
 | 2 | LIB-036 withdraws the IMU's analog stand-in, but the C++ `Imu` component reads its analog parameters | K1 adds the serial IMU part (ST LSM6DSO) beside the analog type; the withdrawal is K2's, with the `SerialDevice` facet; LIB-036's stub stays strict for that clause | planned default |
 | 3 | The chip file's emulated-mode fields (`chips/README.md`) and the bus modes both live in `mechsim/design/chip.py` | K1 owns `chip.py` for both; R1 writes the H7 pin table in `chips/stm32h7/README.md` and `chip.yaml` against K1's schema once K1 lands | planned default |
 | 4 | The constant and debug blocks belong in `board_interface/mechsim_board.h` 3.0, which K2 owns | R1 defines them in `firmware/board/stm32h7/` with ADR 0019's names; K2 moves the declarations into the header (one contract change for the owner); the bus and frame fields over the HAL follow K2 as R1b | planned default |
+| 5 | K1: the LSM6DSO's 14-byte burst of ADR 0018 is 0x20 to 0x2D (temperature, unmapped, then the outputs), not from the status register | A read over an unmapped or reserved address of a mapped device is acknowledged and returns 0x00 for those bytes, auto-increment continuing; an unmapped write follows `write_policy`; no device at the address is a NACK (ADR 0018) | planned default |
+| 6 | K1 sourced the HX711's settling (4 conversions) and power-down (PD_SCK high 60 microseconds); native frame fields cannot hold PD_SCK | Native mode does not represent power-down (emulated mode does, R2); settling modelled as the datasheet states, or else conversions delivered at the new selection with one approximation line in the report | planned default |
+| 7 | K1's "within one LSB" check (from the K1 brief) is false for the datasheet's printed sensitivities | K1's tests check the accelerometer within the printing tolerance and the gyroscope register spanning at least its range; the brief's check was the coordinator's error | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
