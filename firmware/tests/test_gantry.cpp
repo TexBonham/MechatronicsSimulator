@@ -665,8 +665,8 @@ TEST_CASE("every output field is written each tick", "[FW-010][CTL-003]")
 
 namespace {
 
-constexpr std::uint16_t load_over = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
-constexpr std::uint16_t load_at_limit = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG);
+constexpr std::int32_t load_over = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG + 1);
+constexpr std::int32_t load_at_limit = gantry_test::load_counts(GANTRY_OVERLOAD_LIMIT_MILLIKG);
 
 std::uint32_t steps_lift(const mechsim_board_outputs& out)
 {
@@ -830,7 +830,7 @@ TEST_CASE("G5: with the load over the limit a lift is refused and a lower is exe
     Plant plant(0, 0, 0);
     plant.home();
     run_lift(plant, "lift 0.2\n");
-    plant.load_adc = load_over;
+    plant.load_word = load_over;
     plant.tick();
     require_refusal(plant, "lift 0.25\n", GANTRY_STATE_READY, GANTRY_FAULT_OVERLOAD);
     require_refusal(plant, "lift 0.200013\n", GANTRY_STATE_READY, GANTRY_FAULT_OVERLOAD);
@@ -853,7 +853,7 @@ TEST_CASE("G5: a load exactly at the limit is not an overload", "[FW-018]")
 {
     Plant plant(0, 0, 0);
     plant.home();
-    plant.load_adc = load_at_limit;
+    plant.load_word = load_at_limit;
     run_lift(plant, "lift 0.05\n");
     REQUIRE(plant.position[2] == 50 * lift_mm);
 }
@@ -873,7 +873,11 @@ TEST_CASE("G6: an overload for two consecutive ticks mid-lift stops the lift and
     REQUIRE(steps_lift(out) == lift_max_steps_per_tick);
     plant.take_lines();
     plant.take_events();
-    plant.load_adc = load_over;
+    plant.load_word = load_over;
+    // The conversion taken this tick is read now and delivered the next (FW-061).
+    out = plant.tick();
+    trace.push_back(steps_lift(out));
+    REQUIRE(out.fault_code == GANTRY_FAULT_NONE);
     out = plant.tick();
     trace.push_back(steps_lift(out));
     REQUIRE(out.fault_code == GANTRY_FAULT_NONE);
@@ -918,13 +922,13 @@ TEST_CASE("G6: an overload reading for a single tick mid-lift does not stop the 
     for (int tick = 0; tick < 200; ++tick) {
         plant.tick();
     }
-    plant.load_adc = load_over;
+    plant.load_word = load_over;
     REQUIRE(plant.tick().fault_code == GANTRY_FAULT_NONE);
-    plant.load_adc = 0U;
+    plant.load_word = 0;
     REQUIRE(plant.tick().fault_code == GANTRY_FAULT_NONE);
-    plant.load_adc = load_over;
+    plant.load_word = load_over;
     REQUIRE(plant.tick().fault_code == GANTRY_FAULT_NONE);
-    plant.load_adc = 0U;
+    plant.load_word = 0;
     REQUIRE(plant.run_until(ready_state, 100000) > 0);
     plant.tick();
     REQUIRE(plant.position[2] == 200 * lift_mm);
@@ -937,7 +941,7 @@ TEST_CASE("G6: an overload while lowering does not stop the lower", "[FW-019][FW
     plant.home();
     run_lift(plant, "lift 0.2\n");
     plant.tick("lift 0\n");
-    plant.load_adc = load_over;
+    plant.load_word = load_over;
     REQUIRE(plant.run_until(ready_state, 100000) > 0);
     plant.tick();
     REQUIRE(plant.position[2] == 0);

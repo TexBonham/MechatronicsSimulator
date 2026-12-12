@@ -111,10 +111,10 @@
 #define GANTRY_LIFT_TRAVEL_UM 500000
 #endif
 
-/* Channels of the load ADC, the E-stop status input (1 = motor rail live) and the brake release output (1 = released),
- * each the generated MECHSIM_CH_<SIGNAL> of the design's binding. */
-#ifndef GANTRY_CH_LOAD_ADC
-#define GANTRY_CH_LOAD_ADC MECHSIM_CH_LOAD_AMP_OUT
+/* The load amplifier's frame channel, the E-stop status input (1 = motor rail live) and the brake release output
+ * (1 = released), each the generated macro of the design's binding. */
+#ifndef GANTRY_FRAME_LOAD
+#define GANTRY_FRAME_LOAD MECHSIM_CH_LOAD_AMP_FRAME
 #endif
 #ifndef GANTRY_CH_ESTOP_STATUS_IN
 #define GANTRY_CH_ESTOP_STATUS_IN MECHSIM_CH_ESTOP_STATUS
@@ -127,12 +127,17 @@
 #define GANTRY_CH_HEARTBEAT_OUT MECHSIM_CH_WATCHDOG_HEARTBEAT
 #endif
 
-/* PLACEHOLDER (ruling 6): load cell scale in integer ADC counts, 600 per kg so the 12-bit ADC spans 6.8 kg (no weight
- * sensor declared by the gantry team, 2026-11-11). Gantry team 2026-11-11: overload limit = rated 10 lb (4.536 kg)
- * + 15 percent = 5.216 kg (FW-018, FW-019). Over the limit means strictly above it; mid-lift it must hold for
- * GANTRY_OVERLOAD_TICKS ticks. */
+/* Load cell scale in HX711 counts (FW-061), from the REPLACEABLE sourced parts (no weight sensor declared by the gantry
+ * team, 2026-11-11): TAL220B 1.0e-3 V/V x 5 V over 5 kg = 1.0e-3 V/kg; HX711 channel A gain 128, 2^23 counts over
+ * 0.5 x 5 V / 128, so 429496.73 counts per kg (docs/spec/fw.md Open parameters). Gantry team 2026-11-11: overload
+ * limit = rated 10 lb (4.536 kg) + 15 percent = 5.216 kg (FW-018, FW-019). Over the limit means strictly above it;
+ * mid-lift it must hold for GANTRY_OVERLOAD_TICKS ticks of the last conversion read. */
 #ifndef GANTRY_LOAD_COUNTS_PER_KG
-#define GANTRY_LOAD_COUNTS_PER_KG 600
+#define GANTRY_LOAD_COUNTS_PER_KG 429497
+#endif
+/* The frame_read code of each load read: 25 pulses, channel A at gain 128 for the next conversion (FW-061). */
+#ifndef GANTRY_LOAD_FRAME_SELECT
+#define GANTRY_LOAD_FRAME_SELECT 25u
 #endif
 #ifndef GANTRY_LOAD_ZERO_COUNTS
 #define GANTRY_LOAD_ZERO_COUNTS 0
@@ -144,6 +149,43 @@
 #ifndef GANTRY_OVERLOAD_TICKS
 #define GANTRY_OVERLOAD_TICKS 2u
 #endif
+
+/* The IMU on the design's I2C bus (FW-060): the generated bus index and 7-bit address of the design's binding. */
+#ifndef GANTRY_IMU_BUS
+#define GANTRY_IMU_BUS MECHSIM_CH_IMU_BUS
+#endif
+#ifndef GANTRY_IMU_ADDRESS
+#define GANTRY_IMU_ADDRESS MECHSIM_CH_IMU_ADDRESS
+#endif
+/* LSM6DSO registers (DS12140 Table 20): CTRL1_XL, CTRL2_G, and OUTX_L_G, the first of the 12 output bytes (gyroscope
+ * x, y, z then accelerometer x, y, z, each 16-bit two's complement, low byte first). */
+#define GANTRY_IMU_REG_CTRL1_XL 0x10u
+#define GANTRY_IMU_REG_CTRL2_G 0x11u
+#define GANTRY_IMU_REG_BURST 0x22u
+/* CTRL2_G 0x60: ODR_G 0110 = 416 Hz, FS_G 00 and FS_125 0 = +-250 dps (8.75 mdps/LSB). CTRL1_XL 0x68: ODR_XL 0110 =
+ * 416 Hz, FS_XL 10 = +-4 g (0.122 mg/LSB). The swing at sqrt(g / L) = 5.15 rad/s (0.82 Hz) and 0.1 rad peaks at
+ * 0.515 rad/s (29.5 dps), so +-250 dps leaves 8.5 times margin at 1.53e-4 rad/s per LSB; 416 Hz samples every 2.4 ms,
+ * at most 0.012 rad of swing phase old (FW-060). */
+#ifndef GANTRY_IMU_CTRL2_G
+#define GANTRY_IMU_CTRL2_G 0x60u
+#endif
+#ifndef GANTRY_IMU_CTRL1_XL
+#define GANTRY_IMU_CTRL1_XL 0x68u
+#endif
+/* Conversions at those full scales: 8.75e-3 deg/s = 152.7163 urad/s per LSB; 0.122e-3 x 9.80665 m/s^2 = 1196.4113
+ * um/s^2 per LSB. */
+#define GANTRY_IMU_GYRO_SCALE_NUM 1527163
+#define GANTRY_IMU_GYRO_SCALE_DEN 10000
+#define GANTRY_IMU_ACCEL_SCALE_NUM 11964113
+#define GANTRY_IMU_ACCEL_SCALE_DEN 10000
+/* PLACEHOLDER: consecutive failed IMU transactions (NACK, ERROR or refused) that fault the sensor (FW-060). */
+#ifndef GANTRY_IMU_FAULT_REPLIES
+#define GANTRY_IMU_FAULT_REPLIES 3u
+#endif
+/* Bus request tags of the IMU's transactions. */
+#define GANTRY_IMU_TAG_CTRL1_XL 1u
+#define GANTRY_IMU_TAG_CTRL2_G 2u
+#define GANTRY_IMU_TAG_READ 3u
 
 /* PLACEHOLDER (ruling 6): heartbeat toggle period, 10 ms at 1 kHz (FW-025). */
 #ifndef GANTRY_HEARTBEAT_PERIOD_TICKS
@@ -197,6 +239,8 @@
 #define GANTRY_EVENT_ORIGIN 5u  /* arg: GANTRY_AXIS_* whose origin was set */
 #define GANTRY_EVENT_MOTION_START 6u /* arg: GANTRY_AXIS_* whose profile started (FW-028) */
 #define GANTRY_EVENT_MOTION_END 7u   /* arg: GANTRY_AXIS_* whose profile reached zero velocity (FW-028) */
+#define GANTRY_EVENT_IMU_FAULT 8u    /* arg: the failing transaction's MECHSIM_BUS_* status (FW-060) */
+#define GANTRY_EVENT_IMU_RECOVERED 9u /* arg: 0; the first success after an IMU fault (FW-060) */
 
 #define GANTRY_COMMAND_TARGET 1u
 #define GANTRY_COMMAND_HOME 2u

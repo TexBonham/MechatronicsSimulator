@@ -4,8 +4,8 @@
 # PLACEHOLDER UNTIL THE GANTRY TEAM RULES: the run uses it when neither the case nor --set gives a value. Kinematic
 # chain: frame on the world; rail_x fixed on the frame; rail_y travels along x on rail_x; the trolley travels along y
 # on rail_y; the lift carriage travels along z on the trolley (belt, every axis belt-driven: gantry team 2026-11-11);
-# the hook hangs from the lift carriage. Each axis motor drives a shaft body on a revolute joint. MCU pin names come from the
-# placeholder chip chips/stm32_placeholder until the STM32 part is selected. The controller heartbeat is a digital
+# the hook hangs from the lift carriage. Each axis motor drives a shaft body on a revolute joint. MCU pin names are the
+# STM32 H7's (chips/stm32h7, round 7 ruling 12: the H7 in both modes; stm32_part). The controller heartbeat is a digital
 # output pin bound to the watchdog's heartbeat port; the watchdog and the E-stop relay both gate motor power.
 name: gantry
 version: 0.1.0
@@ -91,9 +91,9 @@ open_parameters:
     owed_by: gantry team
     note: >-
       Weight sensor part; REPLACEABLE sourced TAL220B 5 kg cell (brief M3-GV) on the hook reading the case payload,
-      through an HX711-class load_amp (gain 483.398 so the firmware's 600 counts per kg holds with the 12-bit 3.3 V
-      placeholder ADC). No weight sensor declared by the gantry team (2026-11-11); G5 and G6 need one or another
-      overload detection.
+      through an HX711-class load_amp read on frame channel 0 (brief M4-K3; the firmware's 429497 counts per kg at
+      channel A gain 128, derived at load_amp). No weight sensor declared by the gantry team (2026-11-11); G5 and G6
+      need one or another overload detection.
     default: "tal220b_5kg"
   - name: deflection_target_mode
     dimension: choice
@@ -139,8 +139,11 @@ open_parameters:
     dimension: choice
     owed_by: gantry team
     note: >-
-      STM32 chip: NUCLEO-G474RE (STM32G474RE), gantry team 2026-11-11. firmware.chip still names
-      chips/stm32_placeholder, which stands in for the STM32G474RE until the milestone 4 peripheral smoke test.
+      STM32 chip: the gantry team's board is the NUCLEO-G474RE (STM32G474RE), gantry team 2026-11-11. The owner
+      ruled the STM32 H7 for simulation (2026-12-12, ADR 0019), so firmware.chip names chips/stm32h7 in native and
+      emulated mode alike (round 7 ruling 12): CTL-015 compares the two modes of one design, so the pins, ADC and
+      brownout threshold are the H7's in both. chips/stm32_placeholder stays for the tests that use it; going back
+      to the G474RE is a data change here (firmware.chip and the pin bindings).
     default: "stm32g474re"
   - name: logic_supply
     dimension: choice
@@ -928,10 +931,15 @@ components:
         body: hook
   # REPLACEABLE sourced load cell chain (brief M3-GV, owner decision 4; no weight sensor declared by the gantry team
   # 2026-11-11): a TAL220B 5 kg cell through an HX711-class front end. The cell reads the reaction at the case payload's
-  # fixed joint to the hook (DES-043 senses.joint_reaction, ruling 24). The HX711's 24-bit digital output is not in the
-  # schema (finding), so load_amp states the gain that gives the placeholder chip's 12-bit 3.3 V ADC the firmware's
-  # 600 counts per kg: 1.0 mV/V x 5 V / 5 kg = 1e-3 V/kg, gain = 600 x 3.3 / 4096 / 1e-3 = 483.398 (README); 5.5 kg
-  # reads 3300 counts, full scale 6.83 kg; zero 0 counts (the ideal cell has no offset).
+  # fixed joint to the hook (DES-043 senses.joint_reaction, ruling 24). The HX711 is read on frame channel 0 (brief
+  # M4-K3, frame_devices below; FW-061), no longer through an ADC, so the part's own gain 128 applies and no gain
+  # override is stated. Counts per kg (GANTRY_LOAD_COUNTS_PER_KG): the cell gives 1.0e-3 V/V x 5 V excitation over its
+  # 49.05 N = 5 kg capacity (9.81 m/s**2, the design's gravity) = 1.0e-3 V/kg; the HX711 at channel A gain 128 maps
+  # its full scale 0.5 AVDD / gain = 0.5 x 5 V / 128 = 19.531 mV to 2**23 counts, 429496729.6 counts/V; so 1.0e-3 V/kg
+  # x 429496729.6 counts/V = 429496.73 counts/kg, 429497 in the firmware (0.6 ppm high); zero 0 counts (the ideal cell
+  # has no offset). The overload limit 5.216 kg reads 2240256 counts; the cell's 73.575 N overload limit (7.5 kg)
+  # saturates before the HX711's 19.53 kg full scale. The chip's ADC no longer reads any gantry signal, so no ADC
+  # scale is recomputed for the H7's 16-bit 3.3 V ADC (ruling 12).
   - name: load_cell
     type: load_cell
     part: tal220b_5kg
@@ -944,16 +952,20 @@ components:
     type: load_cell_amplifier
     part: avia_hx711_class
     # The part's bandwidth is ruling 35's 2 Hz placeholder (the HX711 datasheet does not describe its filter).
-    overrides:
-      gain: "483.398"
-
     mechanical:
       - mount: board
         body: trolley
-    signals:
-      - name: load_amp.out
-        pin: out
-        direction: emits
+  # PLACEHOLDER IMU mounting (M4-4, FW-032, FW-060; the gantry team's to confirm, docs/gantry-team-inputs.md): an
+  # LSM6DSO on the hook body, sensing the hook, read on I2C bus 0 (buses below) for the anti-sway policy (FW-033).
+  # Its 0.02 g part mass (a placeholder) is catalog data only: the builder adds no component mass to a body.
+  - name: imu
+    type: serial_imu
+    part: st_lsm6dso
+    mechanical:
+      - mount: body
+        body: hook
+    senses:
+      body: hook
   # PLACEHOLDER lift brake (open parameter power_loss_hold): a spring-applied brake on the lift motor shaft (a motor
   # brake, ruling 23); its coil is on the motor rail, so a power loss or E-stop engages it.
   - name: lift_brake
@@ -1059,76 +1071,84 @@ wiring:
     destination: load_amp.vcc
   - source: logic_psu.gnd
     destination: load_amp.ground
+  - source: logic_psu.v_out
+    destination: imu.vcc
+  - source: logic_psu.gnd
+    destination: imu.ground
   - source: watchdog.contact_out
     destination: lift_brake.vcc
   - source: motor_supply.gnd
     destination: lift_brake.ground
+# The STM32 H7 pins of firmware/board/stm32h7 (chips/stm32h7/README.md, round 7 ruling 12), each mode's bindings in the
+# order of that mode's pins so the native channel is the board layer's: steps PK0 to PK2, direction, enable, heartbeat
+# and brake release PJ0 to PJ7, switches and the E-stop status PF0 to PF6, encoders on TIM2 to TIM4 (PA15 PB3, PA6
+# PA7, PB6 PB7; the target counts each timer on channel A, FW-039), the operator link on USART1 (PA9, PA10).
 pin_bindings:
   - signal: x_driver.step
-    pin: PA0
+    pin: PK0
     mode: pulse_output
   - signal: x_driver.dir
-    pin: PA1
+    pin: PJ0
     mode: digital_output
   - signal: x_driver.enable
-    pin: PA2
+    pin: PJ1
     mode: digital_output
   - signal: y_driver.step
-    pin: PA3
+    pin: PK1
     mode: pulse_output
   - signal: y_driver.dir
-    pin: PA4
+    pin: PJ2
     mode: digital_output
   - signal: y_driver.enable
-    pin: PA5
+    pin: PJ3
     mode: digital_output
   - signal: lift_driver.step
-    pin: PA6
+    pin: PK2
     mode: pulse_output
   - signal: lift_driver.dir
-    pin: PA7
+    pin: PJ4
     mode: digital_output
   - signal: lift_driver.enable
-    pin: PA8
+    pin: PJ5
     mode: digital_output
   - signal: x_min_switch.out
-    pin: PB0
+    pin: PF0
     mode: digital_input
   - signal: x_max_switch.out
-    pin: PB1
+    pin: PF1
     mode: digital_input
   - signal: y_min_switch.out
-    pin: PB2
+    pin: PF2
     mode: digital_input
   - signal: y_max_switch.out
-    pin: PB3
+    pin: PF3
     mode: digital_input
   - signal: lift_min_switch.out
-    pin: PB4
+    pin: PF4
     mode: digital_input
   - signal: lift_max_switch.out
-    pin: PB5
+    pin: PF5
     mode: digital_input
   - signal: x_encoder.channel_a
-    pin: PC0
+    pin: PA15
     mode: counter_input
   - signal: x_encoder.channel_b
-    pin: PC1
+    pin: PB3
     mode: counter_input
   - signal: y_encoder.channel_a
-    pin: PC2
+    pin: PA6
     mode: counter_input
   - signal: y_encoder.channel_b
-    pin: PC3
+    pin: PA7
     mode: counter_input
   - signal: lift_encoder.channel_a
-    pin: PC4
+    pin: PB6
     mode: counter_input
   - signal: lift_encoder.channel_b
-    pin: PC5
+    pin: PB7
     mode: counter_input
   - signal: watchdog.heartbeat
-    pin: PB6
+    pin: PJ6
     mode: digital_output
   - signal: operator_link.uart_tx
     pin: PA9
@@ -1136,15 +1156,34 @@ pin_bindings:
   - signal: operator_link.uart_rx
     pin: PA10
     mode: uart_rx
-  - signal: load_amp.out
-    pin: PA11
-    mode: adc_input
   - signal: estop.status
-    pin: PB7
+    pin: PF6
     mode: digital_input
   - signal: lift_brake.release
-    pin: PB8
+    pin: PJ7
     mode: digital_output
+# I2C1 on PB8 (SCL) and PB9 (SDA) at 400 kHz, board-interface bus 0 (FW-050, FW-051). The IMU at 0x6A (SA0 to ground):
+# Renode's reference platform puts its own LSM6DSO model at 0x6A on i2c1 and the emulated run's start-up script
+# unregisters it (chips/stm32h7/README.md), which frees 0x6A for the I2C target's image slot the smoke run read; the
+# same address in both modes keeps CTL-015's comparison one design.
+buses:
+  - name: sensor_i2c
+    kind: i2c
+    index: 0
+    peripheral: I2C1
+    pins: {scl: PB8, sda: PB9}
+    clock: 400 kHz
+    devices:
+      - component: imu
+        address: 0x6A
+# The HX711 on frame channel 0, PE2 PD_SCK and PE3 DOUT (FW-052), at 80 samples per second (the RATE pin to DVDD, the
+# load cell part's sample_rate): G5 and G6 detect the overload within one 12.5 ms conversion period of the old
+# per-tick ADC reading (FW-061), where 10 samples per second would take up to 100 ms, 5 mm of lift at 0.05 m/s.
+frame_devices:
+  - component: load_amp
+    channel: 0
+    pins: {clock: PE2, data: PE3}
+    data_rate: 80 Hz
 power:
   rails:
     - name: motor_power
@@ -1153,12 +1192,12 @@ power:
       consumers: [x_driver, y_driver, lift_driver, lift_brake]
     - name: logic
       supply: ${logic_supply}
-      consumers: [x_encoder, y_encoder, lift_encoder, load_cell, load_amp]
+      consumers: [x_encoder, y_encoder, lift_encoder, load_cell, load_amp, imu]
   controller_rail: logic
 firmware:
   # Application target mechsim_fw_gantry in the firmware tree (DES-040). Codes: firmware/app/gantry/gantry_config.h.
   path: firmware
-  chip: stm32_placeholder
+  chip: stm32h7
   tick_rate: 1 kHz
   state_codes:
     1: not_homed
@@ -1191,6 +1230,8 @@ firmware:
     4: {name: fault_latched, argument: fault}
     6: {name: motion_start, argument: axis}
     7: {name: motion_end, argument: axis}
+    8: {name: imu_fault, argument: number}
+    9: {name: imu_recovered, argument: none}
 operator_messages:
   - name: target
     label: target (x, y)

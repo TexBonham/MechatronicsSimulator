@@ -3,32 +3,36 @@
 #ifndef MECHSIM_CHANNELS_H
 #define MECHSIM_CHANNELS_H
 
-#define MECHSIM_CH_X_DRIVER_STEP 0 /* pulse_output PA0 */
-#define MECHSIM_CH_X_DRIVER_DIR 0 /* digital_output PA1 */
-#define MECHSIM_CH_X_DRIVER_ENABLE 1 /* digital_output PA2 */
-#define MECHSIM_CH_Y_DRIVER_STEP 1 /* pulse_output PA3 */
-#define MECHSIM_CH_Y_DRIVER_DIR 2 /* digital_output PA4 */
-#define MECHSIM_CH_Y_DRIVER_ENABLE 3 /* digital_output PA5 */
-#define MECHSIM_CH_LIFT_DRIVER_STEP 2 /* pulse_output PA6 */
-#define MECHSIM_CH_LIFT_DRIVER_DIR 4 /* digital_output PA7 */
-#define MECHSIM_CH_LIFT_DRIVER_ENABLE 5 /* digital_output PA8 */
-#define MECHSIM_CH_X_MIN_SWITCH_OUT 0 /* digital_input PB0 */
-#define MECHSIM_CH_X_MAX_SWITCH_OUT 1 /* digital_input PB1 */
-#define MECHSIM_CH_Y_MIN_SWITCH_OUT 2 /* digital_input PB2 */
-#define MECHSIM_CH_Y_MAX_SWITCH_OUT 3 /* digital_input PB3 */
-#define MECHSIM_CH_LIFT_MIN_SWITCH_OUT 4 /* digital_input PB4 */
-#define MECHSIM_CH_LIFT_MAX_SWITCH_OUT 5 /* digital_input PB5 */
-#define MECHSIM_CH_X_ENCODER_CHANNEL_A 0 /* counter_input PC0 */
-#define MECHSIM_CH_X_ENCODER_CHANNEL_B 1 /* counter_input PC1 */
-#define MECHSIM_CH_Y_ENCODER_CHANNEL_A 2 /* counter_input PC2 */
-#define MECHSIM_CH_Y_ENCODER_CHANNEL_B 3 /* counter_input PC3 */
-#define MECHSIM_CH_LIFT_ENCODER_CHANNEL_A 4 /* counter_input PC4 */
-#define MECHSIM_CH_LIFT_ENCODER_CHANNEL_B 5 /* counter_input PC5 */
-#define MECHSIM_CH_WATCHDOG_HEARTBEAT 6 /* digital_output PB6 */
+#define MECHSIM_CH_X_DRIVER_STEP 0 /* pulse_output PK0 */
+#define MECHSIM_CH_X_DRIVER_DIR 0 /* digital_output PJ0 */
+#define MECHSIM_CH_X_DRIVER_ENABLE 1 /* digital_output PJ1 */
+#define MECHSIM_CH_Y_DRIVER_STEP 1 /* pulse_output PK1 */
+#define MECHSIM_CH_Y_DRIVER_DIR 2 /* digital_output PJ2 */
+#define MECHSIM_CH_Y_DRIVER_ENABLE 3 /* digital_output PJ3 */
+#define MECHSIM_CH_LIFT_DRIVER_STEP 2 /* pulse_output PK2 */
+#define MECHSIM_CH_LIFT_DRIVER_DIR 4 /* digital_output PJ4 */
+#define MECHSIM_CH_LIFT_DRIVER_ENABLE 5 /* digital_output PJ5 */
+#define MECHSIM_CH_X_MIN_SWITCH_OUT 0 /* digital_input PF0 */
+#define MECHSIM_CH_X_MAX_SWITCH_OUT 1 /* digital_input PF1 */
+#define MECHSIM_CH_Y_MIN_SWITCH_OUT 2 /* digital_input PF2 */
+#define MECHSIM_CH_Y_MAX_SWITCH_OUT 3 /* digital_input PF3 */
+#define MECHSIM_CH_LIFT_MIN_SWITCH_OUT 4 /* digital_input PF4 */
+#define MECHSIM_CH_LIFT_MAX_SWITCH_OUT 5 /* digital_input PF5 */
+#define MECHSIM_CH_X_ENCODER_CHANNEL_A 0 /* counter_input PA15 */
+#define MECHSIM_CH_X_ENCODER_CHANNEL_B 1 /* counter_input PB3 */
+#define MECHSIM_CH_Y_ENCODER_CHANNEL_A 2 /* counter_input PA6 */
+#define MECHSIM_CH_Y_ENCODER_CHANNEL_B 3 /* counter_input PA7 */
+#define MECHSIM_CH_LIFT_ENCODER_CHANNEL_A 4 /* counter_input PB6 */
+#define MECHSIM_CH_LIFT_ENCODER_CHANNEL_B 5 /* counter_input PB7 */
+#define MECHSIM_CH_WATCHDOG_HEARTBEAT 6 /* digital_output PJ6 */
 #define MECHSIM_CH_OPERATOR_LINK_UART_TX 0 /* uart_tx PA9 */
 #define MECHSIM_CH_OPERATOR_LINK_UART_RX 0 /* uart_rx PA10 */
-#define MECHSIM_CH_LOAD_AMP_OUT 0 /* adc_input PA11 */
-#define MECHSIM_CH_ESTOP_STATUS 6 /* digital_input PB7 */
-#define MECHSIM_CH_LIFT_BRAKE_RELEASE 7 /* digital_output PB8 */
+#define MECHSIM_CH_ESTOP_STATUS 6 /* digital_input PF6 */
+#define MECHSIM_CH_LIFT_BRAKE_RELEASE 7 /* digital_output PJ7 */
+
+/* Bus index and device address or chip select of each bus device; channel of each frame device. */
+#define MECHSIM_CH_IMU_BUS 0 /* i2c sensor_i2c I2C1 PB8 PB9 400000 Hz */
+#define MECHSIM_CH_IMU_ADDRESS 0x6A /* i2c address on sensor_i2c */
+#define MECHSIM_CH_LOAD_AMP_FRAME 0 /* frame PE2 PE3 80 Hz */
 
 #endif /* MECHSIM_CHANNELS_H */

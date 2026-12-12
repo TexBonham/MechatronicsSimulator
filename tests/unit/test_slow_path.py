@@ -175,13 +175,10 @@ def user_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _design(folder: Path) -> Path:
     """The shipped gantry (it has the firmware and chip that record a bound signal) with the ramp and the switch
-    added; the switch's output takes the load amplifier's ADC pin, which this test does not read."""
+    added; the switch's output takes the chip's free ADC pin PC0, which the firmware does not read."""
     data = YAML(typ="safe").load((ROOT / "designs" / "gantry" / "design.yaml").read_text(encoding="utf-8"))
     senses = {"joint": "x_axis"}
     mount = [{"mount": "body", "body": "rail_x"}]
-    for component in data["components"]:
-        if component["name"] == "load_amp":
-            component.pop("signals")
     data["components"] += [
         {"name": "ramp", "type": "test_ramp", "part": "ramp_1", "mechanical": mount, "senses": senses},
         {
@@ -194,9 +191,7 @@ def _design(folder: Path) -> Path:
         },
     ]
     data["wiring"].append({"source": "ramp.out", "destination": "switch.in"})
-    for binding in data["pin_bindings"]:
-        if binding["signal"] == "load_amp.out":
-            binding["signal"] = "switch.out"
+    data["pin_bindings"].append({"signal": "switch.out", "pin": "PC0", "mode": "adc_input"})
     design = folder / "designs" / "gantry" / "design.yaml"
     design.parent.mkdir(parents=True)
     design.write_text(json.dumps(data), encoding="utf-8")

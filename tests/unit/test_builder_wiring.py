@@ -33,7 +33,7 @@ def _chip(design: Design) -> ChipConfig:
 
 
 def _placeholder_chip(drop_pin: str | None = None, drop_mode: tuple[str, str] | None = None) -> dict[str, Chip]:
-    chip = shipped_chips()["stm32_placeholder"].model_copy(deep=True)
+    chip = shipped_chips()["stm32h7"].model_copy(deep=True)
     pins: list[ChipPin] = []
     for pin in chip.pins:
         if pin.name == drop_pin:
@@ -136,11 +136,10 @@ def test_channels_count_per_mode_in_binding_order() -> None:
         "counter_input": 6,
         "uart_tx": 1,
         "uart_rx": 1,
-        "adc_input": 1,
     }
     by_signal = {entry.signal: entry for entry in chip.bindings}
-    assert (by_signal["x_driver.step"].pin, by_signal["x_driver.step"].channel) == ("PA0", 0)
-    assert (by_signal["lift_driver.step"].pin, by_signal["lift_driver.step"].channel) == ("PA6", 2)
+    assert (by_signal["x_driver.step"].pin, by_signal["x_driver.step"].channel) == ("PK0", 0)
+    assert (by_signal["lift_driver.step"].pin, by_signal["lift_driver.step"].channel) == ("PK2", 2)
     assert (by_signal["watchdog.heartbeat"].mode, by_signal["watchdog.heartbeat"].channel) == ("digital_output", 6)
     assert by_signal["x_min_switch.out"].direction == "emits"
     assert by_signal["x_min_switch.out"].port == "out"
@@ -149,10 +148,10 @@ def test_channels_count_per_mode_in_binding_order() -> None:
 @pytest.mark.req("BLD-007")
 def test_chip_configuration_names_the_chip_and_its_status() -> None:
     chip = _chip(gantry())
-    assert chip.name == "stm32_placeholder"
+    assert chip.name == "stm32h7"
     assert chip.placeholder is True
     verified = _placeholder_chip()
-    verified["stm32_placeholder"].status = "verified"
+    verified["stm32h7"].status = "verified"
     built = _build(gantry(), chips=verified).chip
     assert built is not None
     assert built.placeholder is False
@@ -166,11 +165,11 @@ def test_channels_header_defines_every_bound_signal() -> None:
     assert "#ifndef MECHSIM_CHANNELS_H\n#define MECHSIM_CHANNELS_H\n" in header
     assert header.endswith("#endif /* MECHSIM_CHANNELS_H */\n")
     defines = [line for line in header.splitlines() if line.startswith("#define MECHSIM_CH_")]
-    assert len(defines) == len(chip.bindings)
-    assert "#define MECHSIM_CH_X_DRIVER_STEP 0 /* pulse_output PA0 */" in defines
+    assert len(defines) == len(chip.bindings) + 3
+    assert "#define MECHSIM_CH_X_DRIVER_STEP 0 /* pulse_output PK0 */" in defines
     assert "#define MECHSIM_CH_OPERATOR_LINK_UART_TX 0 /* uart_tx PA9 */" in defines
     assert "#define MECHSIM_CH_OPERATOR_LINK_UART_RX 0 /* uart_rx PA10 */" in defines
-    assert "#define MECHSIM_CH_WATCHDOG_HEARTBEAT 6 /* digital_output PB6 */" in defines
+    assert "#define MECHSIM_CH_WATCHDOG_HEARTBEAT 6 /* digital_output PJ6 */" in defines
 
 
 def test_wiring_and_chip_share_one_binding_table() -> None:
@@ -185,7 +184,7 @@ def test_open_chip_is_pending() -> None:
     result = _build(Design.model_validate(data))
     assert result.chip is None
     assert "firmware.chip" in result.pending
-    assert len(result.wiring.bindings) == 27
+    assert len(result.wiring.bindings) == 26
 
 
 @pytest.mark.req("BLD-023")
@@ -198,9 +197,9 @@ def test_signal_with_no_pin_fails_naming_the_signal() -> None:
 
 def test_pin_bound_twice_fails() -> None:
     design = gantry()
-    design.pin_bindings[1].pin = "PA0"
+    design.pin_bindings[1].pin = "PK0"
     failures = _failures(design)
-    assert any("MCU pin 'PA0' is bound twice" in failure for failure in failures)
+    assert any("MCU pin 'PK0' is bound twice" in failure for failure in failures)
 
 
 def test_signal_bound_twice_fails() -> None:
@@ -236,7 +235,7 @@ def test_chip_pin_lacking_the_bound_mode_fails() -> None:
 
 def test_unknown_chip_fails() -> None:
     failures = _failures(gantry(), chips={})
-    assert any("chip 'stm32_placeholder'" in failure for failure in failures)
+    assert any("chip 'stm32h7'" in failure for failure in failures)
 
 
 def test_signals_sharing_a_macro_name_fail() -> None:
@@ -278,7 +277,7 @@ def test_rail_with_open_supply_keeps_declared_consumers_pending() -> None:
     logic = next(rail for rail in result.wiring.rails if rail.name == "logic")
     assert logic.supply is None
     assert logic.derived is None
-    assert logic.consumers == ("x_encoder", "y_encoder", "lift_encoder", "load_cell", "load_amp")
+    assert logic.consumers == ("x_encoder", "y_encoder", "lift_encoder", "load_cell", "load_amp", "imu")
     assert "power.rails[1].supply" in result.pending
 
 

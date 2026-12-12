@@ -14,6 +14,8 @@ from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from mechsim.builder.build import build
+from mechsim.builder.result import BuildError
+from mechsim.builder.wiring import channels_header
 from mechsim.design.chip import BUS_MODES, Chip, load_chip, validate_chip_file
 from mechsim.design.schema import Design, design_materials
 from mechsim.library.registry import Registry, default_registry
@@ -104,9 +106,55 @@ def serial_imu(name: str, data: dict[str, Any]) -> dict[str, Any]:
     return {"name": name, "type": "serial_imu", "part": "st_lsm6dso", "senses": {"body": data["bodies"][-1]["name"]}}
 
 
+# The gantry's pins on the placeholder chip before brief M4-K3 moved it onto the H7 (ruling 12), by signal.
+PLACEHOLDER_PINS = {
+    "x_driver.step": "PA0",
+    "x_driver.dir": "PA1",
+    "x_driver.enable": "PA2",
+    "y_driver.step": "PA3",
+    "y_driver.dir": "PA4",
+    "y_driver.enable": "PA5",
+    "lift_driver.step": "PA6",
+    "lift_driver.dir": "PA7",
+    "lift_driver.enable": "PA8",
+    "x_min_switch.out": "PB0",
+    "x_max_switch.out": "PB1",
+    "y_min_switch.out": "PB2",
+    "y_max_switch.out": "PB3",
+    "lift_min_switch.out": "PB4",
+    "lift_max_switch.out": "PB5",
+    "x_encoder.channel_a": "PC0",
+    "x_encoder.channel_b": "PC1",
+    "y_encoder.channel_a": "PC2",
+    "y_encoder.channel_b": "PC3",
+    "lift_encoder.channel_a": "PC4",
+    "lift_encoder.channel_b": "PC5",
+    "watchdog.heartbeat": "PB6",
+    "operator_link.uart_tx": "PA9",
+    "operator_link.uart_rx": "PA10",
+    "estop.status": "PB7",
+    "lift_brake.release": "PB8",
+}
+
+
+def placeholder_gantry() -> dict[str, Any]:
+    """The gantry on the placeholder chip without its IMU, bus or frame device: the fixture bindings are added to."""
+    data = copy.deepcopy(_raw(GANTRY))
+    data.pop("buses")
+    data.pop("frame_devices")
+    data["components"] = [component for component in data["components"] if component["name"] != "imu"]
+    data["wiring"] = [item for item in data["wiring"] if not item["destination"].startswith("imu.")]
+    for rail in data["power"]["rails"]:
+        rail["consumers"] = [name for name in rail["consumers"] if name != "imu"]
+    data["firmware"]["chip"] = CHIP_NAME
+    for binding in data["pin_bindings"]:
+        binding["pin"] = PLACEHOLDER_PINS[binding["signal"]]
+    return data
+
+
 def bus_design() -> dict[str, Any]:
     """The gantry with two serial IMUs, an I2C bus, an SPI bus and its HX711 on frame channel 0."""
-    data = copy.deepcopy(_raw(GANTRY))
+    data = placeholder_gantry()
     for name in ("imu", "imu_spi"):
         data["components"].append(serial_imu(name, data))
     data["buses"] = [i2c_bus(), spi_bus()]
@@ -317,6 +365,8 @@ def _built(data: dict[str, Any], path: Path) -> dict[str, str]:
 @pytest.mark.parametrize("path", [GANTRY, PENDULUM], ids=["gantry", "pendulum"])
 def test_a_design_without_buses_builds_the_same_neutral_model_and_pin_table(path: Path) -> None:
     data = copy.deepcopy(_raw(path))
+    if path == GANTRY:
+        data = placeholder_gantry()
     assert "buses" not in data
     assert "frame_devices" not in data
     shipped = _built(data, path)
@@ -619,3 +669,65 @@ def test_a_serial_imu_senses_the_body_it_rides() -> None:
     data = bus_design()
     data["components"][-1]["senses"] = {"joint": data["joints"][0]["name"]}
     rejected(data, f"components[{len(data['components']) - 1}].senses")
+
+
+# ===== Channel header (BLD-043) ==============================================
+
+
+def _header(data: dict[str, Any]) -> str:
+    """The generator alone on a design validated against the test chip (the shipped gantry's build: FW-031)."""
+    return channels_header(accepted(data), [])
+
+
+@pytest.mark.req("BLD-043")
+def test_the_channel_header_names_each_bus_device_and_frame_device() -> None:
+    lines = _header(bus_design()).splitlines()
+    title = "/* Bus index and device address or chip select of each bus device; channel of each frame device. */"
+    serial = lines[lines.index(title) + 1 :]
+    assert serial[:5] == [
+        "#define MECHSIM_CH_IMU_BUS 0 /* i2c imu_bus I2C1 PB9 PB10 400000 Hz */",
+        "#define MECHSIM_CH_IMU_ADDRESS 0x6A /* i2c address on imu_bus */",
+        "#define MECHSIM_CH_IMU_SPI_BUS 1 /* spi spi_bus SPI2 PC6 PC7 PC8 1000000 Hz */",
+        "#define MECHSIM_CH_IMU_SPI_CHIP_SELECT 0 /* spi chip select PC9 on spi_bus */",
+        "#define MECHSIM_CH_LOAD_AMP_FRAME 0 /* frame PD0 PD1 80 Hz */",
+    ]
+    assert serial[5:] == ["", "#endif /* MECHSIM_CHANNELS_H */"]
+
+
+@pytest.mark.req("BLD-043")
+def test_a_fractional_rate_and_a_two_digit_address_are_written_exactly() -> None:
+    data = bus_design()
+    data["buses"][0]["clock"] = "100.5 kHz"
+    data["buses"][0]["devices"][0]["address"] = 0x0B
+    header = _header(data)
+    assert "#define MECHSIM_CH_IMU_BUS 0 /* i2c imu_bus I2C1 PB9 PB10 100500 Hz */" in header
+    assert "#define MECHSIM_CH_IMU_ADDRESS 0x0B /* i2c address on imu_bus */" in header
+    data["buses"][0]["clock"] = "400000.5 Hz"
+    assert "I2C1 PB9 PB10 400000.5 Hz */" in _header(data)
+    data["frame_devices"][0]["data_rate"] = "10 Hz"
+    data["frame_devices"][0]["component"] = "load_amp"
+    assert "#define MECHSIM_CH_LOAD_AMP_FRAME 0 /* frame PD0 PD1 10 Hz */" in _header(data)
+
+
+@pytest.mark.req("BLD-043")
+def test_a_design_without_buses_gets_no_serial_block() -> None:
+    header = _header(placeholder_gantry())
+    assert "Bus index and device address" not in header
+    assert "_BUS " not in header
+    assert "_FRAME " not in header
+
+
+@pytest.mark.req("BLD-043")
+def test_a_bus_macro_a_signal_already_spells_fails_the_build() -> None:
+    data = bus_design()
+    for component in data["components"]:
+        if component["name"] == "load_amp":
+            component["signals"] = [{"name": "load_amp.frame", "pin": "out", "direction": "emits"}]
+    data["pin_bindings"].append({"signal": "load_amp.frame", "pin": "PA11", "mode": "adc_input"})
+    design = accepted(data)
+    with pytest.raises(BuildError) as raised:
+        build(design, default_registry(), design_materials(design), chips=context()["chips"], rigid_members=True)
+    assert any(
+        "'load_amp.frame' and the binding 'frame PD0 PD1 80 Hz' share the macro MECHSIM_CH_LOAD_AMP_FRAME" in failure
+        for failure in raised.value.failures
+    )

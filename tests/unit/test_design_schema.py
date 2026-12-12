@@ -1121,8 +1121,8 @@ def test_binding_of_unknown_signal_rejected() -> None:
 @pytest.mark.req("DES-005")
 def test_duplicate_mcu_pin_rejected() -> None:
     data = gantry()
-    data["pin_bindings"][1]["pin"] = "PA0"
-    rejected(data, "MCU pin 'PA0' is bound more than once, first at pin_bindings[0]")
+    data["pin_bindings"][1]["pin"] = "PK0"
+    rejected(data, "MCU pin 'PK0' is bound more than once, first at pin_bindings[0]")
 
 
 @pytest.mark.req("DES-005")
@@ -1176,7 +1176,8 @@ def test_every_gantry_signal_bound_exactly_once() -> None:
     design = accepted(gantry())
     bound = sorted(binding.signal for binding in design.pin_bindings)
     assert bound == sorted(design.signal_names())
-    assert len(bound) == 27  # 24 plus load_amp.out, estop.status, lift_brake.release (M2-X1)
+    # 24 plus estop.status, lift_brake.release (M2-X1); load_amp is a frame device, the IMU a bus device (M4-K3)
+    assert len(bound) == 26
 
 
 # ===== Power ===========================================================
@@ -1249,7 +1250,7 @@ def test_gantry_firmware_is_data() -> None:
     design = accepted(gantry())
     assert design.firmware is not None
     assert design.firmware.path == "firmware"
-    assert design.firmware.chip == "stm32_placeholder"
+    assert design.firmware.chip == "stm32h7"
 
 
 @pytest.mark.req("DES-040")
@@ -1340,7 +1341,7 @@ def bus_registry(directory: Path) -> Registry:
 def test_gantry_wiring_connects_supply_safety_drivers_and_motors() -> None:
     design = accepted(gantry())
     pairs = [(item.source, item.destination) for item in design.wiring]
-    assert len(pairs) == 28
+    assert len(pairs) == 30
     assert ("motor_supply.v_out", "estop.contact_in") in pairs
     assert ("estop.contact_out", "watchdog.contact_in") in pairs
     for axis in ("x", "y", "lift"):
@@ -1359,7 +1360,7 @@ def test_gantry_heartbeat_is_a_digital_output_pin_bound_to_the_watchdog() -> Non
     design = accepted(gantry())
     bindings = {binding.signal: binding for binding in design.pin_bindings}
     assert bindings["watchdog.heartbeat"].mode == "digital_output"
-    assert bindings["watchdog.heartbeat"].pin == "PB6"
+    assert bindings["watchdog.heartbeat"].pin == "PJ6"
     assert "heartbeat_wiring" not in [parameter.name for parameter in design.open_parameters]
 
 
@@ -1423,14 +1424,14 @@ def test_signal_port_wired_twice_rejected() -> None:
     data = gantry()
     data["wiring"].append(wire("x_driver.coil_a", "y_motor.coil_b"))
     del data["wiring"][12]
-    rejected(data, "signal port 'x_driver.coil_a' is connected more than once (wiring[9], wiring[27])")
+    rejected(data, "signal port 'x_driver.coil_a' is connected more than once (wiring[9], wiring[29])")
 
 
 @pytest.mark.req("DES-041")
 def test_signal_port_driven_by_controller_and_wire_rejected() -> None:
     data = gantry()
     data["wiring"].append(wire("watchdog.tripped", "x_driver.step"))
-    rejected(data, "signal port 'x_driver.step' is connected more than once (signal 'x_driver.step', wiring[28])")
+    rejected(data, "signal port 'x_driver.step' is connected more than once (signal 'x_driver.step', wiring[30])")
 
 
 @pytest.mark.req("DES-041")
@@ -1445,7 +1446,7 @@ def test_power_ports_may_be_shared() -> None:
 def test_duplicate_wire_rejected() -> None:
     data = gantry()
     data["wiring"].append(wire("motor_supply.v_out", "estop.contact_in"))
-    rejected(data, "wiring[28]: duplicate wire 'motor_supply.v_out' to 'estop.contact_in'")
+    rejected(data, "wiring[30]: duplicate wire 'motor_supply.v_out' to 'estop.contact_in'")
 
 
 @pytest.mark.req("DES-041")
@@ -1769,7 +1770,7 @@ def test_contact_unknown_key_rejected(where: str) -> None:
 @pytest.mark.req("DES-029")
 def test_every_gantry_binding_uses_a_pin_and_mode_of_its_chip() -> None:
     design = accepted(gantry())
-    modes = shipped_chips()["stm32_placeholder"].pin_modes()
+    modes = shipped_chips()["stm32h7"].pin_modes()
     for binding in design.pin_bindings:
         assert binding.mode in modes[binding.pin]
 
@@ -1792,7 +1793,7 @@ def test_gantry_pin_table_uses_the_runtime_mode_names() -> None:
 def test_binding_to_pin_missing_from_chip_rejected() -> None:
     data = gantry()
     data["pin_bindings"][0]["pin"] = "PD0"
-    rejected(data, "pin_bindings[0].pin: chip 'stm32_placeholder' has no pin 'PD0'")
+    rejected(data, "pin_bindings[0].pin: chip 'stm32h7' has no pin 'PD0'")
 
 
 @pytest.mark.req("DES-029")
@@ -1803,7 +1804,7 @@ def test_binding_in_mode_the_chip_pin_lacks_rejected(index: int, mode: str) -> N
     data = gantry()
     data["pin_bindings"][index]["mode"] = mode
     pin = data["pin_bindings"][index]["pin"]
-    rejected(data, f"pin_bindings[{index}].mode: chip 'stm32_placeholder' pin '{pin}' does not support mode '{mode}'")
+    rejected(data, f"pin_bindings[{index}].mode: chip 'stm32h7' pin '{pin}' does not support mode '{mode}'")
 
 
 @pytest.mark.req("DES-029")
@@ -1825,7 +1826,7 @@ def test_open_chip_skips_the_pin_map_check() -> None:
 def test_chips_from_context_replace_the_shipped_set() -> None:
     chip = Chip.model_validate(
         {
-            "name": "stm32_placeholder",
+            "name": "stm32h7",
             "family": "STM32",
             "status": "placeholder",
             "platform_description": "placeholder",
@@ -1837,9 +1838,9 @@ def test_chips_from_context_replace_the_shipped_set() -> None:
             "pins": [{"name": "PA0", "modes": ["digital_output"]}],
         }
     )
-    with pytest.raises(ValidationError, match="chip 'stm32_placeholder' has no pin 'PB6'"):
-        Design.model_validate(gantry(), context={"chips": {"stm32_placeholder": chip}})
-    with pytest.raises(ValidationError, match="unknown chip 'stm32_placeholder'"):
+    with pytest.raises(ValidationError, match="chip 'stm32h7' has no pin 'PJ6'"):
+        Design.model_validate(gantry(), context={"chips": {"stm32h7": chip}})
+    with pytest.raises(ValidationError, match="unknown chip 'stm32h7'"):
         Design.model_validate(gantry(), context={"chips": {}})
 
 

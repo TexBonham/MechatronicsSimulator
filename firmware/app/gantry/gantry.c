@@ -4,6 +4,7 @@
  */
 #include "mechsim_board.h"
 #include "gantry_config.h"
+#include "imu.h"
 
 #if !defined(__STDC_VERSION__) || (__STDC_VERSION__ != 201112L)
 #error "firmware application code is C11 (FW-001)"
@@ -33,8 +34,11 @@
 #if (GANTRY_HEARTBEAT_PERIOD_TICKS < 1) || (GANTRY_OVERLOAD_TICKS < 1) || (GANTRY_ENCODER_MISMATCH_UM < 0)
 #error "gantry heartbeat, overload filter and encoder threshold out of range"
 #endif
-#if (GANTRY_CH_LOAD_ADC < 0) || (GANTRY_CH_LOAD_ADC >= MECHSIM_ADC_COUNT)
-#error "GANTRY_CH_LOAD_ADC is not an ADC channel"
+#if (GANTRY_FRAME_LOAD < 0) || (GANTRY_FRAME_LOAD >= MECHSIM_FRAME_COUNT)
+#error "GANTRY_FRAME_LOAD is not a frame channel"
+#endif
+#if (GANTRY_LOAD_FRAME_SELECT < 25) || (GANTRY_LOAD_FRAME_SELECT > 27)
+#error "GANTRY_LOAD_FRAME_SELECT is not 25, 26 or 27"
 #endif
 #if (GANTRY_CH_ESTOP_STATUS_IN < 0) || (GANTRY_CH_ESTOP_STATUS_IN >= MECHSIM_DIGITAL_IN_COUNT)
 #error "GANTRY_CH_ESTOP_STATUS_IN is not a digital input"
@@ -110,6 +114,7 @@ typedef struct gantry_app {
     uint32_t event_head;
     uint32_t event_count;
     uint32_t brake_released_ticks;
+    gantry_imu imu;
 } gantry_app;
 
 static gantry_app g_app;
@@ -1002,13 +1007,34 @@ static void accumulate_encoders(const mechsim_board_inputs *inputs)
     }
 }
 
-static void read_sensors(const mechsim_board_inputs *inputs)
+/* FW-061: the overload flag follows the last conversion read; a ready conversion is read at once (FW-018, FW-019). */
+static void read_load(const mechsim_board_inputs *inputs, mechsim_board_outputs *outputs)
 {
-    int64_t load_counts = (int64_t)inputs->adc_sample[GANTRY_CH_LOAD_ADC] - (int64_t)GANTRY_LOAD_ZERO_COUNTS;
-    g_app.overloaded = 0u;
-    if ((load_counts * 1000) > ((int64_t)GANTRY_OVERLOAD_LIMIT_MILLIKG * (int64_t)GANTRY_LOAD_COUNTS_PER_KG)) {
-        g_app.overloaded = 1u;
+    if (inputs->frame_read_done[GANTRY_FRAME_LOAD] != 0u) {
+        int64_t load_counts = (int64_t)inputs->frame_value[GANTRY_FRAME_LOAD] - (int64_t)GANTRY_LOAD_ZERO_COUNTS;
+        g_app.overloaded = 0u;
+        if ((load_counts * 1000) > ((int64_t)GANTRY_OVERLOAD_LIMIT_MILLIKG * (int64_t)GANTRY_LOAD_COUNTS_PER_KG)) {
+            g_app.overloaded = 1u;
+        }
     }
+    if (inputs->frame_ready[GANTRY_FRAME_LOAD] != 0u) {
+        outputs->frame_read[GANTRY_FRAME_LOAD] = (uint8_t)GANTRY_LOAD_FRAME_SELECT;
+    }
+}
+
+static void read_imu(const mechsim_board_inputs *inputs)
+{
+    gantry_imu_events events = gantry_imu_receive(&g_app.imu, inputs);
+    uint32_t index;
+    for (index = 0u; index < (uint32_t)events.count; index = index + 1u) {
+        log_event(events.code[index], events.arg[index]);
+    }
+}
+
+static void read_sensors(const mechsim_board_inputs *inputs, mechsim_board_outputs *outputs)
+{
+    read_load(inputs, outputs);
+    read_imu(inputs);
     g_app.rail_live = 0u;
     if (inputs->digital_in[GANTRY_CH_ESTOP_STATUS_IN] == MECHSIM_LEVEL_HIGH) {
         g_app.rail_live = 1u;
@@ -1048,6 +1074,10 @@ static void clear_outputs(mechsim_board_outputs *outputs)
     }
     outputs->uart_tx_count = 0u;
     outputs->event_count = 0u;
+    outputs->bus_request_count = 0u;
+    for (index = 0u; index < (uint32_t)MECHSIM_FRAME_COUNT; index = index + 1u) {
+        outputs->frame_read[index] = 0u;
+    }
 }
 
 static void write_axis(mechsim_board_outputs *outputs, uint32_t index, uint32_t step_ch, uint32_t dir_ch, uint32_t en_ch)
@@ -1149,6 +1179,7 @@ void mechsim_app_init(void)
     for (index = 0u; index < GANTRY_AXIS_COUNT; index = index + 1u) {
         g_app.axis[index].direction_level = GANTRY_DIR_NEGATIVE_LEVEL;
     }
+    gantry_imu_init(&g_app.imu);
 }
 
 void mechsim_app_tick(const mechsim_board_inputs *inputs, mechsim_board_outputs *outputs)
@@ -1160,7 +1191,7 @@ void mechsim_app_tick(const mechsim_board_inputs *inputs, mechsim_board_outputs 
     }
     clear_outputs(outputs);
     accumulate_encoders(inputs);
-    read_sensors(inputs);
+    read_sensors(inputs, outputs);
     start_queued_target();
     receive_bytes(inputs);
     supervise_estop();
@@ -1188,6 +1219,7 @@ void mechsim_app_tick(const mechsim_board_inputs *inputs, mechsim_board_outputs 
     write_axis(outputs, GANTRY_AXIS_LIFT, MECHSIM_CH_LIFT_DRIVER_STEP, MECHSIM_CH_LIFT_DRIVER_DIR,
         MECHSIM_CH_LIFT_DRIVER_ENABLE);
     write_brake(outputs);
+    gantry_imu_request(&g_app.imu, outputs);
     drain_queues(outputs);
     update_heartbeat();
     if (g_app.state == GANTRY_STATE_FAULT) {

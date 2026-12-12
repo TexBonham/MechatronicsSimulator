@@ -186,7 +186,12 @@ def test_approximations_reach_the_report_the_score_and_the_suite_text(tmp_path: 
     lines = result.report.approximations
     assert len(lines) > 0
     assert lines[0] == "physics adapter: native"
-    assert result.score.approximations == lines
+    # The score adds the signal layer's recorded notes after the report's (SCO-013): on the gantry the HX711 frame
+    # device's settling note (round 7 ruling 6, brief M4-K3).
+    layer = result.score.approximations[len(lines) :]
+    assert result.score.approximations[: len(lines)] == lines
+    assert len(layer) == 1
+    assert layer[0].startswith("signals: load_amp (avia_hx711_class): the settling after a gain or channel change")
     text = report_text(SuiteScore("G3", result.score.design, (result.score,)))
     for line in lines:
         assert f"  approximation: {line}\n" in text

@@ -29,6 +29,8 @@ target_compile_definitions(mechsim_fw_gantry_scale
 mechsim_fw_add_test(test_gantry mechsim_fw_gantry)
 mechsim_fw_add_test(test_gantry_variant mechsim_fw_gantry_variant)
 mechsim_fw_add_test(test_gantry_scale mechsim_fw_gantry_scale)
+mechsim_fw_add_test(test_gantry_sensors mechsim_fw_gantry)
+target_include_directories(test_gantry_sensors PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_variant PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_scale PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)

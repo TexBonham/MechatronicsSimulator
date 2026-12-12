@@ -152,15 +152,17 @@ def test_a_brake_off_a_revolute_shaft_joint_is_a_wiring_error(built: object) -> 
 def test_load_cell_reads_its_payload_and_the_amplifier_the_chip_adc(built: object) -> None:
     model = built.physics  # type: ignore[attr-defined]
     places, _ = core_wiring.joint_places(model)
-    chip = shipped_chips()["stm32_placeholder"]
+    chip = shipped_chips()["stm32h7"]
     cell = core_wiring.component_parameters(_instances(built)["load_cell"], places, model, ["payload"], chip)  # type: ignore[arg-type]
     assert cell["payload"] == 0
     design = {item.name: item for item in built.design.components}  # type: ignore[attr-defined]
     assert cell["capacity"] == pytest.approx(default_registry().part(design["load_cell"].part).values["capacity"])
     amp = core_wiring.component_parameters(_instances(built)["load_amp"], places, model, ["payload"], chip)  # type: ignore[arg-type]
-    # The design's gain (README: the firmware's 600 counts per kg on the chip's 12-bit, 3.3 V ADC), read from the data.
-    gain = float(design["load_amp"].overrides["gain"])
-    assert (amp["adc_bits"], amp["adc_reference"], amp["gain"]) == (12, pytest.approx(3.3), pytest.approx(gain))
+    # The part's own gain: the design overrides none since the HX711 is read on its frame channel (M4-K3); the
+    # analog output still meets the chip's ADC, the H7's 16-bit 3.3 V one, though no pin reads it.
+    assert "gain" not in design["load_amp"].overrides
+    gain = default_registry().part(design["load_amp"].part).values["gain"]
+    assert (amp["adc_bits"], amp["adc_reference"], amp["gain"]) == (16, pytest.approx(3.3), pytest.approx(gain))
     original: Any = _instances(built)["load_cell"]
     reaction = original.model_copy(
         update={"senses": original.senses.model_copy(update={"joint_reaction": "hook_swing"})}

@@ -69,7 +69,7 @@ endif()
 
 mechsim_fw_add_app(mechsim_fw_app)
 
-set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c)
+set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c ${MECHSIM_FW_APP_ROOT}/gantry/imu.c)
 mechsim_fw_add_app(mechsim_fw_gantry ${MECHSIM_FW_GANTRY_SOURCES})
 
 if(MECHSIM_FW_BUILD_TESTS)

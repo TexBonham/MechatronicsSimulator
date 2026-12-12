@@ -180,10 +180,15 @@ ratio 1.107 is rail_y's safety factor's 24.02 -> 21.64 (1.110) of brief M4-X1a (
 
 Load cell chain. TAL220B 5 kg (1.0 mV/V rated output, 5 V excitation, ultimate overload 150 percent = 73.575 N)
 through an HX711-class front end (gain 128 or 64, 10 or 80 SPS; RATE high, 80 SPS, is chosen for the overload
-detection's latency). The cell gives 1.0e-3 x 5 V / 5 kg = 1e-3 V/kg; the firmware's 600 counts per kg on the
-placeholder chip's 12-bit, 3.3 V ADC needs a gain of 600 x 3.3 / 4096 / 1e-3 = 483.398 (5.5 kg reads 3300 counts, full
-scale 4096 / 600 = 6.83 kg), zero 0 counts. The HX711's own 24-bit digital path (where its gain of 128 would apply) is
-not in the schema, a finding. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
+detection's latency). The cell gives 1.0e-3 x 5 V / 5 kg = 1e-3 V/kg. Since brief M4-K3 the firmware reads the HX711's
+24-bit word on frame channel 0 at channel A gain 128 (FW-061): 2^23 counts over 0.5 x 5 V / 128, so 429497 counts per
+kg (5.5 kg reads 2362234 counts; the cell's 7.5 kg overload limit saturates before the converter's 19.5 kg), zero 0
+counts; before it, the design's gain 483.398 gave 600 counts per kg on the placeholder chip's 12-bit ADC. The converter
+samples the filtered input again at its own 80 conversions per second and the word arrives the tick after the
+conversion is ready, so the detection below can take up to 12.5 ms + 1 ms more (FW-061): 125.3 ms worst case, 1.253 cm,
+21.25 cm against the 21.1 cm bound. The run on brief M4-K3's design (before item 5) stopped the lift at 210.16 mm at
+12.097 s, 1.10 mm and 11 ms later than the baseline's 209.06 mm at 12.086 s, inside the bound; the worst case above
+is for item 5's regeneration to rule on. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
 ms), the front end's first-order rise from the rated 4.536 kg reading to the 5.216 kg limit after the step to 5.5 kg
 (tau = 1 / (2 pi 2 Hz) = 79.6 ms; the HX711 datasheet does not describe its digital filter, so 2 Hz stays ruling 35's
 placeholder; its 50 ms settling at 80 SPS is from power-up, reset or a channel or gain change, not a step response),
