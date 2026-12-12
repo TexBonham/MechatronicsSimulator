@@ -19,7 +19,14 @@ passes every decision 0 criterion and a 64.5 s gantry run gives 64500 ticks exac
 round on resume (7f1c8c9; re-review: accept): the five stock sensors on `i2c1` unregistered by the start-up script (a repl
 cannot remove them; R2's script must do the same) (they blocked 0x10, 0x1E, 0x48, 0x5D,
 0x6A), a separate UART overrun flag, boundary tests for the tick and burst flags, transaction framing in the I2C
-model, eight minors. Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
+model, eight minors. R2 (`wip/07-r2`, 384K, cap at 136 calls): Part A b6832a4 (measured on the pinned release: `run_for(1 ms)` 1.4 to 2.0 ms
+wall, socket calls 25 to 120 microseconds, a full gantry tick 3.2 to 3.8 ms, the quantum without effect; G1 to G4
+emulated predicted at 7.5 to 12.5 minutes against the 60-minute job, so no batching lever; the licence record (MIT,
+Antmicro), the client vendored, the include rule) and Part B 851c285 (the runtime's lifecycle, start-up script with the
+seed first, load checks, lockstep, the time, startup and one-tick checks, board flags, freeze, reset, brownout;
+CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, `m4-r2b.md`): the client's failure modes
+(ruling 19), the pin map with a callback barrier, buses and frames, wiring and CTL-022. For the owner: ADR 0019
+decision 6's measured row (proposed by R2). Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
 a burst of at least 40 kHz, margin 75 microseconds at 64 kHz; the reviewer confirms the writer); the copied MIT
 platform file's notice at the licence gate; no SVD vendored (none ships with Renode, the one found has no licence
 notice) against the root "Chip" row. For the owner: the
@@ -335,6 +342,7 @@ Briefs of record in `docs/briefs/round-07/`.
 | 16 | K3: with the load amplifier on an 80 Hz HX711 frame channel, G6's worst-case stop distance derives to 21.25 cm against its 21.1 cm bound (measured 210.16 mm, passing) | The bound stays (no bound is loosened without the owner); the case's note and README record the measured value, the worst case, and the options: a wider bound from the new derivation, or a faster load path | planned default; for the owner and the gantry team |
 | 17 | E12b2 changed three rules of the tier's active-set loop, written in the spec: a revisited set closes a cycle (a rope chain cycled through three sets to the cap); an empty set is the smooth step (factoring zero rows was undefined behaviour); a step whose smooth class changed takes the start rule's `a` (counted in `StepHealth::class_changes`; with the carried `a` the default chain's drop rose 0.19 of E_0) | As written, reviewed with E12b2's group | planned default; for the owner |
 | 18 | ADR 0019 decision 6: R2 measures first and the owner sets the CI job limit from it | R2 continues whatever the prediction; if G1 to G4 emulated would exceed 60 minutes, its report says by how much and which batching lever closes it | planned default |
+| 19 | R2: the pinned External Control socket client calls `exit(EXIT_FAILURE)` on a socket error, blocks forever on a clean close and sends without `MSG_NOSIGNAL`, so a lost Renode kills or hangs the host process (invariant 7); options: patch the client, or a helper process per run | Patch the vendored client locally, minimally (an error return, receive timeouts, `MSG_NOSIGNAL`), the patch file and each change listed beside the licence record; each failure mode tested as a `ControllerError` (R2b) | planned default; the owner confirms the deviation from ADR 0019 decision 5 (vendored unchanged) at the gate |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 

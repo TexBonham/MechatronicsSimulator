@@ -50,3 +50,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b2 review: accept with fixes; blocker, the oblique rope transition | Fable review | 249K | 33 calls |
 | 2026-12-12 | E12b2 invariant audit: two minors | invariant-auditor (Sonnet) | 64K | 12 calls |
 | 2026-12-12 | E12b2 fix brief (`round-07/m4-e12b2-fix.md`) | inline | ~12K | fresh writer |
+| 2026-12-12 | R2 Renode runtime Parts A and B (`m4-r2.md`; b6832a4, 851c285) | module-writer | 384K | 130 calls; cap, handoff; ~50 min waiting on the build lock |
+| 2026-12-12 | R2b brief (`round-07/m4-r2b.md`) | inline | ~10K | fresh writer |
