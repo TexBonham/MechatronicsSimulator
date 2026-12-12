@@ -37,6 +37,12 @@ cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minor
 (fails with fix round 3's re-read removed: -1.405e-2 N), the minors; re-review fresh and narrow (107K, cap 20): accept, each
 major shown to fail on a mutant. Landing 2 (`wip/07-land2` f37391a = landing 1 + E12b): CI green on all nine jobs, merged.
 E12b2 (`m4-e12b2.md`, `wip/07-e12b2` from landing 2) in flight; then E12c.
+K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
+the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
+change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036
+converted. K1, K2, K2b in group review (Fable, `review-m4-k1-k2.md`; Sonnet audit beside it). K3 (`m4-k3.md`,
+`wip/07-k3` = K2 head + R1b) in flight: the gantry on the H7 (ruling 12), the IMU on I2C, the load amplifier on an
+HX711 frame channel, the two drivers, one baseline regeneration.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
@@ -281,6 +287,7 @@ Briefs of record in `docs/briefs/round-07/`.
 | 9 | K2: devices latch their register image and execute transactions on controller-tick boundaries | Exact when the signal layer runs at the controller rate; coarser when faster: stated in the SIG row, with one approximation line in the run's report when the layer's rate exceeds the controller's on a design with a bound bus | planned default |
 | 10 | Plan: K1 to K3 reviewed as one group; K2 needed a handoff (K2b) and K3 and R1b both build on the 3.0 header | K1, K2 and K2b reviewed as one group when K2b ends, then landed; K3 and R1b reviewed with each other after them. The 3.0 header (05a7c2c) goes to the owner with that review | planned default |
 | 11 | R1b: the target cannot report a broken output contract (ADR 0018's sizes); native ends the run (CTL-025) | K2b adds `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` 0x20 to the debug block's flags; R1b's board layer sets it; R2 ends the run on any nonzero board flag | planned default |
+| 12 | R3 runs G1 to G4 emulated on the H7 with the same design and firmware (CTL-015); the gantry design names `chips/stm32_placeholder` (the G474RE stand-in) | The gantry design's `firmware.chip` becomes `chips/stm32h7` in both modes (K3), its pins moved per R1b's table; `stm32_part`'s note records the owner's H7 ruling and that the team's board is the NUCLEO-G474RE; going back is a data change | planned default; flagged to the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
