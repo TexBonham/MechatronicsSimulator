@@ -243,27 +243,32 @@ TEST_CASE("generalized_alpha: the scheme fields are refused by name when inconsi
     CHECK_THROWS_AS(GeneralizedAlpha(bad_step), InvalidConfigError);
 }
 
-TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by name until E12b", "[ENG-055]") {
-    SECTION("contact pair") {
+TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused until E12b2",
+          "[ENG-055]") {
+    // Brief M4-E12b lifts the refusals of contact pairs, joint limits, the screw lock row and joint friction (the
+    // coupled solve, test_generalized_alpha_unilateral.cpp); ropes, efficiency below one and carried joints stay
+    // refused by name (brief E12b2).
+    SECTION("contact pair, joint limit and joint friction are carried") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d(0.0, 0.0, -standard_gravity);
         model.bodies.push_back(mechsim::engine::test::free_body(
             "ball", 1.0, mechsim::engine::test::solid_sphere_inertia(1.0, 0.05)));
-        MultibodyProvider provider(model);
+        MultibodyProvider ball(model);
         ContactModel contacts;
-        mechsim::engine::Geometry ball = mechsim::engine::test::geometry("sphere", 0);
-        ball.radius = 0.05;
-        contacts.geometries = {ball, mechsim::engine::test::floor_plane()};
-        provider.set_contact_model(contacts);
-        expect_refusal(provider, "contact pair of geometry 0 (body 0) and geometry 1 (body -1)");
+        mechsim::engine::Geometry sphere = mechsim::engine::test::geometry("sphere", 0);
+        sphere.radius = 0.05;
+        contacts.geometries = {sphere, mechsim::engine::test::floor_plane()};
+        ball.set_contact_model(contacts);
+        CHECK(ball.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), ball));
+        MultibodyModel limited = oscillator(1.0, 100.0, 0.0);
+        limited.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
+        limited.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, 0.5);
+        const MultibodyProvider joint(limited);
+        CHECK(joint.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), joint));
     }
-    SECTION("joint limit") {
-        MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-        model.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "joint limit (lower) of body 0: mass");
-    }
-    SECTION("screw lock row and efficiency below one") {
+    SECTION("screw lock row carried, efficiency below one refused") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d::Zero();
         Body shaft;
@@ -287,9 +292,12 @@ TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by 
         screw.self_locking = true;
         model.transmissions.push_back(screw);
         MultibodyProvider provider(model);
-        expect_refusal(provider, "self-locking lock row of transmission 0");
-        CHECK(provider.unilateral_elements().size() == 2);
-        CHECK(provider.unilateral_elements()[1].find("efficiency loss of transmission 0") != std::string::npos);
+        expect_refusal(provider, "efficiency loss of transmission 0");
+        CHECK(provider.unilateral_elements().size() == 1);
+        model.transmissions[0].efficiency = 1.0;
+        model.transmissions[0].back_efficiency = 1.0;
+        const MultibodyProvider lossless(model);
+        CHECK(lossless.unilateral_elements().empty());
     }
     SECTION("transmission efficiency below one") {
         MultibodyModel model;
@@ -337,16 +345,6 @@ TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by 
         const MultibodyProvider uncarried(plain.model);
         CHECK(uncarried.unilateral_elements().empty());
     }
-    SECTION("joint friction (stick-slip at the slip speed)") {
-        MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-        model.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, 0.5);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "joint friction of body 0: mass");
-        expect_configuration_refusal(provider, "joint friction of body 0: mass");
-        model.bodies[0].joint.friction = Eigen::VectorXd::Zero(1);
-        const MultibodyProvider frictionless(model);
-        CHECK(frictionless.unilateral_elements().empty());
-    }
 }
 
 TEST_CASE("generalized_alpha: the configuration path with the model refuses an element there; the default tier takes it",
@@ -354,10 +352,9 @@ TEST_CASE("generalized_alpha: the configuration path with the model refuses an e
     // Finding 4b of brief M4-E12a2: an element the model holds at configuration is refused by
     // make_integrator(config, provider) before any step; one that appears mid-run (a rope's model change) is
     // refused by the step's own check, as before (the section "rope" above).
-    MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-    model.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
-    const MultibodyProvider limited(model);
-    expect_configuration_refusal(limited, "joint limit (lower) of body 0: mass");
+    const mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
+    const MultibodyProvider limited(rope.model);
+    expect_configuration_refusal(limited, "rope 0");
     const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, limited);
     CHECK(dynamic_cast<SemiImplicitEuler*>(euler.get()) != nullptr);
     const MultibodyProvider smooth(oscillator(1.0, 100.0, 0.0));
