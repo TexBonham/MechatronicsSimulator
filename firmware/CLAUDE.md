@@ -45,7 +45,7 @@ Header v3.0 (ADR 0018, FW-040): fixed sizes (fw.md Open parameters); outputs zer
 |---|---|
 | `host` | Host C compiler, tests on, `build/host`; each app also gets a SHARED `<app>_native` target (native runtime loads it) |
 | `arm-none-eabi` | `cmake/arm-none-eabi.cmake`; libraries only, generic `-mcpu=cortex-m4 -mthumb` (`MECHSIM_FW_CPU_FLAGS`) |
-| `stm32h7` | Inherits `arm-none-eabi`; Cortex-M7 `-mfpu=fpv5-d16 -mfloat-abi=hard`, `MECHSIM_FW_BOARD=stm32h7`: `build/stm32h7/<app>.elf` and `<app>.map` per app |
+| `stm32h7` | Inherits `arm-none-eabi`; Cortex-M7 `-mfpu=fpv5-d16 -mfloat-abi=hard`, `-O2 -g` (`RelWithDebInfo`, no `NDEBUG`; round 7 ruling 14), `MECHSIM_FW_BOARD=stm32h7`: `build/stm32h7/<app>.elf` and `<app>.map` per app |
 
 Gantry controller: state machine NOT_HOMED, HOMING, READY, MOVING, FAULT; homes X, Y and the lift to the min switches;
 per-axis Q16 trapezoid with end-of-travel slow zones; ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open
