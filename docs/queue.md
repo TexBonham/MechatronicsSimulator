@@ -50,7 +50,13 @@ is usable, counts checked and named), the frame word through the amplifier's gai
 11 clocks, seeds per window, CTRL3_C reset 0x04, the selection 25 sourced); unit and invariant 5233 passed; re-review
 (fresh, 138K): accept. Landing 3 (`wip/07-land3` e05fd99 = round head + the K group) does not build the H7
 image: R1's `board_blocks.h` still declares the blocks the 3.0 header now declares; R1b removes them, so R1b lands
-with the K group (ruling 10 amended: R1b reviewed alone, now, `review-m4-r1b.md`; K3 reviewed alone after it); K3 holds its baseline
+with the K group (ruling 10 amended: R1b reviewed alone, now, `review-m4-r1b.md`; K3 reviewed alone after it);
+R1b review (Fable, 179K): accept with fixes; blocker: the preset-built image runs every tick over e = T/10
+(9493 cycles against 6400; the writer's probe was built at -O2); majors: the contract-error flag (ruling 11), a bus
+timeout ending an emulated run (ruling 15), and for R2 and the owner: emulated bus timing is the board layer's service
+speed, not the SCL clock (Renode completes at the register write), so CTL-015 agrees with native only where native
+replies at k + 1 within the window (the gantry's one 14-byte read at 400 kHz does). R1c (fresh, `m4-r1c.md`,
+`wip/07-r1c` = landing 3 + R1b) in flight; landing 3 becomes R1c's head. K3 holds its baseline
 regeneration until K2c merges. For the owner from the review: the 3.0 header's bus and frame half matches ADR 0018
 field for field; its block half states what no ADR does (debug-block fields beyond ADR 0019's list, magics and
 layout version, a Cortex-M fault record (CFSR, HFSR, MMFAR, BFAR, stacked PC, LR, xPSR) in the general interface, the
@@ -304,6 +310,8 @@ Briefs of record in `docs/briefs/round-07/`.
 | 11 | R1b: the target cannot report a broken output contract (ADR 0018's sizes); native ends the run (CTL-025) | K2b adds `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` 0x20 to the debug block's flags; R1b's board layer sets it; R2 ends the run on any nonzero board flag | planned default |
 | 12 | R3 runs G1 to G4 emulated on the H7 with the same design and firmware (CTL-015); the gantry design names `chips/stm32_placeholder` (the G474RE stand-in) | The gantry design's `firmware.chip` becomes `chips/stm32h7` in both modes (K3), its pins moved per R1b's table; `stm32_part`'s note records the owner's H7 ruling and that the team's board is the NUCLEO-G474RE; going back is a data change | planned default; flagged to the owner |
 | 13 | Review of K1, K2, K2b: a `frame_read` on a channel the design does not bind is ignored with no answer; the frame fields carry no status | The run ends naming the channel (invariant 7), as a request to an unbound bus index answers ERROR (SIG-042) | planned default |
+| 14 | R1b review: the `stm32h7` preset compiles unoptimised; with 3.0's larger structs the tick takes 9493 cycles against the 6400-cycle bound | The preset builds at `-O2 -g` (FW-008 fixes the warning flags, not optimisation) and the zero fill is word-wise (R1c); probes of record use the preset's flags | planned default |
+| 15 | R1b review: an I2C timeout sets `PERIPHERAL_TIMEOUT`, which ends an emulated run, while native answers ERROR to a stuck bus and continues | A bus timeout answers ERROR and resets the controller with no board flag, in both modes alike (R1c) | planned default |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 
