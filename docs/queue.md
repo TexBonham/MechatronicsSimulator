@@ -111,6 +111,11 @@ equal on every dataset with noise on; the digest's bus and frame fields (ruling 
 and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
 run-twice counts asserted within five sigma; minors. Re-review (fresh, 109K): accept. Landing 4 (`wip/07-land4` e2c76ef = round head +
 K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI running.
+K4 (`m4-k4.md`, `wip/07-k4` from landing 4) in flight: the anti-sway policy, predicted first (saturated rate feedback
+acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
+0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
+Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
+scratchpad); cleaned to 25 GB.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
