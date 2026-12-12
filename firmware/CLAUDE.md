@@ -22,7 +22,7 @@ Real firmware, the controller itself (Decisions log rows 3, 4; R-02). Rules per 
 | `app/gantry/gantry.c` | Gantry controller G1 to G14, library `mechsim_fw_gantry`; the simulator builds app target `mechsim_fw_<design name>` (DES-040). Status line `status <state> <fault>` (codes named in the design's `firmware.state_codes`/`fault_codes`, DES-045) |
 | `app/gantry/channels.h` | The builder's generated header for `designs/gantry` (`MECHSIM_CH_<SIGNAL>`, per mode in pin-table order); `tests/unit/test_fw_channels.py` asserts it equals the builder output (FW-031). Encoders: A + B edge counts per axis |
 | `app/gantry/gantry_config.h` | Placeholder parameters (`#ifndef`, overridable), state/fault/event/command codes; values in fw.md Open parameters. `GANTRY_CH_*` are channels the design does not bind yet (load ADC 0, E-stop status in 6, brake out 7), each commented with the generated name the integration wave aliases |
-| `board/<chip>/` | Vendor HAL; STM32 part not set (gantry team) |
+| `board/<chip>/` | Vendor HAL and board layers; `board/stm32h7/`: the H7 layer for emulated mode (ADR 0019; FW-034 to FW-039), `board_blocks.h` (constant and debug blocks, timing), `board_core.c` (portable, host-tested by `test_board_stm32h7`), `board.c`, `startup.c`, `stm32h7.ld`, `board.cmake`, `vendor/` (CMSIS, Apache-2.0); pins in `chips/stm32h7/README.md` |
 | `tests/` | Catch2 via `core/cmake/Catch2.cmake`; `test_fw_reference`, `test_fw_variant` (READY after 1, 250 Hz); `test_gantry` and `test_gantry_variant` (queue policies, 500 Hz, 64-byte TX queue) over the plant in `test_gantry_plant.cpp` (included, not compiled alone: X, Y, lift; frame-side encoders with `stalled`/`slip_permille`, `load_adc`, `rail_live`, per-axis switch overrides); include-check fixtures |
 
 ## Contracts
@@ -44,7 +44,8 @@ Header v2.2, fixed sizes (fw.md Open parameters); field units and semantics are 
 | Preset (run from `firmware/`) | Notes |
 |---|---|
 | `host` | Host C compiler, tests on, `build/host`; each app also gets a SHARED `<app>_native` target (native runtime loads it) |
-| `arm-none-eabi` | `cmake/arm-none-eabi.cmake`; `-mcpu=cortex-m4 -mthumb` placeholder, chip not set |
+| `arm-none-eabi` | `cmake/arm-none-eabi.cmake`; libraries only, generic `-mcpu=cortex-m4 -mthumb` (`MECHSIM_FW_CPU_FLAGS`) |
+| `stm32h7` | Inherits `arm-none-eabi`; Cortex-M7 `-mfpu=fpv5-d16 -mfloat-abi=hard`, `MECHSIM_FW_BOARD=stm32h7`: `build/stm32h7/<app>.elf` and `<app>.map` per app |
 
 Gantry controller: state machine NOT_HOMED, HOMING, READY, MOVING, FAULT; homes X, Y and the lift to the min switches;
 per-axis Q16 trapezoid with end-of-travel slow zones; ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open

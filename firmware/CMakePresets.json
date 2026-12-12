@@ -25,11 +25,20 @@
         },
         {
             "name": "arm-none-eabi",
-            "displayName": "Cortex-M target build (placeholder core, chip not set)",
+            "displayName": "Cortex-M target build, libraries only (generic Cortex-M4 core)",
             "inherits": "base",
             "toolchainFile": "${sourceDir}/cmake/arm-none-eabi.cmake",
             "cacheVariables": {
                 "MECHSIM_FW_BUILD_TESTS": "OFF"
+            }
+        },
+        {
+            "name": "stm32h7",
+            "displayName": "STM32 H7 target image for emulated mode on Renode's reference platform (ADR 0019)",
+            "inherits": "arm-none-eabi",
+            "cacheVariables": {
+                "MECHSIM_FW_BOARD": "stm32h7",
+                "MECHSIM_FW_CPU_FLAGS": "-mcpu=cortex-m7 -mthumb -mfpu=fpv5-d16 -mfloat-abi=hard"
             }
         }
     ],
@@ -42,6 +51,11 @@
         {
             "name": "arm-none-eabi",
             "configurePreset": "arm-none-eabi",
+            "jobs": 2
+        },
+        {
+            "name": "stm32h7",
+            "configurePreset": "stm32h7",
             "jobs": 2
         }
     ],
