@@ -96,25 +96,28 @@ default, `generalized_alpha`) and `StepConfig::rho_inf` (unset or 0.5 with `gene
 any value with `backward_euler`, is `InvalidConfigError` naming `rho_inf`). A model with an element the tier does not
 carry yet is `InvalidConfigError` naming the element (invariant 7, never a silent fallback): at configuration through
 `make_integrator(config, provider)` for the elements the model holds then, and at every step for elements that appear
-mid-run (a model change). The elements, until E12b: the unilateral ones (contact pairs, joint limits, the screw lock
-row, ropes, transmission efficiency below one); carried joints (ENG-052: the lag check and the momentum form are
-backward Euler's, to be re-derived for the tier, ADR 0017 Consequences); joint friction (ENG-014); and air drag (ENG-053, "air drag of" the body or rope; a later brief carries it). Joint friction
-classified in the ADR's terms: below the slip speed the regularised law is a linear damper F / v_s in D (smooth,
-dissipative); above it a force of constant magnitude F against the motion (smooth, but the frozen-rate form puts
-F / abs(v_n) in D, which is not its Jacobian), and the switch between the two at v_s, with the reversal through it,
-is a stick-slip transition, unilateral in kind; it goes to E12b with the transitions, refused by name until then.
-Free joints (brief M4-E12a2): the tier moves configurations by `DynamicsProvider::integrate_positions_on_tier`, defaulted
-to `integrate_positions`; `MultibodyProvider` overrides it for Free joints with the exponential map on SE(3) of the
-body twist increment xi = (omega, v) dt: R_n exp(omega^ dt), p_n + R_n V(omega dt) v dt, V(phi) = I + (1 - cos a) / a^2
-phi^ + (a - sin a) / a^3 phi^2 (a = abs(phi)), for the predictor and for the beta h^2 da correction; exact for a
-constant body twist. Below a = 1e-2 the coefficients are their series through a^4 (first dropped terms a^6 / 40320 and
-a^6 / 362880, at most 2.5e-17, under double rounding; the closed forms there lose about eps / a^2 to cancellation).
+mid-run (a model change). The elements still refused after brief M4-E12b (they go to brief E12b2): ropes (taut-set
+transitions), transmission efficiency below one (E10's loss torque) and carried joints (ENG-052: the lag check and the
+momentum form are backward Euler's, to be re-derived for the tier, ADR 0017 Consequences); the refusal names the
+element and E12b2. Air drag (ENG-053, "air drag of" the body or rope) is refused by name too; a later brief carries it. Contact, joint limits, the screw lock row, joint friction (ENG-014: the frozen-rate damper, a
+stick-slip transition in kind) and contact friction are carried by E12b (Unilateral elements below).
+Free joints (briefs M4-E12a2, M4-E12b-fix): the tier carries each Free joint's linear velocity in the step frame, the
+body frame at t_n, for the whole step (derivation in `integrator.hpp`): w = B v, B = blkdiag(I, E), E = R_n^T R(q) (the
+angular block stays in body rates); M_w = B M B^T, rows G B^T, F_w = B [(f - c) + M z] with z = (0, omega_b x v_b), the
+transport term the step frame removes, at the start state too (the start rule's a_0); the predictor, residual, S and
+the coupled solve run on w; the configuration takes one update from q_n with the step's whole tangent increment Delta:
+R = R_n exp(Delta_ang^), p = p_n + R_n Delta_lin (`DynamicsProvider::step_frame_positions`, after `integrate_positions`
+for every other coordinate); at the end v = B_e^T w and the carried a = B_e^T (a_n + da), B_e at the end rotation, so
+the stored a of a Free joint is the body components of the inertial acceleration v_b' + omega_b x v_b. This replaces
+E12a2's `integrate_positions_on_tier` (the SE(3) exponential of the body twist increment, with V(phi)) and the E12b
+row transport: in the step frame the straight-line update is exact and no transport is left. A model without a Free
+joint steps bit-identically to E12b (`step_frame` empty).
 Every other joint, Spherical included, takes `integrate_positions`, exact for its constant velocity. The default
 tier's Free update is ENG-011's (brief M4-E15): the velocity solve in the start frame, then the com velocity carried
 to the end frame by exp(-omega^ h) and the com moved by h R_{n+1} v_c,{n+1}, so a spinning free body keeps its speed
 to round-off (before the brief the explicit bias -omega x v grew it by sqrt(1 + (omega h)^2) per step, the G16
-light-payload anomaly: 29 to 2e7 m/s in 1.6 s at 411 rad/s and 10 substeps). On the tier the same body's speed changes
-by 1 - x^2 / 18 + N x^4 / 4 after N steps (x = omega h; oracle 14). On the tier, under force inside the coupled
+light-payload anomaly: 29 to 2e7 m/s in 1.6 s at 411 rad/s and 10 substeps). On the tier the same body's speed is
+constant to rounding in the step frame (oracle 14; before brief E12b-fix 1 - x^2 / 18 + N x^4 / 4 after N steps, x = omega h). On the tier, under force inside the coupled
 solve, a Free body's linear velocity mixes frames within a step (the E12b review, round 6 ruling 35: a resting sphere
 spinning at 50 rad/s gains h omega g t / 6 = 0.0245 m/s in 0.3 s, the rolling sphere runs 1.5 to 14.5 percent fast, a
 tumbling box gains 1.2e-5 of its energy in free flight); brief E12b-fix carries the Free joint's linear velocity in
@@ -129,12 +132,12 @@ provider and add defaulted virtuals); briefs M4-E15 and M4-E15b change the defau
 purpose (ENG-011): `semi_implicit_euler.cpp` leaves `DynamicsTerms::transport` out of its solve (empty, so the
 arithmetic is unchanged, unless a Free body moves) and `integrate_positions` moves a Free com along R_{n+1} for any
 rotation; that rule reaches every caller of `integrate_positions`: the position projection, the static start and the
-tier's start drift rate (`generalized_alpha.cpp`) as well as the tier's `integrate_positions_on_tier`, which
-overrides the Free coordinates afterwards; a Free body with omega exactly 0 moves bit-identically to before; oracle 9
+tier's start drift rate (`generalized_alpha.cpp`) as well as the tier's predictor and update, whose
+`step_frame_positions` overrides the Free coordinates afterwards (from q_n, brief M4-E12b-fix); a Free body with omega exactly 0 moves bit-identically to before; oracle 9
 compares the configuration path with direct construction; the suite's baseline archives are byte-identical on CI.
 The parent commit's state-stream hash in oracle 9 is not reproducible from the repository and is not relied on.
-Not yet on the tier (E12b): the unilateral elements, carried joints and joint friction above; `record_multipliers`
-zeroes the limit, lock and loss impulses; a force jump leaves v short for good by (1 - gamma) h times the
+Not yet on the tier (E12b2): ropes, efficiency below one and carried joints above; `record_multipliers` zeroes the
+loss impulses (the limit and lock impulses and the contact outputs come from the coupled solve, E12b); a force jump leaves v short for good by (1 - gamma) h times the
 acceleration jump (the scheme's, not a defect: with alpha_m = 0 the first step after the jump solves a_{n+1} = a_n +
 da with the new force, and v_{n+1} = v_n + h a_n + gamma h da takes the jump da with weight gamma h where the exact
 velocity takes it over the full h when the jump is at the step's start; later steps carry the correct acceleration,
@@ -169,13 +172,98 @@ engine's:
 | 10 | Refusals: rho_inf 0.4 on the tier, rho_inf on the default, each element the tier does not carry yet (the unilateral kinds, a carried joint, joint friction), at configuration (`make_integrator(config, provider)`) and per step | `InvalidConfigError` naming the field or element | | |
 | 11 | Determinism, two runs of oracle 5's fixture over 10 s | bit-identical | | |
 | 12 | Model changes with `a` carried: a released point row (dropped multiplier; the step's energy jump m g^2 h^2 (gamma^2 / 2 - beta) within 1e-9 of m g^2 h^2, then no rise); a stiffness change on a cantilever (energy less the change's work (k' - k) q^2 / 2 never above E_0 by 1e-9 of E_0) | as stated | | |
-| 13 | Free body (1 kg sphere, no gravity) spinning at 10 rad/s about z and moving at 1 m/s along body x, 1 s: position against the straight line p_0 + T R_0 v_b0, at h = 1, 0.5, 0.25, 0.125 ms | error ratio per halving 4 within 10 percent; at 1 ms at most 1.05 times the derived leading error u omega^2 h^2 T sqrt((5 omega T / 24)^2 + (7 / 36)^2) = 2.092e-4 m (derivation in the test); rotation exp(omega T) to 1e-9 rad | | 5.244e-5, 1.311e-5, 3.278e-6 m at 0.5, 0.25, 0.125 ms and 2.097e-4 m at 1 ms (0.2 percent above the leading term); ratios 3.9989, 3.9994, 3.9997. Before the fix (first-order translation): 5.21e-3 m at 1 ms, ratios about 2 (reviewer's probe) |
-| 14 | The same body's speed after 1 s at 1 ms, the tier against the default tier | tier: abs(v_N) / abs(v_0) - 1 within 5 percent of -x^2 / 18 + N x^4 / 4 = -3.06e-6 (x = omega h); default: (1 + x^2)^(N / 2) - 1 within 1 percent (0.0513) | | tier -3.06e-6 against -3.06e-6; default +0.05127 against +0.05127 |
-| 15 | Oracle 4 with the bob on a Free joint held by the point row, 100 periods | period and amplitude 1e-4 each (as the planar bob); rise at most (omega h)^2 = 9.80e-6 of the swing energy, omega^2 = m g L / (I_c + m L^2); over 100 periods at most twice the first 10; drift below 1e-6 m | | period +1.223e-6, amplitude -6.42e-7; no rise over 100 periods; drift 0. Before the fix: +1.99e-3 of the swing after 20 periods at 1 ms, rising |
+| 13 | Free body (1 kg sphere, no gravity) spinning at 10 rad/s about z and moving at 1 m/s along body x, 1 s, at h = 1, 0.5, 0.25, 0.125 ms; and a torque-free asymmetric body (I = diag(1, 2, 3) 1e-2 kg m^2, omega_0 (0.7, 1.5, -0.4) rad/s, 1 m/s), 2 s | sphere: position on the straight line p_0 + T R_0 v_b0 to 1e-12 m (exact in the step frame, brief M4-E12b-fix), rotation exp(omega T) to 1e-9 rad; asymmetric body: self-convergence of R(T) 4 within 10 percent, its position straight to 1e-12 m | | sphere 5.5e-14 to 3.2e-13 m; asymmetric 3.9981, 3.9990, line 4.3e-13 m. Before the step frame (body-twist SE(3) form): 2.097e-4 m at 1 ms, ratios 3.9989, 3.9994, 3.9997; before E12a2: 5.21e-3 m |
+| 14 | The same body's speed after 1 s at 1 ms, the tier against the default tier | tier: abs(v_N) / abs(v_0) - 1 within 1e-12 (B orthogonal, w constant); default: (1 + x^2)^(N / 2) - 1 within 1 percent (0.0513) | | tier -1.6e-14 (before the step frame -3.06e-6); default +0.05127 |
+| 15 | Oracle 4 with the bob on a Free joint held by the point row, 100 periods | period and amplitude 1e-4 each (as the planar bob); rise at most (omega h)^2 = 9.80e-6 of the swing energy, omega^2 = m g L / (I_c + m L^2); over 100 periods at most twice the first 10; drift below 1e-6 m | | period +1.2416e-6, amplitude -6.518e-7 (before the step frame +1.223e-6, -6.42e-7; the planar bob's ADR values 1.24e-6, -6.5e-7); no rise; drift 0 |
 | 16 | Spherical pendulum, tri-axial bob (I = diag(1, 2, 3) 1e-2 kg m^2, com 1 m below), 3D start, 2 s at h = 1, 0.5, 0.25, 0.125 ms | self-convergence ratios 4 within 5 percent | | 3.9952, 3.9976 |
 | 17 | Evaluations per step (cost; wall time is printed, never asserted) | default tier 1, tier 2, exactly, over 100 steps | 2 | 1 and 2 |
 | 18 | Restarts: a repeated step against a foreign state (one with the last bit of t changed; one with v changed by 1e-12) | `StepHealth::scheme_restarts` 0 on the repeat, 1 on each foreign state; the first step's start not counted | | |
 
+
+### Unilateral elements (brief M4-E12b)
+
+Rule as built (ADR 0017, Unilateral elements and Coupled solve; derivation above `GeneralizedAlpha::factor` in
+`generalized_alpha.cpp`). Classes: the smooth class is `evaluate` without contact and without joint friction
+(`DynamicsProvider::evaluate_smooth`, and the predictor's `evaluate_forces`); the unilateral rows
+(`UnilateralRows`, `MultibodyProvider::unilateral_rows`) are each joint limit (rigid, row s e_k, target -max(gap, 0) / h,
+gap at the start), each lock row of the start evaluate (rigid, target 0; two-sided when bilateral), each joint friction
+DOF (damper c = F / max(abs(v_n), v_s), two-sided), each contact point penetrating at the start (normal row n^T G, law
+lambda = w K_n (d - h u) - w C_n u with the damper only when the start force lambda_start = max(w (K_n d - C_n n . u_n), 0)
+is positive; two tangent rows with the damper mu lambda_start / max(abs(u_t,n), v_s) when lambda_start > 0) and each
+further point the trial end configuration penetrates (spring alone, start depth d_end + G displacement on the end's
+row). Each row's law is c y + u = b over the step's impulse y and end rate u = G v_{n+1}; dv = M(q_n)^-1 G^T y never
+enters `a`. Contact friction uses lambda_start, the point's start-state normal force: it fixes the damper before the
+solve, so the system stays linear in (da, y); the end force would make friction a product of unknowns. Positions:
+backward Euler q_n + h v_{n+1} along every active row (contact normals and their two tangent rows, joint friction,
+limits, lock rows) through the mass-metric projection P = W (G W)^+ G, W = M^-1 G^T, Newmark's plus h dv across them
+(brief M4-E12b-fix, item 2). ADR 0017 amendment (Coupled solve row, for the owner): "P is the mass-metric projection
+onto the rows of the whole active set, friction rows included: along every active row the position is backward Euler's
+q_n + h v_{n+1}." Why: where an impulse holds a rate, Newmark's position still took the smooth acceleration's h^2 terms,
+a drift of -h a / 2 per step against the held rate (-2.45e-3 m in 1 s under joint friction, -1.60e-3 m for a box held
+on a slope). Energy: a position that follows the end velocity along a dissipative row cannot gain energy there (the
+row's work on h u_{n+1} is -h c y^2 / h for a damper, none for a rigid row at its target). Order: none is claimed along
+an active row (backward Euler there, as on the default tier); a step with no active row is E12a's smooth step. Free
+joints: all rows are in the step frame (end-pose points G(q_end) B(q_end)^T, start-pose rows G(q_n), B = I there), and
+a point's start depth d_end + G displacement uses the same step-frame increment. Reviewer's note for the owner,
+beside the amendment: friction rows are always active, so a joint or contact with friction is first order in position
+for the whole run on the tier. For E12b2: rows are G B^T, the stored `a` is in the step frame (B_e^T at the end), and a
+rope's tension on a light body held by contact is the bias case below. Bias at the coupled end state (brief
+M4-E12b-fix2, derivation in `integrator.hpp`): on a step whose accepted set has an active row, the smooth forces are
+evaluated once more at the accepted pass's end state and the coupled system solved once more with the same set, the
+forces linearised about that state (K and D terms shifted to it); the bias c is the force that changes (linear dampers
+cancel against D). Two solves, not iterated; a step with no active row is untouched. After the correction the set is read again as in
+the active-set loop (brief M4-E12b-fix3): a one-sided row whose corrected impulse is negative leaves, a violated
+candidate joins, and a changed set continues the loop within the same cap, each later pass corrected; the two-cycle
+history restarts at the correction (brief M4-E12b-fix5): the uncorrected passes' sets are not compared with the
+corrected ones, so a corrected re-read that drops the row joined in the last pass continues the loop instead of holding
+that row on its spring alone, and `StepHealth::unilateral_corrected_passes` counts the passes taken after the
+correction (included in `unilateral_passes`); the correction
+reuses its pass's factors (W, P, the LU and the Schur complement's decomposition), only the smooth right-hand side is
+new, so the result equals E12b-fix2's bit for bit where the set holds. Cost: one force evaluation, one back-substitution
+and one candidate read more on a step with an active row.
+Active set: pass 0 is E12a's smooth step; each pass reads candidates at the start and at the current end; a one-sided
+row stays while y >= 0 and joins when b - u > 0 at the current end; two equal consecutive sets accept (an empty first
+set: E12a's step bit for bit); a set equal to the one before the last (a two-cycle) holds the changed rows with their
+spring alone for the rest of the step (`StepHealth::unilateral_two_cycles`); `MultibodyConfig::iteration_cap` (50)
+coupled passes, then `SolverNonConvergenceError` naming the changed rows, state unchanged. A rigid row's coordinate and
+rate are set to the values its law gives exactly (the limit landing on its bound). A contact point is the same point
+within a step when it is on the same geometry pair within the reach of the moving geometry's earlier point in its body
+frame: 0.05 times the diagonal of the geometry's bounding box in its own frame (a tenth of its half diagonal; 8.66 mm
+for a sphere of radius 0.05 m, 11.4 mm for U19's plate). A choice between two limits, not derived: the reach must
+exceed the distance a point travels on its body within one step (u h for a point rolling or sliding at u: 1 mm at
+1 m/s and 1 ms), so that a contact stays one row across the passes, and stay below the spacing of the points of one
+manifold (a box's points are at least its shortest edge apart: 40 mm on U19's plate, a cube's side against 0.087 of
+it), so that two corners do not take one row; within one read a key goes to one point only (`tier_key`). A point whose body-frame position moves farther within one step (a sphere rolling
+faster than reach / (h r): 173 rad/s for r 0.05 m at 1 ms) becomes two rows for that step: the start row with its
+spring and damper and the trial end's row with its spring alone, so that step carries the contact's spring twice and
+its damper once (test: a sphere rolling at 10 m/s). Outputs: `record_unilateral` publishes the limit and lock impulses and `outputs().contacts` (the end-state
+forces y / h of the accepted pass, depth at the end); `StepHealth::scheme_restarts` sums over `step()`'s passes. Still
+refused (E12b2): ropes, efficiency below one, carried joints.
+
+Unilateral oracles (`core/engine/tests/test_generalized_alpha_unilateral.cpp`; proposed, T4, owner confirms at the gate;
+U10 and U18 on round 6 rulings 38 and 39, owner 2026-12-12):
+
+| # | Oracle | Tolerance | ADR | Engine |
+|---|---|---|---|---|
+| U1 | Limit landing, 1 cm drop onto a lower limit | q >= bound always, q == bound and v <= 0 from the landing step, final q = v = 0 exactly; limit force m g 1e-9 | as tolerance | landing at step 45 (free fall 45.2), exact; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U2 | Soft drop 1 cm, x_c 1, 10, 100, damping ratio 0 and 0.5, 2 s | rise of T + V_g + V_c at most 1e-9 of m g H | 1.1e-15 | 0 in all six; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U3 | Rest on soft contact: one coordinate; incline 30 degrees held by a horizontal spring, static and filtered start | one coordinate: speed 1e-12 h g (the brief's exact 0 is not met: rounding of K_n d* against m g), load 1e-12; incline: 1e-10 h g static, 1e-4 h g filtered, load 1e-6 | 0 and 1.000000; 3.3e-13 and 1.4e-5 h g | 3.0e-14 h g, 1.6e-14; 7.0e-14 and 2.2e-6 h g, load 5.8e-7; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U4 | Two-body drop, x_s 0.1, 10, 100, x_c 1, 100, 1 s | rise at most 1e-9 of 2 m g H; split control not built (no seam in a few lines) | 0 (split 3.0e3) | 0 in all six; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U5 | No active element (ball in free flight, joint inside its limits) | bit-identical to the model without the elements | | bit-identical; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U6 | Rigid pendulum with limits outside the swing, 20 periods | bit-identical to the unlimited run (the brief's 1e-12) | | bit-identical; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U7 | Friction: launched block (joint F 2 N, contact mu 0.5), creep, slope slide 30 degrees mu 0.3; held by friction (joint F 10 N under 5 N, 1 s; a box on 20 degrees, mu 0.5, Free and Prismatic joint, 1 s) | stop in [x_0 - v_s^2 / (2 a), x_0 + h v_0 / 2 + v_s^2 / a], no reversal, kinetic energy non-increasing; creep v_s L / F 1e-9 and its displacement the sum of h v to 1e-12 m; held: displacement the sum of h v to 1e-12 m, creep v_s L / F (joint) and v_s tan a / mu (box) 1e-9; slope g (sin a - mu cos a) 1 percent | | joint 0.250494 m, contact 0.204367 m; creep exact, displacement exact; held: joint 4.99995e-5 m both, box 6.8e-16 m apart (Free), 0 (Prismatic), creep 1.5e-11 and 0 (before the fix: -2.450e-3 m and -1.60e-3 m against the sums of h v); slope -0.15 percent; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U8 | Self-locking screw (the round 5 fixture with efficiency 1: below one is refused until E12b2), hold 2 s and lift 0.5 s, both tiers | hold: theta and omega exactly 0, row torque n m g 1e-6; lift within 0.5 percent of alpha t^2 / 2 (backward Euler high by 1 / N) | | hold exact on both; lift default +2.0e-3, tier +8.1e-9; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U9 | Active set: ball at zero depth pushed by m g; a constructed two-cycle; the cap | settles, at most 3 passes at rest; two-cycle: one held row, 2 passes; cap error names the row, state unchanged | | 1 pass at rest; as asserted; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U10 | Face manifold, guide fixture (carrier plus spherical joint), flush start, mu 0.5, 4.536, 0.5, 0.05 kg, 2 s (round 6 ruling 38) | decay rate of the rocking tail (tail = |omega| each step; rate = minus the least-squares slope of log tail over (1.8, 2] s) within 5 percent of the default tier's on the same fixture; the tail falling at every step over [1, 2] s (not oscillatory, so asserted per sample); the tail over (1.8, 2] s below v_s / a = 2e-3 rad/s; per-step energy rise at most 1e-9 of K_n delta^2 / 2; rotation gap to the step-by-step composition R_{n+1} = R_n exp(h omega_{n+1}^) of the step's own end body rates: the default tier's at most 1e-15 rad over the run (it proves the reference), the tier's growth over [1, 2] s at most 1e-7 rad (growth: the largest gap over (1, 2] s minus the gap at 1 s, how far the gap rises above its 1 s value; for a falling gap the first step's change, not the change over the window) | | merged round 6 head (brief M4-E12b-fix4), the same digits as 980607f: rate 0.5040, 0.4956, 0.5053 1/s against the default tier's 0.5038, 0.4932, 0.5106 (ratios 1.0004, 1.0050, 0.9895); no rising sample on either tier; tail 1.036e-4, 1.062e-4, 2.214e-4 rad/s (default 1.044e-4, 1.359e-4, 6.889e-4); rise 0; default tier gap 0 exactly; tier gap 2.4e-9, 1.9e-8, 2.6e-6 rad at 1 s, 1.8e-9, 1.6e-8, 2.5e-6 at 2 s, growth over [1, 2] s -6.6e-13, -2.6e-12, -6.4e-11 rad (falling: the first step's change; the change over the window, gap at 2 s minus gap at 1 s, -6.5e-10, -3.3e-9, -7.2e-8 rad, brief M4-E12b-fix5). Replaced (ruling 38: no ratio of tails is physical, both tiers damp the tail with the same stick-regime damper from different landing leftovers; the vector sum of h omega does not resolve 1e-9 rad): tail ratio 0.992, 0.779, 0.318 and rotation against the sum of h omega 2.8e-8, 3.8e-8, 5.4e-7 rad |
+| U11 | Tumbling box with friction, 2 s; pendulum on a limit | box: rise at most 1e-9 of E_0; pendulum: no rise on impact steps (1e-12 of the swing energy), between impacts (omega h)^2 of it | | box 3.4e-16 of E_0 (before the step frame 1.2e-5); pendulum: impact -3.7e-2 J, between -4.4e-14 against 4.3e-6 (1.9e-10 before E12b-fix2); merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U12 | Determinism: U10 twice | bit-identical | | bit-identical; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U13 | Payload released onto a plane | no restart (`starts()` 1), rise at most 1e-9 of m g H | | 0 restarts, rise 0; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U14 | Rolling sphere, 20 degrees, mu 0.5 | normal force m g cos a 1 percent over [0.5, 1] s, acceleration (5/7) g sin a 2 percent | | -0.053 percent, normal 7.3e-13 (before the step frame +12 percent, 6.4 percent); merged round 6 head (brief M4-E12b-fix4): -0.053 percent, normal 8.6e-13 (the 7.3e-13 above predates E12b-fix2; the tier's state stream on this fixture is bit-identical to 980607f's, so the merge moved nothing) |
+| U15 | Cost, bodies at rest (1 sphere, 1 box, 4 boxes: 1, 4, 16 points) | one coupled pass per step on the tier (wall time printed only) | | 1 pass; debug wall time per step, default tier 1.5e-4, 2.6e-4, 2.3e-3 s, tier 6.0e-4, 1.4e-3, 9.2e-3 s (1, 4, 16 points; E12b 8.6e-4, 1.6e-3, 1.11e-2 s on the same machine): the start pose collided once per step, the smooth LU reused when K or P is zero (free bodies), rows written into reserved storage; per coupled pass one collision at the trial end and a confirming candidate call; E12b-fix2 (one more force evaluation and coupled solve on every step here, each has an active row): tier 9.9e-4, 1.8e-3, 1.5e-2 s (default 1.9e-4, 2.9e-4, 2.7e-3 s in the same run); E12b-fix3 (the correction back-substitutes): tier 8.7e-4, 1.69e-3, 1.14e-2 s against the default's 1.6e-4, 3.0e-4, 2.4e-3 s in the same run (ratios 5.3, 5.6, 4.8; E12b-fix2 5.3, 6.1, 5.6); merged round 6 head (brief M4-E12b-fix4, this machine, two other writers building): tier 9.6e-4, 2.18e-3, 1.18e-2 s against the default's 2.3e-4, 3.0e-4, 2.4e-3 s in the same run (ratios 4.1, 7.2, 4.9), 1 pass |
+| U16 | Sphere spinning in place on a frictionless plane at 50 and 25 rad/s about x and 50 rad/s about z, 0.3 s (brief M4-E12b-fix) | horizontal com speed 1e-12 m/s; normal force m g 1e-6 | | 1.2e-17 m/s at most (before the step frame 0.02456 m/s, h omega g t / 6 = 0.02453); normal force 2.2e-16; merged round 6 head (brief M4-E12b-fix4): unchanged |
+| U17 | A point beyond its reach within a step: a sphere rolling at 1 and 10 m/s on a plane, mu 0.5, 0.2 s | one contact record at 1 m/s, two at 10 m/s; summed normal force m g 1 percent; depth m g / K_n and m g / (2 K_n) within 10 percent; rolling speed 1e-3 | | 1 and 2 records; normal force 5e-14 (the 10 m/s run; 1 m/s -4.6e-15); depth 9.810e-5 and 4.905e-5 m; speed -2.8e-4 and -1.4e-4; merged round 6 head (brief M4-E12b-fix4): records, depth and speed unchanged, normal force -4.6e-15 and 1.0e-13 relative. Cause (re-measured per commit, brief M4-E12b-fix5): 1 m/s -4.552e-15 at every commit from M4-E12b-fix; 10 m/s 5.151e-14 at M4-E12b-fix, 1.028e-13 from M4-E12b-fix2 on (the bias correction at the coupled end state, a rolling contact is corrected every step); fix round 3, the merge and fix rounds 4 and 5 changed neither |
+| U18 | Light box (0.05 kg) on the guide fixture without friction, h = 1 ms (4 s), 0.5 and 0.25 ms (2 s); with mu 0.5 at 1 ms, 2 s (brief M4-E12b-fix2; round 6 ruling 39, option A) | mean theta_y over [1, 2] s below 1e-6 rad at all three; the swing about the wall normal y does not grow: its envelope (the largest |omega_y| over one swing period P = 2 pi sqrt(5 a / (3 g)) = 0.579 s ending at T) at 4 s (1 ms) or 2 s (0.5, 0.25 ms) at most its envelope at 1 s; the swing's energy I omega_s^2 / 2 (I = (5/3) m a^2 about y through the spherical joint, the pivot of the swing; omega_s the largest envelope from 1 s on) below 1e-5 of K_n delta^2 / 2 (delta the push's static compression) at all three; the tail (largest joint rate over (1.8, 2] s) falling by 8 per halving (O(h^3)); per-step energy rise at most (omega h)^2 of the kinetic energy plus 1e-9 of K_n delta^2 / 2 at 0.5 and 0.25 ms and with mu 0.5 at 1 ms; the 1 ms rise falling by 8 to 0.5 ms (the 1 ms rise itself reported, not asserted). Known item: the excitation is the two-solve rule's residual (one bias correction at the coupled end state, not iterated) in the landing transient, O(h^3) | | merged round 6 head (brief M4-E12b-fix4), the same digits as 980607f: theta_y -1.5e-7, 2.5e-7, 9.1e-8 rad (before E12b-fix2 5.19e-2, 1.30e-2, 3.25e-3); envelope 3.825e-3 at 1 s and 3.020e-3 rad/s at 4 s (1 ms), 2.816e-4 and 2.602e-4 (0.5 ms), 2.524e-5 and 2.447e-5 (0.25 ms); E_s 1.36e-6, 7.3e-9, 5.9e-11 of K_n delta^2 / 2 (1.12e-6 at 1 ms with the tail for omega_s); tail 3.48e-3, 2.60e-4, 2.45e-5 rad/s (falls 13.4 and 10.6; default tier at 1 ms 3.57e-5); rise above the bias bound 0 at 0.5 and 0.25 ms; 1 ms rise 1.84e-12 J (1.6e-9 of K_n delta^2 / 2, 7.1e-13 J above the bias bound), 4.95e-15 J at 0.5 ms (a fall of 371); mu 0.5: theta_y -1.5e-4 rad, tail 2.2e-4 rad/s, rise above the bound 0. Replaced (ruling 39): the 1 ms tail within a factor 2 of the default tier's at 0.25 ms (met only from 0.25 ms) and the per-step energy bound at 1 ms |
+| U19 | The set after the correction: a flat box (half 0.1, 0.05, 0.02 m) dropped spinning onto a plane, K_n 1e5 N/m, C_n 1e3 N s/m, 1 ms, 1 s, tilted about (1, 0.4, 0): 1 kg from 0.08 m, 0.3 rad, body rates (4, 2, 20) rad/s, mu 0 and 0.5 (brief M4-E12b-fix3); the review's plate 18, 0.05 kg from 0.134564 m, 0.719775 rad, (-44.1396, 6.1128, 42.9192) rad/s, mu 0 (brief M4-E12b-fix5) | every recorded normal force >= 0 at every step (exact on a run without a two-cycle: the loop keeps a one-sided row only with y >= 0, a row held on its spring alone excepted); no two-cycle; plate 18: at least one step whose set changed after the correction (the oracle exercises the re-read) | | 1 kg: 892 and 893 steps in contact, 9 and 6 with more than one pass (ordinary active-set passes: the set never changes after the correction on these two), no two-cycle, least normal force 0; plate 18 (brief M4-E12b-fix5): 656 steps in contact, 11 with more than one pass, 3 with the set changed after the correction, no two-cycle, least normal force 0; with the re-read removed (fix round 2's step): 0 changed, least normal force -1.405e-2 N (fails); with the uncorrected passes' two-cycle history (d37299c): one two-cycle (fails) |
 ## Step cost (brief M4-P2b; measurements, no requirement)
 
 The default tier's step reuses work only where the arithmetic and its order are unchanged, so every recording is

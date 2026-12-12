@@ -42,6 +42,17 @@ jobs:
         run: cmake --preset arm-none-eabi
       - name: Build arm-none-eabi
         run: cmake --build --preset arm-none-eabi
+      - name: Configure stm32h7
+        run: cmake --preset stm32h7
+      - name: Build stm32h7
+        run: cmake --build --preset stm32h7
+      - name: Check the H7 constant and debug block addresses (FW-037)
+        run: |
+          for app in mechsim_fw_app mechsim_fw_gantry; do
+            arm-none-eabi-nm "build/stm32h7/$app.elf" | grep -q '^08000400 R mechsim_board_constants$'
+            arm-none-eabi-nm "build/stm32h7/$app.elf" | grep -q '^20000000 B mechsim_board_debug$'
+            test -s "build/stm32h7/$app.map"
+          done
 
   firmware-windows:
     # Host preset under MSVC (open ruling 3); the arm-none-eabi cross build stays on the Linux job.

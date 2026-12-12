@@ -10,7 +10,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `state.hpp` | `State { q; v; t }` |
 | `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
-| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts }` (ENG-026; restarts ENG-055) |
+| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
@@ -33,8 +33,10 @@ that does not forward it factors again), `project(q, v) -> drift` (0),
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
-`static_start_applied(state)` (false), `integrate_positions_on_tier(q, v, h)` (`integrate_positions`; the provider
-overrides it with the SE(3) exponential map for Free joints).
+`static_start_applied(state)` (false); E12b: `evaluate_smooth` (evaluate), `unilateral_rows` (none),
+`unilateral_pass_cap()` (50), `record_unilateral` (no-op); E12b-fix: `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
+z = 0; the provider fills B = blkdiag(I, R_n^T R) and z = (0, omega x v_b) for Free joints) and
+`step_frame_positions(q_n, increment, q)` (no-op; Free joints from q_n: p_n + R_n Delta_lin, R_n exp(Delta_ang)).
 
 ## Step order
 
@@ -53,18 +55,39 @@ overrides it with the SE(3) exponential map for Free joints).
 ## Generalized-alpha tier (ADR 0017, ENG-055, brief M4-E12a, `src/generalized_alpha.cpp`)
 
 Selected by `StepConfig::scheme`; `make_integrator` validates (rho_inf only 0.5 on the tier, refused on the default)
-and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step: full `evaluate` at
-(q_n, v_n); predictor q_p = integrate_on_tier(q_n, v_n + h a_n / 2, h), v_p = v_n + h a_n; `evaluate_forces` at the predictor;
-residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) by the Schur
-complement (COD, minimum norm); q = integrate_on_tier(q_p, beta h da, h) (SE(3) exponential for Free joints), v = v_p + gamma h da, a += da; `project_positions`;
+and returns `SemiImplicitEuler` (bit-identical to direct construction) or `GeneralizedAlpha`. Step in the step frame
+w = B v (Free joints' linear velocity in the body frame at t_n, header derivation; B = I without a Free joint): full
+`evaluate` at (q_n, v_n), F_w = (f - c) + M z; predictor q_p = integrate_positions(q_n, v_n + h a_n / 2, h) then
+`step_frame_positions`, v_p = v_n + h a_n; `evaluate_forces` at (q_p, B_p^T v_p), M_w = B M B^T, F_w = B (f - c + M z);
+residual and S = (1 - am) M + (1 - af)(gamma h D + beta h^2 K) per the header; saddle point with J(q_p) B_p^T by the
+Schur complement (COD, minimum norm); q = integrate_positions(q_p, beta h da, h), Free joints from q_n with the whole
+Delta, w = v_p + gamma h da, a += da; end v = B_e^T w, carried a = B_e^T a; `project_positions`;
 velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to the end state; a step from the last
 start state reuses it (rope passes, re-solve); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
-row's lambda drops. An element the tier does not carry (contact pair, joint limit, lock row, rope, efficiency below one,
-carried joint, joint friction, air drag) is `InvalidConfigError` at configuration (`make_integrator(config, provider)`) and each
-step until E12b; E12b hooks its coupled solve after the smooth saddle point, before the
-position update (`generalized_alpha.cpp`, the `solve_saddle` call on rows_p). Cost: two evaluations, rows at three
-configurations, one LU of S per step.
+row's lambda drops. An element the tier does not carry yet (rope, efficiency below one, carried joint, air drag:
+`unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
+provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
+`evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
+`unilateral_rows(t, start, q_end, displacement, h)` gives `UnilateralRows` (limits rigid s e_k target -max(gap, 0) / h,
+lock rows rigid target 0, joint friction dampers, contact normals w K_n (+ w C_n when lambda_start > 0) and two tangent
+dampers mu lambda_start / max(|u_t|, v_s) per start-active point, points new at the trial end with their spring alone);
+active set by the end state (one-sided: kept while y >= 0, joined when b - u > 0), re-solved until two sets agree, a
+two-cycle holds the changed rows with their spring alone (`StepHealth::unilateral_two_cycles`), cap
+`unilateral_pass_cap()` (`iteration_cap`) then `SolverNonConvergenceError` naming the rows; coupled pass: LU of the
+smooth block (the smooth step's LU reused when K or P is zero), COD of the (mu, y) Schur complement; positions backward
+Euler along every active row (P, friction rows included; E12b-fix), Newmark across; rows in the step frame (end-pose
+points G B_e^T); a rigid row sets its coordinate and rate
+exactly; `record_unilateral` fills limit and lock impulses and `contacts` (end-state forces). Contact point identity
+within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`; a point moving farther in a step is two rows for that step). Cost:
+two evaluations, one LU of S per step, one collision of the start pose per step (`tier_start_points_`); per pass one
+collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. E12b-fix2: a
+step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
+solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
+E12b-fix3: `factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
+is read again after the correction and a changed set continues the loop (later passes corrected), same cap.
+E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
+`check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 
 ## MultibodyProvider
 

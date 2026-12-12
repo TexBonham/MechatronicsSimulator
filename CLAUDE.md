@@ -134,7 +134,7 @@ Detail: `docs/milestones.md`.
 | Phase | Content |
 |---|---|
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
-| M4 | In flight over two rounds: round 6 (`round/06-milestone-4`, PR #8) physics, CAD, FEA, integrity, gate passed 2026-12-10; round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
+| M4 | In flight over two rounds: round 6 physics, CAD, FEA, integrity, gate passed 2026-12-10, merged (PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
 | M5 | Requirements doc milestone plan |
 
 ## Decisions

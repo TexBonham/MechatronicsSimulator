@@ -6,3 +6,25 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-12 | Owner answers recorded, round 7 cut, wave 1 briefs `round-07/m4-e12b-fix4.md`, `m4-k1.md`, `m4-r1.md` | inline | ~90K | ADRs, queue, milestones |
+| 2026-12-12 | K1 serial bus vocabulary (`m4-k1.md`, b572fb8) | schema-author | 309K | 74 calls |
+| 2026-12-12 | K2 brief (`round-07/m4-k2.md`) | inline | ~25K | bus oracles checked by script |
+| 2026-12-12 | R1 STM32 H7 chip and target build (`m4-r1.md`, eab5631, ddd3001) | firmware-builder (Opus) | 317K | 88 calls |
+| 2026-12-12 | R1 review brief (`round-07/review-m4-r1.md`) | inline | ~10K | |
+| 2026-12-12 | R1 stage review (`review-m4-r1.md`): accept with fixes | Fable review | 180K | 25 calls |
+| 2026-12-12 | R1 invariant audit: no finding | invariant-auditor (Sonnet) | 38K | 5 calls |
+| 2026-12-12 | R1 fix round on resume (7f1c8c9) | firmware-builder (Opus) | 358K | 13 calls; resumed on an 88-call transcript |
+| 2026-12-12 | R1 re-review on resume: accept | Fable review | 203K | 4 calls; resumed |
+| 2026-12-12 | E12b fix round 4 (`m4-e12b-fix4.md`; 238a815 merge, d37299c) | module-writer | 287K | 85 calls |
+| 2026-12-12 | E12b fix 3 and 4 review brief (`round-07/review-m4-e12b-fix34.md`) | inline | ~8K | fresh reviewer per the resume lesson |
+| 2026-12-12 | E12b fix 3 and 4 review: accept with fixes (two majors in fix 3) | Fable review | 238K | 30 calls |
+| 2026-12-12 | E12b series invariant audit: three minors | invariant-auditor (Sonnet) | 72K | 16 calls |
+| 2026-12-12 | E12b fix 5 brief (`round-07/m4-e12b-fix5.md`) | inline | ~10K | fresh writer per the resume lesson |
+| 2026-12-12 | K2 buses, board interface 3.0, native shim (`m4-k2.md`; 05a7c2c, c19ae4f) | module-writer | 381K | 120 calls; cap reached, handoff to K2b |
+| 2026-12-12 | K2b brief (`round-07/m4-k2b.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | E12b fix round 5 (`m4-e12b-fix5.md`, b5613bd) | module-writer (fresh) | 217K | 56 calls |
+| 2026-12-12 | Landing 1 (round 7): R1's stub file lint fix on the integration head | inline | ~5K | |
+| 2026-12-12 | E12b fix 5 re-review, fresh and narrow: accept | Fable review | 107K | 15 calls (a resumed re-review cost 203K for 4) |
+| 2026-12-12 | Landing 2 (round 7) built on landing 1: E12b merged, local lint set clean | inline | ~5K | |
+| 2026-12-12 | E12b2 brief (`round-07/m4-e12b2.md`) | inline | ~20K | ADR 0017 rows read |
+| 2026-12-12 | R1b brief (`round-07/m4-r1b.md`) | inline | ~10K | |
