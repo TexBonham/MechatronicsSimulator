@@ -20,6 +20,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   `python-browser` installs Chromium and sets `MECHSIM_REQUIRE_BROWSER=1` (a missing browser then fails). The
   conftest scheduler ignores `xdist_group`, so under `-n 4` each worker serving one of its tests starts its own
   server and runs; accepted
+- `@pytest.mark.renode`: runs the controller emulated on the pinned Renode (ADR 0019); `conftest.py`'s
+  `pytest_runtest_setup` skips it with one reason (`renode_skip_reason`) unless `MECHSIM_RENODE_PATH` names the release,
+  and `MECHSIM_REQUIRE_RENODE=1` turns that skip into a failure (a job that installs Renode); needs the `stm32h7`
+  toolchain too. `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs
 
 ## Stub conventions
 

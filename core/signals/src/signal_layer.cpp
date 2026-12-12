@@ -486,13 +486,23 @@ void SignalLayer::start_buses() {
             for (const std::string& output : entries_[entry].component->outputs()) {
                 outputs.push_back(short_name(output));
             }
-            SerialSlot slot{entry, std::make_unique<SerialDevice>(spec->map, outputs), rail_of(spec->rail),
-                            dynamic_cast<SerialSensor*>(entries_[entry].component.get())};
+            SerialSlot slot{entry,
+                            std::make_unique<SerialDevice>(spec->map, outputs),
+                            rail_of(spec->rail),
+                            dynamic_cast<SerialSensor*>(entries_[entry].component.get()),
+                            device.component,
+                            bus.index,
+                            device.address,
+                            bus.kind};
             slot.device->set_layer_rate(controller_hz_, 1);
             hub_->attach(bus.index, device.address, *slot.device, device.component);
             placed.emplace(device.component, std::make_pair(bus.index, device.address));
             serial_.push_back(std::move(slot));
         }
+    }
+    if (config_.serve_bus_images && serial_.size() > pins::bus_image_devices) {
+        throw SignalConfigError("emulated mode serves at most " + std::to_string(pins::bus_image_devices) +
+                                " bus devices' register images; the design binds " + std::to_string(serial_.size()));
     }
     for (const FrameBinding& binding : frames) {
         const auto spec = std::ranges::find_if(config_.frame_devices, [&binding](const FrameDeviceSpec& item) {
@@ -573,9 +583,76 @@ void SignalLayer::step_buses(kernel::SimTime t, bool first) {
     }
     const std::span<const pins::BusRequest> requests(pin_outputs_.bus_request.data(), pin_outputs_.bus_request_count);
     hub_->step(consumer_tick_ - 1, requests, bus_inputs_);
+    replay_bus_log(t);
     for (const SerialSlot& slot : serial_) {
         if (slot.sensor != nullptr) {
             slot.sensor->select(*slot.device);
+        }
+    }
+}
+
+// Emulated mode (ADR 0019 decision 3, route 2): the accesses the firmware made to the emulated bus target during
+// the previous period, replayed into the devices in order at the step the hub executes that period's requests, so
+// control-register writes act from this tick and data reads clear their ready bits (SIG-044) as in native mode.
+void SignalLayer::replay_bus_log(kernel::SimTime t) {
+    for (std::size_t index = 0; index < pin_outputs_.bus_log_count; ++index) {
+        const pins::BusLogEntry& entry = pin_outputs_.bus_log.at(index);
+        const auto slot = std::ranges::find_if(serial_, [&entry](const SerialSlot& item) {
+            return item.bus == entry.bus && item.address == entry.device;
+        });
+        if (slot == serial_.end()) {
+            throw SignalRunError("controller bus_log[" + std::to_string(index) + "] names bus " +
+                                 std::to_string(entry.bus) + " device " + std::to_string(entry.device) +
+                                 ", where the design binds no serial device");
+        }
+        std::vector<std::uint8_t> write{entry.reg};
+        std::size_t read_count = 0;
+        std::string access = "write";
+        if (entry.read != 0U) {
+            read_count = entry.count;
+            access = "read";
+        } else {
+            write.insert(write.end(), entry.data.begin(), entry.data.begin() + entry.count);
+        }
+        const DeviceReply reply = slot->device->transfer(slot->kind, write, read_count, consumer_tick_);
+        std::string bus_name = "bus " + std::to_string(entry.bus);
+        for (const BusBinding& bus : config_.bindings.buses()) {
+            if (bus.index == entry.bus) {
+                bus_name = bus.name;
+            }
+        }
+        event(t, bus_name, "bus_transaction",
+              "device " + std::to_string(entry.device) + " register " + std::to_string(entry.reg) + " " + access +
+                  " " + std::to_string(entry.count) + " status " + status_name(reply.status) + " emulated");
+    }
+}
+
+// Emulated mode: each served device's registers as a read would return them now, after this tick's latch, and
+// whether it acknowledges (powered, no bus_nack window at the tick's time), for the runtime's bus target.
+void SignalLayer::fill_bus_images() {
+    bus_inputs_.bus_image = {};
+    bus_inputs_.bus_image_count = 0;
+    if (!config_.serve_bus_images) {
+        return;
+    }
+    const std::int64_t at = consumer_tick_ * controller_period_;
+    for (const SerialSlot& slot : serial_) {
+        pins::BusImage& image = bus_inputs_.bus_image.at(bus_inputs_.bus_image_count);
+        ++bus_inputs_.bus_image_count;
+        image.bus = slot.bus;
+        image.device = slot.address;
+        for (std::size_t address = 0; address < pins::bus_image_bytes; ++address) {
+            image.registers.at(address) = slot.device->peek(static_cast<std::uint8_t>(address));
+        }
+        bool nacked = !slot.device->powered();
+        for (const auto& [target, injection] : bus_faults_) {
+            if (injection.mode == FailureMode::bus_nack && target == slot.component && injection.start.count() <= at &&
+                at < injection.end.count()) {
+                nacked = true;
+            }
+        }
+        if (nacked) {
+            image.nack = 1;
         }
     }
 }
@@ -608,6 +685,18 @@ void SignalLayer::check_controller_requests() const {
             throw SignalRunError("controller frame_read " + std::to_string(channel) + " is " + std::to_string(code) +
                                  ", but the design binds no frame device on channel " + std::to_string(channel) +
                                  " (round 7 ruling 13)");
+        }
+    }
+    if (pin_outputs_.bus_log_count > pins::bus_log_entries) {
+        throw SignalRunError("controller bus_log_count is " + std::to_string(pin_outputs_.bus_log_count) + ", over " +
+                             std::to_string(pins::bus_log_entries));
+    }
+    for (std::size_t index = 0; index < pin_outputs_.bus_log_count; ++index) {
+        const pins::BusLogEntry& entry = pin_outputs_.bus_log.at(index);
+        if (entry.read == 0U && entry.count > pins::bus_log_data_bytes) {
+            throw SignalRunError("controller bus_log[" + std::to_string(index) + "].count is " +
+                                 std::to_string(entry.count) + " for a write, over " +
+                                 std::to_string(pins::bus_log_data_bytes));
         }
     }
     if (count > 0 && hub_ == nullptr) {
@@ -660,6 +749,7 @@ void SignalLayer::step_frames(bool first) {
         bus_inputs_.frame_ready.at(slot.channel) = slot.frame->ready();
         bus_inputs_.frame_value.at(slot.channel) = slot.frame->value();
         bus_inputs_.frame_read_done.at(slot.channel) = slot.frame->read_done();
+        bus_inputs_.frame_word.at(slot.channel) = slot.frame->pending_word();
     }
 }
 
@@ -944,6 +1034,9 @@ void SignalLayer::write_pin_inputs(bool consumed) {
     pin_inputs_.frame_ready = bus_inputs_.frame_ready;
     pin_inputs_.frame_value = bus_inputs_.frame_value;
     pin_inputs_.frame_read_done = bus_inputs_.frame_read_done;
+    pin_inputs_.bus_image = bus_inputs_.bus_image;
+    pin_inputs_.bus_image_count = bus_inputs_.bus_image_count;
+    pin_inputs_.frame_word = bus_inputs_.frame_word;
     for (const ResolvedSlot& slot : slots_) {
         const double value = bus_[slot.bus];
         switch (slot.field) {
@@ -1036,6 +1129,7 @@ void SignalLayer::step(kernel::SimTime t, kernel::Duration /*dt*/) {
     run_stage(Stage::sensor, t);
     if (bus_tick) {
         latch_devices();
+        fill_bus_images();
     }
     run_stage(Stage::front_end, t);
     if (bus_tick) {

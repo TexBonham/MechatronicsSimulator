@@ -53,8 +53,10 @@ def test_firmware_designs_load_and_refuse_what_milestone_1_does_not_run() -> Non
     driver = CoreDriver()
     driver.load(core_builder(prepared.design), prepared.case)
     native = RunConfig(Fraction(1000), Fraction(1000), Fraction(1000), 0, (), "native")
-    with pytest.raises(DriverError, match="native only"):
+    with pytest.raises(DriverError, match="emulated mode needs the run configuration's controller"):
         driver.configure(replace(native, controller_mode="emulated"))
+    with pytest.raises(DriverError, match="native or emulated"):
+        driver.configure(replace(native, controller_mode="hardware"))  # type: ignore[arg-type]
     with pytest.raises(DriverError, match="equal the physics rate"):
         driver.configure(replace(native, control_rate=Fraction(3000), base_rate=Fraction(3000)))
     driver.configure(native)

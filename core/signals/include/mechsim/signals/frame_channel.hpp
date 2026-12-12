@@ -36,6 +36,8 @@ public:
     void step(std::int64_t tick, std::uint8_t read_code, const FrameWords& previous, const FrameWords& current);
     [[nodiscard]] std::uint8_t ready() const noexcept;
     [[nodiscard]] std::int32_t value() const noexcept;
+    // The unread conversion's word, which a read now would clock out (emulated mode's frame source, ADR 0019).
+    [[nodiscard]] std::int32_t pending_word() const noexcept;
     [[nodiscard]] std::uint8_t read_done() const noexcept;
     [[nodiscard]] std::uint8_t selection() const noexcept;
     [[nodiscard]] std::int64_t conversions() const noexcept;

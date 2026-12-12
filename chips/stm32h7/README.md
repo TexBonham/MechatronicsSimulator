@@ -37,8 +37,19 @@ External Control client takes is R2's to confirm).
 A counter pin's handle in `chip.yaml` is the GPIO port and line the runtime drives, which the platform routes to the
 timer (`chips/README.md` describes it as the timer and 0 or 1; R2 confirms which the client needs). The encoder pins
 each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
-TIM5, so TIM2 uses PA15 and PB3). The counter is 16-bit on every encoder timer (ARR 0xFFFF; `counter_bits` 16). Pins
+TIM5, so TIM2 uses PA15 and PB3). The counter is 16-bit on every encoder timer (ARR 0xFFFF; `counter_bits` 16).
+Renode 1.17.1's STM32 timer cannot wrap in encoder mode: `HandleEncoderMode` sets Value - 1 at 0 and Value + 1 at ARR,
+which `LimitTimer` rejects with an unhandled exception that ends Renode. The board layer therefore starts every encoder
+timer at mid-scale 0x8000 after each reset (FW-039, round 7 ruling 22): a run's net count from reset is exact within
+[-32768, 32767] (+-0.55 m at 60000 counts per metre), and the runtime ends a run whose net count would leave that range
+with a `ControllerError` naming it, before driving the edge. Pins
 the reference platform already uses are avoided: LEDs PD13 to PD15, PB1, PB4, PC7, PC8; buttons PG7 to PG10.
+
+Renode 1.17.1's USART (`STM32F7_USART`, `IsReceiveEnabled` = UE and RE) drops a byte written while the firmware has not
+yet enabled it, and logs the H7's FIFO enable (CR1 bit 29) as unhandled; the encoder timers count only once set up. A
+run's first period boots the firmware, so the runtime holds the UART bytes and counter deltas given before the
+firmware's first tick and delivers them in the period after it (CTL-029, brief M4-R2d): unheld, G1's command arrived
+cut and was refused as `malformed` where native mode refuses it as `not_homed`, and G2 to G4's `home` at 0 s, its five bytes all in the first period, would have been lost whole.
 
 Platform change: the reference platform puts five sensor models on `i2c1` (veml7700 0x10, iis2mdc 0x1E, tmp108 0x48,
 lps25hb 0x5D, lsm6dso 0x6A). A repl cannot remove them, so the start-up script removes them after loading the overlay,
