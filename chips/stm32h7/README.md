@@ -1,0 +1,41 @@
+STM32 H7 (STM32H753) on Renode's reference platform: the part for emulated mode (owner 2026-12-12, ADR 0019, M4-3).
+Renode version pinned in `tools/renode.lock` (1.17.1).
+
+| File | What |
+|---|---|
+| `stm32h7_renode_reference_platform.repl` | Copied unchanged from the pinned release's `platforms/boards/stm32h7_renode_reference_platform.repl`; its `using "platforms/cpus/stm32h753.repl"` resolves against the Renode installation |
+| `mechsim_overlay.repl` | The I2C target (0x5F000000) and the HX711 frame source (0x5F001000, PD_SCK PE2, DOUT PE3); load `models/*.cs` with the monitor's `include` first |
+| `models/` | The two peripheral models in C#, compiled by Renode at load (Renode's scripted peripheral is a bus peripheral only); register layouts in each file's header comment |
+| `smoke/` | Overlay feasibility check (ADR 0019 decision 0): test firmware, client, `run_feasibility.sh <renode dir> <client source dir>`; not run by CI (R3 adds the job). Results: `docs/briefs/round-07/report-r1-feasibility.md` |
+| SVD | Not here: the Renode release ships none; ST's STM32H753 SVD carries no licence notice where it was found (follow-up) |
+| `chip.yaml` | Follow-up: written against brief K1's schema when K1 lands |
+
+## Pin assignment (board layer `firmware/board/stm32h7/`)
+
+Renode handle: the peripheral name in the platform and the line or channel the runtime addresses (the path form the
+External Control client takes is R2's to confirm).
+
+| Board interface field | Pin | Mode | Peripheral instance | Renode handle |
+|---|---|---|---|---|
+| `digital_in[0..15]` | PF0 to PF15 | digital_input | GPIOF, IDR | `gpioPortF` line 0 to 15 |
+| `digital_in[16..31]` | none | | | reads low |
+| `digital_out[0..15]` (direction and enable included) | PJ0 to PJ15 | digital_output | GPIOJ, BSRR | `gpioPortJ` line 0 to 15 |
+| `step_count[0..7]` | PK0 to PK7 | pulse_output | GPIOK, BSRR (one burst per tick) | `gpioPortK` line 0 to 7 |
+| `counter_delta[0]`, `[1]` (A, B) | PA15, PB3 | counter_input, AF1 | TIM2 CH1, CH2, encoder x4 | `gpioPortA` line 15, `gpioPortB` line 3 |
+| `counter_delta[2]`, `[3]` | PA6, PA7 | counter_input, AF2 | TIM3 CH1, CH2 | `gpioPortA` lines 6, 7 |
+| `counter_delta[4]`, `[5]` | PB6, PB7 | counter_input, AF2 | TIM4 CH1, CH2 | `gpioPortB` lines 6, 7 |
+| `counter_delta[6]`, `[7]` | PH10, PH11 | counter_input, AF2 | TIM5 CH1, CH2 | `gpioPortH` lines 10, 11 |
+| `adc_sample[0..3]` | PC0 to PC3 | adc_input | ADC1 INP10 to INP13, 16-bit | `adcM1S2` channel 10 to 13 |
+| `adc_sample[4..15]` | none | | | read 0 |
+| `uart_tx`, `uart_rx` | PA9, PA10 | uart_tx, uart_rx, AF7 | USART1 | `usart1`; TDR 0x40011028 |
+| I2C bus (R1b, header 3.0) | PB8 SCL, PB9 SDA | AF4 | I2C1 | `i2c1`, target `mechsimI2CTarget` |
+| HX711 frame (R1b, header 3.0) | PE2 PD_SCK, PE3 DOUT | GPIO out, in | GPIOE | `mechsimHx711` input 0, output 0 |
+
+The encoder pins each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
+TIM5, so TIM2 uses PA15 and PB3). The counter is 16-bit on every encoder timer (ARR 0xFFFF; `counter_bits` 16). Pins
+the reference platform already uses are avoided: LEDs PD13 to PD15, PB1, PB4, PC7, PC8; buttons PG7 to PG10. The
+platform's `i2c1` holds five targets at 0x10, 0x1E, 0x48, 0x5D and 0x6A; an image slot at one of them fails to register.
+
+Clocks as seen by the board layer: SysTick at 64 MHz (HSI after reset; the layer sets no PLL), the CPU model at 100 MIPS
+of virtual time, Renode quantum 100 microseconds. Constant block at 0x08000400, debug block at 0x20000000
+(`firmware/board/stm32h7/board_blocks.h`).
