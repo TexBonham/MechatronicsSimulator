@@ -5,11 +5,12 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 ## Current checkpoint
 
 Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confirmations; report below, "Round 6 gate
-report"); the close commit 19e3000 merged as 9294643, PR #8 to main open (all CI green), waiting for the owner's merge.
+report"); the close commit 19e3000 merged as 9294643; PR #8 merged to main 2026-12-12 as cba35e0 (merge commit).
 The owner answered the gate confirmations on 2026-12-12 ("Owner answers" below). Round 7 STARTED 2026-12-12 on the
-owner's go ("go with your defaults, I will come with my rulings while it goes"): wave 1 writers are cut from 9294643
-(content of main after PR #8) on `wip/07-*`, and `round/07-milestone-4` is cut fresh from main when PR #8 merges
-(plan assumption 15). The owner also asked for milestone 5's plan once milestone 4 finishes.
+owner's go ("go with your defaults, I will come with my rulings while it goes"): `round/07-milestone-4` cut from main
+at cba35e0 (plan assumption 15), with `wip/07-coord` (this record, the wave 1 briefs) merged in. In flight, wave 1:
+E12b-fix4 (`wip/06-e12b`), K1 (`wip/07-k1`), R1 (`wip/07-r1`), each cut before the round branch from the same
+content. The owner also asked for milestone 5's plan once milestone 4 finishes.
 
 Round 6 (milestone 4, first of two rounds) ran on `round/06-milestone-4`, cut 2026-12-08 at bea459b (main at
 d619725 plus the hands-on test branch's documentation commit and the plan commit). Plan of record
@@ -563,8 +564,7 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: merge PR #8 (`round/06-milestone-4` to main, merge commit, never rebase); then the coordinator cuts
-   `round/07-milestone-4` from main and merges `wip/07-coord` (this record) into it. Open: the gyroscopic term (ruling 36).
+1. The owner: open items only, the gyroscopic term (ruling 36) and the round 7 rulings as they come.
 2. Round 7 (plan `docs/briefs/round-06/plan.md`, waves). Wave 1, now: K1 (serial bus vocabulary, schema-author) and R1
    (chip and target build for the H7, firmware-builder Opus) side by side, with E12b-fix4 beside them; then K2, K3, K4
    (the signal line) with R2 beside them; then R3, the G12 baseline entries after K4, and the milestone 4 gate.
