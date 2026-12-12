@@ -36,9 +36,18 @@ std::optional<std::uint64_t> repl_peripheral_address(const std::filesystem::path
     refuse();
 }
 
+// MSVC returns `this` from a constructor and reports that return unreachable after the refusal (C4702); a
+// code-generation warning, so its state is set outside the definition.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4702)
+#endif
 RenodeControllerRuntime::RenodeControllerRuntime(RenodeRuntimeConfig config) : config_(std::move(config)) {
     refuse();
 }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 RenodeControllerRuntime::~RenodeControllerRuntime() = default;
 
