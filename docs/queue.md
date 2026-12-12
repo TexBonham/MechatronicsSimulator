@@ -114,7 +114,7 @@ moves: G1 and G3 identical); `test_phy_023` passes with its assert naming the da
 equal on every dataset with noise on; the digest's bus and frame fields (ruling 20; the writer added `peripheral_epoch`
 and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
 run-twice counts asserted within five sigma; minors. Re-review (fresh, 109K): accept. Landing 4 (`wip/07-land4` e2c76ef = round head +
-K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI running.
+K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI green on all nine jobs; merged.
 K4 (`m4-k4.md`, `wip/07-k4` from landing 4) in flight: the anti-sway policy, predicted first (saturated rate feedback
 acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
 0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
