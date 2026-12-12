@@ -46,6 +46,26 @@ struct RenodePinHandle {
     std::int32_t index = 0;
 };
 
+// The address a platform description or overlay places a peripheral at on the system bus (`<name>: <type> @ sysbus
+// <0x..., +0x...>` or `@ sysbus 0x...`); std::nullopt when the file names no such peripheral on sysbus. Throws
+// ControllerConfigError naming the file when it cannot be read.
+[[nodiscard]] std::optional<std::uint64_t> repl_peripheral_address(const std::filesystem::path& repl,
+                                                                   const std::string& peripheral);
+
+// The overlay's I2C target (ADR 0019 decision 3, route 2) and the board interface bus index the board layer serves on
+// the controller it answers on (MECHSIM_H7_I2C_BUS).
+struct RenodeBusTarget {
+    std::string peripheral;
+    std::uint8_t bus = 0;
+};
+
+// The overlay's HX711 frame source and the board interface frame channel the board layer serves on its lines
+// (MECHSIM_H7_FRAME_CHANNEL).
+struct RenodeFrameSource {
+    std::string peripheral;
+    std::size_t channel = 0;
+};
+
 struct RenodeRuntimeConfig {
     kernel::Rate control_rate;                 // RunConfig::control_rate; the period T is its inverse
     std::filesystem::path renode_path;         // controller.renode.path: the portable package's `renode` launcher
@@ -77,6 +97,11 @@ struct RenodeRuntimeConfig {
     std::optional<double> adc_reference_v;       // chip's adc.reference_voltage; needed when an ADC channel is bound
     ChannelMap channels;                         // builder's channel table (CTL-006), direction and enable per axis
     std::vector<RenodePinHandle> pins;           // every bound channel's handle; a bound channel without one is refused
+    // Route 2 (decision 3): the bus target's and frame source's addresses come from the overlay. Without a bus target,
+    // a register image or a bus request in the inputs or outputs ends the run; without a frame source, a frame
+    // channel's data does.
+    std::optional<RenodeBusTarget> bus_target;
+    std::optional<RenodeFrameSource> frame_source;
 };
 
 class RenodeSession;

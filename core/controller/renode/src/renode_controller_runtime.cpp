@@ -3,6 +3,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -51,12 +52,36 @@ constexpr std::uint64_t seed_mask = 0x7FFFFFFFULL;
 constexpr int terminate_grace_ms = 2000;
 constexpr int poll_interval_ms = 50;
 constexpr double max_timeout_s = 3600.0;
+constexpr double version_timeout_s = 120.0;  // wall clock for `renode --version`, a .NET start
 // A 16-bit encoder timer tells a count change apart from its wrap only within half its range (FW-039).
 constexpr std::int32_t encoder_delta_limit = 32767;
 // The board layer starts each 16-bit encoder timer at mid-scale 0x8000 (FW-039, round 7 ruling 22) and Renode 1.17.1's
 // timer ends Renode when a count leaves [0, 0xFFFF], so the net count since reset must stay in [-32768, 32767].
 constexpr std::int64_t encoder_net_low = -32768;
 constexpr std::int64_t encoder_net_high = 32767;
+// The overlay models' register layouts (chips/<part>/models/MechsimI2CTarget.cs and MechsimHX711.cs, header comments).
+constexpr std::size_t target_slots = 4;
+constexpr std::uint64_t target_slot_stride = 0x200;
+constexpr std::size_t target_slot_words = target_slot_stride / 4;
+constexpr std::size_t target_register_word = 0x100 / 4;
+constexpr std::uint64_t target_log = 0x800;
+constexpr std::uint64_t target_log_entries = 0x810;
+constexpr std::size_t target_log_entry_bytes = 0x20;
+constexpr std::uint32_t target_log_capacity = 63;
+constexpr std::uint32_t target_flag_present = 0x1;
+constexpr std::uint32_t target_flag_nack = 0x2;
+constexpr std::uint8_t target_kind_read = 1;
+constexpr std::uint64_t source_word = 0x00;
+constexpr std::uint64_t source_ready = 0x04;
+constexpr std::uint64_t source_log_count = 0x08;
+constexpr std::uint64_t source_log_entries = 0x10;
+constexpr std::uint32_t source_log_capacity = 60;
+constexpr std::uint32_t source_word_mask = 0xFFFFFFU;
+constexpr std::uint32_t source_pulse_mask = 0xFFU;
+constexpr std::uint32_t frame_pulses_low = 25;
+constexpr std::uint32_t frame_pulses_high = 27;
+// One I2C target slot as words: the address and flags in word 0, the register file from word 0x40.
+using TargetSlot = std::array<std::uint32_t, target_slot_words>;
 // UART bytes received over one run: each byte is one Monitor WriteChar, about 0.85 ms of wall time (ADR 0019
 // decision 3, R2's measurement).
 constexpr std::size_t uart_rx_bytes_per_run = 512;
@@ -125,6 +150,7 @@ void check_file(const fs::path& path, const std::string& what) {
 struct Captured {
     int exit_code = -1;
     std::string output;
+    bool timed_out = false;
 };
 
 std::vector<char*> argv_of(std::vector<std::string>& args) {
@@ -138,7 +164,7 @@ std::vector<char*> argv_of(std::vector<std::string>& args) {
 }
 
 // Runs a program to completion with stdout and stderr captured on one pipe.
-Captured run_captured(std::vector<std::string> args) {
+Captured run_captured(std::vector<std::string> args, double timeout_s) {
     std::array<int, 2> pipe_ends{-1, -1};
     if (pipe(pipe_ends.data()) != 0) {
         throw ControllerConfigError(std::string("emulated mode: pipe failed: ") + std::strerror(errno));
@@ -161,7 +187,15 @@ Captured run_captured(std::vector<std::string> args) {
         return result;
     }
     std::array<char, 4096> buffer{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(timeout_s);
     while (true) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        pollfd ready{pipe_ends[0], POLLIN, 0};
+        if (left.count() <= 0 || poll(&ready, 1, static_cast<int>(left.count())) == 0) {
+            kill(pid, SIGKILL);
+            result.timed_out = true;
+            break;
+        }
         const ssize_t got = read(pipe_ends[0], buffer.data(), buffer.size());
         if (got <= 0) {
             break;
@@ -273,7 +307,12 @@ public:
     }
 
     ~ChildProcess() {
-        if (pid_ <= 0 || reaped_) {
+        if (pid_ <= 0) {
+            return;
+        }
+        if (reaped_) {
+            // The leader is gone; anything it left in its group goes with it.
+            kill(-pid_, SIGKILL);
             return;
         }
         kill(-pid_, SIGTERM);
@@ -465,7 +504,11 @@ std::string renode_reported_build(const fs::path& renode_path) {
         throw ControllerConfigError("emulated mode: the Renode binary " + renode_path.string() +
                                     " is not executable (controller.renode.path)");
     }
-    const Captured captured = run_captured({renode_path.string(), "--version"});
+    const Captured captured = run_captured({renode_path.string(), "--version"}, version_timeout_s);
+    if (captured.timed_out) {
+        throw ControllerConfigError("emulated mode: " + renode_path.string() + " --version gave no answer within " +
+                                    std::to_string(version_timeout_s) + " s of wall time (controller.renode.path)");
+    }
     std::istringstream lines(captured.output);
     std::string line;
     while (std::getline(lines, line)) {
@@ -539,6 +582,44 @@ std::optional<std::uint64_t> elf_symbol_address(const fs::path& elf, const std::
     return std::nullopt;
 }
 
+std::optional<std::uint64_t> repl_peripheral_address(const fs::path& repl, const std::string& peripheral) {
+    std::ifstream in(repl);
+    if (!in) {
+        throw ControllerConfigError("emulated mode: cannot read the platform file " + repl.string());
+    }
+    const std::string head = peripheral + ":";
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::string text = trim(line);
+        if (text.rfind(head, 0) != 0) {
+            continue;
+        }
+        const std::size_t at = text.find("@ sysbus", head.size());
+        if (at == std::string::npos) {
+            continue;
+        }
+        const std::size_t begin = text.find_first_not_of(" <", at + std::string("@ sysbus").size());
+        if (begin == std::string::npos) {
+            continue;
+        }
+        const std::size_t end = text.find_first_of(" ,>", begin);
+        const std::string number = text.substr(begin, end - begin);
+        std::uint64_t address = 0;
+        std::size_t used = 0;
+        try {
+            address = std::stoull(number, &used, 0);
+        } catch (const std::exception&) {
+            used = 0;
+        }
+        if (used == 0 || used != number.size()) {
+            throw ControllerConfigError("emulated mode: " + repl.string() + " places " + peripheral +
+                                        " at an address that is not a number: '" + number + "'");
+        }
+        return address;
+    }
+    return std::nullopt;
+}
+
 // ===== Session =========================================================================================================
 
 // One Renode child and its External Control connection; every client type stays in this file (CTL-017).
@@ -553,6 +634,7 @@ public:
         log_path_ = session_dir_ / "renode.log";
         check_script_path(session_dir_, "session directory");
         resolve_blocks(elf);
+        resolve_overlay();
         seed_ = static_cast<std::int32_t>(signals::derive_child_seed(config.run_seed, "controller/renode") & seed_mask);
         port_ = free_port();
         write_scripts(elf);
@@ -599,6 +681,7 @@ public:
         applied_.clear();
         applied_adc_.clear();
         for (Encoder& encoder : encoders_) {
+            encoder.quadrature = detail::Quadrature{};
             encoder.redrive = true;
             encoder.net = 0;
         }
@@ -611,6 +694,12 @@ public:
         armed_ = false;
         startup_periods_ = 0;
         last_tick_ = 0;
+        for (std::optional<TargetSlot>& slot : target_image_) {
+            slot.reset();
+        }
+        source_word_.reset();
+        source_ready_.reset();
+        source_read_ = false;
     }
 
     // ===== Period ==========================================================================================================
@@ -622,6 +711,8 @@ public:
         apply_counts(inputs);
         apply_adc(inputs);
         apply_uart_rx(inputs);
+        apply_bus_images(inputs);
+        apply_frame(inputs);
         const auto started = std::chrono::steady_clock::now();
         check(renode_run_for(renode_, period_), "run_for");
         const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
@@ -646,9 +737,16 @@ public:
         check_debug(debug);
         const std::array<AxisPulses, stepper_channels> pulses = await_steps(debug);
         const std::string transmitted = read_uart_tx();
+        const std::vector<pins::BusLogEntry> bus_log = read_bus_log();
+        const std::optional<std::uint8_t> frame_read = read_frame_log();
         outputs = PinOutputs{};
         if (!armed_) {
             return;
+        }
+        std::ranges::copy(bus_log, outputs.bus_log.begin());
+        outputs.bus_log_count = static_cast<std::uint8_t>(bus_log.size());
+        if (frame_read.has_value() && config_.frame_source.has_value()) {
+            outputs.frame_read.at(config_.frame_source->channel) = *frame_read;
         }
         read_levels(outputs);
         publish_steps(pulses, outputs);
@@ -716,6 +814,33 @@ private:
         };
         constant_address_ = resolve(config_.constant_block_address, "mechsim_board_constants");
         debug_address_ = resolve(config_.debug_block_address, "mechsim_board_debug");
+    }
+
+    // The bus target's and frame source's addresses from the overlay that places them (route 2, decision 3).
+    void resolve_overlay() {
+        const auto locate = [this](const std::string& peripheral, const std::string& what) {
+            if (config_.platform_overlay.empty()) {
+                throw ControllerConfigError("emulated mode: the " + what + " '" + peripheral +
+                                           "' needs the chip's platform overlay, and the run configures none");
+            }
+            const std::optional<std::uint64_t> found = repl_peripheral_address(config_.platform_overlay, peripheral);
+            if (!found.has_value()) {
+                throw ControllerConfigError("emulated mode: the overlay " + config_.platform_overlay.string() +
+                                            " places no " + what + " '" + peripheral + "' on sysbus");
+            }
+            return *found;
+        };
+        if (config_.bus_target.has_value()) {
+            target_address_ = locate(config_.bus_target->peripheral, "I2C target");
+        }
+        if (config_.frame_source.has_value()) {
+            if (config_.frame_source->channel >= pins::frame_channels) {
+                throw ControllerConfigError("emulated mode: frame channel " +
+                                            std::to_string(config_.frame_source->channel) + " is beyond the " +
+                                            std::to_string(pins::frame_channels) + " the board interface has");
+            }
+            source_address_ = locate(config_.frame_source->peripheral, "HX711 frame source");
+        }
     }
 
     void write_scripts(const fs::path& elf) {
@@ -1004,6 +1129,185 @@ private:
     }
 
     // Bytes the USART sent during the period, from its file backend.
+    // ===== Buses and frames ================================================================================================
+
+    // Route 2 (decision 3): each served device's register image and acknowledge flag into its I2C target slot before
+    // run_for, only the words that changed; after a reset every slot is written whole.
+    void apply_bus_images(const PinInputs& inputs) {
+        const std::size_t count = inputs.bus_image_count;
+        if (count > 0 && !target_address_.has_value()) {
+            fail("the signal layer serves " + std::to_string(count) +
+                 " bus devices' register images, but the run configures no emulated I2C target");
+        }
+        if (!target_address_.has_value()) {
+            return;
+        }
+        if (count > target_slots) {
+            fail(std::to_string(count) + " bus devices' register images, above the I2C target's " +
+                 std::to_string(target_slots) + " slots");
+        }
+        for (std::size_t slot = 0; slot < target_slots; ++slot) {
+            TargetSlot wanted{};
+            if (slot < count) {
+                const pins::BusImage& image = inputs.bus_image.at(slot);
+                if (image.bus != config_.bus_target->bus) {
+                    fail("a register image for bus " + std::to_string(image.bus) + " device " +
+                         std::to_string(image.device) + ": the emulated I2C target answers bus " +
+                         std::to_string(config_.bus_target->bus) + " only");
+                }
+                std::uint32_t flags = target_flag_present;
+                if (image.nack != 0U) {
+                    flags |= target_flag_nack;
+                }
+                wanted.at(0) = image.device | (flags << 8U);
+                std::memcpy(&wanted.at(target_register_word), image.registers.data(), image.registers.size());
+            }
+            write_target_slot(slot, wanted);
+        }
+    }
+
+    void write_target_slot(std::size_t slot, const TargetSlot& wanted) {
+        const std::uint64_t base = *target_address_ + (slot * target_slot_stride);
+        std::optional<TargetSlot>& known = target_image_.at(slot);
+        if (!known.has_value()) {
+            check(renode_sysbus_write(sysbus_, base, AW_DOUBLE_WORD, wanted.data(),
+                                      static_cast<std::uint32_t>(wanted.size())),
+                  "I2C target image write");
+            known = wanted;
+            return;
+        }
+        std::size_t word = 0;
+        while (word < wanted.size()) {
+            if (wanted.at(word) == known->at(word)) {
+                ++word;
+                continue;
+            }
+            std::size_t end = word;
+            while (end < wanted.size() && wanted.at(end) != known->at(end)) {
+                ++end;
+            }
+            check(renode_sysbus_write(sysbus_, base + (word * 4U), AW_DOUBLE_WORD, &wanted.at(word),
+                                      static_cast<std::uint32_t>(end - word)),
+                  "I2C target image write");
+            word = end;
+        }
+        known = wanted;
+    }
+
+    // The frame source's unread word and ready flag before run_for (FW-052's DOUT): the word when it changed, the
+    // flag when it changed or after a read consumed the word inside Renode.
+    void apply_frame(const PinInputs& inputs) {
+        if (!source_address_.has_value()) {
+            for (std::size_t channel = 0; channel < pins::frame_channels; ++channel) {
+                if (inputs.frame_ready.at(channel) != 0U) {
+                    fail("frame channel " + std::to_string(channel) +
+                         " has a conversion ready, but the run configures no emulated HX711 frame source");
+                }
+            }
+            return;
+        }
+        const std::size_t channel = config_.frame_source->channel;
+        const std::uint32_t word = static_cast<std::uint32_t>(inputs.frame_word.at(channel)) & source_word_mask;
+        std::uint32_t ready = 0;
+        if (inputs.frame_ready.at(channel) != 0U) {
+            ready = 1;
+        }
+        if (source_word_ != word) {
+            check(renode_sysbus_write(sysbus_, *source_address_ + source_word, AW_DOUBLE_WORD, &word, 1),
+                  "frame source word write");
+            source_word_ = word;
+        }
+        if (source_ready_ != ready || source_read_) {
+            check(renode_sysbus_write(sysbus_, *source_address_ + source_ready, AW_DOUBLE_WORD, &ready, 1),
+                  "frame source ready write");
+            source_ready_ = ready;
+            source_read_ = false;
+        }
+    }
+
+    // The I2C target's log after run_for, cleared once read: the firmware's writes and reads in order (route 2).
+    std::vector<pins::BusLogEntry> read_bus_log() {
+        std::vector<pins::BusLogEntry> entries;
+        if (!target_address_.has_value()) {
+            return entries;
+        }
+        std::array<std::uint32_t, 2> header{};
+        check(renode_sysbus_read(sysbus_, *target_address_ + target_log, AW_DOUBLE_WORD, header.data(),
+                                 static_cast<std::uint32_t>(header.size())),
+              "I2C target log read");
+        if (header[1] != 0U || header[0] > target_log_capacity) {
+            fail("the I2C target's log overflowed: more than " + std::to_string(target_log_capacity) +
+                 " bus accesses in one period");
+        }
+        if (header[0] == 0U) {
+            return entries;
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(header[0]) * target_log_entry_bytes);
+        check(renode_sysbus_read(sysbus_, *target_address_ + target_log_entries, AW_DOUBLE_WORD, bytes.data(),
+                                 static_cast<std::uint32_t>(bytes.size() / 4U)),
+              "I2C target log read");
+        const std::uint32_t zero = 0;
+        check(renode_sysbus_write(sysbus_, *target_address_ + target_log, AW_DOUBLE_WORD, &zero, 1),
+              "I2C target log clear");
+        for (std::size_t index = 0; index < header[0]; ++index) {
+            const std::uint8_t* entry = bytes.data() + (index * target_log_entry_bytes);
+            pins::BusLogEntry out;
+            out.bus = config_.bus_target->bus;
+            out.device = entry[0];
+            out.reg = entry[1];
+            out.count = entry[2];
+            if (entry[3] > target_kind_read) {
+                fail("the I2C target's log entry " + std::to_string(index) + " has kind " +
+                     std::to_string(entry[3]) + ", neither a write (0) nor a read (1)");
+            }
+            out.read = entry[3];
+            const std::size_t data = std::min<std::size_t>(out.count, pins::bus_log_data_bytes);
+            std::memcpy(out.data.data(), entry + 4, data);
+            entries.push_back(out);
+        }
+        return entries;
+    }
+
+    // The frame source's log after run_for: at most one read per period, of 25 to 27 PD_SCK pulses (FW-052), handed
+    // to the signal layer as that period's frame_read code.
+    std::optional<std::uint8_t> read_frame_log() {
+        std::optional<std::uint8_t> code;
+        if (!source_address_.has_value()) {
+            return code;
+        }
+        std::array<std::uint32_t, 2> header{};
+        check(renode_sysbus_read(sysbus_, *source_address_ + source_log_count, AW_DOUBLE_WORD, header.data(),
+                                 static_cast<std::uint32_t>(header.size())),
+              "frame source log read");
+        const std::size_t channel = config_.frame_source->channel;
+        if (header[1] != 0U || header[0] > source_log_capacity) {
+            fail("frame channel " + std::to_string(channel) + ": the HX711 frame source's log overflowed (more than " +
+                 std::to_string(source_log_capacity) + " reads in one period)");
+        }
+        if (header[0] == 0U) {
+            return code;
+        }
+        std::vector<std::uint32_t> words(header[0]);
+        check(renode_sysbus_read(sysbus_, *source_address_ + source_log_entries, AW_DOUBLE_WORD, words.data(),
+                                 static_cast<std::uint32_t>(words.size())),
+              "frame source log read");
+        const std::uint32_t zero = 0;
+        check(renode_sysbus_write(sysbus_, *source_address_ + source_log_count, AW_DOUBLE_WORD, &zero, 1),
+              "frame source log clear");
+        source_read_ = true;
+        if (words.size() > 1) {
+            fail("frame channel " + std::to_string(channel) + ": " + std::to_string(words.size()) +
+                 " reads in one period; the board interface carries one frame_read per tick (FW-052)");
+        }
+        const std::uint32_t pulses = words.front() & source_pulse_mask;
+        if (pulses < frame_pulses_low || pulses > frame_pulses_high) {
+            fail("frame channel " + std::to_string(channel) + ": a read of " + std::to_string(pulses) +
+                 " PD_SCK pulses, not 25, 26 or 27 (FW-052)");
+        }
+        code = static_cast<std::uint8_t>(pulses);
+        return code;
+    }
+
     std::string read_uart_tx() {
         if (uart_tx_file_.empty()) {
             return {};
@@ -1090,6 +1394,12 @@ private:
     // ===== Debug block =====================================================================================================
 
     void check_debug(const mechsim_board_debug_block& debug) {
+        // The reset handler writes the magic before init, so it is set after every period; a wrong block address
+        // names itself here before its other words are read as a fault or flags.
+        if (debug.magic != MECHSIM_BOARD_DEBUG_MAGIC) {
+            fail("debug block magic " + hex(debug.magic) + " at " + hex(debug_address_) + ", expected " +
+                 hex(MECHSIM_BOARD_DEBUG_MAGIC));
+        }
         if (debug.fault.kind != MECHSIM_BOARD_FAULT_NONE) {
             fail("firmware " + fault_kind_name(debug.fault.kind) + ": CFSR " + hex(debug.fault.cfsr) + ", HFSR " +
                  hex(debug.fault.hfsr) + ", MMFAR " + hex(debug.fault.mmfar) + ", BFAR " + hex(debug.fault.bfar) +
@@ -1118,9 +1428,6 @@ private:
         } else if (debug.tick_count != last_tick_ + 1U) {
             fail("the firmware's tick counter went from " + std::to_string(last_tick_) + " to " +
                  std::to_string(debug.tick_count) + " in one period, expected one tick per period");
-        }
-        if (debug.magic != MECHSIM_BOARD_DEBUG_MAGIC) {
-            fail("debug block magic " + hex(debug.magic) + ", expected " + hex(MECHSIM_BOARD_DEBUG_MAGIC));
         }
         if (debug.event_count > MECHSIM_EVENT_LOG_COUNT) {
             fail("debug block event count " + std::to_string(debug.event_count) + " above " +
@@ -1269,6 +1576,12 @@ private:
         std::int32_t index = 0;
     };
     std::vector<Encoder> encoders_;
+    std::optional<std::uint64_t> target_address_;
+    std::optional<std::uint64_t> source_address_;
+    std::array<std::optional<TargetSlot>, target_slots> target_image_{};  // unset: the slot's model state unknown
+    std::optional<std::uint32_t> source_word_;
+    std::optional<std::uint32_t> source_ready_;
+    bool source_read_ = false;
     std::vector<AdcInput> adc_in_;
     std::map<std::size_t, std::uint16_t> applied_adc_;
     std::vector<std::size_t> step_axes_;

@@ -33,12 +33,17 @@ else()
 endif()
 
 # Tests that need Renode run when MECHSIM_RENODE_PATH names the pinned release and skip otherwise (label renode).
-add_executable(mechsim_controller_renode_tests tests/test_renode_runtime.cpp)
+# They use POSIX process control, so they build on Linux only; elsewhere one case checks the refusal by host.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(mechsim_controller_renode_tests tests/test_renode_runtime.cpp)
+    target_compile_definitions(mechsim_controller_renode_tests PRIVATE
+        MECHSIM_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
+        MECHSIM_TEST_RENODE_WORK="${CMAKE_CURRENT_BINARY_DIR}/renode_work")
+    # The tests also reach src/step_tally.hpp (no client types): the step accounting has no conforming image to drive it.
+    target_include_directories(mechsim_controller_renode_tests PRIVATE src)
+else()
+    add_executable(mechsim_controller_renode_tests tests/test_renode_unavailable.cpp)
+endif()
 target_link_libraries(mechsim_controller_renode_tests
     PRIVATE mechsim_controller_renode mechsim_warnings Catch2::Catch2WithMain)
-target_compile_definitions(mechsim_controller_renode_tests PRIVATE
-    MECHSIM_TEST_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
-    MECHSIM_TEST_RENODE_WORK="${CMAKE_CURRENT_BINARY_DIR}/renode_work")
-# The tests also reach src/step_tally.hpp (no client types): the step accounting has no conforming image to drive it.
-target_include_directories(mechsim_controller_renode_tests PRIVATE src)
 catch_discover_tests(mechsim_controller_renode_tests PROPERTIES LABELS renode)

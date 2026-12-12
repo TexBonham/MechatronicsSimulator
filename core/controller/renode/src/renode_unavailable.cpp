@@ -31,6 +31,11 @@ std::optional<std::uint64_t> elf_symbol_address(const std::filesystem::path& /*e
     refuse();
 }
 
+std::optional<std::uint64_t> repl_peripheral_address(const std::filesystem::path& /*repl*/,
+                                                     const std::string& /*peripheral*/) {
+    refuse();
+}
+
 RenodeControllerRuntime::RenodeControllerRuntime(RenodeRuntimeConfig config) : config_(std::move(config)) {
     refuse();
 }

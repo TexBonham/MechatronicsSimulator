@@ -29,7 +29,9 @@ using mechsim::controller::FirmwareImage;
 using mechsim::controller::PinInputs;
 using mechsim::controller::PinOutputs;
 using mechsim::controller::PinSlot;
+using mechsim::controller::RenodeBusTarget;
 using mechsim::controller::RenodeControllerRuntime;
+using mechsim::controller::RenodeFrameSource;
 using mechsim::controller::RenodePinHandle;
 using mechsim::controller::RenodeRuntimeConfig;
 
@@ -452,11 +454,8 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
         // stands still), closes the connection or has exited by then: each is named.
         const bool named = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("expected one tick per period") != std::string::npos ||
                            failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("while disposing") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Renode exited") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Renode killed") != std::string::npos;
+                           failure.value_or(Failure{}).message.find("Renode exited") != std::string::npos;
         CHECK(named);
         CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode log tail:"));
     }
@@ -814,4 +813,227 @@ TEST_CASE("a firmware fault ends the run naming the fault record", "[CTL-031][FW
             CHECK_THAT(message, ContainsSubstring(field));
         }
     }
+}
+
+// ===== Buses and frames (ADR 0019 decision 3, route 2) ==================================================================
+
+namespace {
+
+constexpr std::uint8_t probe_event_reply = 6;
+constexpr std::uint8_t probe_event_reply_head = 7;
+constexpr std::uint8_t probe_event_reply_tail = 8;
+constexpr std::uint8_t probe_event_frame_ready = 9;
+constexpr std::uint8_t probe_event_frame_low = 10;
+constexpr std::uint8_t probe_event_frame_high = 11;
+constexpr std::uint8_t probe_device = 0x6A;
+
+// The probe with the overlay's I2C target on bus 0 and its HX711 source on frame channel 0; digital_in[9..11] ask for
+// the write, the read and the frame read (firmware/app/probe/renode_probe.c).
+RenodeRuntimeConfig bus_config(const std::string& work) {
+    RenodeRuntimeConfig config = probe_config(work);
+    config.bus_target = RenodeBusTarget{"mechsimI2CTarget", 0};
+    config.frame_source = RenodeFrameSource{"mechsimHx711", 0};
+    for (std::size_t line = 9; line <= 11; ++line) {
+        config.channels.add(ChannelAssignment{"ask" + std::to_string(line), PinSlot::digital_in, line});
+        config.pins.push_back(RenodePinHandle{PinSlot::digital_in, line, "gpioPortF", static_cast<std::int32_t>(line)});
+    }
+    return config;
+}
+
+std::vector<std::uint16_t> event_args(const PinOutputs& outputs, std::uint8_t code) {
+    std::vector<std::uint16_t> args;
+    for (std::size_t i = 0; i < outputs.event_count; ++i) {
+        if (outputs.event_log.at(i).code == code) {
+            args.push_back(outputs.event_log.at(i).arg);
+        }
+    }
+    return args;
+}
+
+PinInputs imaged(std::uint8_t nack) {
+    PinInputs inputs;
+    inputs.bus_image_count = 1;
+    mechsim::pins::BusImage& image = inputs.bus_image.at(0);
+    image.bus = 0;
+    image.device = probe_device;
+    image.nack = nack;
+    for (std::size_t address = 0; address < image.registers.size(); ++address) {
+        image.registers.at(address) = static_cast<std::uint8_t>(((address * 7U) + 3U) & 0xFFU);
+    }
+    return inputs;
+}
+
+std::uint16_t pair_at(const PinInputs& inputs, std::size_t address) {
+    const auto& registers = inputs.bus_image.at(0).registers;
+    return static_cast<std::uint16_t>(registers.at(address) | (registers.at(address + 1) << 8U));
+}
+
+}  // namespace
+
+TEST_CASE("repl_peripheral_address reads the overlay's placements", "[CTL-024][CTL-036]") {
+    const fs::path overlay = chip_dir / "mechsim_overlay.repl";
+    CHECK(mechsim::controller::repl_peripheral_address(overlay, "mechsimI2CTarget") == std::uint64_t{0x5F000000});
+    CHECK(mechsim::controller::repl_peripheral_address(overlay, "mechsimHx711") == std::uint64_t{0x5F001000});
+    CHECK_FALSE(mechsim::controller::repl_peripheral_address(overlay, "mechsimI2C").has_value());
+    CHECK_FALSE(mechsim::controller::repl_peripheral_address(overlay, "gpioPortE").has_value());
+    const fs::path bad = work_root / "bad.repl";
+    fs::create_directories(work_root);
+    std::ofstream(bad) << "target: Mechsim.I2CTarget @ sysbus <0x5Fzz, +0x1000>\n";
+    CHECK_THROWS_AS(mechsim::controller::repl_peripheral_address(bad, "target"), ControllerConfigError);
+    CHECK_THROWS_AS(mechsim::controller::repl_peripheral_address(work_root / "none.repl", "target"),
+                    ControllerConfigError);
+}
+
+TEST_CASE("an overlay that places no I2C target is refused at load by name", "[CTL-024][CTL-032]") {
+    skip_without_probe();
+    RenodeRuntimeConfig config = bus_config("bus-refused");
+    config.bus_target = RenodeBusTarget{"noSuchTarget", 0};
+    RenodeControllerRuntime runtime(config);
+    REQUIRE_THROWS_MATCHES(runtime.load(FirmwareImage{probe_elf().string(), tick_hz}), ControllerConfigError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("places no I2C target 'noSuchTarget'")));
+}
+
+TEST_CASE("bus accesses answer from the image on the I2C target and come back as the period's log", "[CTL-024][FW-050][FW-051]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(bus_config("bus"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    // Period 1: the write (0x10 <- 0x68) and the 12-byte read from 0x22 run after the tick, logged in order.
+    PinInputs inputs = imaged(0);
+    inputs.digital_in[9] = 1;
+    inputs.digital_in[10] = 1;
+    runtime.tick(inputs, outputs);
+    REQUIRE(outputs.bus_log_count == 2);
+    CHECK(outputs.bus_log[0].bus == 0);
+    CHECK(outputs.bus_log[0].device == probe_device);
+    CHECK(outputs.bus_log[0].reg == 0x10);
+    CHECK(outputs.bus_log[0].read == 0);
+    CHECK(outputs.bus_log[0].count == 1);
+    CHECK(outputs.bus_log[0].data[0] == 0x68);
+    CHECK(outputs.bus_log[1].reg == 0x22);
+    CHECK(outputs.bus_log[1].read == 1);
+    CHECK(outputs.bus_log[1].count == 12);
+    CHECK(outputs.bus_log[1].data[0] == inputs.bus_image.at(0).registers.at(0x22));
+    // Period 2: both replies, OK, in completion order; the read's bytes are the image's (FW-050: the next tick).
+    inputs = imaged(0);
+    runtime.tick(inputs, outputs);
+    CHECK(outputs.bus_log_count == 0);
+    CHECK(event_args(outputs, probe_event_reply) == std::vector<std::uint16_t>{0x100, 0x200});
+    REQUIRE(event_args(outputs, probe_event_reply_head).size() == 2);
+    CHECK(event_args(outputs, probe_event_reply_head)[1] == pair_at(inputs, 0x22));
+    CHECK(event_args(outputs, probe_event_reply_tail)[1] == pair_at(inputs, 0x2C));
+    // Period 3 with the device flagged NACK: no log entry; period 4: the read's reply is NACK (status 1).
+    inputs = imaged(1);
+    inputs.digital_in[10] = 1;
+    runtime.tick(inputs, outputs);
+    CHECK(outputs.bus_log_count == 0);
+    inputs = imaged(0);
+    runtime.tick(inputs, outputs);
+    CHECK(event_args(outputs, probe_event_reply) == std::vector<std::uint16_t>{0x201});
+    // A changed register reaches the next read.
+    inputs = imaged(0);
+    inputs.bus_image.at(0).registers.at(0x22) = 0xAB;
+    inputs.digital_in[10] = 1;
+    runtime.tick(inputs, outputs);
+    REQUIRE(outputs.bus_log_count == 1);
+    CHECK(outputs.bus_log[0].data[0] == 0xAB);
+    inputs.digital_in[10] = 0;
+    runtime.tick(inputs, outputs);
+    CHECK(event_args(outputs, probe_event_reply_head) == std::vector<std::uint16_t>{pair_at(inputs, 0x22)});
+    // An image for a bus the target does not answer ends the run naming it.
+    inputs.bus_image.at(0).bus = 1;
+    REQUIRE_THROWS_MATCHES(runtime.tick(inputs, outputs), ControllerError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("answers bus 0 only")));
+}
+
+TEST_CASE("a register image with no I2C target configured ends the run by name", "[CTL-024][CTL-036]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("bus-none"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    REQUIRE_THROWS_MATCHES(runtime.tick(imaged(0), outputs), ControllerError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("configures no emulated I2C target")));
+}
+
+TEST_CASE("an HX711 read clocks the frame source's word and comes back as the period's frame_read", "[CTL-024][FW-052]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(bus_config("frame"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    PinInputs inputs;
+    inputs.digital_in[11] = 1;
+    const auto read = [&runtime, &inputs, &outputs](std::int32_t word, std::uint8_t ready) {
+        inputs.frame_word[0] = word;
+        inputs.frame_ready[0] = ready;
+        runtime.tick(inputs, outputs);
+    };
+    // Ready: the firmware reads with 25 pulses, logged as the period's frame_read; the next tick carries the word.
+    read(0x123456, 1);
+    CHECK(event_args(outputs, probe_event_frame_ready) == std::vector<std::uint16_t>{1});
+    CHECK(outputs.frame_read[0] == 25);
+    read(0x123456, 0);
+    CHECK(event_args(outputs, probe_event_frame_ready) == std::vector<std::uint16_t>{0});
+    CHECK(outputs.frame_read[0] == 0);
+    CHECK(event_args(outputs, probe_event_frame_low) == std::vector<std::uint16_t>{0x3456});
+    CHECK(event_args(outputs, probe_event_frame_high) == std::vector<std::uint16_t>{0x0012});
+    // A negative word, sign-extended by the board layer: 0x800001 is -8388607, 0xFF800001.
+    read(-8388607, 1);
+    CHECK(outputs.frame_read[0] == 25);
+    read(-8388607, 0);
+    CHECK(event_args(outputs, probe_event_frame_low) == std::vector<std::uint16_t>{0x0001});
+    CHECK(event_args(outputs, probe_event_frame_high) == std::vector<std::uint16_t>{0xFF80});
+    // A conversion ready again right after a read, with the same word: the ready flag is written again.
+    read(77, 1);
+    CHECK(outputs.frame_read[0] == 25);
+    read(77, 1);
+    CHECK(event_args(outputs, probe_event_frame_ready) == std::vector<std::uint16_t>{1});
+    CHECK(outputs.frame_read[0] == 25);
+    // Not ready: no read.
+    read(77, 0);
+    CHECK(outputs.frame_read[0] == 0);
+}
+
+TEST_CASE("encoder counts after a reset are exact from every quadrature phase, both ways", "[CTL-035][FW-039]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(probe_config("encoder-phase"));
+    start_probe(runtime);
+    PinInputs inputs;
+    PinOutputs outputs;
+    for (const std::int32_t sign : {1, -1}) {
+        for (std::int32_t phase = 0; phase < 4; ++phase) {
+            INFO("phase " << phase << " then " << (3 * sign));
+            inputs.counter_delta[0] = phase;
+            runtime.tick(inputs, outputs);
+            runtime.reset(live_rail());
+            PinOutputs first;
+            runtime.tick(PinInputs{}, first);
+            REQUIRE(runtime.armed());
+            inputs.counter_delta[0] = 3 * sign;
+            runtime.tick(inputs, outputs);
+            CHECK(static_cast<std::int16_t>(event_arg(outputs, probe_event_counter).value_or(std::uint16_t{0})) ==
+                  3 * sign);
+        }
+    }
+}
+
+TEST_CASE("a wrong debug block address and a tiny wall limit end the run by name", "[CTL-028][CTL-031]") {
+    skip_without_probe();
+    RenodeRuntimeConfig misplaced = probe_config("debug-address");
+    misplaced.debug_block_address = 0x20010000U;
+    {
+        RenodeControllerRuntime runtime(misplaced);
+        runtime.load(FirmwareImage{probe_elf().string(), tick_hz});
+        runtime.reset(live_rail());
+        PinOutputs outputs;
+        REQUIRE_THROWS_MATCHES(runtime.tick(PinInputs{}, outputs), ControllerError,
+                               Catch::Matchers::MessageMatches(ContainsSubstring("debug block magic 0x0 at 0x20010000")));
+    }
+    RenodeRuntimeConfig hurried = probe_config("wall-limit");
+    hurried.run_for_timeout_s = 1e-6;
+    RenodeControllerRuntime runtime(hurried);
+    runtime.load(FirmwareImage{probe_elf().string(), tick_hz});
+    runtime.reset(live_rail());
+    PinOutputs outputs;
+    REQUIRE_THROWS_MATCHES(runtime.tick(PinInputs{}, outputs), ControllerError,
+                           Catch::Matchers::MessageMatches(ContainsSubstring("over the limit of")));
 }

@@ -22,6 +22,11 @@ inline constexpr std::size_t bus_transactions = 8;
 inline constexpr std::size_t bus_write_bytes = 16;
 inline constexpr std::size_t bus_read_bytes = 32;
 inline constexpr std::size_t frame_channels = 4;
+// Emulated mode's register images and bus log (ADR 0019 decision 3, route 2; runtime side, not in the board interface).
+inline constexpr std::size_t bus_image_devices = 4;
+inline constexpr std::size_t bus_image_bytes = 256;
+inline constexpr std::size_t bus_log_entries = 64;
+inline constexpr std::size_t bus_log_data_bytes = 28;
 
 // Bus transaction status codes (ADR 0018).
 inline constexpr std::uint8_t bus_ok = 0;
@@ -50,6 +55,26 @@ struct BusReply {
     std::array<std::uint8_t, bus_read_bytes> read{};
 };
 
+// One bound serial device's registers as a read would return them at the tick's start, and whether it answers
+// (emulated mode, route 2: the runtime writes them into the emulated bus target before the period).
+struct BusImage {
+    std::uint8_t bus = 0;
+    std::uint8_t device = 0;
+    std::uint8_t nack = 0;  // 1: the device does not acknowledge this tick (unpowered, or a bus_nack window)
+    std::array<std::uint8_t, bus_image_bytes> registers{};
+};
+
+// One access the firmware made to an emulated bus device during the period, in order (route 2): a write of `count`
+// data bytes from `reg` on, or a read of `count` bytes from `reg` on; the signal layer replays it into the device.
+struct BusLogEntry {
+    std::uint8_t bus = 0;
+    std::uint8_t device = 0;
+    std::uint8_t reg = 0;
+    std::uint8_t read = 0;  // 0 write, 1 read
+    std::uint8_t count = 0;
+    std::array<std::uint8_t, bus_log_data_bytes> data{};  // a write's bytes
+};
+
 // Polled semantics (CTL-004, ADR 0011 C3): levels latched at the sync point, counter deltas accumulated during the
 // tick, bytes that arrived during the tick, nothing interrupts the tick. No rail field: the rail reaches the
 // runtime through reset() and brownout() (CTL-013).
@@ -70,6 +95,11 @@ struct PinInputs {
     // a controller reset.
     std::array<std::uint8_t, bus_transactions> bus_refused_bus{};
     std::array<std::uint8_t, bus_transactions> bus_refused_device{};
+    // Runtime side only, emulated mode (ADR 0019 decision 3): the served devices' images when the layer serves them,
+    // and each frame channel's unread conversion word (24-bit, sign-extended; meaningful while frame_ready is 1).
+    std::array<BusImage, bus_image_devices> bus_image{};
+    std::uint8_t bus_image_count = 0;
+    std::array<std::int32_t, frame_channels> frame_word{};
 };
 
 struct EventLogEntry {
@@ -95,6 +125,10 @@ struct PinOutputs {
     // brownout), so the signal layer drops transactions in flight when it changes (ADR 0018), and the last cause.
     std::uint32_t peripheral_epoch = 0;
     PeripheralResetCause peripheral_reset_cause = PeripheralResetCause::none;
+    // Runtime side only, emulated mode: the period's accesses to the emulated bus devices, replayed by the signal
+    // layer at its next controller tick in place of bus_request (ADR 0019 decision 3, route 2).
+    std::array<BusLogEntry, bus_log_entries> bus_log{};
+    std::uint8_t bus_log_count = 0;
 };
 
 // State of one power rail each tick (SIG-015, SIG-022, REC-006). The controller runtime receives this and pin

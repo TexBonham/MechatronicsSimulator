@@ -43,6 +43,12 @@ that:
 | 5. No SIGPIPE | `lib/connection.c` | Sends use `send(..., MSG_NOSIGNAL)` instead of `write` |
 | 6. Ordering | `lib/connection.c` | The server-request channel is initialised before the receiver thread starts, since a failure closes both channels |
 
+Left as released, outside the patch: `lib/common.h:33-38` `assert_exit`, which prints and calls `exit` on a broken
+internal assertion (a library bug, not a Renode failure; the only uses are internal invariants and `renode_api.c:442`,
+an invalid time unit, which the runtime never passes: it uses `TU_MICROSECONDS` only), and `xmalloc`, which exits when
+an allocation fails (the host is then out of memory either way). The client is built with `-fno-strict-aliasing`
+(`core/controller/renode/CMakeLists.txt`): its message buffers are read through casts between unrelated struct types.
+
 Changed lines carry a `mechsim:` comment. The pristine release is recovered with `patch -R -p1 < patches/0001-...` in
 this directory and checked against the pristine checksums below; the runtime's tests of each failure mode are in
 `core/controller/renode/tests/test_renode_runtime.cpp` ("Failure modes").
