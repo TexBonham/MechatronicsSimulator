@@ -956,7 +956,7 @@ private:
                      " above the " + std::to_string(config_.adc_resolution_bits) + "-bit full scale " +
                      std::to_string(full_scale));
             }
-            const double reference_mv = *config_.adc_reference_v * microvolts_per_millivolt;
+            const double reference_mv = config_.adc_reference_v.value_or(0.0) * microvolts_per_millivolt;
             const double millivolts = std::round(static_cast<double>(code) * reference_mv / static_cast<double>(full_scale));
             check(renode_set_adc_channel_value(input.adc, input.index,
                                                static_cast<std::uint32_t>(millivolts * microvolts_per_millivolt)),

@@ -2,15 +2,15 @@
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
-#include <signal.h>
-
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -415,14 +415,14 @@ TEST_CASE("Renode killed while the runtime waits for run_for is a ControllerErro
         const std::optional<Failure> failure = tick_until_error(runtime, 1);
         killer.join();
         REQUIRE(failure.has_value());
-        INFO(failure->message);
+        INFO(failure.value_or(Failure{}).message);
         // The close reached the waiting request well before the 60 s reply timeout: the client neither exited nor hung.
-        CHECK(failure->seconds < 10.0);
-        CHECK_THAT(failure->message, ContainsSubstring("Renode error in run_for"));
-        const bool lost = failure->message.find("Renode closed the connection") != std::string::npos ||
-                          failure->message.find("Socket reception error") != std::string::npos;
+        CHECK(failure.value_or(Failure{}).seconds < 10.0);
+        CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode error in run_for"));
+        const bool lost = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
+                          failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos;
         CHECK(lost);
-        check_report(failure->message);
+        check_report(failure.value_or(Failure{}).message);
         CHECK_THROWS_AS(runtime.tick(PinInputs{}, outputs), ControllerError);
     }
     CHECK(process_group_gone(pid));
@@ -447,18 +447,18 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         const std::optional<Failure> failure = tick_until_error(runtime, 10000);
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         REQUIRE(failure.has_value());
-        INFO(failure->message);
+        INFO(failure.value_or(Failure{}).message);
         CHECK(seconds < 30.0);
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
         // stands still), closes the connection or has exited by then: each is named.
-        const bool named = failure->message.find("Renode closed the connection") != std::string::npos ||
-                           failure->message.find("expected one tick per period") != std::string::npos ||
-                           failure->message.find("Socket reception error") != std::string::npos ||
-                           failure->message.find("while disposing") != std::string::npos ||
-                           failure->message.find("Renode exited") != std::string::npos ||
-                           failure->message.find("Renode killed") != std::string::npos;
+        const bool named = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
+                           failure.value_or(Failure{}).message.find("expected one tick per period") != std::string::npos ||
+                           failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos ||
+                           failure.value_or(Failure{}).message.find("while disposing") != std::string::npos ||
+                           failure.value_or(Failure{}).message.find("Renode exited") != std::string::npos ||
+                           failure.value_or(Failure{}).message.find("Renode killed") != std::string::npos;
         CHECK(named);
-        CHECK_THAT(failure->message, ContainsSubstring("Renode log tail:"));
+        CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode log tail:"));
     }
     CHECK(process_group_gone(pid));
 }
@@ -470,8 +470,7 @@ TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the hos
     {
         RenodeRuntimeConfig config = base_config("stalled");
         config.reply_timeout_s = 1.0;
-        std::optional<RenodeControllerRuntime> runtime;
-        runtime.emplace(config);
+        auto runtime = std::make_unique<RenodeControllerRuntime>(config);
         runtime->load(FirmwareImage{stub_elf().string(), tick_hz});
         runtime->reset(live_rail());
         PinOutputs outputs;
@@ -483,12 +482,12 @@ TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the hos
         REQUIRE(kill(-static_cast<pid_t>(pid), SIGSTOP) == 0);
         const std::optional<Failure> failure = tick_until_error(*runtime, 1);
         REQUIRE(failure.has_value());
-        INFO(failure->message);
+        INFO(failure.value_or(Failure{}).message);
         // The wait ends at the reply timeout (1 s), not before it and not long after it.
-        CHECK(failure->seconds >= 1.0);
-        CHECK(failure->seconds < 5.0);
-        CHECK_THAT(failure->message, ContainsSubstring("No reply from Renode within 1000 ms"));
-        check_report(failure->message);
+        CHECK(failure.value_or(Failure{}).seconds >= 1.0);
+        CHECK(failure.value_or(Failure{}).seconds < 5.0);
+        CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("No reply from Renode within 1000 ms"));
+        check_report(failure.value_or(Failure{}).message);
         CHECK_THROWS_AS(runtime->tick(PinInputs{}, outputs), ControllerError);
         const auto started = std::chrono::steady_clock::now();
         runtime.reset();
@@ -660,7 +659,7 @@ TEST_CASE("encoder edges reach the firmware's count exactly, up to the 16-bit li
         const std::optional<std::uint16_t> seen = event_arg(outputs, probe_event_counter);
         REQUIRE(seen.has_value());
         INFO("delta " << delta);
-        CHECK(static_cast<std::int16_t>(*seen) == delta);
+        CHECK(static_cast<std::int16_t>(seen.value_or(std::uint16_t{0})) == delta);
     }
     inputs.counter_delta[0] = 32768;
     REQUIRE_THROWS_MATCHES(runtime.tick(inputs, outputs), ControllerError,
@@ -690,8 +689,8 @@ TEST_CASE("an encoder count past the timer's wrap ends the run: Renode 1.17.1's 
             return std::nullopt;
         }();
         REQUIRE(failure.has_value());
-        std::printf("encoder wrap on Renode 1.17.1: %s\n", failure->substr(0, failure->find('\n')).c_str());
-        CHECK_THAT(*failure, ContainsSubstring("Renode log tail:"));
+        std::printf("encoder wrap on Renode 1.17.1: %s\n", failure.value_or(std::string{}).substr(0, failure.value_or(std::string{}).find('\n')).c_str());
+        CHECK_THAT(failure.value_or(std::string{}), ContainsSubstring("Renode log tail:"));
     }
     CHECK(process_group_gone(pid));
 }
@@ -705,9 +704,9 @@ TEST_CASE("step pulses counted by callbacks after the barrier, with their direct
     for (std::uint32_t pattern = 0; pattern < 32; ++pattern) {
         PinInputs inputs;
         const std::uint32_t count0 = pattern % 8U;
-        const std::uint8_t direction0 = static_cast<std::uint8_t>((pattern / 8U) % 2U);
+        const auto direction0 = static_cast<std::uint8_t>((pattern / 8U) % 2U);
         const std::uint32_t count1 = (pattern / 2U) % 4U;
-        const std::uint8_t direction1 = static_cast<std::uint8_t>((pattern / 16U) % 2U);
+        const auto direction1 = static_cast<std::uint8_t>((pattern / 16U) % 2U);
         inputs.digital_in[1] = static_cast<std::uint8_t>(count0 & 1U);
         inputs.digital_in[2] = static_cast<std::uint8_t>((count0 >> 1U) & 1U);
         inputs.digital_in[3] = static_cast<std::uint8_t>((count0 >> 2U) & 1U);
@@ -743,10 +742,10 @@ TEST_CASE("ADC codes reach the firmware within the millivolt the Renode ADC path
         const std::optional<std::uint16_t> read1 = event_arg(outputs, probe_event_adc1);
         REQUIRE(read0.has_value());
         REQUIRE(read1.has_value());
-        const int error0 = static_cast<int>(*read0) - static_cast<int>(code);
-        const int error1 = static_cast<int>(*read1) - static_cast<int>(65535U - code);
+        const int error0 = static_cast<int>(read0.value_or(std::uint16_t{0})) - static_cast<int>(code);
+        const int error1 = static_cast<int>(read1.value_or(std::uint16_t{0})) - static_cast<int>(65535U - code);
         std::printf("ADC code %u: read %u (error %d), complement read %u (error %d), bound 10\n",
-                    static_cast<unsigned>(code), static_cast<unsigned>(*read0), error0, static_cast<unsigned>(*read1),
+                    static_cast<unsigned>(code), static_cast<unsigned>(read0.value_or(std::uint16_t{0})), error0, static_cast<unsigned>(read1.value_or(std::uint16_t{0})),
                     error1);
         CHECK(std::abs(error0) <= 10);
         CHECK(std::abs(error1) <= 10);
