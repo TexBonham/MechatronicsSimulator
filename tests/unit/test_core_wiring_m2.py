@@ -152,15 +152,17 @@ def test_a_brake_off_a_revolute_shaft_joint_is_a_wiring_error(built: object) -> 
 def test_load_cell_reads_its_payload_and_the_amplifier_the_chip_adc(built: object) -> None:
     model = built.physics  # type: ignore[attr-defined]
     places, _ = core_wiring.joint_places(model)
-    chip = shipped_chips()["stm32_placeholder"]
+    chip = shipped_chips()["stm32h7"]
     cell = core_wiring.component_parameters(_instances(built)["load_cell"], places, model, ["payload"], chip)  # type: ignore[arg-type]
     assert cell["payload"] == 0
     design = {item.name: item for item in built.design.components}  # type: ignore[attr-defined]
     assert cell["capacity"] == pytest.approx(default_registry().part(design["load_cell"].part).values["capacity"])
     amp = core_wiring.component_parameters(_instances(built)["load_amp"], places, model, ["payload"], chip)  # type: ignore[arg-type]
-    # The design's gain (README: the firmware's 600 counts per kg on the chip's 12-bit, 3.3 V ADC), read from the data.
-    gain = float(design["load_amp"].overrides["gain"])
-    assert (amp["adc_bits"], amp["adc_reference"], amp["gain"]) == (12, pytest.approx(3.3), pytest.approx(gain))
+    # The part's own gain: the design overrides none since the HX711 is read on its frame channel (M4-K3); the
+    # analog output still meets the chip's ADC, the H7's 16-bit 3.3 V one, though no pin reads it.
+    assert "gain" not in design["load_amp"].overrides
+    gain = default_registry().part(design["load_amp"].part).values["gain"]
+    assert (amp["adc_bits"], amp["adc_reference"], amp["gain"]) == (16, pytest.approx(3.3), pytest.approx(gain))
     original: Any = _instances(built)["load_cell"]
     reaction = original.model_copy(
         update={"senses": original.senses.model_copy(update={"joint_reaction": "hook_swing"})}
@@ -177,6 +179,43 @@ def test_load_cell_reads_its_payload_and_the_amplifier_the_chip_adc(built: objec
         core_wiring.component_parameters(by_name, places, model, ["payload"], chip, "payload")
     with pytest.raises(core_wiring.WiringError, match="no chip"):
         core_wiring.component_parameters(_instances(built)["load_amp"], places, model, [], None)  # type: ignore[arg-type]
+
+
+@pytest.mark.req("BLD-035", "SIG-002", "SIG-003", "SIG-004")
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("x_min_switch", "limit_switch"), ("x_encoder", "linear_encoder"), ("x_encoder", "incremental_encoder")],
+)
+def test_noise_delay_and_sample_rate_of_a_joint_sensor_reach_its_core_parameters(
+    built: object, name: str, kind: str
+) -> None:
+    """M4-K3c M1: a switch's and an encoder's fidelity values reach the core as the load cell's do; the shipped
+    parts carry noise 0, delay 0 and 1 kHz, an override replaces each, and a part without them leaves the keys out
+    so the core keeps its own defaults (SIG-002 to SIG-004)."""
+    model = built.physics  # type: ignore[attr-defined]
+    places, _ = core_wiring.joint_places(model)
+    original: Any = _instances(built)[name]
+    if kind == "incremental_encoder":
+        rotary = {**original.parameters, "resolution": 2.0 * math.pi / 4000.0}
+        senses = original.senses.model_copy(update={"joint": "x_motor_spin"})
+        original = original.model_copy(
+            update={"type": kind, "length_parameters": (), "parameters": rotary, "senses": senses}
+        )
+    shipped = core_wiring.component_parameters(original, places, model)
+    assert (shipped["noise"], shipped["delay"], shipped["sample_rate"]) == (0.0, 0.0, 1000.0)
+    noisy = original.model_copy(
+        update={"parameters": {**original.parameters, "noise": 2.5e-5, "delay": 0.003, "sample_rate": 250.0}}
+    )
+    params = core_wiring.component_parameters(noisy, places, model)
+    assert (params["noise"], params["delay"], params["sample_rate"]) == (2.5e-5, 0.003, 250.0)
+    assert ("linear" in params) == (kind == "linear_encoder")
+    core_type = "incremental_encoder"
+    if kind == "limit_switch":
+        core_type = kind
+    assert core.make_signal_component(core_type, name, params) is not None
+    bare = {key: value for key, value in original.parameters.items() if key not in ("noise", "delay", "sample_rate")}
+    without = core_wiring.component_parameters(original.model_copy(update={"parameters": bare}), places, model)
+    assert not {"noise", "delay", "sample_rate"} & set(without)
 
 
 @pytest.mark.req("BLD-036")

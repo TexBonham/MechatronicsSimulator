@@ -45,3 +45,22 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | E12b2 Parts A and B, drag and ropes on the tier (`m4-e12b2.md`, 1df7841) | module-writer | 437K | 124 calls; cap, handoff |
 | 2026-12-12 | K3 merge of landing 3; briefs K3b, E12b2b | inline | ~15K | |
 | 2026-12-12 | R2 brief (`round-07/m4-r2.md`), ADR 0019 decisions read | inline | ~30K | |
+| 2026-12-12 | E12b2b Parts C and D, loss and carried joints on the tier (`m4-e12b2b.md`; 4736355, c7f3789) | module-writer (fresh) | 439K | 123 calls; D3 handed off |
+| 2026-12-12 | E12b2 review brief (`round-07/review-m4-e12b2.md`) | inline | ~8K | |
+| 2026-12-12 | E12b2 review: accept with fixes; blocker, the oblique rope transition | Fable review | 249K | 33 calls |
+| 2026-12-12 | E12b2 invariant audit: two minors | invariant-auditor (Sonnet) | 64K | 12 calls |
+| 2026-12-12 | E12b2 fix brief (`round-07/m4-e12b2-fix.md`) | inline | ~12K | fresh writer |
+| 2026-12-12 | R2 Renode runtime Parts A and B (`m4-r2.md`; b6832a4, 851c285) | module-writer | 384K | 130 calls; cap, handoff; ~50 min waiting on the build lock |
+| 2026-12-12 | R2b brief (`round-07/m4-r2b.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | K3b gantry baseline on the buses, run-twice with corruption (`m4-k3b.md`, 0e53e04) | module-writer (fresh) | 227K | 100 calls; acceptance at -n 2 after -n 4 was killed for memory |
+| 2026-12-12 | K3 review brief (`round-07/review-m4-k3.md`) | inline | ~8K | |
+| 2026-12-12 | K3 and K3b review: accept with fixes (two majors predating K3) | Fable review | 203K | 49 calls |
+| 2026-12-12 | K3 and K3b invariant audit: one style minor | invariant-auditor (Sonnet) | 43K | 7 calls |
+| 2026-12-12 | K3c brief (`round-07/m4-k3c.md`) | inline | ~10K | fresh writer |
+| 2026-12-12 | E12b2 fix round (`m4-e12b2-fix.md`; 219d66f to 6b7a5fc, f334a61 traceability by the coordinator) | module-writer (fresh) | 448K | 141 calls |
+| 2026-12-12 | K3c review fixes (`m4-k3c.md`; a9d6820, 2e5859e, 8a308d3) | module-writer (fresh) | 208K | 100 calls |
+| 2026-12-12 | K3c re-review, fresh and narrow: accept | Fable review | 109K | 8 calls |
+| 2026-12-12 | Landing 4 built (K3 group), local lint set and firmware clean | inline | ~5K | |
+| 2026-12-12 | K4 brief (`round-07/m4-k4.md`): the settle-time prediction derived | inline | ~12K | |
+| 2026-12-12 | E12b2 fix re-review, fresh and narrow: accept with two spec corrections | Fable review | 207K | 33 calls |
+| 2026-12-12 | E12b2 re-review wording (ea67f0e: U37, U36), landing 5 built on landing 4 | inline | ~10K | |

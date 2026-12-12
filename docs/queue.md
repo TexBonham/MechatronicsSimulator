@@ -19,7 +19,14 @@ passes every decision 0 criterion and a 64.5 s gantry run gives 64500 ticks exac
 round on resume (7f1c8c9; re-review: accept): the five stock sensors on `i2c1` unregistered by the start-up script (a repl
 cannot remove them; R2's script must do the same) (they blocked 0x10, 0x1E, 0x48, 0x5D,
 0x6A), a separate UART overrun flag, boundary tests for the tick and burst flags, transaction framing in the I2C
-model, eight minors. Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
+model, eight minors. R2 (`wip/07-r2`, 384K, cap at 136 calls): Part A b6832a4 (measured on the pinned release: `run_for(1 ms)` 1.4 to 2.0 ms
+wall, socket calls 25 to 120 microseconds, a full gantry tick 3.2 to 3.8 ms, the quantum without effect; G1 to G4
+emulated predicted at 7.5 to 12.5 minutes against the 60-minute job, so no batching lever; the licence record (MIT,
+Antmicro), the client vendored, the include rule) and Part B 851c285 (the runtime's lifecycle, start-up script with the
+seed first, load checks, lockstep, the time, startup and one-tick checks, board flags, freeze, reset, brownout;
+CTL-027 to CTL-033; virtual time does not go back on reset). R2b (fresh, `m4-r2b.md`): the client's failure modes
+(ruling 19), the pin map with a callback barrier, buses and frames, wiring and CTL-022. For the owner: ADR 0019
+decision 6's measured row (proposed by R2). Owner items from the review: ADR 0019 decision 2's text (W at least 2T/10 = 200 microseconds,
 a burst of at least 40 kHz, margin 75 microseconds at 64 kHz; the reviewer confirms the writer); the copied MIT
 platform file's notice at the licence gate; no SVD vendored (none ships with Renode, the one found has no licence
 notice) against the root "Chip" row. For the owner: the
@@ -38,8 +45,27 @@ cannot fail without fix round 3's code), minors; Sonnet audit (72K): three minor
 major shown to fail on a mutant. Landing 2 (`wip/07-land2` f37391a = landing 1 + E12b): CI green on all nine jobs, merged.
 E12b2 (`wip/07-e12b2` 1df7841, 437K, cap): Parts A (air drag) and B (ropes) on the tier, oracles met (the rope drop
 gate's largest rise 4.9e-16 of E_0 over 24 runs; the taut swing's period error falling by 4 per halving; the default
-tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling 17. E12b2b (fresh, `m4-e12b2b.md`):
-Parts C (E10's loss) and D (carried joints); E12b2's review covers A to D; then E12c.
+tier bit-identical with a rope, drag, a lossy belt and a carried member); ruling 17. E12b2b (fresh, `m4-e12b2b.md`,
+4736355 and c7f3789, 439K): Part C (E10's loss on the tier: a capped stop row, at most one re-solve per step, a
+slip-offset defect in `evaluate_forces` fixed; tier bounds proposed for U29 to U33, T4) and Part D (carried joints on
+fixed parents; moving parents refused by name: the lagged load is a negative damping the tier cannot offset), D3
+handed off; oracle 8 bit-identical; core 676 of 676. Review (Fable, 249K): accept with fixes. Blocker:
+an oblique slack-to-taut rope transition blows up on the tier with no error (U23's rope with 0.5 m/s sideways: 2e12 J
+from 10 J; the ADR's oracle 7 is a vertical drop, met). Majors: a first step's efficiency re-solve reuses a stale start
+(a permanent rate shortfall; the reviewer's three-line fix makes U29 exact), and no oracle can see Part D's momentum
+form (D3 to build, sized to see it). The default tier confirmed bit-identical against f37391a's engine on four
+fixtures. B3's 0.855 derived (the straight start's transverse modes). Audit (Sonnet, 64K): two minors. Fix round
+(fresh, 448K, 219d66f to 6b7a5fc): the rope blocker diagnosed (a light node's axial mode unresolved, x about 113,
+damped only 0.5 a step with alternating sign; a node turning within a step lengthens its segment by |d|^2 / (2 d), which
+no start linearisation sees; five fixes tried, none under the bound) and ADR 0017's fallback applied: a segment changing
+class on the tier ends the run by name, taut-throughout ropes carried; U23 (ADR oracle 7) is NOT met: for the owner.
+The first step's start fixed (U29 exact again; the screw lift on the tier +9.4e-7). D3 built (U36): it detects the
+momentum term off (169 bounds), but its residual falls only 1.7 and 2.1 per halving (an h-independent part not found).
+Re-review (fresh, 207K): accept; the fallback has no silent path (both directions asserted, the error raised before
+the step commits); M1 exact; the default tier bit-identical against f37391a on four fixtures; U36's floor is the
+rig's start transient, not the model (the balance is second order with the seam off); taut ropes on the tier break
+the energy class (ruling 21, U37). The coordinator applied the two spec corrections (ea67f0e). Landing 5
+(`wip/07-land5` 19e1e4a = landing 4 + E12b2): lint set and mypy clean; CI running. Then E12c.
 K2b done (`wip/07-k2` 63e687e, 9054473; fresh, 489K, 139 calls): the bindings and wiring, the C++ `serial_imu`,
 the analog IMU withdrawn, the three bus faults with seeded corruption, events through the existing path (no archive
 change), `MECHSIM_BOARD_FLAG_CONTRACT_ERROR` (ruling 11); no recording or baseline moved; SIG-040, SIG-041, LIB-036
@@ -72,8 +98,28 @@ six flags, the blocks' extern declarations in the header the application include
 owner's yes is needed; the noise band (ideal Nyquist band against a first-order filter, about 25 percent apart). K3 (`wip/07-k3` c6cd0b1, 387K): items 1 to 4 and 6 (the gantry on
 the H7 with every channel number kept, the LSM6DSO on I2C1 at 0x6A read each tick, the load amplifier on frame channel
 0 at 80 Hz with 429497 counts per kilogram, the builder's bus and frame defines, FW-060, FW-061, BLD-043); suite status
-unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, `m4-k3b.md`): the baseline once, the
-whole-run determinism check with bus corruption, the tiers whole, the archive size.
+unchanged; G6 under ruling 16. Landing 3 merged into it (36012d4); K3b (fresh, 0e53e04, 227K): the baseline regenerated once (99 entries, no
+status change; only G6 `lift_stopped` 209.06 to 210.16 mm and `set_down` in the eighth digit, the 80 Hz conversions
+and a one-tick delay), the run-twice test with two `bus_corrupt` windows (byte-identical archives, the windows'
+patterns differ), archives +3.5 to +4.0 percent; one acceptance failure left, `test_phy_023` (G1's noisy slow-path
+reference changes no dataset now that the load amplifier's noise no longer reaches a recorded ADC pin). K3 review (Fable,
+203K): accept with fixes; K3's own diff checks out (pins, the IMU's registers and factors, 429496.73 counts per kilogram, the
+builder macros, the baseline entry by entry). Majors, both older than K3: joint sensors (encoders, limit switches) never
+receive noise, delay or sample rate (`core_wiring.py` never called `_fidelity` for them, so `test_phy_023`'s encoder and
+switch noise was always dead); the coupling digest leaves out the bus and frame fields (ruling 20). Audit (Sonnet, 43K):
+one style minor. For the owner on ruling 16: the 21.1 cm bound was itself rounded down from its own worst case 21.118 cm
+(ruling 35), and K3's 21.25 cm counts two 80 Hz samplers where the HX711 is the only one (one sampler: 112.8 ms,
+21.13 cm). K3c (fresh, 208K; a9d6820, 2e5859e, 8a308d3): joint sensors now receive noise, delay and rate (no shipped value
+moves: G1 and G3 identical); `test_phy_023` passes with its assert naming the datasets that must differ, the two paths
+equal on every dataset with noise on; the digest's bus and frame fields (ruling 20; the writer added `peripheral_epoch`
+and `peripheral_reset_cause` too, for the owner), the 99 digests regenerated with 0 measured values moved; the
+run-twice counts asserted within five sigma; minors. Re-review (fresh, 109K): accept. Landing 4 (`wip/07-land4` e2c76ef = round head +
+K3, K3b, K3c): local lint set, mypy (CI scope), firmware host 139 of 139, both presets 0 warnings; CI green on all nine jobs; merged.
+K4 (`m4-k4.md`, `wip/07-k4` from landing 4) in flight: the anti-sway policy, predicted first (saturated rate feedback
+acts as Coulomb friction on the swing, 4 a_max / g = 0.0204 rad per cycle at 0.05 m/s^2: about 1.7 cycles, 2.1 s from
+0.045 rad into the 0.01 rad band); the E-stop half of ACC-026 cannot be met by any firmware (the motor rail is cut).
+Disk: 6.3 GB free at one point (four worktrees building and 12 GB of finished probe runs in the coordinator's
+scratchpad); cleaned to 25 GB.
 R1b done (`wip/07-r1b` c49f19a, 308K): the blocks from the header, I2C1 through the mailbox (FW-050, FW-051), the
 HX711 frames (FW-052, 27 pulses in 54 microseconds), `chips/stm32h7/chip.yaml` validated; a Renode probe shows the
 mailbox and frames working on the overlay models. Reviewed with K3 (ruling 10); it lands after the K1, K2, K2b group.
@@ -325,6 +371,9 @@ Briefs of record in `docs/briefs/round-07/`.
 | 16 | K3: with the load amplifier on an 80 Hz HX711 frame channel, G6's worst-case stop distance derives to 21.25 cm against its 21.1 cm bound (measured 210.16 mm, passing) | The bound stays (no bound is loosened without the owner); the case's note and README record the measured value, the worst case, and the options: a wider bound from the new derivation, or a faster load path | planned default; for the owner and the gantry team |
 | 17 | E12b2 changed three rules of the tier's active-set loop, written in the spec: a revisited set closes a cycle (a rope chain cycled through three sets to the cap); an empty set is the smooth step (factoring zero rows was undefined behaviour); a step whose smooth class changed takes the start rule's `a` (counted in `StepHealth::class_changes`; with the carried `a` the default chain's drop rose 0.19 of E_0) | As written, reviewed with E12b2's group | planned default; for the owner |
 | 18 | ADR 0019 decision 6: R2 measures first and the owner sets the CI job limit from it | R2 continues whatever the prediction; if G1 to G4 emulated would exceed 60 minutes, its report says by how much and which batching lever closes it | planned default |
+| 19 | R2: the pinned External Control socket client calls `exit(EXIT_FAILURE)` on a socket error, blocks forever on a clean close and sends without `MSG_NOSIGNAL`, so a lost Renode kills or hangs the host process (invariant 7); options: patch the client, or a helper process per run | Patch the vendored client locally, minimally (an error return, receive timeouts, `MSG_NOSIGNAL`), the patch file and each change listed beside the licence record; each failure mode tested as a `ControllerError` (R2b) | planned default; the owner confirms the deviation from ADR 0019 decision 5 (vendored unchanged) at the gate |
+| 20 | K3 review: the canonical coupling digest (`canonical.cpp`, the Python oracle) leaves out every bus and frame field of the pin inputs and outputs, so REC-028's run-twice coverage of the co-simulation traffic is not met for buses and frames | Add the fields to both canonical forms now (K3c), regenerating the 99 gantry baseline digests with no measured value moving; the canonical form's change goes to the owner at the gate | planned default; for the owner |
+| 21 | E12b2 re-review: taut-throughout ropes on the tier break ADR 0017's elastic energy class when a light node turns within a step (6.5e-7 of E_0 at 1 ms on a kicked swing against 1e-9; one committed taut-to-taut step of 1.5 to 2.0 percent of E_0 before the refusal) | Taut-throughout ropes stay carried on the tier with the finding recorded (U37, not met, open); E12c publishes an approximation line for a rope on the tier; the owner chooses at the gate: a stated bound, iterating the smooth class (removes the rise in the writer's probe), or every rope on the default tier until E12's gate. No case runs on the tier until E12c | planned default; for the owner |
 
 ## Round 6 rulings (coordinator rulings for the owner's confirmation at the gate; the owner's ten rulings of 2026-12-08 are in the plan)
 

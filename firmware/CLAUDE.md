@@ -20,10 +20,11 @@ Real firmware, the controller itself (Decisions log rows 3, 4; R-02). Rules per 
 |---|---|
 | `app/main_tick.c` | Reference stub: NOT_HOMED (1) to READY (2) after `MECHSIM_APP_READY_TICKS` (10); heartbeat toggles on digital_out[0]; UART echo; zero steps; one tick event per tick plus one per echoed byte, fault 1 on log overflow |
 | `app/gantry/gantry.c` | Gantry controller G1 to G14, library `mechsim_fw_gantry`; the simulator builds app target `mechsim_fw_<design name>` (DES-040). Status line `status <state> <fault>` (codes named in the design's `firmware.state_codes`/`fault_codes`, DES-045) |
-| `app/gantry/channels.h` | The builder's generated header for `designs/gantry` (`MECHSIM_CH_<SIGNAL>`, per mode in pin-table order); `tests/unit/test_fw_channels.py` asserts it equals the builder output (FW-031). Encoders: A + B edge counts per axis |
-| `app/gantry/gantry_config.h` | Placeholder parameters (`#ifndef`, overridable), state/fault/event/command codes; values in fw.md Open parameters. `GANTRY_CH_*` are channels the design does not bind yet (load ADC 0, E-stop status in 6, brake out 7), each commented with the generated name the integration wave aliases |
+| `app/gantry/channels.h` | The builder's generated header for `designs/gantry` (`MECHSIM_CH_<SIGNAL>`, per mode in pin-table order, the H7's pins; `MECHSIM_CH_IMU_BUS`, `MECHSIM_CH_IMU_ADDRESS`, `MECHSIM_CH_LOAD_AMP_FRAME`, BLD-043); `tests/unit/test_gantry_integration.py` asserts it equals the builder output (FW-031). Encoders: A + B edge counts per axis |
+| `app/gantry/imu.c`, `imu.h` | LSM6DSO driver (FW-060): `gantry_imu_init`, `gantry_imu_receive(imu, inputs)` (this tick's replies and refusals, returns up to 3 events), `gantry_imu_request(imu, outputs)` (config writes CTRL1_XL 0x68, CTRL2_G 0x60 when due, one 12-byte burst read from 0x22 when none outstanding); `gantry_imu` holds `gyro_urad_s[3]`, `accel_um_s2[3]`, `valid`, `faulted` for the anti-sway policy (FW-033); fault after `GANTRY_IMU_FAULT_REPLIES` consecutive failures, event 8, recovery event 9 |
+| `app/gantry/gantry_config.h` | Placeholder parameters (`#ifndef`, overridable), state/fault/event/command codes, IMU registers, settings, scales and tags; values in fw.md Open parameters. `GANTRY_FRAME_LOAD`, `GANTRY_CH_*`, `GANTRY_IMU_BUS`/`_ADDRESS` alias the generated names. The load is read on its HX711 frame channel (FW-061: `frame_read` 25 on each ready tick, 429497 counts/kg) |
 | `board/<chip>/` | Vendor HAL and board layers; `board/stm32h7/`: the H7 layer for emulated mode (ADR 0019; FW-034 to FW-039, FW-050 to FW-052), `board_blocks.h` (block addresses, timing, the bus queue, I2C arithmetic and the HX711 channel; the blocks themselves are the header's), `board_core.c` (portable, host-tested by `test_board_stm32h7`), `board.c`, `startup.c`, `stm32h7.ld`, `board.cmake`, `vendor/` (CMSIS, Apache-2.0); pins in `chips/stm32h7/README.md` |
-| `tests/` | Catch2 via `core/cmake/Catch2.cmake`; `test_fw_reference`, `test_fw_variant` (READY after 1, 250 Hz); `test_gantry` and `test_gantry_variant` (queue policies, 500 Hz, 64-byte TX queue) over the plant in `test_gantry_plant.cpp` (included, not compiled alone: X, Y, lift; frame-side encoders with `stalled`/`slip_permille`, `load_adc`, `rail_live`, per-axis switch overrides); include-check fixtures |
+| `tests/` | Catch2 via `core/cmake/Catch2.cmake`; `test_fw_reference`, `test_fw_variant` (READY after 1, 250 Hz); `test_gantry` and `test_gantry_variant` (queue policies, 500 Hz, 64-byte TX queue) over the plant in `test_gantry_plant.cpp` (included, not compiled alone: X, Y, lift; frame-side encoders with `stalled`/`slip_permille`, the HX711 frame channel `load_word` at `conversion_hz` (0: every tick), the IMU on its bus with `imu_registers`, `imu_status`, `imu_refuse`, `rail_live`, per-axis switch overrides); `test_gantry_sensors` (the IMU driver direct and through the plant, the load frame channel); include-check fixtures |
 
 ## Contracts
 
@@ -60,16 +61,16 @@ Firmware owns `step_count[]`.
 
 | Section | File | Line |
 |---|---|---|
-| State | app/gantry/gantry.c | 52 |
-| Fixed point | app/gantry/gantry.c | 120 |
-| Queues | app/gantry/gantry.c | 187 |
-| Status lines | app/gantry/gantry.c | 222 |
-| State machine | app/gantry/gantry.c | 296 |
-| Command parsing | app/gantry/gantry.c | 439 |
-| Motion | app/gantry/gantry.c | 742 |
-| Supervision | app/gantry/gantry.c | 866 |
-| Outputs | app/gantry/gantry.c | 1028 |
-| Entry points | app/gantry/gantry.c | 1122 |
+| State | app/gantry/gantry.c | 56 |
+| Fixed point | app/gantry/gantry.c | 125 |
+| Queues | app/gantry/gantry.c | 192 |
+| Status lines | app/gantry/gantry.c | 227 |
+| State machine | app/gantry/gantry.c | 301 |
+| Command parsing | app/gantry/gantry.c | 444 |
+| Motion | app/gantry/gantry.c | 747 |
+| Supervision | app/gantry/gantry.c | 871 |
+| Outputs | app/gantry/gantry.c | 1054 |
+| Entry points | app/gantry/gantry.c | 1152 |
 | Helpers | tests/test_gantry.cpp | 11 |
 | G1 not homed | tests/test_gantry.cpp | 81 |
 | G2 homing | tests/test_gantry.cpp | 137 |
@@ -80,9 +81,11 @@ Firmware owns `step_count[]`.
 | Heartbeat, status, outputs | tests/test_gantry.cpp | 582 |
 | Lift axis | tests/test_gantry.cpp | 664 |
 | G5 and G6 overload | tests/test_gantry.cpp | 826 |
-| G7 E-stop and G9 power loss | tests/test_gantry.cpp | 946 |
-| G10 encoder mismatch and G11 limit trip | tests/test_gantry.cpp | 1092 |
-| G13 and G14 command policies | tests/test_gantry.cpp | 1287 |
+| G7 E-stop and G9 power loss | tests/test_gantry.cpp | 950 |
+| G10 encoder mismatch and G11 limit trip | tests/test_gantry.cpp | 1096 |
+| G13 and G14 command policies | tests/test_gantry.cpp | 1291 |
+| IMU driver (FW-060) | tests/test_gantry_sensors.cpp | 13 |
+| Load frame channel (FW-061) | tests/test_gantry_sensors.cpp | 340 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).

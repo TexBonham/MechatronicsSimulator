@@ -612,6 +612,7 @@ def test_module_instances_follow_the_tick_order() -> None:
         "lift_encoder",
         "load_cell",
         "load_amp",
+        "imu",
         "controller",
         "signals",
         "lift_brake",

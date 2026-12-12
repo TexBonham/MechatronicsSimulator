@@ -531,10 +531,16 @@ NOISY = {
 }
 
 
-@pytest.mark.req("SIG-030", "SIG-002", "SIG-003", "SIG-005", "LIB-009")
+@pytest.mark.req("SIG-030", "SIG-002", "SIG-003", "SIG-005", "LIB-009", "BLD-035", "REC-028")
 def test_g1_with_sensor_noise_and_delay_archives_the_same_data_sets_on_both_paths(tmp_path: Path) -> None:
-    # G1's parts have noise 0 and delay 0, so the plain G1 comparison never draws from the seeded stream nor fills
-    # a delay line; here an encoder, a switch and the load cell get both through `--set` on their parameters.
+    """G1's parts have noise 0 and delay 0, so the plain G1 comparison never draws from the seeded stream nor fills
+    a delay line; here an encoder, a switch and the load cell get both through `--set` on their parameters.
+
+    Where the noise must show (M4-K3c): the encoder's sigma 0.02 mm is 1.2 of its 16.7 micrometre counts, so its
+    quadrature level `x_encoder.channel_a` cannot stay as in the quiet run; the load cell reaches the firmware only
+    on the HX711 frame channel, recorded through the digest of the pin inputs (`frame_value`, REC-028), so a run
+    with noise on the load cell alone changes that digest. The switch sits 0.1 m from its trigger in G1, beyond any
+    0.05 mm draw, so no level of it can show its noise; its draws are covered by the both-path equality alone."""
     services = core_services()
     default = run_case(G1, services, NOISY, tmp_path / "default")
     slow = run_case(G1, services, {**NOISY, "signals.slow_path": SLOW_TYPES}, tmp_path / "slow")
@@ -551,4 +557,11 @@ def test_g1_with_sensor_noise_and_delay_archives_the_same_data_sets_on_both_path
     quiet = run_case(G1, services, None, tmp_path / "quiet")
     assert quiet.archive is not None
     silent = _datasets(quiet.archive)
-    assert any(silent.get(name) != plain[name] for name in plain if name.startswith("signals"))
+    assert silent["signals/pins/x_encoder.channel_a"] != plain["signals/pins/x_encoder.channel_a"]
+    cell_only = {name: value for name, value in NOISY.items() if name.startswith("instance:load_cell.")}
+    cell = run_case(G1, services, cell_only, tmp_path / "cell")
+    assert cell.report is not None
+    assert not cell.report.errored, cell.report.error
+    assert cell.archive is not None
+    weighed = _datasets(cell.archive)
+    assert weighed["coupling/digest/signals.pin_inputs"] != silent["coupling/digest/signals.pin_inputs"]
