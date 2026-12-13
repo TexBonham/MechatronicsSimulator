@@ -407,6 +407,8 @@ class RecordArchiveReader:
             physics_adapter=identity.physics_adapter,
             physics_static_start=identity.physics_static_start,
             signals_slow_path=identity.signals_slow_path,
+            physics_integrator=identity.physics_integrator,
+            physics_rho_inf=identity.physics_rho_inf,
         )
         labels = json.loads(extra.get("labels", "{}"))
         actuators = json.loads(extra.get("actuators", "{}"))

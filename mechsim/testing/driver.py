@@ -62,6 +62,8 @@ class RunConfig:
     physics_substeps: int = 1
     physics_static_start: bool = False
     signals_slow_path: tuple[str, ...] = ()
+    physics_integrator: str = "backward_euler"
+    physics_rho_inf: float | None = None
     renode: RenodeRunSettings | None = None
 
 
@@ -222,6 +224,8 @@ class RunMetadata:
     physics_adapter: str = "native"
     physics_static_start: bool = False
     signals_slow_path: tuple[str, ...] = ()
+    physics_integrator: str = "backward_euler"
+    physics_rho_inf: float | None = None
 
 
 class Archiver(Protocol):

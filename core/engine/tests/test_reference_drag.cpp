@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -17,7 +18,9 @@
 using mechsim::engine::Body;
 using mechsim::engine::Drag;
 using mechsim::engine::DragShape;
+using mechsim::engine::IntegratorScheme;
 using mechsim::engine::JointType;
+using mechsim::engine::make_integrator;
 using mechsim::engine::MultibodyModel;
 using mechsim::engine::MultibodyProvider;
 using mechsim::engine::Rope;
@@ -115,28 +118,35 @@ TEST_CASE("drag reference: a falling body reaches sqrt(2 m g / (rho C_d A)) at t
     // speed is the closed form's. Near it the error e contracts per step by (m^2 - h^2 c m g) / (m + h c v*)^2 =
     // (1 - h^2 / tau^2) / (1 + h / tau)^2, about 1 - 2 h / tau, the tanh approach's exp(-2 t / tau): after 20 tau about
     // exp(-40) v_t, far below 1e-9 relative, so 1e-9 (the spec's 1 percent is the outer bound) holds at h = 1 ms and
-    // 4 ms (h / tau = 3e-3 at most).
+    // 4 ms (h / tau = 3e-3 at most). On the second-order tier (brief M4-E12c, ADR 0017 "Gantry and suite cases on the
+    // tier"): the residual takes the law c abs(v) v exactly at both evaluation points, so a step from v = -v_t with
+    // a = 0 has a zero residual and stays: the same fixed point; the tier is A-stable on the overdamped approach
+    // (x = h / tau at most 3e-3), so the gap decays at the continuous rate, exp(-2 t / tau), the same 1e-9.
     const double mass = 1.0;
     const double coefficient = 1.0;
     const double area = 0.1;
     const double c = 0.5 * rho * coefficient * area;
     const double terminal = std::sqrt(mass * g / c);
     const double tau = terminal / g;
-    for (const double h : {1e-3, 4e-3}) {
-        MultibodyProvider provider(point_model(mass, area_drag(coefficient, area), Eigen::Vector3d(0.0, 0.0, -g)));
-        StepConfig config;
-        config.h = h;
-        SemiImplicitEuler integrator(config);
-        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(3), 0.0};
-        const int steps = static_cast<int>(std::ceil(20.0 * tau / h));
-        for (int n = 0; n < steps; ++n) {
-            provider.step(integrator, state);
+    for (const IntegratorScheme scheme : {IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha}) {
+        for (const double h : {1e-3, 4e-3}) {
+            MultibodyProvider provider(point_model(mass, area_drag(coefficient, area), Eigen::Vector3d(0.0, 0.0, -g)));
+            StepConfig config;
+            config.h = h;
+            config.scheme = scheme;
+            const std::unique_ptr<mechsim::engine::Integrator> integrator = make_integrator(config, provider);
+            State state{provider.neutral_positions(), Eigen::VectorXd::Zero(3), 0.0};
+            const int steps = static_cast<int>(std::ceil(20.0 * tau / h));
+            for (int n = 0; n < steps; ++n) {
+                provider.step(*integrator, state);
+            }
+            const double measured = -state.v[2];
+            std::printf("terminal speed (scheme %d) h = %g s: closed form %.12f m/s, measured %.12f m/s\n",
+                        static_cast<int>(scheme), h, terminal, measured);
+            CHECK(std::abs(measured - terminal) <= 1e-9 * terminal);
+            CHECK(state.v[0] == 0.0);
+            CHECK(state.v[1] == 0.0);
         }
-        const double measured = -state.v[2];
-        std::printf("terminal speed h = %g s: closed form %.12f m/s, measured %.12f m/s\n", h, terminal, measured);
-        CHECK(std::abs(measured - terminal) <= 1e-9 * terminal);
-        CHECK(state.v[0] == 0.0);
-        CHECK(state.v[1] == 0.0);
     }
 }
 
@@ -186,7 +196,9 @@ TEST_CASE("drag reference: a point pendulum's 1 / amplitude grows by (4 / 3) rho
     // r^(-n) - kappa / (1 - r) reduces to the line. A control run without drag measures the scheme's loss per cycle,
     // asserted under a tenth of the drag term kappa Theta_0. Amplitude: abs(theta) at each turning point (half
     // cycles, kappa / 2 each by symmetry); finite amplitude and the O(w h) oscillation of the symplectic amplitude
-    // (1.6e-3) sit well inside the 1 percent on 1 / Theta_n and the 5 percent on the slope (the spec's).
+    // (1.6e-3) sit well inside the 1 percent on 1 / Theta_n and the 5 percent on the slope (the spec's). On the
+    // second-order tier (brief M4-E12c) gravity is a bias without a Jacobian: its loss per period (pi / 3) x_b^3 with
+    // x_b = sqrt(g / L) h = 3.13e-3 is 3.2e-8 (ADR 0017), the control's scheme loss again far below the tenth.
     const double mass = 0.1;
     const double length = 1.0;
     const double coefficient = 1.0;
@@ -194,7 +206,7 @@ TEST_CASE("drag reference: a point pendulum's 1 / amplitude grows by (4 / 3) rho
     const double theta0 = 0.1;
     const int cycles = 24;
     const double kappa = (4.0 / 3.0) * rho * coefficient * area * length / mass;
-    const auto run = [&](bool drag) {
+    const auto run = [&](bool drag, IntegratorScheme scheme) {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
         model.air_density = rho;
@@ -210,12 +222,14 @@ TEST_CASE("drag reference: a point pendulum's 1 / amplitude grows by (4 / 3) rho
         }
         model.bodies.push_back(bob);
         MultibodyProvider provider(model);
-        SemiImplicitEuler integrator(StepConfig{});
+        StepConfig config;
+        config.scheme = scheme;
+        const std::unique_ptr<mechsim::engine::Integrator> integrator = make_integrator(config, provider);
         State state{Eigen::VectorXd::Constant(1, theta0), Eigen::VectorXd::Zero(1), 0.0};
         std::vector<double> turning{theta0};
         double previous = 0.0;
         while (static_cast<int>(turning.size()) <= 2 * cycles) {
-            provider.step(integrator, state);
+            provider.step(*integrator, state);
             if (previous != 0.0 && ((previous > 0.0) != (state.v[0] > 0.0))) {
                 turning.push_back(std::abs(state.q[0]));
             }
@@ -223,22 +237,25 @@ TEST_CASE("drag reference: a point pendulum's 1 / amplitude grows by (4 / 3) rho
         }
         return turning;
     };
-    const std::vector<double> control = run(false);
-    const std::vector<double> damped = run(true);
-    const double scheme_loss = 1.0 - std::pow(control.back() / theta0, 1.0 / cycles);
-    const double drag_term = kappa * theta0;
-    std::printf("pendulum: scheme loss per cycle %.3e, drag term kappa Theta_0 %.3e\n", scheme_loss, drag_term);
-    CHECK(std::abs(scheme_loss) <= 0.1 * drag_term);
-    double worst = 0.0;
-    for (std::size_t n = 0; n < damped.size(); ++n) {
-        const double predicted = (1.0 / theta0) + (0.5 * static_cast<double>(n) * kappa);
-        worst = std::max(worst, std::abs((1.0 / damped[n]) - predicted) / predicted);
+    for (const IntegratorScheme scheme : {IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha}) {
+        const std::vector<double> control = run(false, scheme);
+        const std::vector<double> damped = run(true, scheme);
+        const double scheme_loss = 1.0 - std::pow(control.back() / theta0, 1.0 / cycles);
+        const double drag_term = kappa * theta0;
+        std::printf("pendulum (scheme %d): scheme loss per cycle %.3e, drag term kappa Theta_0 %.3e\n",
+                    static_cast<int>(scheme), scheme_loss, drag_term);
+        CHECK(std::abs(scheme_loss) <= 0.1 * drag_term);
+        double worst = 0.0;
+        for (std::size_t n = 0; n < damped.size(); ++n) {
+            const double predicted = (1.0 / theta0) + (0.5 * static_cast<double>(n) * kappa);
+            worst = std::max(worst, std::abs((1.0 / damped[n]) - predicted) / predicted);
+        }
+        const double slope = ((1.0 / damped.back()) - (1.0 / theta0)) / cycles;
+        std::printf("pendulum (scheme %d): kappa closed form %.6f per cycle, measured slope %.6f; worst gap %.3e\n",
+                    static_cast<int>(scheme), kappa, slope, worst);
+        CHECK(worst <= 0.01);
+        CHECK(std::abs(slope - kappa) <= 0.05 * kappa);
     }
-    const double slope = ((1.0 / damped.back()) - (1.0 / theta0)) / cycles;
-    std::printf("pendulum: kappa closed form %.6f per cycle, measured slope %.6f; worst 1 / Theta_n gap %.3e\n", kappa,
-                slope, worst);
-    CHECK(worst <= 0.01);
-    CHECK(std::abs(slope - kappa) <= 0.05 * kappa);
 }
 
 TEST_CASE("drag reference: a rope hanging in a horizontal wind takes its static shape", "[ENG-053][reference]") {
@@ -252,6 +269,9 @@ TEST_CASE("drag reference: a rope hanging in a horizontal wind takes its static 
     // speeds below 1e-6 m/s (settled); N = 1 also against the closed form sin t above. (The static start, ENG-054,
     // is not used: it refuses a stiff rope under any side load, wind or dead force, for N = 2 and 4, its difference
     // noise covering the segments' T / d; the adapter refuses rope drag in a wind under a static start by name.)
+    // On the second-order tier (brief M4-E12c) the same: v = 0 with a = 0 at the static balance has a zero residual,
+    // and the decay is the drag's and the rope's own damping (no numerical loss needed); the rope stays taut, so no
+    // segment changes class.
     const double bob_mass = 0.1;
     const double mu = 0.01;
     const double rest = 1.0;
@@ -259,64 +279,69 @@ TEST_CASE("drag reference: a rope hanging in a horizontal wind takes its static 
     const double diameter = 0.01;
     const double coefficient = 1.2;
     const double wind = 10.0;
-    for (const int segments : {1, 2, 4}) {
-        const double l = rest / segments;
-        const double c = 0.5 * rho * coefficient * diameter * l;
-        MultibodyModel model;
-        model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
-        model.air_density = rho;
-        model.wind = Eigen::Vector3d(wind, 0.0, 0.0);
-        // Hung straight at its static stretch so every segment starts taut (the static start needs the segments'
-        // geometric stiffness T / d across them to hold the bob sideways).
-        const double hung = rest + (g * rest * (bob_mass + (0.5 * mu * rest)) / axial);
-        const Eigen::Index bob = add_bob(model, Eigen::Vector3d(0.0, 0.0, -hung), bob_mass);
-        Rope rope;
-        rope.to_body = bob;
-        rope.segments = segments;
-        rope.axial_rigidity = axial;
-        rope.damping = 10.0;
-        rope.mass_per_length = mu;
-        rope.rest_length = rest;
-        rope.drag_coefficient = coefficient;
-        rope.diameter = diameter;
-        static_cast<void>(add_rope(model, rope, Eigen::Vector3d::Zero(), Eigen::Vector3d(0.0, 0.0, -hung)));
-        const double end_mass = bob_mass + (0.5 * mu * l);
-        const HangingRope shape = hanging_shape(segments, end_mass, mu * l, c, wind, rest, axial);
-        MultibodyProvider provider(model);
-        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-        const auto place = [&](Eigen::Index body, const Eigen::Vector3d& point) {
-            state.q.segment<3>(provider.position_offset(body)) =
-                point - provider.model().bodies[static_cast<std::size_t>(body)].joint.position;
-        };
-        for (int s = 0; s + 1 < segments; ++s) {
-            place(provider.model().ropes[0].nodes[static_cast<std::size_t>(s)], shape.points[static_cast<std::size_t>(s)]);
-        }
-        place(bob, shape.bottom);
-        SemiImplicitEuler integrator(StepConfig{});
-        for (int n = 0; n < 40000; ++n) {
-            provider.step(integrator, state);
-        }
-        CHECK(state.v.cwiseAbs().maxCoeff() <= 1e-6);
-        const Eigen::Vector3d bottom = provider.model().bodies[static_cast<std::size_t>(bob)].joint.position +
-                                       state.q.segment<3>(provider.position_offset(bob));
-        Eigen::Vector3d above = Eigen::Vector3d::Zero();
-        if (segments > 1) {
-            const Eigen::Index node = provider.model().ropes[0].nodes.back();
-            above = provider.model().bodies[static_cast<std::size_t>(node)].joint.position +
-                    state.q.segment<3>(provider.position_offset(node));
-        }
-        const Eigen::Vector3d last = bottom - above;
-        const double angle = std::atan2(last.x(), -last.z());
-        const double expected = shape.angles.back();
-        std::printf("rope in wind N = %d: bottom angle closed form %.9f rad, measured %.9f rad\n", segments, expected,
-                    angle);
-        CHECK(std::abs(angle - expected) <= 1e-7);
-        CHECK((bottom - shape.bottom).norm() <= 1e-7);
-        if (segments == 1) {
-            const double a = 0.5 * c * wind * wind;
-            const double weight = end_mass * g;
-            const double closed = std::asin((std::sqrt((weight * weight) + (4.0 * a * a)) - weight) / (2.0 * a));
-            CHECK(std::abs(expected - closed) <= 1e-12);
+    for (const IntegratorScheme scheme : {IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha}) {
+        for (const int segments : {1, 2, 4}) {
+            const double l = rest / segments;
+            const double c = 0.5 * rho * coefficient * diameter * l;
+            MultibodyModel model;
+            model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+            model.air_density = rho;
+            model.wind = Eigen::Vector3d(wind, 0.0, 0.0);
+            // Hung straight at its static stretch so every segment starts taut (the static start needs the segments'
+            // geometric stiffness T / d across them to hold the bob sideways).
+            const double hung = rest + (g * rest * (bob_mass + (0.5 * mu * rest)) / axial);
+            const Eigen::Index bob = add_bob(model, Eigen::Vector3d(0.0, 0.0, -hung), bob_mass);
+            Rope rope;
+            rope.to_body = bob;
+            rope.segments = segments;
+            rope.axial_rigidity = axial;
+            rope.damping = 10.0;
+            rope.mass_per_length = mu;
+            rope.rest_length = rest;
+            rope.drag_coefficient = coefficient;
+            rope.diameter = diameter;
+            static_cast<void>(add_rope(model, rope, Eigen::Vector3d::Zero(), Eigen::Vector3d(0.0, 0.0, -hung)));
+            const double end_mass = bob_mass + (0.5 * mu * l);
+            const HangingRope shape = hanging_shape(segments, end_mass, mu * l, c, wind, rest, axial);
+            MultibodyProvider provider(model);
+            State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+            const auto place = [&](Eigen::Index body, const Eigen::Vector3d& point) {
+                state.q.segment<3>(provider.position_offset(body)) =
+                    point - provider.model().bodies[static_cast<std::size_t>(body)].joint.position;
+            };
+            for (int s = 0; s + 1 < segments; ++s) {
+                place(provider.model().ropes[0].nodes[static_cast<std::size_t>(s)],
+                      shape.points[static_cast<std::size_t>(s)]);
+            }
+            place(bob, shape.bottom);
+            StepConfig config;
+            config.scheme = scheme;
+            const std::unique_ptr<mechsim::engine::Integrator> integrator = make_integrator(config, provider);
+            for (int n = 0; n < 40000; ++n) {
+                provider.step(*integrator, state);
+            }
+            CHECK(state.v.cwiseAbs().maxCoeff() <= 1e-6);
+            const Eigen::Vector3d bottom = provider.model().bodies[static_cast<std::size_t>(bob)].joint.position +
+                                           state.q.segment<3>(provider.position_offset(bob));
+            Eigen::Vector3d above = Eigen::Vector3d::Zero();
+            if (segments > 1) {
+                const Eigen::Index node = provider.model().ropes[0].nodes.back();
+                above = provider.model().bodies[static_cast<std::size_t>(node)].joint.position +
+                        state.q.segment<3>(provider.position_offset(node));
+            }
+            const Eigen::Vector3d last = bottom - above;
+            const double angle = std::atan2(last.x(), -last.z());
+            const double expected = shape.angles.back();
+            std::printf("rope in wind (scheme %d) N = %d: bottom angle closed form %.9f rad, measured %.9f rad\n",
+                        static_cast<int>(scheme), segments, expected, angle);
+            CHECK(std::abs(angle - expected) <= 1e-7);
+            CHECK((bottom - shape.bottom).norm() <= 1e-7);
+            if (segments == 1) {
+                const double a = 0.5 * c * wind * wind;
+                const double weight = end_mass * g;
+                const double closed = std::asin((std::sqrt((weight * weight) + (4.0 * a * a)) - weight) / (2.0 * a));
+                CHECK(std::abs(expected - closed) <= 1e-12);
+            }
         }
     }
 }
