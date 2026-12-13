@@ -104,3 +104,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-13 | R3b re-review (resumed): accept | Fable review | 200K | 14 calls |
 | 2026-12-13 | E12c fix round (693bb49, af17096) | module-writer (fresh, Opus) | 263K | 93 calls |
 | 2026-12-13 | E12c stale texts (c2703a8), landing 8 MSVC include fix (9585e52), re-review brief | inline | ~15K | |
+| 2026-12-13 | E12c fix re-review: accept | Fable review | 126K | 22 calls |
+| 2026-12-13 | Landing 9 built (landing 8 and E12c on the round head; two text fixes) | inline | ~10K | |
