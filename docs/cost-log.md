@@ -106,3 +106,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-13 | E12c stale texts (c2703a8), landing 8 MSVC include fix (9585e52), re-review brief | inline | ~15K | |
 | 2026-12-13 | E12c fix re-review: accept | Fable review | 126K | 22 calls |
 | 2026-12-13 | Landing 9 built (landing 8 and E12c on the round head; two text fixes) | inline | ~10K | |
+| 2026-12-13 | Landing 9 renode failure diagnosed (G3 TICK_OVER_BOUND), K4d brief (`round-07/m4-k4d.md`), disk cleanup | inline | ~25K | |
