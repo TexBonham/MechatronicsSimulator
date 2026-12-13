@@ -10,17 +10,21 @@ import dataclasses
 import hashlib
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any
 
 import h5py
+import numpy as np
 import pytest
 
 from mechsim import _core as core
+from mechsim.design.schema import Design
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import (
     BIAS_LOSS_LIMIT,
     CONTACT_ACTIVATION_LIMIT,
+    SNATCH_LIMIT,
     TIER_RESOLUTION,
     Scheme,
     driven_mode_lines,
@@ -37,6 +41,7 @@ from mechsim.record import Recorder, RecordError, RunArchive
 from mechsim.testing.core_driver import core_builder
 from mechsim.testing.runner import RunnerError, prepare, run_config
 from mechsim.testing.schema import DESIGNS_ROOT, ROOT
+from tests.unit.test_carried_members import _design_data, _physics
 from tests.unit.test_native_translation import free_body, model_of, pendulum_data, slider
 from tests.unit.test_record_support import BASE_RATE, finished, identity, synthetic_rows
 
@@ -119,11 +124,14 @@ def test_an_integrator_outside_the_two_tiers_is_a_validation_error_naming_the_fi
 
 
 @pytest.mark.req("TST-051")
-def test_the_tier_is_not_a_set_option(tmp_path: Path) -> None:
-    """ADR 0017 states the fields only: `--set physics.integrator=` is not a run-configuration override, so it is
-    refused as an unknown open value rather than selecting a tier."""
-    with pytest.raises(RunnerError):
-        prepare(P1, {"physics.integrator": TIER})
+@pytest.mark.parametrize(("field", "value"), [("physics.integrator", TIER), ("physics.rho_inf", "0.5")])
+def test_the_tier_is_not_a_set_option(field: str, value: str) -> None:
+    """ADR 0017 states the fields only: `--set physics.integrator=` and `--set physics.rho_inf=` are not
+    run-configuration overrides, so each is refused as a binding that names no open parameter rather than selecting a
+    tier."""
+    with pytest.raises(RunnerError) as raised:
+        prepare(P1, {field: value})
+    assert f"binding '{field}': not an open parameter of the design or the case" in str(raised.value)
 
 
 @pytest.mark.req("TST-051")
@@ -246,6 +254,104 @@ def test_a_static_start_on_the_tier_marks_the_balanced_start() -> None:
     assert abs(float(started.outputs().joint_positions[0])) <= 1e-9
 
 
+def _slider_positions(adapter: Any, steps: int) -> list[float]:
+    positions: list[float] = []
+    for _ in range(steps):
+        adapter.step()
+        positions.append(float(adapter.outputs().joint_positions[1]))
+    return positions
+
+
+@pytest.mark.req("PHY-038")
+def test_the_joint_spring_extras_reach_the_tier() -> None:
+    """The adapter's joint-spring extras on the tier (PHY-038: `ExtendedProvider` adds them to the tier's smooth
+    evaluations): a 2 kg slider on a 200 N/m spring, rest 0.02 m, started at 0, at 1 ms (gravity lies across its axis;
+    the pendulum beside it hangs at rest). After 500 steps `set_spring_stiffness` makes it 800 N/m: omega = 20 rad/s,
+    x = omega h = 0.02. The tier's period is the closed form 2 pi sqrt(m / k) over the frequency ratio theta / x of
+    the amplification matrix's principal eigenvalue (`tier_mode`): 1 + 4.99969e-5 of it, x^2 / 8 = 5.0e-5 to leading
+    order (the stiffness of 200 N/m would give twice the period). Measured from up-crossings of the equilibrium, which
+    the scheme keeps exactly for a linear spring (q = rest, v = a = 0 is a fixed point), so neither the amplitude's
+    decay (r^n sin(n theta) crosses where the sine does) nor the spurious roots (rho_inf per step; 100 steps skipped
+    after each change) move a crossing. Each crossing is interpolated linearly between samples one step apart: near
+    it |q''| <= A omega^2 sin x, so the value error is at most h^2 A omega^2 x / 8 and, on a slope of at least
+    A omega cos x, the time error at most h x^2 / (8 cos x); the mean period over N - 1 periods is within
+    h x^2 / (4 (N - 1) cos x) of the scheme's (2.7e-8 of it here). `set_spring_offset` 0.01 m then moves the
+    equilibrium to rest + offset (the extra force K1 offset): the mean of the largest and smallest samples over the
+    next n periods is within A (x^2 / 8 + n (1 - kept)) of it, each extreme sample within A (1 - cos(x / 2)) <=
+    A x^2 / 8 of its peak and the amplitude losing at most 1 - kept per period."""
+    h, mass, rest, stiffness, offset = 1e-3, 2.0, 0.02, 800.0, 0.01
+    data = pendulum_data()
+    data["bodies"] = [*data["bodies"], slider("cart")]
+    data["bodies"][1]["joint"]["linear"] = [{"stiffness": "200 N/m", "rest": f"{rest} m"}]
+    adapter = _adapter(json.loads(translate(model_of(data), step=h, integrator=TIER).text))
+    for _ in range(500):
+        adapter.step()
+    adapter.set_spring_stiffness(1, stiffness)
+    changed = _slider_positions(adapter, 4000)[100:]
+    crossings = [
+        i + (rest - changed[i]) / (changed[i + 1] - changed[i])
+        for i in range(len(changed) - 1)
+        if changed[i] < rest <= changed[i + 1]
+    ]
+    periods = len(crossings) - 1
+    measured = (crossings[-1] - crossings[0]) / periods * h
+    x = math.sqrt(stiffness / mass) * h
+    kept, ratio = tier_mode(x, 0.5)
+    closed = 2.0 * math.pi * math.sqrt(mass / stiffness)
+    scheme = closed / ratio
+    bound = h * x**2 / (4.0 * periods * math.cos(x))
+    print(
+        f"slider at 800 N/m on the tier: closed form {closed!r} s, scheme {scheme!r} s ({scheme / closed - 1.0:.6g}), "
+        f"measured {measured!r} s ({measured / closed - 1.0:.6g}) over {periods} periods, bound {bound:.3g} s"
+    )
+    assert periods >= 10
+    assert abs(measured - scheme) <= bound
+    adapter.set_spring_offset(1, offset)
+    moved = _slider_positions(adapter, 4000)[100:]
+    amplitude = (max(moved) - min(moved)) / 2.0
+    mean = (max(moved) + min(moved)) / 2.0
+    spanned = math.ceil(len(moved) * h / scheme)
+    allowed = amplitude * (x**2 / 8.0 + spanned * (1.0 - kept))
+    print(
+        f"after the offset: mean {mean!r} m against {rest + offset!r} m, amplitude {amplitude:.6g} m, "
+        f"bound {allowed:.3g}"
+    )
+    assert amplitude > 0.0
+    assert abs(mean - (rest + offset)) <= allowed
+
+
+@pytest.mark.req("PHY-038")
+def test_a_carried_joint_on_a_moving_parent_is_refused_at_load_by_name() -> None:
+    """ADR 0017 Consequences (the carried-load lag's refusal, ruling 67; ENG-055): the tier has no first-order loss at
+    low frequency to offset the carried load's lag, so a carried joint whose member's parent can move is refused at
+    configuration. Through the adapter: `test_carried_members`'s bar (a 1 m member carrying the carriage on its slide)
+    mounted on a vertical prismatic joint instead of fixed. The tier's load ends with `AdapterError` at step 0 naming
+    the member and the carried body and pointing to backward_euler; the default tier loads the same model."""
+    data = _design_data(["slide"])
+    data["joints"][0] = {
+        "name": "bar_mount",
+        "type": "prismatic",
+        "parent": "world",
+        "child": "bar",
+        "placement": {"position": ["0 m", "0 m", "0 m"]},
+        "axis": [0.0, 0.0, 1.0],
+        "linear": [{"friction": "0 N", "damping": "0 N*s/m", "backlash": "0 m"}],
+    }
+    model = _physics(Design.model_validate(data))
+    assert _adapter(json.loads(translate(model, step=1e-3).text)).integrator() == "backward_euler"
+    with pytest.raises(core.AdapterError) as raised:
+        _adapter(json.loads(translate(model, step=1e-3, integrator=TIER).text))
+    message = str(raised.value)
+    print(f"tier refusal: {message}")
+    assert raised.value.step == 0
+    assert "carried joint of member 0" in message
+    assert "carriage" in message
+    assert "its member's parent moves" in message
+    assert "ADR 0017 Consequences" in message
+    assert "E12b2" not in message
+    assert "run this model with backward_euler" in message
+
+
 # ===== Approximation lines (PHY-039) ==========================================
 
 
@@ -312,6 +418,137 @@ def test_the_run_lines_state_the_bias_parts_and_the_class_changes() -> None:
     assert "150 of 2000 engine steps (0.075)" in lines[2]
 
 
+def _pendulum_lever_and_inertia(model: Any) -> tuple[float, float, float]:
+    body = model.bodies[0]
+    mass = float(body.mass)
+    lever = math.hypot(*(float(c) for c in body.com))
+    return mass, lever, float(body.inertia.izz) + mass * lever**2
+
+
+def _load(document: str, rate: int) -> Any:
+    adapter = core.make_physics_adapter("native")
+    adapter.load(core.PreparedModel(document, "", "1.0.0"), core.Rate(rate))
+    return adapter
+
+
+@pytest.mark.req("PHY-039")
+def test_a_gravity_mode_above_half_the_bias_bound_is_refused_at_load() -> None:
+    """PHY-039 (3): the example pendulum at rest at theta = 0 has omega_b^2 = m g l / I (1 kg, l = 0.25 m, I = m L^2 / 3
+    about the pivot), omega_b = 5.42494 rad/s. At 9 Hz x_b = omega_b / 9 = 0.6028, below half the bias-lag bound
+    (0.65465): the tier loads, its record holding omega_b to 1e-6 relative. At 8 Hz x_b = 0.6781, above it: an
+    `AdapterError` at step 0 naming omega_b, x_b and the bound, each printed to six decimals (so each within 5e-7 of
+    its value, omega_b and x_b also within the record's 1e-6). Backward Euler, which has no bias lag, loads at both."""
+    model = from_yaml(PENDULUM.read_text(encoding="utf-8"))
+    joint = model.bodies[0].joint
+    assert joint is not None
+    mass, lever, inertia = _pendulum_lever_and_inertia(model)
+    omega = math.sqrt(mass * 9.81 * lever / inertia)
+    bound = tier_bias_bound(0.5)
+    assert omega / 9.0 < bound < omega / 8.0
+    tier = prepare_model(model, {joint.name: 0.0}, integrator=TIER).model_json
+    default = prepare_model(model, {joint.name: 0.0}).model_json
+    values = _load(tier, 9).tier_record().values()
+    assert values[5] == pytest.approx(omega, rel=1e-6)
+    assert values[5] * values[7] < bound
+    with pytest.raises(core.AdapterError) as raised:
+        _load(tier, 8)
+    message = str(raised.value)
+    print(f"closed form omega_b {omega!r} rad/s, x_b at 8 Hz {omega / 8.0!r}; refusal: {message}")
+    assert raised.value.step == 0
+    found = re.search(
+        r"gravity mode omega_b ([0-9.]+) rad/s at the start pose: x_b ([0-9.]+) above half the second-order tier's "
+        r"bias-lag stability bound \(([0-9.]+), ADR 0017\)",
+        message,
+    )
+    assert found is not None
+    assert abs(float(found.group(1)) - omega) <= 1e-6 * omega + 5e-7
+    assert abs(float(found.group(2)) - omega / 8.0) <= 1e-6 * omega / 8.0 + 5e-7
+    assert abs(float(found.group(3)) - bound) <= 5e-7
+    assert _load(default, 9).integrator() == "backward_euler"
+    assert _load(default, 8).integrator() == "backward_euler"
+
+
+def _scaled_pendulum(x_b: float) -> dict[str, Any]:
+    data = pendulum_data()
+    mass, lever, inertia = _pendulum_lever_and_inertia(model_of(data))
+    gravity = (x_b / 1e-3) ** 2 * inertia / (mass * lever)
+    data["gravity"] = ["0 m/s**2", f"{-gravity!r} m/s**2", "0 m/s**2"]
+    document: dict[str, Any] = json.loads(prepare_model(model_of(data), {"pivot": 0.0}, integrator=TIER).model_json)
+    return document
+
+
+@pytest.mark.req("PHY-039")
+def test_the_adapter_refuses_at_the_translation_bound() -> None:
+    """The bias bound has two copies: the adapter's `tier_bias_refusal` (C++: the refusal and the record's bound) and
+    `translate.tier_bias_bound(0.5)` (the bisection on the matrix the lines use). The record's copy equals the
+    bisection's within 1e-12 (the bisection ends within 1.5 / 2^60 of the crossing, the spectral radius of a 3 x 3 of
+    order-one entries is computed to a few eps with a slope of order one there, and the C++ literal is the 17-digit
+    print). The refusal falls at it: the pendulum at 1 kHz with gravity scaled so that omega_b h is the bound times
+    1 - 1e-6 loads and times 1 + 1e-6 is refused; omega_b^2 = m g l / I at theta = 0 is linear in g and the engine's
+    central difference (step 1e-6, eps / step = 2e-10 relative) lies far inside 1e-6."""
+    bound = tier_bias_bound(0.5)
+    record = _adapter(_pendulum_document(integrator=TIER)).tier_record().values()
+    print(f"adapter bound {record[8]!r}, translation bound {bound!r}")
+    assert abs(record[8] - bound) <= 1e-12
+    below = _adapter(_scaled_pendulum(bound * (1.0 - 1e-6))).tier_record().values()
+    assert below[5] * below[7] < bound
+    with pytest.raises(core.AdapterError) as raised:
+        _adapter(_scaled_pendulum(bound * (1.0 + 1e-6)))
+    assert "gravity mode omega_b" in str(raised.value)
+
+
+@pytest.mark.req("PHY-039")
+def test_the_velocity_part_of_the_bias_line_through_the_adapter() -> None:
+    """PHY-039 (3), the velocity part: x_b = h times the largest angular rate of a neutral body's joint over the run
+    (`keep_tier` each tier step), stated at the run's end by the same formula and limit. The example pendulum without
+    gravity or damping on a joint spring k = I omega^2, omega = 50 rad/s (x = omega h = 0.05 at 1 ms), from rest at
+    theta_0: a linear oscillator whose largest rate is theta_0 omega, run 300 steps (2.4 periods).
+    (a) The record's rate is the largest published body angular speed over the steps (`outputs()`, 1e-12) and the
+    amplification matrix's (`tier_matrix(x, 0.5)` over (u, h v, h^2 a) from the start rule's a_0 = -omega^2 theta_0 /
+    (1 + x^2), ADR 0017 "Start" with v_0 = 0 and D = 0) to 1e-9. (b) Against the closed form theta_0 omega within
+    1.25 x^2: the sampled peak within x^2 / 8 of the true one (v'' = -omega^2 v near it, at most h / 2 away), the
+    frequency ratio 1 - x^2 / 8 to leading order, and the start rule's a_0 off -omega^2 theta_0 by x^2 / (1 + x^2) <=
+    x^2 of it. (c) theta_0 = 3 rad gives x_b = 0.15, loss (pi / 3) x_b^3 = 3.5e-3 above 1e-3: one velocity line and no
+    gravity line (omega_b = 0 without gravity); theta_0 = 1 rad gives x_b = 0.05, loss 1.3e-4: no line."""
+    h, omega, steps = 1e-3, 50.0, 300
+    x = omega * h
+    data = pendulum_data()
+    _mass, _lever, inertia = _pendulum_lever_and_inertia(model_of(data))
+    data["gravity"] = ["0 m/s**2", "0 m/s**2", "0 m/s**2"]
+    data["bodies"][0]["joint"]["angular"] = [{"stiffness": f"{inertia * omega**2!r} N*m/rad"}]
+    model = model_of(data)
+    matrix = tier_matrix(x, 0.5)
+    for theta, stated in ((3.0, 1), (1.0, 0)):
+        adapter = _adapter(json.loads(prepare_model(model, {"pivot": theta}, integrator=TIER).model_json))
+        published = 0.0
+        for _ in range(steps):
+            adapter.step()
+            published = max(published, float(np.linalg.norm(adapter.outputs().bodies[0].angular_velocity)))
+        state = np.array([theta, 0.0, -(x**2) * theta / (1.0 + x**2)])
+        oracle = 0.0
+        for _ in range(steps):
+            state = matrix @ state
+            oracle = max(oracle, abs(float(state[1])) / h)
+        values = adapter.tier_record().values()
+        rate = values[6]
+        print(
+            f"theta_0 {theta}: record {rate!r} rad/s, published {published!r}, matrix {oracle!r}, "
+            f"closed form {theta * omega!r} ({rate / (theta * omega) - 1.0:.3g} against {1.25 * x**2:.3g})"
+        )
+        assert values[5] == 0.0
+        assert rate == pytest.approx(published, rel=1e-12)
+        assert rate == pytest.approx(oracle, rel=1e-9)
+        assert abs(rate / (theta * omega) - 1.0) <= 1.25 * x**2
+        lines = tier_lines(values)
+        velocity = [line for line in lines if "(largest joint angular rate)" in line]
+        assert len(velocity) == stated
+        assert [line for line in lines if "gravity mode" in line] == []
+        assert len(lines) == stated
+        for line in velocity:
+            assert f"x_b = {rate * h:.3g}" in line
+            assert f"{tier_bias_loss(rate * h, 0.5):.3g}" in line
+
+
 def _lined_model(contact: bool) -> Any:
     data = pendulum_data()
     data["bodies"] = [*data["bodies"], free_body("load"), slider("cart")]
@@ -352,6 +589,19 @@ def test_the_build_lines_state_the_tier_for_smooth_modes_and_ropes() -> None:
 
 
 @pytest.mark.req("PHY-039")
+def test_the_snatch_line_is_the_default_tiers_only() -> None:
+    """Ruling 22's snatch line is a backward Euler figure: the 2 kg load on the 1 m rope of EA 1e5 N has omega_s h =
+    sqrt(EA / (L m)) h = 0.224 at 1 ms, above 0.2, so the default tier states it; on the tier a snatch is a
+    slack-to-taut transition, which ends the run (PHY-039 (5)), and no snatch line is written."""
+    model = _lined_model(False)
+    snatch = math.sqrt(1e5 / (1.0 * 2.0)) * 1e-3
+    assert snatch > SNATCH_LIMIT
+    (line,) = [line for line in translate(model, step=1e-3).report if "snatch" in line]
+    assert f"rope 'line': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}" in line
+    assert [line for line in translate(model, step=1e-3, integrator=TIER).report if "snatch" in line] == []
+
+
+@pytest.mark.req("PHY-039")
 def test_the_contact_lines_follow_the_tier() -> None:
     """Default tier: the free load of 1 kg (`free_body`) with a contact shape under K_n 1e5 N/m at 1 ms has K_n h^2 / m
     = 0.1, not above the limit; at 2 ms it is 0.4, so one activation line names it. On the tier no activation line,
@@ -367,8 +617,8 @@ def test_the_contact_lines_follow_the_tier() -> None:
     assert share > CONTACT_ACTIVATION_LIMIT
     (line,) = activation(2e-3, "backward_euler")
     assert f"'load' ({mass:.6g} kg, {share:.3g})" in line
-    if 1e5 * 1e-6 / mass <= CONTACT_ACTIVATION_LIMIT:
-        assert activation(1e-3, "backward_euler") == []
+    assert 1e5 * 1e-3**2 / mass <= CONTACT_ACTIVATION_LIMIT
+    assert activation(1e-3, "backward_euler") == []
     assert activation(2e-3, TIER) == []
     tier_report = translate(model, step=2e-3, integrator=TIER).report
     assert len([line for line in tier_report if "unilateral elements, first order" in line]) == 1
@@ -460,10 +710,11 @@ def _numeric_digest(archive: Path) -> str:
 @pytest.mark.long_run
 @pytest.mark.parametrize("case", ["gantry/G1.yaml", "pendulum/P1_period.yaml"])
 def test_a_run_without_the_fields_is_the_stated_default_bit_for_bit(tmp_path: Path, case: str) -> None:
-    """Invariant 6 on G1 and the pendulum: the case as shipped and the same case stating `integrator: backward_euler`
-    record identical numeric datasets (the stored input files aside, which differ by the stated line) and neither
-    archive carries the tier's attributes. (Against the code before the
-    tier was selectable, the same digests were compared once at brief M4-E12c: equal; see the brief's report.)"""
+    """Invariant 6 on G1 and the pendulum. This test compares two runs of the current code: the case as shipped and
+    the same case stating `integrator: backward_euler` record identical numeric datasets (the stored input files
+    aside, which differ by the stated line), and neither archive carries the tier's attributes. It does not compare
+    against the code before the tier was selectable: that comparison was made by hand, once, at brief M4-E12c and
+    again in its review (against the parent build, G1's 94 numeric datasets and P1's 47 identical)."""
     from mechsim.testing.core_driver import core_services
     from mechsim.testing.runner import run_case
 

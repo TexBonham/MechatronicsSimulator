@@ -2061,13 +2061,13 @@ def test_acc_037(tmp_path: Path) -> None:
     case runs on the second-order tier at 1 ms (brief M4-E12c, ADR 0017), x = omega h = 3.13e-3, loss (pi / 27) x^3 =
     3.6e-9 per period and period error x^2 / 8 = 1.2e-6 (PHY-039). Tolerances (ACC-037 row, proposed): period 0.1
     percent, amplitude after 20 periods 2 percent; ADR 0017's reference oracle 5 asks both within 0.1 percent on the
-    tier (the ACC-037 tolerances row), asserted here as well. The case's own criteria carry the row's; a rope 5 percent longer (placed at its own loaded length) lengthens the period by
-    sqrt(1.05) - 1 = 2.5 percent and must fail the period criterion. Released from 0.021 rad at the same loaded
-    length, the amplitude grows by sin(0.021) / sin(0.02) - 1 = 5.0 percent, kept by the tier, so 5.0 percent over the
-    target: outside its 2 percent, the amplitude criterion must fail;
-    the period moves only by the amplitude term theta^2 / 16, (0.021^2 - 0.02^2) / 16 = 2.6e-6 relative (the scheme's
-    frequency ratio depends on omega h alone), so the period must stay within 1e-5 of the nominal run's. Both
-    perturbed runs use an edited copy of the release design (round 5 ruling 62).
+    tier (the ACC-037 tolerances row), asserted here as well. The case's own criteria carry the row's; a rope 5
+    percent longer (placed at its own loaded length) lengthens the period by sqrt(1.05) - 1 = 2.5 percent and must
+    fail the period criterion. Released from 0.021 rad at the same loaded length, the amplitude grows by sin(0.021) /
+    sin(0.02) - 1 = 5.0 percent, kept by the tier, so 5.0 percent over the target: outside its 2 percent, the
+    amplitude criterion must fail; the period moves only by the amplitude term theta^2 / 16, (0.021^2 - 0.02^2) / 16
+    = 2.6e-6 relative (the scheme's frequency ratio depends on omega h alone), so the period must stay within 1e-5 of
+    the nominal run's. Both perturbed runs use an edited copy of the release design (round 5 ruling 62).
     """
     m, m_r, l0, ea, g, n = 1.0, 0.035, 1.0, 5e5, 9.81, 8
     length = l0 + g * l0 * (m + m_r / 2.0) / ea

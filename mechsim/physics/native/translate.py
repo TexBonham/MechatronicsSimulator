@@ -636,7 +636,7 @@ def _rope(
             "swing against 1e-9, ENG-055 U37: not met, open; round 7 ruling 21), and a segment changing class (slack "
             "to taut or back) ends the run naming the rope, the segment and the time (invariant 7)"
         )
-    if rope.to_body != WORLD:
+    if rope.to_body != WORLD and not scheme.tier:
         load = next(body.mass for body in model.bodies if body.name == rope.to_body)
         snatch = math.sqrt(float(rope.axial_stiffness) / (length * float(load))) * h
         if snatch > SNATCH_LIMIT:

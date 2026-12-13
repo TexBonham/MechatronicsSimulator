@@ -177,7 +177,8 @@ def test_eng_055(tmp_path: Path) -> None:
     )
     tier = run_case(tier_case, core_services(), None, tmp_path / "tier")
     default = run_case(case, core_services(), None, tmp_path / "default")
-    assert tier.metadata is not None and default.metadata is not None
+    assert tier.metadata is not None
+    assert default.metadata is not None
     assert (tier.metadata.physics_integrator, tier.metadata.physics_rho_inf) == ("generalized_alpha", 0.5)
     assert (default.metadata.physics_integrator, default.metadata.physics_rho_inf) == ("backward_euler", None)
     assert tier.archive is not None

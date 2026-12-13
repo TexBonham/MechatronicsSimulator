@@ -122,7 +122,7 @@ void expect_configuration_refusal(const MultibodyProvider& provider, const std::
     } catch (const InvalidConfigError& error) {
         CAPTURE(error.cause());
         CHECK(error.cause().find(element) != std::string::npos);
-        CHECK(error.cause().find("E12b") != std::string::npos);
+        CHECK(error.cause().find("ADR 0017 Consequences") != std::string::npos);
         CHECK(error.time() == 0.0);
     }
 }
@@ -374,7 +374,7 @@ TEST_CASE("generalized_alpha: the configuration path with the model refuses an e
         FAIL("no InvalidConfigError at configuration");
     } catch (const InvalidConfigError& error) {
         CHECK(error.cause().find("mock element") != std::string::npos);
-        CHECK(error.cause().find("E12b") != std::string::npos);
+        CHECK(error.cause().find("ADR 0017 Consequences") != std::string::npos);
         CHECK(error.time() == 0.0);
     }
     const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, refused);
@@ -804,7 +804,7 @@ TEST_CASE("generalized_alpha: the gravity mode of the bias line is sqrt((g / L) 
     body.inertia = Eigen::Vector3d(1e-2, 2e-2, 3e-2).asDiagonal();
     free_model.bodies.push_back(body);
     const MultibodyProvider free_provider(free_model);
-    Eigen::VectorXd q = free_provider.neutral_positions();
+    const Eigen::VectorXd q = free_provider.neutral_positions();
     const double omega = free_provider.gravity_mode_frequency(q);
     CHECK(omega * omega <= 1e-6 * g);
     MultibodyModel still = free_model;
