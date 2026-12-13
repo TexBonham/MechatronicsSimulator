@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
@@ -101,6 +102,26 @@ struct StaticStartRecord {
     std::vector<std::string> undriven;
 };
 
+// The run's integrator tier (TST-051, PHY-038, PHY-039; ADR 0017): integrator "backward_euler" (rho_inf 0) or
+// "generalized_alpha"; steps the engine steps since load; class_changes and restarts the sums of the engine's
+// StepHealth counts (always 0 on backward Euler); gravity_omega the engine's gravity mode at the start pose (rad/s,
+// computed on the tier only); largest_rate the largest angular rate of a neutral body's joint over the run (rad/s, on
+// the tier only); h the engine step (s); bias_bound the x_b above which the gravity mode is refused at load (half the
+// bias-lag stability bound at rho_inf 0.5); balanced_start true when the tier's first step started from a marked static
+// start (the engine's static_start_applied). Shared like the other records, reset by load.
+struct TierRecord {
+    std::string integrator = "backward_euler";
+    double rho_inf = 0.0;
+    std::int64_t steps = 0;
+    std::int64_t class_changes = 0;
+    std::int64_t restarts = 0;
+    double gravity_omega = 0.0;
+    double largest_rate = 0.0;
+    double h = 0.0;
+    double bias_bound = 0.0;
+    bool balanced_start = false;
+};
+
 // Own-engine adapter (PHY-020, ADR 0013, ADR 0014): MultibodyProvider stepped by SemiImplicitEuler. load() parses
 // the engine model document mechsim/physics/native/translate.py writes into PreparedModel::neutral_model_json;
 // engine_artifact must be empty. Every engine error ends the run as AdapterError (PHY-009, invariant 7).
@@ -131,7 +152,8 @@ public:
     void set_payload_attachment(std::size_t payload, std::size_t body) override;
     void set_transmission_slip(std::size_t transmission, double fraction) override;
 
-    // "backward_euler" (SemiImplicitEuler with implicit springs and dampers, ADR 0013 A) and the step, s (PHY-031).
+    // "backward_euler" (SemiImplicitEuler with implicit springs and dampers, ADR 0013 A) or "generalized_alpha" (the
+    // second-order tier, ADR 0017, from the document's `integrator`) and the step, s (PHY-031, PHY-038).
     [[nodiscard]] std::string integrator() const;
     [[nodiscard]] double timestep() const;
     // Model changes of the last step(), each delivered once (outputs().events of the engine, collected per step).
@@ -155,6 +177,8 @@ public:
     [[nodiscard]] std::shared_ptr<const CarriedRecord> carried_record() const;
     // The static start of this load (ENG-054): requested, then applied by the first step(); reset by each load.
     [[nodiscard]] std::shared_ptr<const StaticStartRecord> static_start_record() const;
+    // The integrator tier of this load and its run counts (PHY-038, PHY-039); reset by each load.
+    [[nodiscard]] std::shared_ptr<const TierRecord> tier_record() const;
 
 private:
     struct Engine;
@@ -165,6 +189,7 @@ private:
     static void set_substep_rests(Engine& e, int sub);
     static void keep_scheme_decay(Engine& e);
     static void keep_efficiency_damping(Engine& e);
+    static void keep_tier(Engine& e);
     static void apply_static_start(Engine& e);
 
     std::vector<std::string> supported_;
@@ -173,6 +198,7 @@ private:
     std::shared_ptr<EfficiencyDampingRecord> efficiency_record_ = std::make_shared<EfficiencyDampingRecord>();
     std::shared_ptr<CarriedRecord> carried_record_ = std::make_shared<CarriedRecord>();
     std::shared_ptr<StaticStartRecord> static_start_record_ = std::make_shared<StaticStartRecord>();
+    std::shared_ptr<TierRecord> tier_record_ = std::make_shared<TierRecord>();
     kernel::PhysicsOutputs empty_;
 };
 

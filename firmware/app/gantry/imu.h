@@ -7,15 +7,15 @@
 #include "mechsim_board.h"
 
 #define GANTRY_IMU_AXES 3u
-/* A tick yields at most one event per IMU transaction, and at most three are ever outstanding. */
-#define GANTRY_IMU_MAX_EVENTS 3u
+/* A tick yields at most one event per IMU transaction, and at most four are ever outstanding. */
+#define GANTRY_IMU_MAX_EVENTS 4u
 
 typedef struct gantry_imu {
     /* Body rates about the sensor's x, y, z axes, micro radians per second. */
     int32_t gyro_urad_s[GANTRY_IMU_AXES];
     /* Specific force along the sensor's x, y, z axes, micrometres per second squared. */
     int32_t accel_um_s2[GANTRY_IMU_AXES];
-    /* 1 while the values above come from a burst read since init or since the last fault. */
+    /* 1 while the values above come from a burst read of the configured device (FW-060). */
     uint8_t valid;
     /* 1 from GANTRY_IMU_FAULT_REPLIES consecutive failed transactions until one succeeds. */
     uint8_t faulted;
@@ -23,6 +23,7 @@ typedef struct gantry_imu {
     uint8_t configure;
     uint8_t config_outstanding;
     uint8_t read_outstanding;
+    uint8_t sampled;
 } gantry_imu;
 
 typedef struct gantry_imu_events {

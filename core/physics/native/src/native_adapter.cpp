@@ -305,18 +305,65 @@ public:
     void evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                   eng::DynamicsTerms& terms) const override {
         inner_.evaluate(t, q, v, terms);
-        for (std::size_t i = 0; i < extras_.dofs.size(); ++i) {
-            const DofExtras& d = extras_.dofs[i];
-            const auto k = index_of(i);
-            if (d.q_index < 0) {
-                continue;
-            }
-            if (d.stiffness != d.base_stiffness || d.offset != 0.0) {
-                terms.force[k] += -(d.stiffness - d.base_stiffness) * (q[d.q_index] - d.base_rest) +
-                                  d.stiffness * d.offset;
-                terms.stiffness(k, k) += d.stiffness - d.base_stiffness;
-            }
-        }
+        add_extras(q, terms, true);
+    }
+
+    // The second-order tier's evaluations (PHY-038): the extras are smooth springs, so both carry their force, and
+    // the start-of-step one their stiffness; every other tier hook is the engine's.
+    void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                         eng::DynamicsTerms& terms) const override {
+        inner_.evaluate_forces(t, q, v, terms);
+        add_extras(q, terms, false);
+    }
+
+    void evaluate_smooth(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                         eng::DynamicsTerms& terms) const override {
+        inner_.evaluate_smooth(t, q, v, terms);
+        add_extras(q, terms, true);
+    }
+
+    void bilateral_rows(double t, const Eigen::VectorXd& q, eng::BilateralRows& rows) const override {
+        inner_.bilateral_rows(t, q, rows);
+    }
+
+    [[nodiscard]] std::vector<std::string> unilateral_elements() const override {
+        return inner_.unilateral_elements();
+    }
+
+    void unilateral_rows(double t, const eng::State& start, const Eigen::VectorXd& q_end,
+                         const Eigen::VectorXd& displacement, double h, eng::UnilateralRows& rows) const override {
+        inner_.unilateral_rows(t, start, q_end, displacement, h, rows);
+    }
+
+    void step_frame(const Eigen::VectorXd& q_n, const Eigen::VectorXd& q, const Eigen::VectorXd& w,
+                    Eigen::MatrixXd& frame, Eigen::VectorXd& rate) const override {
+        inner_.step_frame(q_n, q, w, frame, rate);
+    }
+
+    void step_frame_positions(const Eigen::VectorXd& q_n, const Eigen::VectorXd& increment,
+                              Eigen::VectorXd& q) const override {
+        inner_.step_frame_positions(q_n, increment, q);
+    }
+
+    [[nodiscard]] int unilateral_pass_cap() const override {
+        return inner_.unilateral_pass_cap();
+    }
+
+    void record_multipliers(const eng::BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override {
+        inner_.record_multipliers(rows, lambda, h);
+    }
+
+    void record_unilateral(const eng::UnilateralRows& rows, const Eigen::VectorXd& impulse,
+                           const Eigen::VectorXd& v_end, double h) const override {
+        inner_.record_unilateral(rows, impulse, v_end, h);
+    }
+
+    [[nodiscard]] bool smooth_class_changed(const eng::State& start) const override {
+        return inner_.smooth_class_changed(start);
+    }
+
+    [[nodiscard]] bool static_start_applied(const eng::State& state) const override {
+        return inner_.static_start_applied(state);
     }
 
     [[nodiscard]] Eigen::VectorXd integrate_positions(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
@@ -344,27 +391,57 @@ public:
     }
 
 private:
+    void add_extras(const Eigen::VectorXd& q, eng::DynamicsTerms& terms, bool stiffness) const {
+        for (std::size_t i = 0; i < extras_.dofs.size(); ++i) {
+            const DofExtras& d = extras_.dofs[i];
+            const auto k = index_of(i);
+            if (d.q_index < 0) {
+                continue;
+            }
+            if (d.stiffness != d.base_stiffness || d.offset != 0.0) {
+                terms.force[k] +=
+                    -(d.stiffness - d.base_stiffness) * (q[d.q_index] - d.base_rest) + d.stiffness * d.offset;
+                if (stiffness) {
+                    terms.stiffness(k, k) += d.stiffness - d.base_stiffness;
+                }
+            }
+        }
+    }
+
     const eng::DynamicsProvider& inner_;
     const Extras& extras_;
 };
 
 // MultibodyProvider::step hands itself to the integrator; this integrator wraps it with the adapter's extras and
-// steps with the engine's SemiImplicitEuler, so the engine's step order and outputs are untouched.
+// steps with the engine's integrator from make_integrator (SemiImplicitEuler, bit-identical to constructing it, or the
+// second-order tier, which refuses the elements it does not carry at configuration), so the engine's step order and
+// outputs are untouched.
 class ExtendedIntegrator final : public eng::Integrator {
 public:
-    ExtendedIntegrator(eng::StepConfig config, const Extras& extras) : inner_(config), extras_(extras) {}
+    ExtendedIntegrator(const eng::StepConfig& config, const eng::DynamicsProvider& provider, const Extras& extras)
+        : extras_(extras) {
+        const ExtendedProvider extended(provider, extras_);
+        inner_ = eng::make_integrator(config, extended);
+    }
 
-    [[nodiscard]] const eng::StepConfig& config() const noexcept override { return inner_.config(); }
+    [[nodiscard]] const eng::StepConfig& config() const noexcept override {
+        return inner_->config();
+    }
 
     eng::StepHealth step(const eng::DynamicsProvider& provider, eng::State& state) override {
         const ExtendedProvider extended(provider, extras_);
-        return inner_.step(extended, state);
+        return inner_->step(extended, state);
     }
 
 private:
-    eng::SemiImplicitEuler inner_;
+    std::unique_ptr<eng::Integrator> inner_;
     const Extras& extras_;
 };
+
+// Half the bias-lag stability bound at rho_inf 0.5 (ADR 0017 "Bias without a Jacobian"): the spectral radius of the
+// tier's amplification matrix without the bias Jacobian first exceeds 1 at x_b = 1.3093073414159542
+// (mechsim.physics.native.translate.tier_bias_bound, PHY-039).
+constexpr double tier_bias_refusal = 0.6546536707079771;
 
 struct Placement {
     Eigen::Vector3d position = Eigen::Vector3d::Zero();
@@ -406,8 +483,10 @@ struct NativeAdapter::Engine {
     std::vector<kernel::JointDrive> previous_drives;  // last tick's enabled drives: joint, end rest, K, D
     std::shared_ptr<DrivenSchemeDecayRecord> scheme_decay;       // joint order, largest over the run
     std::shared_ptr<EfficiencyDampingRecord> efficiency_damping;  // transmission order, sums (E9)
-    std::shared_ptr<CarriedRecord> carried;                      // per member, deflection and lag (ENG-052)
-    std::shared_ptr<StaticStartRecord> static_start;             // ENG-054: requested, applied by the first step
+    std::shared_ptr<CarriedRecord> carried;                       // per member, deflection and lag (ENG-052)
+    std::shared_ptr<StaticStartRecord> static_start;              // ENG-054: requested, applied by the first step
+    std::shared_ptr<TierRecord> tier;                             // PHY-038, PHY-039: the integrator tier
+    bool on_tier = false;
 };
 
 namespace {
@@ -557,8 +636,7 @@ NativeAdapter::Engine& NativeAdapter::engine(const char* operation) const {
 }
 
 std::string NativeAdapter::integrator() const {
-    static_cast<void>(engine("integrator"));
-    return "backward_euler";
+    return engine("integrator").tier->integrator;
 }
 
 double NativeAdapter::timestep() const { return engine("timestep").h; }
@@ -581,6 +659,8 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     e->carried = carried_record_;
     *static_start_record_ = StaticStartRecord{};
     e->static_start = static_start_record_;
+    *tier_record_ = TierRecord{};
+    e->tier = tier_record_;
     e->rate = physics_rate;
     try {
         const json::Value doc = json::Value::parse(prepared.neutral_model_json);
@@ -628,6 +708,25 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         eng::StepConfig step_config;
         step_config.h = e->h;
         step_config.symmetry_tolerance = run.at("symmetry_tolerance").number("symmetry_tolerance");
+        if (doc.has("integrator")) {
+            const std::string& scheme = doc.at("integrator").string("integrator");
+            if (scheme == "generalized_alpha") {
+                step_config.scheme = eng::IntegratorScheme::GeneralizedAlpha;
+                e->on_tier = true;
+            } else if (scheme != "backward_euler") {
+                throw json::ParseError("integrator: '" + scheme + "' is not backward_euler or generalized_alpha");
+            }
+        }
+        if (doc.has("rho_inf")) {
+            step_config.rho_inf = doc.at("rho_inf").number("rho_inf");
+        }
+        eng::validate_scheme(step_config);
+        e->tier->h = e->h;
+        if (e->on_tier) {
+            e->tier->integrator = "generalized_alpha";
+            e->tier->rho_inf = step_config.rho_inf.value_or(eng::StepConfig::default_rho_inf);
+            e->tier->bias_bound = tier_bias_refusal;
+        }
 
         eng::MultibodyModel& model = e->model;
         model.gravity = vec3(doc.at("gravity"), "gravity");
@@ -964,7 +1063,18 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         e->state.q = q;
         e->state.v = Eigen::VectorXd::Zero(provider.velocity_size());
         e->state.t = 0.0;
-        e->integrator = std::make_unique<ExtendedIntegrator>(step_config, e->extras);
+        if (e->on_tier) {
+            e->tier->gravity_omega = provider.gravity_mode_frequency(q);
+            const double x_b = e->tier->gravity_omega * e->h;
+            if (x_b > tier_bias_refusal) {
+                throw eng::InvalidConfigError(0.0,
+                                              "gravity mode omega_b " + std::to_string(e->tier->gravity_omega) +
+                                                  " rad/s at the start pose: x_b " + std::to_string(x_b) +
+                                                  " above half the second-order tier's bias-lag stability bound (" +
+                                                  std::to_string(tier_bias_refusal) + ", ADR 0017)");
+            }
+        }
+        e->integrator = std::make_unique<ExtendedIntegrator>(step_config, provider, e->extras);
     } catch (const AdapterError&) {
         throw;
     } catch (const eng::EngineError& error) {
@@ -1176,6 +1286,35 @@ void NativeAdapter::keep_scheme_decay(Engine& e) {
     }
 }
 
+// PHY-039: the tier's counts and the bias line's velocity part, the largest angular rate of a neutral body's joint
+// (a revolute or planar rotation rate, a spherical or free joint's angular speed; engine order angular first).
+void NativeAdapter::keep_tier(Engine& e) {
+    e.tier->class_changes += e.last_health.class_changes;
+    e.tier->restarts += e.last_health.scheme_restarts;
+    const eng::MultibodyProvider& provider = *e.provider;
+    for (std::size_t b = 0; b < e.neutral_bodies; ++b) {
+        const Eigen::Index offset = provider.velocity_offset(index_of(b));
+        double rate = 0.0;
+        switch (item(e.joint_types, index_of(b))) {
+            case eng::JointType::Revolute:
+                rate = std::abs(e.state.v[offset]);
+                break;
+            case eng::JointType::Planar:
+                rate = std::abs(e.state.v[offset + 2]);
+                break;
+            case eng::JointType::Spherical:
+            case eng::JointType::Free:
+                rate = e.state.v.segment(offset, 3).norm();
+                break;
+            case eng::JointType::Prismatic:
+            case eng::JointType::Fixed:
+            case eng::JointType::Translation:
+                break;
+        }
+        e.tier->largest_rate = std::max(e.tier->largest_rate, rate);
+    }
+}
+
 void NativeAdapter::keep_efficiency_damping(Engine& e) {
     if (e.state.t < e.provider->config().carried_evaluation_start) {
         return;
@@ -1278,6 +1417,7 @@ void NativeAdapter::apply_static_start(Engine& e) {
         }
     }
     const eng::StaticStartResult start = provider.static_start(e.state);
+    provider.mark_static_start(e.state);
     e.static_start->applied = true;
     e.static_start->iterations = start.iterations;
     e.static_start->largest_change = start.largest_change;
@@ -1309,7 +1449,14 @@ void NativeAdapter::step() {
                 if (e.static_start->requested && !e.static_start->applied) {
                     apply_static_start(e);
                 }
+                if (e.on_tier && e.tier->steps == 0) {
+                    e.tier->balanced_start = provider.static_start_applied(e.state);
+                }
                 e.last_health = provider.step(*e.integrator, e.state);
+                ++e.tier->steps;
+                if (e.on_tier) {
+                    keep_tier(e);
+                }
             }
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "engine: " + error.cause());
@@ -1515,6 +1662,10 @@ std::vector<DrivenSchemeDecay> NativeAdapter::driven_scheme_decay() const {
 std::shared_ptr<const DrivenSchemeDecayRecord> NativeAdapter::scheme_decay_record() const { return decay_record_; }
 
 std::shared_ptr<const StaticStartRecord> NativeAdapter::static_start_record() const { return static_start_record_; }
+
+std::shared_ptr<const TierRecord> NativeAdapter::tier_record() const {
+    return tier_record_;
+}
 
 std::shared_ptr<const EfficiencyDampingRecord> NativeAdapter::efficiency_damping_record() const {
     return efficiency_record_;

@@ -4,7 +4,9 @@ CTL-015's cross-mode tolerance is not set (the owner's, `docs/spec/ctl.md`), so 
 criteria in both modes, as native mode is judged, and records every difference with its size: each criterion's
 measured value and worst time, each recorded pin signal, and each controller, operator and fault event's tick (where
 a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time of each emulated case against R2's
-prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6)."""
+prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each emulated case's worst tick against the
+board layer's bound e = T/10, so the margin shows at every run (brief M4-K4d; the board layer's flag stays the
+failure)."""
 
 from __future__ import annotations
 
@@ -83,6 +85,7 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
     pins = ["| Case | Pin signal | Rows differing | First | Largest difference |"]
     events = ["| Case | Event | Native (tick kind detail) | Emulated | Shift |"]
     walls: list[str] = []
+    ticks: list[str] = []
     total = 0.0
     failures: list[str] = []
     for name in CASES:
@@ -90,6 +93,8 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
         emulated = run_mode(name, "emulated", tmp_path / name / "emulated")
         total += emulated.wall_s
         walls.append(f"{name}: emulated {emulated.wall_s:.1f} s, native {native.wall_s:.1f} s")
+        assert emulated.worst is not None, name
+        ticks.append(f"{name}: {emulated.worst.summary()}")
         for mode, run in (("native", native), ("emulated", emulated)):
             score = run.result.score
             if score.status != "pass":
@@ -97,7 +102,7 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
         criteria += _criteria_lines(name, native, emulated)
         pins += _pin_lines(name, native.archive, emulated.archive)
         events += _event_lines(name, native.archive, emulated.archive)
-    print("\n".join(["", *criteria, "", *pins, "", *events, "", *walls]))
+    print("\n".join(["", *criteria, "", *pins, "", *events, "", *walls, "", *ticks]))
     print(
         f"emulated wall time for G1 to G4: {total:.1f} s ({total / 60.0:.2f} min) against R2's prediction "
         f"{PREDICTED_S[0]:.0f} to {PREDICTED_S[1]:.0f} s"

@@ -104,6 +104,17 @@ struct RenodeRuntimeConfig {
     std::optional<RenodeFrameSource> frame_source;
 };
 
+// The largest tick and burst-end cycle counts (timer cycles after the SysTick expiry) the board layer's debug block has
+// shown since load, each with the period it was read after (run_for calls since load, from 1); zeros before the first
+// read. The session directory's `worst-tick.txt` holds the same values, rewritten when one grows, for a caller that
+// cannot reach the runtime (brief M4-K4d, ADR 0019 decision 2's e <= T/10).
+struct RenodeWorstTick {
+    std::uint32_t tick_cycles = 0;
+    std::uint64_t tick_period = 0;
+    std::uint32_t burst_end_cycles = 0;
+    std::uint64_t burst_period = 0;
+};
+
 class RenodeSession;
 
 // The target build of the firmware on Renode in lockstep (CTL-008, ADR 0019): one Renode child per runtime, started at
@@ -133,6 +144,7 @@ public:
     [[nodiscard]] std::int64_t renode_pid() const noexcept;    // the Renode child's process (group) id; -1 unloaded
     [[nodiscard]] std::uint64_t periods_run() const noexcept;  // run_for calls
     [[nodiscard]] std::uint32_t firmware_ticks() const noexcept;  // the debug block's tick counter as last read
+    [[nodiscard]] RenodeWorstTick worst_tick() const noexcept;
     [[nodiscard]] bool armed() const noexcept;  // the first application tick since the last reset has been seen
     [[nodiscard]] bool frozen() const noexcept;
     [[nodiscard]] double supply_voltage() const noexcept;

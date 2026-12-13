@@ -66,7 +66,7 @@ velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to 
 start state reuses a carried start (rope passes, re-solve) and takes a start-rule start afresh with that solve's terms (brief M4-E12b2-fix); any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
 row's lambda drops. An element the tier does not carry (a carried joint whose member's parent is not Fixed up to the
-world, `carried_parent_fixed`, E12b2 Part D: `unilateral_elements()`) is `InvalidConfigError` naming it and E12b2 at configuration (`make_integrator(config,
+world, `carried_parent_fixed`, E12b2 Part D: `unilateral_elements()`) is `InvalidConfigError` naming it and ADR 0017's refusal (ruling 67) at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (brief M4-E12b, derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
 `unilateral_rows(t, start, q_end, displacement, h)` gives `UnilateralRows` (limits rigid s e_k target -max(gap, 0) / h,
@@ -154,7 +154,7 @@ first computed) while H at the end state is bitwise the same (a mass or configur
 Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
 `bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
-`mark_static_start(state)` records the state `static_start` returned for the tier's start rule.
+`mark_static_start(state)` records the state `static_start` returned for the tier's start rule. `gravity_mode_frequency(q)` (brief M4-E12c, the tier's bias line): omega_b = sqrt of the largest |eigenvalue| of H^-1 (-dg/dq), g the generalized gravity force, central differences 1e-6; 0 without gravity.
 Transmissions: Revolute shaft to Prismatic or (gear) Revolute output; K, D += k, c a b^T in contact, a = [g_k, -1].
 Efficiency (ruling 47): gain n (1 + s_w alpha), s_w = min(|omega| / omega_s, 1), omega_s = `friction_slip_threshold`;
 explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and, in the step's first solve, the shaft

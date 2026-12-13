@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -436,6 +437,9 @@ TEST_CASE("The serial IMU rejects parameters out of range", "[LIB-019][LIB-025][
     p = imu_params();
     p.gravity = {0.0, 0.0, std::nan("")};
     CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
+    p = imu_params();
+    p.gyro_offset = {0.0, std::numeric_limits<double>::infinity(), 0.0};
+    CHECK_THROWS_AS(SerialImu("imu", p), SignalConfigError);
     SerialImu imu("imu", imu_params());
     CHECK_THROWS_AS(imu.inject(window(FailureMode::forced_level, 0, 5)), SignalConfigError);
     Stepper run(imu);
@@ -454,6 +458,24 @@ TEST_CASE("A tilted serial IMU reads gravity in its body frame without a range c
     CHECK(std::fabs(out[1] - 9.81) < 1e-12);
     CHECK(std::fabs(out[2]) < 1e-12);
     CHECK(std::fabs(out[4] + 300.0) < 1e-12);
+}
+
+TEST_CASE("The serial IMU adds each gyroscope axis's zero-rate offset before quantisation", "[LIB-036][SIG-045]") {
+    // Offsets of 0.026, -0.014 and 0 rad/s on a 0.01 rad/s LSB at rest: 0.03, -0.01 and 0 after rounding, where an
+    // offset added after quantisation would read 0.026 and -0.014; the accelerometer is untouched.
+    SerialImuParams p = imu_params();
+    p.gyro_resolution = 0.01;
+    p.gyro_offset = {0.026, -0.014, 0.0};
+    SerialImu imu("imu", p);
+    Stepper run(imu);
+    const std::span<const double> out = run.step(body_state({1.0, 0.0, 0.0, 0.0}, {}, {0.0, 0.0, 0.0}));
+    CHECK(std::fabs(out[2] - 9.81) < 1e-12);
+    CHECK(std::fabs(out[3] - 0.03) < 1e-12);
+    CHECK(std::fabs(out[4] + 0.01) < 1e-12);
+    CHECK(out[5] == 0.0);
+    SerialImu still("imu", imu_params());
+    Stepper still_run(still);
+    CHECK(still_run.step(body_state({1.0, 0.0, 0.0, 0.0}, {}, {0.0, 0.0, 0.0}))[3] == 0.0);
 }
 
 TEST_CASE("The serial IMU's noise is its density over half the selected output data rate", "[LIB-025][SIG-045]") {

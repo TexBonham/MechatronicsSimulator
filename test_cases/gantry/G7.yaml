@@ -9,7 +9,10 @@
 # 50 ms brake release wait, done by 10.05 s, so the target follows at 11 s; the press at 12 s is 1 s into the move,
 # the carriage within a t^2 / 2 = 2.5 cm of the origin, so the `home` at 15 s (at most 0.1 m / 0.02 m/s + 0.4 s ramp
 # = 5.2 s) is done by 20.2 s, and the target at 22 s (0.4 m: d / v + v / a = 6 s, about 6.25 s with the 50 mm slow zones) arrives by 28 s,
-# scored at 30 s. The release at the window end closes the E-stop loop and the relay returns the rail
+# scored at 34 s (ruling 25 of round 7, brief M4-K4b; was 30 s, where the anti-sway policy's offset was still returning):
+# the x profile ends at 28.0 s, the policy's offset peaks at about 6.35 mm near 29 s (G7's record), and the 1 rad/s loop
+# returns it into the 2 mm hold band in t with (1 + t) e^(-t) = 2 / 6.35, t = 2.89 s, plus one 1.22 s quiet period
+# before the hold (FW-033): 33.1 s. The release at the window end closes the E-stop loop and the relay returns the rail
 # (`manual_reset: false`, round 4 ruling 25); `reset` returns the firmware to not_homed (round 4 ruling 7), so `home`
 # precedes the target. Windows after the press at 12 s (press + 20 ms cutoff_delay of estop_relay_24v_generic): the
 # relay opens in the layer step at 12.020 s and rows are stamped at the end of their step (KER-009), so the rail and
@@ -80,8 +83,8 @@ faults:
     start: 12 s
     duration: 1 s
 end:
-  at: 30 s
-  max_duration: 30 s
+  at: 34 s
+  max_duration: 34 s
 integrity:
   # Evaluation start (TST-044, TST-048; briefs M4-X1a, M4-X1a2; the rule in README.md): 2 ms, two physics steps, the
   # earliest the static start (ENG-054, physics.static_start) allows, so the case judges the lift brake's handover

@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -270,6 +271,9 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
     CHECK(first_line == "emulation SetSeed " + std::to_string(runtime.renode_seed()));
     CHECK_THAT(runtime.session_dir().string(), ContainsSubstring("renode-controller"));
     const std::uint64_t start_us = runtime.virtual_time_us();
+    CHECK(runtime.worst_tick().tick_cycles == 0);
+    CHECK(runtime.worst_tick().burst_period == 0);
+    CHECK_FALSE(fs::exists(runtime.session_dir() / "worst-tick.txt"));
     runtime.reset(live_rail());
     PinOutputs outputs;
     for (std::uint32_t n = 1; n <= 30; ++n) {
@@ -280,6 +284,23 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
         check_stub_tick(outputs, n);
     }
     CHECK(runtime.periods_run() == 30);
+    // Brief M4-K4d: the largest cycle counts read, each with its period, inside the board layer's bounds.
+    const mechsim::controller::RenodeWorstTick worst = runtime.worst_tick();
+    CHECK(worst.tick_cycles > 0);
+    CHECK(worst.tick_cycles <= 6400);
+    CHECK(worst.tick_period >= 1);
+    CHECK(worst.tick_period <= 30);
+    CHECK(worst.burst_end_cycles >= worst.tick_cycles);
+    CHECK(worst.burst_end_cycles <= 19200);
+    CHECK(worst.burst_period >= 1);
+    CHECK(worst.burst_period <= 30);
+    const std::ifstream file(runtime.session_dir() / "worst-tick.txt");
+    std::stringstream text;
+    text << file.rdbuf();
+    CHECK(text.str() == "tick_cycles " + std::to_string(worst.tick_cycles) + "\ntick_period " +
+                            std::to_string(worst.tick_period) + "\nburst_end_cycles " +
+                            std::to_string(worst.burst_end_cycles) + "\nburst_period " +
+                            std::to_string(worst.burst_period) + "\n");
 }
 
 TEST_CASE("freeze advances no virtual time and publishes held levels", "[CTL-008][CTL-011]") {

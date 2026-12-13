@@ -91,6 +91,9 @@ std::uint64_t RenodeControllerRuntime::periods_run() const noexcept {
 std::uint32_t RenodeControllerRuntime::firmware_ticks() const noexcept {
     return 0;
 }
+RenodeWorstTick RenodeControllerRuntime::worst_tick() const noexcept {
+    return {};
+}
 bool RenodeControllerRuntime::armed() const noexcept {
     return false;
 }

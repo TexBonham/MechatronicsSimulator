@@ -1861,6 +1861,35 @@ Eigen::MatrixXd MultibodyProvider::carried_mass_matrix(const Eigen::VectorXd& q)
     return carried_mass_block(kinematics(q, Eigen::VectorXd::Zero(nv_)));
 }
 
+double MultibodyProvider::gravity_mode_frequency(const Eigen::VectorXd& q) const {
+    if (q.size() != nq_) {
+        throw InvalidModelError(0.0, "the gravity mode needs q of the model's size");
+    }
+    if (nv_ == 0 || model_.gravity.isZero(0.0)) {
+        return 0.0;
+    }
+    Vector6d base = Vector6d::Zero();
+    base.tail<3>() = -model_.gravity;
+    const std::vector<Vector6d> none(model_.bodies.size(), Vector6d::Zero());
+    const Eigen::VectorXd zero = Eigen::VectorXd::Zero(nv_);
+    const auto gravity = [&](const Eigen::VectorXd& at_q) {
+        std::vector<Vector6d> forces;
+        Eigen::VectorXd generalized = -inverse_dynamics(kinematics(at_q, zero), zero, base, none, false, forces);
+        return generalized;
+    };
+    constexpr double step = 1e-6;
+    Eigen::MatrixXd stiffness(nv_, nv_);
+    for (Eigen::Index k = 0; k < nv_; ++k) {
+        const Eigen::VectorXd direction = Eigen::VectorXd::Unit(nv_, k);
+        const Eigen::VectorXd plus = gravity(integrate_positions(q, direction, step));
+        const Eigen::VectorXd minus = gravity(integrate_positions(q, direction, -step));
+        stiffness.col(k) = -(plus - minus) / (2.0 * step);
+    }
+    const Eigen::MatrixXd modes = mass_matrix(kinematics(q, zero)).llt().solve(stiffness);
+    const Eigen::EigenSolver<Eigen::MatrixXd> solver(modes, false);
+    return std::sqrt(solver.eigenvalues().cwiseAbs().maxCoeff());
+}
+
 // Every step checks that each carried body's foot point lies on its member's span.
 void MultibodyProvider::prepare_carried(const State& before, double h) {
     if (carried_.empty()) {
@@ -3586,7 +3615,7 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
         }
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
                       at(model_.bodies, joint.body).name +
-                      "; its member's parent moves: the lagged load is not damped on the tier, Part D)");
+                      "; its member's parent moves: the lagged load is not damped on the tier)");
     }
     return out;
 }
@@ -3776,7 +3805,7 @@ void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, co
                                             change +
                                             " in the step from this time: the second-order tier does not carry a rope "
                                             "segment changing class (ADR 0017: rope-transition cases run on the "
-                                            "default tier; brief M4-E12b2-fix)");
+                                            "default tier)");
         }
     }
 }
