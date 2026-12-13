@@ -16,12 +16,15 @@ import pytest
 from mechsim.record import Recorder
 from mechsim.testing.core_wiring import controller_party
 from tests.acceptance.emulated_support import (
+    WorstTick,
     check_archive_mode,
     check_runtime_sessions,
     mode_case,
+    read_worst_tick,
     remove_leftover_sessions,
     renode_sessions,
     session_root,
+    tick_bound_cycles,
     timed_run,
 )
 from tests.unit.test_record_support import BASE_RATE, finished, identity, synthetic_rows
@@ -80,7 +83,7 @@ def test_the_sessions_are_this_processs_directories_only(tmp_path: Path) -> None
 def test_an_emulated_run_with_one_new_session_and_its_log_passes(tmp_path: Path) -> None:
     before = {_session(tmp_path, f"{PID}-0")}
     _session(tmp_path, f"{PID}-1")
-    check_runtime_sessions(tmp_path, before, renode_sessions(tmp_path), "emulated")
+    assert check_runtime_sessions(tmp_path, before, renode_sessions(tmp_path), "emulated") == f"{PID}-1"
 
 
 @pytest.mark.req("CTL-015")
@@ -108,7 +111,7 @@ def test_an_emulated_run_without_exactly_one_logged_session_fails(
 @pytest.mark.req("CTL-015")
 def test_a_native_run_creates_no_session(tmp_path: Path) -> None:
     before = {_session(tmp_path, f"{PID}-0")}
-    check_runtime_sessions(tmp_path, before, renode_sessions(tmp_path), "native")
+    assert check_runtime_sessions(tmp_path, before, renode_sessions(tmp_path), "native") is None
     _session(tmp_path, f"{PID}-1")
     with pytest.raises(AssertionError, match=rf"a native run created Renode sessions \['{PID}-1'\]"):
         check_runtime_sessions(tmp_path, before, renode_sessions(tmp_path), "native")
@@ -156,3 +159,45 @@ def test_an_emulated_case_run_by_the_native_runtime_fails(tmp_path: Path, monkey
         timed_run(case, tmp_path / "out", "emulated")
     assert asked == [True]
     assert renode_sessions(session_root()) == before
+
+
+@pytest.mark.req("CTL-015")
+def test_the_tick_bound_is_the_board_layers_tenth_of_a_period() -> None:
+    """Brief M4-K4d: 64 MHz SysTick, 64000 cycles per 1 kHz period, e = T/10 (ADR 0019 decision 2, FW-035)."""
+    assert tick_bound_cycles() == 6400
+    assert tick_bound_cycles(500) == 12800
+
+
+@pytest.mark.req("CTL-015")
+def test_the_worst_tick_file_is_read_with_its_share_of_the_bound(tmp_path: Path) -> None:
+    (tmp_path / "worst-tick.txt").write_text(
+        "tick_cycles 5120\ntick_period 15101\nburst_end_cycles 7275\nburst_period 2\n", encoding="utf-8"
+    )
+    worst = read_worst_tick(tmp_path)
+    assert worst == WorstTick(5120, 15101, 7275, 2)
+    assert worst.summary() == (
+        "worst tick 5120 cycles in period 15101 (15.101 s), 80.0 % of the 6400-cycle bound; worst burst end 7275 "
+        "cycles in period 2"
+    )
+
+
+@pytest.mark.req("CTL-015")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tick_cycles 1\ntick_period 2\nburst_end_cycles 3\n",
+        "tick_period 2\ntick_cycles 1\nburst_end_cycles 3\nburst_period 4\n",
+        "",
+    ],
+    ids=["short", "out-of-order", "empty"],
+)
+def test_a_malformed_worst_tick_file_fails(text: str, tmp_path: Path) -> None:
+    (tmp_path / "worst-tick.txt").write_text(text, encoding="utf-8")
+    with pytest.raises(AssertionError, match=r"worst-tick\.txt"):
+        read_worst_tick(tmp_path)
+
+
+@pytest.mark.req("CTL-015")
+def test_a_missing_worst_tick_file_fails(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        read_worst_tick(tmp_path)

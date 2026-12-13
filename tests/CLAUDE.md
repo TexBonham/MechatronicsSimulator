@@ -26,7 +26,9 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   toolchain too; CI workflow `emulated` (job `renode`) runs `uv run pytest -m renode -n 2` with both set (INV-020).
   `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs that must have
   an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
-  process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`)
+  process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
+  `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
+  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table (brief M4-K4d)
 
 ## Stub conventions
 

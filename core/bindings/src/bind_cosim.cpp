@@ -820,12 +820,19 @@ void bind_cosim(py::module_& m) {
         .def_readwrite("pins", &RenodeConfig::pins)
         .def_readwrite("bus_target", &RenodeConfig::bus_target)
         .def_readwrite("frame_source", &RenodeConfig::frame_source);
+    py::class_<controller::RenodeWorstTick>(m, "RenodeWorstTick",
+                                            "The largest tick and burst-end cycles read since load (brief M4-K4d).")
+        .def_readonly("tick_cycles", &controller::RenodeWorstTick::tick_cycles)
+        .def_readonly("tick_period", &controller::RenodeWorstTick::tick_period)
+        .def_readonly("burst_end_cycles", &controller::RenodeWorstTick::burst_end_cycles)
+        .def_readonly("burst_period", &controller::RenodeWorstTick::burst_period);
     py::class_<controller::RenodeControllerRuntime, controller::ControllerRuntime, py::smart_holder>(
         m, "RenodeControllerRuntime", "The target build on Renode in lockstep (CTL-008, ADR 0019).")
         .def(py::init<RenodeConfig>(), py::arg("config"))
         .def("session_dir", &controller::RenodeControllerRuntime::session_dir)
         .def("periods_run", &controller::RenodeControllerRuntime::periods_run)
         .def("firmware_ticks", &controller::RenodeControllerRuntime::firmware_ticks)
+        .def("worst_tick", &controller::RenodeControllerRuntime::worst_tick)
         .def("renode_pid", &controller::RenodeControllerRuntime::renode_pid)
         .def("log_tail", &controller::RenodeControllerRuntime::log_tail);
 }

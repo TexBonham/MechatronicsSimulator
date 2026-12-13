@@ -47,6 +47,7 @@ namespace {
 
 constexpr std::size_t log_tail_lines = 40;
 constexpr std::size_t debug_block_words = sizeof(mechsim_board_debug_block) / sizeof(std::uint32_t);
+constexpr const char* worst_tick_file = "worst-tick.txt";
 constexpr std::size_t constant_block_words = sizeof(mechsim_board_constant_block) / sizeof(std::uint32_t);
 constexpr std::int64_t microseconds_per_second = 1000000;
 constexpr std::uint64_t seed_mask = 0x7FFFFFFFULL;
@@ -801,6 +802,9 @@ public:
     [[nodiscard]] std::uint32_t last_tick() const noexcept {
         return last_tick_;
     }
+    [[nodiscard]] RenodeWorstTick worst_tick() const noexcept {
+        return worst_;
+    }
     [[nodiscard]] bool armed() const noexcept {
         return armed_;
     }
@@ -1471,6 +1475,7 @@ private:
                  ", stacked PC " + hex(debug.fault.stacked_pc) + ", LR " + hex(debug.fault.stacked_lr) + ", xPSR " +
                  hex(debug.fault.stacked_xpsr));
         }
+        record_worst(debug);
         if (debug.board_flags != 0U) {
             fail("board flags set: " + flag_names(debug.board_flags) + " (tick " + std::to_string(debug.tick_count) +
                  ", tick cycles " + std::to_string(debug.tick_cycles) + ", burst end " +
@@ -1499,6 +1504,31 @@ private:
                  std::to_string(MECHSIM_EVENT_LOG_COUNT));
         }
         last_tick_ = debug.tick_count;
+    }
+
+    // Read before the board flags are judged, so a tick over the bound is the worst one the file shows.
+    void record_worst(const mechsim_board_debug_block& debug) {
+        bool grown = false;
+        if (debug.tick_cycles > worst_.tick_cycles) {
+            worst_.tick_cycles = debug.tick_cycles;
+            worst_.tick_period = periods_;
+            grown = true;
+        }
+        if (debug.burst_end_cycles > worst_.burst_end_cycles) {
+            worst_.burst_end_cycles = debug.burst_end_cycles;
+            worst_.burst_period = periods_;
+            grown = true;
+        }
+        if (!grown) {
+            return;
+        }
+        std::ofstream file(session_dir_ / worst_tick_file, std::ios::trunc);
+        file << "tick_cycles " << worst_.tick_cycles << "\ntick_period " << worst_.tick_period << "\nburst_end_cycles "
+             << worst_.burst_end_cycles << "\nburst_period " << worst_.burst_period << "\n";
+        file.close();
+        if (!file) {
+            fail("cannot write " + (session_dir_ / worst_tick_file).string());
+        }
     }
 
     // ===== Errors ==========================================================================================================
@@ -1667,6 +1697,7 @@ private:
     std::uint64_t rebases_ = 0;
     std::uint32_t startup_periods_ = 0;
     std::uint32_t last_tick_ = 0;
+    RenodeWorstTick worst_{};
     bool armed_ = false;
     std::vector<std::uint8_t> held_rx_;
     std::array<std::int64_t, pins::counter_channels> held_counts_{};
@@ -1929,6 +1960,13 @@ std::uint32_t RenodeControllerRuntime::firmware_ticks() const noexcept {
         return 0;
     }
     return session_->last_tick();
+}
+
+RenodeWorstTick RenodeControllerRuntime::worst_tick() const noexcept {
+    if (!session_) {
+        return {};
+    }
+    return session_->worst_tick();
 }
 
 bool RenodeControllerRuntime::armed() const noexcept {

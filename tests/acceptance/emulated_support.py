@@ -2,11 +2,15 @@
 copied with its `controller_mode` switched and its baseline line dropped (the copy lies outside the suite), each run
 timed in wall seconds. Which runtime ran is proven by what only the emulated one leaves (brief M4-R3b): its session
 directory `<work_dir>/renode-controller/<pid>-<n>/` with the Renode child's `renode.log` (`core/controller/CLAUDE.md`);
-the archive's `controller_mode` is copied from the case file, so it shows only what the run asked for."""
+the archive's `controller_mode` is copied from the case file, so it shows only what the run asked for. An emulated run
+also leaves the runtime's `worst-tick.txt` there: the largest tick and burst-end cycles the board layer's debug block
+showed, each with its period (brief M4-K4d), read against the H7 board layer's tick bound e = T/10 (ADR 0019
+decision 2; `firmware/board/stm32h7/board_blocks.h`)."""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import time
 from dataclasses import dataclass, replace
@@ -24,6 +28,10 @@ NATIVE_LINE = "controller_mode: native\n"
 BASELINE_LINE = "\nbaseline: baseline.yaml\n"
 QUIET_KINDS = ("bus_transaction", "approximation")
 SESSIONS = "renode-controller"
+WORST_TICK_FILE = "worst-tick.txt"
+WORST_TICK_KEYS = ("tick_cycles", "tick_period", "burst_end_cycles", "burst_period")
+BOARD_BLOCKS = ROOT / "firmware" / "board" / "stm32h7" / "board_blocks.h"
+GANTRY_TICK_HZ = 1000
 
 
 def mode_case(name: str, mode: str, directory: Path) -> Path:
@@ -38,10 +46,50 @@ def mode_case(name: str, mode: str, directory: Path) -> Path:
     return path
 
 
+def board_define(name: str) -> int:
+    """An unsigned integer `#define` of the H7 board layer's `board_blocks.h`."""
+    found = re.findall(rf"^#define {name} (\d+)u$", BOARD_BLOCKS.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(found) == 1, f"{BOARD_BLOCKS}: {name} defined {len(found)} times"
+    return int(found[0])
+
+
+def tick_bound_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
+    """The board layer's bound on a tick, e = T/10 in SysTick cycles: 6400 at 64 MHz and 1 kHz."""
+    period = board_define("MECHSIM_H7_SYSTICK_HZ") // tick_hz
+    return period // board_define("MECHSIM_H7_BOUND_DIVISOR")
+
+
+@dataclass(frozen=True)
+class WorstTick:
+    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""
+
+    tick_cycles: int
+    tick_period: int
+    burst_end_cycles: int
+    burst_period: int
+
+    def summary(self, tick_hz: int = GANTRY_TICK_HZ) -> str:
+        bound = tick_bound_cycles(tick_hz)
+        return (
+            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} ({self.tick_period / tick_hz:.3f} s), "
+            f"{100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle bound; worst burst end "
+            f"{self.burst_end_cycles} cycles in period {self.burst_period}"
+        )
+
+
+def read_worst_tick(session: Path) -> WorstTick:
+    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order."""
+    lines = (session / WORST_TICK_FILE).read_text(encoding="utf-8").splitlines()
+    pairs = [line.split(" ") for line in lines]
+    assert [pair[0] for pair in pairs] == list(WORST_TICK_KEYS), f"{session / WORST_TICK_FILE}: {lines}"
+    return WorstTick(*(int(pair[1]) for pair in pairs))
+
+
 @dataclass(frozen=True)
 class TimedRun:
     result: RunResult
     wall_s: float
+    worst: WorstTick | None = None
 
     @property
     def archive(self) -> Path:
@@ -61,11 +109,14 @@ def timed_run(case: Path, out: Path, mode: str) -> TimedRun:
     before = renode_sessions(sessions)
     start = time.monotonic()
     result = run_case(case, services, None, out)
-    run = TimedRun(result, time.monotonic() - start)
+    wall_s = time.monotonic() - start
     assert result.archive is not None, f"{case.name} ({mode}): the run wrote no archive: {result.score.error}"
-    check_runtime_sessions(sessions, before, renode_sessions(sessions), mode)
+    created = check_runtime_sessions(sessions, before, renode_sessions(sessions), mode)
     check_archive_mode(result.archive, mode)
-    return run
+    worst = None
+    if created is not None:
+        worst = read_worst_tick(sessions / created)
+    return TimedRun(result, wall_s, worst)
 
 
 def session_root() -> Path:
@@ -84,17 +135,18 @@ def renode_sessions(root: Path, pid: int | None = None) -> set[str]:
     return {path.name for path in root.iterdir() if path.is_dir() and path.name.startswith(prefix)}
 
 
-def check_runtime_sessions(root: Path, before: set[str], after: set[str], mode: str) -> None:
+def check_runtime_sessions(root: Path, before: set[str], after: set[str], mode: str) -> str | None:
     """An emulated run created exactly one session directory (`after` less `before`) whose `renode.log` exists and is
-    non-empty; any other run created none."""
+    non-empty, returned by name; any other run created none."""
     created = sorted(after - before)
     if mode != "emulated":
         assert created == [], f"a {mode} run created Renode sessions {created} under {root}"
-        return
+        return None
     assert len(created) == 1, f"an emulated run created {len(created)} Renode sessions under {root}, not 1: {created}"
     log = root / created[0] / "renode.log"
     assert log.is_file(), f"an emulated run's session {created[0]} has no renode.log: {log}"
     assert log.stat().st_size > 0, f"an emulated run's session {created[0]} has an empty renode.log: {log}"
+    return created[0]
 
 
 def remove_leftover_sessions(root: Path, leftovers: frozenset[str]) -> None:

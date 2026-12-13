@@ -62,6 +62,9 @@
 #define Q16_ONE 65536
 #define Q32_ONE ((int64_t)1 << 32)
 #define Q32_HALF ((int64_t)1 << 31)
+/* min_stop_speed_cap's range, where a^2 + 8 a d stays below 2^63. */
+#define STOP_RANGE_ACCEL ((int64_t)1 << 24)
+#define STOP_RANGE_REMAINING ((int64_t)1 << 35)
 #define UM_PER_M 1000000
 
 // ===== State ==========================================================================================================
@@ -196,23 +199,58 @@ static int32_t um_to_steps(uint32_t index, int64_t um)
     return (int32_t)((um * steps_per_m[index] + (UM_PER_M / 2)) / UM_PER_M);
 }
 
+/* floor(sqrt(value)) for every 64-bit value: the root's bits from its top one (half the value's bit length) down, each
+ * kept while its square stays within the value; a 32-bit candidate's square fits 64 bits (brief M4-K4d). */
 static int64_t isqrt64(uint64_t value)
 {
-    uint64_t result = 0u;
-    uint64_t bit = (uint64_t)1u << 62u;
-    while (bit > value) {
-        bit = bit >> 2u;
+    uint32_t word = (uint32_t)(value >> 32u);
+    uint32_t top = 16u;
+    uint32_t root = 0u;
+    uint32_t bit;
+    if (word == 0u) {
+        word = (uint32_t)value;
+        top = 0u;
     }
+    if (word >= 0x10000u) {
+        word = word >> 16u;
+        top = top + 8u;
+    }
+    if (word >= 0x100u) {
+        word = word >> 8u;
+        top = top + 4u;
+    }
+    if (word >= 0x10u) {
+        word = word >> 4u;
+        top = top + 2u;
+    }
+    if (word >= 0x4u) {
+        top = top + 1u;
+    }
+    bit = (uint32_t)1u << top;
     while (bit != 0u) {
-        if (value >= result + bit) {
-            value = value - (result + bit);
-            result = (result >> 1u) + bit;
-        } else {
-            result = result >> 1u;
+        uint32_t candidate = root | bit;
+        if (((uint64_t)candidate * (uint64_t)candidate) <= value) {
+            root = candidate;
         }
-        bit = bit >> 2u;
+        bit = bit >> 1u;
     }
-    return (int64_t)result;
+    return (int64_t)root;
+}
+
+/* isqrt64(squared) >= least without the root: a root has at most 32 bits, and for 0 < f < 2^32, root >= f exactly
+ * when f * f <= squared. */
+static uint8_t root_at_least(uint64_t squared, int64_t least)
+{
+    if (least <= 0) {
+        return 1u;
+    }
+    if (least > (int64_t)0xFFFFFFFF) {
+        return 0u;
+    }
+    if (((uint64_t)least * (uint64_t)least) <= squared) {
+        return 1u;
+    }
+    return 0u;
 }
 
 static int64_t min64(int64_t a, int64_t b)
@@ -810,7 +848,9 @@ static uint32_t advance_progress(int64_t *progress_q16, int64_t velocity_q16)
     return (uint32_t)((*progress_q16 / Q16_ONE) - before);
 }
 
-static int64_t zone_speed_cap(const gantry_axis *axis, uint32_t index)
+/* The slow zone's cap on this tick's speed (FW-023), or `velocity` where the cap is at least that: the root is taken
+ * only where the cap may bind (brief M4-K4d). */
+static int64_t zone_speed_cap(const gantry_axis *axis, uint32_t index, int64_t velocity)
 {
     const gantry_limits *limits = &g_app.limits;
     int64_t position_q16 = ((int64_t)axis->move_start_steps * Q16_ONE) + (axis->move_sign * axis->move_progress_q16);
@@ -826,13 +866,49 @@ static int64_t zone_speed_cap(const gantry_axis *axis, uint32_t index)
     }
     squared = (uint64_t)(limits->slow_speed_q16[index] * limits->slow_speed_q16[index])
         + (uint64_t)(2 * limits->accel_q16[index]) * (uint64_t)distance_q16;
+    if (root_at_least(squared, velocity) != 0u) {
+        return velocity;
+    }
     return isqrt64(squared);
+}
+
+static uint64_t stop_squared(int64_t accel_q16, int64_t remaining_q16)
+{
+    return (uint64_t)(accel_q16 * accel_q16) + (uint64_t)(8 * accel_q16) * (uint64_t)remaining_q16;
 }
 
 static int64_t stop_speed_cap(int64_t accel_q16, int64_t remaining_q16)
 {
-    uint64_t squared = (uint64_t)(accel_q16 * accel_q16) + (uint64_t)(8 * accel_q16) * (uint64_t)remaining_q16;
-    return (isqrt64(squared) - accel_q16) / 2;
+    return (isqrt64(stop_squared(accel_q16, remaining_q16)) - accel_q16) / 2;
+}
+
+/* min(value, stop_speed_cap(accel_q16, remaining_q16)), the root taken only where the cap may be below value (brief
+ * M4-K4d). Inside the range the square a^2 + 8 a d does not wrap, so its root r >= a and the cap (r - a) / 2 >= 0, and
+ * for 0 < v < 2^31, (r - a) / 2 >= v exactly when r >= 2 v + a. */
+static int64_t min_stop_speed_cap(int64_t value, int64_t accel_q16, int64_t remaining_q16)
+{
+    if ((accel_q16 >= 0) && (accel_q16 < STOP_RANGE_ACCEL) && (remaining_q16 >= 0)
+        && (remaining_q16 < STOP_RANGE_REMAINING)) {
+        if (value <= 0) {
+            return value;
+        }
+        if ((value < Q32_HALF)
+            && (root_at_least(stop_squared(accel_q16, remaining_q16), (2 * value) + accel_q16) != 0u)) {
+            return value;
+        }
+    }
+    return min64(value, stop_speed_cap(accel_q16, remaining_q16));
+}
+
+/* min(value, stop_speed_cap(accel_q16, remaining_q16) * Q16_ONE) through min_stop_speed_cap on the speed in Q16 that
+ * covers value: with m = ceil(value / Q16_ONE), a cap c >= m leaves value, and c < m gives c. */
+static int64_t min_stop_cap_q32(int64_t value, int64_t accel_q16, int64_t remaining_q16)
+{
+    int64_t least_q16 = 0;
+    if (value > 0) {
+        least_q16 = ((value - 1) / Q16_ONE) + 1;
+    }
+    return min64(value, min_stop_speed_cap(least_q16, accel_q16, remaining_q16) * Q16_ONE);
 }
 
 /* The lift waits while its brake may still hold after the release output went high. */
@@ -862,8 +938,9 @@ static uint8_t move_axis(gantry_axis *axis, uint32_t index)
         return 1u;
     }
     velocity = min64(axis->velocity_q16 + limits->accel_q16[index], limits->speed_q16[index]);
-    velocity = min64(velocity, max64(zone_speed_cap(axis, index), axis->velocity_q16 - limits->accel_q16[index]));
-    velocity = min64(velocity, stop_speed_cap(limits->accel_q16[index], remaining_q16));
+    velocity =
+        min64(velocity, max64(zone_speed_cap(axis, index, velocity), axis->velocity_q16 - limits->accel_q16[index]));
+    velocity = min_stop_speed_cap(velocity, limits->accel_q16[index], remaining_q16);
     velocity = max64(velocity, limits->accel_q16[index]);
     velocity = min64(velocity, remaining_q16);
     steps = advance_progress(&axis->move_progress_q16, velocity);
@@ -1049,23 +1126,26 @@ static int64_t sway_speed_cap_q16(uint32_t index, int64_t distance_q16)
     const gantry_limits *limits = &g_app.limits;
     int64_t to_zone = distance_q16 - limits->slow_zone_q16[index];
     int64_t cap = limits->speed_q16[index];
+    uint64_t squared;
     if (to_zone <= 0) {
-        cap = min64(cap, limits->slow_speed_q16[index]);
-    } else {
-        cap = min64(cap, isqrt64((uint64_t)(limits->slow_speed_q16[index] * limits->slow_speed_q16[index])
-                              + ((uint64_t)(2 * limits->accel_q16[index]) * (uint64_t)to_zone)));
+        return min64(cap, limits->slow_speed_q16[index]);
     }
-    return cap;
+    squared = (uint64_t)(limits->slow_speed_q16[index] * limits->slow_speed_q16[index])
+        + ((uint64_t)(2 * limits->accel_q16[index]) * (uint64_t)to_zone);
+    if (root_at_least(squared, cap) != 0u) {
+        return cap;
+    }
+    return min64(cap, isqrt64(squared));
 }
 
-/* The offset's own speed toward a bound room_q32 away, stopping at it at the deceleration limit; half a step short,
- * so the nearest step never passes it. */
-static int64_t sway_room_cap_q32(int64_t accel_q16, int64_t room_q32)
+/* The offset's speed value bounded by its own speed toward a bound room_q32 away, stopping at it at the deceleration
+ * limit; half a step short, so the nearest step never passes it. */
+static int64_t sway_room_bound_q32(int64_t value, int64_t accel_q16, int64_t room_q32)
 {
     if (room_q32 <= Q32_HALF) {
-        return 0;
+        return min64(value, 0);
     }
-    return stop_speed_cap(accel_q16, (room_q32 - Q32_HALF) / Q16_ONE) * Q16_ONE;
+    return min_stop_cap_q32(value, accel_q16, (room_q32 - Q32_HALF) / Q16_ONE);
 }
 
 /* The offset keeps the axis inside its travel (FW-016): no further below 0 than the lower end of the profile's move
@@ -1083,11 +1163,19 @@ static void sway_room(const gantry_axis *axis, uint32_t index, int64_t *below_q3
     *above_q32 = (((int64_t)g_app.limits.workspace_steps[index] - high) * Q32_ONE) - axis->sway_offset_q32;
 }
 
+/* min(value, the stopping speed toward a travel end to_q32 away, 0 at or past it), in Q32 steps per tick. */
+static int64_t sway_end_cap_bound_q32(int64_t value, int64_t accel_q16, int64_t to_q32)
+{
+    if (to_q32 <= 0) {
+        return min64(value, 0);
+    }
+    return min_stop_cap_q32(value, accel_q16, to_q32 / Q16_ONE);
+}
+
 /* FW-016: the commanded position, the profile's plus the offset, stops at the deceleration limit at either travel end
  * whatever the offset a move starts with, measured from the tick's start on the profile's exact and stepped positions,
- * whichever is nearer that end; the speed bounds the offset's own speed may take. */
-static void sway_end_caps(const gantry_axis *axis, uint32_t index, int64_t profile_q32, int64_t *low_q32,
-    int64_t *high_q32)
+ * whichever is nearer that end; the offset's speed bounded by the speeds that allows. */
+static int64_t sway_end_bound_q32(const gantry_axis *axis, uint32_t index, int64_t profile_q32, int64_t speed)
 {
     const int64_t accel_q16 = g_app.limits.accel_q16[index];
     const int64_t stepped_q32 =
@@ -1095,8 +1183,6 @@ static void sway_end_caps(const gantry_axis *axis, uint32_t index, int64_t profi
     int64_t exact_q32 = stepped_q32;
     int64_t to_high_q32;
     int64_t to_low_q32;
-    int64_t cap_high_q32 = 0;
-    int64_t cap_low_q32 = 0;
     if ((axis->profile_active != 0u) || (profile_q32 != 0)) {
         exact_q32 = ((int64_t)axis->move_start_steps * Q32_ONE)
             + ((int64_t)axis->move_sign * axis->move_progress_q16 * Q16_ONE) - profile_q32;
@@ -1104,14 +1190,8 @@ static void sway_end_caps(const gantry_axis *axis, uint32_t index, int64_t profi
     to_high_q32 = ((int64_t)g_app.limits.workspace_steps[index] * Q32_ONE) - max64(exact_q32, stepped_q32)
         - axis->sway_offset_q32;
     to_low_q32 = min64(exact_q32, stepped_q32) + axis->sway_offset_q32;
-    if (to_high_q32 > 0) {
-        cap_high_q32 = stop_speed_cap(accel_q16, to_high_q32 / Q16_ONE) * Q16_ONE;
-    }
-    if (to_low_q32 > 0) {
-        cap_low_q32 = stop_speed_cap(accel_q16, to_low_q32 / Q16_ONE) * Q16_ONE;
-    }
-    *low_q32 = -cap_low_q32 - profile_q32;
-    *high_q32 = cap_high_q32 - profile_q32;
+    speed = -sway_end_cap_bound_q32(-speed - profile_q32, accel_q16, to_low_q32) - profile_q32;
+    return sway_end_cap_bound_q32(speed + profile_q32, accel_q16, to_high_q32) - profile_q32;
 }
 
 static int64_t nearest_step(int64_t value_q32)
@@ -1144,8 +1224,6 @@ static void sway_axis(uint32_t index)
     int64_t rate_q32 = 0;
     int64_t below_q32;
     int64_t above_q32;
-    int64_t end_low_q32;
-    int64_t end_high_q32;
     int64_t speed;
     int64_t net;
     int32_t delta;
@@ -1190,10 +1268,9 @@ static void sway_axis(uint32_t index)
     speed = clamp64(speed, min64(0, (-sway_speed_cap_q16(index, position_q16) * Q16_ONE) - profile_q32),
         max64(0, (sway_speed_cap_q16(index, limits->workspace_q16[index] - position_q16) * Q16_ONE) - profile_q32));
     sway_room(axis, index, &below_q32, &above_q32);
-    speed = clamp64(speed, -sway_room_cap_q32(limits->accel_q16[index], below_q32),
-        sway_room_cap_q32(limits->accel_q16[index], above_q32));
-    sway_end_caps(axis, index, profile_q32, &end_low_q32, &end_high_q32);
-    speed = clamp64(speed, end_low_q32, end_high_q32);
+    speed = -sway_room_bound_q32(-speed, limits->accel_q16[index], below_q32);
+    speed = sway_room_bound_q32(speed, limits->accel_q16[index], above_q32);
+    speed = sway_end_bound_q32(axis, index, profile_q32, speed);
     speed = clamp64(speed, axis->sway_speed_q32 + min64(0, -accel_q32 - profile_accel_q32),
         axis->sway_speed_q32 + max64(0, accel_q32 - profile_accel_q32));
     axis->sway_speed_q32 = speed;

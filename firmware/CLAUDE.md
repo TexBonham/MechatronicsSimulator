@@ -49,7 +49,9 @@ Header v3.0 (ADR 0018, FW-040): fixed sizes (fw.md Open parameters); outputs zer
 | `stm32h7` | Inherits `arm-none-eabi`; Cortex-M7 `-mfpu=fpv5-d16 -mfloat-abi=hard`, `-O2 -g` (`RelWithDebInfo`, no `NDEBUG`; round 7 ruling 14), `MECHSIM_FW_BOARD=stm32h7`: `build/stm32h7/<app>.elf` and `<app>.map` per app; cache variables `MECHSIM_H7_I2C_BUS`, `MECHSIM_H7_I2C_HZ`, `MECHSIM_H7_FRAME_CHANNEL` (empty: `board_blocks.h`'s defaults) become the image's compile definitions, so a caller never passes `CMAKE_C_FLAGS`, which would drop the preset's CPU flags |
 
 Gantry controller: state machine NOT_HOMED, HOMING, READY, MOVING, FAULT; homes X, Y and the lift to the min switches;
-per-axis Q16 trapezoid with end-of-travel slow zones; ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open
+per-axis Q16 trapezoid with end-of-travel slow zones (the profile's and the policy's speed caps take `isqrt64` only where
+a cap may bind, `root_at_least` and `min_stop_speed_cap` deciding by squares; the tick within 80 % of the H7's T/10,
+brief M4-K4d); ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open
 parameters); UART and event output queued across ticks. Tick order: encoders and sensors, queued item, commands, E-stop,
 then in MOVING the overload, encoder and limit supervisors (`begin_stop` shortens every profile to a stop at the
 deceleration limit; `stop_reason` picks READY or the latched fault on arrival), then motion, outputs, heartbeat. Motion
@@ -61,17 +63,17 @@ Firmware owns `step_count[]`.
 
 | Section | File | Line |
 |---|---|---|
-| State | app/gantry/gantry.c | 67 |
-| Fixed point | app/gantry/gantry.c | 163 |
-| Queues | app/gantry/gantry.c | 243 |
-| Status lines | app/gantry/gantry.c | 278 |
-| State machine | app/gantry/gantry.c | 352 |
-| Command parsing | app/gantry/gantry.c | 497 |
-| Motion | app/gantry/gantry.c | 800 |
-| Anti-sway | app/gantry/gantry.c | 925 |
-| Supervision | app/gantry/gantry.c | 1192 |
-| Outputs | app/gantry/gantry.c | 1375 |
-| Entry points | app/gantry/gantry.c | 1473 |
+| State | app/gantry/gantry.c | 70 |
+| Fixed point | app/gantry/gantry.c | 170 |
+| Queues | app/gantry/gantry.c | 285 |
+| Status lines | app/gantry/gantry.c | 320 |
+| State machine | app/gantry/gantry.c | 394 |
+| Command parsing | app/gantry/gantry.c | 539 |
+| Motion | app/gantry/gantry.c | 842 |
+| Anti-sway | app/gantry/gantry.c | 1006 |
+| Supervision | app/gantry/gantry.c | 1313 |
+| Outputs | app/gantry/gantry.c | 1496 |
+| Entry points | app/gantry/gantry.c | 1594 |
 | Helpers | tests/test_gantry.cpp | 11 |
 | G1 not homed | tests/test_gantry.cpp | 81 |
 | G2 homing | tests/test_gantry.cpp | 137 |
