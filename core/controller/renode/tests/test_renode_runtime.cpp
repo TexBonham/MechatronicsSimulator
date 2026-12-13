@@ -2,22 +2,31 @@
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <sys/wait.h>
+
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <latch>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "mechsim/controller/renode_controller_runtime.hpp"
 #include "mechsim/signals/component_base.hpp"
+#include "callback_table.hpp"
 #include "step_tally.hpp"
 
 namespace fs = std::filesystem;
@@ -88,14 +97,24 @@ RenodeRuntimeConfig base_config(const std::string& work) {
     return config;
 }
 
+// MECHSIM_REQUIRE_RENODE=1 (the emulated CI job, which installs Renode and builds the images) turns every skip below
+// into a failure, so that job cannot pass on skipped Renode tests.
+void skip_or_fail(const std::string& reason) {
+    const char* require = std::getenv("MECHSIM_REQUIRE_RENODE");
+    if (require != nullptr && std::string(require) == "1") {
+        FAIL("MECHSIM_REQUIRE_RENODE=1 and " + reason);
+    }
+    SKIP(reason);
+}
+
 // Skips with one reason when the run has no Renode or no target image (the emulated CI job sets both). Called as a
 // statement: a SKIP inside an assertion macro is a failure under CATCH_CONFIG_FAST_COMPILE.
 void skip_without_renode() {
     if (renode_path().empty()) {
-        SKIP("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
+        skip_or_fail("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
     }
     if (!fs::is_regular_file(stub_elf())) {
-        SKIP("no stm32h7 target image at " + stub_elf().string() + ": build the firmware's stm32h7 preset");
+        skip_or_fail("no stm32h7 target image at " + stub_elf().string() + ": build the firmware's stm32h7 preset");
     }
 }
 
@@ -232,7 +251,7 @@ TEST_CASE("ELF symbols locate the board layer's blocks", "[FW-037][CTL-028]") {
     CHECK_THROWS_WITH(mechsim::controller::elf_symbol_address(text, "x"), ContainsSubstring("no ELF magic"));
     CHECK_THROWS_AS(mechsim::controller::elf_symbol_address(work_root / "missing.elf", "x"), ControllerConfigError);
     if (!fs::is_regular_file(stub_elf())) {
-        SKIP("no stm32h7 target image at " + stub_elf().string());
+        skip_or_fail("no stm32h7 target image at " + stub_elf().string());
     }
     CHECK(mechsim::controller::elf_symbol_address(stub_elf(), "mechsim_board_debug") == 0x20000000U);
     CHECK(mechsim::controller::elf_symbol_address(stub_elf(), "mechsim_board_constants") == 0x08000400U);
@@ -453,9 +472,12 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         CHECK(seconds < 30.0);
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
         // stands still), closes the connection or has exited by then: each is named.
-        const bool named = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos ||
-                           failure.value_or(Failure{}).message.find("Renode exited") != std::string::npos;
+        const std::string message = failure.value_or(Failure{}).message;
+        const bool named = message.find("while disposing") != std::string::npos ||
+                           message.find("the firmware's tick counter went from") != std::string::npos ||
+                           message.find("Renode closed the connection") != std::string::npos ||
+                           message.find("Socket reception error") != std::string::npos ||
+                           message.find("Renode exited") != std::string::npos;
         CHECK(named);
         CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode log tail:"));
     }
@@ -517,10 +539,10 @@ fs::path probe_elf() {
 
 void skip_without_probe() {
     if (renode_path().empty()) {
-        SKIP("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
+        skip_or_fail("MECHSIM_RENODE_PATH is not set: the Renode tests run in the emulated job");
     }
     if (!fs::is_regular_file(probe_elf())) {
-        SKIP("no probe image at " + probe_elf().string() + ": build the firmware's stm32h7 preset");
+        skip_or_fail("no probe image at " + probe_elf().string() + ": build the firmware's stm32h7 preset");
     }
 }
 
@@ -1068,4 +1090,173 @@ TEST_CASE("a wrong debug block address and a tiny wall limit end the run by name
     PinOutputs outputs;
     REQUIRE_THROWS_MATCHES(runtime.tick(PinInputs{}, outputs), ControllerError,
                            Catch::Matchers::MessageMatches(ContainsSubstring("over the limit of")));
+}
+
+// ===== Client callback table (round 7 ruling 26, client patch 0002) =====================================================
+
+namespace {
+
+using mechsim::controller::detail::CallbackTableUse;
+using mechsim::controller::detail::renode_callback_table_use;
+
+// Every stepper axis wired: its step line and its direction line each take one change callback (ADR 0019 decision 3),
+// so one load holds watched_callbacks entries of the client's table until the runtime is destroyed.
+constexpr std::size_t watched_callbacks = 2 * mechsim::pins::stepper_channels;
+
+// The bare platform (no overlay, no peripheral models to compile): a load is mostly Renode's start.
+RenodeRuntimeConfig watched_config(const std::string& work) {
+    RenodeRuntimeConfig config = base_config(work);
+    config.platform_overlay.clear();
+    config.peripheral_models.clear();
+    config.unregister_peripherals.clear();
+    const std::size_t enable = mechsim::pins::stepper_channels + 1;
+    config.channels.add(ChannelAssignment{"enable", PinSlot::digital_out, enable});
+    config.pins.push_back(RenodePinHandle{PinSlot::digital_out, enable, "gpioPortJ", static_cast<std::int32_t>(enable)});
+    for (std::size_t axis = 0; axis < mechsim::pins::stepper_channels; ++axis) {
+        const std::size_t direction = axis + 1;
+        config.channels.add(ChannelAssignment{"step" + std::to_string(axis), PinSlot::step_count, axis});
+        config.pins.push_back(RenodePinHandle{PinSlot::step_count, axis, "gpioPortK", static_cast<std::int32_t>(axis)});
+        config.channels.add(ChannelAssignment{"dir" + std::to_string(axis), PinSlot::digital_out, direction});
+        config.pins.push_back(
+            RenodePinHandle{PinSlot::digital_out, direction, "gpioPortJ", static_cast<std::int32_t>(direction)});
+        config.channels.assign_axis(axis, mechsim::controller::AxisChannels{direction, enable});
+    }
+    return config;
+}
+
+std::int32_t callbacks_in_use() {
+    return renode_callback_table_use().in_use;
+}
+
+}  // namespace
+
+TEST_CASE("a connection's callbacks are released on its disconnect: loads past the table's capacity in one process", "[CTL-037]") {
+    skip_without_renode();
+    const CallbackTableUse before = renode_callback_table_use();
+    REQUIRE(before.capacity == 1024);
+    {
+        RenodeControllerRuntime runtime(watched_config("table-first"));
+        runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+        CHECK(callbacks_in_use() == before.in_use + static_cast<std::int32_t>(watched_callbacks));
+    }
+    CHECK(callbacks_in_use() == before.in_use);
+    // The released client never freed an entry: its table refused the load after capacity / watched_callbacks
+    // (1024 / 16 = 64) of them. A quarter of that again past the limit, on four threads so that registrations and
+    // releases interleave under the table's lock.
+    const auto limit = static_cast<std::size_t>(before.capacity) / watched_callbacks;
+    const std::size_t loads = limit + limit / 4;
+    constexpr std::size_t workers = 4;
+    std::mutex failures_lock;
+    std::vector<std::string> failures;
+    std::vector<std::thread> threads;
+    for (std::size_t worker = 0; worker < workers; ++worker) {
+        threads.emplace_back([worker, loads, &failures_lock, &failures]() {
+            for (std::size_t n = worker; n < loads; n += workers) {
+                try {
+                    RenodeControllerRuntime runtime(watched_config("table-" + std::to_string(n)));
+                    runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+                } catch (const std::exception& error) {
+                    const std::lock_guard<std::mutex> lock(failures_lock);
+                    failures.push_back("load " + std::to_string(n) + ": " + error.what());
+                }
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    for (const std::string& failure : failures) {
+        UNSCOPED_INFO(failure);
+    }
+    CHECK(failures.empty());
+    CHECK(callbacks_in_use() == before.in_use);
+}
+
+TEST_CASE("two runtimes loading in parallel threads hold distinct callbacks and both run", "[CTL-037]") {
+    skip_without_renode();
+    const std::int32_t before = callbacks_in_use();
+    REQUIRE(before == 0);
+    std::vector<std::unique_ptr<RenodeControllerRuntime>> runtimes;
+    runtimes.push_back(std::make_unique<RenodeControllerRuntime>(watched_config("parallel-0")));
+    runtimes.push_back(std::make_unique<RenodeControllerRuntime>(watched_config("parallel-1")));
+    std::vector<std::string> errors(runtimes.size());
+    // Both loads leave the latch together so that their registrations overlap: an unlocked table loses a counter
+    // update or hands one entry to both (the count while both are live), and ThreadSanitizer sees the race.
+    std::latch start(static_cast<std::ptrdiff_t>(runtimes.size()));
+    std::vector<std::thread> threads;
+    for (std::size_t i = 0; i < runtimes.size(); ++i) {
+        threads.emplace_back([i, &runtimes, &errors, &start]() {
+            start.arrive_and_wait();
+            try {
+                runtimes.at(i)->load(FirmwareImage{stub_elf().string(), tick_hz});
+            } catch (const std::exception& error) {
+                errors.at(i) = error.what();
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    REQUIRE(errors == std::vector<std::string>{"", ""});
+    CHECK(callbacks_in_use() == static_cast<std::int32_t>(2 * watched_callbacks));
+    // Each runtime's step barrier counts only its own connection's callbacks: a shared or crossed entry would hand
+    // one runtime's line changes to the other's tally.
+    for (const auto& runtime : runtimes) {
+        runtime->reset(live_rail());
+    }
+    PinOutputs outputs;
+    for (std::uint32_t n = 1; n <= 12; ++n) {
+        for (const auto& runtime : runtimes) {
+            runtime->tick(PinInputs{}, outputs);
+            check_stub_tick(outputs, n);
+        }
+    }
+    runtimes.clear();
+    CHECK(callbacks_in_use() == 0);
+}
+
+TEST_CASE("a registration past the table's capacity is a ControllerConfigError at load, the host alive", "[CTL-037][CTL-034]") {
+    skip_without_renode();
+    const CallbackTableUse before = renode_callback_table_use();
+    RenodeRuntimeConfig config = base_config("table-full");
+    config.channels.add(ChannelAssignment{"step0", PinSlot::step_count, 0});
+    // One handle per callback: the chip file's step line repeated until the table cannot hold them.
+    for (std::int32_t i = before.in_use; i <= before.capacity; ++i) {
+        config.pins.push_back(RenodePinHandle{PinSlot::step_count, 0, "gpioPortK", 0});
+    }
+    RenodeControllerRuntime runtime(config);
+    CHECK_THROWS_MATCHES(runtime.load(FirmwareImage{stub_elf().string(), tick_hz}), ControllerConfigError,
+                         Catch::Matchers::MessageMatches(ContainsSubstring("Cannot register any more callbacks: all 1024")));
+    // The failed load's session closed its connection while unwinding, releasing the entries it had filled.
+    CHECK(runtime.renode_pid() == -1);
+    CHECK(callbacks_in_use() == before.in_use);
+}
+
+TEST_CASE("MECHSIM_REQUIRE_RENODE=1 turns a Renode test's skip into a failure", "[INV-020]") {
+    const fs::path self = fs::read_symlink("/proc/self/exe");
+    const auto run = [&self](const std::string& require) {
+        const std::string command = "env -u MECHSIM_RENODE_PATH MECHSIM_REQUIRE_RENODE=" + require + " '" +
+                                    self.string() + "' 'lockstep*' 2>&1";
+        std::FILE* pipe = popen(command.c_str(), "r");
+        REQUIRE(pipe != nullptr);
+        std::string text;
+        std::array<char, 4096> buffer{};
+        std::size_t read = 0;
+        while ((read = std::fread(buffer.data(), 1, buffer.size(), pipe)) > 0) {
+            text.append(buffer.data(), read);
+        }
+        const int status = pclose(pipe);
+        REQUIRE(WIFEXITED(status));
+        return std::pair<int, std::string>{WEXITSTATUS(status), text};
+    };
+    // Catch2's exit status: 4 when every test ran was skipped, nonzero and not 4 when a test failed.
+    const auto [skipped_status, skipped] = run("0");
+    CHECK(skipped_status == 4);
+    CHECK_THAT(skipped, ContainsSubstring("MECHSIM_RENODE_PATH is not set"));
+    CHECK_THAT(skipped, !ContainsSubstring("MECHSIM_REQUIRE_RENODE=1 and"));
+    const auto [failed_status, failed] = run("1");
+    CHECK(failed_status != 0);
+    CHECK(failed_status != 4);
+    CHECK_THAT(failed, ContainsSubstring("MECHSIM_REQUIRE_RENODE=1 and MECHSIM_RENODE_PATH is not set"));
+    CHECK_THAT(failed, ContainsSubstring("1 failed"));
 }

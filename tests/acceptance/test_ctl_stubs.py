@@ -94,8 +94,6 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
             score = run.result.score
             if score.status != "pass":
                 failures.append(f"{name} {mode}: {score.status} {score.error} {score.criteria}")
-        if native.result.archive is None or emulated.result.archive is None:
-            continue
         criteria += _criteria_lines(name, native, emulated)
         pins += _pin_lines(name, native.archive, emulated.archive)
         events += _event_lines(name, native.archive, emulated.archive)

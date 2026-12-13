@@ -23,7 +23,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 - `@pytest.mark.renode`: runs the controller emulated on the pinned Renode (ADR 0019); `conftest.py`'s
   `pytest_runtest_setup` skips it with one reason (`renode_skip_reason`) unless `MECHSIM_RENODE_PATH` names the release,
   and `MECHSIM_REQUIRE_RENODE=1` turns that skip into a failure (a job that installs Renode); needs the `stm32h7`
-  toolchain too. `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs
+  toolchain too; CI workflow `emulated` (job `renode`) runs `uv run pytest -m renode -n 2` with both set (INV-020).
+  `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs that must have
+  an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
+  process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`)
 
 ## Stub conventions
 
@@ -176,4 +179,4 @@ Filled gantry: `test_builder_support.py`.
 
 Line endings (INV-021): `unit/test_line_endings.py` gives the file writers it lists (schema generators, exports, baseline, build stamp, URDF, integrity files, the facade's reports and import) CRLF text; `invariant/test_line_ending_writers.py`
 scans `mechsim/` and `tools/` for the text-write spellings INV-021 lists (`ALLOWED` by path and line: reads through a non-`Path` `.open(`).
-CI labels (TST-049): `invariant/test_ci_long_label.py` reads `cpp.yml` and `core/engine/CMakeLists.txt`.
+CI labels (TST-049): `invariant/test_ci_long_label.py` reads the four workflows and `core/engine/CMakeLists.txt`.

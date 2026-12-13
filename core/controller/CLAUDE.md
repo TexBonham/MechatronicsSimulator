@@ -13,16 +13,19 @@ Namespace `mechsim::controller`. Target `mechsim_controller` (links `${CMAKE_DL_
 | `controller_party.hpp` | `ControllerPartyConfig{name, rate, pin_inputs, rails, rail, latency_ticks}`; `ControllerParty(unique_ptr<ControllerRuntime>, config)`: role controller, publishes `<name>.pin_outputs`; a `ControllerError` from its step is rethrown as "controller party '<name>' at kernel time <s> s, tick <n>: <cause>" (CTL-019); with `rail`: reset on the first step, brownout on a voltage change; `schedule_freeze(start, end)`, `schedule_slowdown(start, end, factor)`; bus deliveries (CTL-026, below); `record` writes the state code, the fault events and the bus drop events |
 | `native_controller_runtime.hpp` | `board_interface_version()`; `placeholder_brownout_threshold_v`; `HostBuildRequest`, `build_host_firmware()` -> `{library, log}`; `NativeRuntimeConfig{control_rate, work_dir, brownout_threshold_v, channels, app_target, cmake_command}`; `NativeControllerRuntime` + `channel_map()`, `library_path()`, `build_log()`, `ticks_run()`, `inits()`, `frozen()`, `held_in_reset()`, `supply_voltage()` |
 
-## Emulated runtime (`renode/`, ADR 0019; CTL-008, CTL-009, CTL-016, CTL-017, CTL-027 to CTL-035)
+## Emulated runtime (`renode/`, ADR 0019; CTL-008, CTL-009, CTL-016, CTL-017, CTL-027 to CTL-037)
 
 Target `mechsim_controller_renode` (Linux; elsewhere `src/renode_unavailable.cpp` refuses by name), header
 `renode/include/mechsim/controller/renode_controller_runtime.hpp` in standard types only; the vendored client
 (`renode/third_party/external_control_client/`, static `mechsim_renode_client`, README holds the licence record and
 local patch 0001: failures return `ERR_FATAL` instead of exiting, a reply timeout, a clean close is an error,
-`MSG_NOSIGNAL`; `renode_connect_with_timeout`) is
+`MSG_NOSIGNAL`; `renode_connect_with_timeout`; local patch 0002, CTL-037: the process-wide table of 1024 callbacks
+locked, an entry owned by its connection and released by `renode_disconnect`, `renode_callback_table_usage`) is
 included only by `renode/src/` (`tools/check_imports.py` INCLUDE_RULES). Tests `mechsim_controller_renode_tests`
-(label `renode`): Renode cases skip unless `MECHSIM_RENODE_PATH` names the pinned release; the image is
-`firmware/build/stm32h7/mechsim_fw_app.elf` (stm32h7 preset) or `MECHSIM_RENODE_TEST_ELF`.
+(label `renode`): Renode cases skip unless `MECHSIM_RENODE_PATH` names the pinned release, and fail instead with
+`MECHSIM_REQUIRE_RENODE=1` (workflow `emulated`, job `renode`, INV-020); the image is
+`firmware/build/stm32h7/mechsim_fw_app.elf` (stm32h7 preset) or `MECHSIM_RENODE_TEST_ELF`. `src/callback_table.hpp`
+(`detail::renode_callback_table_use()` -> `{in_use, capacity}`, standard types) is for the tests.
 
 | Item | Behavior |
 |---|---|
