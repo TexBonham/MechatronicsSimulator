@@ -428,3 +428,60 @@ the baud rate, and the runtime reads the period's bytes from the file backend af
 Wall time of the emulated runs: G1 24.5 s, G2 98.1 s, G3 123.6 s, G4 87.1 s, 333 s (5.6 min) for the four against R2's
 prediction of 7.5 to 12.5 minutes (native: 3.1, 10.9, 18.8 and 12.1 s). CTL-022: G1 run twice emulated gives
 byte-identical archives (15 to 16 s each).
+
+## Baseline with the anti-sway policy (briefs M4-K4, M4-K4b, M4-K4c)
+
+Native baseline regenerated whole by brief M4-K4 (the anti-sway policy, FW-033; one `mechsim suite test_cases/gantry
+--write-baseline` run, canonical as written): 99 entries, none added or removed; one status moved, G12
+`move_settle_x` fail -> pass (5.159 s -> 0 s; the policy damps the swing once each axis's profile has ended, within its
+prediction in fw.md). Values moved, each by the policy acting after every move with the payload swinging, or by the
+IMU's added CTRL3_C write shifting the bus traffic: G12 `move_swing_x` 0.012440 -> 0.013965 rad and `move_swing_y`
+0.008911 -> 0.010736 rad (within R0 + 7 a / g; corrected by brief M4-K4b: the new peak is at 8.599 s, in the first ramp, before any axis arrives, and its cause is the swing state the policy left by stepping x and y in READY between 5.3 s and 8 s, not the y axis damping while x moves), `estop_swing_x` 0.047703 ->
+0.051177 rad (a different swing at the press); G7 `resumed_x` 0.400028 -> 0.396107 m and `resumed_y` 0.250030 ->
+0.249930 m (the policy's offset still returning at the case's end, inside 1 cm); G16 `arrived_x` 0.400026 -> 0.399005 m,
+`arrived_y` 0.250026 -> 0.249837 m (held within the policy's 2 mm hand-over band), its missed-steps and torque-margin
+entries by under 1e-5 steps and 0.001 N m; G5 `lift_up_ignored`, `lowered`, G6 `lift_stopped`, `set_down`, G7
+`hook_held`, G9 `load_held` and the six G15 entries by under 3e-6 m (G15's rail_y safety factor 21.599 -> 21.699, the
+carriage's position at the load). Every archive digest changed (the firmware and its bus traffic).
+
+Native baseline regenerated whole by brief M4-K4b (the anti-sway rate low-passed against the hook's 32.5 Hz mode, the
+commanded position stopped before the travel ends, the gyroscope's zero-rate offset learned, FW-033, FW-016; G7 scored at
+34 s, ruling 25; one `mechsim suite test_cases/gantry --write-baseline` run, canonical as written): 99 entries, none added
+or removed, no status moved. Values moved, each by the filtered policy damping the swing in READY and after each move
+without switching at the hook's mode, so the cart's motion and the swing it leaves differ from K4's: G12 `move_swing_x`
+0.013965 -> 0.013540 rad (12.853 -> 12.887 s) and `move_swing_y` 0.010736 -> 0.010388 rad (8.599 -> 8.632 s, still in
+the first ramp: the swing state the policy leaves in READY between 5.3 s and 8 s), `estop_swing_x` 0.051177 -> 0.052265
+rad (a different swing at the press); G16 `arrived_x` 0.399005 -> 0.398935 m and `arrived_y` 0.249837 -> 0.249538 m
+(held within the 2 mm hand-over band), its torque margins by under 0.0022 N m and missed steps by under 4e-5 steps; G15's
+six entries (rail_x safety factor 37.825 -> 37.872, rail_y 21.699 -> 21.727; deflections by under 1e-7 m: the carriage's
+position at the load); G5 `lift_up_ignored`, `lowered`, G6 `lift_stopped`, `set_down`, G7 `hook_held`, G9 `load_held` by
+under 1e-8 m. G7 `resumed_x` 0.396107 -> 0.399679 m and `resumed_y` 0.249930 -> 0.250173 m, now read at 34 s: at 30 s
+the policy's offset was still returning (the filtered policy read 0.396579 m there), so G7 ends by the derived return
+(the offset's 6.35 mm peak near 29 s into the 2 mm band in 2.89 s on the 1 rad/s loop, plus one 1.22 s quiet period:
+33.1 s; G7.yaml's header), its case hash changed (7 entries). G7's y-belt efficiency share (not a baseline entry) reads
+0.05962 (E 0.0436178 J, B 0.00260049 J), recorded in phy.md's Open parameters as its window's centre: 0.052 before the
+policy (0.05197 with it compiled out), the rise the policy's stepping in READY after the homings and the lift, where
+the lightly loaded y belt's force changes sign within steps; K4's unfiltered policy read 0.0648. Every archive digest
+changed (the firmware).
+
+Native baseline regenerated whole by brief M4-K4c (the anti-sway rate notched at the payload's 2.955 Hz pitch, the hold's
+quiet test and release on a third stage, the learned zero-rate offset limited to 3 dps, FW-033; one `mechsim suite
+test_cases/gantry/suite.yaml --write-baseline` run, canonical as written): 99 entries, none added or removed, no status
+moved. Values moved, each by the notched policy: with the pitch no longer in its rate it steps less in READY after the
+homings and the lift and after each move, and its hold engages once the swing is quiet (G12 x 2.447 s and y 1.919 s
+after their arrivals, G16 x 2.455 s and y 1.935 s), holding the cart wherever it is within the 2 mm band instead of
+creeping on. G12 `move_swing_x` 0.013540 -> 0.013517 rad (12.887 -> 12.883 s) and `move_swing_y` 0.010388 -> 0.010157
+rad (8.632 -> 8.616 s, still in the first ramp: the swing state the policy leaves in READY between 5.3 s and 8 s),
+`estop_swing_x` 0.052265 -> 0.052013 rad (a different swing at the press). G7 `resumed_x` 0.399679 -> 0.398216 m and
+`resumed_y` 0.250173 -> 0.249341 m at 34 s, and G16 `arrived_x` 0.398935 -> 0.398575 m and `arrived_y` 0.249538 ->
+0.249550 m at 26 s: held within the 2 mm band, earlier; G16's x motor now at rest at its end (`missed_steps_x_motor`
+3.9e-5 -> 1.7e-8 steps; `_y_motor` and `_lift_motor` by under 1e-8 steps), its torque margins by under 0.0042 N m (x
+0.716025 -> 0.713277 at 16.947 s, y 0.716295 -> 0.712176 at 16.962 s, lift by 9e-6), `lifted` by 3e-9 m. G15's six
+entries (rail_x safety factor 37.872 -> 37.833, rail_y 21.727 -> 21.749; deflections by under 1e-7 m: the carriage's
+position at the load); G5 `lift_up_ignored` 6.7e-9 -> 1.9e-8 m (18.025 -> 18.076 s), `lowered`, G6 `lift_stopped`,
+`set_down` by under 1e-8 m; G7 `hook_held` 2.2382 -> 2.2371 mm and G9 `load_held` 2.2384 -> 2.2371 mm (the hook's
+swing state at the drop). G7's y-belt efficiency share (not a baseline entry) reads 0.06267 (E 0.0432079 J, B
+0.00270797 J), inside K4b's window and re-recorded once in phy.md's Open parameters as its centre (the policy's stepping
+in READY, changed by the notch and the hold). Every archive digest changed (the firmware).
+
+Regenerated whole once on landing 8 of round 7 (`wip/07-land8`: R2d's pin fields in the coupling digest and K4c's policy, each regenerated by its brief on a different base; `mechsim suite test_cases/gantry --write-baseline`, one run, 2026-12-12, 735 s on a shared machine), written canonically with the note kept. Compared entry by entry with brief M4-K4c's file: 99 entries, none added or removed, no status, measured value, limit, worst time, run id, design hash or case hash changed; every archive digest changed (99 of 99, R2d's pin fields).

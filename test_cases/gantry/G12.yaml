@@ -69,6 +69,9 @@
 # deceleration 0.35 - 0.1 - 0.075 - 0.05 = 0.125 m later (23.25 s); the E-stop at 22.5 s is at full speed, released
 # 1 s later (the firmware stays latched in its estop fault, no steps); peaks and settle over [22.5 s, 30 s].
 # Lowering waits for settling: not set (the firmware has no such policy; FW rows, owed by the gantry team).
+# Anti-sway (brief M4-K4, FW-033): the firmware damps the swing from the hook's IMU once each axis's profile has ended, so the
+# move's settle criteria pass against the prediction in fw.md (Open parameters, anti-sway policy); after the E-stop the motor rail
+# is cut and no firmware can move the cart, so estop_settle_x still fails (ACC-026's E-stop case, owed by the gantry team).
 id: G12
 title: Load swing after a fast move and after an E-stop
 design:
