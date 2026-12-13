@@ -107,3 +107,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-13 | E12c fix re-review: accept | Fable review | 126K | 22 calls |
 | 2026-12-13 | Landing 9 built (landing 8 and E12c on the round head; two text fixes) | inline | ~10K | |
 | 2026-12-13 | Landing 9 renode failure diagnosed (G3 TICK_OVER_BOUND), K4d brief (`round-07/m4-k4d.md`), disk cleanup | inline | ~25K | |
+| 2026-12-13 | Milestone 5 draft plan (plan-brief, in chat) | inline | ~30K | |
+| 2026-12-13 | K4d: the gantry tick within 80 % of the H7's T/10 (0488ce2) | firmware-builder (fresh, Opus) | 299K | 107 calls |
+| 2026-12-13 | K4d review brief, landing 9 fast-forwarded | inline | ~6K | |
