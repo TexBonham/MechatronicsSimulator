@@ -465,7 +465,7 @@ void require_smooth_tier(const DynamicsProvider& provider, double t) {
     }
     std::string message =
         "generalized_alpha does not carry this element (ADR 0017 Consequences: the carried-load lag's refusal, "
-        "ruling 67): " +
+        "round 5 ruling 67): " +
         elements.front();
     if (elements.size() > 1) {
         message += " and " + std::to_string(elements.size() - 1) + " more";

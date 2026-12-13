@@ -3805,7 +3805,7 @@ void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, co
                                             change +
                                             " in the step from this time: the second-order tier does not carry a rope "
                                             "segment changing class (ADR 0017: rope-transition cases run on the "
-                                            "default tier; brief M4-E12b2-fix)");
+                                            "default tier)");
         }
     }
 }
