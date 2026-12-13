@@ -1,5 +1,6 @@
 #include "test_gantry_plant.cpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
