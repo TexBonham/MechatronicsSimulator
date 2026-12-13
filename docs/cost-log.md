@@ -102,3 +102,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-12 | R3b: the R3 review's fixes (8cbac2e) | module-writer (fresh, Opus) | 224K | 56 calls |
 | 2026-12-12 | R3b close-test fix (48a56c5), landing 7 rebuilt (c41e8cf) | inline | ~10K | |
 | 2026-12-13 | R3b re-review (resumed): accept | Fable review | 200K | 14 calls |
+| 2026-12-13 | E12c fix round (693bb49, af17096) | module-writer (fresh, Opus) | 263K | 93 calls |
+| 2026-12-13 | E12c stale texts (c2703a8), landing 8 MSVC include fix (9585e52), re-review brief | inline | ~15K | |
