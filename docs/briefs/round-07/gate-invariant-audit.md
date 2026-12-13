@@ -1,8 +1,8 @@
 # Gate: invariant audit (round 7, milestone 4, Opus per W-01)
 
 Agent: invariant-auditor, model Opus (the gate overrides the frontmatter). Read-only; call cap 20. Checkout
-`/home/user/MechatronicsSimulator` on `round/07-milestone-4` at the gate head `<HEAD>`; the diff is the whole round,
-`git diff cba35e0 <HEAD>` (cba35e0 is main after round 6's PR, the round's cut). Use `git diff --stat` and read by area; do
+`/home/user/MechatronicsSimulator` on `round/07-milestone-4` at the gate head `ab1a629`; the diff is the whole round,
+`git diff cba35e0 ab1a629` (cba35e0 is main after round 6's PR, the round's cut). Use `git diff --stat` and read by area; do
 not read the whole diff.
 
 Audit against the nine invariants and R-18, with emphasis on what round 7 added:
