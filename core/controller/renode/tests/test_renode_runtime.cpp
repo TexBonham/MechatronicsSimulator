@@ -294,7 +294,7 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
     CHECK(worst.burst_end_cycles <= 19200);
     CHECK(worst.burst_period >= 1);
     CHECK(worst.burst_period <= 30);
-    std::ifstream file(runtime.session_dir() / "worst-tick.txt");
+    const std::ifstream file(runtime.session_dir() / "worst-tick.txt");
     std::stringstream text;
     text << file.rdbuf();
     CHECK(text.str() == "tick_cycles " + std::to_string(worst.tick_cycles) + "\ntick_period " +
