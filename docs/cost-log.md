@@ -111,3 +111,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-13 | K4d: the gantry tick within 80 % of the H7's T/10 (0488ce2) | firmware-builder (fresh, Opus) | 299K | 107 calls |
 | 2026-12-13 | K4d review brief, landing 9 fast-forwarded | inline | ~6K | |
 | 2026-12-13 | K4d review: accept, six low | Fable review | 137K | 20 calls |
+| 2026-12-13 | Landing 9 merged (ab1a629), gate briefs filled | inline | ~5K | |
+| 2026-12-13 | Gate: reference tier from CI (no miss) | reference-validator (Sonnet) | 51K | 13 calls |
