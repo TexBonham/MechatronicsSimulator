@@ -89,8 +89,8 @@ New kernel: point `make_kernel` in `factories.cpp` at it. New adapter or runtime
 
 | Section | File | Line |
 |---|---|---|
-| Parameter readers | src/bind_cosim.cpp | 50 |
-| Coupling values | src/bind_cosim.cpp | 118 |
-| Signal components | src/bind_cosim.cpp | 198 |
-| Module binding | src/bind_cosim.cpp | 351 |
+| Parameter readers | src/bind_cosim.cpp | 53 |
+| Coupling values | src/bind_cosim.cpp | 194 |
+| Signal components | src/bind_cosim.cpp | 274 |
+| Module binding | src/bind_cosim.cpp | 436 |
 | Row blocks | src/bind_recorder.cpp | 370 |

@@ -4,6 +4,8 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 7 CLOSED at the milestone 4 gate 2026-12-13 (Fable gate review at ab1a629: pass with owner confirmations; report below, "Milestone 4 gate report"). Every round 7 brief merged into `round/07-milestone-4` (landing 9, ab1a629, CI green on every job of the four workflows). The close (`wip/07-close`: the gate report, ADR 0017's and ADR 0019's amendments proposed for the owner, the milestones row, the CLAUDE.md sweep, the cost rows archived) comes back to the owner for review; then a PR of the round branch to main on the owner's ask. Milestone 5 (round 8): plan `docs/briefs/round-08/plan.md`, awaiting the owner's sign-off; no agent dispatched.
+
 Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confirmations; report below, "Round 6 gate
 report"); the close commit 19e3000 merged as 9294643; PR #8 merged to main 2026-12-12 as cba35e0 (merge commit).
 The owner answered the gate confirmations on 2026-12-12 ("Owner answers" below). Round 7 STARTED 2026-12-12 on the
@@ -340,6 +342,73 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
+
+Fable gate review at ab1a629 (code of 4d66ec2; CI green on every job of the four workflows: cpp 49062589808, python
+49062589732, emulated 49062589775, firmware 49062589822; `docs/briefs/round-07/review-round7-gate.md`): **pass with
+owner confirmations**, no code blocker. Reference tier (reference-validator, from CI's logs): no miss; C++ 853 of 853
+on g++ and clang under the sanitizer preset (75 labelled `reference`), Python fast tier 5582 passed and long tier 47
+passed, 0 failed; emulated: `ctest -L renode` 32 of 32, `pytest -m renode` 4 of 4, CTL-022's G1 and G2 identical, CTL-015's
+G1 to G4 every criterion passing in both modes, the four emulated in 186.6 s. CI prints no values for passing C++
+tests, so per-test reference values, g++ against clang values and PHY-039's line formulas were not checkable from the
+logs. Opus invariant audit of the whole round (`git diff cba35e0 ab1a629`): eight invariants hold; one blocker, F1
+(invariant 3): the H7's chip facts in `mechsim/testing/core_wiring.py`, recorded only in this queue; recorded as
+round 7 ruling 33 and a row in `docs/milestones.md`, which the review accepts as closing F1 for the gate, given the
+owner's yes on ruling 33.
+
+Documentation fixes the review asked for before the PR, on the close (`wip/07-close`), both ADR amendments proposed
+for the owner: ADR 0017 (ruling 31's wording; G12 refused by the tier; rope transitions refused, oracle 7 failed on an
+oblique transition; U37 not met; what milestone 4 ships on the tier), ADR 0019 (decision 2's window W >= 2T/10 and
+the 40 kHz burst rate, first written 3T/10 and 27 kHz; the client's two local patches; licences read; measured
+performance; the workflow's branches; the deviations of record; F1's line), the milestones M4 row (G12's round 7
+outcome, the gate).
+
+Scope (the review, by area): serial buses and the chip vocabulary done, SPI refused in emulated mode (CTL-024) and
+FW-051's I2C timeout on Renode still a strict stub, so ruling 15's "both modes alike" is not shown emulated; the IMU
+and the anti-sway policy done (FW-033, LIB-036), ACC-026 split (the move half converted, the E-stop half a strict
+expected failure no firmware meets: the gantry team's damping or brake); emulated mode on the H7 done for CTL-008,
+009, 016, 017, 019, 022 and CTL-015's criteria half; the H7 tick budget held (worst ticks G1 34.9 %, G2 46.7 %, G3
+64.0 %, G4 46.7 % of 6400 cycles, printed by CTL-015; G12 68.8 % measured once); the tier selectable (ENG-055, PHY-038,
+PHY-039), ACC-037 and E13's drag references on it, no gantry case. Statements stronger than the evidence, fixed on the
+close: ADR 0017's G12 on the tier and "determinism key", ADR 0019 decisions 5 and 7 and its open items; fw.md's G12
+figure is one ad hoc measurement (carried).
+
+Milestone 5 carry list: CTL-010 (a bare stub, plan scope, carry or convert: the owner); CTL-015's pin-output half (the
+owner's cross-mode tolerance); CTL-024 SPI emulated; FW-051's timeout on Renode; ACC-026's E-stop half and ACC-038
+(gantry team); U37 and ropes on the tier, G12 on the tier (carried joints on a moving parent), ruling 30's m_eff, a
+stored bit-identity check of the default tier (invariant 6); ruling 33's chip data move (before a second emulated
+chip); G12 emulated in CI (`mode_case` cannot copy it); K4d's lows (a test of the root's boundaries, the measurement
+file's failure modes, the period index read as seconds, `worst_tick()` on the refusing build); the reference gaps
+(PHY-039's line formulas printed, U21 to U37 asserts each against their spec rows); the R3 lows (session-only evidence,
+the sweep deleting its own session, the statistical lock test, the close test accepting any tick jump, R2b's wall-clock
+bounds); E12c's nits (brief labels in test section names, a private-helper import in `tests/unit/test_native_tier.py`);
+acc.md's ACC-037 amplitude limit stated as 2 % beside the asserted 0.1 %.
+
+Cost: round 7 logged about 15.1M over 111 rows, the close included, against the plan's 5M to 10M (central 7M). The largest overruns: the
+E12 line about 4.0M over 28 rows, carried from round 6 and not in round 7's estimate; the K4 line about 2.3M against a
+220K to 300K brief (the reviews found the gyroscope offset, the payload's pitch and the tick budget); the R1 line about
+1.95M against 220K to 300K (the 3.0 header move, the -O2 preset, the I2C timeout). Without E12 the round is about
+10.7M.
+
+### Owner confirmations for the milestone 4 gate (planned defaults apply until ruled)
+
+- Architecture and behaviour: round 7 rulings 12 (the gantry on the H7 in both modes), 17 (the tier's three
+  active-set rules), 21 (ropes on the tier: a stated bound, iterating the smooth class, or every rope on the default
+  tier), 23, 28 (the notch tied to the payload), 29 (past the offset limit the policy keeps driving), 30, 32 (the H7
+  at 64 MHz, a tick over T/10 a firmware defect), 33 (F1), 9, 13, 15, 22; the one-tick startup hold (CTL-029); CTL-010
+  carried or converted.
+- Contracts and ADRs (W-02): board interface 3.0 (ruling 4; the contract-error flag of ruling 11); the run
+  configuration's `controller.renode`, `physics.integrator` and `physics.rho_inf`; the chip, component, design and test
+  case schemas; the archive's root attributes and `RunIdentity` (31); the canonical digest's fields (20; the 99 digests
+  regenerated twice); `ControllerRuntime` and the controller party's headers; the vendored `renode_api.h` with local
+  patches 0001 and 0002 (19, 26); the `emulated` workflow, its branches (27) and INV-020; the serial device's read
+  convention and unmapped reads (5, 8); ADR 0017's and ADR 0019's amendments of 2026-12-13; CTL-015's cross-mode
+  tolerance; the emulated job's limit (60 minutes, measured 186.6 s).
+- Gantry team: G12's limits and the E-stop swing (damping or a brake, ACC-026); the gyroscope's zero-rate offset (23);
+  the payload geometry the notch follows (28); G6's stop bound (21.25 cm derived against 21.1 cm, 16); ruling 29's
+  alternative (an IMU fault past the offset limit); G7's share centre drift (24); the G474RE against the H7; ACC-038.
+- Process: rulings 1, 2, 3, 6, 7, 10, 14, 18, 24, 25, 27.
 
 ## Round 6 gate report (coordinator, 2026-12-10)
 
@@ -777,15 +846,11 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: open items only, the gyroscopic term (ruling 36) and the round 7 rulings as they come.
-2. Round 7 (plan `docs/briefs/round-06/plan.md`, waves). Wave 1, now: K1 (serial bus vocabulary, schema-author) and R1
-   (chip and target build for the H7, firmware-builder Opus) side by side, with E12b-fix4 beside them; then K2, K3, K4
-   (the signal line) with R2 beside them; then R3, the G12 baseline entries after K4, and the milestone 4 gate.
-3. E12b-fix4 (rulings 38 and 39: the replacement bounds, the round 6 head merged), the re-review of fix rounds 3 and 4, the landing; then E12b2
-   and E12c (the tier selectable per run, the adapter's run configuration, the approximation lines, the suite
-   references); ENG-003's run-configuration sentence follows E12c.
-5. After the milestone 4 gate: milestone 5's plan (owner 2026-12-12), with STEP import as the optional extra.
-4. Owed small items (round 7 or a follow-up): the round 7 carry list in the gate report above.
+1. The owner: the milestone 4 gate confirmations ("Milestone 4 gate report" above, planned defaults apply until
+   ruled), the round 7 close commit on `wip/07-close`, then the PR of `round/07-milestone-4` to main when asked.
+2. Milestone 5 (round 8): the plan `docs/briefs/round-08/plan.md` for sign-off; dispatch only on the owner's explicit
+   go. Round 8 is cut from main after round 7's PR merges (merge commit).
+3. Milestone 5 carry: the list in the milestone 4 gate report.
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 

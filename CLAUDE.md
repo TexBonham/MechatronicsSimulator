@@ -109,6 +109,10 @@ on resume median 50K, Fable stage review median 128K (65K-183K), re-review media
 Round 6 (159 runs, 22.7M; rows in the archive): module-writer brief median 255K (140K-448K, 39 runs), fix round on
 resume median 40K, Fable stage review median 186K (134K-266K; engine reviews rebuilding oracles 200K-270K),
 re-review median 44K, Sonnet invariant audit median 36K, Opus gate audit 105K (whole-round diff).
+Round 7 (111 rows, 15.1M; rows in the archive): writer brief (module-writer, firmware-builder) median 317K (197K-489K,
+27 runs); Fable stage review median 220K (137K-249K); a fresh narrow re-review 107K-138K, a resumed re-review of a
+probe-heavy transcript 200K-237K (prefer fresh); Sonnet invariant audit median 43K; Opus gate audit 57K; Fable gate
+review 140K; Haiku close sweep 143K.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -134,12 +138,12 @@ Detail: `docs/milestones.md`.
 | Phase | Content |
 |---|---|
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
-| M4 | In flight over two rounds: round 6 physics, CAD, FEA, integrity, gate passed 2026-12-10, merged (PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
-| M5 | Requirements doc milestone plan |
+| M4 | Gate passed 2026-12-13 with owner confirmations owed: round 6 physics, CAD, FEA, integrity (merged, PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
+| M5 | Round 8: a second design (two-joint arm, acceptance criterion 5), STEP import as `mechsim[cad]`, milestone 4's carry list; plan awaits the owner's sign-off |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-55 at the round 6 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-55 at the round 7 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 

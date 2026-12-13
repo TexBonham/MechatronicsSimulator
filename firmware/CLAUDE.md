@@ -89,7 +89,7 @@ Firmware owns `step_count[]`.
 | G13 and G14 command policies | tests/test_gantry.cpp | 1291 |
 | IMU driver (FW-060) | tests/test_gantry_sensors.cpp | 13 |
 | Load frame channel (FW-061) | tests/test_gantry_sensors.cpp | 431 |
-| Anti-sway policy (FW-033) | tests/test_gantry_sway.cpp | 9 |
+| Anti-sway policy (FW-033) | tests/test_gantry_sway.cpp | 10 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).

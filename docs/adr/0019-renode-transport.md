@@ -1,7 +1,7 @@
 # ADR 0019: The Renode transport for emulated-controller mode
 
 Date: 2026-12-09
-Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform)
+Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform); amendment of 2026-12-13 (round 7, as built) proposed, for the owner at the milestone 4 gate
 Closes rulings: C6 (the Renode transport, deferred by ADR 0011); M4-3 (recorded here, ruled by the owner)
 Supersedes: Architecture doc, Technology recommendation, "MCU emulation" paragraph in part (pyrenode3 is not used for
 pin levels or UART bytes; every call goes through the External Control C client); ADR 0011 C6 (closed)
@@ -89,7 +89,7 @@ advances only through `renode_run_for` (CTL-022).
 | Startup rule | Until the firmware's first application tick (the debug block's tick counter leaving 0), the runtime publishes zero outputs, as a held controller does, and does not apply the one-tick check. The first application tick arms the check. If it has not come within a startup limit (run configuration, in periods), the run ends with `ControllerError` naming the limit. The same rule applies after every reset and brownout recovery |
 | One tick per period | Once armed, the runtime reads the tick counter each period (decision 3, debug channel) and ends the run if it did not advance by exactly one: a tick overrunning its period, or a clock configuration that disagrees with the model |
 | Within a period | Firmware interrupts (SysTick, timers, USART, I2C) run inside Renode's virtual time; the kernel sees none of it. Pulses are counted over the period; levels are read at its end; the kernel sees the period as one tick, the native runtime's semantics |
-| Step-pulse contract (board layer) | The tick's step burst for an axis starts after the application tick has written its outputs and ends before T - q, so changes reach the callbacks in the same `run_for`. With the tick starting at up to T/2 + q and running for e (its execution time in virtual time), the burst window is W = T - q - (T/2 + q + e) = T/2 - 2q - e. Bounds: q at most T/10 and e at most T/10 (the board layer records e in the debug block; a tick over the bound ends the run), so W >= 3T/10, 300 microseconds at T = 1 ms [estimate]. The gantry's 8 pulses per axis per tick (80000 steps per metre at 0.1 m/s; 48 step and direction callbacks per tick over three axes, each axis on its own timer) at S's 64 kHz (1601 rising edges in 25 ms, S, (a)) take 125 microseconds, inside W with a margin of 175 microseconds [estimate: 8 / 64 kHz]; the board layer's burst rate must be at least 8 / W, 27 kHz [estimate]. The board layer sets the direction level before the burst and does not change it within one. A pulse train spread over the period is not allowed: it would mix two kernel ticks and, at a direction change, sign pulses with the wrong direction; changes in the last quantum reach the callbacks only in the next `run_for` (API page) |
+| Step-pulse contract (board layer) | The tick's step burst for an axis starts after the application tick has written its outputs and ends before T - q, so changes reach the callbacks in the same `run_for`. With the tick starting at up to T/2 + q and running for e (its execution time in virtual time), the burst window is W = T - q - (T/2 + q + e) = T/2 - 2q - e. Bounds: q at most T/10 and e at most T/10 (the board layer records e in the debug block; a tick over the bound ends the run), so W >= T/2 - 3T/10 = 2T/10, 200 microseconds at T = 1 ms (corrected 2026-12-13: first written 3T/10; R1 found the arithmetic wrong). The gantry's 8 pulses per axis per tick (80000 steps per metre at 0.1 m/s; 48 step and direction callbacks per tick over three axes, each axis on its own timer) at S's 64 kHz (1601 rising edges in 25 ms, S, (a)) take 125 microseconds, inside W with a margin of 75 microseconds [estimate: 8 / 64 kHz]; the board layer's burst rate must be at least 8 / W, 40 kHz (corrected 2026-12-13 from 175 microseconds and 27 kHz; FW-035). The board layer sets the direction level before the burst and does not change it within one. A pulse train spread over the period is not allowed: it would mix two kernel ticks and, at a direction change, sign pulses with the wrong direction; changes in the last quantum reach the callbacks only in the next `run_for` (API page) |
 | Step-pulse rule (runtime) | Each rising-edge callback is signed with the axis's direction level as last reported by its direction callback before that edge (callbacks assumed to arrive in change order within a quantum: R2 tests it). The tick's step count is the edges counted in the period. Edges of both signs on one axis in one period cannot be expressed by the board interface (one count and one direction per tick): the run ends with `ControllerError` naming the axis and time, a board-layer contract violation. The board layer also writes the pulses it emitted per axis into the debug block; a count that differs from the edges counted ends the run the same way |
 | Latency against native | The native tick computes at t_k in zero simulated time; the emulated firmware computes from T/2 to at most 7T/10 after t_k (decision 2's bounds on q and e), and its step pulses fall later in the same period. The tick count of input-to-output latency is the same, but emulated and native results differ by up to about half a control period of latency, plus the startup periods. Whether G1 to G4 "pass with the same firmware" tolerates that is CTL-015's cross-mode tolerance, which is not set: an open item for the owner |
 | Quantum | Renode's synchronization quantum (100 microseconds by default, API page, `renode_reset_machine`) is set by the runtime from the run configuration, at most T/10 (the step-pulse window above), dividing T; a larger value is `ControllerConfigError` |
@@ -144,7 +144,7 @@ invariant 7); none is retried.
 |---|---|
 | Public interface | `core/controller/renode/` exposes `RenodeControllerRuntime` and `RenodeRuntimeConfig` (path, platform description, firmware image, work directory, control rate, quantum, startup limit, timeouts, the chip's pin handles) in standard types only. `renode_api.h` and every client type stay in `src/`, as `mechsim_board.h` does for native (CTL-017, invariant 5). The import-boundary hook and the invariant tier gain a rule: no include of the client outside `core/controller/renode/src/` |
 | Runtime-to-firmware contract | The constant block (board interface version, tick rate), the debug block (state, fault, events, tick counter, emitted pulse counts, fault record) and their symbol names are a contract between the runtime and the target board layer. Held anywhere but `board_interface/`, they would be a second coupling (invariant 8). Decision: their layout goes into the board interface header, in the same version change as ADR 0018's 3.0, as structs and symbol names the target board layer defines and the application never touches; it comes back to the owner with that header change (brief K2 or R1) |
-| Client source | Options: build from the Renode package; fetch at configure time; vendor. Decision: vendor the client's `lib/` and `include/` from the pinned release under `core/controller/renode/third_party/external_control_client/`, with the release and the licence file beside it, built as a static library, excluded from clang-tidy, warnings as errors kept (S: the examples built clean with `-Wall -Wextra -Werror`). Gated: no client is vendored before both licences below are read at the pinned release |
+| Client source | Options: build from the Renode package; fetch at configure time; vendor. Decision: vendor the client's `lib/` and `include/` from the pinned release under `core/controller/renode/third_party/external_control_client/`, with the release and the licence file beside it, built as a static library, excluded from clang-tidy, warnings as errors kept (S: the examples built clean with `-Wall -Wextra -Werror`). Gated: no client is vendored before both licences below are read at the pinned release. As built (amended 2026-12-13): vendored with two local patches recorded in its README, 0001 (failures return `ERR_FATAL` instead of exiting, a reply timeout, a clean close is an error, `MSG_NOSIGNAL`, `renode_connect_with_timeout`; round 7 ruling 19) and 0002 (the process-wide callback table locked, each entry owned by its connection and released on disconnect; ruling 26, CTL-037) |
 | Licence of Renode | MIT, copyright Antmicro: the repository's `LICENSE` file, read on the opensecura mirror at commit `edc0c89`, not at the pinned release. R2 reads it at the pinned release |
 | Licence of the client | Not verified: it lives in the same repository under `tools/external_control_client/`, and `include/renode_api.h` at commit `edc0c89` carries no licence notice. R2 reads it at the pinned release |
 | Licence of the portable package's bundled components | Not verified; CI only downloads and runs the package, the repository does not redistribute it |
@@ -214,16 +214,45 @@ least one model-writing brief (ADC, RCC, PWR, FLASH) plus the smoke test repeate
     re-applying inputs after a reset; a wall-clock limit per `run_for`; the refusals by name (duty-cycle PWM, CAN,
     unmapped pins, `bus_stuck`, `bus_corrupt`, operator traffic above 512 bytes, Windows hosts).
 
+## Amendment 2026-12-13: as built in round 7 (proposed, the owner confirms at the milestone 4 gate)
+
+Briefs R1 to R3 built the transport (CTL-008, CTL-009, CTL-016, CTL-017, CTL-019, CTL-022, CTL-027 to CTL-037; FW-034
+to FW-039, FW-051, FW-052). Decision 2's window and decision 5's client are amended in place where marked.
+- Decision 0: both overlay models compiled C#, 1000 of 1000 periods each (R1).
+- Decision 2: Renode's virtual time does not go back on a machine reset (R2); Renode's SysTick counts RELOAD cycles per
+  period where silicon counts RELOAD + 1 (FW-034). Startup hold (CTL-029): UART bytes and counter deltas of the startup
+  periods are held and delivered in the first period after the firmware's first tick. The H7 stays at its 64 MHz reset
+  clock and a tick over T/10 (6400 cycles) is a firmware defect (round 7 ruling 32); worst ticks on G1 to G4 34.9 to
+  64.0 percent of the bound, G12 68.8 percent measured once (K4d).
+- Decision 3, deviations: output levels are read each period with `renode_get_gpio_state` (callbacks only for step and
+  direction edges, through the step barrier); ADC codes from the centre voltage in whole millivolts (within 10 codes at
+  16 bits); a restart is the `machine Reset` reload macro and UART receive a `WriteChar` script, both through
+  `run_script` (512 bytes per run); Renode ignores the USART FIFO enable. The image's settings (`MECHSIM_H7_I2C_BUS`,
+  `_I2C_HZ`, `_FRAME_CHANNEL`) are CMake cache variables of the `stm32h7` preset.
+- Decision 4: a lost connection, a call error and a reply past its timeout are each a `ControllerError` naming the
+  cause with the Renode log tail; the child's process group is ended and reaped (CTL-034).
+- Decision 5: licences read at the pinned release, MIT, Antmicro, for Renode and the client (R2). No SVD is vendored:
+  none ships with Renode and the one found carries no licence, against the root `CLAUDE.md`'s "Chip" row.
+- Decision 6, measured on the pinned release (R2): `run_for(1 ms)` 1.4 to 2.0 ms of wall time, socket calls 25 to 120
+  microseconds, a full gantry tick 3.2 to 3.8 ms, the quantum without effect, so no batching lever was needed. G1 to G4
+  emulated: 333 s on the session machine (R2c), 186.6 s on CI (4d66ec2), against 2113 to 2556 s estimated above. The
+  job's limit stays at 60 minutes until the owner sets it.
+- Decision 7: the `emulated` workflow (job `renode`, INV-020) runs on main, `round/**`, `claude/**`, `wip/**-land*` and
+  every pull request, bookkeeping paths ignored (round 7 ruling 27), with `MECHSIM_REQUIRE_RENODE=1` so a skip fails.
+- Chip data: the H7's facts sit in `mechsim/testing/core_wiring.py` (overlay peripheral names, the stock `i2c1` sensors
+  removed, machine name, vector table offset, the preset, the image settings, the encoder timers' channels); they move
+  into `chips/stm32h7/chip.yaml` before a second emulated chip (round 7 ruling 33, milestone 4 gate audit F1).
+
 ## Open items
 - The STM32 part: closed, the H7 reference platform (owner 2026-12-12, M4-3).
 - Cross-mode tolerance (CTL-015), owner: emulated and native results differ by up to about half a control period of
   latency plus the startup periods; whether G1 to G4 pass with the same firmware under that is the tolerance to set.
-- The gate's CI limit: 60 minutes proposed with 1.4 to 1.7 headroom before per-call cost; the owner sets it after
-  R2's measurement.
-- Renode-side peripherals (I2C target, HX711 frame source): scripted or compiled, not verified; checked first in R1
-  against decision 0's criteria; if neither works, the owner rules on the emulated gate (decision 3).
-- Whether Renode's virtual time goes back on a machine reset: not verified; R2 checks (decision 2).
-- Licences: Renode's and the client's at the pinned release; they gate vendoring.
+- The gate's CI limit: 60 minutes, the job's G1 to G4 measured at 186.6 s on CI (amendment); the owner sets it.
+- Closed in round 7 (amendment): the Renode-side peripherals (compiled, decision 0 passed), virtual time on a reset
+  (does not go back), the licences (MIT, read at the pinned release), the exact encoder count, the run seed (`emulation
+  SetSeed` from the run seed, first in the start-up script).
+- SPI in emulated mode: refused by name (CTL-024); the I2C timeout path on Renode (FW-051) not yet shown.
+- The chip data's move out of `core_wiring.py` (round 7 ruling 33): before a second emulated chip.
 - Windows hosts: not run; Linux only at milestone 4.
 - UART: transmit by the file backend must be shown complete per `run_for`; receive is one monitor command per byte,
   capped at 512 bytes per run until a Renode-side receive path replaces it.
