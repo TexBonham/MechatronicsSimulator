@@ -225,7 +225,7 @@ TEST_CASE("generalized_alpha: the scheme fields are refused by name when inconsi
     CHECK_THROWS_AS(GeneralizedAlpha(bad_step), InvalidConfigError);
 }
 
-TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused until E12b2",
+TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused by name",
           "[ENG-055]") {
     // Brief M4-E12b lifts the refusals of contact pairs, joint limits, the screw lock row and joint friction (the
     // coupled solve, test_generalized_alpha_unilateral.cpp); brief E12b2 those of drag and ropes (Parts A, B), of

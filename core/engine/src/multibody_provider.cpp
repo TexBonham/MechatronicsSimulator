@@ -3615,7 +3615,7 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
         }
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
                       at(model_.bodies, joint.body).name +
-                      "; its member's parent moves: the lagged load is not damped on the tier, Part D)");
+                      "; its member's parent moves: the lagged load is not damped on the tier)");
     }
     return out;
 }
