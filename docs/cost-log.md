@@ -113,3 +113,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-13 | K4d review: accept, six low | Fable review | 137K | 20 calls |
 | 2026-12-13 | Landing 9 merged (ab1a629), gate briefs filled | inline | ~5K | |
 | 2026-12-13 | Gate: reference tier from CI (no miss) | reference-validator (Sonnet) | 51K | 13 calls |
+| 2026-12-13 | Gate: invariant audit (one docs blocker, F1, recorded as ruling 33) | invariant-auditor (Opus) | 57K | 19 calls |

@@ -5,7 +5,7 @@ Reviewer: Fable (general-purpose), fresh. Read-only; call cap 45. Checkout `/hom
 reviews of record are in `docs/briefs/round-07/review-*.md` and the cost log's rows (`docs/cost-log.md`, 2026-12-10
 onward); the reference-validator's report and the Opus invariant audit are given to you in the prompt. Read
 `docs/briefs/round-06/plan.md` (scope by requirement ID for both rounds, the briefs table, waves, assumptions, the cost
-table), `docs/queue.md` (the current checkpoint, round 7 landings, round 7 rulings 1 to 32 with their planned defaults and
+table), `docs/queue.md` (the current checkpoint, round 7 landings, round 7 rulings 1 to 33 with their planned defaults and
 status, the owner answers of 2026-12-12), `docs/milestones.md` (the M4 row: goal, test cases, scope, gate), the round 6
 gate report in `docs/queue.md`, `docs/adr/README.md` and ADRs 0016 to 0019, `test_cases/gantry/{suite,baseline}.yaml` and
 `README.md` (the regeneration notes of K3b, K3c, R2d, K4 to K4c and landing 8), `docs/spec/traceability.md` (which rows
@@ -24,9 +24,9 @@ Answer:
    the milestones row stronger than the evidence?
 3. The tier: E12c made it selectable; only ACC-037 and the drag references run on it, G12 is refused (a carried joint on a
    moving parent). State what milestone 4 ships on the tier and what it does not.
-4. Rulings 1 to 32 of round 7: which change earlier milestones' behaviour, the architecture or a contract (for example 4
+4. Rulings 1 to 33 of round 7: which change earlier milestones' behaviour, the architecture or a contract (for example 4
    header 3.0's blocks, 12 the gantry on the H7, 17 the tier's rule changes, 19 and 26 the client's two local patches, 20
-   the canonical digest, 21 ropes on the tier, 28 the notch tied to the payload, 31 where the tier is recorded, 32 the H7 kept at 64 MHz with the tick held under T/10) and so need
+   the canonical digest, 21 ropes on the tier, 28 the notch tied to the payload, 31 where the tier is recorded, 32 the H7 kept at 64 MHz with the tick held under T/10, 33 the H7 chip data in `core_wiring.py`) and so need
    the owner's explicit confirmation before the PR; which are placeholders the gantry team owes; which are process.
 5. Contracts and ADRs for the owner (W-02): every contract change of the round (board interface 3.0, the run
    configuration's `controller.renode` and `physics.*` fields, the archive's root attributes, the canonical digest's

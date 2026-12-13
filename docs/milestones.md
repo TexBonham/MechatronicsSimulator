@@ -57,6 +57,7 @@ by the next milestone that needs them.
 | INT-005 plate theory | M4-6; INT-005 | Assigned past milestone 4 by M4-6 |
 | Two-axis bending with the torsion lock | Round 5 rulings 65, 33; M4-6 | In milestone 4 only if a milestone 4 case needs it (M4-6); none does (plan assumption 9) |
 | STEP import | M4-2; DES-017 to DES-020, DES-022's STEP half, DES-023, LIB-028 | Owner 2026-12-12: milestone 5, as the optional extra `mechsim[cad]` (`cadquery-ocp-novtk`, `coacd`; report T); URDF import carries criterion 3's CAD seam |
+| Chip data out of code: the STM32 H7's facts in `mechsim/testing/core_wiring.py` (overlay peripheral names `mechsimI2CTarget`, `mechsimHx711`; the stock `sysbus.i2c1` sensors removed; machine `h7`; vector table offset 0x08000000; the `stm32h7` preset; the `MECHSIM_H7_I2C_BUS`, `_I2C_HZ`, `_FRAME_CHANNEL` settings; encoder timer channels 2i and 2i+1) into `chips/stm32h7/chip.yaml` with schema fields | Round 7: R2's review; milestone 4 gate audit F1 (invariant 3); round 7 ruling 33 | One emulated chip in milestone 4; a second emulated chip would need code until this moves, so it is taken up before one is added |
 
 ## Open values owed by the gantry team
 
