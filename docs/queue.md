@@ -79,7 +79,11 @@ baseline (56 entries). Criterion 5 met in native mode. The emulated stretch stop
 output stays 0 and the first command latches estop (the gantry on the same pins works); FW-070 a stub. Found: the
 static start cannot converge on an exact equilibrium (ENG-054's residual relative to a zero scale); a payload
 attached at t = 0 refuses a mass change; the model's stall bound about 2.05 kg against ACC-054's 1.774 (the published
-shaft load while lifting about tau / n, not tau / (n eta)). Review (Fable) and audit (Sonnet) running. No shipped part drives a revolute joint from data: a stepper shaft on the
+shaft load while lifting about tau / n, not tau / (n eta)). Review (Fable) and audit (Sonnet) running. D1 done (86a1dc3;
+ADR 0020 proposed, Decisions log rows 56 and 57, ACC-037's row says the test adds the tier's 0.1 % to the case's 2 %);
+lands with the next landing. For the gate: ACC-037's row tolerance cell (acc.md line 70) reads garbled; the hull files
+and the flag are trusted at build (a per-hull hash would close it); the root and docs `CLAUDE.md` Decisions row counts
+(now 1 to 57) at the close. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -434,7 +438,8 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 
 1. (Owner, 2026-12-18) The arm's library gap is closed by G1 (`m5-g1.md`): a generic `gear_pair` transmission onto
    the engine's existing gear, and an angle position for a limit switch on a revolute joint. Criterion 5 then reads
-   "the library plus one generic part the second design showed missing"; ACC-044's text unchanged.
+   "the library plus the generic parts the second design showed missing" (two types: `gear_pair`,
+   `rotary_limit_switch`; Decisions log row 57); ACC-044's text unchanged.
 2. The elbow carries a second shipped brake (data only), so the forearm holds on power loss.
 3. Rated load 0.5 kg (design load 0.575 kg); the shoulder brake's margin 1.74 accepted against the 1.5 minimum.
 4. The overload case: a 2.5 kg payload, the firmware detecting the stall from the encoders (no new sensor).
