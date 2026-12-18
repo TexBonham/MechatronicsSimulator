@@ -419,12 +419,15 @@ def test_an_encoder_on_a_swinging_revolute_joint_counts() -> None:
 
 @pytest.mark.req("BLD-035")
 @pytest.mark.req("SIG-001")
-def test_an_encoder_on_a_joint_placed_a_half_turn_about_a_normal_counts() -> None:
+@pytest.mark.req("SIG-030")
+@pytest.mark.parametrize("slow_path", [(), ("incremental_encoder",)])
+def test_an_encoder_on_a_joint_placed_a_half_turn_about_a_normal_counts(slow_path: tuple[str, ...]) -> None:
     # BLD-035 (brief M5-E17b, ruling 1's refusal lifted): the reader reads the published joint coordinate there, so the
     # link released at rest from 1 rad moves under gravity over the unturned joint's first half period, whichever side
     # of the axis the half turn leaves its mass centre on (not at an equilibrium at 1 rad), so the encoder counts and
     # channel A changes level (SIG-001). The pose-read angle, 0 for every q, would hold it still.
     data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[encoder()])
     omega = math.sqrt(MODE_MASS * G * MODE_ARM / (LINK_IC + MODE_MASS * MODE_ARM * MODE_ARM))
-    rows = layer_rows(built(controlled(_half_turned(data))), {"swing": 1.0}, math.ceil(math.pi / omega * RATE))
+    ticks = math.ceil(math.pi / omega * RATE)
+    rows = layer_rows(built(controlled(_half_turned(data))), {"swing": 1.0}, ticks, 1, slow_path)
     assert len({pin_level(row, "encoder.channel_a") for row in rows}) > 1

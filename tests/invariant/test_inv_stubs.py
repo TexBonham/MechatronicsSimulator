@@ -197,6 +197,9 @@ def _workflow_jobs(name: str) -> dict[str, Any]:
     return jobs
 
 
+REFERENCE_PRINTS = 'uv run pytest tests/reference tests/unit/test_native_tier.py -m "not long_run" -n 4 -rP'
+
+
 def _run_steps(job: dict[str, Any]) -> list[str]:
     return [str(step["run"]) for step in job["steps"] if "run" in step and "Install" not in str(step.get("name", ""))]
 
@@ -229,7 +232,9 @@ def test_inv_020_python_steps_match_across_runners() -> None:
     windows = _run_steps(jobs["python-windows"])
     assert str(jobs["python"]["runs-on"]) == "ubuntu-24.04"
     assert str(jobs["python-windows"]["runs-on"]) == "windows-2022"
-    assert windows == linux
+    # The Linux job adds one last step, the reference tier's prints (-rP, brief M5-E17b); every other step is the same.
+    assert linux[-1] == REFERENCE_PRINTS
+    assert windows == linux[:-1]
     assert 'uv run pytest -m "not long_run" -n 4' in windows
     # The long-run tier is one Linux job; together with the two jobs above every test runs.
     assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run -n 4"]

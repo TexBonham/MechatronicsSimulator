@@ -119,8 +119,8 @@ namespace mechsim::engine {
 // largest applied generalized force max(|f_i(q0, 0)|, |c_i(q0, 0)|) at the start pose among the translational
 // coordinates (N) for a translational one, among the rotational ones (N m) for a rotational one (Planar: x, y
 // translational, theta rotational; Free: the angular three rotational). A kind on which nothing acts takes the other
-// kind's scale (read per metre of lever: 1 N m per N); nothing acting on either kind means the start pose is static (no
-// solve). Gravity scales (brief M5-E17b): per body b, W_b = |g| sum_k m_k and M_b = |g| sum_k m_k |c_k - p_b| over
+// kind's scale (read per metre of lever: 1 N m per N) when its gravity scale below is 0; under gravity it takes its own
+// floor (b); nothing acting on either kind means the start pose is static (no solve). Gravity scales (brief M5-E17b): per body b, W_b = |g| sum_k m_k and M_b = |g| sum_k m_k |c_k - p_b| over
 // the bodies k of b's subtree (c_k the mass centre, p_b b's origin, through which a revolute axis passes and about
 // which a spherical, free or planar joint turns); the kind's gravity scale is the largest W_b over the bodies with a
 // translational coordinate (W, N) and the largest M_b over those with a rotational one (M, N m). Each bounds every
@@ -138,6 +138,13 @@ namespace mechsim::engine {
 //     load converges (exit (ii)) instead of meeting round-off it cannot reduce. A loaded start whose applied forces
 //     exceed 1e-4 of the gravity scale in each kind keeps its scale, so its solve runs bit for bit as before (the
 //     gantry's: the largest applied force or torque of each kind is many orders above it).
+// Limits of (a) and (b), stated, not closed (round 8 stage review of brief M5-E17b, F1 and F2): (a) is per kind, so a
+// real load up to 2.2e-12 of the kind's largest gravity scale is taken for none and left unsolved, its offset at most
+// that over its stiffness (2e-9 N m on a 1 g rod hung from a 100 kg one); a per-coordinate test would remove it (a
+// later brief). The two constants leave a band: an evaluation round-off c eps between 450 eps and 1e4 eps of the
+// gravity scale is zeroed by (a) but lies outside the tolerance against (b)'s floor (c eps / 1e-4 > 1e-9), so in a
+// start where the other kind is loaded (no early return) such a kind could still fail the solve; none is measured (the
+// plumb rod's round-off is 0.55 eps M). A floor of 2.3e-3, or a limit of 450 eps, would close it.
 // Without gravity W = M = 0: the exact-zero test and no floor, as before. The solve stops (i) at `static_start_target`,
 // (ii) once the smallest residual is inside `static_start_tolerance` (the spec tolerance, ENG-054), when it has not
 // halved over `static_start_stall_window` consecutive solves counted from that entry (stagnation: the round-off floor;
