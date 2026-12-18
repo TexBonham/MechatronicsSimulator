@@ -81,3 +81,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-E17b fix round on resume (text, CI prints), `wip/08-e17b` 816d072 | module-writer (Opus) | 13K | 7 calls |
 | 2026-12-18 | M5-E17d ruling 16 change on resume, `wip/08-e17` 2c049ba | module-writer (Opus) | 16K | 11 calls |
 | 2026-12-18 | Windows digest re-run and diagnosis, landing 8 build and push | inline | ~25K | ~12 calls |
+| 2026-12-18 | Landing 8 failures diagnosed (OpenBLAS kernels), ruling 17, the unit test converted | inline | ~35K | ~15 calls |

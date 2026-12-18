@@ -152,7 +152,9 @@ C++ `LastTest.log` artifact; a `-rP` reference step on the Linux python job); fi
 accepted on the review's text and the invariant tier. Landing 7's `python-windows` re-run on the same commit passed (44a70510...):
 the Windows digest varies by runner (ruling 16); E17d's writer resumed to make INV-022 Linux-only. Landing 8
 (`wip/08-land8` = landing 7 + E17b + E17's ruling 16 change 2c049ba, 5e3b829) pushed, CI running; it supersedes
-landing 7 (never merged on its own). After it: the gate (briefs drafted in `docs/briefs/round-08/`). No shipped part drives a revolute joint from data: a stepper shaft on the
+landing 7 (never merged on its own). After it: the gate (briefs drafted in `docs/briefs/round-08/`). Landing 8's CI failed on
+a G1 unit test still expecting the half-turn refusal E17b lifted (converted on the landing, 195817d) and on INV-022's
+Linux G1 digest (a re-run passed: runner-dependent; ruling 17, 6869547); CI rerunning on 6869547. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -555,6 +557,14 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     the test's two runs within a job agree and Linux-gcc matched on every run (most likely the MSVC runtime's math
     dispatching on CPU features). The Windows job prints its digest for information. For the owner: Decisions row 55's
     "one platform" then means one machine on Windows.
+17. The cause of the varying digests, found on landing 8 (G1's Linux digest also moved between two runs of one build): numpy's
+    OpenBLAS picks its kernels by CPU at run time (`DYNAMIC_ARCH`), and G1's build, the lumped members' calibration, moves
+    in the last bits with them. Measured on one build: SkylakeX 479efcc7...87d5 (the value first stored), Haswell and Zen
+    92730140...1a30 (the CI runner's), Sandybridge and Prescott two others; P1, with no member, never moves. The `python`
+    and `python-windows` jobs set `OPENBLAS_CORETYPE=Haswell`, INV-022 stores the Haswell digest and fails a requiring job
+    that does not pin it. Invariant 4 holds across machines only with the kernels pinned: for the owner (Decisions row 55);
+    a calibration independent of BLAS kernels (or pinned inside mechsim) is carried past milestone 5. Ruling 16's Windows
+    case is very likely the same cause; the Windows digest is printed under the pin for a later store.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
