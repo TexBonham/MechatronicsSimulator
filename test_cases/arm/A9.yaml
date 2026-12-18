@@ -20,7 +20,7 @@
 # speed), so the model stalls above a steady load of 0.76700 N m: 1.835 kg, the reconciled bound. The shoulder brake
 # (0.6 N m, ruling 12) slips above 1.503 kg; 2.5 kg is above both. With 2.5 kg the load first reaches 0.76700 N m at
 # theta_1 = atan2(B, A) - acos(0.76700 n eta / (g sqrt(A^2 + B^2))) = 0.1090 - 0.6565 = -0.5475 rad, below
-# horizontal (the stall on a fifth-microstep tick at most 5.38 mrad of travel later). Held at -1.2 rad, 2.5 kg needs
+# horizontal (the stall on a fifth-microstep tick, within ACC-054's band about theta_s). Held at -1.2 rad, 2.5 kg needs
 # g (A cos(-1.2) + B sin(-1.2)) / n = 0.226 N m at the shaft, under the 1.26 N m holding torque. Pass:
 # encoder_mismatch latched before the move would end; no end-point criterion (after the fault the brake slips back,
 # as its bound says).
