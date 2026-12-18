@@ -128,7 +128,22 @@ INTERRUPT_PARTS = (
 )
 INTERRUPT_WORDS = {"isr", "asm", "__asm", "__asm__", "__wfi", "__wfe", "cpsie", "cpsid"}
 CALLED_OR_DECLARED = re.compile(r"\b([A-Za-z_]\w*)\s*\)?\s*\(")
-HEADER_ALLOWED = {"sizeof", "offsetof", "static_assert", "_Static_assert", "MECHSIM_BOARD_STATIC_ASSERT"}
+# An object-like macro's name: `#define NAME` followed by white space or the line's end (a function-like macro's name
+# touches its `(`), so `#define NAME (value)` defines a value, not a function.
+OBJECT_LIKE_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+[A-Za-z_]\w*(?=\s|$)", re.MULTILINE)
+# A directive's keyword (`#endif`, `#if`, `#define`) is never a function, though the next line may start with `(`.
+DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*\w+", re.MULTILINE)
+HEADER_ALLOWED = {
+    "sizeof",
+    "offsetof",
+    "static_assert",
+    "_Static_assert",
+    "MECHSIM_BOARD_STATIC_ASSERT",
+    "defined",
+    "_Alignof",
+    "alignof",
+    "__attribute__",
+}
 FUNCTION_POINTER = re.compile(r"\(\s*\*\s*\w*\s*\)\s*\(")
 SHIM_CONCURRENCY = re.compile(
     r"#\s*include\s*<(?:thread|future|condition_variable|csignal|signal\.h|pthread\.h|sys/timerfd\.h)>|"
@@ -139,8 +154,10 @@ SHIM_CONCURRENCY = re.compile(
 
 
 def _code(text: str) -> str:
-    """C or C++ source without its comments and string or character literals."""
-    return COMMENTS_AND_LITERALS.sub(" ", text)
+    """C or C++ source with its backslash-newlines joined (translation phase 2, before comments are found), without its
+    comments and string or character literals."""
+    joined = text.replace("\\\r\n", "").replace("\\\n", "")
+    return COMMENTS_AND_LITERALS.sub(" ", joined)
 
 
 def interrupt_names(text: str) -> list[str]:
@@ -157,9 +174,11 @@ def interrupt_names(text: str) -> list[str]:
 
 def called_or_declared(header: str) -> set[str]:
     """Every identifier in a header's code directly followed by `(`, or by `)` and then `(`: each declared, called or
-    macro-defined function, a parenthesised declarator included, less the allow-list: the layout checks' operators and
-    the header's static-assert macro."""
-    return {name for name in CALLED_OR_DECLARED.findall(_code(header)) if name not in HEADER_ALLOWED}
+    macro-defined function, a parenthesised declarator included, less a directive's keyword, an object-like macro's
+    name and the allow-list: the layout checks' operators, `defined`, `__attribute__` and the header's static-assert
+    macro."""
+    code = DIRECTIVE.sub(" ", OBJECT_LIKE_MACRO.sub(" ", _code(header)))
+    return {name for name in CALLED_OR_DECLARED.findall(code) if name not in HEADER_ALLOWED}
 
 
 def interrupt_registration(header: str) -> list[str]:
@@ -190,11 +209,37 @@ def test_ctl_010_the_board_interface_declares_the_entry_points_and_no_interrupt_
         "__attribute__((weak)) void mechsim_board_attach(void *cb);",
         "void (mechsim_board_attach)(void *callback);",
         "#define MECHSIM_ON_IRQ(fn) mechsim_register(fn)",
+        "void mechsim_board_attach \\\n    (void *callback);",
+        "#define MECHSIM_HOOK \\\n    (mechsim_register(0))",
+        "#define MECHSIM_ON_TICK(fn) \\\n    mechsim_register(fn)",
+        "#if defined(MECHSIM_X)\nvoid mechsim_board_attach(void *cb);\n#endif",
     ],
 )
 def test_ctl_010_a_registration_added_to_the_board_interface_is_caught(added: str) -> None:
     header = BOARD_HEADER.read_text(encoding="utf-8").replace("#ifdef __cplusplus", f"{added}\n#ifdef __cplusplus", 1)
     assert interrupt_registration(header) != []
+
+
+# K5b re-review note A: forms that declare no function and must not be flagged.
+@pytest.mark.req("CTL-010")
+@pytest.mark.parametrize(
+    "added",
+    [
+        "#define MECHSIM_LEVEL_SPARE (2u)",
+        "#define MECHSIM_LEVEL_SPARE\t(2u)",
+        "#define MECHSIM_SPARE_MASK \\\n    (0xFFu)",
+        "#define MECHSIM_SPARE\n",
+        "#if defined(MECHSIM_BOARD_INTERFACE_VERSION)\n#endif",
+        "#if defined (MECHSIM_BOARD_INTERFACE_VERSION) && !defined(MECHSIM_SPARE)\n#endif",
+        '_Static_assert(_Alignof(mechsim_board_inputs) >= 1u, "aligned");',
+        'static_assert(alignof(mechsim_board_outputs) >= 1u, "aligned");',
+        "typedef struct __attribute__((packed)) { uint8_t spare; } mechsim_board_spare;",
+    ],
+)
+def test_ctl_010_a_form_that_declares_no_function_is_not_flagged(added: str) -> None:
+    header = BOARD_HEADER.read_text(encoding="utf-8").replace("#ifdef __cplusplus", f"{added}\n#ifdef __cplusplus", 1)
+    assert called_or_declared(header) == ENTRY_POINTS
+    assert interrupt_registration(header) == []
 
 
 @pytest.mark.req("CTL-010")

@@ -181,9 +181,12 @@ def test_the_worst_tick_file_is_read_with_its_share_of_the_bound(tmp_path: Path)
     worst = read_worst_tick(tmp_path)
     assert worst == WorstTick(5120, 15101, 7275, 2)
     assert worst.summary() == (
-        "worst tick 5120 cycles in period 15101 (15.101 s), 80.0 % of the 6400-cycle bound; worst burst end 7275 "
-        "cycles in period 2"
+        "worst tick 5120 cycles in period 15101 (run_for calls since load, not seconds: a held or frozen tick runs "
+        "none), 80.0 % of the 6400-cycle bound; worst burst end 7275 cycles in period 2"
     )
+    # K4d's review: the period index is a count, never printed as a time.
+    assert " s)" not in worst.summary()
+    assert "15.101" not in worst.summary()
 
 
 @pytest.mark.req("CTL-015")

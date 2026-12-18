@@ -87,7 +87,9 @@ def reached_end(end_reason: str | None, end_time: float | None, at_s: float, tic
 
 @dataclass(frozen=True)
 class WorstTick:
-    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""
+    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after: the count of
+    the runtime's `run_for` calls since load, which is not the run's time (a tick held in reset or frozen runs no
+    period, and the tick at t = 0 runs period 1; brief M5-K5c)."""
 
     tick_cycles: int
     tick_period: int
@@ -97,8 +99,9 @@ class WorstTick:
     def summary(self, tick_hz: int = GANTRY_TICK_HZ) -> str:
         bound = tick_bound_cycles(tick_hz)
         return (
-            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} ({self.tick_period / tick_hz:.3f} s), "
-            f"{100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle bound; worst burst end "
+            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} (run_for calls since load, not "
+            f"seconds: a held or frozen tick runs none), {100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle "
+            "bound; worst burst end "
             f"{self.burst_end_cycles} cycles in period {self.burst_period}"
         )
 
