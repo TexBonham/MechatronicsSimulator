@@ -112,6 +112,42 @@ class OperatorLink(_Out):
     rx_pin: str
 
 
+class BusPinWiring(_Out):
+    """One MCU pin of a bus in its bus mode (runtime vocabulary: i2c_scl, ..., spi_cs)."""
+
+    pin: str
+    mode: str
+
+
+class BusDeviceWiring(_Out):
+    """A device on a bus: its component and the request's device byte (the I2C address or the SPI select index)."""
+
+    component: str
+    address: int
+
+
+class BusWiring(_Out):
+    """A design bus as the signal layer binds it (DES-053, SIG-040); `clock` in Hz."""
+
+    name: str
+    kind: Literal["i2c", "spi"]
+    index: int
+    peripheral: str
+    clock: float
+    pins: tuple[BusPinWiring, ...]
+    devices: tuple[BusDeviceWiring, ...]
+
+
+class FrameWiring(_Out):
+    """A design frame device as the signal layer binds it (DES-053, SIG-043); `data_rate` in Hz."""
+
+    component: str
+    channel: int
+    clock_pin: str
+    data_pin: str
+    data_rate: float
+
+
 class WiringTable(_Out):
     instances: tuple[InstanceWiring, ...]
     bindings: tuple[PinAssignment, ...]
@@ -119,6 +155,8 @@ class WiringTable(_Out):
     controller_rail: str | None
     gating: tuple[Gate, ...]
     operator_links: tuple[OperatorLink, ...]
+    buses: tuple[BusWiring, ...] = ()
+    frame_devices: tuple[FrameWiring, ...] = ()
 
 
 class ChipConfig(_Out):

@@ -52,6 +52,10 @@ add_executable(mechsim_engine_tests
     tests/test_rope_taut.cpp
     tests/test_static_start.cpp
     tests/test_generalized_alpha.cpp
+    tests/test_generalized_alpha_unilateral.cpp
+    tests/test_generalized_alpha_elements.cpp
+    tests/test_generalized_alpha_losses.cpp
+    tests/test_generalized_alpha_carried.cpp
     tests/test_integrator.cpp
     tests/test_step_config.cpp
     tests/test_transmission_locking.cpp
@@ -79,6 +83,7 @@ set(MECHSIM_ENGINE_LONG_TESTS
     "\"carried mass: a standing carriage steps bit-identically*\""
     "\"a hanging load lifted until its rope unloads*\""
     "\"carried validity: the same force at half the first frequency*\""
+    "\"carried on the tier: a coasting carriage*\""
 )
 list(JOIN MECHSIM_ENGINE_LONG_TESTS "," mechsim_engine_long_spec)
 list(TRANSFORM MECHSIM_ENGINE_LONG_TESTS PREPEND "~" OUTPUT_VARIABLE mechsim_engine_short_terms)

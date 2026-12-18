@@ -369,7 +369,24 @@ def test_every_fault_kind_has_an_owner() -> None:
         "controller_freeze",
         "estop_press",
         "payload_change",
+        "bus_nack",
+        "bus_stuck",
+        "bus_corrupt",
     }
+
+
+@pytest.mark.req("SIG-041")
+def test_bus_faults_go_to_the_signal_layer_with_their_fraction() -> None:
+    """bus_nack, bus_stuck and bus_corrupt are the signal layer's (ADR 0018 "Fault modes"); a window of 50 ms from
+    0.1 s is ticks [100, 150) at 1 kHz; bus_corrupt carries its fraction in SI."""
+    case = _fault_case(
+        {"kind": "bus_corrupt", "target": "imu", "start": "0.1 s", "duration": "0.05 s", "fraction": "0.25"}
+    )
+    (scheduled,) = fault_timeline(case, Fraction(1000))
+    assert (scheduled.owner, scheduled.kind, scheduled.target) == ("signals", "bus_corrupt", "imu")
+    assert (scheduled.start_tick, scheduled.end_tick) == (100, 150)
+    assert scheduled.parameters == (("fraction", 0.25),)
+    assert FAULT_OWNERS["bus_nack"] == FAULT_OWNERS["bus_stuck"] == "signals"
 
 
 # ===== End conditions and run errors ===================================

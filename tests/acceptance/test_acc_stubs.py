@@ -758,26 +758,265 @@ def test_acc_025_first_ramp_allowance(native_gantry: dict[str, tuple[RunResult, 
         assert _hook_acceleration(times, _hook_path(driver, index), 8.0, 10.0, 1e-3) <= allowance
 
 
+# FW-033's prediction (fw.md Open parameters, anti-sway policy; brief M4-K4), written from G12's record before the
+# policy ran: the swing at the move window's start (peak over the period before 14.5 s) x 0.012424 rad, y 0.005181
+# rad; the saturated rate feedback is Coulomb friction on the swing, 4 a / g less amplitude per period.
+SWAY_THETA_0 = {"x": 0.012424, "y": 0.005181}
+
+
+def _sway_settle_prediction(theta_0: float, band: float) -> float:
+    period = 2.0 * math.pi * math.sqrt(SWING_L / SWING_G)
+    return max(theta_0 - band, 0.0) / (4.0 * SWING_A / SWING_G) * period
+
+
+def _arrival(driver: CoreDriver, axis: str) -> float:
+    """The end of the axis's G12 move profile: its driver's first `motion_end` event after the 8 s command (FW-028)."""
+    events = driver.recording().events()
+    return min(
+        event.time
+        for event in events
+        if event.kind == "motion_end" and event.detail == f"{axis}_driver" and event.time >= 8.0
+    )
+
+
+# FW-033's re-prediction of the tail (fw.md Open parameters, "Anti-sway policy, re-prediction at rest"; brief M4-K4c,
+# after K4b's): the law with the firmware's parameters (gantry_config.h): c = L omega_0, the 2870 microrad/s deadband,
+# the state-variable notch at the payload's 2.955 Hz pitch (zeta 0.5) ahead of two low-pass stages y += (x - y) / 32
+# per 1 ms tick, a 2 ms sensing delay, the axis limit, the 1 rad/s position loop, and the hold: the quiet measure (one
+# more stage) within 2 d for one period with the offset within 2 mm brakes the policy to rest, past 2 d releases it.
+# A pass: each half-period peak within SWAY_TAIL_SHARE (1 - cos 0.5) of the law's plus SWAY_TAIL_FLOOR (d / omega_0);
+# each axis's last step after its arrival within the law's hold time plus one period.
+SWAY_DEADBAND = 2870e-6
+SWAY_FILTER_TICKS = 32
+SWAY_DELAY_TICKS = 2
+SWAY_NOTCH_HZ = 2.955
+SWAY_NOTCH_ZETA = 0.5
+SWAY_QUIET_TICKS = 1220
+SWAY_HOLD = 2e-3
+SWAY_TAIL_SHARE = 1.0 - math.cos(0.5)
+SWAY_TAIL_FLOOR = SWAY_DEADBAND / math.sqrt(SWING_G / SWING_L)
+SWAY_TAIL_SPAN = 5.0
+# Per case: the target command whose move is checked, the end of the window after it (the next command or the run's
+# end).
+SWAY_CASES = {"G12": (8.0, 20.0), "G16": (15.0, 26.0)}
+
+
+class _SwayFilter:
+    """The firmware's rate path in double precision: the notch, two stages, and the quiet measure's third stage."""
+
+    def __init__(self) -> None:
+        self.notch = [0.0, 0.0]
+        self.stages = [0.0, 0.0, 0.0]
+
+    def step(self, sample: float) -> tuple[float, float]:
+        f = 2.0 * math.pi * SWAY_NOTCH_HZ * 1e-3
+        q = 2.0 * SWAY_NOTCH_ZETA
+        self.notch[0] += f * self.notch[1]
+        self.notch[1] += f * (sample - self.notch[0] - q * self.notch[1])
+        value = sample - q * self.notch[1]
+        for index in range(3):
+            self.stages[index] += (value - self.stages[index]) / SWAY_FILTER_TICKS
+            value = self.stages[index]
+        return self.stages[1], self.stages[2]
+
+
+def _sway_law(times: Any, angle: Any, arrival: float, span: float) -> tuple[Any, Any, float | None]:
+    """The law integrated in 1 ms steps from the swing angle and rate at `arrival`, its filter primed with the 0.5 s of
+    swing rate before it; times, angles and the time after `arrival` at which it holds (None if it does not)."""
+    step = 1e-3
+    omega_0 = math.sqrt(SWING_G / SWING_L)
+    gain = SWING_L * omega_0
+    rate = np.gradient(angle, times)
+    history = [float(np.interp(t, times, rate)) for t in np.arange(arrival - 0.5, arrival, step)]
+    path = _SwayFilter()
+    for sample in history[: len(history) - SWAY_DELAY_TICKS]:
+        path.step(sample)
+    pending = history[len(history) - SWAY_DELAY_TICKS :]
+    theta = float(np.interp(arrival, times, angle))
+    omega = float(np.interp(arrival, times, rate))
+    offset = 0.0
+    speed = 0.0
+    quiet = 0
+    holding = False
+    held: float | None = None
+    out = []
+    for tick in range(round(span / step)):
+        pending.append(omega)
+        filtered, measure = path.step(pending.pop(0))
+        if abs(measure) <= 2.0 * SWAY_DEADBAND:
+            quiet = min(quiet + 1, SWAY_QUIET_TICKS)
+        else:
+            quiet = 0
+            holding = False
+        if quiet >= SWAY_QUIET_TICKS and abs(offset) <= SWAY_HOLD:
+            holding = True
+            if held is None:
+                held = (tick + 1) * step
+        if holding:
+            accel = -math.copysign(min(abs(speed) / step, SWING_A), speed)
+        else:
+            beyond = math.copysign(max(abs(filtered) - SWAY_DEADBAND, 0.0), filtered)
+            accel = min(max(gain * beyond, -SWING_A), SWING_A)
+            accel = min(max(accel - offset - 2.0 * speed, -SWING_A), SWING_A)
+        speed += accel * step
+        offset += speed * step
+        omega += (-omega_0 * omega_0 * theta - accel / SWING_L) * step
+        theta += omega * step
+        out.append(theta)
+    return arrival + step * (1.0 + np.arange(len(out))), np.asarray(out), held
+
+
+def _sway_arrival(driver: CoreDriver, axis: str, command: float) -> float:
+    """The end of the axis's move profile after the target command at `command` s: its first `motion_end` (FW-028)."""
+    return min(
+        event.time
+        for event in driver.recording().events()
+        if event.kind == "motion_end" and event.detail == f"{axis}_driver" and event.time >= command
+    )
+
+
+def _sway_residual(driver: CoreDriver, index: int, angle: Any, start: float, end: float) -> float:
+    """The rate path's residual (the hook's gyroscope plane rate less the swing's rate, both through the firmware's
+    filter) at its peak over [start, end]: the pass rule's premise, within d (fw.md, re-prediction at rest)."""
+    recording = driver.recording().recording
+    rates = recording.series["physics/bodies/angular_velocity"]
+    hook = np.asarray(rates.values, dtype=np.float64)[:, list(rates.names).index("hook"), :]
+    times = np.asarray(driver.recording().series("pose:hook.x").times, dtype=np.float64)
+    plane = -hook[:, 1] if index == 0 else hook[:, 0]
+    swing = np.gradient(angle, times)
+    gyro_path = _SwayFilter()
+    swing_path = _SwayFilter()
+    residual = np.asarray([gyro_path.step(a)[0] - swing_path.step(b)[0] for a, b in zip(plane, swing, strict=True)])
+    return _peak(times, residual, start, end)
+
+
+def _half_period_peaks(times: Any, angle: Any, start: float, span: float) -> list[float]:
+    half = math.pi * math.sqrt(SWING_L / SWING_G)
+    count = int(span / half)
+    return [_peak(times, angle, start + k * half, start + (k + 1) * half - 1e-9) for k in range(count)]
+
+
+@pytest.mark.req("ACC-026")
+@pytest.mark.req("FW-033")
+@pytest.mark.long_run
+def test_acc_026_move(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None:
+    """Reference design (gantry), G12: after a fast move the swing settle time shall be within its limit (ACC-026's
+    move case), the anti-sway policy's work (FW-033).
+
+    Limit 5 s (swing_settle_time) into the 0.01 rad band (swing_settle_band), both placeholders. The settle is checked
+    against the policy's prediction, written before it ran: (theta_0 - band) / (4 a / g) periods of 2 pi sqrt(L / g)
+    from the swing theta_0 at the window's start, x 0.145 s and y 0 s, plus one period; the criterion's own time and
+    the last sample outside the band after each axis's profile ends (its `motion_end`, so the policy's own speed is
+    checked, brief M4-K4b) both within it.
+    """
+    result, driver = native_gantry["G12"]
+    period = 2.0 * math.pi * math.sqrt(SWING_L / SWING_G)
+    times, x, y = _swing(driver)
+    for axis, angle in (("x", x), ("y", y)):
+        bound = _sway_settle_prediction(SWAY_THETA_0[axis], 0.01) + period
+        arrival = _arrival(driver, axis)
+        inside = (times >= arrival) & (times <= 20.0)
+        outside = times[inside][np.abs(angle[inside]) > 0.01]
+        measured = 0.0
+        if outside.size > 0:
+            measured = float(outside[-1]) - arrival
+        criterion = _criterion(result, f"move_settle_{axis}")
+        print(
+            f"G12 move_settle_{axis}: {criterion.status}, {criterion.measured} s; last outside the band {measured!r} s "
+            f"after the profile's end at {arrival!r} s (prediction plus one period {bound!r} s); swing over the period "
+            f"before 14.5 s "
+            f"{_peak(times, angle, 14.5 - period, 14.5)!r} rad, over [14.5 s, 20 s] "
+            f"{_peak(times, angle, 14.5, 20.0)!r} rad"
+        )
+        assert criterion.status == "pass"
+        assert criterion.measured <= bound
+        assert measured <= bound
+
+
+@pytest.mark.req("FW-033")
+@pytest.mark.long_run
+@pytest.mark.parametrize("case", sorted(SWAY_CASES))
+def test_fw_033_swing_tail_follows_the_re_predicted_law(
+    native_gantry: dict[str, tuple[RunResult, CoreDriver]], case: str
+) -> None:
+    """Reference design (gantry), G12 and G16: after each axis's move the swing decays as the anti-sway law re-predicted
+    with its notch and filter (FW-033; fw.md Open parameters, re-prediction at rest; brief M4-K4c).
+
+    The law integrated from the axis's swing at its profile's end; each half-period peak for 5 s (to the window's end
+    at most) within 1 - cos(0.5) = 0.12 of the law's plus the deadband's residual d / omega_0 (both derived in the row,
+    not fitted). The premise, the rate path's residual within d, is asserted with it.
+    """
+    _, driver = native_gantry[case]
+    command, end = SWAY_CASES[case]
+    times, x, y = _swing(driver)
+    for index, (axis, angle) in enumerate((("x", x), ("y", y))):
+        arrival = _sway_arrival(driver, axis, command)
+        span = min(SWAY_TAIL_SPAN, end - arrival)
+        law_times, law, _ = _sway_law(times, angle, arrival, span)
+        predicted = _half_period_peaks(law_times, law, arrival, span)
+        measured = _half_period_peaks(times, angle, arrival, span)
+        residual = _sway_residual(driver, index, angle, arrival, arrival + span)
+        print(
+            f"{case} {axis} tail from {arrival!r} s: law {[round(v, 5) for v in predicted]}, measured "
+            f"{[round(v, 5) for v in measured]} rad; the rate path's residual peak {residual!r} rad/s "
+            f"(d {SWAY_DEADBAND!r})"
+        )
+        assert residual <= SWAY_DEADBAND, f"{case} {axis}: the pass rule's premise fails"
+        for law_peak, peak in zip(predicted, measured, strict=True):
+            assert abs(peak - law_peak) <= SWAY_TAIL_SHARE * law_peak + SWAY_TAIL_FLOOR
+
+
+@pytest.mark.req("FW-033")
+@pytest.mark.long_run
+@pytest.mark.parametrize("case", sorted(SWAY_CASES))
+def test_fw_033_each_axis_comes_to_rest(native_gantry: dict[str, tuple[RunResult, CoreDriver]], case: str) -> None:
+    """Reference design (gantry), G12 and G16: each axis stops stepping after its move once the hold engages (FW-033;
+    fw.md Open parameters, re-prediction at rest; brief M4-K4c).
+
+    The axis's last step (a nonzero per-tick step count on its driver) between its profile's end and the window's end
+    within the law's hold time, integrated from that axis's swing at its arrival, plus one period.
+    """
+    _, driver = native_gantry[case]
+    command, end = SWAY_CASES[case]
+    period = 2.0 * math.pi * math.sqrt(SWING_L / SWING_G)
+    recording = driver.recording().recording
+    times, x, y = _swing(driver)
+    for axis, angle in (("x", x), ("y", y)):
+        arrival = _sway_arrival(driver, axis, command)
+        _, _, held = _sway_law(times, angle, arrival, end - arrival)
+        steps = np.asarray(recording.series[f"signals/pins/{axis}_driver.step"].values, dtype=np.float64)
+        steps = steps.reshape(len(steps), -1)[:, 0]
+        stepping = times[(times > arrival) & (times < end) & (steps != 0.0)]
+        last = arrival
+        if stepping.size > 0:
+            last = float(stepping[-1])
+        print(
+            f"{case} {axis}: arrival {arrival!r} s, last step {last - arrival!r} s after it; the law holds at "
+            f"{held!r} s, bound plus one period {None if held is None else held + period!r} s"
+        )
+        assert held is not None
+        assert last - arrival <= held + period
+
+
 @pytest.mark.req("ACC-026")
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="ruling 64: the gantry model has no swing damping (hook_swing 0, rope axial only); the scheme's 0.16 "
-    "percent per period (L = 0.37 m, 100 microseconds) gives a derived settle of about 1135 s from the E-stop's 0.0450 "
-    "rad into the 0.01 rad band against the 5 s placeholder (move_settle_x 5.208 s, estop_settle_x not settled by "
-    "30 s); damping, limit and band owed by the gantry team",
+    reason="brief M4-K4: after an E-stop no firmware can settle the swing: the motor rail is cut (FW-024, fault 11, no "
+    "steps), the cart coasts to rest within 0.5 s of the press and the swing (0.0512 rad) loses only the scheme's 0.16 "
+    "percent per period (ruling 64), a derived settle of over 1000 s against the 5 s placeholder; swing damping "
+    "hardware, a brake or a relaxed limit are the gantry team's (docs/gantry-team-inputs.md)",
 )
 @pytest.mark.long_run
-def test_acc_026(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None:
-    """Reference design (gantry), G12: after a fast move and after an E-stop, the swing settle time shall
-    be within its limit.
+def test_acc_026_estop(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None:
+    """Reference design (gantry), G12: after an E-stop the swing settle time shall be within its limit (ACC-026's
+    E-stop case).
 
-    Limit 5 s (swing_settle_time) into the 0.01 rad band (swing_settle_band), both placeholders. The model's physical
-    swing loss is zero to first order (G12 header), so the swing decays only by backward Euler's
-    (1 + x^2)^(-pi / atan x) per period, x = omega h = sqrt(g / L) 1e-4 s: from the E-stop's swing A0 the expected
-    settle time is ln(band / A0) / ln(kept) periods of 2 pi / omega, printed beside the measured swing at the run's
-    end. Strict expected failure until the gantry team gives the swing damping (the limit and the physics are not
-    tuned to pass).
+    Limit 5 s into the 0.01 rad band, placeholders. The E-stop cuts the motor rail (FW-024), so the anti-sway policy
+    (FW-033) cannot move the cart; the swing decays only by backward Euler's (1 + x^2)^(-pi / atan x) per period,
+    x = omega h = sqrt(g / L) 1e-4 s: from its peak A0 after the press the expected settle is ln(band / A0) / ln(kept)
+    periods, printed with the cart's travel after it came to rest. Strict expected failure until the gantry team
+    gives swing damping, a brake or another limit (the limit and the physics are not tuned to pass).
     """
     result, driver = native_gantry["G12"]
     omega = math.sqrt(SWING_G / SWING_L)
@@ -786,13 +1025,19 @@ def test_acc_026(native_gantry: dict[str, tuple[RunResult, CoreDriver]]) -> None
     times, angle, _ = _swing(driver)
     start = _peak(times, angle, 22.5, 30.0)
     expected = math.log(0.01 / start) / math.log(kept) * 2.0 * math.pi / omega
+    recording = driver.recording().recording
+    positions = recording.series["physics/bodies/position"]
+    hook_x = np.asarray(positions.values, dtype=np.float64)[:, list(positions.names).index("hook"), 0]
+    rest = times >= 23.0
+    print(
+        f"G12 E-stop: hook x {float(np.interp(22.5, times, hook_x))!r} m at the press, travel over [23 s, 30 s] "
+        f"{float(np.ptp(hook_x[rest]))!r} m"
+    )
     print(f"G12 settle: scheme keeps {kept!r} per period; from {start!r} rad expected {expected!r} s (limit 5 s)")
     print(f"G12 settle: swing over the last period {_peak(times, angle, 30.0 - 2.0 * math.pi / omega, 30.0)!r} rad")
-    for name in ("move_settle_x", "move_settle_y", "estop_settle_x"):
-        criterion = _criterion(result, name)
-        print(f"G12 {name}: {criterion.status}, measured {criterion.measured} s ({criterion.limit})")
-    for name in ("move_settle_x", "move_settle_y", "estop_settle_x"):
-        assert _criterion(result, name).status == "pass"
+    criterion = _criterion(result, "estop_settle_x")
+    print(f"G12 estop_settle_x: {criterion.status}, measured {criterion.measured} s ({criterion.limit})")
+    assert criterion.status == "pass"
 
 
 @pytest.mark.req("ACC-027")
@@ -2057,16 +2302,17 @@ def test_acc_037(tmp_path: Path) -> None:
 
     Closed form (ADR 0016, `test_cases/rope_pendulum/R1_period.yaml`): T_N = 2 pi sqrt(I_N / (g S)) with the loaded
     length L = L0 + g L0 (M + m_r / 2) / EA, I_N = M L^2 + m_r L^2 (1/3 + 1 / (6 N^2)), S = M L + m_r L / 2. The rope
-    damps only axially, so the undamped swing keeps its release amplitude L sin(0.02) but for the scheme's loss,
-    (1 + x^2)^(-pi / atan x) kept per period at x = omega h = 1.57e-4, 1 percent over 20 periods (ruling 45).
-    Tolerances (ACC-037 row, proposed): period 0.1 percent, amplitude after 20 periods 2 percent. The case's own
-    criteria carry both; a rope 5 percent longer (placed at its own loaded length) lengthens the period by
-    sqrt(1.05) - 1 = 2.5 percent and must fail the period criterion. Released from 0.021 rad at the same loaded
-    length, the amplitude grows by sin(0.021) / sin(0.02) - 1 = 5.0 percent, kept at 0.99 to 1 of it after 20 periods
-    by the scheme, so 3.95 to 5.0 percent over the target: outside its 2 percent, the amplitude criterion must fail;
-    the period moves only by the amplitude term theta^2 / 16, (0.021^2 - 0.02^2) / 16 = 2.6e-6 relative (the scheme's
-    frequency ratio depends on omega h alone), so the period must stay within 1e-5 of the nominal run's. Both
-    perturbed runs use an edited copy of the release design (round 5 ruling 62).
+    damps only axially, so the undamped swing keeps its release amplitude L sin(0.02) but for the scheme's loss: the
+    case runs on the second-order tier at 1 ms (brief M4-E12c, ADR 0017), x = omega h = 3.13e-3, loss (pi / 27) x^3 =
+    3.6e-9 per period and period error x^2 / 8 = 1.2e-6 (PHY-039). Tolerances (ACC-037 row, proposed): period 0.1
+    percent, amplitude after 20 periods 2 percent; ADR 0017's reference oracle 5 asks both within 0.1 percent on the
+    tier (the ACC-037 tolerances row), asserted here as well. The case's own criteria carry the row's; a rope 5
+    percent longer (placed at its own loaded length) lengthens the period by sqrt(1.05) - 1 = 2.5 percent and must
+    fail the period criterion. Released from 0.021 rad at the same loaded length, the amplitude grows by sin(0.021) /
+    sin(0.02) - 1 = 5.0 percent, kept by the tier, so 5.0 percent over the target: outside its 2 percent, the
+    amplitude criterion must fail; the period moves only by the amplitude term theta^2 / 16, (0.021^2 - 0.02^2) / 16
+    = 2.6e-6 relative (the scheme's frequency ratio depends on omega h alone), so the period must stay within 1e-5 of
+    the nominal run's. Both perturbed runs use an edited copy of the release design (round 5 ruling 62).
     """
     m, m_r, l0, ea, g, n = 1.0, 0.035, 1.0, 5e5, 9.81, 8
     length = l0 + g * l0 * (m + m_r / 2.0) / ea
@@ -2081,7 +2327,10 @@ def test_acc_037(tmp_path: Path) -> None:
     print(f"ACC-037 amplitude after 20 periods: release {release!r} m, measured {amplitude.measured!r} m")
     assert abs(float(period.measured) / period_n - 1.0) <= 1e-3
     assert abs(float(amplitude.measured) / release - 1.0) <= 0.02
+    assert abs(float(amplitude.measured) / release - 1.0) <= 1e-3
     assert result.score.status == "pass", result.score
+    assert result.metadata is not None
+    assert result.metadata.physics_integrator == "generalized_alpha"
     longer = 1.05 + g * 1.05 * (m + m_r * 1.05 / 2.0) / ea
     perturbed = _perturbed_run(
         ROPE_PENDULUM_CASE,

@@ -8,7 +8,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 # Catalog type -> the C++ built-in class its reference tests construct.
-M2_BUILT_INS = {"load_cell": "LoadCell", "load_cell_amplifier": "LoadCellAmplifier", "imu": "Imu", "brake": "Brake"}
+M2_BUILT_INS = {
+    "load_cell": "LoadCell",
+    "load_cell_amplifier": "LoadCellAmplifier",
+    "serial_imu": "SerialImu",
+    "brake": "Brake",
+}
 
 
 def reference_test_cases() -> list[str]:

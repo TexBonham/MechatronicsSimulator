@@ -427,8 +427,8 @@ def test_g7_on_native_states_its_efficiency_lines_by_the_rule(case_runs: CaseRun
     The y belt's B / E is recorded, not derived: 0.05195 at fix round 2 (E 0.0391536 J, B 0.00203412 J; coordinator
     ruling, brief M4-E10c: the 0.05 limit, set before the gantry's number was known, stays and the line is accepted).
     It is a lightly loaded belt that starts and stops, so its coupling force changes by a large share of itself within
-    steps where the loss is small. The check is within 0.01 of 0.052, wide enough for the round-3 widening of B where
-    the force changes sign within a step or the stop row is capped (engine transmission.hpp (iv))."""
+    steps where the loss is small. The window, its centre recorded once with brief M4-K4b's firmware and G7's motion
+    named, is phy.md's "G7's y-belt efficiency-loss share" row (round 7 ruling 24), read from there."""
     result, driver = case_runs.get(ROOT / "test_cases" / "gantry" / "G7.yaml")
     assert result.report is not None
     assert not result.report.errored, result.report.error
@@ -448,5 +448,15 @@ def test_g7_on_native_states_its_efficiency_lines_by_the_rule(case_runs: CaseRun
     assert "y_belt" in parsed
     assert "lift_belt" not in parsed
     energy, error = parsed["y_belt"]
-    print(f"G7 y_belt: loss energy {energy:.6g} J, bound {error:.6g} J, B / E {error / energy:.5g} (recorded 0.05195)")
-    assert abs(error / energy - 0.052) <= 0.01
+    centre, width = _g7_share_window()
+    print(f"G7 y_belt: loss energy {energy:.6g} J, bound {error:.6g} J, B / E {error / energy:.5g} (recorded {centre})")
+    assert abs(error / energy - centre) <= width
+
+
+def _g7_share_window() -> tuple[float, float]:
+    """The recorded share and its half-width from phy.md's Open parameters (T4: the tolerance lives in the spec)."""
+    spec = (ROOT / "docs" / "spec" / "phy.md").read_text(encoding="utf-8")
+    (row,) = [line for line in spec.splitlines() if line.startswith("| G7's y-belt efficiency-loss share")]
+    match = re.search(r"`(?P<centre>[0-9.]+)` within `(?P<width>[0-9.]+)`", row)
+    assert match is not None, row
+    return float(match["centre"]), float(match["width"])

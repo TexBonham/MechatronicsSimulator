@@ -1,9 +1,13 @@
 """CTL invariant tier: CTL-014 checked over the controller runtime's include graph; the rest are stubs (T3)."""
 
+import hashlib
 import re
 from pathlib import Path
 
 import pytest
+
+from mechsim.record import archives_identical
+from tests.acceptance.emulated_support import mode_case, timed_run
 
 ROOT = Path(__file__).resolve().parents[2]
 INCLUDE_DIRS = (
@@ -93,15 +97,87 @@ def test_ctl_014_closure_walks_transitive_includes(tmp_path: Path) -> None:
     assert "mechsim/kernel/physics_types.hpp" in reached
 
 
+RENODE_HEADER = ROOT / "core/controller/renode/include/mechsim/controller/renode_controller_runtime.hpp"
+ANY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
+RENODE_TYPE = re.compile(r"\brenode_\w+_t\b|\brenode_api\b|\bRENODE_")
+
+
 @pytest.mark.req("CTL-017")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_ctl_017() -> None:
-    """No Renode type shall cross the `core/controller/` runtime boundary."""
-    raise NotImplementedError
+def test_ctl_017_no_client_include_outside_the_runtime_sources() -> None:
+    """No Renode type shall cross the `core/controller/` runtime boundary: across the repository, only the emulated
+    runtime's sources (and the vendored client itself, and a chip's standalone smoke client) include the External
+    Control client's header (ADR 0019 decision 5; tools/check_imports.py INCLUDE_RULES)."""
+    import check_imports
+
+    found = check_imports.check_paths([ROOT], ROOT)
+    assert [str(violation) for violation in found if "renode_api.h" in violation.message] == []
+    sources = sorted((ROOT / "core/controller/renode/src").glob("*.cpp"))
+    assert any('#include "renode_api.h"' in path.read_text(encoding="utf-8") for path in sources)
+
+
+@pytest.mark.req("CTL-017")
+def test_ctl_017_runtime_header_in_standard_types_only() -> None:
+    """The runtime's public header includes only standard headers and the controller's own public headers, and
+    names no client type: `RenodeControllerRuntime` and `RenodeRuntimeConfig` cross the boundary in standard types."""
+    text = RENODE_HEADER.read_text(encoding="utf-8")
+    for name in ANY_INCLUDE.findall(text):
+        assert "/" not in name or name.startswith(("mechsim/controller/", "mechsim/kernel/", "mechsim/pins/")), name
+        assert not name.endswith(".h"), name
+    assert RENODE_TYPE.findall(text) == []
+    assert "class RenodeControllerRuntime final : public ControllerRuntime" in text
+    assert "struct RenodeRuntimeConfig" in text
+
+
+@pytest.mark.req("CTL-017")
+def test_ctl_017_type_check_fires_on_a_client_type() -> None:
+    """The checker itself: a client type or the client header in a header is found."""
+    assert RENODE_TYPE.findall("renode_gpio_t* gpio;") == ["renode_gpio_t"]
+    assert RENODE_TYPE.findall("#include <renode_api.h>") == ["renode_api"]
+    assert RENODE_TYPE.findall("std::string renode_path;") == []
 
 
 @pytest.mark.req("CTL-022")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_ctl_022() -> None:
-    """An emulated run shall be deterministic, with Renode's virtual time driven only by the kernel."""
-    raise NotImplementedError
+@pytest.mark.req("INV-004")
+@pytest.mark.renode
+@pytest.mark.parametrize("name", ["G1", "G2"])
+def test_ctl_022_emulated_twice_gives_identical_archives(name: str, tmp_path: Path) -> None:
+    """A gantry case run twice emulated from one case file gives byte-identical archives: Renode's virtual time moves
+    only by the kernel's run_for, its seed comes from the run's, and every coupling payload, the bus images and bus log
+    included (REC-028), reaches the archive's digests. G1 (2 s): the firmware reads the IMU over I2C every tick and
+    answers a command over the UART, nothing moves. G2 (homing): motion, step pulses through the callbacks, encoder
+    edges and the load amplifier's frames (brief M4-R3)."""
+    case = mode_case(name, "emulated", tmp_path / "case")
+    first = timed_run(case, tmp_path / "first", "emulated")
+    second = timed_run(case, tmp_path / "second", "emulated")
+    print(f"{name} emulated: {first.wall_s:.1f} s and {second.wall_s:.1f} s of wall time")
+    assert first.result.score.status == "pass", first.result.score
+    report = archives_identical(first.archive, second.archive)
+    print(f"{name} emulated run-twice: identical={report.identical} content_identical={report.content_identical}")
+    assert report.identical, report.first_difference
+
+
+CLIENT = ROOT / "core" / "controller" / "renode" / "third_party" / "external_control_client"
+CHECKSUM_ROW = re.compile(r"^\| `([^`]+)` \| `([0-9a-f]{64})` \| `([0-9a-f]{64})` \| `([0-9a-f]{64})` \|$", re.M)
+
+
+@pytest.mark.req("CTL-034")
+@pytest.mark.req("CTL-037")
+def test_the_vendored_client_is_the_release_with_its_listed_patches_only() -> None:
+    """ADR 0019 decision 5 with round 7 rulings 19 and 26: every file beside the README is in its checksum table, the
+    committed tree matches the last column (the release with patches 0001 and 0002), and the README lists both patch
+    files, the only ones in `patches/`."""
+    readme = (CLIENT / "README.md").read_text(encoding="utf-8")
+    patches = sorted(path.name for path in (CLIENT / "patches").glob("*"))
+    assert patches == ["0001-failure-modes-return-errors.patch", "0002-callback-table-per-connection.patch"]
+    for name in patches:
+        assert f"`patches/{name}`" in readme, name
+    rows = CHECKSUM_ROW.findall(readme)
+    files = {
+        path.relative_to(CLIENT).as_posix()
+        for path in CLIENT.rglob("*")
+        if path.is_file() and path.parent.name != "patches" and path.name != "README.md"
+    }
+    assert {row[0] for row in rows} == files
+    assert len(rows) == len(files)
+    for name, _pristine, _first, committed in rows:
+        assert hashlib.sha256((CLIENT / name).read_bytes()).hexdigest() == committed, name

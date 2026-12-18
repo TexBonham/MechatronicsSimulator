@@ -25,11 +25,16 @@ jobs:
       fail-fast: false
       matrix:
         compiler:
-          - cxx: g++
+          - cc: gcc
+            cxx: g++
             packages: g++
-          - cxx: clang++
+          - cc: clang
+            cxx: clang++
             packages: clang libclang-rt-18-dev
+    # C and C++ from one toolchain: the vendored Renode client is C, and a gcc C compiler's sanitizer runtime in a clang
+    # link is refused at start ("incompatible ASan runtimes").
     env:
+      CC: ${{ matrix.compiler.cc }}
       CXX: ${{ matrix.compiler.cxx }}
     steps:
       - uses: actions/checkout@v4

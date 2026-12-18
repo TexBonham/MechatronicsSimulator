@@ -1,7 +1,7 @@
 # ADR 0016: Rope model
 
 Date: 2026-11-11
-Status: Proposed (owner reviews at the milestone 3 gate; round 5 ruling 2)
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 5 ruling 2)
 Closes rulings: P4; ADR 0003 and ADR 0010 open item "Rope model"; round 5 ruling 2 (planned default)
 Supersedes: none (refines ADR 0003, P3 and P4; the milestone 1 rigid link stays)
 

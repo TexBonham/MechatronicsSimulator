@@ -87,6 +87,8 @@ _TEST_CASE_FILE = "inputs/test_case_file"
 # never need the engine (ruling 17, ADR 0004), so the reader keeps its name.
 DEFAULT_PHYSICS_ADAPTER = "mujoco"
 PHYSICS_ADAPTERS = ("mujoco", "native")
+# The run configuration's integrator tiers (TST-051, ADR 0017); an archive without the attribute is backward Euler.
+INTEGRATORS = ("backward_euler", "generalized_alpha")
 
 
 # ===== Run records ==========================================================
@@ -111,6 +113,8 @@ class RunIdentity:
     physics_adapter: str = DEFAULT_PHYSICS_ADAPTER
     physics_static_start: bool = False
     signals_slow_path: tuple[str, ...] = ()
+    physics_integrator: str = "backward_euler"
+    physics_rho_inf: float | None = None
 
     def __post_init__(self) -> None:
         for what, text in (("design name", self.design_name), ("test case id", self.test_case_id)):
@@ -133,6 +137,13 @@ class RunIdentity:
             raise RecordError(f"controller mode {self.controller_mode!r} is not one of {CONTROLLER_MODES}")
         if self.physics_adapter not in PHYSICS_ADAPTERS:
             raise RecordError(f"physics adapter {self.physics_adapter!r} is not one of {PHYSICS_ADAPTERS}")
+        if self.physics_integrator not in INTEGRATORS:
+            raise RecordError(f"physics integrator {self.physics_integrator!r} is not one of {INTEGRATORS}")
+        if (self.physics_rho_inf is None) != (self.physics_integrator == "backward_euler"):
+            raise RecordError(
+                f"physics rho_inf {self.physics_rho_inf!r}: set exactly on the second-order tier (TST-051), "
+                f"integrator {self.physics_integrator!r}"
+            )
         check_rate(self.physics_rate, "physics rate")
         check_rate(self.control_rate, "control rate")
         check_text(self.tool_version, "tool version")
@@ -275,6 +286,9 @@ def write_archive(
             attrs["physics_static_start"] = np.bool_(True)
         if len(identity.signals_slow_path) > 0:
             attrs["signals_slow_path"] = ",".join(identity.signals_slow_path)
+        if identity.physics_rho_inf is not None:
+            attrs["physics_integrator"] = identity.physics_integrator
+            attrs["physics_rho_inf"] = np.float64(identity.physics_rho_inf)
         attrs["base_rate"] = _rate(recording.base_rate)
         attrs["physics_rate"] = _rate(identity.physics_rate)
         attrs["control_rate"] = _rate(identity.control_rate)
@@ -372,6 +386,8 @@ class RunArchive:
             physics_adapter=_text(attrs.get("physics_adapter", DEFAULT_PHYSICS_ADAPTER)),
             physics_static_start=bool(attrs.get("physics_static_start", False)),
             signals_slow_path=_slow_path(attrs.get("signals_slow_path", "")),
+            physics_integrator=_text(attrs.get("physics_integrator", "backward_euler")),
+            physics_rho_inf=_rho_inf(attrs.get("physics_rho_inf")),
         )
         self.end = RunEnd(_text(attrs["end_outcome"]), int(attrs["end_time"]), int(attrs["end_ticks"]), fault)
         self.base_rate = _fraction(attrs["base_rate"])
@@ -599,6 +615,13 @@ class RunArchive:
             drive_torques,
             payloads,
         )
+
+
+def _rho_inf(value: object) -> float | None:
+    """The `physics_rho_inf` root attribute (TST-051): absent on a backward Euler run."""
+    if value is None:
+        return None
+    return float(np.asarray(value))
 
 
 def _slow_path(value: object) -> tuple[str, ...]:

@@ -1,0 +1,176 @@
+"""Gantry cases run through the runner in a chosen controller mode (ADR 0019; brief M4-R2d): the shipped case file
+copied with its `controller_mode` switched and its baseline line dropped (the copy lies outside the suite), each run
+timed in wall seconds. Which runtime ran is proven by what only the emulated one leaves (brief M4-R3b): its session
+directory `<work_dir>/renode-controller/<pid>-<n>/` with the Renode child's `renode.log` (`core/controller/CLAUDE.md`);
+the archive's `controller_mode` is copied from the case file, so it shows only what the run asked for. An emulated run
+also leaves the runtime's `worst-tick.txt` there: the largest tick and burst-end cycles the board layer's debug block
+showed, each with its period (brief M4-K4d), read against the H7 board layer's tick bound e = T/10 (ADR 0019
+decision 2; `firmware/board/stm32h7/board_blocks.h`)."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import time
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from mechsim.record import RunArchive
+from mechsim.record.tick import RecordedEvent
+from mechsim.testing.core_driver import RecordArchiver, core_services
+from mechsim.testing.core_wiring import work_directory
+from mechsim.testing.runner import RunResult, run_case
+from mechsim.testing.schema import ROOT
+
+GANTRY = ROOT / "test_cases" / "gantry"
+NATIVE_LINE = "controller_mode: native\n"
+BASELINE_LINE = "\nbaseline: baseline.yaml\n"
+QUIET_KINDS = ("bus_transaction", "approximation")
+SESSIONS = "renode-controller"
+WORST_TICK_FILE = "worst-tick.txt"
+WORST_TICK_KEYS = ("tick_cycles", "tick_period", "burst_end_cycles", "burst_period")
+BOARD_BLOCKS = ROOT / "firmware" / "board" / "stm32h7" / "board_blocks.h"
+GANTRY_TICK_HZ = 1000
+
+
+def mode_case(name: str, mode: str, directory: Path) -> Path:
+    """`test_cases/gantry/<name>.yaml` as `<directory>/<name>_<mode>.yaml` with `controller_mode: <mode>`."""
+    text = (GANTRY / f"{name}.yaml").read_text(encoding="utf-8")
+    assert text.count(NATIVE_LINE) == 1, name
+    assert text.count(BASELINE_LINE) == 1, name
+    text = text.replace(NATIVE_LINE, f"controller_mode: {mode}\n").replace(BASELINE_LINE, "\n")
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{name}_{mode}.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def board_define(name: str) -> int:
+    """An unsigned integer `#define` of the H7 board layer's `board_blocks.h`."""
+    found = re.findall(rf"^#define {name} (\d+)u$", BOARD_BLOCKS.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(found) == 1, f"{BOARD_BLOCKS}: {name} defined {len(found)} times"
+    return int(found[0])
+
+
+def tick_bound_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
+    """The board layer's bound on a tick, e = T/10 in SysTick cycles: 6400 at 64 MHz and 1 kHz."""
+    period = board_define("MECHSIM_H7_SYSTICK_HZ") // tick_hz
+    return period // board_define("MECHSIM_H7_BOUND_DIVISOR")
+
+
+@dataclass(frozen=True)
+class WorstTick:
+    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""
+
+    tick_cycles: int
+    tick_period: int
+    burst_end_cycles: int
+    burst_period: int
+
+    def summary(self, tick_hz: int = GANTRY_TICK_HZ) -> str:
+        bound = tick_bound_cycles(tick_hz)
+        return (
+            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} ({self.tick_period / tick_hz:.3f} s), "
+            f"{100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle bound; worst burst end "
+            f"{self.burst_end_cycles} cycles in period {self.burst_period}"
+        )
+
+
+def read_worst_tick(session: Path) -> WorstTick:
+    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order."""
+    lines = (session / WORST_TICK_FILE).read_text(encoding="utf-8").splitlines()
+    pairs = [line.split(" ") for line in lines]
+    assert [pair[0] for pair in pairs] == list(WORST_TICK_KEYS), f"{session / WORST_TICK_FILE}: {lines}"
+    return WorstTick(*(int(pair[1]) for pair in pairs))
+
+
+@dataclass(frozen=True)
+class TimedRun:
+    result: RunResult
+    wall_s: float
+    worst: WorstTick | None = None
+
+    @property
+    def archive(self) -> Path:
+        assert self.result.archive is not None, self.result.score.error
+        return self.result.archive
+
+
+def timed_run(case: Path, out: Path, mode: str) -> TimedRun:
+    """One run of `case` through the runner with an archive under `out`: an emulated run created exactly one Renode
+    session of this process with a non-empty `renode.log`, a native run none, and the archive records `mode`, so a
+    comparison of modes cannot pass on two runs of one runtime. A run without an archive fails here."""
+    services = core_services()
+    assert isinstance(services.archiver, RecordArchiver)
+    services = replace(services, archiver=services.archiver.for_run(services.designs_root, [case]))
+    sessions = session_root()
+    remove_leftover_sessions(sessions, LEFTOVER_SESSIONS)
+    before = renode_sessions(sessions)
+    start = time.monotonic()
+    result = run_case(case, services, None, out)
+    wall_s = time.monotonic() - start
+    assert result.archive is not None, f"{case.name} ({mode}): the run wrote no archive: {result.score.error}"
+    created = check_runtime_sessions(sessions, before, renode_sessions(sessions), mode)
+    check_archive_mode(result.archive, mode)
+    worst = None
+    if created is not None:
+        worst = read_worst_tick(sessions / created)
+    return TimedRun(result, wall_s, worst)
+
+
+def session_root() -> Path:
+    """Where the emulated runtime makes its session directories for a run through the core driver."""
+    return work_directory() / SESSIONS
+
+
+def renode_sessions(root: Path, pid: int | None = None) -> set[str]:
+    """The names of the session directories under `root` made by process `pid` (this one by default): `<pid>-<n>`.
+    Other xdist workers' sessions, in the same directory, carry their own pid."""
+    if pid is None:
+        pid = os.getpid()
+    if not root.is_dir():
+        return set()
+    prefix = f"{pid}-"
+    return {path.name for path in root.iterdir() if path.is_dir() and path.name.startswith(prefix)}
+
+
+def check_runtime_sessions(root: Path, before: set[str], after: set[str], mode: str) -> str | None:
+    """An emulated run created exactly one session directory (`after` less `before`) whose `renode.log` exists and is
+    non-empty, returned by name; any other run created none."""
+    created = sorted(after - before)
+    if mode != "emulated":
+        assert created == [], f"a {mode} run created Renode sessions {created} under {root}"
+        return None
+    assert len(created) == 1, f"an emulated run created {len(created)} Renode sessions under {root}, not 1: {created}"
+    log = root / created[0] / "renode.log"
+    assert log.is_file(), f"an emulated run's session {created[0]} has no renode.log: {log}"
+    assert log.stat().st_size > 0, f"an emulated run's session {created[0]} has an empty renode.log: {log}"
+    return created[0]
+
+
+def remove_leftover_sessions(root: Path, leftovers: frozenset[str]) -> None:
+    """Removes the `leftovers` still under `root`: an ended process's sessions under the pid this one reuses, which
+    the runtime would reuse (its counter starts at 0 in each process), so that a session this run makes is new."""
+    for name in sorted(leftovers & renode_sessions(root)):
+        shutil.rmtree(root / name)
+
+
+def check_archive_mode(archive: Path, mode: str) -> None:
+    with RunArchive(archive) as reader:
+        recorded = reader.identity.controller_mode
+    assert recorded == mode, f"{archive}: the archive records controller_mode {recorded!r}, the run asked for {mode!r}"
+
+
+def run_mode(name: str, mode: str, directory: Path) -> TimedRun:
+    return timed_run(mode_case(name, mode, directory / "case"), directory / "archive", mode)
+
+
+def plant_events(archive: Path) -> list[RecordedEvent]:
+    """The run's events other than bus transactions and approximation lines, in record order."""
+    with RunArchive(archive) as reader:
+        return [event for _, event in reader.events() if event.kind not in QUIET_KINDS]
+
+
+# This process's sessions present at import, during collection, before it made any: ended processes' leftovers.
+LEFTOVER_SESSIONS = frozenset(renode_sessions(session_root()))

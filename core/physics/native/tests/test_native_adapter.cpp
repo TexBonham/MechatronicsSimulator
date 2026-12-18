@@ -74,6 +74,7 @@ struct Doc {
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
     std::string snap_start;        // empty: rope_snap_evaluation_start left out (the snap from 0)
     std::string static_start;      // empty: static_start left out (no static start, ENG-054)
+    std::string tier;              // appended verbatim: the integrator keys (PHY-038), empty for none
 
     [[nodiscard]] std::string text() const {
         std::string list;
@@ -94,7 +95,7 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + "}";
+               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + tier + "}";
     }
 
     [[nodiscard]] std::string rope_payloads_key() const {
@@ -2401,5 +2402,68 @@ TEST_CASE("native adapter: a static start refuses a rope's or its hung body's dr
         NativeAdapter adapter;
         CAPTURE(requested, wind, rope_drag);
         CHECK_NOTHROW(load_text(adapter, document(requested, wind, rope_drag)));
+    }
+}
+
+// ===== Integrator tier (PHY-038, TST-051; ENG-055) ===========================
+
+TEST_CASE("native adapter: the document's integrator selects the second-order tier and names it",
+          "[PHY-038][ENG-055]") {
+    // A free slider along z under gravity from rest, 100 steps of 1 ms. The tier's start rule takes a_0 = -g (no K,
+    // no D) and generalized-alpha is exact for a constant acceleration: q_100 = -g t^2 / 2 at t = 0.1 s, to rounding
+    // (1e-12 m). Backward Euler with gravity explicit (symplectic Euler) gives -g h^2 n (n + 1) / 2, h g / 2 t =
+    // 4.9e-4 m lower: the two tiers are told apart by 4.9e-4 m, so the selection is seen in the state.
+    NativeAdapter plain;
+    NativeAdapter stated;
+    NativeAdapter tier;
+    Doc doc = slider(2.0);
+    load(plain, doc);
+    doc.tier = R"(, "integrator": "backward_euler")";
+    load(stated, doc);
+    doc.tier = R"(, "integrator": "generalized_alpha", "rho_inf": 0.5)";
+    load(tier, doc);
+    CHECK(plain.integrator() == "backward_euler");
+    CHECK(stated.integrator() == "backward_euler");
+    CHECK(tier.integrator() == "generalized_alpha");
+    for (int n = 0; n < 100; ++n) {
+        plain.step();
+        stated.step();
+        tier.step();
+    }
+    const double t = 0.1;
+    const double h = 1e-3;
+    CHECK(std::abs(tier.outputs().joint_positions[0] + (g * t * t / 2.0)) <= 1e-12);
+    CHECK(std::abs(plain.outputs().joint_positions[0] + (g * h * h * 100.0 * 101.0 / 2.0)) <= 1e-12);
+    CHECK(plain.outputs().joint_positions[0] == stated.outputs().joint_positions[0]);
+    const auto record = tier.tier_record();
+    CHECK(record->integrator == "generalized_alpha");
+    CHECK(record->rho_inf == 0.5);
+    CHECK(record->steps == 100);
+    CHECK(record->class_changes == 0);
+    CHECK(record->gravity_omega == 0.0);
+    CHECK(record->h == h);
+    CHECK(plain.tier_record()->integrator == "backward_euler");
+    CHECK(plain.tier_record()->rho_inf == 0.0);
+}
+
+TEST_CASE("native adapter: a tier the engine does not carry is refused at load by name", "[PHY-038][ENG-055]") {
+    const std::vector<std::pair<std::string, std::string>> cases{
+        {R"(, "integrator": "generalized_alpha", "rho_inf": 0.4)", "rho_inf"},
+        {R"(, "integrator": "backward_euler", "rho_inf": 0.5)", "rho_inf"},
+        {R"(, "rho_inf": 0.5)", "rho_inf"},
+        {R"(, "integrator": "trapezoidal")", "integrator"},
+        {R"(, "integrator": 2)", "integrator"},
+        {R"(, "integrator": "generalized_alpha", "rho_inf": "0.5")", "rho_inf"},
+    };
+    for (const auto& [keys, named] : cases) {
+        NativeAdapter adapter;
+        Doc doc = slider(1.0);
+        doc.tier = keys;
+        try {
+            load(adapter, doc);
+            FAIL("loaded: " + keys);
+        } catch (const mechsim::kernel::AdapterError& error) {
+            CHECK(std::string(error.what()).find(named) != std::string::npos);
+        }
     }
 }

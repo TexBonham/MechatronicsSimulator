@@ -3,13 +3,16 @@
 Usage: python3 tools/check_imports.py [--root ROOT] [paths...]
 
 Parses every .py file under the given paths (default: the repository) with ast and reports each import that crosses a
-boundary in RULES as ``path:line: message``. Exits 1 when any violation is found, 0 otherwise. Standard library only.
+boundary in RULES as ``path:line: message``; scans every C and C++ source and header for an ``#include`` that crosses
+a boundary in INCLUDE_RULES (the Renode client, ADR 0019 decision 5, CTL-017). Exits 1 when any violation is found, 0
+otherwise. Standard library only.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import re
 import sys
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
@@ -69,6 +72,35 @@ RULES: tuple[Rule, ...] = (
         reason="the mechsim package never depends on its test suite",
     ),
 )
+
+
+@dataclass(frozen=True)
+class IncludeRule:
+    """C and C++ headers, by file name, and where an ``#include`` of them may stand (prefixes as in ``Rule``)."""
+
+    headers: tuple[str, ...]
+    allowed_under: tuple[str, ...]
+    reason: str
+
+
+INCLUDE_RULES: tuple[IncludeRule, ...] = (
+    IncludeRule(
+        headers=("renode_api.h",),
+        allowed_under=(
+            "core/controller/renode/src/",
+            "core/controller/renode/third_party/external_control_client/",
+            "chips/",
+        ),
+        reason=(
+            "the Renode client stays inside the emulated runtime's sources, and a chip's standalone smoke client "
+            "(ADR 0019 decision 5, CTL-017)"
+        ),
+    ),
+)
+
+C_SUFFIXES: frozenset[str] = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"})
+
+INCLUDE_DIRECTIVE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
 
 SKIPPED_DIRS: frozenset[str] = frozenset({"build", "node_modules", "__pycache__"})
 
@@ -173,6 +205,20 @@ def check_source(source: str | bytes, location: str, rules: Sequence[Rule] = RUL
     return sorted(violations)
 
 
+def check_include_source(source: str, location: str, rules: Sequence[IncludeRule] = INCLUDE_RULES) -> list[Violation]:
+    """Each ``#include`` directive whose header's file name a rule names, outside the rule's allowed locations."""
+    violations: list[Violation] = []
+    for match in INCLUDE_DIRECTIVE.finditer(source):
+        header = match.group(1).strip()
+        name = header.rsplit("/", 1)[-1]
+        line = source.count("\n", 0, match.start()) + 1
+        for rule in rules:
+            if name in rule.headers and not location_matches(location, rule.allowed_under):
+                where = "allowed only under " + ", ".join(rule.allowed_under)
+                violations.append(Violation(location, line, f"include of '{header}' {where}: {rule.reason}"))
+    return violations
+
+
 def relative_location(path: Path, root: Path) -> str:
     resolved = path.resolve()
     try:
@@ -181,18 +227,22 @@ def relative_location(path: Path, root: Path) -> str:
         return resolved.as_posix()
 
 
-def iter_python_files(path: Path) -> Iterator[Path]:
+def iter_files(path: Path, suffixes: frozenset[str]) -> Iterator[Path]:
     if path.is_file():
-        if path.suffix == ".py":
+        if path.suffix in suffixes:
             yield path
         return
     for child in sorted(path.iterdir()):
         if child.is_dir():
             if child.name.startswith(".") or child.name in SKIPPED_DIRS:
                 continue
-            yield from iter_python_files(child)
-        elif child.suffix == ".py":
+            yield from iter_files(child, suffixes)
+        elif child.suffix in suffixes:
             yield child
+
+
+def iter_python_files(path: Path) -> Iterator[Path]:
+    yield from iter_files(path, frozenset({".py"}))
 
 
 def check_file(path: Path, root: Path, rules: Sequence[Rule] = RULES) -> list[Violation]:
@@ -204,7 +254,21 @@ def check_file(path: Path, root: Path, rules: Sequence[Rule] = RULES) -> list[Vi
     return check_source(source, location, rules)
 
 
-def check_paths(paths: Iterable[Path], root: Path, rules: Sequence[Rule] = RULES) -> list[Violation]:
+def check_include_file(path: Path, root: Path, rules: Sequence[IncludeRule] = INCLUDE_RULES) -> list[Violation]:
+    location = relative_location(path, root)
+    try:
+        source = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return [Violation(location, 0, f"cannot read file: {error.strerror}")]
+    return check_include_source(source, location, rules)
+
+
+def check_paths(
+    paths: Iterable[Path],
+    root: Path,
+    rules: Sequence[Rule] = RULES,
+    include_rules: Sequence[IncludeRule] = INCLUDE_RULES,
+) -> list[Violation]:
     violations: list[Violation] = []
     for path in paths:
         if not path.exists():
@@ -212,6 +276,8 @@ def check_paths(paths: Iterable[Path], root: Path, rules: Sequence[Rule] = RULES
             continue
         for file in iter_python_files(path):
             violations.extend(check_file(file, root, rules))
+        for file in iter_files(path, C_SUFFIXES):
+            violations.extend(check_include_file(file, root, include_rules))
     return sorted(violations)
 
 

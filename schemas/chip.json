@@ -1,5 +1,36 @@
 {
   "$defs": {
+    "BusPeripheral": {
+      "additionalProperties": false,
+      "description": "A bus peripheral instance of the chip and its clock limit (DES-052).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "i2c",
+            "spi"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "max_clock": {
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+          "title": "Max Clock",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "max_clock"
+      ],
+      "title": "BusPeripheral",
+      "type": "object"
+    },
     "ChipAdc": {
       "additionalProperties": false,
       "properties": {
@@ -34,7 +65,13 @@
               "adc_input",
               "pulse_output",
               "uart_rx",
-              "uart_tx"
+              "uart_tx",
+              "i2c_scl",
+              "i2c_sda",
+              "spi_sck",
+              "spi_mosi",
+              "spi_miso",
+              "spi_cs"
             ],
             "type": "string"
           },
@@ -46,6 +83,51 @@
           "pattern": "^[A-Z][A-Z0-9_]*$",
           "title": "Name",
           "type": "string"
+        },
+        "peripherals": {
+          "additionalProperties": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "propertyNames": {
+            "enum": [
+              "i2c_scl",
+              "i2c_sda",
+              "spi_sck",
+              "spi_mosi",
+              "spi_miso",
+              "spi_cs"
+            ]
+          },
+          "title": "Peripherals",
+          "type": "object"
+        },
+        "renode": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RenodeHandle"
+          },
+          "propertyNames": {
+            "enum": [
+              "digital_input",
+              "digital_output",
+              "counter_input",
+              "adc_input",
+              "pulse_output",
+              "uart_rx",
+              "uart_tx",
+              "i2c_scl",
+              "i2c_sda",
+              "spi_sck",
+              "spi_mosi",
+              "spi_miso",
+              "spi_cs"
+            ]
+          },
+          "title": "Renode",
+          "type": "object"
         }
       },
       "required": [
@@ -53,6 +135,35 @@
         "modes"
       ],
       "title": "ChipPin",
+      "type": "object"
+    },
+    "RenodeHandle": {
+      "additionalProperties": false,
+      "description": "What the emulated-mode runtime addresses for one pin and mode (ADR 0019 decision 3): the Renode peripheral\n(a GPIO port, an ADC, the encoder timer, a USART) and its index (the GPIO line, the ADC channel, the timer's\ninput line, 0 for A and 1 for B); a USART needs no index.",
+      "properties": {
+        "index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Index"
+        },
+        "peripheral": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "Peripheral",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peripheral"
+      ],
+      "title": "RenodeHandle",
       "type": "object"
     }
   },
@@ -68,6 +179,13 @@
       "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
       "title": "Brownout Threshold",
       "type": "string"
+    },
+    "bus_peripherals": {
+      "items": {
+        "$ref": "#/$defs/BusPeripheral"
+      },
+      "title": "Bus Peripherals",
+      "type": "array"
     },
     "core_voltage": {
       "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
@@ -114,6 +232,19 @@
       "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
       "title": "Platform Description",
       "type": "string"
+    },
+    "platform_overlay": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Platform Overlay"
     },
     "status": {
       "enum": [

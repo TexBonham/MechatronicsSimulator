@@ -50,9 +50,8 @@ from mechsim.integrity.tier1 import (
 from mechsim.library.registry import Registry, default_registry
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.native.prepare import prepare_model as prepare_native_model
-from mechsim.physics.native.translate import StartStateError as NativeStartStateError
-from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
 from mechsim.physics.native.translate import (
+    Scheme,
     carried_member_lines,
     carried_validity_lines,
     driven_mode_lines,
@@ -60,7 +59,10 @@ from mechsim.physics.native.translate import (
     member_node_names,
     static_start_lines,
     steps_before,
+    tier_lines,
 )
+from mechsim.physics.native.translate import StartStateError as NativeStartStateError
+from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
 from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
@@ -111,6 +113,7 @@ from mechsim.testing.core_wiring import (
     RunnerState,
     WiringError,
     controller_party,
+    emulated_refusals,
     event_axes,
     operator_message,
     power_on_state,
@@ -563,8 +566,10 @@ class CoreDriver:
         firmware = self._build is not None and self._build.design.firmware is not None
         if not firmware and (config.control_rate is not None or config.controller_mode is not None):
             raise DriverError("this build has no controller; the run configuration names one")
-        if firmware and config.controller_mode != "native":
-            raise DriverError(f"controller mode {config.controller_mode!r}: milestone 1 runs native only")
+        if firmware and config.controller_mode not in ("native", "emulated"):
+            raise DriverError(f"controller mode {config.controller_mode!r}: native or emulated")
+        if firmware and config.controller_mode == "emulated" and config.renode is None:
+            raise DriverError("emulated mode needs the run configuration's controller.renode settings")
         if config.base_rate != config.physics_rate:
             raise DriverError(
                 f"base rate {config.base_rate} Hz must equal the physics rate {config.physics_rate} Hz (milestone 1 "
@@ -682,8 +687,16 @@ class CoreDriver:
         tier1: Tier1Setup | None = None
         springs: tuple[int, ...] | None = None
         prepared_native = prepare_native_model(
-            model, self._starts, step, payloads, config.physics_substeps, static_start=config.physics_static_start
+            model,
+            self._starts,
+            step,
+            payloads,
+            config.physics_substeps,
+            static_start=config.physics_static_start,
+            integrator=config.physics_integrator,
+            rho_inf=config.physics_rho_inf,
         )
+        scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
@@ -722,6 +735,7 @@ class CoreDriver:
         efficiency_record = adapter.efficiency_damping_record()
         carried_record = adapter.carried_record()
         static_record = adapter.static_start_record()
+        tier_record = adapter.tier_record()
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
@@ -758,7 +772,9 @@ class CoreDriver:
         bodies = (*(body.name for body in model.bodies), *member_node_names(model))
         if decay_record is not None:
             decays = [(int(joint), float(decay)) for joint, decay in decay_record.values()]
-            self.approximations = (*self.approximations, *driven_mode_lines(model, decays))
+            self.approximations = (*self.approximations, *driven_mode_lines(model, decays, scheme))
+        if tier_record is not None:
+            self.approximations = (*self.approximations, *tier_lines(tier_record.values()))
         if efficiency_record is not None:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
@@ -1016,6 +1032,7 @@ class CoreDriver:
                 self._case_payload(),
                 self._registry,
                 config.signals_slow_path,
+                config.controller_mode == "emulated",
             )
             self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
@@ -1042,7 +1059,13 @@ class CoreDriver:
             if build.design.firmware is not None:
                 if config.control_rate is None:
                     raise DriverError("a firmware design needs a control rate")
-                controller = controller_party(build, config.control_rate, work_directory())
+                renode = None
+                if config.controller_mode == "emulated":
+                    refusals = emulated_refusals(build, self._faults)
+                    if refusals:
+                        raise WiringError("\n".join(refusals))
+                    renode = config.renode
+                controller = controller_party(build, config.control_rate, work_directory(), renode, config.seed)
                 for fault in self._freezes:
                     if fault.end_tick is None:
                         raise WiringError("fault 'controller_freeze': needs a window")
@@ -1208,6 +1231,8 @@ class RecordArchiver:
             physics_adapter=metadata.physics_adapter,
             physics_static_start=metadata.physics_static_start,
             signals_slow_path=metadata.signals_slow_path,
+            physics_integrator=metadata.physics_integrator,
+            physics_rho_inf=metadata.physics_rho_inf,
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"

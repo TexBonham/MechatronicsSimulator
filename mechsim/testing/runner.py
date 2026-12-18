@@ -63,6 +63,7 @@ from mechsim.testing.driver import (
     IntegrityResults,
     MaterialOverridesRecord,
     MemberSection,
+    RenodeRunSettings,
     RunConfig,
     RunMetadata,
     RunReport,
@@ -105,6 +106,9 @@ FAULT_OWNERS: dict[str, FaultOwner] = {
     "slip": "physics",
     "payload_change": "physics",
     "controller_freeze": "controller",
+    "bus_nack": "signals",
+    "bus_stuck": "signals",
+    "bus_corrupt": "signals",
 }
 _SAFE = re.compile(r"[^A-Za-z0-9_.\-]+")
 
@@ -490,6 +494,24 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         physics_substeps=case.physics.substeps,
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
+        physics_integrator=case.physics.integrator,
+        physics_rho_inf=case.physics.tier_rho_inf(),
+        renode=_renode_settings(case),
+    )
+
+
+def _renode_settings(case: Case) -> RenodeRunSettings | None:
+    if case.controller_mode != "emulated":
+        return None
+    renode = case.controller.renode
+    return RenodeRunSettings(
+        path=renode.path,
+        quantum=renode.quantum,
+        startup_limit=renode.startup_limit,
+        connect_timeout=renode.connect_timeout,
+        run_for_timeout=renode.run_for_timeout,
+        reply_timeout=renode.reply_timeout,
+        callback_timeout=renode.callback_timeout,
     )
 
 
@@ -563,6 +585,8 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
                 parameters.append(("fraction", _si(fault.fraction, f"{path}.fraction")))
             elif fault.kind == "motor_stall":
                 parameters.append(("available_torque", _si(fault.available_torque, f"{path}.available_torque")))
+            elif fault.kind == "bus_corrupt":
+                parameters.append(("fraction", _si(fault.fraction, f"{path}.fraction")))
         faults.append(
             ScheduledFault(FAULT_OWNERS[fault.kind], fault.kind, target, start_tick, end_tick, tuple(parameters))
         )
@@ -803,6 +827,8 @@ def run_case(
         physics_adapter=adapter,
         physics_static_start=case.physics.static_start,
         signals_slow_path=tuple(case.signals.slow_path),
+        physics_integrator=case.physics.integrator,
+        physics_rho_inf=case.physics.tier_rho_inf(),
     )
     archive: Path | None = None
     identity: RunIdentity | None = None

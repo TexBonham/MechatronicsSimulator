@@ -65,9 +65,9 @@ StepConfig tier_config(double h = StepConfig::default_step_s) {
 
 // One body on a prismatic joint along x with a joint spring (rest 0), no gravity: u'' + (k / m) u = 0, plus an
 // optional gravity along -x.
-MultibodyModel oscillator(double mass, double stiffness, double gravity) {
+MultibodyModel oscillator(double mass, double stiffness, double g_along) {
     MultibodyModel model;
-    model.gravity = Eigen::Vector3d(-gravity, 0.0, 0.0);
+    model.gravity = Eigen::Vector3d(-g_along, 0.0, 0.0);
     Body body;
     body.name = "mass";
     body.joint.type = JointType::Prismatic;
@@ -122,27 +122,9 @@ void expect_configuration_refusal(const MultibodyProvider& provider, const std::
     } catch (const InvalidConfigError& error) {
         CAPTURE(error.cause());
         CHECK(error.cause().find(element) != std::string::npos);
-        CHECK(error.cause().find("E12b") != std::string::npos);
+        CHECK(error.cause().find("ADR 0017 Consequences") != std::string::npos);
         CHECK(error.time() == 0.0);
     }
-}
-
-void expect_refusal(MultibodyProvider& provider, const std::string& element) {
-    GeneralizedAlpha integrator(tier_config());
-    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
-    const State before = state;
-    try {
-        provider.step(integrator, state);
-        FAIL("no InvalidConfigError for " << element);
-    } catch (const InvalidConfigError& error) {
-        CAPTURE(error.cause());
-        CHECK(error.cause().find(element) != std::string::npos);
-        CHECK(error.cause().find("E12b") != std::string::npos);
-        CHECK(error.time() == 0.0);
-    }
-    CHECK(state.q == before.q);
-    CHECK(state.v == before.v);
-    CHECK_THROWS_AS(mechsim::engine::require_smooth_tier(provider, 0.0), InvalidConfigError);
 }
 
 std::uint64_t mix(std::uint64_t hash, const Eigen::VectorXd& x) {
@@ -243,27 +225,34 @@ TEST_CASE("generalized_alpha: the scheme fields are refused by name when inconsi
     CHECK_THROWS_AS(GeneralizedAlpha(bad_step), InvalidConfigError);
 }
 
-TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by name until E12b", "[ENG-055]") {
-    SECTION("contact pair") {
+TEST_CASE("generalized_alpha: the tier carries contact, limits, the lock row and friction; the rest is refused by name",
+          "[ENG-055]") {
+    // Brief M4-E12b lifts the refusals of contact pairs, joint limits, the screw lock row and joint friction (the
+    // coupled solve, test_generalized_alpha_unilateral.cpp); brief E12b2 those of drag and ropes (Parts A, B), of
+    // efficiency below one (Part C, test_generalized_alpha_losses.cpp) and of carried joints on a member whose parent
+    // is fixed (Part D, test_generalized_alpha_carried.cpp); a carried joint on a moving parent stays refused by name
+    // (its lagged load grows the coupled modes on the tier, multibody_provider.cpp above carried_parent_fixed).
+    SECTION("contact pair, joint limit and joint friction are carried") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d(0.0, 0.0, -standard_gravity);
         model.bodies.push_back(mechsim::engine::test::free_body(
             "ball", 1.0, mechsim::engine::test::solid_sphere_inertia(1.0, 0.05)));
-        MultibodyProvider provider(model);
+        MultibodyProvider ball(model);
         ContactModel contacts;
-        mechsim::engine::Geometry ball = mechsim::engine::test::geometry("sphere", 0);
-        ball.radius = 0.05;
-        contacts.geometries = {ball, mechsim::engine::test::floor_plane()};
-        provider.set_contact_model(contacts);
-        expect_refusal(provider, "contact pair of geometry 0 (body 0) and geometry 1 (body -1)");
+        mechsim::engine::Geometry sphere = mechsim::engine::test::geometry("sphere", 0);
+        sphere.radius = 0.05;
+        contacts.geometries = {sphere, mechsim::engine::test::floor_plane()};
+        ball.set_contact_model(contacts);
+        CHECK(ball.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), ball));
+        MultibodyModel limited = oscillator(1.0, 100.0, 0.0);
+        limited.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
+        limited.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, 0.5);
+        const MultibodyProvider joint(limited);
+        CHECK(joint.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), joint));
     }
-    SECTION("joint limit") {
-        MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-        model.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "joint limit (lower) of body 0: mass");
-    }
-    SECTION("screw lock row and efficiency below one") {
+    SECTION("screw lock row and efficiency below one carried (brief M4-E12b2 Part C)") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d::Zero();
         Body shaft;
@@ -286,12 +275,11 @@ TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by 
         screw.back_efficiency = 0.3;
         screw.self_locking = true;
         model.transmissions.push_back(screw);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "self-locking lock row of transmission 0");
-        CHECK(provider.unilateral_elements().size() == 2);
-        CHECK(provider.unilateral_elements()[1].find("efficiency loss of transmission 0") != std::string::npos);
+        const MultibodyProvider provider(model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
     }
-    SECTION("transmission efficiency below one") {
+    SECTION("transmission efficiency below one carried (brief M4-E12b2 Part C)") {
         MultibodyModel model;
         model.gravity = Eigen::Vector3d::Zero();
         Body shaft;
@@ -311,55 +299,93 @@ TEST_CASE("generalized_alpha: each unilateral element on the tier is refused by 
         belt.ratio = 0.01;
         belt.efficiency = 0.9;
         model.transmissions.push_back(belt);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "efficiency loss of transmission 0 (efficiency below one)");
+        const MultibodyProvider provider(model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
         model.transmissions[0].efficiency = 1.0;
         model.transmissions[0].back_efficiency = 0.95;
-        MultibodyProvider back(model);
-        expect_refusal(back, "efficiency loss of transmission 0");
-        model.transmissions[0].back_efficiency = 1.0;
-        const MultibodyProvider lossless(model);
-        CHECK(lossless.unilateral_elements().empty());
+        const MultibodyProvider back(model);
+        CHECK(back.unilateral_elements().empty());
     }
-    SECTION("rope") {
-        const mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
-        MultibodyProvider provider(rope.model);
-        expect_refusal(provider, "rope 0");
+    SECTION("rope and its drag are carried (brief M4-E12b2)") {
+        mechsim::engine::test::RopePendulum rope = mechsim::engine::test::rope_pendulum(2, 1.0, 0.01, 0.1, 0.0);
+        const MultibodyProvider provider(rope.model);
+        CHECK(provider.unilateral_elements().empty());
+        CHECK_NOTHROW(make_integrator(tier_config(), provider));
+        rope.model.air_density = 1.2;
+        rope.model.ropes[0].drag_coefficient = 1.2;
+        rope.model.ropes[0].diameter = 0.01;
+        const MultibodyProvider dragged(rope.model);
+        CHECK(dragged.unilateral_elements().empty());
     }
-    SECTION("carried joint (ENG-052: lag and momentum form not re-derived for the tier)") {
-        const mechsim::engine::test::CarriedRig rig =
-            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, true);
-        const MultibodyProvider provider(rig.model);
-        const std::string name = "carried joint of member 0 (body " + std::to_string(rig.carriage) + ": ";
+    SECTION("carried joint: carried on a fixed parent, refused on a moving one (brief M4-E12b2 Part D)") {
+        for (const mechsim::engine::test::ParentKind kind :
+             {mechsim::engine::test::ParentKind::World, mechsim::engine::test::ParentKind::Fixed}) {
+            const mechsim::engine::test::CarriedRig rig =
+                mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, true, kind);
+            const MultibodyProvider provider(rig.model);
+            CHECK(provider.unilateral_elements().empty());
+            CHECK_NOTHROW(make_integrator(tier_config(), provider));
+        }
+        const mechsim::engine::test::CarriedRig sliding = mechsim::engine::test::carried_rig(
+            BeamEnds::Cantilever, 8, 1.0, 0.5, true, mechsim::engine::test::ParentKind::Sliding);
+        const MultibodyProvider provider(sliding.model);
+        const std::string name = "carried joint of member 0 (body " + std::to_string(sliding.carriage) + ": ";
         expect_configuration_refusal(provider, name);
-        const mechsim::engine::test::CarriedRig plain =
-            mechsim::engine::test::carried_rig(BeamEnds::Cantilever, 8, 1.0, 0.5, false);
-        const MultibodyProvider uncarried(plain.model);
-        CHECK(uncarried.unilateral_elements().empty());
-    }
-    SECTION("joint friction (stick-slip at the slip speed)") {
-        MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-        model.bodies[0].joint.friction = Eigen::VectorXd::Constant(1, 0.5);
-        MultibodyProvider provider(model);
-        expect_refusal(provider, "joint friction of body 0: mass");
-        expect_configuration_refusal(provider, "joint friction of body 0: mass");
-        model.bodies[0].joint.friction = Eigen::VectorXd::Zero(1);
-        const MultibodyProvider frictionless(model);
-        CHECK(frictionless.unilateral_elements().empty());
+        CHECK(provider.unilateral_elements().size() == 1);
+        CHECK(provider.unilateral_elements().front().find("parent moves") != std::string::npos);
     }
 }
+
+namespace {
+
+// One coordinate of unit mass, no force, naming one element the tier does not carry (the refusal machinery once the
+// engine's own elements are all carried, brief M4-E12b2).
+class RefusedProvider final : public mechsim::engine::DynamicsProvider {
+public:
+    [[nodiscard]] Eigen::Index position_size() const override { return 1; }
+    [[nodiscard]] Eigen::Index velocity_size() const override { return 1; }
+    void evaluate(double /*t*/, const Eigen::VectorXd& /*q*/, const Eigen::VectorXd& /*v*/,
+                  mechsim::engine::DynamicsTerms& terms) const override {
+        terms.mass = Eigen::MatrixXd::Identity(1, 1);
+        terms.bias = Eigen::VectorXd::Zero(1);
+        terms.force = Eigen::VectorXd::Zero(1);
+        terms.stiffness = Eigen::MatrixXd::Zero(1, 1);
+        terms.damping = Eigen::MatrixXd::Zero(1, 1);
+    }
+    [[nodiscard]] Eigen::VectorXd integrate_positions(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                                      double step) const override {
+        return q + step * v;
+    }
+    [[nodiscard]] std::vector<std::string> unilateral_elements() const override { return {"mock element"}; }
+};
+
+}  // namespace
 
 TEST_CASE("generalized_alpha: the configuration path with the model refuses an element there; the default tier takes it",
           "[ENG-055]") {
     // Finding 4b of brief M4-E12a2: an element the model holds at configuration is refused by
-    // make_integrator(config, provider) before any step; one that appears mid-run (a rope's model change) is
-    // refused by the step's own check, as before (the section "rope" above).
-    MultibodyModel model = oscillator(1.0, 100.0, 0.0);
-    model.bodies[0].joint.lower = Eigen::VectorXd::Constant(1, -0.1);
-    const MultibodyProvider limited(model);
-    expect_configuration_refusal(limited, "joint limit (lower) of body 0: mass");
-    const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, limited);
+    // make_integrator(config, provider) before any step; one that appears mid-run is refused by the step's own
+    // check, the state unchanged. The engine's own elements are all carried after brief M4-E12b2, so a provider
+    // naming one stands in for them.
+    const RefusedProvider refused;
+    try {
+        static_cast<void>(make_integrator(tier_config(), refused));
+        FAIL("no InvalidConfigError at configuration");
+    } catch (const InvalidConfigError& error) {
+        CHECK(error.cause().find("mock element") != std::string::npos);
+        CHECK(error.cause().find("ADR 0017 Consequences") != std::string::npos);
+        CHECK(error.time() == 0.0);
+    }
+    const std::unique_ptr<Integrator> euler = make_integrator(StepConfig{}, refused);
     CHECK(dynamic_cast<SemiImplicitEuler*>(euler.get()) != nullptr);
+    GeneralizedAlpha stepped(tier_config());
+    State state{Eigen::VectorXd::Constant(1, 0.25), Eigen::VectorXd::Constant(1, 1.0), 0.5};
+    const State before = state;
+    CHECK_THROWS_AS(stepped.step(refused, state), InvalidConfigError);
+    CHECK(state.q == before.q);
+    CHECK(state.v == before.v);
+    CHECK(state.t == before.t);
     const MultibodyProvider smooth(oscillator(1.0, 100.0, 0.0));
     const std::unique_ptr<Integrator> tier = make_integrator(tier_config(), smooth);
     CHECK(dynamic_cast<GeneralizedAlpha*>(tier.get()) != nullptr);
@@ -738,4 +764,51 @@ TEST_CASE("generalized_alpha: backward Euler through the configuration path is b
         const std::uint64_t hash = identical_runs(a, b, direct, *configured, State{q, v, 0.0});
         WARN("ENG-055 bit identity, contact: state-stream hash " << hash);
     }
+}
+
+TEST_CASE("generalized_alpha: the gravity mode of the bias line is sqrt((g / L) cos theta) on a point pendulum",
+          "[ENG-055]") {
+    // A point mass m at L on a revolute joint about z under gravity -y: the generalized gravity force at angle theta
+    // is g(theta) = -m g L sin(theta), so K_g = -dg/dtheta = m g L cos(theta) and H = m L^2 (the bob's inertia about
+    // its com 1e-12 kg m^2 adds 1e-12 relative): omega_b^2 = (g / L) cos(theta). The central difference over +-1e-6
+    // errs by (1e-6)^2 / 6 relative and its rounding by about 1e-16 m g L / 1e-6: both far below the 1e-6 asserted.
+    // A free body under gravity alone has no gravity mode: the force is constant in the body's position and its
+    // angular rows vanish (H^-1 g has no angular part at any pose), so omega_b^2 is 0 to the differences' rounding,
+    // asserted below 1e-6 g / (1 m).
+    const double g = standard_gravity;
+    for (const double length : {0.5, 2.0}) {
+        for (const double theta : {0.0, 0.4, 1.2}) {
+            MultibodyModel model;
+            model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+            Body bob;
+            bob.name = "bob";
+            bob.joint.type = JointType::Revolute;
+            bob.joint.axis = Eigen::Vector3d::UnitZ();
+            bob.mass = 1.5;
+            bob.com = Eigen::Vector3d(0.0, -length, 0.0);
+            bob.inertia = 1e-12 * Eigen::Matrix3d::Identity();
+            model.bodies.push_back(bob);
+            const MultibodyProvider provider(model);
+            const double omega = provider.gravity_mode_frequency(Eigen::VectorXd::Constant(1, theta));
+            const double expected = (g / length) * std::cos(theta);
+            CHECK(std::abs((omega * omega) / expected - 1.0) <= 1e-6);
+        }
+    }
+    MultibodyModel free_model;
+    free_model.gravity = Eigen::Vector3d(0.0, -g, 0.0);
+    Body body;
+    body.name = "free";
+    body.joint.type = JointType::Free;
+    body.mass = 2.0;
+    body.com = Eigen::Vector3d(0.1, 0.0, 0.05);
+    body.inertia = Eigen::Vector3d(1e-2, 2e-2, 3e-2).asDiagonal();
+    free_model.bodies.push_back(body);
+    const MultibodyProvider free_provider(free_model);
+    const Eigen::VectorXd q = free_provider.neutral_positions();
+    const double omega = free_provider.gravity_mode_frequency(q);
+    CHECK(omega * omega <= 1e-6 * g);
+    MultibodyModel still = free_model;
+    still.gravity = Eigen::Vector3d::Zero();
+    CHECK(MultibodyProvider(still).gravity_mode_frequency(q) == 0.0);
+    CHECK_THROWS_AS(free_provider.gravity_mode_frequency(Eigen::VectorXd::Zero(1)), mechsim::engine::InvalidModelError);
 }

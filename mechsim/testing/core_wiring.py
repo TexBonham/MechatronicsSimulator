@@ -40,6 +40,9 @@ import contextlib
 import errno
 import hashlib
 import math
+import os
+import platform
+import subprocess
 import sys
 import tempfile
 import time
@@ -51,13 +54,20 @@ from typing import Any
 
 from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
-from mechsim.builder.result import InstanceWiring
-from mechsim.design.chip import Chip, shipped_chips
+from mechsim.builder.result import InstanceWiring, WiringTable
+from mechsim.design.chip import CHIPS_DIR, Chip, shipped_chips
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import Registry, default_registry
-from mechsim.library.schema import ComponentType
+from mechsim.library.schema import (
+    CatalogPart,
+    ComponentType,
+    ConstantRegister,
+    ControlRegister,
+    DataRegister,
+    StatusRegister,
+)
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
-from mechsim.testing.driver import FAULT_KIND, ScheduledCommand, ScheduledFault
+from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT
 from mechsim.textfiles import write_fresh
@@ -96,7 +106,15 @@ SENSOR_FAULTS: dict[str, Any] = {
     "motor_stall": core.FailureMode.stall,
 }
 LAYER_FAULTS: dict[str, Any] = {**SENSOR_FAULTS, "power_loss": core.FailureMode.power_loss}
-WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, "estop_press")
+# Bus faults (SIG-041): bus_stuck on a bound bus by name, bus_nack and bus_corrupt on a bus-bound component.
+BUS_FAULTS: dict[str, Any] = {
+    "bus_nack": core.FailureMode.bus_nack,
+    "bus_stuck": core.FailureMode.bus_stuck,
+    "bus_corrupt": core.FailureMode.bus_corrupt,
+}
+WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, *BUS_FAULTS, "estop_press")
+# The native frame channel's selections, its words 24-bit two's complement (ADR 0018 "HX711 representation").
+FRAME_SELECTIONS = (25, 26, 27)
 DRIVER_TO_MOTOR = ("full_steps", "direction", "enabled", "supply")
 RAIL_INPUTS = {"step_dir_driver": "vmot", "brake": "vcc"}
 TYPE_STAGES: dict[str, Any] = {"brake": core.Stage.actuator}
@@ -114,6 +132,7 @@ UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
 _LIBRARIES: dict[tuple[str, int, str], str] = {}
+_TARGET_IMAGES: dict[tuple[str | int, ...], str] = {}
 
 
 # ===== Errors and runner state ==============================================
@@ -409,8 +428,10 @@ def component_parameters(
     payloads: Sequence[str] = (),
     chip: Chip | None = None,
     case_payload: str | None = None,
+    registry: Registry | None = None,
 ) -> dict[str, Any]:
     """The `make_signal_component` parameters of one instance from its part values and placement (BLD-035);
+    `registry` gives a serial IMU's part its rate tables (the device's ODR sets its noise bandwidth, SIG-045);
     `payloads` are the model's welded payload bodies in body order, `chip` the design's chip (ADC of an
     amplifier), `case_payload` the name of the run's payload body if the case attaches one. A load cell whose target
     does not resolve reads zero only when the run has no payload at all (BLD-036); with one, it is a WiringError
@@ -461,19 +482,23 @@ def component_parameters(
             raise WiringError(f"load cell '{instance.name}': senses unknown joint '{senses.joint}'")
         cell["joint"] = places[senses.joint].body
         return cell
-    if instance.type == "imu":
+    if instance.type == "serial_imu":
         senses = instance.senses
         names = [body.name for body in model.bodies]
         if senses is None or senses.body is None or senses.body not in names:
-            raise WiringError(f"imu '{instance.name}': senses no body of the model (DES-043)")
+            raise WiringError(f"serial imu '{instance.name}': senses no body of the model (DES-043)")
         found: dict[str, Any] = {
             "body": names.index(senses.body),
             "gravity": tuple(float(value) for value in model.gravity),
         }
-        for name in ("accel_range", "gyro_range", "resolution", "gyro_resolution", "gyro_noise"):
+        for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay"):
             if name in values:
                 found[name] = values[name]
-        _fidelity(values, found)
+        offsets = tuple(float(values.get(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
+        if any(offset != 0.0 for offset in offsets):
+            found["gyro_offset"] = offsets
+        if registry is not None and registry.has_part(instance.part):
+            found.update(_imu_rate_tables(instance.name, registry.part(instance.part)))
         return found
     if instance.type == "load_cell_amplifier":
         if chip is None:
@@ -494,6 +519,7 @@ def component_parameters(
             raise WiringError(f"sensor '{instance.name}': senses unknown joint '{senses.joint}'")
         place = places[senses.joint]
         params: dict[str, Any] = {"coordinate": _coordinate(place, instance.name)}
+        _fidelity(values, params)
         if instance.type == "limit_switch":
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
@@ -552,7 +578,7 @@ def _injection(fault: ScheduledFault, base_rate: Fraction) -> Any:
     if fault.end_tick is None:
         raise WiringError(f"fault '{fault.kind}': needs a window")
     injection = core.FailureInjection()
-    injection.mode = LAYER_FAULTS[fault.kind]
+    injection.mode = {**LAYER_FAULTS, **BUS_FAULTS}[fault.kind]
     injection.start = _ticks(fault.start_tick)
     injection.end = _ticks(fault.end_tick)
     parameters = dict(fault.parameters)
@@ -565,7 +591,138 @@ def _injection(fault: ScheduledFault, base_rate: Fraction) -> Any:
         injection.forced_level = level
     if fault.kind == "motor_stall":
         injection.fraction = float(parameters["available_torque"])
+    if fault.kind == "bus_corrupt":
+        injection.fraction = float(parameters["fraction"])
     return injection
+
+
+# ===== Buses and frame devices ==============================================
+def _imu_rate_tables(name: str, part: CatalogPart) -> dict[str, str]:
+    """The rate tables that gate a serial IMU's accelerometer and gyroscope outputs, from its part's data registers."""
+    tables: dict[str, str] = {}
+    device = part.serial_device
+    if device is not None:
+        for register in device.registers:
+            if isinstance(register, DataRegister) and register.output in ("accel_x", "gyro_x"):
+                tables[register.output.replace("_x", "_rate")] = register.rate
+    if set(tables) != {"accel_rate", "gyro_rate"}:
+        raise WiringError(f"serial imu '{name}': part '{part.name}' has no data registers for accel_x and gyro_x")
+    return tables
+
+
+def serial_device_data(part: CatalogPart) -> dict[str, Any]:
+    """A part's `serial_device` as the plain dict `core.serial_device_map` reads: registers, rates in millihertz,
+    scales in SI per LSB (`CatalogPart.serial_scales`), write policy and SPI access (SIG-044, ruling 8)."""
+    device = part.serial_device
+    if device is None:
+        raise WiringError(f"part '{part.name}' has no serial_device, so it cannot sit on a bus")
+    registers: list[dict[str, Any]] = []
+    for register in device.registers:
+        entry: dict[str, Any] = {
+            "name": register.name,
+            "address": register.address,
+            "width": register.width,
+            "little_endian": register.byte_order == "little",
+            "signed": register.signed,
+            "kind": register.kind,
+            "value": 0,
+            "fields": [],
+            "ready_bits": [],
+            "output": "",
+            "rate": "",
+            "scale": "",
+        }
+        if isinstance(register, ConstantRegister):
+            entry["value"] = register.value
+        else:
+            entry["value"] = register.reset
+        if isinstance(register, ControlRegister):
+            entry["fields"] = [(item.name, item.low_bit, item.bits) for item in register.fields]
+        if isinstance(register, StatusRegister):
+            entry["ready_bits"] = [(item.bit, item.rate) for item in register.ready_bits]
+        if isinstance(register, DataRegister):
+            entry.update(output=register.output, rate=register.rate, scale=register.scale)
+        registers.append(entry)
+    rates = [
+        {
+            "name": table.name,
+            "register": table.field.split(".")[0],
+            "field": table.field.split(".")[1],
+            "power_down": table.power_down,
+            "codes": [(item.code, round(float(item.rate) * 1000)) for item in table.codes],
+        }
+        for table in device.rates
+    ]
+    scales = [
+        {
+            "name": table.name,
+            "register": table.field.split(".")[0],
+            "field": table.field.split(".")[1],
+            "codes": sorted(part.serial_scales[table.name].items()),
+        }
+        for table in device.scales
+    ]
+    spi: dict[str, int] | None = None
+    if device.spi is not None:
+        spi = {"read_bit": device.spi.read_bit, "read_level": device.spi.read_level}
+    return {"write_policy": device.write_policy, "spi": spi, "registers": registers, "rates": rates, "scales": scales}
+
+
+def _device_rail(instance: InstanceWiring) -> str:
+    if len(instance.rails) == 0:
+        return ""
+    return instance.rails[0]
+
+
+def bus_bindings(
+    wiring: WiringTable, instances: Mapping[str, InstanceWiring], registry: Registry, table: Any
+) -> tuple[list[Any], list[Any]]:
+    """The design's buses and frame devices into the pin table (SIG-040, SIG-043), with each bus device's register map
+    and each frame device's part data; a device is powered from its component's first rail (ADR 0018)."""
+    serial: list[Any] = []
+    frames: list[Any] = []
+    for bus in wiring.buses:
+        binding = core.BusBinding()
+        binding.name = bus.name
+        binding.kind = getattr(core.BusKind, bus.kind)
+        binding.index = bus.index
+        binding.clock_hz = round(bus.clock)
+        binding.pins = [core.BusPin(pin.pin, getattr(core.PeripheralMode, pin.mode)) for pin in bus.pins]
+        binding.devices = [core.BusDevice(device.component, device.address) for device in bus.devices]
+        table.add_bus(binding)
+        for device in bus.devices:
+            instance = instances[device.component]
+            data = serial_device_data(registry.part(instance.part))
+            serial.append(core.SerialDeviceSpec(device.component, core.serial_device_map(data), _device_rail(instance)))
+    for frame in wiring.frame_devices:
+        instance = instances[frame.component]
+        part = registry.part(instance.part)
+        facet = part.frame_device
+        if facet is None or facet.word_bits != 24 or not facet.signed:
+            raise WiringError(f"frame device '{frame.component}': the native frame channel carries 24-bit signed words")
+        by_pulses = {item.pulses: item for item in facet.selections}
+        if set(by_pulses) != set(FRAME_SELECTIONS):
+            raise WiringError(f"frame device '{frame.component}': selections must be 25, 26 and 27 pulses")
+        rate = Fraction(frame.data_rate).limit_denominator(1_000_000)
+        binding = core.FrameBinding()
+        binding.component = frame.component
+        binding.channel = frame.channel
+        binding.rate_num = rate.numerator
+        binding.rate_den = rate.denominator
+        binding.clock_pin = frame.clock_pin
+        binding.data_pin = frame.data_pin
+        table.add_frame(binding)
+        spec = core.FrameDeviceSpec()
+        spec.component = frame.component
+        spec.part = instance.part
+        spec.avdd = float(instance.parameters["supply_voltage"])
+        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_SELECTIONS]
+        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_SELECTIONS]
+        spec.power_up_selection = facet.power_up_selection
+        spec.settling_conversions = facet.settling_conversions
+        spec.rail = _device_rail(instance)
+        frames.append(spec)
+    return serial, frames
 
 
 # ===== Assembly =============================================================
@@ -792,8 +949,212 @@ def _rail_voltage(build: CoreBuild) -> float:
     raise WiringError("the controller rail has no supply")
 
 
-def controller_party(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> Any:
-    runtime = native_runtime(build, control_rate, work_dir)
+# Emulated mode (ADR 0019): the overlay's I2C target and HX711 source by their names in the chip's overlay, the
+# platform's stock i2c1 sensors the start-up script removes (chips/stm32h7/README.md), the H7 board layer's defines.
+RENODE_I2C_TARGET = "mechsimI2CTarget"
+RENODE_FRAME_SOURCE = "mechsimHx711"
+RENODE_STOCK_I2C1 = ("veml7700", "iis2mdc", "tmp108", "lps25hb", "lsm6dso")
+RENODE_LOCK = ROOT / "tools" / "renode.lock"
+FIRMWARE_TARGET_PRESET = "stm32h7"
+UNREFUSED_EMULATED_MODES = {
+    "digital_input",
+    "digital_output",
+    "pulse_output",
+    "counter_input",
+    "adc_input",
+    "uart_tx",
+    "uart_rx",
+    "i2c_scl",
+    "i2c_sda",
+}
+
+
+def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
+    """What emulated mode refuses by name at milestone 4 (ADR 0019 decision 3, CTL-009): duty-cycle PWM, CAN and SPI
+    bindings, devices on a bus other than the chip's one I2C bus, more than one frame channel, and `bus_stuck` or
+    `bus_corrupt` windows."""
+    problems: list[str] = []
+    if build.chip is None:
+        return ["emulated mode: the design binds no chip"]
+    for binding in build.chip.bindings:
+        if binding.mode not in UNREFUSED_EMULATED_MODES:
+            problems.append(
+                f"emulated mode: {binding.signal} on {binding.pin} in mode {binding.mode} is not served "
+                "(duty-cycle PWM, CAN and SPI are refused by name, ADR 0019 decision 3)"
+            )
+    for bus in build.wiring.buses:
+        if bus.kind != "i2c":
+            problems.append(f"emulated mode: bus {bus.name!r} is {bus.kind}; the overlay serves I2C only")
+    buses = {bus.index for bus in build.wiring.buses}
+    if len(buses) > 1:
+        problems.append(f"emulated mode: devices on buses {sorted(buses)}; the overlay's I2C target serves one bus")
+    if len(build.wiring.frame_devices) > 1:
+        problems.append(f"emulated mode: {len(build.wiring.frame_devices)} frame channels; the overlay serves one")
+    for fault in faults:
+        if fault.kind in ("bus_stuck", "bus_corrupt"):
+            problems.append(
+                f"emulated mode: fault {fault.kind!r} on {fault.target!r} is refused by name (ADR 0019 "
+                "decision 3: Renode's I2C controller cannot hold a stuck bus or corrupt per transaction)"
+            )
+    return problems
+
+
+def target_settings(build: CoreBuild) -> list[str]:
+    """The H7 board layer's cache settings from the design's bindings (FW-050 to FW-052): the bus index and I2C clock
+    of its I2C bus, the frame channel; passed as CMake cache variables (`firmware/board/stm32h7/board.cmake`), never
+    as `CMAKE_C_FLAGS`, which would replace the preset's CPU flags."""
+    settings: list[str] = []
+    for bus in build.wiring.buses:
+        settings += [f"-DMECHSIM_H7_I2C_BUS={bus.index}", f"-DMECHSIM_H7_I2C_HZ={round(bus.clock)}"]
+    for frame in build.wiring.frame_devices:
+        settings.append(f"-DMECHSIM_H7_FRAME_CHANNEL={frame.channel}")
+    return settings
+
+
+def _target_image(build: CoreBuild, tick_hz: int) -> Path:
+    """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
+    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, tick rate, target and settings, built by
+    one process at a time and reused inside a build session as the host library is (`shared_build`, TST-045)."""
+    firmware = build.design.firmware
+    if firmware is None or build.chip is None:
+        raise WiringError("the design has no firmware")
+    tree = ROOT / str(firmware.path)
+    target = app_target(build)
+    settings = target_settings(build)
+    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
+    out = NATIVE_BUILD_DIR / "target" / f"{FIRMWARE_TARGET_PRESET}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
+    key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
+
+    def make() -> str:
+        defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
+        configure = ["cmake", "--preset", FIRMWARE_TARGET_PRESET, "-S", str(tree), "-B", str(out), *defines]
+        build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
+        for command in (configure, build_cmd):
+            done = subprocess.run(command, capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
+        image = out / f"{target}.elf"
+        if not image.is_file():
+            raise WiringError(f"target firmware build made no image at {image}")
+        return str(image)
+
+    if key not in _TARGET_IMAGES:
+        _TARGET_IMAGES[key] = shared_build(out, make)
+    return Path(_TARGET_IMAGES[key])
+
+
+def emulated_runtime(
+    build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings, seed: int
+) -> Any:
+    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019)."""
+    if not core.renode_runtime_available():
+        raise WiringError(
+            f"emulated mode is not built on this host ({platform.system()}): Linux only (ADR 0019 decision 7)"
+        )
+    chip = design_chip(build)
+    if chip is None or build.chip is None or chip.platform_overlay is None:
+        raise WiringError("emulated mode: the design's chip has no Renode platform overlay")
+    path = renode.path or os.environ.get("MECHSIM_RENODE_PATH")
+    if path is None:
+        raise WiringError("emulated mode: no Renode (controller.renode.path, or MECHSIM_RENODE_PATH)")
+    if control_rate.denominator != 1:
+        raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
+    tick_hz = int(control_rate)
+    chip_dir = CHIPS_DIR / chip.name
+    pins = {pin.name: pin for pin in chip.pins}
+    config = core.RenodeRuntimeConfig()
+    config.control_rate = core.Rate(tick_hz)
+    config.renode_path = path
+    config.pinned_build = core.renode_lock_build(str(RENODE_LOCK))
+    config.work_dir = str(work_dir)
+    config.platform_description = str(chip_dir / str(chip.platform_description))
+    config.platform_overlay = str(chip_dir / str(chip.platform_overlay))
+    config.peripheral_models = [str(model) for model in sorted((chip_dir / "models").glob("*.cs"))]
+    config.unregister_peripherals = [f"sysbus.i2c1.{name}" for name in RENODE_STOCK_I2C1]
+    config.machine_name = "h7"
+    config.vector_table_offset = 0x08000000
+    config.quantum_us = round(renode.quantum * 1e6)
+    config.startup_limit_periods = renode.startup_limit
+    config.connect_timeout_s = renode.connect_timeout
+    config.run_for_timeout_s = renode.run_for_timeout
+    config.reply_timeout_s = renode.reply_timeout
+    config.callback_timeout_s = renode.callback_timeout
+    config.run_seed = seed
+    config.brownout_threshold_v = float(chip.brownout_threshold)
+    config.adc_resolution_bits = chip.adc.resolution_bits
+    config.adc_reference_v = float(chip.adc.reference_voltage)
+    channels = core.ChannelMap()
+    handles: list[Any] = []
+    counters: dict[int, str] = {}
+    steps: dict[str, int] = {}
+    outs: dict[str, int] = {}
+
+    def handle(slot: Any, channel: int, pin: str, mode: str) -> Any:
+        entry = pins[pin].renode.get(mode)  # type: ignore[call-overload]
+        if entry is None:
+            raise WiringError(f"emulated mode: pin {pin} in mode {mode} has no Renode handle in chip {chip.name}")
+        made = core.RenodePinHandle()
+        made.slot = slot
+        made.channel = channel
+        made.peripheral = entry.peripheral
+        made.index = 0
+        if entry.index is not None:
+            made.index = entry.index
+        return made
+
+    for binding in build.chip.bindings:
+        if binding.mode not in PIN_SLOTS:
+            continue
+        slot = PIN_SLOTS[binding.mode]
+        channels.add(core.ChannelAssignment(binding.signal, slot, binding.channel))
+        handles.append(handle(slot, binding.channel, binding.pin, binding.mode))
+        if binding.mode == "counter_input":
+            counters[binding.channel] = binding.pin
+        if binding.mode == "pulse_output":
+            steps[binding.instance] = binding.channel
+        if binding.mode == "digital_output":
+            outs[binding.signal] = binding.channel
+    # The board layer's encoder timer i takes counter channels 2i (line A) and 2i + 1 (line B), chips/stm32h7/README.md.
+    for channel in sorted(counters):
+        if channel % 2 == 0:
+            partner = counters.get(channel + 1)
+            if partner is not None:
+                handles.append(handle(PIN_SLOTS["counter_input"], channel, partner, "counter_input"))
+    for instance, axis in sorted(steps.items(), key=lambda item: item[1]):
+        direction = outs.get(f"{instance}.dir")
+        enable = outs.get(f"{instance}.enable")
+        if direction is not None and enable is not None:
+            channels.assign_axis(axis, core.AxisChannels(direction, enable))
+    config.channels = channels
+    config.pins = sorted(handles, key=lambda item: (int(item.slot), item.channel))
+    for bus in build.wiring.buses:
+        target = core.RenodeBusTarget()
+        target.peripheral = RENODE_I2C_TARGET
+        target.bus = bus.index
+        config.bus_target = target
+    for frame in build.wiring.frame_devices:
+        source = core.RenodeFrameSource()
+        source.peripheral = RENODE_FRAME_SOURCE
+        source.channel = frame.channel
+        config.frame_source = source
+    runtime = core.RenodeControllerRuntime(config)
+    image = core.FirmwareImage()
+    image.path = str(_target_image(build, tick_hz))
+    image.tick_hz = tick_hz
+    try:
+        runtime.load(image)
+    except core.ControllerConfigError as error:
+        raise WiringError(f"emulated firmware load failed: {error}") from error
+    return runtime
+
+
+def controller_party(
+    build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings | None = None, seed: int = 0
+) -> Any:
+    if renode is not None:
+        runtime = emulated_runtime(build, control_rate, work_dir, renode, seed)
+    else:
+        runtime = native_runtime(build, control_rate, work_dir)
     tick_hz = int(control_rate)
     party = core.ControllerPartyConfig()
     party.rate = core.Rate(tick_hz)
@@ -817,6 +1178,7 @@ def signal_layer(
     case_payload: str | None = None,
     registry: Registry | None = None,
     slow_path: Sequence[str] = (),
+    emulated: bool = False,
 ) -> tuple[Any, dict[str, float], dict[str, str], int, list[tuple[str, str, int]]]:
     """Each instance runs as its type's plugin (LIB-009): the C++ built-in `plugin.cpp` names, or the Python class
     of `plugin.python` when the type has no built-in or the run's `slow_path` names it; the Python class is called
@@ -841,6 +1203,7 @@ def signal_layer(
     wiring = build.wiring
     instances = {instance.name: instance for instance in wiring.instances}
     config = core.SignalLayerConfig()
+    config.serve_bus_images = emulated
     config.rate = core.Rate(physics_rate.numerator, physics_rate.denominator)
     if control_rate is not None:
         config.controller_rate = core.Rate(control_rate.numerator, control_rate.denominator)
@@ -854,6 +1217,7 @@ def signal_layer(
     for binding in wiring.bindings:
         table.add(core.PinBinding(binding.signal, binding.pin, getattr(core.PeripheralMode, binding.mode)))
         slots.append(core.ChannelSlot(binding.signal, PIN_FIELDS[binding.mode], binding.channel))
+    config.serial_devices, config.frame_devices = bus_bindings(wiring, instances, registry, table)
     config.bindings = table
     config.slots = slots
     connections: list[Any] = []
@@ -904,8 +1268,12 @@ def signal_layer(
     layer = core.SignalLayer(config)
     by_instance: dict[str, list[ScheduledFault]] = {}
     supplies = {rail.name: rail.supply for rail in wiring.rails}
+    bus_faults: list[ScheduledFault] = []
     for fault in faults:
         target = fault.target
+        if fault.kind in BUS_FAULTS:
+            bus_faults.append(fault)
+            continue
         if fault.kind == "power_loss":
             target = supplies.get(str(fault.target))
             if target is None:
@@ -926,7 +1294,7 @@ def signal_layer(
             instance,
             registry,
             slow_path,
-            lambda item: component_parameters(item, places, model, payloads, chip, case_payload),
+            lambda item: component_parameters(item, places, model, payloads, chip, case_payload, registry),
         )
         if isinstance(component, SlowPathMark):
             slow.append((instance.name, instance.type, python_calls(type(component.component), core.SignalComponent)))
@@ -934,6 +1302,8 @@ def signal_layer(
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
         layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
+    for fault in bus_faults:
+        layer.inject_bus_fault(str(fault.target), _injection(fault, base_rate))
     return layer, externals, labels, dofs, slow
 
 

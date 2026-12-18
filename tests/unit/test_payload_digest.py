@@ -360,6 +360,36 @@ def _pin_inputs() -> Any:
     pins.adc_sample = [65535 - index for index in range(16)]
     pins.uart_rx = [255 - index for index in range(64)]
     pins.uart_rx_count = 65535
+    replies = []
+    for index in range(8):
+        reply = core.BusReply()
+        reply.tag = 65535 - index
+        reply.bus = index % 4
+        reply.device = 127 - index
+        reply.status = index % 4
+        reply.read_count = 32 - index
+        reply.read = [(index * 37 + byte) % 256 for byte in range(32)]
+        replies.append(reply)
+    pins.bus_reply = replies
+    pins.bus_reply_count = 8
+    pins.bus_refused_tag = [index * 8191 for index in range(8)]
+    pins.bus_refused_count = 255
+    pins.bus_refused_bus = [3 - index % 4 for index in range(8)]
+    pins.bus_refused_device = [255 - index for index in range(8)]
+    pins.frame_ready = [1, 0, 1, 0]
+    pins.frame_value = [-(2**31), 2**31 - 1, -1, 8388607]
+    pins.frame_read_done = [0, 1, 0, 1]
+    images = []
+    for index in range(4):
+        image = core.BusImage()
+        image.bus = 3 - index
+        image.device = 127 - index
+        image.nack = index % 2
+        image.registers = [(index * 53 + byte) % 256 for byte in range(256)]
+        images.append(image)
+    pins.bus_image = images
+    pins.bus_image_count = 4
+    pins.frame_word = [8388607, -8388608, -1, 1]
     return pins
 
 
@@ -379,6 +409,33 @@ def _pin_outputs() -> Any:
         entries.append(entry)
     pins.event_log = entries
     pins.event_count = 16
+    requests = []
+    for index in range(8):
+        request = core.BusRequest()
+        request.bus = 3 - index % 4
+        request.device = index
+        request.write_count = 16 - index
+        request.read_count = 32 - index
+        request.write = [(index * 29 + byte) % 256 for byte in range(16)]
+        request.tag = 65535 - index
+        requests.append(request)
+    pins.bus_request = requests
+    pins.bus_request_count = 255
+    pins.frame_read = [25, 26, 27, 0]
+    pins.peripheral_epoch = 2**32 - 1
+    pins.peripheral_reset_cause = core.PeripheralResetCause.brownout
+    log = []
+    for index in range(64):
+        entry = core.BusLogEntry()
+        entry.bus = index % 4
+        entry.device = 127 - index
+        entry.reg = 255 - index
+        entry.read = index % 2
+        entry.count = 28 - index % 28
+        entry.data = [(index * 41 + byte) % 256 for byte in range(28)]
+        log.append(entry)
+    pins.bus_log = log
+    pins.bus_log_count = 64
     return pins
 
 
@@ -435,6 +492,143 @@ def test_canonical_text_of_every_payload_type_is_the_old_text() -> None:
         text = core.canonical_payload_text(value)
         assert text == oracle_text(value), type(value).__name__
         assert payload_digest(value) == oracle_digest(value)
+
+
+# The pin payloads' fields in canonical (name) order, REC-028's stated order (M4-K3c, M4-R2d): the serial bus and
+# frame channel traffic crosses the coupling in these, emulated mode's register images, conversion words and bus log
+# included, so run-twice sees it only if each one reaches the digest.
+PIN_INPUT_FIELDS = (
+    "adc_sample",
+    "bus_image",
+    "bus_image_count",
+    "bus_refused_bus",
+    "bus_refused_count",
+    "bus_refused_device",
+    "bus_refused_tag",
+    "bus_reply",
+    "bus_reply_count",
+    "counter_delta",
+    "digital_in",
+    "frame_read_done",
+    "frame_ready",
+    "frame_value",
+    "frame_word",
+    "uart_rx",
+    "uart_rx_count",
+)
+PIN_OUTPUT_FIELDS = (
+    "bus_log",
+    "bus_log_count",
+    "bus_request",
+    "bus_request_count",
+    "digital_out",
+    "direction",
+    "enable",
+    "event_count",
+    "event_log",
+    "fault_code",
+    "frame_read",
+    "peripheral_epoch",
+    "peripheral_reset_cause",
+    "state_code",
+    "step_count",
+    "uart_tx",
+    "uart_tx_count",
+)
+BUS_REPLY_FIELDS = ("bus", "device", "read", "read_count", "status", "tag")
+BUS_REQUEST_FIELDS = ("bus", "device", "read_count", "tag", "write", "write_count")
+BUS_IMAGE_FIELDS = ("bus", "device", "nack", "registers")
+BUS_LOG_FIELDS = ("bus", "count", "data", "device", "read", "reg")
+
+
+def _fields(value: Any) -> tuple[str, ...]:
+    return tuple(sorted(name for name in dir(value) if not name.startswith("_") and not callable(getattr(value, name))))
+
+
+def _changed(value: Any) -> Any:
+    """A value of the same type and size that differs from `value` (every element of a list, by one step)."""
+    if hasattr(type(value), "__members__"):
+        members = list(type(value).__members__.values())
+        return members[(members.index(value) + 1) % len(members)]
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, int):
+        if value > 0:
+            return value - 1
+        return value + 1
+    if isinstance(value, list):
+        return [_changed(item) for item in value]
+    raise TypeError(type(value).__name__)
+
+
+def _with(owner: Any, name: str, value: Any) -> Any:
+    setattr(owner, name, value)
+    return owner
+
+
+@pytest.mark.req("REC-028")
+@pytest.mark.parametrize(
+    ("make", "fields"),
+    [(_pin_inputs, PIN_INPUT_FIELDS), (core.PinInputs, PIN_INPUT_FIELDS)],
+    ids=["inputs", "inputs-empty"],
+)
+def test_a_change_in_any_pin_input_field_changes_the_digest(make: Any, fields: tuple[str, ...]) -> None:
+    base = make()
+    assert _fields(base) == fields
+    digest = payload_digest(base)
+    for name in fields:
+        value = make()
+        current = getattr(value, name)
+        if name in ("bus_reply", "bus_image"):
+            item_fields: tuple[str, ...] = BUS_REPLY_FIELDS
+            if name == "bus_image":
+                item_fields = BUS_IMAGE_FIELDS
+            for field in item_fields:
+                for index in (0, len(current) - 1):
+                    item = make()
+                    entries = getattr(item, name)
+                    assert _fields(entries[index]) == item_fields
+                    entries[index] = _with(entries[index], field, _changed(getattr(entries[index], field)))
+                    setattr(item, name, entries)
+                    assert payload_digest(item) != digest, (name, index, field)
+                    assert core.canonical_payload_text(item) == oracle_text(item)
+            continue
+        setattr(value, name, _changed(current))
+        assert payload_digest(value) != digest, name
+        assert core.canonical_payload_text(value) == oracle_text(value)
+
+
+@pytest.mark.req("REC-028")
+@pytest.mark.parametrize(
+    ("make", "fields"),
+    [(_pin_outputs, PIN_OUTPUT_FIELDS), (core.PinOutputs, PIN_OUTPUT_FIELDS)],
+    ids=["outputs", "outputs-empty"],
+)
+def test_a_change_in_any_pin_output_field_changes_the_digest(make: Any, fields: tuple[str, ...]) -> None:
+    base = make()
+    assert _fields(base) == fields
+    digest = payload_digest(base)
+    for name in fields:
+        if name in ("bus_request", "event_log", "bus_log"):
+            for index in (0, len(getattr(base, name)) - 1):
+                item_fields: tuple[str, ...] = BUS_REQUEST_FIELDS
+                if name == "event_log":
+                    item_fields = ("arg", "code")
+                if name == "bus_log":
+                    item_fields = BUS_LOG_FIELDS
+                for field in item_fields:
+                    value = make()
+                    items = getattr(value, name)
+                    assert _fields(items[index]) == item_fields
+                    items[index] = _with(items[index], field, _changed(getattr(items[index], field)))
+                    setattr(value, name, items)
+                    assert payload_digest(value) != digest, (name, index, field)
+                    assert core.canonical_payload_text(value) == oracle_text(value)
+            continue
+        value = make()
+        setattr(value, name, _changed(getattr(value, name)))
+        assert payload_digest(value) != digest, name
+        assert core.canonical_payload_text(value) == oracle_text(value)
 
 
 @pytest.mark.req("REC-028")

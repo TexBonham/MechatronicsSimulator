@@ -29,9 +29,19 @@ target_compile_definitions(mechsim_fw_gantry_scale
 mechsim_fw_add_test(test_gantry mechsim_fw_gantry)
 mechsim_fw_add_test(test_gantry_variant mechsim_fw_gantry_variant)
 mechsim_fw_add_test(test_gantry_scale mechsim_fw_gantry_scale)
+mechsim_fw_add_test(test_gantry_sensors mechsim_fw_gantry)
+target_include_directories(test_gantry_sensors PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
+mechsim_fw_add_test(test_gantry_sway mechsim_fw_gantry)
+target_include_directories(test_gantry_sway PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_variant PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_scale PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
+
+# The H7 board layer's portable part (ADR 0019), built for the host checks only; the image is the stm32h7 preset's.
+add_library(mechsim_board_stm32h7_core STATIC ${MECHSIM_FW_BOARD_ROOT}/stm32h7/board_core.c)
+mechsim_fw_configure_app(mechsim_board_stm32h7_core)
+target_include_directories(mechsim_board_stm32h7_core PUBLIC ${MECHSIM_FW_BOARD_ROOT}/stm32h7)
+mechsim_fw_add_test(test_board_stm32h7 mechsim_board_stm32h7_core)
 
 set(fixtures ${CMAKE_CURRENT_SOURCE_DIR}/fixtures)
 function(mechsim_fw_add_include_check name file)

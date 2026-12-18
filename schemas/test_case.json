@@ -1,5 +1,229 @@
 {
   "$defs": {
+    "BusCorrupt": {
+      "additionalProperties": false,
+      "description": "Each reply byte of a bus-bound component's transactions starting in the window is replaced, with probability\n`fraction`, by itself XOR a nonzero byte; both drawn from the run seed's child generator for the component.",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "fraction": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Fraction"
+        },
+        "kind": {
+          "const": "bus_corrupt",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target",
+        "fraction"
+      ],
+      "title": "BusCorrupt",
+      "type": "object"
+    },
+    "BusNack": {
+      "additionalProperties": false,
+      "description": "A bus-bound component's transactions starting in the window answer NACK (SIG-041, ADR 0018 \"Fault modes\").",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "kind": {
+          "const": "bus_nack",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target"
+      ],
+      "title": "BusNack",
+      "type": "object"
+    },
+    "BusStuck": {
+      "additionalProperties": false,
+      "description": "A bound bus's transactions starting in the window answer ERROR after their clock time (SDA held low).",
+      "properties": {
+        "duration": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Duration"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        },
+        "kind": {
+          "const": "bus_stuck",
+          "title": "Kind",
+          "type": "string"
+        },
+        "start": {
+          "anyOf": [
+            {
+              "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+              "type": "string"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "title": "Start"
+        },
+        "target": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "kind",
+        "target"
+      ],
+      "title": "BusStuck",
+      "type": "object"
+    },
     "Command": {
       "additionalProperties": false,
       "description": "An operator message sent through the operator link at `at`; payload keys are the message's field names.",
@@ -109,6 +333,17 @@
         "kind"
       ],
       "title": "ControllerFreeze",
+      "type": "object"
+    },
+    "ControllerSettings": {
+      "additionalProperties": false,
+      "description": "The run configuration's controller section; `renode` applies in emulated mode only.",
+      "properties": {
+        "renode": {
+          "$ref": "#/$defs/RenodeSettings"
+        }
+      },
+      "title": "ControllerSettings",
       "type": "object"
     },
     "DesignRef": {
@@ -902,13 +1137,34 @@
     },
     "PhysicsSettings": {
       "additionalProperties": false,
-      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its\nstart pose; false, the default, leaves the start unchanged.",
+      "description": "The run configuration's physics section (TST-040): `adapter` selects the physics adapter, `native` the only\none since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming\nthe retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the\ncontrol tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its\nstart pose; false, the default, leaves the start unchanged. `integrator` and `rho_inf` (TST-051, ADR 0017):\n`backward_euler`, the default, or `generalized_alpha`, the second-order tier; `rho_inf` only with the tier and only\n0.5 in milestone 4 (absent there means 0.5), refused otherwise naming the field and the value.",
       "properties": {
         "adapter": {
           "const": "native",
           "default": "native",
           "title": "Adapter",
           "type": "string"
+        },
+        "integrator": {
+          "default": "backward_euler",
+          "enum": [
+            "backward_euler",
+            "generalized_alpha"
+          ],
+          "title": "Integrator",
+          "type": "string"
+        },
+        "rho_inf": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rho Inf"
         },
         "static_start": {
           "default": false,
@@ -1034,6 +1290,66 @@
         }
       },
       "title": "Rates",
+      "type": "object"
+    },
+    "RenodeSettings": {
+      "additionalProperties": false,
+      "description": "Emulated mode's Renode child (ADR 0019, CTL-008): `path` the pinned portable package's `renode` launcher (unset:\nthe environment's MECHSIM_RENODE_PATH, a machine's location rather than the case's); the synchronisation `quantum`\n(at most a tenth of the control period and dividing it, decision 2); `startup_limit` control periods before the\nfirmware's first tick; wall-clock limits for the start (`connect_timeout`), one period (`run_for_timeout`), any one\nreply (`reply_timeout`) and the period's step callbacks (`callback_timeout`), each positive and at most an hour.",
+      "properties": {
+        "callback_timeout": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Callback Timeout",
+          "type": "number"
+        },
+        "connect_timeout": {
+          "default": 60.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Connect Timeout",
+          "type": "number"
+        },
+        "path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path"
+        },
+        "quantum": {
+          "default": 0.0001,
+          "exclusiveMinimum": 0.0,
+          "title": "Quantum",
+          "type": "number"
+        },
+        "reply_timeout": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Reply Timeout",
+          "type": "number"
+        },
+        "run_for_timeout": {
+          "default": 10.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 3600.0,
+          "title": "Run For Timeout",
+          "type": "number"
+        },
+        "startup_limit": {
+          "default": 100,
+          "minimum": 1,
+          "title": "Startup Limit",
+          "type": "integer"
+        }
+      },
+      "title": "RenodeSettings",
       "type": "object"
     },
     "SensorDropped": {
@@ -1803,6 +2119,9 @@
       "title": "Commands",
       "type": "array"
     },
+    "controller": {
+      "$ref": "#/$defs/ControllerSettings"
+    },
     "controller_mode": {
       "anyOf": [
         {
@@ -1883,6 +2202,9 @@
       "items": {
         "discriminator": {
           "mapping": {
+            "bus_corrupt": "#/$defs/BusCorrupt",
+            "bus_nack": "#/$defs/BusNack",
+            "bus_stuck": "#/$defs/BusStuck",
             "controller_freeze": "#/$defs/ControllerFreeze",
             "estop_press": "#/$defs/EstopPress",
             "motor_stall": "#/$defs/MotorStall",
@@ -1923,6 +2245,15 @@
           },
           {
             "$ref": "#/$defs/EstopPress"
+          },
+          {
+            "$ref": "#/$defs/BusNack"
+          },
+          {
+            "$ref": "#/$defs/BusStuck"
+          },
+          {
+            "$ref": "#/$defs/BusCorrupt"
           },
           {
             "$ref": "#/$defs/PayloadChange"

@@ -1,0 +1,119 @@
+name: emulated
+
+# Emulated-controller mode on the pinned Renode (ADR 0019 decision 7; brief M4-R3). Linux only. Round 7 ruling 27:
+# it runs on main, round/**, claude/** and every pull request, and on the integration heads of the landing practice
+# (wip/**-land*, W-09), so every landing is verified emulated before it merges; other wip/** pushes (a writer's branch)
+# start no run of this workflow, the short path of brief M4-V.
+on:
+  push:
+    branches:
+      - main
+      - "round/**"
+      - "claude/**"
+      - "wip/**-land*"
+    # The coordinator's bookkeeping starts no run, as in the other workflows.
+    paths-ignore:
+      - "docs/briefs/**"
+      - "docs/queue.md"
+      - "docs/cost-log.md"
+      - "docs/cost-log-archive.md"
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/wip/') }}
+
+jobs:
+  renode:
+    # Every Renode test, C++ and Python, with MECHSIM_REQUIRE_RENODE=1: a Renode test that would skip fails here.
+    runs-on: ubuntu-24.04
+    # Decision 6's budget for the emulated job.
+    timeout-minutes: 60
+    env:
+      MECHSIM_REQUIRE_RENODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pinned release (tools/renode.lock)
+        id: lock
+        run: |
+          field() {
+            sed -n "s/^$1 = \"\(.*\)\"\$/\1/p" tools/renode.lock
+          }
+          for name in version build url sha256; do
+            value="$(field "$name")"
+            if [ -z "$value" ]; then
+              echo "tools/renode.lock has no $name"
+              exit 1
+            fi
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+          done
+      - name: Cached archive
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/renode-archive
+          key: renode-${{ steps.lock.outputs.version }}-${{ steps.lock.outputs.sha256 }}
+      - name: Fetch, check the SHA-256 and unpack
+        # Checked on every run, a cache hit included: a cached archive failing the check is deleted and fetched once
+        # more from the lock's URL, the step failing only if the fresh archive fails too (brief M4-R3b). The unpacked
+        # tree is never cached.
+        run: |
+          archive="$HOME/renode-archive/renode.tar.gz"
+          fetch() {
+            rm -f "$archive"
+            mkdir -p ~/renode-archive
+            curl --fail --location --silent --show-error --proto '=https' --output "$archive" \
+              "${{ steps.lock.outputs.url }}"
+          }
+          check() {
+            echo "${{ steps.lock.outputs.sha256 }}  $archive" | sha256sum --check --strict -
+          }
+          if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then
+            fetch
+            check
+          elif ! check; then
+            echo "the cached archive fails the lock's SHA-256: deleted, fetched once more"
+            fetch
+            check
+          fi
+          mkdir -p ~/renode
+          tar -xzf "$archive" -C ~/renode --strip-components=1
+          echo "MECHSIM_RENODE_PATH=$HOME/renode/renode" >> "$GITHUB_ENV"
+      - name: Check the version
+        run: |
+          "$MECHSIM_RENODE_PATH" --version | tee renode-version.txt
+          grep -qF "${{ steps.lock.outputs.build }}" renode-version.txt
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Configure stm32h7
+        working-directory: firmware
+        run: cmake --preset stm32h7
+      - name: Build stm32h7 (the reference stub, the probe and the gantry images)
+        working-directory: firmware
+        run: cmake --build --preset stm32h7
+      - name: Configure debug
+        run: cmake --preset debug
+      - name: Build the Renode runtime's tests
+        run: cmake --build --preset debug --target mechsim_controller_renode_tests
+      - name: C++ Renode tests (label renode)
+        shell: bash
+        run: |
+          set -o pipefail
+          ctest --preset debug -L renode --no-tests=error 2>&1 | tee ctest-renode.log
+          if grep -q "Skipped" ctest-renode.log; then
+            echo "a C++ Renode test was skipped"
+            exit 1
+          fi
+      - name: Sync environment
+        run: uv sync --locked
+      - name: Python Renode tests (marker renode)
+        # CTL-015 (G1 to G4 in both modes), CTL-022 (G1 and G2 emulated twice) and the gantry image's build check;
+        # two workers, one Renode child each; -rsP prints the passed tests' output (the CTL-015 table, the run-twice
+        # lines).
+        run: uv run pytest -m renode -n 2 -rsP --durations=0

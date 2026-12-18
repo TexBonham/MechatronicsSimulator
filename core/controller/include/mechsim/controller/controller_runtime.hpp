@@ -21,6 +21,8 @@ using pins::PinInputs;
 using pins::PinOutputs;
 using pins::stepper_channels;
 using pins::uart_buffer_bytes;
+using pins::BusReply;
+using pins::BusRequest;
 
 // Native mode: a firmware source tree the runtime builds for the host, or an application library it built earlier;
 // emulated mode: the .elf Renode loads (CTL-007, CTL-008). tick_hz is the design's control rate the firmware is
@@ -65,10 +67,14 @@ public:
     virtual void freeze(bool frozen) = 0;  // CTL-011
     // Supply voltage, V; below the chip's brownout threshold the controller is held in reset (CTL-013).
     virtual void brownout(double voltage) = 0;
+    // Whether the controller is held in reset (CTL-013); the party drops bus deliveries while it is (ADR 0018).
+    [[nodiscard]] virtual bool held_in_reset() const noexcept {
+        return false;
+    }
 };
 
 // Outputs of a frozen controller (CTL-011): latched levels (direction, enable, digital_out, state and fault codes) as
-// last published; per-tick buffers empty (no step pulses, no UART bytes, no events). Bit-banged pulses stop on a hang
+// last published; per-tick buffers empty (no step pulses, no UART bytes, no events, no bus requests, no frame reads). Bit-banged pulses stop on a hang
 // in milestone 1; timer-driven pulses that continue are an open CTL parameter.
 [[nodiscard]] PinOutputs held_levels(const PinOutputs& last) noexcept;
 

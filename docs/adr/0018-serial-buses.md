@@ -1,7 +1,7 @@
 # ADR 0018: Serial buses in the signal layer and the board interface
 
 Date: 2026-12-08
-Status: Proposed (owner reviews; the `board_interface/` header change comes back to the owner with brief K2)
+Status: Accepted (owner 2026-12-12, at the round 6 gate; the `board_interface/` header change still comes back to the owner with brief K2)
 Closes rulings: round 4 ruling 2 (the analog IMU placeholder), M4-4 (I2C and SPI peripheral modes)
 Supersedes: none (extends ADR 0011 C3; the analog IMU stand-in in `mechsim/library/catalog/imu.yaml` is retired by it)
 

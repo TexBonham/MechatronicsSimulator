@@ -58,6 +58,7 @@ from mechsim.design.schema import (
 from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
+from mechsim.units import Time as UnitTime
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "schemas" / "test_case.json"
@@ -245,6 +246,14 @@ PHYSICS_ADAPTERS: tuple[PhysicsAdapterName, ...] = (NATIVE_ADAPTER,)
 RETIRED_ADAPTERS = ("mujoco",)
 ADAPTER_SETTING = "physics.adapter"
 STATIC_START_SETTING = "physics.static_start"
+IntegratorName = Literal["backward_euler", "generalized_alpha"]
+BACKWARD_EULER: IntegratorName = "backward_euler"
+GENERALIZED_ALPHA: IntegratorName = "generalized_alpha"
+INTEGRATOR_SETTING = "physics.integrator"
+RHO_INF_SETTING = "physics.rho_inf"
+# ADR 0017: the only spectral radius at infinity the tier accepts in milestone 4 (the engine's
+# StepConfig::default_rho_inf); any other value is refused by name until validated.
+TIER_RHO_INF = 0.5
 SLOW_PATH_SETTING = "signals.slow_path"
 
 
@@ -266,11 +275,39 @@ class PhysicsSettings(StrictModel):
     one since the MuJoCo bridge was retired (ADR 0004); a case or `--set physics.adapter=mujoco` is refused naming
     the retired adapter. `substeps` (TST-042, rulings 21, 49): engine steps per physics step, each h / substeps, the
     control tick unchanged. `static_start` (TST-048, ENG-054): true starts the run from the static equilibrium of its
-    start pose; false, the default, leaves the start unchanged."""
+    start pose; false, the default, leaves the start unchanged. `integrator` and `rho_inf` (TST-051, ADR 0017):
+    `backward_euler`, the default, or `generalized_alpha`, the second-order tier; `rho_inf` only with the tier and only
+    0.5 in milestone 4 (absent there means 0.5), refused otherwise naming the field and the value."""
 
     adapter: PhysicsAdapterName = DEFAULT_PHYSICS_ADAPTER
     substeps: int = Field(default=1, ge=1)
     static_start: bool = False
+    integrator: IntegratorName = BACKWARD_EULER
+    rho_inf: float | None = None
+
+    @model_validator(mode="after")
+    def _tier_rho_inf(self) -> PhysicsSettings:
+        if self.rho_inf is None:
+            return self
+        if self.integrator != GENERALIZED_ALPHA:
+            raise ValueError(
+                f"{RHO_INF_SETTING} {self.rho_inf!r}: only with {INTEGRATOR_SETTING} {GENERALIZED_ALPHA!r} "
+                f"(the tier's spectral radius at infinity; {self.integrator!r} has none)"
+            )
+        if self.rho_inf != TIER_RHO_INF:
+            raise ValueError(
+                f"{RHO_INF_SETTING} {self.rho_inf!r}: only {TIER_RHO_INF} is accepted in milestone 4 (ADR 0017: any "
+                "other value is refused until validated)"
+            )
+        return self
+
+    def tier_rho_inf(self) -> float | None:
+        """The run's rho_inf: None on backward Euler, the stated or default 0.5 on the tier."""
+        if self.integrator != GENERALIZED_ALPHA:
+            return None
+        if self.rho_inf is None:
+            return TIER_RHO_INF
+        return self.rho_inf
 
     @field_validator("adapter", mode="before")
     @classmethod
@@ -280,6 +317,28 @@ class PhysicsSettings(StrictModel):
             if refusal is not None:
                 raise ValueError(refusal)
         return value
+
+
+class RenodeSettings(StrictModel):
+    """Emulated mode's Renode child (ADR 0019, CTL-008): `path` the pinned portable package's `renode` launcher (unset:
+    the environment's MECHSIM_RENODE_PATH, a machine's location rather than the case's); the synchronisation `quantum`
+    (at most a tenth of the control period and dividing it, decision 2); `startup_limit` control periods before the
+    firmware's first tick; wall-clock limits for the start (`connect_timeout`), one period (`run_for_timeout`), any one
+    reply (`reply_timeout`) and the period's step callbacks (`callback_timeout`), each positive and at most an hour."""
+
+    path: str | None = None
+    quantum: UnitTime = Field(default=1e-4, gt=0.0)
+    startup_limit: int = Field(default=100, ge=1)
+    connect_timeout: UnitTime = Field(default=60.0, gt=0.0, le=3600.0)
+    run_for_timeout: UnitTime = Field(default=10.0, gt=0.0, le=3600.0)
+    reply_timeout: UnitTime = Field(default=10.0, gt=0.0, le=3600.0)
+    callback_timeout: UnitTime = Field(default=1.0, gt=0.0, le=3600.0)
+
+
+class ControllerSettings(StrictModel):
+    """The run configuration's controller section; `renode` applies in emulated mode only."""
+
+    renode: RenodeSettings = Field(default_factory=RenodeSettings)
 
 
 class SignalSettings(StrictModel):
@@ -515,6 +574,35 @@ class EstopPress(_Windowed):
     target: Name
 
 
+class BusNack(_Windowed):
+    """A bus-bound component's transactions starting in the window answer NACK (SIG-041, ADR 0018 "Fault modes")."""
+
+    kind: Literal["bus_nack"]
+    target: Name
+
+
+class BusStuck(_Windowed):
+    """A bound bus's transactions starting in the window answer ERROR after their clock time (SDA held low)."""
+
+    kind: Literal["bus_stuck"]
+    target: Name
+
+
+class BusCorrupt(_Windowed):
+    """Each reply byte of a bus-bound component's transactions starting in the window is replaced, with probability
+    `fraction`, by itself XOR a nonzero byte; both drawn from the run seed's child generator for the component."""
+
+    kind: Literal["bus_corrupt"]
+    target: Name
+    fraction: Fraction
+
+    @model_validator(mode="after")
+    def _bounded(self) -> BusCorrupt:
+        if isinstance(self.fraction, float) and not 0.0 < self.fraction <= 1.0:
+            raise ValueError(f"bus_corrupt fraction must be above 0 and at most 1, got {self.fraction}")
+        return self
+
+
 class PayloadChange(StrictModel):
     """Instantaneous: at `start` the payload on `target` becomes `mass`; 0 kg detaches it."""
 
@@ -542,6 +630,9 @@ Fault = Annotated[
     | PowerLoss
     | ControllerFreeze
     | EstopPress
+    | BusNack
+    | BusStuck
+    | BusCorrupt
     | PayloadChange,
     Field(discriminator="kind"),
 ]
@@ -925,6 +1016,7 @@ class Case(StrictModel):
     rates: Rates | None = None
     physics: PhysicsSettings = Field(default_factory=PhysicsSettings)
     signals: SignalSettings = Field(default_factory=SignalSettings)
+    controller: ControllerSettings = Field(default_factory=ControllerSettings)
     integrity: IntegritySettings | None = None
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     parameters: dict[str, str] = Field(
@@ -1141,6 +1233,13 @@ def _check_faults(case: Case, design: Design, bodies: set[str], components: set[
         elif isinstance(fault, PayloadChange):
             if fault.target not in bodies:
                 errors.append(f"{path}.target: unknown body {fault.target!r}")
+        elif isinstance(fault, BusStuck):
+            if fault.target not in {bus.name for bus in design.buses}:
+                errors.append(f"{path}.target: unknown bus {fault.target!r} (buses)")
+        elif isinstance(fault, BusNack | BusCorrupt):
+            bound = {device.component for bus in design.buses for device in bus.devices}
+            if fault.target not in bound:
+                errors.append(f"{path}.target: {fault.target!r} is no device on a bound bus (buses)")
         elif fault.target not in components:
             errors.append(f"{path}.target: unknown component instance {fault.target!r}")
 

@@ -35,6 +35,19 @@ MATERIAL_OVERRIDES_KEY = "material_overrides"
 
 
 @dataclass(frozen=True)
+class RenodeRunSettings:
+    """Emulated mode's Renode settings in SI (ADR 0019); `path` None takes MECHSIM_RENODE_PATH."""
+
+    path: str | None = None
+    quantum: float = 1e-4
+    startup_limit: int = 100
+    connect_timeout: float = 60.0
+    run_for_timeout: float = 10.0
+    reply_timeout: float = 10.0
+    callback_timeout: float = 1.0
+
+
+@dataclass(frozen=True)
 class RunConfig:
     """Rates as exact rationals in Hz; `base_rate` is lcm(physics, control) and one tick is 1 / base_rate (KER)."""
 
@@ -49,6 +62,9 @@ class RunConfig:
     physics_substeps: int = 1
     physics_static_start: bool = False
     signals_slow_path: tuple[str, ...] = ()
+    physics_integrator: str = "backward_euler"
+    physics_rho_inf: float | None = None
+    renode: RenodeRunSettings | None = None
 
 
 @dataclass(frozen=True)
@@ -208,6 +224,8 @@ class RunMetadata:
     physics_adapter: str = "native"
     physics_static_start: bool = False
     signals_slow_path: tuple[str, ...] = ()
+    physics_integrator: str = "backward_euler"
+    physics_rho_inf: float | None = None
 
 
 class Archiver(Protocol):

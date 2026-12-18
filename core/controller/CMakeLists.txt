@@ -1,5 +1,9 @@
 # Controller runtimes: runtime interface, native shim (milestone 1); Renode bridge from milestone 4.
 set(MECHSIM_BOARD_INTERFACE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../board_interface)
+# The vendored Renode client is C (ADR 0019 decision 5); C is enabled here, the directory common to its users.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    enable_language(C)
+endif()
 
 add_library(mechsim_controller
     src/channel_map.cpp
@@ -32,6 +36,7 @@ function(mechsim_controller_mirror_app name)
 endfunction()
 mechsim_controller_mirror_app(mechsim_controller_mirror_app)
 mechsim_controller_mirror_app(mechsim_controller_mirror_bad_version MIRROR_VERSION_OFFSET=1U)
+mechsim_controller_mirror_app(mechsim_controller_mirror_v22 MIRROR_VERSION_OVERRIDE=131074U)
 mechsim_controller_mirror_app(mechsim_controller_mirror_no_version MIRROR_NO_VERSION)
 mechsim_controller_mirror_app(mechsim_controller_mirror_250hz MIRROR_TICK_HZ=250U)
 
@@ -46,7 +51,8 @@ target_include_directories(mechsim_controller_native_tests PRIVATE ${CMAKE_CURRE
 target_link_libraries(mechsim_controller_native_tests
     PRIVATE mechsim_controller mechsim_warnings Catch2::Catch2WithMain)
 add_dependencies(mechsim_controller_native_tests
-    mechsim_controller_mirror_app mechsim_controller_mirror_bad_version mechsim_controller_mirror_no_version
+    mechsim_controller_mirror_app mechsim_controller_mirror_bad_version mechsim_controller_mirror_v22
+    mechsim_controller_mirror_no_version
     mechsim_controller_mirror_250hz)
 target_compile_definitions(mechsim_controller_native_tests PRIVATE
     MECHSIM_TEST_FIRMWARE_TREE="${CMAKE_CURRENT_SOURCE_DIR}/../../firmware"
@@ -54,6 +60,7 @@ target_compile_definitions(mechsim_controller_native_tests PRIVATE
     MECHSIM_TEST_CMAKE="${CMAKE_COMMAND}"
     MECHSIM_TEST_MIRROR_APP="$<TARGET_FILE:mechsim_controller_mirror_app>"
     MECHSIM_TEST_MIRROR_BAD_VERSION="$<TARGET_FILE:mechsim_controller_mirror_bad_version>"
+    MECHSIM_TEST_MIRROR_V22="$<TARGET_FILE:mechsim_controller_mirror_v22>"
     MECHSIM_TEST_MIRROR_NO_VERSION="$<TARGET_FILE:mechsim_controller_mirror_no_version>"
     MECHSIM_TEST_MIRROR_250HZ="$<TARGET_FILE:mechsim_controller_mirror_250hz>")
 # One real host build of the reference stub per test binary: a ctest fixture runs the hidden build test first and
@@ -63,3 +70,5 @@ add_test(NAME mechsim_controller_native_reference_build
 set_tests_properties(mechsim_controller_native_reference_build PROPERTIES FIXTURES_SETUP controller_native_reference)
 catch_discover_tests(mechsim_controller_native_tests
     PROPERTIES FIXTURES_REQUIRED controller_native_reference)
+
+add_subdirectory(renode)

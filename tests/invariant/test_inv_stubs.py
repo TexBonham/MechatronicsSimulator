@@ -165,6 +165,19 @@ def _run_steps(job: dict[str, Any]) -> list[str]:
     return [str(step["run"]) for step in job["steps"] if "run" in step and "Install" not in str(step.get("name", ""))]
 
 
+def _workflow(name: str) -> dict[str, Any]:
+    document: dict[str, Any] = YAML(typ="safe", pure=True).load(
+        (ROOT / ".github" / "workflows" / f"{name}.yml").read_text("utf-8")
+    )
+    return document
+
+
+@pytest.mark.req("INV-020")
+def test_inv_020_the_workflows_are_the_four_it_names() -> None:
+    names = {path.stem for path in (ROOT / ".github" / "workflows").glob("*.yml")}
+    assert names == {"cpp", "python", "firmware", "emulated"}
+
+
 @pytest.mark.req("INV-020")
 @pytest.mark.parametrize("workflow", ["cpp", "python", "firmware"])
 def test_inv_020_every_workflow_runs_on_linux_and_windows(workflow: str) -> None:
@@ -192,3 +205,92 @@ def test_inv_020_python_steps_match_across_runners() -> None:
         "uv run playwright install --with-deps chromium",
         "MECHSIM_REQUIRE_BROWSER=1 uv run pytest tests/acceptance/test_web_client_browser.py -q",
     ]
+
+
+@pytest.mark.req("INV-020")
+def test_inv_020_the_emulated_workflow_runs_on_integration_heads_and_landings_only() -> None:
+    """Round 7 ruling 27: main, round/**, claude/**, the landing heads wip/**-land* and every pull request; no other
+    wip/** push starts it. The bookkeeping paths start no run, as in the other three."""
+    triggers = _workflow("emulated")["on"]
+    assert triggers["push"]["branches"] == ["main", "round/**", "claude/**", "wip/**-land*"]
+    assert triggers["push"]["paths-ignore"] == _workflow("cpp")["on"]["push"]["paths-ignore"]
+    assert "pull_request" in triggers
+    assert set(triggers) == {"push", "pull_request"}
+
+
+@pytest.mark.req("INV-020")
+def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_skips() -> None:
+    """ADR 0019 decision 7: the pinned release from the lock's URL, its SHA-256 checked on every run, the archive
+    cached by version and checksum, a cached archive failing the check deleted and fetched once more (the step failing
+    only if the fresh one fails too, brief M4-R3b); the C++ tests by label and the Python ones by marker with
+    MECHSIM_REQUIRE_RENODE=1, a skip in ctest's output failing the step; 60 minutes (decision 6)."""
+    jobs = _workflow("emulated")["jobs"]
+    assert set(jobs) == {"renode"}
+    job = jobs["renode"]
+    assert str(job["runs-on"]) == "ubuntu-24.04"
+    assert job["timeout-minutes"] == 60
+    assert job["env"] == {"MECHSIM_REQUIRE_RENODE": "1"}
+    steps = {str(step.get("name", step.get("uses", ""))): step for step in job["steps"]}
+    cache = steps["Cached archive"]
+    assert cache["uses"] == "actions/cache@v4"
+    assert cache["with"]["key"] == "renode-${{ steps.lock.outputs.version }}-${{ steps.lock.outputs.sha256 }}"
+    assert "Download the pinned release" not in steps
+    fetch = steps["Fetch, check the SHA-256 and unpack"]
+    assert "if" not in fetch
+    script = fetch["run"]
+    assert (
+        'fetch() {\n  rm -f "$archive"\n  mkdir -p ~/renode-archive\n'
+        "  curl --fail --location --silent --show-error --proto '=https' --output \"$archive\" \\\n"
+        '    "${{ steps.lock.outputs.url }}"\n}\n'
+    ) in script
+    assert (
+        'check() {\n  echo "${{ steps.lock.outputs.sha256 }}  $archive" | sha256sum --check --strict -\n}\n'
+    ) in script
+    assert (
+        'if [ "${{ steps.cache.outputs.cache-hit }}" != "true" ]; then\n  fetch\n  check\n'
+        'elif ! check; then\n  echo "the cached archive fails the lock\'s SHA-256: deleted, fetched once more"\n'
+        "  fetch\n  check\nfi\n"
+    ) in script
+    assert script.index("\nfi\n") < script.index('tar -xzf "$archive"')
+    runs = "\n".join(str(step.get("run", "")) for step in job["steps"])
+    assert runs.count("curl ") == 1
+    assert "wget" not in runs
+    assert "://" not in runs
+    assert "sed -n" in steps["Pinned release (tools/renode.lock)"]["run"]
+    assert "tools/renode.lock" in steps["Pinned release (tools/renode.lock)"]["run"]
+    ctest = steps["C++ Renode tests (label renode)"]["run"]
+    assert "ctest --preset debug -L renode --no-tests=error" in ctest
+    assert 'grep -q "Skipped"' in ctest
+    assert "set -o pipefail" in ctest
+    assert steps["Python Renode tests (marker renode)"]["run"] == "uv run pytest -m renode -n 2 -rsP --durations=0"
+    assert steps["Build the Renode runtime's tests"]["run"] == (
+        "cmake --build --preset debug --target mechsim_controller_renode_tests"
+    )
+    assert steps["Build stm32h7 (the reference stub, the probe and the gantry images)"]["run"] == (
+        "cmake --build --preset stm32h7"
+    )
+    packages = steps["Install toolchain"]["run"]
+    for package in ("gcc-arm-none-eabi", "libnewlib-arm-none-eabi", "ninja-build"):
+        assert package in packages
+
+
+@pytest.mark.req("INV-020")
+def test_inv_020_the_lock_names_one_https_release_with_a_checksum() -> None:
+    """The fields the Renode job reads with sed: one line each, the URL on the release host, a 64-digit SHA-256."""
+    text = (ROOT / "tools" / "renode.lock").read_text(encoding="utf-8")
+    fields: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        if line.startswith("#") or " = " not in line:
+            continue
+        key, value = line.split(" = ", 1)
+        fields.setdefault(key, []).append(value)
+    for key in ("version", "build", "url", "sha256"):
+        assert len(fields[key]) == 1, key
+        assert fields[key][0].startswith('"'), key
+        assert fields[key][0].endswith('"'), key
+    url = fields["url"][0].strip('"')
+    version = fields["version"][0].strip('"')
+    assert url == f"https://builds.renode.io/renode-{version}.linux-portable.tar.gz"
+    sha256 = fields["sha256"][0].strip('"')
+    assert len(sha256) == 64
+    assert all(digit in "0123456789abcdef" for digit in sha256)

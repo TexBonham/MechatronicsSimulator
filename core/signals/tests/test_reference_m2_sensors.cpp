@@ -58,10 +58,8 @@ PhysicalState body(const mechsim::kernel::Quat& q, const mechsim::kernel::Vec3& 
     return state;
 }
 
-ImuParams catalog_imu(double resolution, double gyro_resolution) {
-    ImuParams p;
-    p.accel_range = 39.24;
-    p.gyro_range = 500.0 * std::numbers::pi / 180.0;
+SerialImuParams catalog_imu(double resolution, double gyro_resolution) {
+    SerialImuParams p;
     p.resolution = resolution;
     p.gyro_resolution = gyro_resolution;
     return p;
@@ -159,10 +157,12 @@ TEST_CASE("Amplifier: the 10 Hz low-pass step response reaches 63.2 percent at 1
     CHECK(std::fabs(y[16] - target) <= y[16] - y[15]);
 }
 
-TEST_CASE("IMU: at rest it reads (0, 0, +g) and zero rate; in free fall zero specific force", "[LIB-019][LIB-021]") {
-    // At rest a = 0: f = R^T (0 - g) = (0, 0, 9.81) with R = identity, exact at catalog resolution 1.2e-3 m/s^2 only
-    // to the nearest step: round(9.81 / 1.2e-3) x 1.2e-3 = 8175 x 1.2e-3 = 9.810 (within half a step, 6e-4).
-    Imu rest("imu", catalog_imu(1.2e-3, 0.015 * std::numbers::pi / 180.0));
+TEST_CASE("Serial IMU: at rest it reads (0, 0, +g) and zero rate; in free fall zero specific force",
+          "[LIB-019][LIB-021][SIG-045]") {
+    // At rest a = 0: f = R^T (0 - g) = (0, 0, 9.81) with R = identity, exact at the LSM6DSO's resolution
+    // 0.061e-3 g = 5.982e-4 m/s^2 only to the nearest step (within half a step, 2.991e-4).
+    const double lsb = 0.061e-3 * 9.80665;
+    SerialImu rest("imu", catalog_imu(lsb, 8.75e-3 * std::numbers::pi / 180.0));
     Stepper rest_run(rest);
     std::span<const double> out;
     for (int k = 0; k < 5; ++k) {
@@ -172,13 +172,13 @@ TEST_CASE("IMU: at rest it reads (0, 0, +g) and zero rate; in free fall zero spe
               << ", " << out[2] << "), gyro (" << out[3] << ", " << out[4] << ", " << out[5] << ")\n";
     CHECK(out[0] == 0.0);
     CHECK(out[1] == 0.0);
-    CHECK(std::fabs(out[2] - g) <= 0.5 * 1.2e-3);
+    CHECK(std::fabs(out[2] - g) <= 0.5 * lsb);
     CHECK(out[3] == 0.0);
     CHECK(out[4] == 0.0);
     CHECK(out[5] == 0.0);
     // Free fall: v_n = -g n h along z, so (v_n - v_{n-1}) / h = -g exactly in reals, a - g = 0. In doubles the
     // difference quotient carries rounding of order eps |v| / h <= 2.2e-16 x 0.2 / 1e-3 = 4.4e-14; bound 1e-10.
-    Imu fall("imu", catalog_imu(0.0, 0.0));
+    SerialImu fall("imu", catalog_imu(0.0, 0.0));
     Stepper fall_run(fall);
     double worst = 0.0;
     for (int n = 0; n < 20; ++n) {
@@ -193,11 +193,12 @@ TEST_CASE("IMU: at rest it reads (0, 0, +g) and zero rate; in free fall zero spe
     CHECK(worst < 1e-10);
 }
 
-TEST_CASE("IMU: a body spinning at 2 rad/s about its z reads gyro_z = 2 within its resolution", "[LIB-019][LIB-021]") {
+TEST_CASE("Serial IMU: a body spinning at 2 rad/s about its z reads gyro_z = 2 within its resolution",
+          "[LIB-019][LIB-021][SIG-045]") {
     // omega_world = (0, 0, 2) with the body turning about world z: R^T omega = (0, 0, 2) at any angle. Rounded to
-    // the catalog gyro resolution 0.015 deg/s = 2.618e-4 rad/s: within half a step.
-    const double resolution = 0.015 * std::numbers::pi / 180.0;
-    Imu imu("imu", catalog_imu(1.2e-3, resolution));
+    // the LSM6DSO's gyro resolution 8.75 mdps = 1.527e-4 rad/s: within half a step.
+    const double resolution = 8.75e-3 * std::numbers::pi / 180.0;
+    SerialImu imu("imu", catalog_imu(0.061e-3 * 9.80665, resolution));
     Stepper run(imu);
     for (int n = 0; n < 50; ++n) {
         const double angle = 2.0 * n * h;

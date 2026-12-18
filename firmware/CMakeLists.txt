@@ -13,6 +13,7 @@ set(MECHSIM_BOARD_INTERFACE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../board_interface)
 
 set(MECHSIM_BOARD_HEADER ${MECHSIM_BOARD_INTERFACE_DIR}/mechsim_board.h)
 set(MECHSIM_APP_TICK_HZ "" CACHE STRING "Control tick rate in Hz from the design (C4); empty keeps the header default")
+set(MECHSIM_FW_BOARD "" CACHE STRING "Board layer under board/ that links one image per app in a target build (stm32h7)")
 
 set(include_check_command
     ${CMAKE_COMMAND} -DAPP_ROOT=${MECHSIM_FW_APP_ROOT} -DBOARD_ROOT=${MECHSIM_FW_BOARD_ROOT}
@@ -51,6 +52,9 @@ function(mechsim_fw_add_app name)
     endif()
     add_library(${name} STATIC ${sources})
     mechsim_fw_configure_app(${name})
+    if(CMAKE_CROSSCOMPILING AND NOT MECHSIM_FW_BOARD STREQUAL "")
+        mechsim_fw_add_board_image(${name})
+    endif()
     if(NOT CMAKE_CROSSCOMPILING)
         add_library(${name}_native SHARED ${sources})
         mechsim_fw_configure_app(${name}_native)
@@ -59,10 +63,20 @@ function(mechsim_fw_add_app name)
     endif()
 endfunction()
 
+if(CMAKE_CROSSCOMPILING AND NOT MECHSIM_FW_BOARD STREQUAL "")
+    include(${MECHSIM_FW_BOARD_ROOT}/${MECHSIM_FW_BOARD}/board.cmake)
+endif()
+
 mechsim_fw_add_app(mechsim_fw_app)
 
-set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c)
+set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c ${MECHSIM_FW_APP_ROOT}/gantry/imu.c)
 mechsim_fw_add_app(mechsim_fw_gantry ${MECHSIM_FW_GANTRY_SOURCES})
+
+# The emulated runtime's pin map probe (core/controller/renode/tests): inputs mapped to outputs, no design. Target
+# images only: it faults on purpose with an undefined instruction, which a host compiler (MSVC) need not accept.
+if(CMAKE_CROSSCOMPILING AND NOT MECHSIM_FW_BOARD STREQUAL "")
+    mechsim_fw_add_app(mechsim_fw_renode_probe ${MECHSIM_FW_APP_ROOT}/probe/renode_probe.c)
+endif()
 
 if(MECHSIM_FW_BUILD_TESTS)
     enable_language(CXX)

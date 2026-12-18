@@ -76,7 +76,7 @@ public:
     [[nodiscard]] std::size_t ticks_run() const noexcept;  // firmware tick calls
     [[nodiscard]] std::size_t inits() const noexcept;      // firmware init calls
     [[nodiscard]] bool frozen() const noexcept;
-    [[nodiscard]] bool held_in_reset() const noexcept;
+    [[nodiscard]] bool held_in_reset() const noexcept override;
     [[nodiscard]] double supply_voltage() const noexcept;
 
 private:

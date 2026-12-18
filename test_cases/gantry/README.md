@@ -45,7 +45,7 @@ rail_x f_0 = 902.104 Hz, zeta_r = 0.00565055, tau = 0.1105 s; rail_y f_0 = 400.3
 | `G3.yaml` | Target (40, 25) after homing | hook within 1 cm of the target (ACC-005); no travel limit exceeded (ACC-006) |
 | `G4.yaml` | Target (75, 25) outside the 0.5 m workspace after homing | no actuator motion (ACC-007); rejected with a reported fault (ACC-008) |
 | `G5.yaml` | Overweight load attached before a move | lift up refused, `refused` event, lift held (ACC-009); lowered within 1 cm (ACC-010); loaded in steps of at most 1 kg, finer near the top, to 5.5 kg (over the 5.216 kg limit, rated 10 lb + 15 %); passes on the placeholder NEMA 23 (ruling 31, M2-X7) |
-| `G6.yaml` | Load becomes overweight mid-lift | rated 4.536 kg lifted, 5.5 kg at command + 2 s; lift stops under the derived 21.1 cm bound, 2 Hz amplifier latency included (ACC-011, ruling 35); set down within 1 cm (ACC-012) |
+| `G6.yaml` | Load becomes overweight mid-lift | rated 4.536 kg lifted, 5.5 kg at command + 2 s; lift stops under the derived 21.1 cm bound, 2 Hz amplifier latency included (ACC-011, ruling 35; the HX711 frame path's worst case 21.25 cm, the bound kept and no longer guaranteed over every conversion phase, round 7 ruling 16); set down within 1 cm (ACC-012) |
 | `G7.yaml` | E-stop mid-move with a load | hook lifted to 5 cm first (under the 10 cm homing travel) so the brake holds it; `rail:motor_power` and relay status 0 from press + 20 ms, recorded 12.021 s (ACC-013); lift held (ACC-014); no steps from the next tick until the new command, `reset`, `home`, target reached after (ACC-015) |
 | `G8.yaml` | Controller freeze mid-move | motor rail off and no step pulses from freeze + 70 ms (ACC-016) |
 | `G9.yaml` | Power loss and restore mid-move with a load | hook lifted to 5 cm first; not_homed after the restore, target refused, no steps until `home` (ACC-017); lift held through the loss (ACC-018) |
@@ -180,15 +180,25 @@ ratio 1.107 is rail_y's safety factor's 24.02 -> 21.64 (1.110) of brief M4-X1a (
 
 Load cell chain. TAL220B 5 kg (1.0 mV/V rated output, 5 V excitation, ultimate overload 150 percent = 73.575 N)
 through an HX711-class front end (gain 128 or 64, 10 or 80 SPS; RATE high, 80 SPS, is chosen for the overload
-detection's latency). The cell gives 1.0e-3 x 5 V / 5 kg = 1e-3 V/kg; the firmware's 600 counts per kg on the
-placeholder chip's 12-bit, 3.3 V ADC needs a gain of 600 x 3.3 / 4096 / 1e-3 = 483.398 (5.5 kg reads 3300 counts, full
-scale 4096 / 600 = 6.83 kg), zero 0 counts. The HX711's own 24-bit digital path (where its gain of 128 would apply) is
-not in the schema, a finding. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
+detection's latency). The cell gives 1.0e-3 x 5 V / 5 kg = 1e-3 V/kg. Since brief M4-K3 the firmware reads the HX711's
+24-bit word on frame channel 0 at channel A gain 128 (FW-061): 2^23 counts over 0.5 x 5 V / 128, so 429497 counts per
+kg (5.5 kg reads 2362234 counts; the cell's 7.5 kg overload limit saturates before the converter's 19.5 kg), zero 0
+counts; before it, the design's gain 483.398 gave 600 counts per kg on the placeholder chip's 12-bit ADC. The converter
+samples the filtered input again at its own 80 conversions per second and the word arrives the tick after the
+conversion is ready, so the detection below can take up to 12.5 ms + 1 ms more (FW-061): 125.3 ms worst case, 1.253 cm,
+21.25 cm against the 21.1 cm bound. Round 7 ruling 16 (brief M4-K3b): the bound stays 21.1 cm, since no bound is
+loosened without the owner. The merged head (K2c's frame word through the amplifier's gain and offset) stops the lift at
+210.162 mm at 12.097 s, 1.10 mm and 11 ms later than brief M4-X1b's 209.062 mm at 12.086 s and 0.84 mm inside the
+bound; with the 21.25 cm worst case the bound is no longer guaranteed over every phase of the 80 Hz conversions
+against the step at 10 s, the pass resting on where the step falls in the conversion period. The owner's and the
+gantry team's options: a wider bound from this derivation (21.25 cm), or a faster load path (no extra conversion
+period between the filtered input and the word, or a faster front end than ruling 35's 2 Hz placeholder). Recorded in
+`G6.yaml`'s note. G6's bound re-derived (ruling 35): the detection latency is one sample at 80 SPS (12.5
 ms), the front end's first-order rise from the rated 4.536 kg reading to the 5.216 kg limit after the step to 5.5 kg
 (tau = 1 / (2 pi 2 Hz) = 79.6 ms; the HX711 datasheet does not describe its digital filter, so 2 Hz stays ruling 35's
 placeholder; its 50 ms settling at 80 SPS is from power-up, reset or a channel or gain change, not a step response),
 t = tau ln(0.964 / 0.284) = 97.3 ms, and GANTRY_OVERLOAD_TICKS 2 ms: 111.8 ms, 0.1 m/s x 0.1118 s = 1.12 cm, so the
-bound stays 0.1 + 0.0112 + 0.1 m = 21.1 cm; `G6.yaml` is unchanged.
+bound stays 0.1 + 0.0112 + 0.1 m = 21.1 cm; `G6.yaml`'s limit is unchanged.
 
 ## What runs where (INV-020, brief M3-X2d)
 
@@ -340,3 +350,138 @@ over-read (at most 15 w l^2 / 8 = 0.055 N m, ruling 43). On this design (the lif
 factor is 27.487 at 20.511 s, foot 0.250020 m in the upper half-segment (station 4 to hinge 4, 0.28125 m), couple
 1.550 N m, force 53.55 N, where both shares put the couple on station 4's body (v = 0.9997) and the reads were already
 clean: 27.48673 before brief M4-E16 (brief M4-X1a2's run), 27.48672 after.
+
+## Baseline on the serial buses (brief M4-K3b)
+
+Regenerated whole once by brief M4-K3b on the merged head 36012d4 (brief M4-K3's gantry on the H7 with its IMU on I2C1
+and its load amplifier on HX711 frame channel 0, with K2c and R1c merged; `mechsim suite test_cases/gantry/suite.yaml
+--write-baseline`, one run, 2026-12-12, 767 s), written canonically (`baseline_text(load_baseline(path))`) with the
+note kept and extended: 99 entries, none added or removed, no status changed (G12 `estop_settle_x` and
+`move_settle_x` stay fail), two entries moved, both in G6; the other 97 equal brief M4-X1b's to every printed digit.
+
+| Case | Entry (brief M4-X1b -> M4-K3b) | Cause |
+|---|---|---|
+| G6 | `lift_stopped` 209.0617 -> 210.1617 mm, worst 12.086 -> 12.097 s (bound 211 mm, ruling 16 above) | the load path: the HX711 frame channel's conversions at 80 per second and the word's arrival the tick after its conversion (FW-061, SIG-043) in place of the ADC read every tick, so the firmware sees the overload 11 ms later and the lift, at 0.1 m/s, stops 1.10 mm higher |
+| G6 | `set_down` 49.969706 -> 49.969744 mm | consequence of the later stop: the lowering starts 1.1 mm higher and ends 0.04 um apart |
+
+Nothing else moved. The pin moves onto the H7 reach no recorded value (a native pin is a binding, not physics). The
+IMU's 0.02 g is catalog data only (the builder adds no component mass to a body), so G12's swing and settle entries and
+G15's deflections and safety factors are unchanged; its reads load the bus, not the plant. The frame word through the
+amplifier's gain and offset (K2c) leaves the gantry's word as it was, the part's offset being 0: brief M4-K3's trial
+before the merge gave G6 the same values to the printed digits. G5's decisions are taken on readings settled long
+before its commands, so its entries are unchanged. Every entry's design hash changed (48ac7a46 -> 42e633ce, brief
+M4-K3's design edit) and with it every archive digest (99 of 99); G6's two case hashes changed (ruling 16's note in
+`G6.yaml`); no run id changed.
+
+## Baseline with the serial traffic in the coupling digest (brief M4-K3c)
+
+Regenerated whole once by brief M4-K3c on 0e53e04 plus its own changes (`mechsim suite test_cases/gantry
+--write-baseline`, one run, 2026-12-12, 778 s), written canonically with the note kept and extended. Two changes reach
+the archives: the pin payloads' canonical text (REC-028) now holds the serial bus and frame channel fields
+(`bus_reply`, `bus_refused_*`, `frame_*`, `bus_request`, `frame_read`, the peripheral epoch and reset cause), so every
+coupling digest of a run on the buses changed; and the limit switches and encoders now receive their parts' noise,
+delay and sample rate (BLD-035), which the shipped parts set to 0, 0 and 1 kHz, the identity at the 1 kHz tick.
+Compared entry by entry with brief M4-K3b's file: 99 entries, none added or removed, no status, measured value, limit,
+worst time or run id changed; every archive digest changed (99 of 99, the digest's new fields) and every design hash
+(99 of 99, the corrected overload counts in the `load_amp` comment); no case hash changed.
+
+## Baseline with emulated mode's pin fields in the coupling digest (brief M4-R2d)
+
+Regenerated whole once by brief M4-R2d on 86fcb2e plus its own changes (`mechsim suite test_cases/gantry
+--write-baseline`, one run, 2026-12-12, 866 s on a shared machine), written canonically with the note kept and
+extended. One change reaches the archives: the pin payloads' canonical text (REC-028) now holds emulated mode's
+fields (`bus_image`, `bus_image_count` and `frame_word` in the inputs, `bus_log` and `bus_log_count` in the outputs),
+which cross the coupling in an emulated run; in a native run the images and the log stay at their defaults while
+`frame_word` carries the amplifier's pending HX711 word; so every coupling digest of the
+pin payloads changed. Compared entry by entry with brief M4-K3c's file: 99 entries, none added or removed, no status,
+measured value, limit, worst time, run id or design hash changed; every archive digest changed (99 of 99).
+
+## G1 to G4 emulated against native (CTL-015, brief M4-R2d)
+
+`tests/acceptance/test_ctl_stubs.py` (marker `renode`) runs G1 to G4 with the same firmware in both modes, the
+emulated runs on Renode 1.17.1 with the `stm32h7` image (run 2026-12-12 on a shared four-core machine). CTL-015's
+cross-mode tolerance is not set (the owner's), so the table records each difference; every criterion passes in both
+modes.
+
+| Case | Criterion | Native | Emulated | Difference |
+|---|---|---|---|---|
+| G1 | every criterion | as the baseline | equal | 0, worst times equal |
+| G2 | `origin_x`, `origin_y` | 2.4999999998e-05 m | equal | 0 |
+| G2 | `ready`, `status_reported` | worst 5.246 s | worst 5.247 s | +1 ms |
+| G3 | `final_*`, `x_travel_*`, `y_travel_*` | as the baseline | equal | 0 |
+| G3 | `lift_travel_upper`, `lift_travel_lower` | 6.530174801e-05 m | 6.526697814e-05 m | -3.477e-08 m |
+| G3 | `ready_after_homing` | worst 5.246 s | worst 5.247 s | +1 ms |
+| G4 | `hold_band` | 4.3576e-15 m at 17.749 s | equal at 17.750 s | 0, +1 ms |
+| G4 | `no_step_pulses_*`, `rejection_reported` | as the baseline | equal | 0 |
+
+Cause of every difference: a run's first period boots the emulated firmware, so a command sent at 0 s reaches it one
+tick later than native (the startup hold, CTL-029; ADR 0019 "Latency against native": the startup periods). G1's
+`target` is cut across two ticks either way and is refused at tick 1 in both modes; G2 to G4's `home` (five bytes in
+tick 0) starts homing at tick 1 instead of 0. Shifted by that one tick, every recorded pin output of G2 and G4 equals
+native's (step, direction, enable, the switches, the encoder lines, the UART); G3's `target` at its homing time, sent
+while the firmware runs, gives the same pins to the tick without a shift, and its lift's travel differs by 3.5e-8 m.
+Events: G1 5 of 5 at the same tick; G2 106 of 107 one tick later (the command itself at 0 s); G3 106 one tick later
+(homing), 109 at the same tick (the move); G4 156 one tick later, 6 at the same tick. The firmware's transmitted UART
+bytes land in the period that wrote them, as in native mode: Renode's USART completes a byte at the TDR write, not at
+the baud rate, and the runtime reads the period's bytes from the file backend after `run_for` (ADR 0019 decision 3).
+
+Wall time of the emulated runs: G1 24.5 s, G2 98.1 s, G3 123.6 s, G4 87.1 s, 333 s (5.6 min) for the four against R2's
+prediction of 7.5 to 12.5 minutes (native: 3.1, 10.9, 18.8 and 12.1 s). CTL-022: G1 run twice emulated gives
+byte-identical archives (15 to 16 s each).
+
+## Baseline with the anti-sway policy (briefs M4-K4, M4-K4b, M4-K4c)
+
+Native baseline regenerated whole by brief M4-K4 (the anti-sway policy, FW-033; one `mechsim suite test_cases/gantry
+--write-baseline` run, canonical as written): 99 entries, none added or removed; one status moved, G12
+`move_settle_x` fail -> pass (5.159 s -> 0 s; the policy damps the swing once each axis's profile has ended, within its
+prediction in fw.md). Values moved, each by the policy acting after every move with the payload swinging, or by the
+IMU's added CTRL3_C write shifting the bus traffic: G12 `move_swing_x` 0.012440 -> 0.013965 rad and `move_swing_y`
+0.008911 -> 0.010736 rad (within R0 + 7 a / g; corrected by brief M4-K4b: the new peak is at 8.599 s, in the first ramp, before any axis arrives, and its cause is the swing state the policy left by stepping x and y in READY between 5.3 s and 8 s, not the y axis damping while x moves), `estop_swing_x` 0.047703 ->
+0.051177 rad (a different swing at the press); G7 `resumed_x` 0.400028 -> 0.396107 m and `resumed_y` 0.250030 ->
+0.249930 m (the policy's offset still returning at the case's end, inside 1 cm); G16 `arrived_x` 0.400026 -> 0.399005 m,
+`arrived_y` 0.250026 -> 0.249837 m (held within the policy's 2 mm hand-over band), its missed-steps and torque-margin
+entries by under 1e-5 steps and 0.001 N m; G5 `lift_up_ignored`, `lowered`, G6 `lift_stopped`, `set_down`, G7
+`hook_held`, G9 `load_held` and the six G15 entries by under 3e-6 m (G15's rail_y safety factor 21.599 -> 21.699, the
+carriage's position at the load). Every archive digest changed (the firmware and its bus traffic).
+
+Native baseline regenerated whole by brief M4-K4b (the anti-sway rate low-passed against the hook's 32.5 Hz mode, the
+commanded position stopped before the travel ends, the gyroscope's zero-rate offset learned, FW-033, FW-016; G7 scored at
+34 s, ruling 25; one `mechsim suite test_cases/gantry --write-baseline` run, canonical as written): 99 entries, none added
+or removed, no status moved. Values moved, each by the filtered policy damping the swing in READY and after each move
+without switching at the hook's mode, so the cart's motion and the swing it leaves differ from K4's: G12 `move_swing_x`
+0.013965 -> 0.013540 rad (12.853 -> 12.887 s) and `move_swing_y` 0.010736 -> 0.010388 rad (8.599 -> 8.632 s, still in
+the first ramp: the swing state the policy leaves in READY between 5.3 s and 8 s), `estop_swing_x` 0.051177 -> 0.052265
+rad (a different swing at the press); G16 `arrived_x` 0.399005 -> 0.398935 m and `arrived_y` 0.249837 -> 0.249538 m
+(held within the 2 mm hand-over band), its torque margins by under 0.0022 N m and missed steps by under 4e-5 steps; G15's
+six entries (rail_x safety factor 37.825 -> 37.872, rail_y 21.699 -> 21.727; deflections by under 1e-7 m: the carriage's
+position at the load); G5 `lift_up_ignored`, `lowered`, G6 `lift_stopped`, `set_down`, G7 `hook_held`, G9 `load_held` by
+under 1e-8 m. G7 `resumed_x` 0.396107 -> 0.399679 m and `resumed_y` 0.249930 -> 0.250173 m, now read at 34 s: at 30 s
+the policy's offset was still returning (the filtered policy read 0.396579 m there), so G7 ends by the derived return
+(the offset's 6.35 mm peak near 29 s into the 2 mm band in 2.89 s on the 1 rad/s loop, plus one 1.22 s quiet period:
+33.1 s; G7.yaml's header), its case hash changed (7 entries). G7's y-belt efficiency share (not a baseline entry) reads
+0.05962 (E 0.0436178 J, B 0.00260049 J), recorded in phy.md's Open parameters as its window's centre: 0.052 before the
+policy (0.05197 with it compiled out), the rise the policy's stepping in READY after the homings and the lift, where
+the lightly loaded y belt's force changes sign within steps; K4's unfiltered policy read 0.0648. Every archive digest
+changed (the firmware).
+
+Native baseline regenerated whole by brief M4-K4c (the anti-sway rate notched at the payload's 2.955 Hz pitch, the hold's
+quiet test and release on a third stage, the learned zero-rate offset limited to 3 dps, FW-033; one `mechsim suite
+test_cases/gantry/suite.yaml --write-baseline` run, canonical as written): 99 entries, none added or removed, no status
+moved. Values moved, each by the notched policy: with the pitch no longer in its rate it steps less in READY after the
+homings and the lift and after each move, and its hold engages once the swing is quiet (G12 x 2.447 s and y 1.919 s
+after their arrivals, G16 x 2.455 s and y 1.935 s), holding the cart wherever it is within the 2 mm band instead of
+creeping on. G12 `move_swing_x` 0.013540 -> 0.013517 rad (12.887 -> 12.883 s) and `move_swing_y` 0.010388 -> 0.010157
+rad (8.632 -> 8.616 s, still in the first ramp: the swing state the policy leaves in READY between 5.3 s and 8 s),
+`estop_swing_x` 0.052265 -> 0.052013 rad (a different swing at the press). G7 `resumed_x` 0.399679 -> 0.398216 m and
+`resumed_y` 0.250173 -> 0.249341 m at 34 s, and G16 `arrived_x` 0.398935 -> 0.398575 m and `arrived_y` 0.249538 ->
+0.249550 m at 26 s: held within the 2 mm band, earlier; G16's x motor now at rest at its end (`missed_steps_x_motor`
+3.9e-5 -> 1.7e-8 steps; `_y_motor` and `_lift_motor` by under 1e-8 steps), its torque margins by under 0.0042 N m (x
+0.716025 -> 0.713277 at 16.947 s, y 0.716295 -> 0.712176 at 16.962 s, lift by 9e-6), `lifted` by 3e-9 m. G15's six
+entries (rail_x safety factor 37.872 -> 37.833, rail_y 21.727 -> 21.749; deflections by under 1e-7 m: the carriage's
+position at the load); G5 `lift_up_ignored` 6.7e-9 -> 1.9e-8 m (18.025 -> 18.076 s), `lowered`, G6 `lift_stopped`,
+`set_down` by under 1e-8 m; G7 `hook_held` 2.2382 -> 2.2371 mm and G9 `load_held` 2.2384 -> 2.2371 mm (the hook's
+swing state at the drop). G7's y-belt efficiency share (not a baseline entry) reads 0.06267 (E 0.0432079 J, B
+0.00270797 J), inside K4b's window and re-recorded once in phy.md's Open parameters as its centre (the policy's stepping
+in READY, changed by the notch and the hold). Every archive digest changed (the firmware).
+
+Regenerated whole once on landing 8 of round 7 (`wip/07-land8`: R2d's pin fields in the coupling digest and K4c's policy, each regenerated by its brief on a different base; `mechsim suite test_cases/gantry --write-baseline`, one run, 2026-12-12, 735 s on a shared machine), written canonically with the note kept. Compared entry by entry with brief M4-K4c's file: 99 entries, none added or removed, no status, measured value, limit, worst time, run id, design hash or case hash changed; every archive digest changed (99 of 99, R2d's pin fields).
