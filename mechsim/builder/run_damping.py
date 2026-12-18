@@ -16,7 +16,9 @@ Per damped member (node damping c, node stiffness k = E I / l): realised zeta = 
 first mode with the carried mass at its worst foot point (`structure.lowest_carried_frequency`; omega_1 unloaded, which
 returns the stated ratio). Per damped compliant transmission (output damper D, stiffness k): realised zeta = D / (2
 sqrt(k m)), m the driven mass, the same count the builder's anchor uses (brief M3-X1h), so the build-time figure is
-the stated ratio."""
+the stated ratio. Per damped gear pair (a revolute output, round 8 ruling 1): realised zeta = D / (2 sqrt(k I)), I
+the same subtree's inertia about the driven joint's axis at the reference configuration (`driven.driven_inertia`),
+the builder's anchor for a gear."""
 
 from __future__ import annotations
 
@@ -26,8 +28,8 @@ from mechsim.builder import structure
 from mechsim.builder.physics import transmission_values
 from mechsim.builder.result import BuildResult
 from mechsim.library.registry import Registry
-from mechsim.physics.driven import driven_subtree
-from mechsim.physics.neutral import BeltPulley, LeadScrew, LumpedMember, PhysicsModel
+from mechsim.physics.driven import driven_inertia, driven_subtree
+from mechsim.physics.neutral import BeltPulley, GearPair, LeadScrew, LumpedMember, PhysicsModel
 
 CasePayload = tuple[str, str, float, bool]
 
@@ -110,7 +112,7 @@ def _member_line(
 def _transmission_line(
     built: PhysicsModel,
     run: PhysicsModel,
-    transmission: BeltPulley | LeadScrew,
+    transmission: BeltPulley | LeadScrew | GearPair,
     stated: float | None,
     payload: CasePayload | None,
 ) -> str:
@@ -120,6 +122,17 @@ def _transmission_line(
     carried = _Carried(built, run, (driven.name,), payload)
     damping = float(transmission.damping)
     stiffness = float(transmission.stiffness)
+    if isinstance(transmission, GearPair):
+        built_inertia = driven_inertia(built, driven.name)
+        run_inertia = driven_inertia(run, driven.name)
+        return (
+            f"transmission '{transmission.name}': damping ratio stated {_stated(stated)} on the driven subtree's "
+            f"build-time inertia about the driven joint's axis; zeta = D / (2 sqrt(k I)) realised at build time "
+            f"{damping / (2.0 * math.sqrt(stiffness * built_inertia)):.6g} (I = {built_inertia:.6g} kg m^2) and "
+            f"realised in this run {damping / (2.0 * math.sqrt(stiffness * run_inertia)):.6g} (I = "
+            f"{run_inertia:.6g} kg m^2: {carried.describe()}); D = {damping:.6g} N m s/rad (BLD-041, PHY-037, "
+            "ruling 80, round 8 ruling 1)"
+        )
     at_build = damping / (2.0 * math.sqrt(stiffness * carried.built))
     in_run = damping / (2.0 * math.sqrt(stiffness * carried.run))
     return (
@@ -154,6 +167,6 @@ def run_damping_lines(
         if float(member.node_damping) > 0.0:
             lines.append(_member_line(built, run, member, stated.get(member.parent), payload))
     for transmission in run.transmissions:
-        if isinstance(transmission, BeltPulley | LeadScrew) and float(transmission.damping) > 0.0:
+        if float(transmission.damping) > 0.0:
             lines.append(_transmission_line(built, run, transmission, stated.get(transmission.name), payload))
     return tuple(lines)

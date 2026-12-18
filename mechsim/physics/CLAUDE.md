@@ -27,6 +27,13 @@ Names `^[a-z][a-z0-9_]*$` (catalog pattern); "world" reserved.
 
 `PhysicsModel` cross-checks names and references and lists every failure in one error.
 
+`driven.py` (neutral model only; BLD-041, PHY-037, BLD-035): `driven_subtree(model, root)` and `driven_mass` (the
+joint's child subtree and the lumped member chains rooted in it, as the engine masses them); `reference_poses(model)`
+(each body's world origin and orientation with every joint at zero); `driven_inertia(model, root)` (that subtree's
+inertia about the root joint's axis at zero: a^T I a plus m r_perp^2 per body, each member chain as a uniform bar
+over its massed span plus its polar term and roller body; every joint below treated as rigid at zero), the count a
+gear pair's damping, its mode line, its run-damping line and the brake's A0 use.
+
 Regenerate after any model change: `uv run python -m mechsim.physics.neutral --write-schema` (staleness test
 `tests/invariant/test_schema_physics_model.py`). Example: `schemas/examples/physics_model.pendulum.yaml`.
 
