@@ -11,6 +11,7 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 | `chip.py` | `Chip` (`chips/<name>/chip.yaml`), `PeripheralMode`, `load_chip`, `validate_chip_file`, `load_chips`, `shipped_chips`, CLI |
 | `cad.py` | abstract `StepImporter`, `UrdfImporter`, result models (`UrdfShape`, `UrdfMesh`, `UrdfBody`, `UrdfJoint` with placement, axis, limits, damping, friction; `UrdfImportResult.world_meshes`), `cross_check_mass` |
 | `urdf.py` | `XmlUrdfImporter` (stdlib XML; `UrdfError` names file and element), `design_name`, `rpy_matrix`, `rpy_quaternion`, `design_document(result, material, process)`, `design_text`, `import_urdf(path, out, material, process)`, `main` (`python -m mechsim.design.urdf`; `mechsim import-urdf` through `Facade.import_urdf`, FAC-021); conventions in the DES-021 row |
+| `step/` | STEP import, the optional extra `mechsim[cad]` (DES-017 to DES-020, DES-022, DES-023): `__init__` (no OCP: `StepError`, `CadExtraMissingError`, `step_importer(seed, threshold)` loading the importer lazily, `needs_mesh_contact(volume, hull_volume, count)`, the limits `HULL_EXCESS_LIMIT` 0.05, `HULL_COUNT_LIMIT` 32, `MASS_CHECK_TOLERANCE` 0.05, defaults threshold 0.05, seed 0); `occt.py` (every OCP import: `read_step(path)` -> `SolidsRead` at unit density, `weld`); `hulls.py` (every CoACD import: `decompose`); `importer.py` (`OcpStepImporter(seed, threshold)`, the `StepImporter`; one lock around OCCT and CoACD); `document.py` (no OCP: `import_step(step, out, body, material, *, process, seed, threshold, declared, part, registry, materials, importer)` -> `StepImportOutcome`, `declared_mass(design, body)`, `entry_text`, `hull_text`, `write_hulls`, `add_arguments`, `main`; `python -m mechsim.design.step`; `mechsim import-step` through `Facade.import_step`, FAC-023). Body frame = the STEP file frame; `StepImportResult` adds `hull_volume`, `body_size`, `solids`, `file_units`, `threshold`, `seed`, `messages`; `ConvexHull.faces` |
 
 ## Model (`Design`, `extra="forbid"`, strict)
 
@@ -59,13 +60,13 @@ modes i2c_scl, i2c_sda, spi_sck, spi_mosi, spi_miso, spi_cs (`BUS_MODES`: mode t
 
 ## Open
 
-STEP importer (M4, waits on the STEP decision); physical wire properties (a later component type).
+Physical wire properties (a later component type). The builder's STEP cross-check (BLD-011) still uses volume^(1/3) as body size and treats a mismatch as a failure; the import uses the bounding box and reports (DES-022).
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Mass cross-check | cad.py | 134 |
+| Mass cross-check | cad.py | 148 |
 | Design document | urdf.py | 462 |
 | Open values | schema.py | 121 |
 | Bodies | schema.py | 274 |

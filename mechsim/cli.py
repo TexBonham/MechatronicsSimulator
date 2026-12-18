@@ -1,6 +1,6 @@
-"""The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, import-urdf and
-fea-import, every one through the facade and nothing else (TST-034, FAC-001). Headless (TST-035). `serve` runs the
-facade service and the browser client (VIE-012).
+"""The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, import-urdf,
+import-step and fea-import, every one through the facade and nothing else (TST-034, FAC-001). Headless (TST-035).
+`serve` runs the facade service and the browser client (VIE-012).
 
 Exit status: 0 passed (or every file valid), 1 failed (a criterion failed, or a file is invalid), 2 error (a run error
 or a case that could not run, an unknown file kind, a missing path, a usage error, or no simulation driver wired).
@@ -17,6 +17,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
+from mechsim.design.step import INSTALL_HINT
+from mechsim.design.step.document import add_arguments as add_step_arguments
 from mechsim.facade.files import file_kind
 from mechsim.facade.server import serve
 from mechsim.facade.service import URDF_PROCESSES, Facade, FacadeError, FacadeServices, default_services
@@ -135,6 +137,25 @@ def _import_urdf(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> 
     return EXIT_PASS
 
 
+def _import_step(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
+    """FAC-023: prints what `python -m mechsim.design.step` prints."""
+    summary = facade.import_step(
+        arguments.step,
+        arguments.out,
+        arguments.body,
+        arguments.material,
+        arguments.process,
+        arguments.seed,
+        arguments.declared,
+        arguments.part,
+    )
+    for path in summary.files:
+        out.write(f"wrote {path}\n")
+    for note in summary.notes:
+        out.write(note + "\n")
+    return EXIT_PASS
+
+
 def _fea_import(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
     """FAC-022: prints what `python -m mechsim.integrity.fea_import` prints."""
     result = facade.fea_import(arguments.result, arguments.design)
@@ -215,6 +236,17 @@ def build_parser() -> argparse.ArgumentParser:
     imported.add_argument("--material", default=None, help="every body's material (URDF supplies none, DES-037)")
     imported.add_argument("--process", default=None, choices=URDF_PROCESSES, help="every body's process (DES-037)")
     imported.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
+    stepped = commands.add_parser(
+        "import-step",
+        help="import one body from a STEP file: design entry, STEP copy, convex hulls (DES-017, FAC-023; needs the "
+        "optional extra mechsim[cad])",
+        description="Import one body from a STEP file into a folder: the body's design entry <body>.yaml (mass "
+        "properties from the material's density, or the declared ones, with the mass check), the STEP file copied as "
+        "<body>.step and the convex hulls <body>_hull_<n>.obj (CoACD, the seed kept). Needs the optional extra "
+        f"mechsim[cad] ({INSTALL_HINT}).",
+    )
+    add_step_arguments(stepped)
+    stepped.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
     fea = commands.add_parser("fea-import", help="write FEA results into a design's calibrations (INT-034)")
     fea.add_argument("result", type=Path, help="an FEA result file (schemas/fea_result.json)")
     fea.add_argument("--design", type=Path, required=True, help="the design file to calibrate")
@@ -247,7 +279,7 @@ def main(
         except OSError as error:
             stderr.write(f"error: {error}\n")
             return EXIT_ERROR
-    if arguments.command in ("import-urdf", "fea-import"):
+    if arguments.command in ("import-urdf", "import-step", "fea-import"):
         facade = _files_facade(arguments, services)
     else:
         facade = Facade(services or default_services())
@@ -257,6 +289,7 @@ def main(
         "suite": lambda: _suite(arguments, facade, stdout, stderr),
         "replay": lambda: _replay(arguments, facade, stdout),
         "import-urdf": lambda: _import_urdf(arguments, facade, stdout),
+        "import-step": lambda: _import_step(arguments, facade, stdout),
         "fea-import": lambda: _fea_import(arguments, facade, stdout),
     }
     try:
