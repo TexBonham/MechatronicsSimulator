@@ -2773,7 +2773,7 @@
     },
     "Senses": {
       "additionalProperties": false,
-      "description": "What a sensor instance reads (DES-043): the joint coordinate, and per type the switch position along the joint\nand its actuation side (limit_switch) or the count direction (incremental_encoder); a load cell may read the case\npayload by name instead of a joint, or the reaction of a joint (`joint_reaction`: a design joint, or a case payload\nby name, read at its fixed joint to the carrier; ruling 24), an IMU reads a body. Exactly one of joint, payload,\njoint_reaction and body.",
+      "description": "What a sensor instance reads (DES-043): the joint coordinate, and per type the switch position along the joint\nand its actuation side (limit_switch, rotary_limit_switch) or the count direction (incremental_encoder); a load\ncell may read the case payload by name instead of a joint, or the reaction of a joint (`joint_reaction`: a design\njoint, or a case payload by name, read at its fixed joint to the carrier; ruling 24), an IMU reads a body. Exactly\none of joint, payload, joint_reaction and body. A switch position is in the joint's coordinate: a length on a\nprismatic joint, an angle (`AngleValue`) on a revolute one (`_check_senses`).",
       "properties": {
         "actuate_above": {
           "anyOf": [
