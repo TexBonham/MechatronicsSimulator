@@ -101,7 +101,13 @@ c5ecaa5, d475861 merging `wip/08-a2`, a5af80c): the arm's emulated failure confi
 board layer; the arm's pins had gaps), fixed by data (pins rebound contiguously, channel numbers unchanged, the
 baseline unchanged); FW-070 converted (ACC-048 passes in both modes, worst tick 2586 cycles, 40.4 % of the bound);
 the case in the emulated job (+53 s); the five lows done. The general defect (a non-contiguous binding silently on the
-wrong pin) is unchecked: a refusal in `emulated_refusals` or chip data (ruling 33), carried. Review and audit running. No shipped part drives a revolute joint from data: a stepper shaft on the
+wrong pin) is unchecked: a refusal in `emulated_refusals` or chip data (ruling 33), carried. Review and audit running. A2b done (220K,
+65 calls; f5af905): the payload offset in ACC-048 and ACC-054, the stall bound reconciled (1.835 kg: a periodic fifth
+microstep raises the drive torque), the stall test bracketed within 5 %, A8's deceleration lower bound, ACC-051's
+drop as the evidence, the search hardened; fresh re-review running. K5c audit (Sonnet, 41K): two minor (no CTL row
+covers `worst-tick.txt`; its failed write now non-fatal without a spec record). Landing 4 green on every job and
+merged (b73e259). Round cost so far about 6.1M (52 rows). E17b dispatched (`m5-e17b.md`: the reference gaps, the
+reader's first sample, the static start's scale); the payload mass change after t = 0 stays carried. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
