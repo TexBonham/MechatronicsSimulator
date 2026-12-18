@@ -669,6 +669,101 @@ TEST_CASE("arm: malformed lines are refused and a command while busy is refused"
     REQUIRE(plant.tick("target 0.3 0.3\n").fault_code == ARM_FAULT_BUSY);
 }
 
+std::size_t count_events(const Plant& plant, std::uint8_t code)
+{
+    std::size_t count = 0U;
+    for (const Event& event : plant.events) {
+        if (event.code == code) {
+            count = count + 1U;
+        }
+    }
+    return count;
+}
+
+/* Round 8 ruling 13: at most one completed line a tick, the rest queued in order. */
+TEST_CASE("arm: lines arriving in one tick are handled one per tick, in order, junk and valid alike", "[FW-063]")
+{
+    Plant plant;
+    plant.home();
+    mechsim_board_outputs out = plant.tick("x\ny\nz\n");
+    REQUIRE(out.fault_code == ARM_FAULT_MALFORMED);
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 1U);
+    REQUIRE(plant.tick().fault_code == ARM_FAULT_MALFORMED);
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 2U);
+    REQUIRE(plant.tick().fault_code == ARM_FAULT_MALFORMED);
+    REQUIRE(plant.tick().fault_code == ARM_FAULT_NONE);
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 3U);
+    REQUIRE(plant.tx == "status 3 4\nstatus 3 4\nstatus 3 4\n");
+    out = plant.tick("target 0.4 0.1\njoints 0 0\n");
+    REQUIRE(out.fault_code == ARM_FAULT_NONE);
+    REQUIRE(plant.tick().fault_code == ARM_FAULT_BUSY);
+    REQUIRE(plant.run_until_state(ARM_STATE_MOVING, 5) > 0);
+    REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
+    plant.tick();
+    double joints[joint_count];
+    elbow_up(0.4, 0.1, joints);
+    REQUIRE(std::llabs(plant.fw(0) - steps_of(joints[0])) <= 1);
+    out = plant.tick("reset\nhome\n");
+    REQUIRE(out.fault_code == ARM_FAULT_NOTHING_TO_RESET);
+    REQUIRE(out.state_code == ARM_STATE_READY);
+    REQUIRE(plant.tick().state_code == ARM_STATE_HOMING);
+    REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
+    /* A 100-byte line spans the 49 bytes taken a tick and is one malformed line; the `home` behind it follows. */
+    const std::string long_line = std::string(100U, 'x') + "\nhome\n";
+    plant.events.clear();
+    plant.tick(long_line.substr(0U, 64U));
+    plant.tick(long_line.substr(64U));
+    std::int64_t homing_at = -1;
+    for (int count = 0; (count < 5) && (homing_at < 0); ++count) {
+        if (plant.tick().state_code == ARM_STATE_HOMING) {
+            homing_at = count;
+        }
+    }
+    REQUIRE(homing_at >= 0);
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 1U);
+}
+
+TEST_CASE("arm: the receive queue holds 256 bytes; a tick's bytes that do not fit latch rx_overflow, reported", "[FW-063]")
+{
+    std::string junk;
+    for (int count = 0; count < 32; ++count) {
+        junk = junk + "x\n";
+    }
+    Plant plant;
+    plant.home();
+    for (int count = 0; count < 4; ++count) {
+        REQUIRE(plant.tick(junk).fault_code == ARM_FAULT_MALFORMED);
+    }
+    /* 4 x 64 bytes in, 4 lines of 2 out: 248 queued; 8 more fill it exactly. */
+    REQUIRE(plant.tick("x\nx\nx\nx\n").fault_code == ARM_FAULT_MALFORMED);
+    REQUIRE(plant.last.state_code == ARM_STATE_READY);
+    mechsim_board_outputs out = plant.tick("abc");
+    REQUIRE(out.state_code == ARM_STATE_FAULT);
+    REQUIRE(out.fault_code == ARM_FAULT_RX_OVERFLOW);
+    REQUIRE(plant.tx.find("status 5 15\n") != std::string::npos);
+    const std::size_t refused = count_events(plant, ARM_EVENT_REFUSED);
+    for (int count = 0; count < 5; ++count) {
+        REQUIRE(plant.tick().fault_code == ARM_FAULT_RX_OVERFLOW);
+    }
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == refused);
+    plant.home();
+    REQUIRE(plant.last.state_code == ARM_STATE_READY);
+
+    Plant cut;
+    cut.home();
+    cut.rail_live = false;
+    REQUIRE(cut.tick().fault_code == ARM_FAULT_ESTOP);
+    for (int count = 0; count < 4; ++count) {
+        cut.tick(junk);
+    }
+    cut.tx.clear();
+    out = cut.tick(junk);
+    REQUIRE(out.fault_code == ARM_FAULT_ESTOP);
+    REQUIRE(cut.tx.find("status 5 15\n") != std::string::npos);
+    cut.rail_live = true;
+    REQUIRE(cut.tick("reset\n").state_code == ARM_STATE_NOT_HOMED);
+}
+
 TEST_CASE("arm: the heartbeat toggles every period and holds low in FAULT", "[FW-068]")
 {
     Plant plant;

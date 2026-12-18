@@ -94,6 +94,11 @@
 #ifndef ARM_STATUS_PERIOD_TICKS
 #define ARM_STATUS_PERIOD_TICKS 100u
 #endif
+/* Receive queue (round 8 ruling 13, FW-063): bytes held in order while one line a tick is handled; the depth's argument
+ * against the 115200 baud link is FW-063's tolerance. */
+#ifndef ARM_RX_QUEUE_BYTES
+#define ARM_RX_QUEUE_BYTES 256u
+#endif
 /* PLACEHOLDER: electrical levels of the switches and drivers (the gantry's). */
 #ifndef ARM_SWITCH_ACTIVE_LEVEL
 #define ARM_SWITCH_ACTIVE_LEVEL MECHSIM_LEVEL_HIGH
@@ -157,6 +162,7 @@
 #define ARM_FAULT_ESTOP 11u            /* latched until `reset` with the rail live; refusal while it is not */
 #define ARM_FAULT_ENCODER_MISMATCH 12u /* latched until `home`; also the stall (FW-069, round 8 ruling 4) */
 #define ARM_FAULT_NOTHING_TO_RESET 14u /* refusal: `reset` outside FAULT */
+#define ARM_FAULT_RX_OVERFLOW 15u      /* latched until `home`: a tick's bytes did not fit the receive queue */
 
 #define ARM_EVENT_STATE 1u        /* arg: (from << 8) | to */
 #define ARM_EVENT_COMMAND 2u      /* arg: ARM_COMMAND_* */
