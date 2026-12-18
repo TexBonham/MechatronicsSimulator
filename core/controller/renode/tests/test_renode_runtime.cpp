@@ -303,6 +303,36 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
                             std::to_string(worst.burst_period) + "\n");
 }
 
+// CTL-010 (ADR 0011, C3: interrupt semantics exist only in emulated mode): each SysTick expiry enters the image's
+// handler, which counts it in the debug block as a tick or, before init has completed, a skipped expiry (FW-034). With
+// the first expiry half a period after reset and one period between expiries, the count equals the periods run since
+// load and again since a machine reset; a first expiry a whole period late, or one more skipped, is off by one. The
+// runtime refuses a tick before its first reset(), and that first reset() after load() is the cold start: no machine
+// reset and no run_for, so virtual time and the periods run stay zero across it and the first pass counts from load.
+TEST_CASE("the image's SysTick handler runs once per period, from load and after a reset", "[CTL-010][FW-034]") {
+    skip_without_renode();
+    RenodeControllerRuntime runtime(base_config("systick"));
+    runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+    CHECK(runtime.firmware_skipped_ticks() == 0);
+    CHECK(runtime.virtual_time_us() == 0);
+    PinOutputs outputs;
+    for (std::uint64_t restart = 0; restart < 2; ++restart) {
+        runtime.reset(live_rail());
+        if (restart == 0) {
+            CHECK(runtime.virtual_time_us() == 0);
+            CHECK(runtime.periods_run() == 0);
+        } else {
+            CHECK(runtime.virtual_time_us() >= 20000U);
+        }
+        for (std::uint32_t n = 1; n <= 20; ++n) {
+            runtime.tick(PinInputs{}, outputs);
+            CHECK(runtime.firmware_ticks() + runtime.firmware_skipped_ticks() == n);
+            CHECK(runtime.firmware_ticks() >= 1);
+        }
+        CHECK(runtime.periods_run() == 20 * (restart + 1));
+    }
+}
+
 TEST_CASE("freeze advances no virtual time and publishes held levels", "[CTL-008][CTL-011]") {
     skip_without_renode();
     RenodeControllerRuntime runtime(base_config("freeze"));
@@ -1019,6 +1049,45 @@ TEST_CASE("bus accesses answer from the image on the I2C target and come back as
     inputs.bus_image.at(0).bus = 1;
     REQUIRE_THROWS_MATCHES(runtime.tick(inputs, outputs), ControllerError,
                            Catch::Matchers::MessageMatches(ContainsSubstring("answers bus 0 only")));
+}
+
+// FW-051's timeout on Renode (brief M5-K5): the target's hold flag returns no byte to the read, and Renode 1.17.1's
+// STM32F7_I2C fills RXDR only from what the target returns and sets TC or AUTOEND's STOP only once that is drained
+// (STM32F7_I2C.cs 364-368, 386-404, 444-466), so the 12-byte read after the one-byte pointer write never finishes. Its
+// timeout is 2 x 138 clocks x 160 cycles = 44160 cycles of service; each tick's service ends at the 19200-cycle deadline,
+// so two ticks (38400) cannot reach it and no reply comes before the third tick after the request's; the probe's short
+// tick leaves more than 14720 cycles of service per tick, so ERROR comes in that third tick. No board flag is set (the
+// runtime would end the run on one) and the next transaction, with the hold released, answers OK with the image's bytes.
+TEST_CASE("a held read answers ERROR after its timeout, no earlier, and the next transaction is clean", "[CTL-024][FW-051]") {
+    skip_without_probe();
+    RenodeControllerRuntime runtime(bus_config("bus-hold"));
+    start_probe(runtime);
+    PinOutputs outputs;
+    PinInputs inputs = imaged(0);
+    inputs.bus_image.at(0).hold = 1;
+    inputs.digital_in[10] = 1;
+    runtime.tick(inputs, outputs);
+    CHECK(outputs.bus_log_count == 0);
+    inputs.digital_in[10] = 0;
+    for (std::uint32_t later = 1; later <= 2; ++later) {
+        runtime.tick(inputs, outputs);
+        INFO("tick " << later << " after the request's");
+        CHECK(event_args(outputs, probe_event_reply).empty());
+        CHECK(outputs.bus_log_count == 0);
+    }
+    inputs = imaged(0);
+    inputs.digital_in[10] = 1;
+    runtime.tick(inputs, outputs);
+    CHECK(event_args(outputs, probe_event_reply) == std::vector<std::uint16_t>{0x202});
+    REQUIRE(outputs.bus_log_count == 1);
+    CHECK(outputs.bus_log[0].reg == 0x22);
+    CHECK(outputs.bus_log[0].read == 1);
+    CHECK(outputs.bus_log[0].count == 12);
+    inputs.digital_in[10] = 0;
+    runtime.tick(inputs, outputs);
+    CHECK(event_args(outputs, probe_event_reply) == std::vector<std::uint16_t>{0x200});
+    CHECK(event_args(outputs, probe_event_reply_head) == std::vector<std::uint16_t>{pair_at(inputs, 0x22)});
+    CHECK(event_args(outputs, probe_event_reply_tail) == std::vector<std::uint16_t>{pair_at(inputs, 0x2C)});
 }
 
 TEST_CASE("a register image with no I2C target configured ends the run by name", "[CTL-024][CTL-036]") {

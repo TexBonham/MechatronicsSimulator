@@ -1,6 +1,8 @@
 """CTL stubs, unit tier (T3); Catch2 tests replace them with the C++ code (CTL-008, CTL-016, CTL-019 and CTL-031 by
-core/controller/renode/tests/test_renode_runtime.cpp, label renode), and CTL-009's refusals by the wiring here."""
+core/controller/renode/tests/test_renode_runtime.cpp, label renode), CTL-009's refusals by the wiring here, and
+CTL-010's native half by the static checks here (its emulated half is that file's [CTL-010] case)."""
 
+import re
 from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -10,6 +12,7 @@ import pytest
 from mechsim import _core as core
 from mechsim.design.chip import PeripheralMode
 from mechsim.testing.core_wiring import UNREFUSED_EMULATED_MODES, emulated_refusals
+from mechsim.testing.schema import ROOT
 
 # CTL-009's Python half: what the wiring refuses by name before a Renode child starts (ADR 0019 decision 3); the C++
 # half (the pin map itself) is core/controller/renode/tests/test_renode_runtime.cpp's [CTL-009] cases.
@@ -76,13 +79,20 @@ def test_ctl_009_an_spi_bus_a_second_bus_and_a_second_frame_channel_are_refused(
 
 
 @pytest.mark.req("CTL-009")
-@pytest.mark.parametrize("kind", ["bus_stuck", "bus_corrupt"])
-def test_ctl_009_bus_stuck_and_bus_corrupt_windows_are_refused_by_name(kind: str) -> None:
+@pytest.mark.parametrize(
+    ("kind", "reason"),
+    [
+        (
+            "bus_stuck",
+            "a stuck bus cannot be held for a write, since Renode's I2C controller completes a write in one call; a "
+            "read can be held, FW-051",
+        ),
+        ("bus_corrupt", "Renode's I2C controller cannot corrupt per transaction"),
+    ],
+)
+def test_ctl_009_bus_stuck_and_bus_corrupt_windows_are_refused_by_name(kind: str, reason: str) -> None:
     problems = emulated_refusals(_build([]), [_fault("bus_nack", "imu"), _fault(kind, "imu")])
-    assert problems == [
-        f"emulated mode: fault {kind!r} on 'imu' is refused by name (ADR 0019 decision 3: Renode's I2C controller "
-        "cannot hold a stuck bus or corrupt per transaction)"
-    ]
+    assert problems == [f"emulated mode: fault {kind!r} on 'imu' is refused by name (ADR 0019 decision 3: {reason})"]
 
 
 @pytest.mark.req("CTL-009")
@@ -93,11 +103,160 @@ def test_ctl_009_every_refusal_is_listed_and_a_design_without_a_chip_is_refused(
     assert emulated_refusals(SimpleNamespace(chip=None), []) == ["emulated mode: the design binds no chip"]
 
 
+# CTL-010's native half (ADR 0011, C3: "Native mode is polled: accumulated counts, latched levels, no interrupts.
+# Interrupt semantics exist only in emulated mode."), read from the sources beside the host build's include rule
+# (FW-005): the board interface offers no interrupt registration, no application source names an interrupt, and the
+# native shim calls the tick from its own `tick` with no thread, signal or timer.
+BOARD_HEADER = ROOT / "board_interface" / "mechsim_board.h"
+APP_ROOT = ROOT / "firmware" / "app"
+SHIM = ROOT / "core" / "controller" / "src" / "native_controller_runtime.cpp"
+SHIM_HEADER = ROOT / "core" / "controller" / "include" / "mechsim" / "controller" / "native_controller_runtime.hpp"
+ENTRY_POINTS = {"mechsim_app_init", "mechsim_app_tick", "mechsim_app_tick_hz", "mechsim_app_board_interface_version"}
+COMMENTS_AND_LITERALS = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
+IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+INTERRUPT_PARTS = (
+    "irq",
+    "nvic",
+    "systick",
+    "vtor",
+    "primask",
+    "basepri",
+    "faultmask",
+    "interrupt",
+    "vector",
+    "handler",
+)
+INTERRUPT_WORDS = {"isr", "asm", "__asm", "__asm__", "__wfi", "__wfe", "cpsie", "cpsid"}
+CALLED_OR_DECLARED = re.compile(r"\b([A-Za-z_]\w*)\s*\)?\s*\(")
+HEADER_ALLOWED = {"sizeof", "offsetof", "static_assert", "_Static_assert", "MECHSIM_BOARD_STATIC_ASSERT"}
+FUNCTION_POINTER = re.compile(r"\(\s*\*\s*\w*\s*\)\s*\(")
+SHIM_CONCURRENCY = re.compile(
+    r"#\s*include\s*<(?:thread|future|condition_variable|csignal|signal\.h|pthread\.h|sys/timerfd\.h)>|"
+    r"\bstd::(?:thread|jthread|async|condition_variable)\b|\bboost::thread\b|"
+    r"\b(?:sigaction|signal|setitimer|timer_create|timer_settime|timerfd_create|timerfd_settime|alarm|pthread_create|"
+    r"CreateThread|_beginthreadex?|SetTimer|CreateTimerQueueTimer)\s*\("
+)
+
+
+def _code(text: str) -> str:
+    """C or C++ source without its comments and string or character literals."""
+    return COMMENTS_AND_LITERALS.sub(" ", text)
+
+
+def interrupt_names(text: str) -> list[str]:
+    """The identifiers in C source that name an interrupt: a vector, a handler or ISR, an IRQ or the NVIC, SysTick, an
+    interrupt mask or wait, or inline assembly (which could enable one)."""
+    found: list[str] = []
+    for name in IDENTIFIER.findall(_code(text)):
+        lower = name.lower()
+        parts = set(lower.strip("_").split("_"))
+        if lower in INTERRUPT_WORDS or "isr" in parts or any(part in lower for part in INTERRUPT_PARTS):
+            found.append(name)
+    return found
+
+
+def called_or_declared(header: str) -> set[str]:
+    """Every identifier in a header's code directly followed by `(`, or by `)` and then `(`: each declared, called or
+    macro-defined function, a parenthesised declarator included, less the allow-list: the layout checks' operators and
+    the header's static-assert macro."""
+    return {name for name in CALLED_OR_DECLARED.findall(_code(header)) if name not in HEADER_ALLOWED}
+
+
+def interrupt_registration(header: str) -> list[str]:
+    """What a board interface header offers beyond the four entry points: any other identifier used as a function, and
+    any function pointer."""
+    code = _code(header)
+    problems = [f"declares {name}" for name in sorted(called_or_declared(header) - ENTRY_POINTS)]
+    problems += [f"function pointer {match.group(0)!r}" for match in FUNCTION_POINTER.finditer(code)]
+    return problems
+
+
 @pytest.mark.req("CTL-010")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_ctl_010() -> None:
-    """Interrupt semantics shall exist only in emulated mode."""
-    raise NotImplementedError
+def test_ctl_010_the_board_interface_declares_the_entry_points_and_no_interrupt_registration() -> None:
+    header = BOARD_HEADER.read_text(encoding="utf-8")
+    assert called_or_declared(header) == ENTRY_POINTS
+    assert interrupt_registration(header) == []
+
+
+@pytest.mark.req("CTL-010")
+@pytest.mark.parametrize(
+    "added",
+    [
+        "void mechsim_board_on_tick(void (*callback)(void));",
+        "typedef void mechsim_isr(void);",
+        "extern void (* const mechsim_vectors[])(void);",
+        "void mechsim_board_enable_irq(uint32_t number);",
+        "MECHSIM_API void mechsim_board_attach(void *callback);",
+        "__attribute__((weak)) void mechsim_board_attach(void *cb);",
+        "void (mechsim_board_attach)(void *callback);",
+        "#define MECHSIM_ON_IRQ(fn) mechsim_register(fn)",
+    ],
+)
+def test_ctl_010_a_registration_added_to_the_board_interface_is_caught(added: str) -> None:
+    header = BOARD_HEADER.read_text(encoding="utf-8").replace("#ifdef __cplusplus", f"{added}\n#ifdef __cplusplus", 1)
+    assert interrupt_registration(header) != []
+
+
+@pytest.mark.req("CTL-010")
+def test_ctl_010_no_application_source_names_an_interrupt() -> None:
+    sources = sorted([*APP_ROOT.rglob("*.c"), *APP_ROOT.rglob("*.h")])
+    assert len(sources) >= 7
+    named = {str(path.relative_to(ROOT)): interrupt_names(path.read_text(encoding="utf-8")) for path in sources}
+    assert {path: names for path, names in named.items() if names} == {}
+
+
+@pytest.mark.req("CTL-010")
+@pytest.mark.parametrize(
+    ("source", "names"),
+    [
+        ("void SysTick_Handler(void) { tick(); }", ["SysTick_Handler"]),
+        ("NVIC_EnableIRQ(TIM2_IRQn);", ["NVIC_EnableIRQ", "TIM2_IRQn"]),
+        ("__enable_irq();", ["__enable_irq"]),
+        ("__disable_irq();", ["__disable_irq"]),
+        ('__asm volatile("cpsie i");', ["__asm"]),
+        ("__WFI();", ["__WFI"]),
+        ("void tim2_isr(void);", ["tim2_isr"]),
+        ("__attribute__((interrupt)) void timer(void);", ["interrupt"]),
+        ("extern const uint32_t vector_table[];", ["vector_table"]),
+        ("SCB->VTOR = 0u;", ["VTOR"]),
+        ("__set_PRIMASK(1u);", ["__set_PRIMASK"]),
+        ("/* no interrupts: SysTick_Handler is the board layer's */ uint32_t isqrt64(uint64_t value);", []),
+        ('const char *line = "IRQ";', []),
+    ],
+)
+def test_ctl_010_the_interrupt_name_check_catches_each_form(source: str, names: list[str]) -> None:
+    assert interrupt_names(source) == names
+
+
+@pytest.mark.req("CTL-010")
+def test_ctl_010_the_native_shim_calls_the_tick_once_from_its_tick_with_no_thread_signal_or_timer() -> None:
+    text = SHIM.read_text(encoding="utf-8")
+    code = _code(text)
+    assert code.count("application_->tick(") == 1
+    start = code.index("void NativeControllerRuntime::tick(")
+    end = code.index("\n}\n", start)
+    assert start < code.index("application_->tick(") < end
+    for path in (SHIM, SHIM_HEADER):
+        assert SHIM_CONCURRENCY.findall(path.read_text(encoding="utf-8")) == [], path
+
+
+@pytest.mark.req("CTL-010")
+@pytest.mark.parametrize(
+    "line",
+    [
+        "#include <thread>",
+        "std::thread worker(run);",
+        "sigaction(SIGALRM, &action, nullptr);",
+        "setitimer(ITIMER_REAL, &t, 0);",
+        "timer_create(CLOCK_MONOTONIC, &event, &timer);",
+        "timer_settime(timer, 0, &spec, nullptr);",
+        "const int fd = timerfd_create(CLOCK_MONOTONIC, 0);",
+        "#include <condition_variable>",
+        "boost::thread worker(run);",
+    ],
+)
+def test_ctl_010_the_shim_concurrency_check_catches_each_form(line: str) -> None:
+    assert SHIM_CONCURRENCY.findall(line) != []
 
 
 @pytest.mark.req("CTL-023")

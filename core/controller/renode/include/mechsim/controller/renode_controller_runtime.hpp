@@ -144,6 +144,7 @@ public:
     [[nodiscard]] std::int64_t renode_pid() const noexcept;    // the Renode child's process (group) id; -1 unloaded
     [[nodiscard]] std::uint64_t periods_run() const noexcept;  // run_for calls
     [[nodiscard]] std::uint32_t firmware_ticks() const noexcept;  // the debug block's tick counter as last read
+    [[nodiscard]] std::uint32_t firmware_skipped_ticks() const noexcept;  // its skipped expiries as last read
     [[nodiscard]] RenodeWorstTick worst_tick() const noexcept;
     [[nodiscard]] bool armed() const noexcept;  // the first application tick since the last reset has been seen
     [[nodiscard]] bool frozen() const noexcept;

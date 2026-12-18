@@ -28,7 +28,15 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
   `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
-  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table
+  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`); `tick_budget_cycles` is 80 % of it (5120 at 1 kHz,
+  FW-035), a failure over it in CTL-015's G1 to G4 and in G12 emulated (`acceptance/test_ctl_stubs.py`, marker
+  `renode`, which also requires G12 to reach its end time). `mode_text` and `mode_case` require the mode line once and
+  accept a case with no baseline line or the one baseline. The invariant tier reads the `renode` markers of the cases
+  the job names from their sources (`pytest_marks` in `invariant/test_inv_stubs.py`), importing no acceptance module.
+- CTL-010's native half is static (`unit/test_ctl_stubs.py`): the board header's identifiers used as functions equal
+  the four entry points (a stated allow-list aside) with no function pointer, no `firmware/app/` source names an
+  interrupt, and the native shim calls the tick once with no thread, signal or timer; each check has its caught
+  forms. The FW board stub file `unit/test_fw_board_stm32h7_stubs.py` is removed: FW-051's evidence runs on Renode
 - `@pytest.mark.cad`: needs the extra `mechsim[cad]` (STEP import); `unit/step_support.py` `require_cad()` skips naming
   the extra, or fails under `MECHSIM_REQUIRE_CAD=1` (CI job `python-cad`, INV-020); fixtures are OCP primitives
   written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,
