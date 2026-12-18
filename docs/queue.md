@@ -33,7 +33,12 @@ moves to BLD-045). Carried: the core reader fix (prime the first sample from the
 reader limits), planned into E17; until then A1 places every switched revolute joint with zero twist about its axis
 and starts it inside (-pi, pi]. C1b re-review (Fable, fresh, 133K): accept with fixes (two test texts); C1b resumed
 with them and rulings 10 and 11 (`m5-c1b.md` fix round). E17's brief written (`m5-e17.md`: U37, the stored
-bit-identity check, the engine's m_eff); dispatched once K5 frees the C++ build. No shipped part drives a revolute joint from data: a stepper shaft on the
+bit-identity check, the engine's m_eff); dispatched once K5 frees the C++ build. G1 fix round on resume (51K; 80c92c1; BLD-045):
+re-review (Fable, fresh, 137K) accept, one contract line fixed on landing. Landing 1 (`wip/08-land1` = round head +
+G1, 8e2660f): lint set, mypy, the gear and invariant tests green locally; CI running. A1 dispatched (`m5-a1.md`,
+`wip/08-a1` cut from landing 1). C1b fix rounds on resume (rulings 10, 11: a5403c2; two tests: 1c7bd73); the
+re-reviewer resumed twice (157K in all): accept. Landing 2 (`wip/08-land2` = landing 1 + C1, 47a77a6; the BLD-044
+and BLD-045 rows both kept, traceability regenerated, schemas regenerated unchanged): local checks running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's

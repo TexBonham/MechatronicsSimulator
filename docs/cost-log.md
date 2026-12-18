@@ -26,3 +26,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Re-review of M5-G1 fix round, `rereview-m5-g1.md` | general-purpose (Fable) | 137K | 11 calls |
 | 2026-12-18 | M5-C1b fix round on resume (rulings 10, 11), `wip/08-c1` a5403c2 | module-writer (Opus) | 38K | 17 calls |
 | 2026-12-18 | Landing 1 (G1) local checks and push, brief `m5-a1.md` | inline | ~30K | ~15 calls |
+| 2026-12-18 | Re-review follow-ups of M5-C1b (resumed twice) | general-purpose (Fable) | 24K | 5 calls |
+| 2026-12-18 | M5-C1b last tests on resume, `wip/08-c1` 1c7bd73 | module-writer (Opus) | 6K | 4 calls |
+| 2026-12-18 | Landing 2 (C1) merge, conflict, checks | inline | ~20K | ~10 calls |
