@@ -465,8 +465,8 @@ def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...]) -> li
         "force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff "
         f"of the approach energy (K_n = {float(stiffness):.6g} N/m, h = {float(h):.6g} s); bodies whose K_n h^2 / "
         f"m_eff exceeds {CONTACT_ACTIVATION_LIMIT:g} (m_eff below {limit_mass:.6g} kg; "
-        "m_eff the engine's 1 / lambda_max(J W J^T) at the shape's reference point in the start pose, loop "
-        "constraints and transmissions held, the lowest over the body's shapes): " + ", ".join(light)
+        "m_eff the engine's 1 / lambda_max(J W J^T) at the shape frame's origin in the start pose, loop "
+        "constraints and transmissions held rigid, the lowest over the body's shapes): " + ", ".join(light)
     ]
 
 

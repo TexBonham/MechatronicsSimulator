@@ -238,8 +238,9 @@ public:
     // at q, J the 3 x nv Jacobian of the world velocity of `point` (body frame) on `body`, W = H^-1 - H^-1 G^T (G H^-1
     // G^T)^+ G H^-1 the inverse mass of the tree with its bilateral rows G held rigid: the enabled loop constraints and
     // each transmission as its ratio n v_in - v_out = 0 (so a belt reflects J / n^2). Infinite when the point cannot
-    // move (lambda_max <= 0); the lowest m_eff over directions, the one the approach energy share K_n h^2 / m_eff is
-    // largest for.
+    // move (lambda_max at or below 1e-10 of lambda_max(J H^-1 J^T), its bound: the projection's round-off); a
+    // non-finite J W J^T is InvalidModelError (invariant 7). The lowest m_eff over directions, the one the approach
+    // energy share K_n h^2 / m_eff is largest for.
     [[nodiscard]] double effective_mass(const Eigen::VectorXd& q, Eigen::Index body, const Eigen::Vector3d& point) const;
 
     StepHealth step(Integrator& integrator, State& state);

@@ -46,6 +46,9 @@ struct MultibodyProvider::ConstraintRows {
 
 namespace {
 
+// PHY-039 (6): lambda_max(J W J^T) at or below this share of lambda_max(J H^-1 J^T) reads as a point that cannot move.
+constexpr double effective_mass_floor = 1e-10;
+
 template <typename T>
 const T& at(const std::vector<T>& items, Eigen::Index i) {
     return items[static_cast<std::size_t>(i)];
@@ -1894,7 +1897,10 @@ double MultibodyProvider::gravity_mode_frequency(const Eigen::VectorXd& q) const
 // direction e at the point moves the held system by dv = W J^T e p, so the point's velocity changes by e^T J W J^T e
 // p: m_eff(e) = 1 / (e^T J W J^T e), the mass the point presents along e. Its lowest value over e is 1 / lambda_max
 // (J W J^T). With rows G held rigid (loop constraints, transmissions at their ratio) W is the inverse mass restricted
-// to G dv = 0: W = H^-1 - H^-1 G^T (G H^-1 G^T)^+ G H^-1 (the pseudo-inverse for redundant rows).
+// to G dv = 0: W = H^-1 - H^-1 G^T (G H^-1 G^T)^+ G H^-1 (the pseudo-inverse for redundant rows). The projection removes
+// a positive semidefinite part, so 0 <= lambda_max(J W J^T) <= lambda_max(J H^-1 J^T); at or below
+// `effective_mass_floor` of that bound lambda_max is the subtraction's round-off (measured up to 3.6e-13 of it on a
+// carriage held still by two belts of different ratios, exact value 0) and the point cannot move: m_eff infinite.
 double MultibodyProvider::effective_mass(const Eigen::VectorXd& q, Eigen::Index body,
                                          const Eigen::Vector3d& point) const {
     if (q.size() != nq_) {
@@ -1924,18 +1930,31 @@ double MultibodyProvider::effective_mass(const Eigen::VectorXd& q, Eigen::Index 
         held(loops.jacobian.rows() + i, at(v_offset_, t.input_body)) = output_per_input(t);
         held(loops.jacobian.rows() + i, at(v_offset_, t.output_body)) -= 1.0;
     }
-    Eigen::MatrixXd mobility = llt.solve(jacobian.transpose());
+    const Eigen::MatrixXd free_mobility = llt.solve(jacobian.transpose());
+    Eigen::MatrixXd mobility = free_mobility;
     if (held.rows() > 0) {
         const Eigen::MatrixXd spread = llt.solve(held.transpose());
         const Eigen::MatrixXd schur = held * spread;
         const Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod(schur);
         mobility -= spread * cod.solve(held * mobility);
     }
+    const Eigen::Matrix3d free_inverse = jacobian * free_mobility;
     const Eigen::Matrix3d inverse = jacobian * mobility;
+    if (!free_inverse.allFinite() || !inverse.allFinite()) {
+        throw InvalidModelError(0.0, "the effective mass of body " + std::to_string(body) +
+                                         " is not finite: J W J^T has a non-finite entry at the given pose");
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> free_solver(0.5 * (free_inverse + free_inverse.transpose()),
+                                                                     Eigen::EigenvaluesOnly);
     const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(0.5 * (inverse + inverse.transpose()),
                                                                 Eigen::EigenvaluesOnly);
+    if (free_solver.info() != Eigen::Success || solver.info() != Eigen::Success) {
+        throw InvalidModelError(0.0, "the effective mass of body " + std::to_string(body) +
+                                         ": the eigenvalues of J W J^T did not converge");
+    }
     const double largest = solver.eigenvalues().maxCoeff();
-    if (!(largest > 0.0)) {
+    const double bound = free_solver.eigenvalues().maxCoeff();
+    if (largest <= effective_mass_floor * bound) {
         return std::numeric_limits<double>::infinity();
     }
     return 1.0 / largest;

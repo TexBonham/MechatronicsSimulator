@@ -2,7 +2,9 @@
 #include <Eigen/LU>
 #include <Eigen/QR>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <string>
@@ -18,12 +20,20 @@ namespace {
 
 // Brief M5-E17 (ENG-055 U37): the iterated smooth step's convergence test, the change of da against the trial end's
 // acceleration scale, the larger of max |a| and max |f_i| / M_ii (max |a| alone falls to round-off on a rope at rest in
-// its static shape). Newton is quadratic, so the iterate after a change within the test is converged to round-off.
+// its static shape). Newton is quadratic for undamped ropes (the tangent omits the q-derivative of a rope's damping
+// force, so a damped rope converges linearly at a small rate; the fixed point is unaffected), so the iterate after a
+// change within the test is converged to round-off.
 // da's round-off floor follows the segments' own forces, which cancel at a node and so are not in the scale (measured
 // 2e-11 of max |a| on U37's chain at 1 ms, higher at smaller h where S falls): below the gate, a change that no longer
 // halves is that floor and is accepted (the static start's stagnation rule, ENG-054).
 constexpr double smooth_iteration_tolerance = 1e-8;
 constexpr double smooth_iteration_gate = 1e-6;
+
+std::string scientific(double value) {
+    std::array<char, 32> text{};
+    static_cast<void>(std::snprintf(text.data(), text.size(), "%.3e", value));
+    return {text.data()};
+}
 
 void require_square(const Eigen::MatrixXd& m, Eigen::Index n, double t, const std::string& name) {
     if (m.rows() != n || m.cols() != n) {
@@ -750,8 +760,8 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
                 if (iterations >= provider.unilateral_pass_cap()) {
                     throw InvalidConfigError(t, iterated + ": the second-order tier's smooth step did not converge within " +
                                                     std::to_string(iterations) +
-                                                    " iterations (change of da " + std::to_string(change) +
-                                                    " against the acceleration scale " + std::to_string(scale) +
+                                                    " iterations (change of da " + scientific(change) +
+                                                    " against the acceleration scale " + scientific(scale) +
                                                     "; ENG-055 U37: such ropes run on the default tier)");
                 }
             }

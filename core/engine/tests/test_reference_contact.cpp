@@ -3,6 +3,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -467,4 +468,65 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     CHECK_THROWS_AS(belt_provider.effective_mass(belt_q, 2, Eigen::Vector3d::Zero()), InvalidModelError);
     CHECK_THROWS_AS(belt_provider.effective_mass(Eigen::VectorXd::Zero(1), 1, Eigen::Vector3d::Zero()),
                     InvalidModelError);
+}
+
+TEST_CASE("effective mass: a non-finite matrix is an error and a held point's round-off reads infinite",
+          "[PHY-039][reference]") {
+    // PHY-039 (6) (the E17 review's F8, brief M5-E17d). (1) A NaN in J W J^T (here from a NaN coordinate, which reaches
+    // the point's Jacobian) is InvalidModelError (invariant 7), never an infinite mass. (2) The projection only removes
+    // a positive semidefinite part, so 0 <= lambda_max(J W J^T) <= lambda_max(J H^-1 J^T), the point's mobility with
+    // nothing held; a lambda_max at or below 1e-12 of that scale is the projection's round-off and reads infinite. A
+    // carriage held by two belts of different ratios to one shaft (n1 omega = v and n2 omega = v, so omega = v = 0)
+    // cannot move: the exact m_eff is infinite, whatever residue the subtraction leaves.
+    MultibodyModel pendulum;
+    Body arm;
+    arm.name = "bob";
+    arm.joint.type = JointType::Revolute;
+    arm.joint.axis = Eigen::Vector3d::UnitY();
+    arm.mass = 1.5;
+    arm.com = Eigen::Vector3d(0.0, 0.0, -0.8);
+    arm.inertia = 0.01 * Eigen::Matrix3d::Identity();
+    pendulum.bodies.push_back(arm);
+    const MultibodyProvider pendulum_provider(pendulum);
+    Eigen::VectorXd broken = pendulum_provider.neutral_positions();
+    broken[0] = std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_AS(pendulum_provider.effective_mass(broken, 0, arm.com), InvalidModelError);
+
+    // Several ratio pairs, shaft inertias and carriage masses: the residue's sign and size follow the round-off of each.
+    const std::array<std::array<double, 2>, 4> ratios{{{0.0127, 0.0191}, {0.01, 0.03}, {0.013, 0.017}, {0.1, 0.7}}};
+    for (const std::array<double, 2>& pair : ratios) {
+        for (const double inertia : {3e-5, 1.7e-3}) {
+            for (const double mass : {1.2, 0.37}) {
+                MultibodyModel belts;
+                Body shaft;
+                shaft.name = "shaft";
+                shaft.joint.type = JointType::Revolute;
+                shaft.joint.axis = Eigen::Vector3d::UnitZ();
+                shaft.mass = 0.3;
+                shaft.inertia = inertia * Eigen::Matrix3d::Identity();
+                belts.bodies.push_back(shaft);
+                Body carriage;
+                carriage.name = "carriage";
+                carriage.joint.type = JointType::Prismatic;
+                carriage.joint.axis = Eigen::Vector3d::UnitX();
+                carriage.mass = mass;
+                belts.bodies.push_back(carriage);
+                for (const double ratio : pair) {
+                    Transmission drive;
+                    drive.input_body = 0;
+                    drive.output_body = 1;
+                    drive.ratio = ratio;
+                    belts.transmissions.push_back(drive);
+                }
+                const MultibodyProvider held_provider(belts);
+                const double held =
+                    held_provider.effective_mass(held_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
+                std::printf("m_eff carriage (%g kg) held by belts %g and %g to a shaft of %g kg m^2: %g kg (exact: "
+                            "infinite)\n",
+                            mass, pair[0], pair[1], inertia, held);
+                CAPTURE(pair[0], pair[1], inertia, mass, held);
+                CHECK(std::isinf(held));
+            }
+        }
+    }
 }

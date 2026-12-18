@@ -499,6 +499,7 @@ struct U37Run {
     double e0 = 0.0;
     double rise = -std::numeric_limits<double>::infinity();
     double first_rise = 0.0;
+    double step_rise = -std::numeric_limits<double>::infinity();
     int iterations = 0;
     int most_iterations = 0;
 };
@@ -516,6 +517,7 @@ U37Run run_u37(double axial, double step, double vx, double vz, int steps) {
     const std::vector<double> rest{1.0};
     U37Run run;
     run.e0 = rope_energy(provider, state, rest);
+    double previous = run.e0;
     for (int n = 0; n < steps; ++n) {
         try {
             const StepHealth health = provider.step(*tier, state);
@@ -526,11 +528,15 @@ U37Run run_u37(double axial, double step, double vx, double vz, int steps) {
             return run;
         }
         REQUIRE(state.q.allFinite());
-        const double rise = rope_energy(provider, state, rest) - run.e0;
+        const double energy = rope_energy(provider, state, rest);
+        const double rise = energy - run.e0;
         run.rise = std::max(run.rise, rise);
         if (n == 0) {
             run.first_rise = rise;
+        } else {
+            run.step_rise = std::max(run.step_rise, energy - previous);
         }
+        previous = energy;
         ++run.completed;
     }
     return run;
@@ -543,16 +549,19 @@ TEST_CASE("tier rope U37: a taut swinging rope with its axial mode excited stays
     // ENG-055 U37 (round 7 ruling 21's default, brief M5-E17): N 8, EA 1e6, at its static stretch, 0.5 m/s across
     // and 5 mm/s along, undamped, 2 s. The rope's segments stay taut throughout, so the tier carries the run and the
     // elastic class applies: the energy T + V_g + sum (EA / l)(d - l)^2 / 2 never rises above E_0 by more than 1e-9 of
-    // E_0 (ADR 0017's elastic class; the tier's high-frequency radius 0.5 only removes energy from the axial mode).
+    // E_0 (ADR 0017's elastic class bounds the rise against E_0, not step to step). The energy is not monotone: the
+    // first step (the start rule's a) sheds more than any later single step regains, and the largest single-step rise
+    // after it is printed (the E17 review: 1.09e-7, 2.7e-8 and 4.6e-9 of E_0 at 1, 0.5 and 0.25 ms).
     // Before the iteration: 6.5e-7 of E_0 at 1 ms (the smooth class's one linearisation missed the stretch of a node
     // turning within the step, |Delta_perp|^2 / (2 d)). Asserted at 1 ms (the row); 0.5 and 0.25 ms printed.
     for (const double step : {1e-3, 5e-4, 2.5e-4}) {
         const int steps = static_cast<int>(std::lround(2.0 / step));
         const U37Run run = run_u37(1e6, step, 0.5, 0.005, steps);
         std::printf("U37 h %.2e s: %d of %d steps, largest E - E_0 %.3e J = %.3e of E_0 (E_0 %.6f J; bound 1e-9), "
-                    "smooth iterations %d (most in a step %d); error: '%s'\n",
-                    step, run.completed, steps, run.rise, run.rise / run.e0, run.e0, run.iterations,
-                    run.most_iterations, run.cause.c_str());
+                    "step 0 %.3e of E_0, largest single-step rise after it %.3e of E_0, smooth iterations %d (most "
+                    "in a step %d); error: '%s'\n",
+                    step, run.completed, steps, run.rise, run.rise / run.e0, run.e0, run.first_rise / run.e0,
+                    run.step_rise / run.e0, run.iterations, run.most_iterations, run.cause.c_str());
         CAPTURE(step, run.cause);
         REQUIRE(run.completed == steps);
         CHECK(run.iterations > 0);
@@ -581,6 +590,63 @@ TEST_CASE("tier rope U37 snatch: the EA 1e7 step-0 case stays within the row and
     if (run.completed < 200) {
         CHECK(run.cause.find("rope 0") != std::string::npos);
     }
+}
+
+TEST_CASE("tier rope U37 cap: a smooth step that does not converge within the cap ends the run by name",
+          "[ENG-055][ENG-025]") {
+    // ENG-055 (invariant 7, the E17 review's F1): the iterated smooth step's cap is the provider's iteration cap
+    // (MultibodyConfig::iteration_cap). The snatch's step 0 (U37's second case) needs more than 3 iterations at the
+    // default cap (checked here, so the cap of 3 is below what the step needs): with the cap at 3 the step throws
+    // InvalidConfigError naming rope 0 and the cap, at the step's start time, the change and the scale in scientific
+    // notation, and the state is left as it was (no partial step committed).
+    const double axial = 1e7;
+    const double x = std::sqrt(axial) * h;
+    const double stretch = g * (1.0 + 0.5 * 0.01) / axial;
+    const MultibodyModel model = rope_drop(Rope::default_segments, x, -stretch);
+    const auto start = [&](const MultibodyProvider& provider) {
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+        state.v[provider.velocity_offset(model.ropes[0].to_body)] = 2.0;
+        return state;
+    };
+
+    MultibodyProvider reference(model);
+    const std::unique_ptr<Integrator> reference_tier = make_integrator(tier_config(h), reference);
+    State converged = start(reference);
+    const StepHealth health = reference.step(*reference_tier, converged);
+    std::printf("U37 cap: the snatch's step 0 at the default cap %d takes %d smooth iterations\n",
+                MultibodyConfig::default_iteration_cap, health.smooth_iterations);
+    REQUIRE(health.smooth_iterations > 3);
+
+    MultibodyConfig config;
+    config.iteration_cap = 3;
+    MultibodyProvider provider(model, config);
+    const std::unique_ptr<Integrator> tier = make_integrator(tier_config(h), provider);
+    State state = start(provider);
+    const State before = state;
+    std::string cause;
+    double time = -1.0;
+    try {
+        static_cast<void>(provider.step(*tier, state));
+    } catch (const InvalidConfigError& error) {
+        cause = error.cause();
+        time = error.time();
+    }
+    std::printf("U37 cap 3: '%s'\n", cause.c_str());
+    CHECK(cause.find("rope 0") != std::string::npos);
+    CHECK(cause.find("did not converge within 3 iterations") != std::string::npos);
+    CHECK(time == 0.0);
+    const std::string change = "change of da ";
+    const std::size_t at = cause.find(change);
+    REQUIRE(at != std::string::npos);
+    const std::string number = cause.substr(at + change.size(), cause.find(' ', at + change.size()) - at -
+                                                                    change.size());
+    CAPTURE(number);
+    CHECK(number.find('e') != std::string::npos);
+    CHECK(std::isfinite(std::stod(number)));
+    CHECK(std::stod(number) > 0.0);
+    CHECK(state.t == before.t);
+    CHECK(state.q == before.q);
+    CHECK(state.v == before.v);
 }
 
 // ===== Oracle 8: the default tier's bit identity ===========================

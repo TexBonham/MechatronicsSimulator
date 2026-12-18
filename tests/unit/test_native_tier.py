@@ -648,6 +648,63 @@ def test_the_contact_lines_follow_the_tier() -> None:
     assert len([line for line in tier_report if "unilateral elements, first order" in line]) == 1
 
 
+def _contact_pendulum(tmp_path: Path) -> Path:
+    designs = tmp_path / "designs"
+    folder = designs / "pendulum"
+    folder.mkdir(parents=True)
+    text = (DESIGNS_ROOT / "pendulum" / "design.yaml").read_text(encoding="utf-8")
+    environment = "  ambient_temperature: 298.15 K\n"
+    contact = '  contact:\n    default:\n      stiffness: 100000 N/m\n      damping: 0 N*s/m\n      friction: "0.5"\n'
+    assert text.count(environment) == 1
+    (folder / "design.yaml").write_text(text.replace(environment, environment + contact), encoding="utf-8")
+    case = P1.read_text(encoding="utf-8").replace("  at: 24.4 s\n", "  at: 0.1 s\n")
+    case_path = tmp_path / "P1_contact.yaml"
+    case_path.write_text(f"{case.rstrip()}\nrates:\n  physics_step: 2 ms\n", encoding="utf-8")
+    return case_path
+
+
+@pytest.mark.req("PHY-039")
+def test_a_run_through_the_driver_writes_the_contact_activation_line(tmp_path: Path) -> None:
+    """PHY-039 (6) end to end (the E17 review's F2, brief M5-E17d): `CoreDriver` writes the line from the adapter's
+    record into the run's approximation lines. The shipped pendulum with a contact model added (K_n 1e5 N/m, no floor)
+    at a 2 ms physics step: its link carries a cylinder whose shape frame's origin is the link's com, L_c = 0.25 m from
+    the revolute pivot, so the origin moves only along the tangent and m_eff = I_pivot / L_c^2 (the engine's closed
+    form, `core/engine/tests/test_reference_contact.cpp`), I_pivot = I_zz + m L_c^2 = 0.0208333 + 1 x 0.0625 = 0.0833333
+    kg m^2: m_eff = 4/3 kg. K_n h^2 / m_eff = 1e5 x 4e-6 x 3/4 = 0.3, above the limit 0.1 (m_eff below 10 K_n h^2 = 4
+    kg), so the run's lines carry exactly one activation line naming 'link' with that share. At 1 ms the share is
+    0.075 and the run writes none. On the tier the driver writes no activation line."""
+    from mechsim.testing.core_driver import core_services
+    from mechsim.testing.runner import run_case
+
+    case = _contact_pendulum(tmp_path)
+    services = core_services(tmp_path / "designs")
+    result = run_case(case, services, None, tmp_path / "run")
+    assert result.report is not None
+    assert not result.report.errored, result.report.error
+    lines = [line for line in result.report.approximations if "first-order activation" in line]
+    effective = (1.0 * 0.5**2 / 12.0 + 1.0 * 0.25**2) / 0.25**2
+    share = 1e5 * 2e-3**2 / effective
+    assert effective == pytest.approx(4.0 / 3.0, rel=1e-15)
+    assert share > CONTACT_ACTIVATION_LIMIT
+    assert len(lines) == 1
+    assert "(K_n = 100000 N/m, h = 0.002 s)" in lines[0]
+    assert f"'link' (m_eff {effective:.6g} kg, own mass 1 kg, {share:.3g})" in lines[0]
+
+    case.write_text(case.read_text(encoding="utf-8").replace("physics_step: 2 ms", "physics_step: 1 ms"), "utf-8")
+    assert 1e5 * 1e-3**2 / effective <= CONTACT_ACTIVATION_LIMIT
+    finer = run_case(case, services, None, tmp_path / "finer")
+    assert finer.report is not None
+    assert not finer.report.errored, finer.report.error
+    assert [line for line in finer.report.approximations if "first-order activation" in line] == []
+
+    case.write_text(f"{case.read_text(encoding='utf-8').rstrip()}\nphysics:\n  integrator: {TIER}\n", "utf-8")
+    case.write_text(case.read_text(encoding="utf-8").replace("physics_step: 1 ms", "physics_step: 2 ms"), "utf-8")
+    tier = run_case(case, services, None, tmp_path / "tier")
+    assert tier.report is not None
+    assert not tier.report.errored, tier.report.error
+    assert [line for line in tier.report.approximations if "first-order activation" in line] == []
+
+
 @pytest.mark.req("PHY-039")
 def test_the_driven_line_reads_x_from_the_decay_on_the_tier() -> None:
     model = _lined_model(False)

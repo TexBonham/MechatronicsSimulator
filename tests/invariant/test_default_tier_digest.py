@@ -28,11 +28,16 @@ CASES = {
     "G1": ROOT / "test_cases" / "gantry" / "G1.yaml",
     "P1": ROOT / "test_cases" / "pendulum" / "P1_period.yaml",
 }
-# Recorded at 47a77a6 (brief M5-E17); Windows-msvc from the python-windows job's output at landing.
+# Linux-gcc recorded at 47a77a6 (brief M5-E17). Windows-msvc from the python-windows job's failure message on 3cf0546
+# (brief M5-E17d); E17 leaves the default tier unchanged, so these are the base's values.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
         "G1": "479efcc7874cefca9759e119e800aaf43e47fbc77de685918a4536707c9c87d5",
         "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
+    },
+    "Windows-msvc": {
+        "G1": "44a70510ba10e9877d879389e184ff5e1fb88e3444f68acecdadd62a35df4199",
+        "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
     },
 }
 
