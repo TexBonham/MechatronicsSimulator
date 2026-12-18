@@ -85,3 +85,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Gate reference tier, `gate-reference-validator.md` | reference-validator (Sonnet) | 60K | 17 calls |
 | 2026-12-18 | Gate invariant audit, `gate-invariant-audit.md` | invariant-auditor (Opus) | 87K | 22 calls |
 | 2026-12-18 | Landing 8 merge, gate briefs filled, worktrees removed | inline | ~15K | ~8 calls |
+| 2026-12-18 | Gate review (Fable), `review-round8-gate.md` | general-purpose (Fable) | 145K | 24 calls |
+| 2026-12-18 | Round close: ADR 0017 amendment, milestones, root CLAUDE.md, ACC-044 stub, README and acc.md fixes | inline | ~45K | ~25 calls |

@@ -4,6 +4,12 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
+confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
+(landings 1 to 6 and 8; landing 7 superseded by 8). The close (`wip/08-close`: the gate report, ADR 0017's round 8
+amendment proposed, the milestones rows, the root `CLAUDE.md`, ACC-044's dead stub removed, the contract sweep, the cost
+rows archived) comes back to the owner for review; then a PR of the round branch to main on the owner's ask.
+
 Round 8 (milestone 5) STARTED 2026-12-18. The owner answered the milestone 4 report on 2026-12-18 ("yes, then go on
 the plan defaults good"): the round 7 close approved and merged into `round/07-milestone-4` as 30bddfa (traceability
 exit 0); PR #9 of `round/07-milestone-4` to main opened 2026-12-18 for the owner to merge (merge commit); the round 8
@@ -507,6 +513,76 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Milestone 5 gate report (round 8, coordinator, 2026-12-18)
+
+Fable gate review at 090019d (code of 6869547; CI green on every job of the four workflows: cpp 50291813143, python
+50291813142, emulated 50291813186, firmware 50291813188; `docs/briefs/round-08/review-round8-gate.md`): **pass with
+owner confirmations**, no code blocker. Reference tier (reference-validator, from CI's logs and the new `LastTest.log`
+artifacts and `-rP` step): no miss; C++ 870 of 870 on g++ and clang under the sanitizer preset and release (77
+labelled `reference`); Python fast tier 5874 passed, long tier 56 passed, `python-cad` 48 passed; emulated: C++ Renode
+35 of 35, `pytest -m renode` 6 of 6; the worst ticks A3 2586, G12 4400, G1 2233, G2 2990, G3 4099, G4 2989 cycles of
+the 5120 budget; printed values within their closed forms (the gear's modes, sag, hold band, switch crossing; the arm's
+shaft torques worst 0.665 %, gear twist, FK, ACC-054's stall bands; U37's snatch; PHY-039's lines). Not checkable from
+the logs: the STEP values (the cad job prints none), the g++ against clang print differences (unclassified), the
+m_eff closed forms by name. Opus invariant audit of the whole round (`git diff ef217e1 090019d`): every invariant
+holds; findings: ACC-044's dead stub (removed on the close), the STEP hull files' unit a comment and unhashed (carried),
+K5c's F2 (carried), invariant 4 across machines only with OpenBLAS pinned (rulings 16, 17).
+
+The gate's blocking items, done on the close: ADR 0017's round 8 amendment (U37 met by iteration, the cap, the bound
+against E_0; the engine's m_eff with transmissions held rigid; INV-022 on Linux gcc under the pinned kernels; the static
+start); the milestones M5 row (criterion 5 read as ruling 1: the library plus `gear_pair` and `rotary_limit_switch`;
+the gate passed with confirmations); ACC-044's dead stub; stale text (the arm README's reader note, the root
+`CLAUDE.md`, ACC-037's tolerance cell). The review's notes on statements to temper: FW-070 is converted for A3's run
+(2586 cycles measured), the counted worst path estimated at about 4460; ACC-054's bound moved 1.774, 2.05, 1.835 kg and
+rests on ruling 14; the arm's gear, brakes, override and driver current are placeholders and the design draft, so
+"general" means one planar arm native plus one emulated case; ACC-051 passes only measured from the pre-loss pose
+(ruling 13).
+
+Scope (the review, by area): the second design done (ACC-044 converted, A1 to A9 natively, the baseline, FW-062 to
+FW-071; ACC-048 emulated); STEP import done (DES-017 to DES-020, DES-022, DES-023, LIB-028, FAC-023, BLD-044); the
+firmware and emulated carry partly done (CTL-010, FW-051 on Renode, G12 emulated, the K4d and R3 lows done; CTL-015's
+pin half a strict stub on the owner's tolerance); the engine carry done (U37, INV-022, m_eff, the reference prints in
+CI; the static start and the joint reader fixed); docs done on the close (ADR 0020 and rows 56, 57 in D1; ADR 0017's
+amendment on the close).
+
+Carry past milestone 5 (also in `docs/milestones.md`, "After milestone 5"): CTL-015's pin half (the owner's tolerance;
+the K5 review proposes "equal under a one-tick shift"); CTL-024 SPI emulated; ACC-026's E-stop half, ACC-038 and
+SIG-033 (gantry team or owner); K5c's F2, an emulated binding refused unless channel equals its pin's line (with
+ruling 33's chip data move, before a third emulated design); FW-070's worst path measured emulated; INV-022's Windows
+digest stored; a build independent of OpenBLAS's kernels or the pin inside mechsim (ruling 17); STEP hulls hashed and
+their unit required; STEP values printed in CI; a payload attached at t = 0 accepting a mass change; G12 on the tier;
+m_eff bounded by a transmission's stiffness if the owner rules so (ruling 15); the arm firmware's lows (`line_overflow`
+after `rx_overflow`; a stuck switch driving the whole travel); the g++ against clang print differences classified; the
+CTL-022 and CTL-015 table lines surfaced for the gate's validator.
+
+Cost: round 8 logged about 8.5M over about 82 rows, the close included, against the plan's 4M to 9M (central 5.6M),
+about 1.5 times the central and inside the high bound. Largest lines: E17 with E17b about 1.7M (verification split
+into E17c and E17d, the arm-found static start and reader fixes, the digest chase), K5 about 1.3M (K5c took the arm's
+emulated failure and FW-070), G1 about 1.0M (unplanned: the library gap). The pattern: writers stopping at their
+checkpoint and fresh hand-offs (G1b, C1b, E17c, E17d), each paying orientation again.
+
+### Owner confirmations for the milestone 5 gate (planned defaults apply until ruled)
+
+- Architecture and behaviour: round 8 rulings 1 (criterion 5's reading, superseding plan assumption 4), 9 to 11 (STEP
+  into the build), 13 (one operator line a tick; ACC-051's drop from the pre-loss pose), 14 (the stall judged as built),
+  15 (m_eff with transmissions held rigid), 16 and 17 (the weightiest: invariant 4 and Decisions row 55 hold across
+  machines only with OpenBLAS pinned; CI pins it, mechsim does not, so a user's G1 recording differs by CPU; INV-022
+  guards invariant 6 on Linux gcc only: reword row 55, or date the carry); E17b's static-start scale (ENG-054) and the
+  reader's first sample (SIG-030, BLD-035), changing earlier behaviour; U37 by iteration with a 50-iteration cap; CTL-015's
+  cross-mode tolerance. The milestone 4 list stays owed ("Owner confirmations for the milestone 4 gate").
+- Contracts and ADRs (W-02): ADR 0020 (proposed) and Decisions log rows 56, 57; ADR 0017's round 8 amendment
+  (proposed); ADR 0019's two sentences (in the file); the library types `gear_pair` and `rotary_limit_switch`, the
+  `nonzero` flag (`schemas/component.json`); `schemas/design.json` (the switch's angle `position`, the STEP fields);
+  `Facade.import_step`, the `import-step` CLI and `python -m mechsim.design.step`; the `cad` extra and its import rule;
+  `pins::BusImage::hold` and `MechsimI2CTarget.cs`'s hold flag; CTL-038's `worst-tick.txt`; INV-022's digests and its
+  failure without the pin; the workflows (the `python-cad` job, the `-rP` reference step, the OpenBLAS pin, cpp's
+  `LastTest.log` artifact, the arm's case in the emulated job; INV-020); the arm's `rx_overflow` code 15.
+- Gantry team: unchanged from milestone 4 (G12's limits, ACC-026, ACC-038, the gyroscope offset, the notch geometry,
+  G6, G7, the G474RE against the H7); the driver current (2 A against 2.8 A), now shared with the arm (rulings 8, 12).
+- Placeholders: rulings 2 to 8 and 12 (no team owns the arm; its criteria are coordinator defaults, plan assumption 6).
+- Process: the round cut ahead of PR #9; the G1, K5 and E17 splits; landing 7 superseded by landing 8; rulings 16 and 17
+  made mid-landing; the three `wip/08-bisect-*` branches left on GitHub (this environment cannot delete remote branches).
 
 ## Round 8 rulings (owner where marked; coordinator defaults for the owner's confirmation at the gate)
 
@@ -1072,11 +1148,12 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: merge PR #9 (merge commit); the milestone 4 gate confirmations ("Milestone 4 gate report" above,
-   planned defaults apply until ruled).
-2. Round 8 wave 1: A0's report (any library gap to the owner before A1), C1 and K5 to their stage reviews; then wave 2
-   (A1, E17), wave 3 (A2, D1, K5b), the gate. Main merged into `round/08-milestone-5` after PR #9 merges.
-3. Milestone 5 carry: the list in the milestone 4 gate report (K5b takes the K4d and R3 lows).
+1. The owner: the milestone 5 gate confirmations ("Milestone 5 gate report" above; planned defaults apply until
+   ruled) and the milestone 4 list still owed; the round 8 close commit on `wip/08-close`; then the PR of
+   `round/08-milestone-5` to main when asked (merge commit).
+2. After the PR: the next milestone's plan (none is written in the requirements' milestone plan past milestone 5; the
+   owner sets it), from the carry list above and `docs/milestones.md` "After milestone 5".
+3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 

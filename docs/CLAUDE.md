@@ -2,7 +2,7 @@
 
 | Path | Holds |
 |---|---|
-| `Mechatronic Simulator — Architecture and Technology Recommendation.md` | Founding architecture doc; Decisions log rows 1-51; invariants; layout; Risks |
+| `Mechatronic Simulator — Architecture and Technology Recommendation.md` | Founding architecture doc; Decisions log rows 1-57; invariants; layout; Risks |
 | `Mechatronic Simulator — Requirements.md` | Gantry reference design, G1-G16, acceptance criteria, milestone plan |
 | `adr/` | Architecture decision records; index in `adr/README.md` |
 | `spec/` | One spec per module, numbered requirements (ADR 0008; written in phase 0b) |

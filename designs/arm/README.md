@@ -49,8 +49,9 @@ the brake (0.5 N m, 20 ms engage, 30 ms release, 0.3 kg; the shoulder's `brake_t
 
 - Each gear's `input` mount is on the motor's spin joint, `output` on the link body; positive N turns the shaft N times
   the link's angle in the same direction.
-- Every switched or encoded revolute joint is placed with zero twist about its own axis and starts inside (-pi, pi]
-  until the core's angle reader is fixed.
+- Every switched or encoded revolute joint is placed with zero twist about its own axis and starts inside (-pi, pi];
+  the core's angle reader no longer needs it (it primes from the joint coordinate, SIG-030, BLD-035), so this is a
+  convention of the design, not a limit.
 - A brake's drive reaches physics one tick late: a held link starts on its static gear stretch (`physics.static_start`)
   or expects a brief initial slip. Both brakes have vcc on the motor rail and a bound release pin.
 - At 1 ms the elbow gear's stiff mode is unresolved (x = 0.21 on the output inertia) and numerically damped: expected.
