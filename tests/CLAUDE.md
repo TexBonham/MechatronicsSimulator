@@ -24,11 +24,25 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   `pytest_runtest_setup` skips it with one reason (`renode_skip_reason`) unless `MECHSIM_RENODE_PATH` names the release,
   and `MECHSIM_REQUIRE_RENODE=1` turns that skip into a failure (a job that installs Renode); needs the `stm32h7`
   toolchain too; CI workflow `emulated` (job `renode`) runs `uv run pytest -m renode -n 2` with both set (INV-020).
-  `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs that must have
-  an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
+  `acceptance/emulated_support.py`: a gantry case (or another suite folder's, `folder=`, the arm's `ARM`) copied with
+  its `controller_mode` switched, timed runs that must have an archive recording the mode asked for
+  (`check_archive_mode`) and, emulated, exactly one new Renode session of the
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
-  `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
-  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table
+  `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`; absent only after a failed write, named),
+  its `summary()` the share of the H7 board layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`) with each
+  period as a `run_for` count, not seconds; `tick_budget_cycles` is 80 % of it (5120 at 1 kHz, FW-035, FW-070), a
+  failure over it in CTL-015's G1 to G4, in G12 emulated (`acceptance/test_ctl_stubs.py`) and in the arm's A3 run in
+  both modes (`acceptance/test_arm_stubs.py`), marker `renode`, each required to reach its end time. `mode_text` and `mode_case` require the mode line once and
+  accept a case with no baseline line or the one baseline. The invariant tier reads the `renode` markers of the cases
+  the job names from their sources (`pytest_marks` in `invariant/test_inv_stubs.py`), importing no acceptance module.
+- CTL-010's native half is static (`unit/test_ctl_stubs.py`): the board header's identifiers used as functions equal
+  the four entry points (a stated allow-list aside) with no function pointer, no `firmware/app/` source names an
+  interrupt, and the native shim calls the tick once with no thread, signal or timer; each check has its caught
+  forms.
+- `@pytest.mark.cad`: needs the extra `mechsim[cad]` (STEP import); `unit/step_support.py` `require_cad()` skips naming
+  the extra, or fails under `MECHSIM_REQUIRE_CAD=1` (CI job `python-cad`, INV-020); fixtures are OCP primitives
+  written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,
+  `remove_one_face`) and `ExactImporter`, a stand-in with exact values and no OCP
 
 ## Stub conventions
 
@@ -89,7 +103,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Determinism and SI content | `tests/unit/test_neutral_model.py` | 932 |
 | Joint tiers, contacts, names | `tests/unit/test_neutral_model.py` | 985 |
 
-## Section index, round 4 large test files
+## Section index, large test files
 
 | Section | File | Line |
 |---|---|---|
@@ -99,24 +113,24 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Lumped and structural members | unit/test_builder.py | 270 |
 | Transmissions | unit/test_builder.py | 383 |
 | STEP bodies | unit/test_builder.py | 437 |
-| Shipped gantry, rigid members, module order | unit/test_builder.py | 522 |
-| Loud failures | unit/test_builder.py | 640 |
+| Shipped gantry, rigid members, module order | unit/test_builder.py | 684 |
+| Loud failures | unit/test_builder.py | 802 |
 | Shipped examples | unit/test_design_schema.py | 102 |
 | Header and version | unit/test_design_schema.py | 193 |
 | Open parameters | unit/test_design_schema.py | 304 |
 | Bodies | unit/test_design_schema.py | 400 |
-| Joints | unit/test_design_schema.py | 774 |
-| Components | unit/test_design_schema.py | 950 |
-| Signals and pin bindings | unit/test_design_schema.py | 1057 |
-| Power | unit/test_design_schema.py | 1183 |
-| Environment, firmware, structural | unit/test_design_schema.py | 1220 |
-| Wiring and rail consumers | unit/test_design_schema.py | 1321 |
-| Contact environment | unit/test_design_schema.py | 1522 |
-| Chip pin map | unit/test_design_schema.py | 1767 |
-| Operator messages | unit/test_design_schema.py | 1847 |
-| Errors | unit/test_design_schema.py | 1927 |
-| CAD mass cross-check | unit/test_design_schema.py | 1984 |
-| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2066 |
+| Joints | unit/test_design_schema.py | 825 |
+| Components | unit/test_design_schema.py | 1001 |
+| Signals and pin bindings | unit/test_design_schema.py | 1108 |
+| Power | unit/test_design_schema.py | 1234 |
+| Environment, firmware, structural | unit/test_design_schema.py | 1271 |
+| Wiring and rail consumers | unit/test_design_schema.py | 1372 |
+| Contact environment | unit/test_design_schema.py | 1573 |
+| Chip pin map | unit/test_design_schema.py | 1818 |
+| Operator messages | unit/test_design_schema.py | 1898 |
+| Errors | unit/test_design_schema.py | 1978 |
+| CAD mass cross-check | unit/test_design_schema.py | 2035 |
+| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2117 |
 | Loading, design version, resolution | unit/test_runner.py | 97 |
 | Initial state and controller precondition | unit/test_runner.py | 161 |
 | Command timeline | unit/test_runner.py | 204 |
@@ -170,7 +184,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1098 |
 | ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2098 |
 | ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2151 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2753 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2744 |
 
 Filled gantry: `test_builder_support.py`.
 

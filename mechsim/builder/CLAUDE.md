@@ -3,7 +3,7 @@
 Model builder (BLD, ADR 0003). Failures raise `BuildError(failures)` listing all; nothing partial (BLD-025).
 
 `build(design, registry, materials, *, chips=None, supported_elements=None, adapter="any", step_importer=None,
-base=None, blob=None, rigid_members=False) -> BuildResult`. `supported_elements` None accepts all; `blob` defaults
+base=None, blob=None, rigid_members=False) -> BuildResult`. `base` defaults to the loaded design's folder (`Design._source_dir`); `supported_elements` None accepts all; `blob` defaults
 to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, member list kept (BLD-033).
 
 ## BuildResult (`result.py`)
@@ -56,6 +56,12 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   `node_damping`.
 - Transmission damping (BLD-041): `physics.transmission_damping(zeta, k, m)` = 2 zeta sqrt(k m), m the driven body's
   subtree mass at build time; written as the neutral transmission's `damping` when the part's `damping_ratio` is above 0.
+  A gear pair passes I = `driven.driven_inertia` (the subtree's inertia about the driven joint's axis, every joint at
+  zero) in place of m: D = 2 zeta sqrt(k I) in N m s/rad; `run_damping`'s gear line prints D / (2 sqrt(k I)).
+- Transmissions (BLD-005, BLD-045): `TRANSMISSION_TYPES` = belt_pulley, lead_screw, gear_pair. `_transmission` writes
+  a gear's `ratio` signed, `stiffness` N m/rad, `backlash` rad; a `self_locking: true` gear part or override fails the
+  build naming the instance; a gear on a non-revolute driven joint fails in the neutral model's check (transmission,
+  joint, both types). Belt and lead screw entries unchanged.
 - Carried joints (BLD-037, ENG-052): `flexible.carries` joints become `LumpedMember.carries` (their child bodies);
   `_check_carried_travel` (not rigid) fails a joint whose origin over its travel leaves [0, L] along the member frame x
   (prismatic between limits, an open limit unbounded; fixed, revolute, spherical at the placement; planar, free never),
@@ -70,6 +76,7 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   a note, not an element, and is listed in `payload_ropes`; the native run hangs the case payload on it
   (`with_payload(..., rope=, starts=)`).
 - Reference tests: `tests/reference/lumped_beam_support.py` steps the built lumped member on `_engine` (tests only).
+- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull`, no OCP) as neutral convex hulls, vertices exact; missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`: failure (BLD-012); declared mass used (the import's check, DES-022); `sha256` checked against the STEP file's bytes (mismatch or missing file: failure; absent with hulls: note; ruling 11); files named relative to the design folder; no hulls and no importer on a release design: failure (`build._unbacked_step_bodies`, ruling 10). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer on a draft: no shapes, a note.
 
 ## Later
 
@@ -79,12 +86,12 @@ Loops as constraints (BLD-004), clamped-clamped calibration layout.
 
 | Section | File | Line |
 |---|---|---|
-| Checks | physics.py | 107 |
-| Bodies and joints | physics.py | 312 |
-| Overlap | physics.py | 438 |
-| Lumped members | physics.py | 494 |
-| Transmissions and signals | physics.py | 771 |
-| Physics model | physics.py | 952 |
+| Checks | physics.py | 110 |
+| Bodies and joints | physics.py | 315 |
+| Overlap | physics.py | 505 |
+| Lumped members | physics.py | 561 |
+| Transmissions and signals | physics.py | 838 |
+| Physics model | physics.py | 1042 |
 | Structural damping | structure.py | 108 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 147 |

@@ -11,7 +11,7 @@ directory); tests `mechsim_signals_tests`.
 | `pin_binding.hpp` | `PeripheralMode` (7 signal modes + i2c_scl, i2c_sda, spi_sck, spi_mosi, spi_miso, spi_cs); `bus_kind_of(mode)`; `PinBinding{signal, pin, mode}`; `BusBinding{name, kind, index, clock_hz, pins [BusPin{pin, mode}], devices [BusDevice{component, address}]}`; `FrameBinding{component, channel, rate_num, rate_den, clock_pin, data_pin}`; `PinBindingTable` `add`, `add_bus`, `add_frame`, `buses()`, `frames()` (each pin once across all three, SIG-040) |
 | `power_rail.hpp` | `PowerRail{name, voltage, on}` (controller-safe) |
 | `signal_component.hpp` | `SignalComponent` (+ defaulted `start(ComponentClock{base_rate, period, seed})`, `begin_tick(t)`, `joint_drives()`, `take_notes()`); `FailureMode` stuck, noisy, dropped, forced_level, stall, slip, power_loss, bus_nack, bus_stuck, bus_corrupt; `FailureInjection{mode, start, end, noise_magnitude, forced_level, fraction}`; `SignalTable`; `NullSignalComponent` |
-| `component_base.hpp` | `BuiltinComponent` (+ `generator()`, protected `injections()`, `note(line)`); `SignalRng` (+ `state()`); `derive_child_seed`; `periods_floor/ceil`; `JointCoordinate`, `CoordinateReader`; `SignalConfigError`, `SignalRunError` |
+| `component_base.hpp` | `BuiltinComponent` (+ `generator()`, protected `injections()`, `note(line)`); `SignalRng` (+ `state()`); `derive_child_seed`; `periods_floor/ceil`; `JointCoordinate` (+ angular `joint`, `twist`, `read_joint`: the first sample on the 2 pi branch of joint_positions[joint] + twist; `read_joint` reads q + twist every sample, SIG-030), `CoordinateReader`; `SignalConfigError`, `SignalRunError` |
 | `sensors.hpp` | `SampledSensor` base (`SensorFidelity{noise, delay, sample_rate}`, `SensorOutputKind` digital/analog/counter; override `measure`, `convert`, opt. `present`, `part_noise(q)`); `LimitSwitch(inst, LimitSwitchParams)` out; `IncrementalEncoder(inst, EncoderParams)` channel_a, channel_b (`linear` true: prismatic coordinate, m per count; must match the coordinate kind); `LoadCell(inst, LoadCellParams)` signal; `SerialImu(inst, SerialImuParams)` accel_x/y/z, gyro_x/y/z (+ `SerialSensor`: `select(device)`, `set_output_data_rates`, `noise_deviation(q)`; SIG-045) |
 | `front_end.hpp` | `AdcParams{bits, reference}`; `LoadCellAmplifier(inst, AmplifierParams)` signal_in -> out (counts), `voltage()`, `input_voltage()` (the lag on signal_in alone), `converter_voltage(channel_a, gain)` (gain x that lag, 0 V on channel B, + offset: a frame device's converter input, SIG-043) |
 | `stepper.hpp` | `StepDirDriver` step, dir, enable, vmot -> full_steps, direction, enabled, supply; `TorqueSpeedTable`; `detent_tangent`; `BehavioralStepper` -> torque, stalled, missed_steps, `joint_drives()` |
@@ -65,7 +65,7 @@ element; counter channels may sum several signals (A + B).
   "/bus_corrupt/" + i)`, i the window's index among that component's `bus_corrupt` windows. Drops: kind `bus_dropped`
   here and in the controller party.
 
-## Milestone 2 built-ins
+## Built-in types
 
 | Type (category, stage) | Class | Model |
 |---|---|---|
@@ -110,13 +110,13 @@ after that stage).
 | Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 784 |
 | Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 400 |
 | Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 496 |
-| Encoders and limit switch | tests/test_sensors.cpp | 37 |
-| Linear encoder | tests/test_sensors.cpp | 227 |
-| Sensor pipeline | tests/test_sensors.cpp | 327 |
-| Noise, delay and sample rate | tests/test_sensors.cpp | 388 |
-| Sensor faults | tests/test_sensors.cpp | 500 |
-| Debounce and chatter | tests/test_sensors.cpp | 578 |
-| Encoder delay and child generators | tests/test_sensors.cpp | 642 |
+| Encoders and limit switch | tests/test_sensors.cpp | 39 |
+| Linear encoder | tests/test_sensors.cpp | 299 |
+| Sensor pipeline | tests/test_sensors.cpp | 399 |
+| Noise, delay and sample rate | tests/test_sensors.cpp | 460 |
+| Sensor faults | tests/test_sensors.cpp | 572 |
+| Debounce and chatter | tests/test_sensors.cpp | 650 |
+| Encoder delay and child generators | tests/test_sensors.cpp | 713 |
 | Fixtures | tests/test_stepper.cpp | 35 |
 | Driver and torque-speed table | tests/test_stepper.cpp | 66 |
 | Shaft stub | tests/test_stepper.cpp | 102 |

@@ -1,7 +1,7 @@
 # ADR 0017: Second-order integrator tier
 
 Date: 2026-12-08
-Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) proposed, for the owner at the milestone 4 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) proposed, for the owner at the milestone 4 gate; amendment of 2026-12-18 (round 8) proposed, for the owner at the milestone 5 gate
 Closes rulings: round 5 ruling 21 (the scoped milestone 4 item), M4-6 (second-order tier); opens ADR 0013's reserved
 "Later tier"
 Supersedes: none (adds a tier beside ADR 0013 option A, which stays the default; invariant 6)
@@ -141,7 +141,9 @@ that solve is coupled with a backward Euler impulse for the unilateral elements.
   1 ms); G12's 10 substeps stay while the tier refuses G12 (amended 2026-12-13). Those that stay: substeps on backward Euler runs, the snatch flag, the unresolved-mode flag (with the tier's threshold), and
   first-order contact and limits (as on the default tier).
 - Determinism (invariant 4): fixed operation sequence, no convergence loop beyond the existing capped constraint and
-  taut-set solves and E10's single re-solve.
+  taut-set solves, E10's single re-solve and, since round 8, the iterated smooth step on a step whose start has a
+  smooth rope segment (amendment of 2026-12-18), each a function of the state alone, so a run repeats bit for bit on one
+  machine.
 
 ## Amendment 2026-12-12: positions projected over every active row (round 6 ruling 35)
 
@@ -162,14 +164,42 @@ Decision table is amended in place where marked; the rest is recorded here.
   for rope transitions, a carried joint on a member whose parent moves, and the gravity-mode bound.
 - Does not ship: any gantry case on the tier (G12 refused, above); rope transitions (reference oracle 7 failed on an
   oblique slack-to-taut transition, 2.0e12 J from 10.17 J before the refusal was added); taut-throughout ropes inside
-  the elastic class (U37, not met: 6.5e-7 of E_0 at 1 ms when a light node turns within a step; round 7 ruling 21).
+  the elastic class (U37, not met in milestone 4: 6.5e-7 of E_0 at 1 ms when a light node turns within a step; round 7
+  ruling 21; met in round 8, amendment of 2026-12-18).
 - Active-set loop rules added by E12b2 (round 7 ruling 17): a revisited set closes a cycle; an empty set is the smooth
   step; a step whose smooth class changed takes the start rule's `a` (`StepHealth::class_changes`).
 - The default tier's contact activation line uses each body's own mass for m_eff (round 7 ruling 30); the engine's
-  m_eff is milestone 5's.
+  m_eff replaced it in round 8 (amendment of 2026-12-18).
 - Bit identity of the default tier (reference oracle 8, invariant 6): checked within one build by test and against the
-  parent build by a hash compared by hand (E12c: G1's numeric datasets, P1's archive); a stored, repeatable check is
-  milestone 5's.
+  parent build by a hash compared by hand (E12c: G1's numeric datasets, P1's archive); stored and repeatable since
+  round 8 (INV-022, amendment of 2026-12-18).
+
+## Amendment 2026-12-18: what milestone 5 adds on the tier (round 8; proposed, the owner confirms at the milestone 5 gate)
+
+- U37 met (briefs M5-E17, E17c, E17d; round 7 ruling 21's default, decision 4 of the round 8 plan): on a step whose
+  start has a smooth rope segment the tier's smooth step (pass 0) is iterated with Newton's method at the trial end
+  (`evaluate_tangent`, the true derivative of the smooth class's force there, checked against finite differences);
+  a fixed convergence test; the cap `unilateral_pass_cap()` of 50 past which the run ends with `InvalidConfigError`
+  naming the ropes, the iteration count and the change in scientific notation (invariant 7); with no smooth rope
+  segment the step is the old one. U37's bound is against E_0: the start rule's first step sheds 4.5e-7 of E_0 at 1 ms
+  and single steps after it can rise by up to 1.09e-7 of E_0 at 1 ms (2.7e-8 at 0.5 ms, 4.6e-9 at 0.25 ms), so the
+  energy stays at or below E_0 without being monotone; the snatch case converges at step 0 in 10 iterations and ends at
+  a taut-to-slack transition by name. Newton is quadratic for undamped ropes; the tangent omits the q-derivative of a
+  rope's damping force, so a damped rope converges linearly at a small rate, the fixed point unaffected. The tier's
+  other rope references need at most 2 iterations a step (ACC-037 at 1 ms 1.87 on average); U37 at most 4.
+- The engine's m_eff for the contact activation line (round 7 ruling 30; PHY-039 (6)): `MultibodyProvider::effective_mass`
+  = 1 / lambda_max(J W J^T) at the shape frame's origin at the build's reference pose, every transmission held rigid
+  (round 8 ruling 15: the energy reading; the alternative, bounding by the transmission's stiffness, is the owner's);
+  infinite below a floor of 1e-10 of lambda_max(J H^-1 J^T), a non-finite matrix an `InvalidModelError`; it crosses the
+  native boundary as a number and the run's driver writes the line. On G1 no body is flagged with it.
+- The default tier's stored bit identity (INV-022): G1's and P1's numeric datasets hashed and compared with values
+  stored per platform and compiler, required on Linux gcc (round 8 ruling 16). The recordings move across machines
+  with numpy's OpenBLAS kernels (G1's lumped members' calibration in the build; round 8 ruling 17), so the CI jobs pin
+  `OPENBLAS_CORETYPE=Haswell` and the stored values are those kernels'; invariant 4 across machines holds only with the
+  kernels pinned. The Windows digest is printed, not stored (one value under the pin so far).
+- The static start (ENG-054, round 8 brief E17b, both tiers): an exact equilibrium is static without a solve, by a
+  per-kind gravity scale; a real load under 1e4 eps of the kind's largest gravity scale is left unsolved (stated in
+  ENG-054).
 
 ## Open items
 - What was run on one or two coordinates only: rope transitions under the coupled rule (one coordinate); soft-contact
@@ -178,12 +208,15 @@ Decision table is amended in place where marked; the rest is recorded here.
 - `physics.rho_inf` other than 0.5: refused until validated, given the non-monotone rope-transition result.
 - Rope-transition cases on the tier: refused by name; reference oracle 7 failed on an oblique transition (amended
   2026-12-13). Taking them up needs a transition rule that passes item 7, oblique cases included.
-- Taut-throughout ropes (U37, round 7 ruling 21): the owner chooses among a stated bound, iterating the smooth class
-  (removes the rise in the writer's probe), or every rope on the default tier until E12's gate.
+- Taut-throughout ropes (U37, round 7 ruling 21): closed in round 8 by iterating the smooth class (amendment of
+  2026-12-18).
 - G12 on the tier: needs carried joints on a member whose parent moves (refused in milestone 4); G12's belt x is
   computed by the build-time line once G12 runs on the tier.
 - The engine's m_eff for the contact line (round 7 ruling 30) and a stored bit-identity check for the default tier:
-  milestone 5.
+  closed in round 8 (amendment of 2026-12-18). Open: whether m_eff bounds a compliant transmission by its stiffness
+  (ruling 15, the owner); the Windows digest stored once it is shown stable under the pinned kernels; a build whose
+  calibration does not depend on BLAS kernels, or the pin inside mechsim, so a user's recording matches across machines
+  (ruling 17).
 - TR-BDF2's contact behaviour under a backward Euler rule: not run.
 - True stick state (ruling 38) and full two-way coupling (rulings 69, 70): after milestone 5 (plan ruling 8).
 - Event location for contact onset and taut-set changes (second order through events): not planned.

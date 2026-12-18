@@ -438,29 +438,42 @@ def test_transmission_whose_clamp_body_has_no_joint_fails() -> None:
 
 
 class _Importer(StepImporter):
-    def __init__(self, mass: float, mesh: bool = False) -> None:
+    """A stand-in re-importer: one tetrahedron of 0.1 m legs (bounding box edge 0.1 m, the body size it reports)."""
+
+    def __init__(
+        self,
+        mass: float,
+        mesh: bool = False,
+        com: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        volume: float = 0.001,
+        size: float = 0.1,
+    ) -> None:
         self.mass = mass
         self.mesh = mesh
+        self.com = com
+        self.volume = volume
+        self.size = size
 
     def import_body(self, path: Path, body: str, density: float) -> StepImportResult:
         vertices = [(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.1, 0.0), (0.0, 0.0, 0.1)]
         return StepImportResult(
             body=body,
-            volume=0.001,
+            volume=self.volume,
             mass_properties=MassPropertiesSI(
-                mass=self.mass, center_of_mass=(0.0, 0.0, 0.0), inertia=(0.01, 0.01, 0.01, 0.0, 0.0, 0.0)
+                mass=self.mass, center_of_mass=self.com, inertia=(0.01, 0.01, 0.01, 0.0, 0.0, 0.0)
             ),
             hulls=[HullResult(vertices=vertices)],
             needs_mesh_contact=self.mesh,
+            body_size=self.size,
         )
 
     def export_collision_mesh(self, result: StepImportResult, directory: Path) -> list[Path]:
         return []
 
 
-def _step_gantry() -> Design:
+def _step_gantry(**record: Any) -> Design:
     data = gantry_data()
-    data["bodies"][5]["geometry"] = {"kind": "step", "file": "hook.step", "mass_check_tolerance": "1 percent"}
+    data["bodies"][5]["geometry"] = {"kind": "step", "file": "hook.step", "mass_check_tolerance": "1 percent", **record}
     data["bodies"][5]["mass_properties"] = {
         "mass": "2 kg",
         "com": ["0 m", "0 m", "0 m"],
@@ -517,6 +530,155 @@ def test_step_body_mass_mismatch_fails() -> None:
 def test_step_body_needing_mesh_contact_fails() -> None:
     failures = _failures(_step_gantry(), step_importer=_Importer(2.0, mesh=True), base=Path("."))
     assert any("mesh contact" in failure for failure in failures)
+
+
+CUBE_HULL = [(x, y, z) for z in (0.0, 0.02) for y in (0.0, 0.02) for x in (0.0, 0.02)]
+TETRA_TEXT = (
+    "# tetrahedron\nv 0.0 0.0 0.0\nv 0.1 0.0 0.0\nv 0.0 0.1 0.0\nv 0.0 0.0 0.1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+)
+
+
+def _write_hulls(folder: Path) -> list[str]:
+    """Two OBJ files as the import writes them: a 20 mm cube (vertices from awkward repr floats included) and a
+    tetrahedron."""
+    cube = [(x + 1.0 / 3.0 * 1e-3, y, z - 1e-17) for x, y, z in CUBE_HULL]
+    lines = ["# convex hull 0 of body hook (DES-019), metres, body frame"]
+    lines.extend(f"v {x!r} {y!r} {z!r}" for x, y, z in cube)
+    lines.extend(["f 1 2 4", "f 1 4 3", "f 5 7 8", "f 5 8 6", "f 1 5 6", "f 1 6 2", "f 3 4 8", "f 3 8 7"])
+    lines.extend(["f 1 3 7", "f 1 7 5", "f 2 6 8", "f 2 8 4"])
+    (folder / "hook_hull_0.obj").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (folder / "hook_hull_1.obj").write_text(TETRA_TEXT, encoding="utf-8")
+    return ["hook_hull_0.obj", "hook_hull_1.obj"]
+
+
+@pytest.mark.req("BLD-044")
+def test_step_body_takes_its_hull_files_without_an_importer(tmp_path: Path) -> None:
+    """BLD-044: the listed OBJ files become the body's convex hulls, vertices exactly the files' floats, with no
+    importer (a core install); the note names the files' seed and threshold and the import's mass check."""
+    names = _write_hulls(tmp_path)
+    result = _build(_step_gantry(hulls=names, seed=7, threshold=0.05), base=tmp_path)
+    assert result.physics is not None
+    hook = _body(result.physics, "hook")
+    assert hook.mass == 2.0
+    assert [type(shape) for shape in hook.shapes] == [ConvexHull, ConvexHull]
+    cube = [(x + 1.0 / 3.0 * 1e-3, y, z - 1e-17) for x, y, z in CUBE_HULL]
+    first, second = hook.shapes
+    assert isinstance(first, ConvexHull)
+    assert isinstance(second, ConvexHull)
+    assert [tuple(vertex) for vertex in first.vertices] == cube
+    assert [tuple(vertex) for vertex in second.vertices] == [
+        (0.0, 0.0, 0.0),
+        (0.1, 0.0, 0.0),
+        (0.0, 0.1, 0.0),
+        (0.0, 0.0, 0.1),
+    ]
+    assert any("'hook'" in note and "2 hull files" in note and "seed 7" in note for note in result.notes)
+
+
+@pytest.mark.req("BLD-044")
+def test_step_hull_files_resolve_against_the_loaded_design_folder(tmp_path: Path) -> None:
+    """BLD-044: a design loaded from its file needs no base (the loader keeps the file's folder, as `load_design`
+    sets it here); built from data with hull files and no base, the build fails naming the body."""
+    names = _write_hulls(tmp_path)
+    loaded = _step_gantry(hulls=names, seed=0, threshold=0.05)
+    loaded._source_dir = tmp_path
+    built = _build(loaded)
+    assert built.physics is not None
+    assert len(_body(built.physics, "hook").shapes) == 2
+    failures = _failures(_step_gantry(hulls=names, seed=0, threshold=0.05))
+    assert any("body 'hook'" in failure and "no design folder" in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (None, "no such hull file"),
+        ("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "at least 4 vertices"),
+        (TETRA_TEXT.replace("f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n", ""), "no triangles"),
+        (TETRA_TEXT.replace("f 2 3 4", "f 2 3 5"), "vertex 5 outside 1 to 4"),
+        (TETRA_TEXT.replace("f 2 3 4", "f 0 3 4"), "vertex 0 outside 1 to 4"),
+        (TETRA_TEXT.replace("v 0.1 0.0 0.0", "v 0.1 nan 0.0"), "not finite"),
+        (TETRA_TEXT.replace("v 0.1 0.0 0.0", "v 0.1 inf 0.0"), "not finite"),
+        (TETRA_TEXT.replace("v 0.1 0.0 0.0", "v 0.1 x 0.0"), "three numbers"),
+        (TETRA_TEXT.replace("v 0.1 0.0 0.0", "v 0.1 0.0"), "neither a vertex nor a triangle"),
+        (TETRA_TEXT.replace("f 2 3 4", "f 2 3 4 1"), "neither a vertex nor a triangle"),
+        (TETRA_TEXT.replace("f 2 3 4", "f 2 3 a"), "three vertex numbers"),
+        (TETRA_TEXT + "vn 0 0 1\n", "neither a vertex nor a triangle"),
+        (b"\xff\xfe", "cannot read the hull file"),
+    ],
+)
+def test_step_missing_or_malformed_hull_file_fails_naming_it(
+    tmp_path: Path, text: str | bytes | None, message: str
+) -> None:
+    """BLD-044: a missing or malformed hull file is a build failure naming the body and the file."""
+    if isinstance(text, bytes):
+        (tmp_path / "bad.obj").write_bytes(text)
+    elif text is not None:
+        (tmp_path / "bad.obj").write_text(text, encoding="utf-8")
+    failures = _failures(_step_gantry(hulls=["bad.obj"], seed=0, threshold=0.05), base=tmp_path)
+    assert any("body 'hook'" in failure and "bad.obj" in failure and message in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-012")
+@pytest.mark.req("DES-020")
+def test_step_body_flagged_at_import_fails() -> None:
+    """BLD-012: the DES-020 flag recorded in the entry is refused at build, importer or not."""
+    failures = _failures(_step_gantry(needs_mesh_contact=True))
+    assert any("body 'hook'" in failure and "(DES-020)" in failure and "(BLD-012)" in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-044")
+def test_step_reimport_keeps_the_listed_hull_files(tmp_path: Path) -> None:
+    """BLD-044: with an importer the mass is cross-checked, but the hulls are the files', not the re-import's."""
+    names = _write_hulls(tmp_path)
+    result = _build(_step_gantry(hulls=names, seed=3, threshold=0.05), step_importer=_Importer(2.0), base=tmp_path)
+    assert result.physics is not None
+    assert len(_body(result.physics, "hook").shapes) == 2
+    failures = _failures(_step_gantry(hulls=names, seed=3, threshold=0.05), step_importer=_Importer(2.5), base=tmp_path)
+    assert any("body 'hook'" in failure and "declared mass" in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-011")
+@pytest.mark.parametrize(("offset", "fails"), [(0.03, False), (0.05, False), (0.0625, True)])
+def test_step_reimport_cross_checks_at_the_import_body_size(offset: float, fails: bool) -> None:
+    """BLD-044: the re-import's centre-of-mass error is the offset over the bounding box's largest edge. A 1000 x 10 x
+    10 mm bar (V = 1e-4 m**3, body size 1 m) with the declared centre of mass `offset` along it, tolerance 5 percent:
+    0.03 / 1 = 3 percent passes, 0.05 on the tolerance passes, 0.0625 fails; volume^(1/3) = 0.0464 m would have made
+    0.03 m a 64.6 percent error. The declared mass is the recomputed one, so only the centre of mass can mismatch."""
+    data = gantry_data()
+    data["bodies"][5]["geometry"] = {"kind": "step", "file": "bar.step", "mass_check_tolerance": "5 percent"}
+    data["bodies"][5]["mass_properties"] = {
+        "mass": "2 kg",
+        "com": ["0 m", "0 m", "0 m"],
+        "inertia": {"ixx": "0.01 kg*m**2", "iyy": "0.01 kg*m**2", "izz": "0.01 kg*m**2"},
+    }
+    importer = _Importer(2.0, com=(offset, 0.0, 0.0), volume=1e-4, size=1.0)
+    if not fails:
+        assert _build(filled_gantry(data), step_importer=importer, base=Path(".")).physics is not None
+        return
+    failures = _failures(filled_gantry(data), step_importer=importer, base=Path("."))
+    assert any("body 'hook'" in failure and "center_of_mass" in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.parametrize("size", [0.0, float("nan")])
+def test_step_reimport_without_a_body_size_fails(size: float) -> None:
+    if math.isnan(size):
+        importer = _Importer(2.0)
+        importer.size = 0.1
+        result = importer.import_body(Path("x.step"), "hook", 1.0).model_copy(update={"body_size": size})
+
+        class _Fixed(_Importer):
+            def import_body(self, path: Path, body: str, density: float) -> StepImportResult:
+                return result
+
+        chosen: _Importer = _Fixed(2.0)
+    else:
+        chosen = _Importer(2.0, size=size)
+    failures = _failures(_step_gantry(), step_importer=chosen, base=Path("."))
+    assert any("body 'hook'" in failure and "no body size" in failure for failure in failures)
 
 
 # ===== Shipped gantry, rigid members, module order ======================

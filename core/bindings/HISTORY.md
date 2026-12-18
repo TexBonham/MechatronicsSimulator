@@ -1,5 +1,9 @@
 # core/bindings: history
 
+## 2026-12-18: round 8 close sweep (wip/08-sweep)
+
+- Labels removed: `(E9)` on `NativeAdapter.efficiency_damping_record()` (engine record label). The digest oracle note now reads "compares against the Python form" (`tests/unit/test_payload_digest.py`, unchanged). Contract unchanged.
+
 ## Round 6 close (2026-12-10)
 
 - Moved from `CLAUDE.md`: brief M3-X2i reference (provenance only).

@@ -1,11 +1,51 @@
 """Strict-xfail stubs for the INV spec (invariant tier)."""
 
+import ast
+from pathlib import Path
 from typing import Any
 
 import pytest
 from ruamel.yaml import YAML
 
 from mechsim.testing.schema import ROOT
+
+RENODE_MARKED = (
+    (
+        ROOT / "tests" / "acceptance" / "test_ctl_stubs.py",
+        "test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded",
+    ),
+    (
+        ROOT / "tests" / "acceptance" / "test_ctl_stubs.py",
+        "test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria",
+    ),
+    (ROOT / "tests" / "invariant" / "test_ctl_stubs.py", "test_ctl_022_emulated_twice_gives_identical_archives"),
+    (
+        ROOT / "tests" / "acceptance" / "test_arm_stubs.py",
+        "test_fw_070_arm_tick_budget_on_the_h7_with_a3_passing_in_both_modes",
+    ),
+)
+
+
+def pytest_marks(path: Path, name: str) -> list[str]:
+    """The `pytest.mark.<mark>` decorators of the module-level test `name` in `path`, read from its source (a
+    `pytest.mark.<mark>(...)` call or a bare `pytest.mark.<mark>`); a missing test fails."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            marks: list[str] = []
+            for decorator in node.decorator_list:
+                target = decorator
+                if isinstance(target, ast.Call):
+                    target = target.func
+                if (
+                    isinstance(target, ast.Attribute)
+                    and isinstance(target.value, ast.Attribute)
+                    and target.value.attr == "mark"
+                    and isinstance(target.value.value, ast.Name)
+                    and target.value.value.id == "pytest"
+                ):
+                    marks.append(target.attr)
+            return marks
+    raise AssertionError(f"{path.name}: no test {name}")
 
 
 @pytest.mark.req("INV-001")
@@ -161,6 +201,9 @@ def _workflow_jobs(name: str) -> dict[str, Any]:
     return jobs
 
 
+REFERENCE_PRINTS = 'uv run pytest tests/reference tests/unit/test_native_tier.py -m "not long_run" -n 4 -rP'
+
+
 def _run_steps(job: dict[str, Any]) -> list[str]:
     return [str(step["run"]) for step in job["steps"] if "run" in step and "Install" not in str(step.get("name", ""))]
 
@@ -188,12 +231,14 @@ def test_inv_020_every_workflow_runs_on_linux_and_windows(workflow: str) -> None
 @pytest.mark.req("INV-020")
 def test_inv_020_python_steps_match_across_runners() -> None:
     jobs = _workflow_jobs("python")
-    assert set(jobs) == {"python", "python-windows", "python-long", "python-browser"}
+    assert set(jobs) == {"python", "python-windows", "python-long", "python-browser", "python-cad"}
     linux = _run_steps(jobs["python"])
     windows = _run_steps(jobs["python-windows"])
     assert str(jobs["python"]["runs-on"]) == "ubuntu-24.04"
     assert str(jobs["python-windows"]["runs-on"]) == "windows-2022"
-    assert windows == linux
+    # The Linux job adds one last step, the reference tier's prints (-rP, brief M5-E17b); every other step is the same.
+    assert linux[-1] == REFERENCE_PRINTS
+    assert windows == linux[:-1]
     assert 'uv run pytest -m "not long_run" -n 4' in windows
     # The long-run tier is one Linux job; together with the two jobs above every test runs.
     assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run -n 4"]
@@ -205,6 +250,12 @@ def test_inv_020_python_steps_match_across_runners() -> None:
         "uv run playwright install --with-deps chromium",
         "MECHSIM_REQUIRE_BROWSER=1 uv run pytest tests/acceptance/test_web_client_browser.py -q",
     ]
+    # The STEP extra is installed in one Linux job only, which runs the cad tests and fails on their skips (M5-C1).
+    cad = jobs["python-cad"]
+    assert str(cad["runs-on"]) == "ubuntu-24.04"
+    assert _run_steps(cad) == ["uv sync --locked --extra cad", "MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rs"]
+    for name in ("python", "python-windows", "python-long", "python-browser"):
+        assert not any("--extra" in step for step in _run_steps(jobs[name])), name
 
 
 @pytest.mark.req("INV-020")
@@ -263,15 +314,36 @@ def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_ski
     assert 'grep -q "Skipped"' in ctest
     assert "set -o pipefail" in ctest
     assert steps["Python Renode tests (marker renode)"]["run"] == "uv run pytest -m renode -n 2 -rsP --durations=0"
+    # The step selects by marker, so the cases it names run only while they carry it: CTL-015's G1 to G4, G12
+    # emulated with its tick budget (FW-035, brief M5-K5), CTL-022's run-twice and the arm's A3 in both modes with its
+    # tick budget (FW-070, ACC-048, brief M5-K5c); read from the sources, so the invariant tier imports no acceptance
+    # module.
+    for path, name in RENODE_MARKED:
+        assert "renode" in pytest_marks(path, name), f"{path.name}::{name}"
     assert steps["Build the Renode runtime's tests"]["run"] == (
         "cmake --build --preset debug --target mechsim_controller_renode_tests"
     )
-    assert steps["Build stm32h7 (the reference stub, the probe and the gantry images)"]["run"] == (
+    assert steps["Build stm32h7 (the reference stub, the probe, the gantry and the arm images)"]["run"] == (
         "cmake --build --preset stm32h7"
     )
     packages = steps["Install toolchain"]["run"]
     for package in ("gcc-arm-none-eabi", "libnewlib-arm-none-eabi", "ninja-build"):
         assert package in packages
+
+
+@pytest.mark.req("INV-020")
+def test_inv_020_the_marker_read_finds_a_mark_its_absence_and_a_missing_test(tmp_path: Path) -> None:
+    source = tmp_path / "test_marks.py"
+    source.write_text(
+        "import pytest\n\n\n@pytest.mark.req('CTL-022')\n@pytest.mark.renode\n"
+        "@pytest.mark.parametrize('name', ['G1'])\ndef test_marked(name):\n    pass\n\n\n"
+        "@pytest.mark.req('CTL-015')\ndef test_unmarked():\n    pass\n",
+        encoding="utf-8",
+    )
+    assert pytest_marks(source, "test_marked") == ["req", "renode", "parametrize"]
+    assert "renode" not in pytest_marks(source, "test_unmarked")
+    with pytest.raises(AssertionError, match="no test test_absent"):
+        pytest_marks(source, "test_absent")
 
 
 @pytest.mark.req("INV-020")

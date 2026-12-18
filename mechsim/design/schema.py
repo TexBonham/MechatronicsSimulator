@@ -15,7 +15,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -46,6 +46,7 @@ from mechsim.library.schema import (
     ROPE_PARAMETERS,
     SECTION_PARAMETERS,
     CatalogPart,
+    ComponentType,
     QuantityParameter,
     dimensions_equal,
 )
@@ -379,11 +380,23 @@ class PrimitiveGeometry(_Strict):
 
 
 class StepGeometry(_Strict):
-    """A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it."""
+    """A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.
+
+    The import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the
+    body's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and
+    `threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the
+    DES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which
+    the build checks (coordinator ruling 11)."""
 
     kind: Literal["step"]
     file: RepoPath
     mass_check_tolerance: Fraction
+    hulls: list[RepoPath] = Field(default_factory=list)
+    seed: int | None = Field(default=None, ge=0, lt=2**32)
+    threshold: float | None = Field(default=None, gt=0.0, le=1.0)
+    file_units: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+    needs_mesh_contact: bool = False
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("file")
     @classmethod
@@ -392,9 +405,21 @@ class StepGeometry(_Strict):
             raise ValueError(f"STEP file {value!r} must end in .step or .stp")
         return value
 
+    @field_validator("hulls")
+    @classmethod
+    def _hull_files(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not name.lower().endswith(".obj"):
+                raise ValueError(f"hull file {name!r} must end in .obj")
+        if len(set(value)) != len(value):
+            raise ValueError("hull files must not repeat")
+        return value
+
     @model_validator(mode="after")
     def _positive(self) -> StepGeometry:
         _require_positive(self.mass_check_tolerance, "mass_check_tolerance")
+        if len(self.hulls) > 0 and (self.seed is None or self.threshold is None):
+            raise ValueError("hull files need the seed and threshold that made them (DES-019)")
         return self
 
 
@@ -939,28 +964,78 @@ class SignalDeclaration(_Strict):
     direction: Literal["emits", "consumes"]
 
 
+LENGTH_OR_ANGLE = "[length] or angle"
+_ANGLE_UNIT = re.compile(
+    r"^(rad|radians?|mrad|milliradians?|urad|microradians?|deg|degrees?|arcmin|arcminutes?|arcsec|arcseconds?|turns?|"
+    r"rev|revolutions?)$"
+)
+
+
+class AngleValue(float):
+    """An angle in radians, written with an angle unit, where a field takes a length or an angle (a limit switch's
+    position, DES-043); a plain float there is a length in metres."""
+
+    @classmethod
+    def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.is_instance_schema(
+            cls, serialization=core_schema.plain_serializer_function_ser_schema(float)
+        )
+
+
+def _length_or_angle(value: Any) -> Any:
+    """A length (a float in metres) or an angle (an `AngleValue` in radians, its unit one of `_ANGLE_UNIT`); a value
+    with no unit or of any other dimension is refused (invariant 3)."""
+    name = open_name(value)
+    if name is not None:
+        return OpenValue(name, LENGTH_OR_ANGLE)
+    if isinstance(value, str):
+        parts = value.strip().split(maxsplit=1)
+        if len(parts) == 2 and _ANGLE_UNIT.match(parts[1].strip()) is not None:
+            return AngleValue(parse_quantity(value, "dimensionless"))
+        if len(parts) < 2:
+            raise ValueError(f"quantity {value!r} has no unit; expected a length or an angle (rad, deg)")
+    try:
+        return parse_quantity(value, "[length]")
+    except ValueError as error:
+        raise ValueError(f"{error}; a position is a length or an angle (rad, deg)") from error
+
+
+LengthOrAngle = Annotated[
+    Annotated[AngleValue | float | OpenValue, Field(union_mode="left_to_right")],
+    BeforeValidator(_length_or_angle),
+    _QS,
+]
+
+
 class Senses(_Strict):
     """What a sensor instance reads (DES-043): the joint coordinate, and per type the switch position along the joint
-    and its actuation side (limit_switch) or the count direction (incremental_encoder); a load cell may read the case
-    payload by name instead of a joint, or the reaction of a joint (`joint_reaction`: a design joint, or a case payload
-    by name, read at its fixed joint to the carrier; ruling 24), an IMU reads a body. Exactly one of joint, payload,
-    joint_reaction and body."""
+    and its actuation side (limit_switch, rotary_limit_switch) or the count direction (incremental_encoder); a load
+    cell may read the case payload by name instead of a joint, or the reaction of a joint (`joint_reaction`: a design
+    joint, or a case payload by name, read at its fixed joint to the carrier; ruling 24), an IMU reads a body. Exactly
+    one of joint, payload, joint_reaction and body. A switch position is in the joint's coordinate: a length on a
+    prismatic joint, an angle (`AngleValue`) on a revolute one (`_check_senses`)."""
 
     joint: OpenName | None = None
     payload: Name | None = None
     joint_reaction: Name | None = None
     body: OpenName | None = None
-    position: Length | None = None
+    position: LengthOrAngle | None = None
     actuate_above: bool | None = None
     reversed: bool | None = None
 
 
 SENSES_FIELDS: dict[str, tuple[str, ...]] = {
     "limit_switch": ("position", "actuate_above"),
+    "rotary_limit_switch": ("position", "actuate_above"),
     "incremental_encoder": ("reversed",),
     "linear_encoder": ("reversed",),
 }
-SENSES_REQUIRED: dict[str, tuple[str, ...]] = {"limit_switch": ("position", "actuate_above")}
+SENSES_REQUIRED: dict[str, tuple[str, ...]] = {
+    "limit_switch": ("position", "actuate_above"),
+    "rotary_limit_switch": ("position", "actuate_above"),
+}
+# The joint type a switch position's dimension belongs to (DES-043, round 8 ruling 1).
+SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": "dimensionless"}
 SENSES_TARGETS: dict[str, tuple[str, ...]] = {
     "load_cell": ("joint", "payload", "joint_reaction"),
     "serial_imu": ("body",),
@@ -1483,6 +1558,10 @@ def _check_reference(
         if expected != dimension:
             errors.append(f"{path}: open parameter {name!r} has dimension {dimension}, expected {expected}")
         return
+    if expected == LENGTH_OR_ANGLE:
+        if not any(dimensions_equal(dimension, item) for item in SWITCH_JOINT_DIMENSIONS.values()):
+            errors.append(f"{path}: open parameter {name!r} has dimension {dimension}, expected {expected}")
+        return
     if not dimensions_equal(dimension, expected):
         errors.append(f"{path}: open parameter {name!r} has dimension {dimension}, expected {expected}")
 
@@ -1729,7 +1808,8 @@ def _check_component(
             errors.append(f"{where}.body: unknown body {binding.body!r}")
         if isinstance(binding.joint, str) and binding.joint not in joints:
             errors.append(f"{where}.joint: unknown joint {binding.joint!r}")
-    _check_senses(path, component, kind.category, joints, bodies, errors)
+    joint_types = {joint.name: joint.type for joint in design.joints}
+    _check_senses(path, component, kind, joint_types, bodies, errors)
     _check_acts_on(path, component, joints, errors)
     pins = {pin.name: pin for pin in kind.electrical.pins}
     used_pins: set[str] = set()
@@ -1755,12 +1835,13 @@ def _check_component(
 def _check_senses(
     path: str,
     component: ComponentInstance,
-    category: str,
-    joints: set[str],
+    kind: ComponentType,
+    joints: Mapping[str, str],
     bodies: set[str],
     errors: list[str],
 ) -> None:
     senses = component.senses
+    category = kind.category
     if category != "sensor":
         if senses is not None:
             errors.append(f"{path}.senses: only sensor instances carry senses; {component.type!r} is a {category}")
@@ -1791,6 +1872,43 @@ def _check_senses(
     for field in SENSES_REQUIRED.get(component.type, ()):
         if getattr(senses, field) is None:
             errors.append(f"{path}.senses.{field}: required for type {component.type!r}")
+    if "position" in allowed and isinstance(senses.joint, str) and senses.joint in joints:
+        _check_switch_dimension(path, component, kind, senses.joint, joints[senses.joint], errors)
+
+
+def _check_switch_dimension(
+    path: str, component: ComponentInstance, kind: ComponentType, joint: str, joint_type: str, errors: list[str]
+) -> None:
+    """A limit switch reads its joint's own coordinate (DES-043, round 8 ruling 1): a length on a prismatic joint, an
+    angle on a revolute one; its position and its type's resolution must have that dimension."""
+    label = f"limit switch {component.name!r} on {joint_type} joint {joint!r}"
+    expected = SWITCH_JOINT_DIMENSIONS.get(joint_type)
+    if expected is None:
+        errors.append(f"{path}.senses.joint: {label}: a switch reads a prismatic or revolute joint only")
+        return
+    words = {"[length]": "a length", "dimensionless": "an angle"}
+    position = component.senses.position if component.senses is not None else None
+    if isinstance(position, float):
+        given = "[length]"
+        if isinstance(position, AngleValue):
+            given = "dimensionless"
+        if given != expected:
+            errors.append(
+                f"{path}.senses.position: {label} takes {words[expected]} as its position, got {words[given]}"
+            )
+    try:
+        resolution = kind.parameter("resolution")
+    except KeyError:
+        return
+    if isinstance(resolution, QuantityParameter) and not dimensions_equal(resolution.dimension, expected):
+        given = "dimensionless"
+        if dimensions_equal(resolution.dimension, "[length]"):
+            given = "[length]"
+        errors.append(
+            f"{path}.type: {label}: type {kind.name!r} reads {words[given]} (its resolution), the joint "
+            f"{words[expected]}; use a switch type of the joint's dimension (limit_switch on a prismatic joint, "
+            "rotary_limit_switch on a revolute one, LIB-041)"
+        )
 
 
 def _check_acts_on(path: str, component: ComponentInstance, joints: set[str], errors: list[str]) -> None:

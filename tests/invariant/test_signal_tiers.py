@@ -187,6 +187,7 @@ def _nonlinear(lower: list[Any], higher: list[Any], values: dict[str, Any]) -> N
 
 EFFECTS: dict[tuple[str, str], tuple[dict[str, float], Callable[[list[Any], list[Any], dict[str, Any]], None]]] = {
     ("limit_switch", "bounce"): ({"debounce_time": DEBOUNCE}, _bounce),
+    ("rotary_limit_switch", "bounce"): ({"debounce_time": DEBOUNCE}, _bounce),
     ("load_cell", "nonlinear"): ({"nonlinearity": NONLINEARITY}, _nonlinear),
 }
 

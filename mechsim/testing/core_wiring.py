@@ -16,14 +16,16 @@ force); the amplifier converts with the design chip's ADC (`Chip.adc`); a
 brake registers at the actuator stage by type and acts on its `acts_on` joint. On a motor shaft joint (a revolute
 joint some transmission is driven from, ruling 23) the brake torque applies as given and its drive's inverse inertia is
 A0 = 1 / (J + m c^2), J the shaft body's axial inertia (the rotor inertia, BLD-034), m the mass of the driven joint's
-child body and every body below it (a payload fixed to the carrier included, ruling 24), c the transmission's metres
-per radian (lead / 2 pi for a lead screw, the pulley radius for a belt): the shaft's inverse inertia at the reference
-configuration with the driven mass reflected rigidly onto it. The layer combines the brake's drive with the motor's on
-that joint as parallel springs (SIG-020, ruling 23). On a
-revolute joint driven by no transmission the brake torque applies as given and A0 is not set. A brake on any other
-joint (a transmission's driven joint, whose one drive is the transmission's, or any prismatic joint) is a
-WiringError naming the brake and the joint (ruling 29). A payload welded to a carrier (mid-run attach or release) is a
-separate free body and enters no m.
+child body and every body below it (a payload fixed to the carrier included, ruling 24), c the transmission's driven
+travel per shaft radian (lead / 2 pi for a lead screw, the pulley radius for a belt): the shaft's inverse inertia at
+the reference configuration with the driven mass reflected rigidly onto it. Through a gear pair (a revolute output,
+round 8 ruling 1) A0 = 1 / (J + I / N^2), I the driven subtree's inertia about the driven joint's axis at the
+reference configuration (`driven.driven_inertia`) and 1 / N the driven angle per shaft radian. The layer combines
+the brake's drive with the motor's on that joint as parallel springs (SIG-020, ruling 23). On a revolute joint
+driven by no transmission the brake torque applies as given and A0 is not set. A brake on any other joint (a
+transmission's driven joint, whose one drive is the transmission's, or any prismatic joint) is a WiringError naming
+the brake and the joint (ruling 29). A payload welded to a carrier (mid-run attach or release) is a separate free
+body and enters no m.
 
 Firmware event-log entries whose code the design names in `firmware.event_codes` are collected by the runner party
 from `controller.pin_outputs` and recorded as `controller` events of that name, the argument decoded by the entry's
@@ -66,6 +68,7 @@ from mechsim.library.schema import (
     DataRegister,
     StatusRegister,
 )
+from mechsim.physics.driven import driven_inertia
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
@@ -286,7 +289,7 @@ class JointPlace:
     parent: int | None
     kind: str
     axis: tuple[float, float, float]
-    offset: float
+    offset: float | None
     dof: int
 
 
@@ -303,8 +306,10 @@ def _rotate(q: Sequence[float], v: Sequence[float]) -> tuple[float, float, float
 
 
 def joint_places(model: PhysicsModel) -> tuple[dict[str, JointPlace], int]:
-    """Each joint's child and parent body index, kind, axis in the parent frame, the linear reading at the neutral
-    placement, and its first generalized-force index (neutral body order, DOF_COUNTS per joint); and the DOF total."""
+    """Each joint's child and parent body index, kind, axis in the parent frame, the reading at the neutral placement
+    (the linear reader's offset along the axis; for a revolute joint the angular reader's value at zero, the
+    placement's twist about the axis, `revolute_offset`), and its first generalized-force index (neutral body order,
+    DOF_COUNTS per joint); and the DOF total."""
     index = {body.name: position for position, body in enumerate(model.bodies)}
     places: dict[str, JointPlace] = {}
     dof = 0
@@ -320,11 +325,27 @@ def joint_places(model: PhysicsModel) -> tuple[dict[str, JointPlace], int]:
             norm = math.sqrt(sum(value * value for value in joint.axis))
             raw = (joint.axis[0] / norm, joint.axis[1] / norm, joint.axis[2] / norm)
         axis = _rotate(joint.orientation, raw)
-        offset = sum(p * a for p, a in zip(joint.position, axis, strict=True))
+        offset: float | None = sum(p * a for p, a in zip(joint.position, axis, strict=True))
+        if joint.type == "revolute":
+            offset = revolute_offset(joint.orientation, raw)
         places[joint.name] = JointPlace(index[body.name], parent, joint.type, axis, offset, dof)
         linear, angular = DOF_COUNTS[joint.type]
         dof += linear + angular
     return places, dof
+
+
+def revolute_offset(orientation: Sequence[float], axis: Sequence[float]) -> float | None:
+    """The angular reader's value at q = 0 for a joint placed with quaternion (w, v) about the joint-frame unit axis a
+    (BLD-035), wrapped into (-pi, pi]. The child's orientation relative to the parent is t(q) o, t(q) the turn by q
+    about a' = R(o) a, so the reader's 2 atan2(r_v . a', r_w) is q + phi with phi = 2 atan2(v . a, w) (v . a' = v . a
+    since R(o) v = v); the reader takes the joint and phi and primes its first sample on the published q0 + phi, so the
+    reading is q + phi from the start (SIG-030). With w = 0 and v normal to a both terms vanish for every q and the
+    pose holds no angle: None, and the reader reads the joint coordinate itself (`_coordinate`)."""
+    w = float(orientation[0])
+    along = sum(float(v) * float(a) for v, a in zip(orientation[1:], axis, strict=True))
+    if math.hypot(w, along) < 1e-12:
+        return None
+    return math.remainder(2.0 * math.atan2(along, w), 2.0 * math.pi)
 
 
 def _coordinate(place: JointPlace, instance: str) -> Any:
@@ -334,7 +355,11 @@ def _coordinate(place: JointPlace, instance: str) -> Any:
         kind = core.CoordinateKind.angular
     else:
         raise WiringError(f"sensor '{instance}': senses a {place.kind} joint; only revolute and prismatic are read")
-    return core.JointCoordinate(kind, place.body, place.parent, list(place.axis))
+    if kind == core.CoordinateKind.linear:
+        return core.JointCoordinate(kind, place.body, place.parent, list(place.axis))
+    if place.offset is None:
+        return core.JointCoordinate(kind, place.body, place.parent, list(place.axis), place.body, 0.0, True)
+    return core.JointCoordinate(kind, place.body, place.parent, list(place.axis), place.body, place.offset)
 
 
 def _shaft_joint(instance: InstanceWiring) -> str:
@@ -377,12 +402,16 @@ def _subtree_mass(model: PhysicsModel, root: str) -> float:
     return total
 
 
-def _metres_per_radian(transmission: Any) -> float:
+def driven_per_shaft_radian(transmission: Any) -> float:
+    """The driven coordinate per shaft radian, the engine's n: lead / 2 pi for a lead screw and the pulley radius for
+    a belt (metres), 1 / ratio for a gear pair (radians, signed)."""
     if transmission.type == "lead_screw":
         return float(transmission.lead) / (2.0 * math.pi)
     if transmission.type == "belt_pulley":
         return float(transmission.pulley_radius)
-    raise WiringError(f"transmission '{transmission.name}': a {transmission.type} drives no prismatic joint")
+    if transmission.type == "gear_pair":
+        return 1.0 / float(transmission.ratio)
+    raise WiringError(f"transmission '{transmission.name}': type '{transmission.type}' has no driven ratio")
 
 
 def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace], model: PhysicsModel) -> dict[str, Any]:
@@ -406,10 +435,13 @@ def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace],
         if len(driven) > 1:
             raise WiringError(f"brake '{instance.name}': shaft joint '{joint}' drives {len(driven)} transmissions")
         shaft = next(body for body in model.bodies if body.joint is not None and body.joint.name == joint)
-        c = _metres_per_radian(driven[0])
+        c = driven_per_shaft_radian(driven[0])
         driven_child = next(
             body.name for body in model.bodies if body.joint is not None and body.joint.name == driven[0].driven_joint
         )
+        if driven[0].type == "gear_pair":
+            params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + driven_inertia(model, driven_child) * c * c)
+            return params
         params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + _subtree_mass(model, driven_child) * c * c)
         return params
     line = undrivable_brake(instance, model)
@@ -520,10 +552,13 @@ def component_parameters(
         place = places[senses.joint]
         params: dict[str, Any] = {"coordinate": _coordinate(place, instance.name)}
         _fidelity(values, params)
-        if instance.type == "limit_switch":
+        if core_type(instance) == "limit_switch":
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
-            params["position"] = senses.position + place.offset
+            offset = 0.0
+            if place.offset is not None:
+                offset = place.offset
+            params["position"] = senses.position + offset
             params["actuate_above"] = senses.actuate_above
             for name in ("hysteresis", "resolution", "debounce_time", "normally_open"):
                 if name in values:
@@ -967,6 +1002,13 @@ UNREFUSED_EMULATED_MODES = {
     "i2c_scl",
     "i2c_sda",
 }
+REFUSED_FAULTS = {
+    "bus_stuck": (
+        "a stuck bus cannot be held for a write, since Renode's I2C controller completes a write in one call; a read "
+        "can be held, FW-051"
+    ),
+    "bus_corrupt": "Renode's I2C controller cannot corrupt per transaction",
+}
 
 
 def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
@@ -991,10 +1033,10 @@ def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> lis
     if len(build.wiring.frame_devices) > 1:
         problems.append(f"emulated mode: {len(build.wiring.frame_devices)} frame channels; the overlay serves one")
     for fault in faults:
-        if fault.kind in ("bus_stuck", "bus_corrupt"):
+        if fault.kind in REFUSED_FAULTS:
             problems.append(
                 f"emulated mode: fault {fault.kind!r} on {fault.target!r} is refused by name (ADR 0019 "
-                "decision 3: Renode's I2C controller cannot hold a stuck bus or corrupt per transaction)"
+                f"decision 3: {REFUSED_FAULTS[fault.kind]})"
             )
     return problems
 

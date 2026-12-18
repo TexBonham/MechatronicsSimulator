@@ -78,9 +78,27 @@ class CoordinateReader:
         self.reference: int | None = None
         if coordinate.reference is not None:
             self.reference = int(coordinate.reference)
+        self.joint: int | None = None
+        if coordinate.joint is not None:
+            self.joint = int(coordinate.joint)
+        self.twist = float(coordinate.twist)
+        self.read_joint = bool(coordinate.read_joint)
+        if not math.isfinite(self.twist):
+            raise ValueError("coordinate twist must be finite")
+        if self.linear and (self.joint is not None or self.read_joint):
+            raise ValueError("a joint coordinate prime applies to an angular coordinate only")
+        if self.read_joint and self.joint is None:
+            raise ValueError("a coordinate that reads its joint needs the joint's index")
         self._primed = False
         self._last_wrapped = 0.0
         self._unwrapped = 0.0
+
+    def _joint_position(self, state: Any) -> float:
+        positions = state.joint_positions
+        assert self.joint is not None
+        if self.joint >= len(positions):
+            raise RuntimeError(f"joint index {self.joint} is outside the published joint positions")
+        return float(positions[self.joint])
 
     def read(self, state: Any) -> float:
         bodies = state.bodies
@@ -97,12 +115,19 @@ class CoordinateReader:
             offset = (p[0] - position[0], p[1] - position[1], p[2] - position[2])
             local = _rotate(_conjugate(orientation), offset)
             return (local[0] * a[0]) + (local[1] * a[1]) + (local[2] * a[2])
+        if self.read_joint:
+            return self._joint_position(state) + self.twist
         relative = _multiply(_conjugate(orientation), body.orientation)
         along = (relative[1] * a[0]) + (relative[2] * a[1]) + (relative[3] * a[2])
         wrapped = _wrap_pi(2.0 * math.atan2(along, relative[0]))
         if not self._primed:
             self._primed = True
             self._unwrapped = wrapped
+            if self.joint is not None:
+                two_pi = 2.0 * math.pi
+                turns = float(math.floor((((self._joint_position(state) + self.twist) - wrapped) / two_pi) + 0.5))
+                if turns != 0.0:
+                    self._unwrapped = wrapped + (two_pi * turns)
         else:
             self._unwrapped += _wrap_pi(wrapped - self._last_wrapped)
         self._last_wrapped = wrapped

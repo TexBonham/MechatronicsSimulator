@@ -1,16 +1,19 @@
 """Unit tier stubs for the component library spec (LIB), strict xfail until converted. Converted here: LIB-019 and
 LIB-027, each shipped milestone 2 part building its C++ built-in from its own catalog values."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from mechsim import _core as core
-from mechsim.design.schema import load_design
+from mechsim.design.schema import DesignError, load_design
+from mechsim.design.step.document import import_step
 from mechsim.library.registry import default_registry
 from mechsim.library.schema import CATALOG_DIR, CatalogFile, load_catalog_file, yaml_loader
 from mechsim.testing.schema import ROOT
+from tests.unit.step_support import ExactImporter
 
 # Catalog parameter -> make_signal_component parameter, per built-in; parameters absent here (mass, supply and coil
 # ratings) describe the part, not the signal model.
@@ -123,12 +126,47 @@ def test_lib_023() -> None:
 
 
 @pytest.mark.req("LIB-028")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_028() -> None:
+@pytest.mark.req("DES-023")
+def test_lib_028_catalog_part_referenced_from_an_imported_step_body(tmp_path: Path) -> None:
     """A catalog part shall be referenceable from an imported STEP body, so that the body takes its component type and
     parameters from the catalog part.
-    """
-    raise NotImplementedError
+
+    The import's catalog side, with a stand-in importer (no extra needed): `part=extrusion_2020_500mm_generic` writes
+    catalog_part with the part's type; the pendulum with that body as its link loads, and the body resolves to the
+    part's type and values; a body's reference to a part of another type is refused (DES-023 with OCP in
+    test_des_stubs.py)."""
+    folder = tmp_path / "design"
+    folder.mkdir()
+    step = folder / "source.step"
+    step.write_bytes(b"stand-in\n")
+    import_step(
+        step,
+        folder,
+        "link",
+        "aluminium_6063_t5_extrusion",
+        process="extrusion",
+        part="extrusion_2020_500mm_generic",
+        importer=ExactImporter(),
+    )
+    entry: dict[str, Any] = yaml_loader().load((folder / "link.yaml").read_text(encoding="utf-8"))
+    assert entry["catalog_part"] == {"type": "flexible_beam", "part": "extrusion_2020_500mm_generic"}
+    assert (folder / "link.step").read_bytes() == b"stand-in\n"
+    data: dict[str, Any] = yaml_loader().load((ROOT / "designs" / "pendulum" / "design.yaml").read_text("utf-8"))
+    data["bodies"][0] = entry
+    with (folder / "design.yaml").open("w", encoding="utf-8", newline="\n") as stream:
+        yaml_loader().dump(data, stream)
+    body = load_design(folder / "design.yaml").bodies[0]
+    assert body.catalog_part is not None
+    registry = default_registry()
+    part = registry.resolve_part(body.catalog_part.part, {})
+    assert part.type == body.catalog_part.type
+    assert part.values["area"] == pytest.approx(1.6e-4)
+    assert part.values["second_moment"] == pytest.approx(7e-9)
+    data["bodies"][0]["catalog_part"] = {"type": "payload", "part": "extrusion_2020_500mm_generic"}
+    with (folder / "design.yaml").open("w", encoding="utf-8", newline="\n") as stream:
+        yaml_loader().dump(data, stream)
+    with pytest.raises(DesignError, match="is not of type 'payload'"):
+        load_design(folder / "design.yaml")
 
 
 @pytest.mark.req("LIB-029")

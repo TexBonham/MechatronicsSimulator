@@ -132,6 +132,8 @@ public:
     // -lambda h on body_a.
     void evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                          DynamicsTerms& terms) const override;
+    void evaluate_tangent(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                         DynamicsTerms& terms) const override;
     void bilateral_rows(double t, const Eigen::VectorXd& q, BilateralRows& rows) const override;
     [[nodiscard]] std::vector<std::string> unilateral_elements() const override;
     void record_multipliers(const BilateralRows& rows, const Eigen::VectorXd& lambda, double h) const override;
@@ -159,6 +161,7 @@ public:
     [[nodiscard]] bool static_start_applied(const State& state) const override;
     // Brief M4-E12b2: a rope segment's class (smooth or row) differs from the previous step's last solve.
     [[nodiscard]] bool smooth_class_changed(const State& start) const override;
+    [[nodiscard]] std::string smooth_iteration() const override;
     // Records that state is the result of static_start (ENG-054), for the tier's start rule; the record holds
     // while the state passed to the tier's first step equals it exactly (velocity zero).
     void mark_static_start(const State& state);
@@ -231,6 +234,14 @@ public:
     // force g by central differences along each velocity coordinate (integrate_positions over +-1e-6); 0 without
     // gravity. Gravity modes closed through a loop are not seen (ADR 0017).
     [[nodiscard]] double gravity_mode_frequency(const Eigen::VectorXd& q) const;
+    // The contact activation line's m_eff (PHY-039 (6), round 7 ruling 30, brief M5-E17), kg: 1 / lambda_max(J W J^T)
+    // at q, J the 3 x nv Jacobian of the world velocity of `point` (body frame) on `body`, W = H^-1 - H^-1 G^T (G H^-1
+    // G^T)^+ G H^-1 the inverse mass of the tree with its bilateral rows G held rigid: the enabled loop constraints and
+    // each transmission as its ratio n v_in - v_out = 0 (so a belt reflects J / n^2). Infinite when the point cannot
+    // move (lambda_max at or below 1e-10 of lambda_max(J H^-1 J^T), its bound: the projection's round-off); a
+    // non-finite J W J^T is InvalidModelError (invariant 7). The lowest m_eff over directions, the one the approach
+    // energy share K_n h^2 / m_eff is largest for.
+    [[nodiscard]] double effective_mass(const Eigen::VectorXd& q, Eigen::Index body, const Eigen::Vector3d& point) const;
 
     StepHealth step(Integrator& integrator, State& state);
     // Static start (ENG-054, static_start.hpp): moves state to the static equilibrium of its pose with the model, the
@@ -541,6 +552,8 @@ private:
     // from its start state is InvalidConfigError naming the rope, the segment and the time.
     void tier_rope_classes(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
     void tier_evaluate(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    void tier_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms,
+                     bool tangent) const;
     // The tier's carried-joint terms (brief M4-E12b2 Part D): the lever-rule share's derivative in q through s in K,
     // and the continuous momentum form -B' v with its tangent in D (jacobians false: the force only).
     void add_carried_tier_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms,

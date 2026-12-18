@@ -990,6 +990,12 @@
           "title": "Name",
           "type": "string"
         },
+        "nonzero": {
+          "default": false,
+          "description": "True: a value of exactly zero is out of bounds (LIB-040)",
+          "title": "Nonzero",
+          "type": "boolean"
+        },
         "sweepable": {
           "default": true,
           "title": "Sweepable",

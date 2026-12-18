@@ -22,6 +22,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -72,6 +73,7 @@ constexpr std::size_t target_log_entry_bytes = 0x20;
 constexpr std::uint32_t target_log_capacity = 63;
 constexpr std::uint32_t target_flag_present = 0x1;
 constexpr std::uint32_t target_flag_nack = 0x2;
+constexpr std::uint32_t target_flag_hold = 0x4;
 constexpr std::uint8_t target_kind_read = 1;
 constexpr std::uint64_t source_word = 0x00;
 constexpr std::uint64_t source_ready = 0x04;
@@ -641,6 +643,7 @@ public:
         fs::create_directories(session_dir_);
         log_path_ = session_dir_ / "renode.log";
         check_script_path(session_dir_, "session directory");
+        write_worst();
         resolve_blocks(elf);
         resolve_overlay();
         seed_ = static_cast<std::int32_t>(signals::derive_child_seed(config.run_seed, "controller/renode") & seed_mask);
@@ -702,6 +705,7 @@ public:
         armed_ = false;
         startup_periods_ = 0;
         last_tick_ = 0;
+        last_skipped_ = 0;
         held_rx_.clear();
         held_counts_.fill(0);
         for (std::optional<TargetSlot>& slot : target_image_) {
@@ -801,6 +805,9 @@ public:
     }
     [[nodiscard]] std::uint32_t last_tick() const noexcept {
         return last_tick_;
+    }
+    [[nodiscard]] std::uint32_t last_skipped() const noexcept {
+        return last_skipped_;
     }
     [[nodiscard]] RenodeWorstTick worst_tick() const noexcept {
         return worst_;
@@ -1228,6 +1235,9 @@ private:
                 if (image.nack != 0U) {
                     flags |= target_flag_nack;
                 }
+                if (image.hold != 0U) {
+                    flags |= target_flag_hold;
+                }
                 wanted.at(0) = image.device | (flags << 8U);
                 std::memcpy(&wanted.at(target_register_word), image.registers.data(), image.registers.size());
             }
@@ -1504,6 +1514,7 @@ private:
                  std::to_string(MECHSIM_EVENT_LOG_COUNT));
         }
         last_tick_ = debug.tick_count;
+        last_skipped_ = debug.skipped_ticks;
     }
 
     // Read before the board flags are judged, so a tick over the bound is the worst one the file shows.
@@ -1522,12 +1533,28 @@ private:
         if (!grown) {
             return;
         }
-        std::ofstream file(session_dir_ / worst_tick_file, std::ios::trunc);
-        file << "tick_cycles " << worst_.tick_cycles << "\ntick_period " << worst_.tick_period << "\nburst_end_cycles "
-             << worst_.burst_end_cycles << "\nburst_period " << worst_.burst_period << "\n";
-        file.close();
-        if (!file) {
-            fail("cannot write " + (session_dir_ / worst_tick_file).string());
+        write_worst();
+    }
+
+    // Written at load (zeros) and when a value grows. The file serves callers without the runtime, so a failed write
+    // ends no run: it is reported once on stderr and the file removed, never left stale (brief M5-K5c).
+    void write_worst() {
+        const fs::path path = session_dir_ / worst_tick_file;
+        {
+            std::ofstream file(path, std::ios::trunc);
+            file << "tick_cycles " << worst_.tick_cycles << "\ntick_period " << worst_.tick_period
+                 << "\nburst_end_cycles " << worst_.burst_end_cycles << "\nburst_period " << worst_.burst_period << "\n";
+            file.close();
+            if (file) {
+                return;
+            }
+        }
+        std::error_code ignored;
+        fs::remove(path, ignored);
+        if (!worst_write_reported_) {
+            worst_write_reported_ = true;
+            std::cerr << "emulated controller: cannot write " << path.string()
+                      << "; the run goes on and worst_tick() keeps the values\n";
         }
     }
 
@@ -1697,7 +1724,9 @@ private:
     std::uint64_t rebases_ = 0;
     std::uint32_t startup_periods_ = 0;
     std::uint32_t last_tick_ = 0;
+    std::uint32_t last_skipped_ = 0;
     RenodeWorstTick worst_{};
+    bool worst_write_reported_ = false;
     bool armed_ = false;
     std::vector<std::uint8_t> held_rx_;
     std::array<std::int64_t, pins::counter_channels> held_counts_{};
@@ -1960,6 +1989,13 @@ std::uint32_t RenodeControllerRuntime::firmware_ticks() const noexcept {
         return 0;
     }
     return session_->last_tick();
+}
+
+std::uint32_t RenodeControllerRuntime::firmware_skipped_ticks() const noexcept {
+    if (!session_) {
+        return 0;
+    }
+    return session_->last_skipped();
 }
 
 RenodeWorstTick RenodeControllerRuntime::worst_tick() const noexcept {

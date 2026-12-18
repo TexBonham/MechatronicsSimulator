@@ -1,5 +1,5 @@
 // Host checks of the STM32 H7 board layer's portable part (board/stm32h7/board_core.c): the properties checkable
-// without hardware; the emulated observations are stubs in tests/unit/test_fw_board_stm32h7_stubs.py.
+// without hardware; the emulated observations run on Renode in core/controller/renode/tests/.
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstddef>

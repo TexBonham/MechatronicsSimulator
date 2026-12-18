@@ -588,6 +588,57 @@ def test_step_mass_check_tolerance_bounds(tolerance: str, ok: bool) -> None:
         rejected(data, "mass_check_tolerance must be positive")
 
 
+RECORD = {"hulls": ["link_hull_0.obj", "cad/link_hull_1.obj"], "seed": 7, "threshold": 0.05}
+
+
+@pytest.mark.req("DES-019")
+@pytest.mark.req("DES-020")
+@pytest.mark.parametrize(
+    ("record", "message"),
+    [
+        ({}, None),
+        (RECORD, None),
+        ({**RECORD, "file_units": ["millimetre"], "needs_mesh_contact": True}, None),
+        ({**RECORD, "seed": 0, "threshold": 1.0}, None),
+        ({**RECORD, "seed": 2**32 - 1, "threshold": 1e-9}, None),
+        ({"file_units": ["INCH"], "needs_mesh_contact": False}, None),
+        ({"hulls": ["link_hull_0.obj"], "threshold": 0.05}, "need the seed and threshold"),
+        ({"hulls": ["link_hull_0.obj"], "seed": 0}, "need the seed and threshold"),
+        ({**RECORD, "hulls": ["link_hull_0.stl"]}, "must end in .obj"),
+        ({**RECORD, "hulls": ["a.obj", "a.obj"]}, "must not repeat"),
+        ({**RECORD, "hulls": ["../a.obj"]}, "hulls"),
+        ({**RECORD, "hulls": ["/abs/a.obj"]}, "hulls"),
+        ({**RECORD, "seed": -1}, "seed"),
+        ({**RECORD, "seed": 2**32}, "seed"),
+        ({**RECORD, "seed": True}, "seed"),
+        ({**RECORD, "seed": 1.5}, "seed"),
+        ({**RECORD, "threshold": 0.0}, "threshold"),
+        ({**RECORD, "threshold": 1.5}, "threshold"),
+        ({**RECORD, "threshold": "0.05"}, "threshold"),
+        ({**RECORD, "file_units": [""]}, "file_units"),
+        ({**RECORD, "file_units": "millimetre"}, "file_units"),
+        ({**RECORD, "needs_mesh_contact": "yes"}, "needs_mesh_contact"),
+        ({**RECORD, "hull_count": 2}, "hull_count"),
+        ({**RECORD, "sha256": "0123456789abcdef" * 4}, None),
+        ({"sha256": "f" * 64}, None),
+        ({**RECORD, "sha256": "F" * 64}, "sha256"),
+        ({**RECORD, "sha256": "f" * 63}, "sha256"),
+        ({**RECORD, "sha256": "f" * 65}, "sha256"),
+        ({**RECORD, "sha256": "g" * 64}, "sha256"),
+    ],
+)
+def test_step_import_record_fields(record: dict[str, Any], message: str | None) -> None:
+    """The step geometry's import record (DES-019, DES-020, round 8 ruling 9): hull files (OBJ, relative, unique) need
+    the seed (0 to 2**32 - 1, an integer) and threshold ((0, 1]) that made them; file units are non-empty names; the
+    flag is a boolean; the STEP file's SHA-256 is 64 lower-case hex digits (ruling 11); nothing else."""
+    data = pendulum()
+    link(data)["geometry"] = {**step_geometry(), **record}
+    if message is None:
+        accepted(data)
+    else:
+        rejected(data, message)
+
+
 @pytest.mark.req("DES-027")
 @pytest.mark.parametrize("file", ["/abs/link.step", "../link.step", "cad/../../link.step", "cad/link.obj", ""])
 def test_bad_step_paths_rejected(file: str) -> None:

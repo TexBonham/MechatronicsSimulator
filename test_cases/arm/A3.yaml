@@ -1,0 +1,77 @@
+# A3 (ACC-048; the arm, ACC-044): after homing, with the design load (0.575 kg, round 8 ruling 3) on the wrist, target
+# (0.40, 0.10) m from the shoulder axis; the end point's final position within 1 cm of the target (the case's own
+# criterion, the G3 pattern). Oracle (elbow-up IK, closed form, ACC-048): theta_1 = 0.891231 rad, theta_2 = -1.453863
+# rad, FK (0.400000, 0.100000) m; read by pose:wrist (the displacement from the reference configuration along +x) as
+# (0.40 - 0.55, 0.10) = (-0.15, 0.10) m. Budget at that pose (ACC-048): gear compliance at most 1.07 mm, step 0.079 mm,
+# the homing origin below 1.40 mm.
+# Timing (the firmware's limits, arm_config.h): homing from the hanging start ends when the elbow, 2.4 rad from its
+# switch at 0.2 rad/s ramped at 1 rad/s^2, has reached it and the 50 ms brake wait has passed: 2.4 / 0.2 + 0.2 / 1 / 2
+# + 0.05 = 12.15 s; the target at 13 s; the shoulder's travel 0.891231 + 1.6 = 2.491231 rad is the longer, d / v + v /
+# a = 6.628 s at 0.4 rad/s and 1 rad/s^2 after the three solve ticks (FW-065): arrival by 19.64 s; the end 1.36 s
+# later.
+id: A3
+title: Target (0.40, 0.10) m after homing, design load
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 3
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: target
+    payload:
+      x: 40 cm
+      y: 10 cm
+end:
+  at: 21 s
+  max_duration: 21 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: arrived
+    check: event
+    event: event:motion_end
+    expect: present
+    window:
+      start: 13 s
+      end: 21 s
+  - name: final_x
+    check: value
+    quantity: pose:wrist.x
+    statistic: final
+    comparison: within
+    target: -15 cm
+    limit: 1 cm
+  - name: final_y
+    check: value
+    quantity: pose:wrist.y
+    statistic: final
+    comparison: within
+    target: 10 cm
+    limit: 1 cm
+baseline: baseline.yaml

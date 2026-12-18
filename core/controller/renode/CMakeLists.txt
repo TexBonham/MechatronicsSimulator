@@ -50,3 +50,15 @@ endif()
 target_link_libraries(mechsim_controller_renode_tests
     PRIVATE mechsim_controller_renode mechsim_warnings Catch2::Catch2WithMain)
 catch_discover_tests(mechsim_controller_renode_tests PROPERTIES LABELS renode)
+
+# The refusing build compiled and tested on Linux as well, so its contract does not wait for a Windows job (brief
+# M5-K5c); it links the controller core, not the Linux runtime it stands in for.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(mechsim_controller_renode_refusing_tests src/renode_unavailable.cpp tests/test_renode_unavailable.cpp)
+    target_include_directories(mechsim_controller_renode_refusing_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_compile_definitions(mechsim_controller_renode_refusing_tests PRIVATE
+        MECHSIM_HOST_SYSTEM="${CMAKE_SYSTEM_NAME} (refusing build under test)")
+    target_link_libraries(mechsim_controller_renode_refusing_tests
+        PRIVATE mechsim_controller mechsim_warnings Catch2::Catch2WithMain)
+    catch_discover_tests(mechsim_controller_renode_refusing_tests)
+endif()

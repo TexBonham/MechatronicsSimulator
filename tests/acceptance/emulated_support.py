@@ -1,6 +1,7 @@
-"""Gantry cases run through the runner in a chosen controller mode (ADR 0019; brief M4-R2d): the shipped case file
-copied with its `controller_mode` switched and its baseline line dropped (the copy lies outside the suite), each run
-timed in wall seconds. Which runtime ran is proven by what only the emulated one leaves (brief M4-R3b): its session
+"""Shipped cases run through the runner in a chosen controller mode (ADR 0019; brief M4-R2d): a case file of a suite
+folder (the gantry's by default, the arm's `ARM` since brief M5-A2) copied with its `controller_mode` switched and
+its baseline line dropped (the copy lies outside the suite), each run timed in wall seconds. Which runtime ran is
+proven by what only the emulated one leaves (brief M4-R3b): its session
 directory `<work_dir>/renode-controller/<pid>-<n>/` with the Renode child's `renode.log` (`core/controller/CLAUDE.md`);
 the archive's `controller_mode` is copied from the case file, so it shows only what the run asked for. An emulated run
 also leaves the runtime's `worst-tick.txt` there: the largest tick and burst-end cycles the board layer's debug block
@@ -24,6 +25,7 @@ from mechsim.testing.runner import RunResult, run_case
 from mechsim.testing.schema import ROOT
 
 GANTRY = ROOT / "test_cases" / "gantry"
+ARM = ROOT / "test_cases" / "arm"
 NATIVE_LINE = "controller_mode: native\n"
 BASELINE_LINE = "\nbaseline: baseline.yaml\n"
 QUIET_KINDS = ("bus_transaction", "approximation")
@@ -34,12 +36,20 @@ BOARD_BLOCKS = ROOT / "firmware" / "board" / "stm32h7" / "board_blocks.h"
 GANTRY_TICK_HZ = 1000
 
 
-def mode_case(name: str, mode: str, directory: Path) -> Path:
-    """`test_cases/gantry/<name>.yaml` as `<directory>/<name>_<mode>.yaml` with `controller_mode: <mode>`."""
-    text = (GANTRY / f"{name}.yaml").read_text(encoding="utf-8")
+def mode_text(text: str, name: str, mode: str) -> str:
+    """A case file's text with its one `controller_mode: native` line set to `mode` and its baseline line, when
+    it has one, dropped (a baseline holds native runs; G12 has none, brief M5-K5); no other baseline line may stay."""
     assert text.count(NATIVE_LINE) == 1, name
-    assert text.count(BASELINE_LINE) == 1, name
+    assert text.count(BASELINE_LINE) <= 1, name
     text = text.replace(NATIVE_LINE, f"controller_mode: {mode}\n").replace(BASELINE_LINE, "\n")
+    assert re.search(r"^baseline:", text, re.MULTILINE) is None, name
+    return text
+
+
+def mode_case(name: str, mode: str, directory: Path, folder: Path = GANTRY) -> Path:
+    """`<folder>/<name>.yaml` (`test_cases/gantry/` by default) as `<directory>/<name>_<mode>.yaml` with
+    `controller_mode: <mode>`."""
+    text = mode_text((folder / f"{name}.yaml").read_text(encoding="utf-8"), name, mode)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}_{mode}.yaml"
     path.write_text(text, encoding="utf-8")
@@ -59,9 +69,31 @@ def tick_bound_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
     return period // board_define("MECHSIM_H7_BOUND_DIVISOR")
 
 
+def tick_budget_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
+    """A firmware's tick budget emulated, 80 % of the bound: 5120 cycles at 1 kHz (fw.md Open parameters, tick budget,
+    FW-035 for the gantry; FW-070 for the arm)."""
+    return (4 * tick_bound_cycles(tick_hz)) // 5
+
+
+def over_budget(tick_cycles: int, tick_hz: int = GANTRY_TICK_HZ) -> bool:
+    """A worst tick over the emulated budget: a failure in G1 to G4 and G12 emulated (FW-035) and A3 emulated
+    (FW-070)."""
+    return tick_cycles > tick_budget_cycles(tick_hz)
+
+
+def reached_end(end_reason: str | None, end_time: float | None, at_s: float, tick_hz: int = GANTRY_TICK_HZ) -> bool:
+    """A run ended by its case's end time `at_s`, within one tick of it, so a run that ended early cannot pass a
+    worst-tick budget on fewer ticks (brief M5-K5b)."""
+    if end_reason != "end_time" or end_time is None:
+        return False
+    return abs(round(end_time * tick_hz) - round(at_s * tick_hz)) <= 1
+
+
 @dataclass(frozen=True)
 class WorstTick:
-    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""
+    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after: the count of
+    the runtime's `run_for` calls since load, which is not the run's time (a tick held in reset or frozen runs no
+    period, and the tick at t = 0 runs period 1; brief M5-K5c)."""
 
     tick_cycles: int
     tick_period: int
@@ -71,15 +103,20 @@ class WorstTick:
     def summary(self, tick_hz: int = GANTRY_TICK_HZ) -> str:
         bound = tick_bound_cycles(tick_hz)
         return (
-            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} ({self.tick_period / tick_hz:.3f} s), "
-            f"{100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle bound; worst burst end "
+            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} (run_for calls since load, not "
+            f"seconds: a held or frozen tick runs none), {100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle "
+            "bound; worst burst end "
             f"{self.burst_end_cycles} cycles in period {self.burst_period}"
         )
 
 
 def read_worst_tick(session: Path) -> WorstTick:
-    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order."""
-    lines = (session / WORST_TICK_FILE).read_text(encoding="utf-8").splitlines()
+    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order. The runtime writes it at load
+    with zeros, so a run that ended before any tick has it; it is absent only when a write failed, which the runtime
+    reports on stderr, removing the file rather than leaving it stale (brief M5-K5c)."""
+    path = session / WORST_TICK_FILE
+    assert path.is_file(), f"{path}: absent: a write of the worst-tick file failed (the runtime's stderr names it)"
+    lines = path.read_text(encoding="utf-8").splitlines()
     pairs = [line.split(" ") for line in lines]
     assert [pair[0] for pair in pairs] == list(WORST_TICK_KEYS), f"{session / WORST_TICK_FILE}: {lines}"
     return WorstTick(*(int(pair[1]) for pair in pairs))
@@ -162,8 +199,8 @@ def check_archive_mode(archive: Path, mode: str) -> None:
     assert recorded == mode, f"{archive}: the archive records controller_mode {recorded!r}, the run asked for {mode!r}"
 
 
-def run_mode(name: str, mode: str, directory: Path) -> TimedRun:
-    return timed_run(mode_case(name, mode, directory / "case"), directory / "archive", mode)
+def run_mode(name: str, mode: str, directory: Path, folder: Path = GANTRY) -> TimedRun:
+    return timed_run(mode_case(name, mode, directory / "case", folder), directory / "archive", mode)
 
 
 def plant_events(archive: Path) -> list[RecordedEvent]:

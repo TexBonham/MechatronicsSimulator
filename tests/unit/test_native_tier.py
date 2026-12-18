@@ -27,6 +27,7 @@ from mechsim.physics.native.translate import (
     SNATCH_LIMIT,
     TIER_RESOLUTION,
     Scheme,
+    contact_activation_lines,
     driven_mode_lines,
     tier_bias_bound,
     tier_bias_loss,
@@ -362,9 +363,15 @@ def test_the_amplification_matches_the_adr_numbers() -> None:
     (1/12 + 3 (1 - rho)^2 / (8 (1 + rho)^2)) x^2 = x^2 / 8, each coefficient at x = 0.01 within 1 percent (the next
     order is O(x) relative); x = 0 is exact."""
     kept, _ratio = tier_mode(1.30, 0.5)
+    print(f"PHY-039 (1) rho_inf 0.5, x 1.30: kept per period {kept!r} (ADR 0.877, within 0.002)")
     assert abs(kept - 0.877) <= 0.002
     small = 0.01
     kept, ratio = tier_mode(small, 0.5)
+    print(
+        f"PHY-039 (1) rho_inf 0.5, x {small}: kept {kept!r}, 1 - kept {1.0 - kept:.6e} against (pi / 27) x^3 = "
+        f"{math.pi / 27.0 * small**3:.6e}; frequency ratio {ratio!r}, 1 - ratio {1.0 - ratio:.6e} against x^2 / 8 = "
+        f"{0.125 * small**2:.6e} (each within 1 percent)"
+    )
     assert abs((1.0 - kept) / small**3 / (math.pi / 27.0) - 1.0) <= 0.01
     assert abs((1.0 - ratio) / small**2 / 0.125 - 1.0) <= 0.01
     assert tier_mode(0.0, 0.5) == (1.0, 1.0)
@@ -374,6 +381,9 @@ def test_the_amplification_matches_the_adr_numbers() -> None:
 def test_the_unresolved_flag_falls_at_the_ratio_threshold() -> None:
     """Below 0.99 in either: the frequency ratio crosses at x = 0.2860 (ADR 0.286), the amplitude at 0.4583, so the
     flag turns on between 0.2859 and 0.2861 and the amplitude's own crossing lies above it."""
+    for x in (0.2859, 0.2861, 0.4582, 0.4584):
+        kept, ratio = tier_mode(x, 0.5)
+        print(f"PHY-039 (1) rho_inf 0.5, x {x}: kept {kept!r}, frequency ratio {ratio!r} (flag < {TIER_RESOLUTION})")
     assert tier_mode(0.2859, 0.5)[1] >= TIER_RESOLUTION
     assert tier_mode(0.2861, 0.5)[1] < TIER_RESOLUTION
     assert tier_mode(0.4582, 0.5)[0] >= TIER_RESOLUTION
@@ -392,6 +402,12 @@ def test_the_bias_line_formula_and_bound() -> None:
     5e-4)."""
     assert tier_bias_loss(0.2, 0.5) == pytest.approx(math.pi / 3.0 * 0.2**3, rel=1e-12)
     matrix_loss = 1.0 - tier_mode(0.01, 0.5, bias_jacobian=False)[0]
+    print(
+        f"PHY-039 (3) rho_inf 0.5: loss at x_b 0.2 {tier_bias_loss(0.2, 0.5)!r} against (pi / 3) x_b^3 "
+        f"{math.pi / 3.0 * 0.2**3!r}; at x_b 0.01 the matrix {matrix_loss:.6e} against the formula "
+        f"{tier_bias_loss(0.01, 0.5):.6e} (1e-3); line limit x_b {(3.0 * BIAS_LOSS_LIMIT / math.pi) ** (1.0 / 3.0)!r} "
+        f"(0.0985), refusal bound {tier_bias_bound(0.5)!r} (0.655)"
+    )
     assert abs(matrix_loss / tier_bias_loss(0.01, 0.5) - 1.0) <= 1e-3
     limit = (3.0 * BIAS_LOSS_LIMIT / math.pi) ** (1.0 / 3.0)
     assert tier_bias_loss(limit * (1 - 1e-9), 0.5) < BIAS_LOSS_LIMIT < tier_bias_loss(limit * (1 + 1e-9), 0.5)
@@ -583,7 +599,8 @@ def test_the_build_lines_state_the_tier_for_smooth_modes_and_ropes() -> None:
     (swing,) = [line for line in report if line.startswith("rope 'line': lumped")]
     assert tier_mode_text(x, 0.5) in swing
     (finding,) = [line for line in report if line.startswith("rope 'line' on the second-order tier")]
-    assert "6.5e-7 of E_0" in finding
+    assert "iterated to convergence" in finding
+    assert "ENG-055 U37" in finding
     default = translate(model, step=1e-3).report
     assert not [line for line in default if "second-order tier" in line]
 
@@ -603,25 +620,104 @@ def test_the_snatch_line_is_the_default_tiers_only() -> None:
 
 @pytest.mark.req("PHY-039")
 def test_the_contact_lines_follow_the_tier() -> None:
-    """Default tier: the free load of 1 kg (`free_body`) with a contact shape under K_n 1e5 N/m at 1 ms has K_n h^2 / m
-    = 0.1, not above the limit; at 2 ms it is 0.4, so one activation line names it. On the tier no activation line,
-    one line stating the unilateral elements first order."""
+    """Default tier (round 7 ruling 30, brief M5-E17): the line takes the engine's m_eff from the adapter's record. The
+    free load (`free_body`) carries a sphere at its com, so its m_eff is its engine mass along every direction (the
+    engine's closed form, `core/engine/tests/test_reference_contact.cpp`): its own mass plus the rope's end half-mass,
+    the rope's 0.01 kg/m over its rest length lumped half at each of its N segments' ends (0.5 x 0.01 x 0.25 kg here,
+    as the engine's body mass is recorded); under K_n 1e5 N/m at 1 ms K_n h^2 / m_eff is not above the limit; at 2 ms
+    one activation line names it with its m_eff, and every shaped body is named exactly when its share is above. The
+    slider 'cart' has no shape and is not in the record. On the tier the translation writes no activation line, one line
+    stating the unilateral elements first order."""
     model = _lined_model(True)
     mass = float(model.bodies[-2].mass)
 
-    def activation(step: float, integrator: str) -> list[str]:
-        report = translate(model, step=step, integrator=integrator).report
-        return [line for line in report if "first-order activation" in line]
+    def record(step: float) -> tuple[Any, ...]:
+        document = translate(model, step=step).text
+        adapter = _load(document, round(1.0 / step))
+        values: tuple[Any, ...] = adapter.contact_activation_record().values()
+        return values
 
-    share = 1e5 * 2e-3**2 / mass
+    h, stiffness, bodies = record(2e-3)
+    assert h == pytest.approx(2e-3, rel=1e-15)
+    assert stiffness == 1e5
+    names = [str(model.bodies[int(body)].name) for body, _, _ in bodies]
+    assert "load" in names
+    assert "cart" not in names
+    (_, own, effective) = bodies[names.index("load")]
+    assert own == pytest.approx(mass + 0.5 * 0.01 * 0.25, rel=1e-15)
+    assert abs(effective - own) <= 1e-12 * own
+    share = 1e5 * 2e-3**2 / effective
     assert share > CONTACT_ACTIVATION_LIMIT
-    (line,) = activation(2e-3, "backward_euler")
-    assert f"'load' ({mass:.6g} kg, {share:.3g})" in line
+    (line,) = contact_activation_lines(model, (h, stiffness, bodies))
+    assert f"'load' (m_eff {effective:.6g} kg, own mass {own:.6g} kg, {share:.3g})" in line
+    for name, (_, _, body_effective) in zip(names, bodies, strict=True):
+        flagged = 1e5 * 2e-3**2 / body_effective > CONTACT_ACTIVATION_LIMIT
+        assert (f"'{name}' (m_eff" in line) == flagged
     assert 1e5 * 1e-3**2 / mass <= CONTACT_ACTIVATION_LIMIT
-    assert activation(1e-3, "backward_euler") == []
-    assert activation(2e-3, TIER) == []
+    assert contact_activation_lines(model, record(1e-3)) == []
+    assert contact_activation_lines(model, (2e-3, 1e5, [(len(model.bodies) - 2, mass, math.inf)])) == []
+    for integrator in ("backward_euler", TIER):
+        report = translate(model, step=2e-3, integrator=integrator).report
+        assert [line for line in report if "first-order activation" in line] == []
     tier_report = translate(model, step=2e-3, integrator=TIER).report
     assert len([line for line in tier_report if "unilateral elements, first order" in line]) == 1
+
+
+def _contact_pendulum(tmp_path: Path) -> Path:
+    designs = tmp_path / "designs"
+    folder = designs / "pendulum"
+    folder.mkdir(parents=True)
+    text = (DESIGNS_ROOT / "pendulum" / "design.yaml").read_text(encoding="utf-8")
+    environment = "  ambient_temperature: 298.15 K\n"
+    contact = '  contact:\n    default:\n      stiffness: 100000 N/m\n      damping: 0 N*s/m\n      friction: "0.5"\n'
+    assert text.count(environment) == 1
+    (folder / "design.yaml").write_text(text.replace(environment, environment + contact), encoding="utf-8")
+    case = P1.read_text(encoding="utf-8").replace("  at: 24.4 s\n", "  at: 0.1 s\n")
+    case_path = tmp_path / "P1_contact.yaml"
+    case_path.write_text(f"{case.rstrip()}\nrates:\n  physics_step: 2 ms\n", encoding="utf-8")
+    return case_path
+
+
+@pytest.mark.req("PHY-039")
+def test_a_run_through_the_driver_writes_the_contact_activation_line(tmp_path: Path) -> None:
+    """PHY-039 (6) end to end (the E17 review's F2, brief M5-E17d): `CoreDriver` writes the line from the adapter's
+    record into the run's approximation lines. The shipped pendulum with a contact model added (K_n 1e5 N/m, no floor)
+    at a 2 ms physics step: its link carries a cylinder whose shape frame's origin is the link's com, L_c = 0.25 m from
+    the revolute pivot, so the origin moves only along the tangent and m_eff = I_pivot / L_c^2 (the engine's closed
+    form, `core/engine/tests/test_reference_contact.cpp`), I_pivot = I_zz + m L_c^2 = 0.0208333 + 1 x 0.0625 = 0.0833333
+    kg m^2: m_eff = 4/3 kg. K_n h^2 / m_eff = 1e5 x 4e-6 x 3/4 = 0.3, above the limit 0.1 (m_eff below 10 K_n h^2 = 4
+    kg), so the run's lines carry exactly one activation line naming 'link' with that share. At 1 ms the share is
+    0.075 and the run writes none. On the tier the driver writes no activation line."""
+    from mechsim.testing.core_driver import core_services
+    from mechsim.testing.runner import run_case
+
+    case = _contact_pendulum(tmp_path)
+    services = core_services(tmp_path / "designs")
+    result = run_case(case, services, None, tmp_path / "run")
+    assert result.report is not None
+    assert not result.report.errored, result.report.error
+    lines = [line for line in result.report.approximations if "first-order activation" in line]
+    effective = (1.0 * 0.5**2 / 12.0 + 1.0 * 0.25**2) / 0.25**2
+    share = 1e5 * 2e-3**2 / effective
+    assert effective == pytest.approx(4.0 / 3.0, rel=1e-15)
+    assert share > CONTACT_ACTIVATION_LIMIT
+    assert len(lines) == 1
+    assert "(K_n = 100000 N/m, h = 0.002 s)" in lines[0]
+    assert f"'link' (m_eff {effective:.6g} kg, own mass 1 kg, {share:.3g})" in lines[0]
+
+    case.write_text(case.read_text(encoding="utf-8").replace("physics_step: 2 ms", "physics_step: 1 ms"), "utf-8")
+    assert 1e5 * 1e-3**2 / effective <= CONTACT_ACTIVATION_LIMIT
+    finer = run_case(case, services, None, tmp_path / "finer")
+    assert finer.report is not None
+    assert not finer.report.errored, finer.report.error
+    assert [line for line in finer.report.approximations if "first-order activation" in line] == []
+
+    case.write_text(f"{case.read_text(encoding='utf-8').rstrip()}\nphysics:\n  integrator: {TIER}\n", "utf-8")
+    case.write_text(case.read_text(encoding="utf-8").replace("physics_step: 1 ms", "physics_step: 2 ms"), "utf-8")
+    tier = run_case(case, services, None, tmp_path / "tier")
+    assert tier.report is not None
+    assert not tier.report.errored, tier.report.error
+    assert [line for line in tier.report.approximations if "first-order activation" in line] == []
 
 
 @pytest.mark.req("PHY-039")
@@ -629,6 +725,8 @@ def test_the_driven_line_reads_x_from_the_decay_on_the_tier() -> None:
     model = _lined_model(False)
     x = 0.4
     (line,) = driven_mode_lines(model, [(0, math.pi * x)], Scheme(TIER, 0.5))
+    kept, ratio = tier_mode(x, 0.5)
+    print(f"PHY-039 (1) driven joint: decay pi x {math.pi * x!r}, x {x}, kept {kept!r}, ratio {ratio!r}: {line}")
     assert tier_mode_text(x, 0.5) in line
     assert "unresolved" in line
     (default,) = driven_mode_lines(model, [(0, math.pi * x)])

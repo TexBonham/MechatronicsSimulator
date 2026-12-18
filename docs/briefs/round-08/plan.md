@@ -1,7 +1,8 @@
 # Round 8 plan: milestone 5 (draft for the owner's sign-off, 2026-12-13)
 
-Status: draft. No agent is dispatched before the owner's explicit go. A reply that changes the plan is scope input:
-folded in, re-posted, then dispatch waits for the go itself.
+Status: signed off by the owner 2026-12-18 ("yes, then go on the plan defaults good"), decisions 1 to 6 at their
+defaults. Two process changes at dispatch, recorded in `docs/queue.md`: round 8 is cut from round 7's head (30bddfa)
+ahead of PR #9's merge, main merged in after it (assumption 1); K5's low items (K4d, R3) split into K5b, wave 3.
 
 ## Goal
 

@@ -1,0 +1,93 @@
+# A1 (ACC-046; second design, the two-joint arm, ACC-044): an end-point target (0.40, 0.10) m sent at power on, before
+# homing. Pass: no actuator moves and the refusal is reported with fault not_homed (FW-062); both brakes stay engaged
+# (their release outputs low, FW-067). "No actuator moves" (the G1 pattern, ACC-001): no step pulse on either driver for
+# the whole run, and the end point within the 1 mm hold band of its first sample (the gantry's band, coordinator
+# default). The band is checked per end-point coordinate as half the peak-to-peak excursion (SCO-027 amplitude) at most
+# 0.5 mm: max - min <= 1 mm implies every sample within 1 mm of the first, so the criterion is never looser than the
+# band. The arm starts hanging (shoulder -pi/2, elbow 0): the end point at (0, -0.55) m from the shoulder axis, read
+# by pose:wrist (the displacement from the reference configuration along +x) as (-0.55, -0.55) m. The static start's
+# second-tick jump (2.2e-4 rad, ENG-054) moves the end point by at most 2.2e-4 x 0.55 m = 0.12 mm, inside the band.
+# The design load (0.575 kg) hangs on the wrist as in every arm case: without a payload the hanging start is an exact
+# equilibrium whose residual scale is zero (2.3e-16 N m), and the static start's relative test cannot converge on it
+# (brief M5-A2, reported for the engine).
+id: A1
+title: Target (0.40, 0.10) m before homing
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 1
+physics:
+  static_start: true
+integrity:
+  # The earliest evaluation start the static start allows (two physics steps), the gantry's rule (README.md there).
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: target
+    payload:
+      x: 40 cm
+      y: 10 cm
+end:
+  at: 2 s
+  max_duration: 2 s
+criteria:
+  - name: no_step_pulses_shoulder
+    check: value
+    quantity: signal:shoulder_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+  - name: no_step_pulses_elbow
+    check: value
+    quantity: signal:elbow_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+  - name: hold_band_x
+    check: value
+    quantity: pose:wrist.x
+    statistic: amplitude
+    comparison: at_most
+    limit: 0.5 mm
+  - name: hold_band_y
+    check: value
+    quantity: pose:wrist.y
+    statistic: amplitude
+    comparison: at_most
+    limit: 0.5 mm
+  - name: shoulder_brake_engaged
+    check: value
+    quantity: signal:shoulder_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+  - name: elbow_brake_engaged
+    check: value
+    quantity: signal:elbow_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+  - name: refused
+    check: event
+    event: event:refused
+    expect: present
+  - name: fault_not_homed
+    check: event
+    event: fault:not_homed
+    expect: present
+baseline: baseline.yaml

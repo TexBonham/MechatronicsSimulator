@@ -551,13 +551,19 @@ void bind_cosim(py::module_& m) {
         .value("angular", signals::CoordinateKind::angular);
     py::class_<signals::JointCoordinate>(m, "JointCoordinate")
         .def(py::init([](signals::CoordinateKind kind, std::size_t body, std::optional<std::size_t> reference,
-                         kernel::Vec3 axis) { return signals::JointCoordinate{kind, body, reference, axis}; }),
+                         kernel::Vec3 axis, std::optional<std::size_t> joint, double twist, bool read_joint) {
+                 return signals::JointCoordinate{kind, body, reference, axis, joint, twist, read_joint};
+             }),
              py::arg("kind"), py::arg("body"), py::arg("reference") = py::none(),
-             py::arg("axis") = kernel::Vec3{1.0, 0.0, 0.0})
+             py::arg("axis") = kernel::Vec3{1.0, 0.0, 0.0}, py::arg("joint") = py::none(), py::arg("twist") = 0.0,
+             py::arg("read_joint") = false)
         .def_readwrite("kind", &signals::JointCoordinate::kind)
         .def_readwrite("body", &signals::JointCoordinate::body)
         .def_readwrite("reference", &signals::JointCoordinate::reference)
-        .def_readwrite("axis", &signals::JointCoordinate::axis);
+        .def_readwrite("axis", &signals::JointCoordinate::axis)
+        .def_readwrite("joint", &signals::JointCoordinate::joint)
+        .def_readwrite("twist", &signals::JointCoordinate::twist)
+        .def_readwrite("read_joint", &signals::JointCoordinate::read_joint);
     m.def("make_signal_component", &make_signal_component, py::arg("type"), py::arg("instance"),
           py::arg("params") = py::dict(), "A built-in component by catalog type name (SIG-029).");
 

@@ -6,6 +6,7 @@ which parses back to the same float, and validates the whole model once.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -36,15 +37,17 @@ from mechsim.design.schema import (
     open_name,
     section_part_values,
 )
+from mechsim.design.step import StepError
+from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
-from mechsim.physics.driven import driven_mass
+from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import LumpedMember, PhysicsModel, Rope, StructuralMember
 from mechsim.schema_base import format_errors
 
 FLOOR_MATERIAL = "floor"
 LUMPED_SUFFIX = "_beam"
-TRANSMISSION_TYPES = ("belt_pulley", "lead_screw")
+TRANSMISSION_TYPES = ("belt_pulley", "lead_screw", "gear_pair")
 LUMPED_ROOTS = ("clamped", "pinned")
 
 
@@ -379,14 +382,76 @@ def _step_body(
     base: Path | None,
     collector: Collector,
 ) -> list[dict[str, Any]]:
-    if importer is None or base is None:
-        collector.notes.append(
-            f"body '{body.name}': STEP geometry, no importer; declared mass properties used without a cross-check"
+    """An imported body's collision shapes (BLD-044, round 8 ruling 9): its hull files, read without the extra, as
+    neutral convex hulls; the DES-020 flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
+    imported again for the mass cross-check at the import's body size; the listed hull files still win. The entry's
+    SHA-256 of the STEP file is checked (ruling 11); files are named relative to the design folder."""
+    if geometry.needs_mesh_contact:
+        collector.failures.append(
+            f"body '{body.name}': flagged at import as needing mesh contact (DES-020), outside the v1 contact scope "
+            "(BLD-012)"
         )
         return []
-    result = importer.import_body(base / geometry.file, body.name, density)
+    hulls: list[dict[str, Any]] = []
+    if base is not None and geometry.sha256 is not None:
+        step = base / geometry.file
+        if not step.is_file():
+            collector.failures.append(
+                f"body '{body.name}': STEP file {geometry.file!r} is missing, so its hull files cannot be checked "
+                "against it (BLD-044)"
+            )
+        else:
+            digest = hashlib.sha256(step.read_bytes()).hexdigest()
+            if digest != geometry.sha256:
+                collector.failures.append(
+                    f"body '{body.name}': STEP file {geometry.file!r} has SHA-256 {digest}, the entry records "
+                    f"{geometry.sha256}: its hull files are stale, import the file again (BLD-044, ruling 11)"
+                )
+    if len(geometry.hulls) > 0:
+        if base is None:
+            collector.failures.append(
+                f"body '{body.name}': hull files listed with no design folder to resolve them against (load the "
+                "design from its file or pass base) (BLD-044)"
+            )
+            return []
+        if geometry.sha256 is None:
+            collector.notes.append(
+                f"body '{body.name}': no SHA-256 of {geometry.file!r} recorded (an entry from before ruling 11): its "
+                "hull files are not checked against the STEP file (BLD-044)"
+            )
+        for name in geometry.hulls:
+            try:
+                hull = read_hull(base / name, name)
+            except StepError as error:
+                collector.failures.append(f"body '{body.name}': hull file {error} (BLD-044)")
+                continue
+            vertices = [_v(vertex, "m") for vertex in hull.vertices]
+            hulls.append({"shape": "convex_hull", "vertices": vertices, "material": body.material})
+    if importer is None or base is None:
+        if len(geometry.hulls) == 0:
+            collector.notes.append(
+                f"body '{body.name}': STEP geometry with no hull files and no importer: no collision shapes; declared "
+                "mass properties used without a cross-check"
+            )
+        else:
+            collector.notes.append(
+                f"body '{body.name}': collision geometry from {len(geometry.hulls)} hull files (CoACD seed "
+                f"{geometry.seed!r}, threshold {geometry.threshold!r}); declared mass properties used, checked at "
+                "import (DES-022)"
+            )
+        return hulls
+    try:
+        result = importer.import_body(base / geometry.file, body.name, density)
+    except StepError as error:
+        collector.failures.append(f"body '{body.name}': STEP file {geometry.file!r}: {error} (BLD-044)")
+        return hulls
     if result.needs_mesh_contact:
         collector.failures.append(f"body '{body.name}': needs mesh contact, outside the v1 contact scope (BLD-012)")
+    if not math.isfinite(result.body_size) or result.body_size <= 0.0:
+        collector.failures.append(
+            f"body '{body.name}': the importer gave no body size {result.body_size!r} m for the mass cross-check"
+        )
+        return hulls
     tensor = declared.inertia
     report = cross_check_mass(
         body.name,
@@ -397,13 +462,15 @@ def _step_body(
         ),
         result.mass_properties,
         _f(geometry.mass_check_tolerance),
-        result.volume ** (1.0 / 3.0),
+        result.body_size,
     )
     for mismatch in report.mismatches:
         collector.failures.append(
             f"body '{body.name}': declared {mismatch.quantity} differs from the STEP geometry by {mismatch.error!r}, "
             f"over the tolerance {mismatch.tolerance!r}"
         )
+    if len(geometry.hulls) > 0:
+        return hulls
     return [
         {"shape": "convex_hull", "vertices": [_v(vertex, "m") for vertex in hull.vertices], "material": body.material}
         for hull in result.hulls
@@ -780,7 +847,15 @@ def transmission_damping(ratio: float, stiffness: float, driven_mass: float) -> 
     D = 2 zeta m omega, so D = 2 zeta sqrt(k m); its free decay has the logarithmic decrement 2 pi zeta /
     sqrt(1 - zeta^2) and the time constant 1 / (zeta omega) = 2 m / D. m is the driven mass the native translation's
     mode line uses (ruling 45; its subtree's bodies and member chains, `driven.driven_mass`); a body added at run
-    time raises it, so the realised ratio is D / (2 sqrt(k m_run)), which the run's damping line prints."""
+    time raises it, so the realised ratio is D / (2 sqrt(k m_run)), which the run's damping line prints.
+
+    A gear pair's output is revolute (BLD-041, round 8 ruling 1): with the shaft held, the driven subtree turns about
+    the driven joint's axis on the gear's rotational spring k (N m/rad) and damper D (N m s/rad) at the output, the
+    stretch theta_s / N - theta_o with theta_s = 0, so I theta'' + D theta' + k theta = 0 and the same algebra gives
+    D = 2 zeta sqrt(k I), omega = sqrt(k / I), time constant 2 I / D; I is the subtree's inertia about that axis at
+    the reference configuration (`driven.driven_inertia`), passed here as `driven_mass`. With the shaft free the
+    stiff mode moves the reduced inertia I N^2 I_s / (I + N^2 I_s) as well, so it is damped more than the stated
+    ratio, which is defined on the held shaft (ruling 80)."""
     return 2.0 * ratio * math.sqrt(stiffness * driven_mass)
 
 
@@ -841,7 +916,17 @@ def _transmission(
             f"{label}: damping_ratio {ratio_value!r}: a modal damping ratio in [0, 1) (LIB-035, BLD-041)"
         )
         return None
-    if component.type == "belt_pulley":
+    if component.type == "gear_pair":
+        if bool(values["self_locking"]):
+            collector.failures.append(
+                f"{label}: part '{component.part}' is self-locking, which a gear pair cannot be: the engine's "
+                "self-locking row is the lead screw's (LIB-040, BLD-045)"
+            )
+            return None
+        entry["ratio"] = ratio
+        entry["stiffness"] = _q(float(values["stiffness"]), "N*m/rad")
+        entry["backlash"] = _q(float(values.get("backlash", 0.0)), "rad")
+    elif component.type == "belt_pulley":
         entry["pulley_radius"] = _q(ratio, "m")
     else:
         entry["lead"] = _q(ratio * 2.0 * math.pi, "m")
@@ -852,12 +937,17 @@ def _transmission(
 def _damped(model: PhysicsModel, data: dict[str, Any], stated: Sequence[tuple[float, str]]) -> PhysicsModel:
     """The model with each damped transmission's D = 2 zeta sqrt(k m) (BLD-041), m the driven mass the native
     translation's mode line uses (`driven.driven_mass`: the driven subtree's bodies and the member chains rooted in
-    it, the mass the engine moves with the driven joint); unchanged when no ratio is above 0."""
+    it, the mass the engine moves with the driven joint), for a gear pair D = 2 zeta sqrt(k I) with I that subtree's
+    inertia about the driven joint's axis (`driven.driven_inertia`); unchanged when no ratio is above 0."""
     if all(ratio == 0.0 for ratio, _ in stated):
         return model
     for entry, (ratio, driven_body) in zip(data["transmissions"], stated, strict=True):
         if ratio > 0.0:
             stiffness = _number(entry["stiffness"])
+            if entry["type"] == "gear_pair":
+                inertia = driven_inertia(model, driven_body)
+                entry["damping"] = _q(transmission_damping(ratio, stiffness, inertia), "N*m*s/rad")
+                continue
             entry["damping"] = _q(transmission_damping(ratio, stiffness, driven_mass(model, driven_body)), "N*s/m")
     return PhysicsModel.model_validate(data)
 

@@ -2686,15 +2686,6 @@ def _simple_frequency() -> float:
     return math.pi**2 * math.sqrt(BEAM_EI / (BEAM_RHO_A * BEAM_LENGTH**4)) / (2.0 * math.pi)
 
 
-@pytest.mark.req("ACC-044")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_acc_044() -> None:
-    """Acceptance criterion 5: a second, different design (the two-joint arm) shall be built and tested
-    using only the library and data files.
-    """
-    raise NotImplementedError
-
-
 ACC045_SUFFIXES = (".h5", ".integrity.json", ".load_case.csv", ".load_case.json")
 
 
