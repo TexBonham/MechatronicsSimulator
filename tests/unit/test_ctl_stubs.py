@@ -114,6 +114,8 @@ SHIM_HEADER = ROOT / "core" / "controller" / "include" / "mechsim" / "controller
 ENTRY_POINTS = {"mechsim_app_init", "mechsim_app_tick", "mechsim_app_tick_hz", "mechsim_app_board_interface_version"}
 COMMENTS_AND_LITERALS = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*")
+# A backslash ending a line, spaces or tabs after it included (GCC splices those too, with a warning).
+LINE_SPLICE = re.compile(r"\\[ \t]*\r?\n")
 INTERRUPT_PARTS = (
     "irq",
     "nvic",
@@ -156,7 +158,7 @@ SHIM_CONCURRENCY = re.compile(
 def _code(text: str) -> str:
     """C or C++ source with its backslash-newlines joined (translation phase 2, before comments are found), without its
     comments and string or character literals."""
-    joined = text.replace("\\\r\n", "").replace("\\\n", "")
+    joined = LINE_SPLICE.sub("", text)
     return COMMENTS_AND_LITERALS.sub(" ", joined)
 
 
@@ -210,6 +212,7 @@ def test_ctl_010_the_board_interface_declares_the_entry_points_and_no_interrupt_
         "void (mechsim_board_attach)(void *callback);",
         "#define MECHSIM_ON_IRQ(fn) mechsim_register(fn)",
         "void mechsim_board_attach \\\n    (void *callback);",
+        "void mechsim_board_attach \\ \t\n    (void *callback);",
         "#define MECHSIM_HOOK \\\n    (mechsim_register(0))",
         "#define MECHSIM_ON_TICK(fn) \\\n    mechsim_register(fn)",
         "#if defined(MECHSIM_X)\nvoid mechsim_board_attach(void *cb);\n#endif",

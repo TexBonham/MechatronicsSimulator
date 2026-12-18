@@ -262,7 +262,7 @@ TEST_CASE("ELF symbols locate the board layer's blocks", "[FW-037][CTL-028]") {
 
 // ===== With Renode ======================================================================================================
 
-TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel tick", "[CTL-008][CTL-016][CTL-018][CTL-028][CTL-029][CTL-030][FW-034][FW-037]") {
+TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel tick", "[CTL-008][CTL-016][CTL-018][CTL-028][CTL-029][CTL-030][CTL-038][FW-034][FW-037]") {
     skip_without_renode();
     RenodeControllerRuntime runtime(base_config("lockstep"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
@@ -312,7 +312,7 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
 
 // Brief M5-K5c (K4d's review): the measurement file serves callers without the runtime, so a write that fails ends no
 // run. A non-empty directory in the file's place fails every write and survives the removal.
-TEST_CASE("a worst-tick file that cannot be written is reported once and ends no run", "[CTL-008]") {
+TEST_CASE("a worst-tick file that cannot be written is reported once and ends no run", "[CTL-038]") {
     skip_without_renode();
     RenodeControllerRuntime runtime(base_config("worst-unwritable"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
@@ -562,7 +562,8 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
     skip_without_renode();
     std::int64_t pid = -1;
     {
-        RenodeControllerRuntime runtime(base_config("closed"));
+        const RenodeRuntimeConfig config = base_config("closed");
+        RenodeControllerRuntime runtime(config);
         runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
         runtime.reset(live_rail());
         PinOutputs outputs;
@@ -578,7 +579,11 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         REQUIRE(failure.has_value());
         INFO(failure.value_or(Failure{}).message);
-        CHECK(seconds < 30.0);
+        // The close, not a reply timeout, ended the loop: the failing tick returned before the reply timeout (10 s) could
+        // fire, and the whole loop within three of them (Renode disposes in about a second; the rest is margin for a
+        // loaded machine).
+        CHECK(failure.value_or(Failure{}).seconds < config.reply_timeout_s);
+        CHECK(seconds < 3.0 * config.reply_timeout_s);
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
         // stands still: any other jump is a defect, not the close), closes the connection or has exited by then: each
         // is named.
