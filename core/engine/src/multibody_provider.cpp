@@ -46,6 +46,9 @@ struct MultibodyProvider::ConstraintRows {
 
 namespace {
 
+// PHY-039 (6): lambda_max(J W J^T) at or below this share of lambda_max(J H^-1 J^T) reads as a point that cannot move.
+constexpr double effective_mass_floor = 1e-10;
+
 template <typename T>
 const T& at(const std::vector<T>& items, Eigen::Index i) {
     return items[static_cast<std::size_t>(i)];
@@ -1890,6 +1893,73 @@ double MultibodyProvider::gravity_mode_frequency(const Eigen::VectorXd& q) const
     return std::sqrt(solver.eigenvalues().cwiseAbs().maxCoeff());
 }
 
+// The contact activation line's m_eff (PHY-039 (6), round 7 ruling 30, brief M5-E17). An impulse p along a unit
+// direction e at the point moves the held system by dv = W J^T e p, so the point's velocity changes by e^T J W J^T e
+// p: m_eff(e) = 1 / (e^T J W J^T e), the mass the point presents along e. Its lowest value over e is 1 / lambda_max
+// (J W J^T). With rows G held rigid (loop constraints, transmissions at their ratio) W is the inverse mass restricted
+// to G dv = 0: W = H^-1 - H^-1 G^T (G H^-1 G^T)^+ G H^-1 (the pseudo-inverse for redundant rows). The projection removes
+// a positive semidefinite part, so 0 <= lambda_max(J W J^T) <= lambda_max(J H^-1 J^T); at or below
+// `effective_mass_floor` of that bound lambda_max is the subtraction's round-off (measured up to 3.6e-13 of it on a
+// carriage held still by two belts of different ratios, exact value 0) and the point cannot move: m_eff infinite.
+double MultibodyProvider::effective_mass(const Eigen::VectorXd& q, Eigen::Index body,
+                                         const Eigen::Vector3d& point) const {
+    if (q.size() != nq_) {
+        throw InvalidModelError(0.0, "the effective mass needs q of the model's size");
+    }
+    if (body < 0 || body >= count(model_.bodies.size())) {
+        throw InvalidModelError(0.0, "the effective mass names body " + std::to_string(body) + " outside the model");
+    }
+    if (nv_ == 0) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const Eigen::VectorXd zero = Eigen::VectorXd::Zero(nv_);
+    const Kinematics kin = kinematics(q, zero);
+    const Eigen::MatrixXd mass = mass_matrix(kin).selfadjointView<Eigen::Lower>();
+    const Eigen::LLT<Eigen::MatrixXd> llt(mass);
+    if (llt.info() != Eigen::Success) {
+        throw InvalidModelError(0.0, "the effective mass needs a positive definite mass matrix");
+    }
+    const Eigen::MatrixXd jacobian = point_jacobian(kin, body, world_point(at(kin.world, body), point));
+    BilateralRows loops;
+    bilateral_rows(0.0, q, loops);
+    const Eigen::Index transmissions = count(model_.transmissions.size());
+    Eigen::MatrixXd held = Eigen::MatrixXd::Zero(loops.jacobian.rows() + transmissions, nv_);
+    held.topRows(loops.jacobian.rows()) = loops.jacobian;
+    for (Eigen::Index i = 0; i < transmissions; ++i) {
+        const Transmission& t = at(model_.transmissions, i);
+        held(loops.jacobian.rows() + i, at(v_offset_, t.input_body)) = output_per_input(t);
+        held(loops.jacobian.rows() + i, at(v_offset_, t.output_body)) -= 1.0;
+    }
+    const Eigen::MatrixXd free_mobility = llt.solve(jacobian.transpose());
+    Eigen::MatrixXd mobility = free_mobility;
+    if (held.rows() > 0) {
+        const Eigen::MatrixXd spread = llt.solve(held.transpose());
+        const Eigen::MatrixXd schur = held * spread;
+        const Eigen::CompleteOrthogonalDecomposition<Eigen::MatrixXd> cod(schur);
+        mobility -= spread * cod.solve(held * mobility);
+    }
+    const Eigen::Matrix3d free_inverse = jacobian * free_mobility;
+    const Eigen::Matrix3d inverse = jacobian * mobility;
+    if (!free_inverse.allFinite() || !inverse.allFinite()) {
+        throw InvalidModelError(0.0, "the effective mass of body " + std::to_string(body) +
+                                         " is not finite: J W J^T has a non-finite entry at the given pose");
+    }
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> free_solver(0.5 * (free_inverse + free_inverse.transpose()),
+                                                                     Eigen::EigenvaluesOnly);
+    const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(0.5 * (inverse + inverse.transpose()),
+                                                                Eigen::EigenvaluesOnly);
+    if (free_solver.info() != Eigen::Success || solver.info() != Eigen::Success) {
+        throw InvalidModelError(0.0, "the effective mass of body " + std::to_string(body) +
+                                         ": the eigenvalues of J W J^T did not converge");
+    }
+    const double largest = solver.eigenvalues().maxCoeff();
+    const double bound = free_solver.eigenvalues().maxCoeff();
+    if (largest <= effective_mass_floor * bound) {
+        return std::numeric_limits<double>::infinity();
+    }
+    return 1.0 / largest;
+}
+
 // Every step checks that each carried body's foot point lies on its member's span.
 void MultibodyProvider::prepare_carried(const State& before, double h) {
     if (carried_.empty()) {
@@ -3522,6 +3592,19 @@ Eigen::Index MultibodyProvider::release_payload(Eigen::Index body) {
 // (on E10's slip-1 fixture a force change of k n h omega, 2 N per rad/s against its 10 N).
 void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                         DynamicsTerms& terms) const {
+    tier_forces(t, q, v, terms, false);
+}
+
+// Brief M5-E17: the tangent of the smooth forces at (q, v) as evaluate_smooth forms it at the start (drag's law
+// tangent, the carried joints' K and D), the start's rope classes kept (tier_rope_smooth_), every start record left as
+// it was.
+void MultibodyProvider::evaluate_tangent(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                         DynamicsTerms& terms) const {
+    tier_forces(t, q, v, terms, true);
+}
+
+void MultibodyProvider::tier_forces(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms,
+                                    bool tangent) const {
     const std::vector<double> offsets = slip_offset_;
     if (tier_step_q_.size() == q.size()) {
         for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
@@ -3562,6 +3645,11 @@ void MultibodyProvider::evaluate_forces(double t, const Eigen::VectorXd& q, cons
     attachment_point_ = std::move(points);
     lock_rows_ = std::move(locks);
     loss_rows_ = std::move(losses);
+    if (tangent) {
+        add_drag_tangent(q, v, terms);
+        add_carried_tier_terms(q, v, terms, true);
+        return;
+    }
     add_carried_tier_terms(q, v, terms, false);
     terms.stiffness.resize(0, 0);
     terms.damping.resize(0, 0);
@@ -3818,6 +3906,33 @@ void MultibodyProvider::tier_rope_classes(double t, const Eigen::VectorXd& q, co
 // held at rest that re-solves every step; the default tier's stands). A rope segment never changes class on the tier
 // (tier_rope_classes).
 bool MultibodyProvider::smooth_class_changed(const State& /*start*/) const { return tier_loss_changed_; }
+
+// Brief M5-E17 (ENG-055 U37): the ropes with a segment smooth at this step's start (tier_rope_classes, set by
+// evaluate_smooth): their law's stretch at the trial end is what the single linearisation at the start misses when a
+// node turns within the step, so the tier iterates the smooth step for them.
+std::string MultibodyProvider::smooth_iteration() const {
+    std::string names;
+    for (Eigen::Index r = 0; r < count(tier_rope_smooth_.size()); ++r) {
+        const std::vector<std::uint8_t>& taut = at(tier_rope_smooth_, r);
+        bool smooth = false;
+        for (Eigen::Index s = 0; s < count(taut.size()); ++s) {
+            if (s == at(model_.ropes, r).segments - 1 && at(rope_attached_, r) == 0) {
+                continue;
+            }
+            if (at(taut, s) != 0) {
+                smooth = true;
+            }
+        }
+        if (!smooth) {
+            continue;
+        }
+        if (!names.empty()) {
+            names += ", ";
+        }
+        names += "rope " + std::to_string(r);
+    }
+    return names;
+}
 
 // evaluate with the tier's smooth rope set in place of step()'s taut set, restored afterwards; without the default
 // tier's discrete momentum form (the tier's own is add_carried_tier_terms).

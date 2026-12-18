@@ -54,6 +54,7 @@ from mechsim.physics.native.translate import (
     Scheme,
     carried_member_lines,
     carried_validity_lines,
+    contact_activation_lines,
     driven_mode_lines,
     efficiency_damping_lines,
     member_node_names,
@@ -736,6 +737,9 @@ class CoreDriver:
         carried_record = adapter.carried_record()
         static_record = adapter.static_start_record()
         tier_record = adapter.tier_record()
+        if not scheme.tier:
+            contact_record = adapter.contact_activation_record()
+            self.approximations = (*self.approximations, *contact_activation_lines(model, contact_record.values()))
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
