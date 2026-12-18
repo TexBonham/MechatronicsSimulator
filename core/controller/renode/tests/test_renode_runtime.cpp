@@ -306,16 +306,24 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
 // CTL-010 (ADR 0011, C3: interrupt semantics exist only in emulated mode): each SysTick expiry enters the image's
 // handler, which counts it in the debug block as a tick or, before init has completed, a skipped expiry (FW-034). With
 // the first expiry half a period after reset and one period between expiries, the count equals the periods run since
-// the last reset, from load and again after a machine reset; a first expiry a whole period late, or one more skipped,
-// is off by one.
+// load and again since a machine reset; a first expiry a whole period late, or one more skipped, is off by one. The
+// runtime refuses a tick before its first reset(), and that first reset() after load() is the cold start: no machine
+// reset and no run_for, so virtual time and the periods run stay zero across it and the first pass counts from load.
 TEST_CASE("the image's SysTick handler runs once per period, from load and after a reset", "[CTL-010][FW-034]") {
     skip_without_renode();
     RenodeControllerRuntime runtime(base_config("systick"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
     CHECK(runtime.firmware_skipped_ticks() == 0);
+    CHECK(runtime.virtual_time_us() == 0);
     PinOutputs outputs;
     for (std::uint64_t restart = 0; restart < 2; ++restart) {
         runtime.reset(live_rail());
+        if (restart == 0) {
+            CHECK(runtime.virtual_time_us() == 0);
+            CHECK(runtime.periods_run() == 0);
+        } else {
+            CHECK(runtime.virtual_time_us() >= 20000U);
+        }
         for (std::uint32_t n = 1; n <= 20; ++n) {
             runtime.tick(PinInputs{}, outputs);
             CHECK(runtime.firmware_ticks() + runtime.firmware_skipped_ticks() == n);

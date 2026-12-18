@@ -3,6 +3,8 @@
 Namespace `mechsim::kernel`; target `mechsim_kernel`; tests `mechsim_kernel_tests`. Also defines the header-only
 `mechsim_pins` target (`pins/include/mechsim/pins/pins.hpp`, namespace `mechsim::pins`: PinInputs, PinOutputs,
 EventLogEntry, channel constants, PowerRail, payload kinds) that signals and controller both link (CTL-014).
+`BusImage::hold` is emulated only, a test hook of the Renode runtime (FW-051's timeout): no signal-layer path sets it,
+it is unbound in Python and absent from the canonical payload text (REC-028).
 
 ## Headers (`include/mechsim/kernel/`)
 

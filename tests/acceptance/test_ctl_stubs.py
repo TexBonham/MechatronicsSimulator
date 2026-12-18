@@ -5,8 +5,8 @@ criteria in both modes, as native mode is judged, and records every difference w
 measured value and worst time, each recorded pin signal, and each controller, operator and fault event's tick (where
 a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time of each emulated case against R2's
 prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each emulated case's worst tick against the
-board layer's bound e = T/10, so the margin shows at every run (brief M4-K4d; the board layer's flag stays the
-failure)."""
+board layer's bound e = T/10, so the margin shows at every run, a worst tick over the 80 % budget a failure (brief
+M4-K4d, M5-K5b; the board layer's flag stays the failure at the bound)."""
 
 from __future__ import annotations
 
@@ -18,7 +18,15 @@ import pytest
 
 from mechsim.record import RunArchive
 from mechsim.record.layout import NAMED_GROUPS
-from tests.acceptance.emulated_support import TimedRun, plant_events, run_mode, tick_budget_cycles
+from mechsim.testing.schema import ROOT, load_test_case
+from tests.acceptance.emulated_support import (
+    TimedRun,
+    over_budget,
+    plant_events,
+    reached_end,
+    run_mode,
+    tick_budget_cycles,
+)
 
 CASES = ("G1", "G2", "G3", "G4")
 PREDICTED_S = (7.5 * 60.0, 12.5 * 60.0)
@@ -113,7 +121,11 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
         total += emulated.wall_s
         walls.append(f"{name}: emulated {emulated.wall_s:.1f} s, native {native.wall_s:.1f} s")
         assert emulated.worst is not None, name
-        ticks.append(f"{name}: {emulated.worst.summary()}")
+        ticks.append(f"{name}: {emulated.worst.summary()}; budget {tick_budget_cycles()} cycles (80 %)")
+        if over_budget(emulated.worst.tick_cycles):
+            failures.append(
+                f"{name} emulated: {emulated.worst.summary()}, over the {tick_budget_cycles()}-cycle budget"
+            )
         for mode, run in (("native", native), ("emulated", emulated)):
             score = run.result.score
             if score.status != "pass":
@@ -148,7 +160,8 @@ def test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria(tmp_pa
     """G12 emulated in the emulated job (brief M5-K5): the gantry firmware's worst tick at most 80 % of the board
     layer's bound e = T/10, 5120 of 6400 cycles at 1 kHz (fw.md Open parameters, tick budget), from the session's
     `worst-tick.txt`; the run proven emulated as CTL-015's runs are (one Renode session of this process holding a
-    non-empty `renode.log`, the archive's mode); homing reached READY. The swing criteria are printed, not judged:
+    non-empty `renode.log`, the archive's mode); the run reached the case's end time, so a run ended early cannot pass
+    the budget on fewer ticks (brief M5-K5b); homing reached READY. The swing criteria are printed, not judged:
     the settle criteria fail on the placeholder limits (G12 header)."""
     run = run_mode("G12", "emulated", tmp_path / "G12")
     score = run.result.score
@@ -165,5 +178,8 @@ def test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria(tmp_pa
     ]
     print("\n".join(lines))
     assert score.error is None, score.error
+    end = load_test_case(ROOT / "test_cases" / "gantry" / "G12.yaml").end.at
+    assert end is not None
+    assert reached_end(score.end_reason, score.end_time, end), (score.end_reason, score.end_time, end)
     assert [item.status for item in score.criteria if item.name == "ready_after_homing"] == ["pass"]
-    assert run.worst.tick_cycles <= tick_budget_cycles(), run.worst.summary()
+    assert not over_budget(run.worst.tick_cycles), run.worst.summary()

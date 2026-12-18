@@ -122,6 +122,9 @@ and SPI by CTL-024 through route 2; the HX711 frame channel through the frame so
 `ControllerConfigError` naming the mode, the pin or the fault: duty-cycle PWM; any CAN binding (the API has CAN
 calls, the board interface has no field); a pin the chip file does not map to a Renode handle; `bus_stuck` and
 `bus_corrupt` windows; operator traffic above 512 bytes per run.
+A held read is available through the I2C target's hold flag (FW-051, M5-K5); a write cannot be held, since Renode's
+controller model completes it in one call, and that is why the `bus_stuck` window, which answers ERROR for writes as
+well, stays refused.
 
 ### 4. Faults
 
@@ -228,7 +231,9 @@ to FW-039, FW-051, FW-052). Decision 2's window and decision 5's client are amen
   direction edges, through the step barrier); ADC codes from the centre voltage in whole millivolts (within 10 codes at
   16 bits); a restart is the `machine Reset` reload macro and UART receive a `WriteChar` script, both through
   `run_script` (512 bytes per run); Renode ignores the USART FIFO enable. The image's settings (`MECHSIM_H7_I2C_BUS`,
-  `_I2C_HZ`, `_FRAME_CHANNEL`) are CMake cache variables of the `stm32h7` preset.
+  `_I2C_HZ`, `_FRAME_CHANNEL`) are CMake cache variables of the `stm32h7` preset. A held read is available through the
+  I2C target's hold flag (FW-051, M5-K5); a write is not, since the model completes it in one call, so `bus_stuck`
+  stays refused.
 - Decision 4: a lost connection, a call error and a reply past its timeout are each a `ControllerError` naming the
   cause with the Renode log tail; the child's process group is ended and reaped (CTL-034).
 - Decision 5: licences read at the pinned release, MIT, Antmicro, for Renode and the client (R2). No SVD is vendored:

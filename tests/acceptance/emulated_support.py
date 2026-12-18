@@ -72,6 +72,19 @@ def tick_budget_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
     return (4 * tick_bound_cycles(tick_hz)) // 5
 
 
+def over_budget(tick_cycles: int, tick_hz: int = GANTRY_TICK_HZ) -> bool:
+    """A worst tick over the gantry firmware's emulated budget (FW-035): a failure in G1 to G4 and G12 emulated."""
+    return tick_cycles > tick_budget_cycles(tick_hz)
+
+
+def reached_end(end_reason: str | None, end_time: float | None, at_s: float, tick_hz: int = GANTRY_TICK_HZ) -> bool:
+    """A run ended by its case's end time `at_s`, within one tick of it, so a run that ended early cannot pass a
+    worst-tick budget on fewer ticks (brief M5-K5b)."""
+    if end_reason != "end_time" or end_time is None:
+        return False
+    return abs(round(end_time * tick_hz) - round(at_s * tick_hz)) <= 1
+
+
 @dataclass(frozen=True)
 class WorstTick:
     """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""

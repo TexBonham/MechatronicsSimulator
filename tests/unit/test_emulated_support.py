@@ -22,6 +22,8 @@ from tests.acceptance.emulated_support import (
     check_runtime_sessions,
     mode_case,
     mode_text,
+    over_budget,
+    reached_end,
     read_worst_tick,
     remove_leftover_sessions,
     renode_sessions,
@@ -238,6 +240,37 @@ def test_a_case_without_one_mode_line_or_with_another_baseline_is_refused(text: 
         mode_text(text, "X", "emulated")
 
 
+@pytest.mark.req("FW-035")
 def test_the_tick_budget_is_four_fifths_of_the_bound() -> None:
     assert tick_budget_cycles() == 5120
     assert tick_budget_cycles(500) == 10240
+
+
+@pytest.mark.req("FW-035")
+@pytest.mark.parametrize(("cycles", "over"), [(0, False), (4400, False), (5120, False), (5121, True), (6400, True)])
+def test_a_worst_tick_over_the_budget_and_only_over_it_fails(cycles: int, over: bool) -> None:
+    assert over_budget(cycles) is over
+    assert over_budget(10240, 500) is False
+    assert over_budget(10241, 500) is True
+
+
+@pytest.mark.req("FW-035")
+@pytest.mark.parametrize(
+    ("reason", "end", "reached"),
+    [
+        ("end_time", 30.0, True),
+        ("end_time", 29.999, True),
+        ("end_time", 30.001, True),
+        ("end_time", 29.998, False),
+        ("end_time", 8.002, False),
+        ("end_time", None, False),
+        ("max_duration", 30.0, False),
+        ("integrity_halt", 30.0, False),
+        ("run_error", 14.002, False),
+        (None, 30.0, False),
+    ],
+)
+def test_a_run_reached_its_end_only_by_the_end_time_within_one_tick(
+    reason: str | None, end: float | None, reached: bool
+) -> None:
+    assert reached_end(reason, end, 30.0) is reached
