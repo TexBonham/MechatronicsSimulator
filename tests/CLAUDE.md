@@ -29,6 +29,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
   `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
   layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table
+- `@pytest.mark.cad`: needs the extra `mechsim[cad]` (STEP import); `unit/step_support.py` `require_cad()` skips naming
+  the extra, or fails under `MECHSIM_REQUIRE_CAD=1` (CI job `python-cad`, INV-020); fixtures are OCP primitives
+  written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,
+  `remove_one_face`) and `ExactImporter`, a stand-in with exact values and no OCP
 
 ## Stub conventions
 

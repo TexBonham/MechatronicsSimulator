@@ -30,6 +30,7 @@ def violations_for(tmp_path: Path, relative: str, source: str) -> list[Violation
 
 
 ENGINE_MODULES = ("mechsim._core_ext.engine", "mechsim._core.engine", "mechsim.physics.native._engine")
+STEP_MODULES = ("OCP", "coacd")
 
 
 def test_rule_table_covers_every_boundary() -> None:
@@ -42,6 +43,7 @@ def test_rule_table_covers_every_boundary() -> None:
         *QT_MODULES,
         *ORACLE_MODULES,
         *ENGINE_MODULES,
+        *STEP_MODULES,
     }
 
 
@@ -104,6 +106,47 @@ def test_display_modules_forbidden_outside_viewer(tmp_path: Path, module: str, l
     assert len(result) == 1
     assert f"'{module}'" in result[0].message
     assert "invariant 9" in result[0].message
+
+
+# ===== STEP extra =====================================================================================================
+
+
+@pytest.mark.req("DES-017")
+@pytest.mark.parametrize(
+    "source", ["import OCP\n", "from OCP.STEPControl import STEPControl_Reader\n", "import coacd\n", "import OCP.gp\n"]
+)
+@pytest.mark.parametrize(
+    "location",
+    ["mechsim/design/step/occt.py", "mechsim/design/step/hulls.py", "mechsim/design/step/sub/x.py", "tests/unit/t.py"],
+)
+def test_step_extra_allowed_behind_the_step_package_and_in_tests(tmp_path: Path, source: str, location: str) -> None:
+    assert violations_for(tmp_path, location, source) == []
+
+
+@pytest.mark.req("DES-017")
+@pytest.mark.parametrize("source", ["import OCP\n", "from OCP.BRep import BRep_Tool\n", "import coacd\n"])
+@pytest.mark.parametrize(
+    "location",
+    [
+        "mechsim/design/cad.py",
+        "mechsim/design/stepper/x.py",
+        "mechsim/design/step.py",
+        "mechsim/facade/service.py",
+        "mechsim/builder/physics.py",
+        "tools/t.py",
+        "top.py",
+    ],
+)
+def test_step_extra_forbidden_elsewhere(tmp_path: Path, source: str, location: str) -> None:
+    result = violations_for(tmp_path, location, source)
+    assert len(result) == 1
+    assert "mechsim[cad]" in result[0].message
+    assert "mechsim/design/step/" in result[0].message
+
+
+@pytest.mark.parametrize("source", ["import OCPx\n", "import coacd_tools\n", "from mechsim.design import step\n"])
+def test_step_lookalikes_allowed_anywhere(tmp_path: Path, source: str) -> None:
+    assert violations_for(tmp_path, "mechsim/facade/service.py", source) == []
 
 
 # ===== collision oracles ==============================================================================================

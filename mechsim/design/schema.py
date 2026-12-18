@@ -380,11 +380,23 @@ class PrimitiveGeometry(_Strict):
 
 
 class StepGeometry(_Strict):
-    """A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it."""
+    """A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.
+
+    The import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the
+    body's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and
+    `threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the
+    DES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which
+    the build checks (coordinator ruling 11)."""
 
     kind: Literal["step"]
     file: RepoPath
     mass_check_tolerance: Fraction
+    hulls: list[RepoPath] = Field(default_factory=list)
+    seed: int | None = Field(default=None, ge=0, lt=2**32)
+    threshold: float | None = Field(default=None, gt=0.0, le=1.0)
+    file_units: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+    needs_mesh_contact: bool = False
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("file")
     @classmethod
@@ -393,9 +405,21 @@ class StepGeometry(_Strict):
             raise ValueError(f"STEP file {value!r} must end in .step or .stp")
         return value
 
+    @field_validator("hulls")
+    @classmethod
+    def _hull_files(cls, value: list[str]) -> list[str]:
+        for name in value:
+            if not name.lower().endswith(".obj"):
+                raise ValueError(f"hull file {name!r} must end in .obj")
+        if len(set(value)) != len(value):
+            raise ValueError("hull files must not repeat")
+        return value
+
     @model_validator(mode="after")
     def _positive(self) -> StepGeometry:
         _require_positive(self.mass_check_tolerance, "mass_check_tolerance")
+        if len(self.hulls) > 0 and (self.seed is None or self.threshold is None):
+            raise ValueError("hull files need the seed and threshold that made them (DES-019)")
         return self
 
 

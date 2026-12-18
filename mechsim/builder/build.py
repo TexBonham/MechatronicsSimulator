@@ -10,7 +10,7 @@ from mechsim.builder.result import BuildError, BuildResult
 from mechsim.builder.wiring import build_wiring
 from mechsim.design.cad import StepImporter
 from mechsim.design.chip import Chip, shipped_chips
-from mechsim.design.schema import Design
+from mechsim.design.schema import Design, StepGeometry
 from mechsim.library.registry import Registry
 from mechsim.materials.schema import Material
 from mechsim.physics.neutral import Rope
@@ -40,6 +40,22 @@ def module_order(design: Design, registry: Registry) -> tuple[str, ...]:
     return tuple(order)
 
 
+def _unbacked_step_bodies(design: Design, importer: StepImporter | None, base: Path | None) -> list[str]:
+    """Coordinator ruling 10 (BLD-044): on a release design, a STEP body with neither hull files nor an importer (so no
+    collision shapes) fails the build naming the body; a draft keeps the builder's note."""
+    failures: list[str] = []
+    for body in design.bodies:
+        geometry = body.geometry
+        if not isinstance(geometry, StepGeometry) or len(geometry.hulls) > 0:
+            continue
+        if importer is None or base is None:
+            failures.append(
+                f"body '{body.name}': STEP geometry with no hull files and no importer has no collision shapes, "
+                "refused on a release design (BLD-044, ruling 10)"
+            )
+    return failures
+
+
 def build(
     design: Design,
     registry: Registry,
@@ -57,8 +73,11 @@ def build(
 
     `supported_elements` (element kinds, `physics.element_kinds`) is the target adapter's list; None accepts all.
     `blob` is the design file's git blob hash (D3); it defaults to the design's source_hash, or zeros when unset.
+    `base` (the folder STEP and hull files resolve against) defaults to the loaded design file's folder (BLD-044).
     """
     collector = Collector()
+    if base is None:
+        base = design._source_dir
     stamp = blob
     if stamp is None:
         stamp = design.source_hash
@@ -82,6 +101,8 @@ def build(
     if physics.model is not None:
         ropes = payload_ropes(design, registry, collector)
     wiring, chip = build_wiring(design, registry, chips, collector)
+    if design.status == "release":
+        collector.failures.extend(_unbacked_step_bodies(design, step_importer, base))
     if len(collector.failures) > 0:
         raise BuildError(collector.failures)
     if len(collector.pending) > 0 and design.status == "release":

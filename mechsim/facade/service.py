@@ -18,6 +18,8 @@ import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, ValidationError
 
 from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
+from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
+from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
 from mechsim.facade.files import WRITABLE_KINDS, confine, kind_of_text, validate_file
@@ -68,6 +70,9 @@ from mechsim.viewer import (
 
 RUN_ERROR_REQUIREMENT = "INV-007"
 URDF_PROCESSES = SIMPLE_PROCESSES
+# The CLI imports only the facade (TST-034): the STEP command's arguments and install hint come through here (FAC-023).
+STEP_INSTALL_HINT = INSTALL_HINT
+add_step_arguments = add_arguments
 CORE_MODULE = "mechsim._core"
 ProbeKind = Literal["body", "joint", "pin", "signal"]
 
@@ -443,6 +448,18 @@ class FeaImportSummary(StrictModel):
     notes: list[str]
 
 
+class StepImportSummary(StrictModel):
+    """A STEP body import (FAC-023, DES-017 to DES-023): the files written (the body entry, the STEP copy, the hulls),
+    the DES-020 flag with its two quantities, the declared-mass mismatches (DES-022) and notes."""
+
+    files: list[str]
+    needs_mesh_contact: bool
+    hull_count: int
+    hull_volume_ratio: float
+    mass_mismatches: list[str]
+    notes: list[str]
+
+
 # ===== Helpers ==========================================================
 
 
@@ -743,6 +760,54 @@ class Facade:
                 "validation_failed", f"{shown}: exists and is not a design file; not overwritten", "FAC-021", "out"
             )
         return previous
+
+    def import_step(
+        self,
+        step_path: Path,
+        out_path: Path,
+        body: str,
+        material: str,
+        process: str | None = None,
+        seed: int = 0,
+        declared_path: Path | None = None,
+        part: str | None = None,
+    ) -> StepImportSummary:
+        """FAC-023: the files `mechsim.design.step` writes for the same arguments, into the folder `out_path`. The STEP
+        file, the folder and the declared design are confined to the files root; nothing is written, no folder made,
+        before the import has succeeded."""
+        source = self._inside(step_path, "FAC-023", "step")
+        target = self._inside(out_path, "FAC-023", "out")
+        if not source.is_file():
+            raise FacadeError("not_found", f"{step_path}: no such STEP file", "FAC-023", "step")
+        declared = None
+        try:
+            if declared_path is not None:
+                design = self._inside(declared_path, "FAC-023", "declared")
+                if not design.is_file():
+                    raise FacadeError("not_found", f"{declared_path}: no such design file", "FAC-023", "declared")
+                declared = declared_mass(design, body)
+            with self._write_lock:
+                outcome = import_step(
+                    source, target, body, material, process=process, seed=seed, declared=declared, part=part
+                )
+        except CadExtraMissingError as error:
+            raise FacadeError("validation_failed", str(error), "FAC-023", "step") from error
+        except StepError as error:
+            raise FacadeError("validation_failed", str(error), "DES-017", "step") from error
+        except OSError as error:
+            raise FacadeError("not_found", f"{out_path}: {error}", "FAC-023", "out") from error
+        mismatches: list[str] = []
+        if outcome.mass_check is not None:
+            mismatches = [mismatch.quantity for mismatch in outcome.mass_check.mismatches]
+        result = outcome.result
+        return StepImportSummary(
+            files=[(out_path / path.name).as_posix() for path in outcome.files],
+            needs_mesh_contact=result.needs_mesh_contact,
+            hull_count=len(result.hulls),
+            hull_volume_ratio=result.hull_volume / result.volume,
+            mass_mismatches=mismatches,
+            notes=outcome.notes,
+        )
 
     def fea_import(self, result_path: Path, design_path: Path) -> FeaImportSummary:
         """FAC-022: `mechsim.integrity.fea_import.import_results` writes each member's calibration into the design file

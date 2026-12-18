@@ -66,6 +66,12 @@ RULES: tuple[Rule, ...] = (
         reason="the own engine stays behind the native adapter (invariant 5)",
     ),
     Rule(
+        modules=("OCP", "coacd"),
+        allowed_under=("mechsim/design/step/", "tests/"),
+        forbidden_under=(),
+        reason="the STEP extra mechsim[cad] stays behind mechsim/design/step/ (DES-017; occt.py and hulls.py)",
+    ),
+    Rule(
         modules=("tests",),
         allowed_under=(),
         forbidden_under=("mechsim/",),
