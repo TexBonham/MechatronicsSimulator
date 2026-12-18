@@ -22,3 +22,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Review of M5-G1 and G1b, `review-m5-g1.md` | general-purpose (Fable) | 181K | 33 calls |
 | 2026-12-18 | Re-review of M5-C1b, `rereview-m5-c1b.md` | general-purpose (Fable) | 133K | 22 calls |
 | 2026-12-18 | Brief `m5-e17.md`, rulings 10 and 11, fix rounds sent | inline | ~30K | ~12 calls |
+| 2026-12-18 | M5-G1 fix round on resume, `wip/08-g1` 80c92c1 | module-writer (Opus) | 51K | 34 calls |
