@@ -1,0 +1,556 @@
+# Two-joint arm (DES-055, ACC-044), draft: the second reference design, built from the shipped library and data only
+# (round 8 ruling 1: the library plus the generic gear_pair and rotary_limit_switch G1 added). A shoulder and an elbow
+# in the vertical x-y plane (world y up, every joint axis z, as the pendulum), each driven by a stepper through a 20:1
+# gear pair, held by a power-off brake on its motor shaft (round 8 ruling 2), homed on a rotary limit switch and read
+# by a joint-side incremental encoder. Sizing and oracles: docs/briefs/round-08/report-a0.md sections 3 and 4,
+# recomputed for this file in docs/spec/acc.md (ACC-050) and designs/arm/README.md. Values marked PLACEHOLDER stand
+# until a part or a team gives them: the gear (round 8 ruling 5), the elbow drive's mass budget, the link geometry,
+# the switch angles, the brake. The power, E-stop and watchdog chain and the pins are the gantry's (designs/gantry,
+# round 7 ruling 12: the STM32 H7 in both modes), the X and Y pins reused for the shoulder and the elbow.
+#
+# Every revolute joint carrying a switch or an encoder is placed with zero twist about its own axis and starts inside
+# (-pi, pi] (brief M5-G1's constraint on the angle reader, carried).
+name: arm
+version: 0.1.0
+source_hash: unset
+status: draft
+description: Two-joint arm in a vertical plane, geared steppers with brakes; the second reference design.
+environment:
+  gravity: [0 m/s**2, -9.81 m/s**2, 0 m/s**2]
+  ambient_temperature: 293.15 K
+# PLACEHOLDER GEOMETRY: primitive boxes and cylinders, masses from the material records (6063-T5 typical 2690 kg/m^3,
+# 52100 steel 7810 kg/m^3) unless declared. The builder adds no catalog mass for a mounted component, so the parts
+# riding link1 at the elbow are the elbow_drive body's declared mass: the elbow motor 0.39 kg
+# (stepperonline_17hs19_2004s1), the elbow gear 0.11 kg (gear_pair_generic_20to1, PLACEHOLDER), the elbow brake
+# 0.3 kg (brake_24v_generic, PLACEHOLDER), the elbow encoder 0.1 kg (encoder_600ppr_generic, PLACEHOLDER) and the elbow
+# switch 0.002 kg (rotary_microswitch_generic, PLACEHOLDER): 0.902 kg on the elbow axis, offset behind the links in z.
+bodies:
+  - name: base
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, -0.03 m]
+          size: [0.1 m, 0.1 m, 0.02 m]
+  - name: shoulder_motor_shaft
+    material: bearing_steel_52100
+    process:
+      kind: machined
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: cylinder
+          position: [0 m, 0 m, 0 m]
+          radius: 2.5 mm
+          length: 20 mm
+  - name: link1
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0.15 m, 0 m, 0 m]
+          size: [0.3 m, 0.03 m, 0.01 m]
+  - name: elbow_drive
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, -0.027 m]
+          size: [0.042 m, 0.042 m, 0.042 m]
+    mass_properties:
+      mass: 0.902 kg
+      com: [0 m, 0 m, -0.027 m]
+      inertia:
+        ixx: 2.652e-4 kg*m**2
+        iyy: 2.652e-4 kg*m**2
+        izz: 2.652e-4 kg*m**2
+  - name: elbow_motor_shaft
+    material: bearing_steel_52100
+    process:
+      kind: machined
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: cylinder
+          position: [0 m, 0 m, 0 m]
+          radius: 2.5 mm
+          length: 20 mm
+  - name: link2
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0.125 m, 0 m, 0 m]
+          size: [0.25 m, 0.025 m, 0.01 m]
+  - name: wrist
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0 m, 0 m, 0 m]
+          size: [0.02 m, 0.02 m, 0.02 m]
+# The shoulder sits at world (0, 0.8 m, 0) so the hanging arm (0.55 m) stays above y = 0. theta_1 (shoulder) is link1's
+# angle from +x toward +y; theta_2 (elbow) is link2's angle relative to link1. No friction, damping or backlash on the
+# arm joints (PLACEHOLDER, the pendulum's form). Limits PLACEHOLDER: the home switches sit 0.15 rad and 0.1 rad inside
+# the lower limits.
+joints:
+  - name: base_mount
+    type: fixed
+    parent: world
+    child: base
+    placement:
+      position: [0 m, 0.8 m, 0 m]
+  - name: shoulder_motor_spin
+    type: revolute
+    parent: base
+    child: shoulder_motor_shaft
+    placement:
+      position: [0 m, 0 m, -0.058 m]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: shoulder
+    type: revolute
+    parent: base
+    child: link1
+    placement:
+      position: [0 m, 0 m, 0 m]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - limits:
+          lower: -1.75 rad
+          upper: 1.75 rad
+        friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: elbow_drive_mount
+    type: fixed
+    parent: link1
+    child: elbow_drive
+    placement:
+      position: [0.3 m, 0 m, 0 m]
+  - name: elbow_motor_spin
+    type: revolute
+    parent: elbow_drive
+    child: elbow_motor_shaft
+    placement:
+      position: [0 m, 0 m, -0.058 m]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: elbow
+    type: revolute
+    parent: link1
+    child: link2
+    placement:
+      position: [0.3 m, 0 m, 0 m]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - limits:
+          lower: -2.5 rad
+          upper: 2.5 rad
+        friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: wrist_mount
+    type: fixed
+    parent: link2
+    child: wrist
+    placement:
+      position: [0.25 m, 0 m, 0 m]
+components:
+  - name: shoulder_motor
+    type: stepper_behavioral
+    part: stepperonline_23hs22_2804s
+    mechanical:
+      - mount: face
+        body: base
+      - mount: shaft
+        joint: shoulder_motor_spin
+  - name: shoulder_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - name: shoulder_driver.step
+        pin: step
+        direction: consumes
+      - name: shoulder_driver.dir
+        pin: dir
+        direction: consumes
+      - name: shoulder_driver.enable
+        pin: enable
+        direction: consumes
+  # PLACEHOLDER part (round 8 ruling 5): 20:1, efficiency 0.90, 2000 N m/rad, no backlash, until a planetary
+  # datasheet is sourced. input on the motor's spin joint, output on the link: the shaft turns 20 times the joint.
+  - name: shoulder_gear
+    type: gear_pair
+    part: gear_pair_generic_20to1
+    mechanical:
+      - mount: input
+        joint: shoulder_motor_spin
+      - mount: output
+        body: link1
+  - name: elbow_motor
+    type: stepper_behavioral
+    part: stepperonline_17hs19_2004s1
+    mechanical:
+      - mount: face
+        body: elbow_drive
+      - mount: shaft
+        joint: elbow_motor_spin
+  - name: elbow_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - name: elbow_driver.step
+        pin: step
+        direction: consumes
+      - name: elbow_driver.dir
+        pin: dir
+        direction: consumes
+      - name: elbow_driver.enable
+        pin: enable
+        direction: consumes
+  - name: elbow_gear
+    type: gear_pair
+    part: gear_pair_generic_20to1
+    mechanical:
+      - mount: input
+        joint: elbow_motor_spin
+      - mount: output
+        body: link2
+  # Home switches at the lower end of each joint's range (PLACEHOLDER angles), active below their angle.
+  - name: shoulder_home
+    type: rotary_limit_switch
+    part: rotary_microswitch_generic
+    mechanical:
+      - mount: body
+        body: base
+    signals:
+      - name: shoulder_home.out
+        pin: out
+        direction: emits
+    senses:
+      joint: shoulder
+      position: -1.6 rad
+      actuate_above: false
+  - name: elbow_home
+    type: rotary_limit_switch
+    part: rotary_microswitch_generic
+    mechanical:
+      - mount: body
+        body: elbow_drive
+    signals:
+      - name: elbow_home.out
+        pin: out
+        direction: emits
+    senses:
+      joint: elbow
+      position: -2.4 rad
+      actuate_above: false
+  # Joint-side encoders (output of the gear), so lost steps and gear slip both show: 2400 counts per joint turn.
+  - name: shoulder_encoder
+    type: incremental_encoder
+    part: encoder_600ppr_generic
+    mechanical:
+      - mount: flange
+        body: base
+    signals:
+      - name: shoulder_encoder.channel_a
+        pin: channel_a
+        direction: emits
+      - name: shoulder_encoder.channel_b
+        pin: channel_b
+        direction: emits
+    senses:
+      joint: shoulder
+  - name: elbow_encoder
+    type: incremental_encoder
+    part: encoder_600ppr_generic
+    mechanical:
+      - mount: flange
+        body: elbow_drive
+    signals:
+      - name: elbow_encoder.channel_a
+        pin: channel_a
+        direction: emits
+      - name: elbow_encoder.channel_b
+        pin: channel_b
+        direction: emits
+    senses:
+      joint: elbow
+  - name: wrist_effector
+    type: end_effector
+    part: hook_generic
+    mechanical:
+      - mount: attach
+        body: wrist
+  # Power-off brakes on both motor shafts (round 8 ruling 2), PLACEHOLDER part: 0.5 N m holding at the shaft.
+  - name: shoulder_brake
+    type: brake
+    part: brake_24v_generic
+    mechanical:
+      - mount: body
+        body: base
+    signals:
+      - name: shoulder_brake.release
+        pin: release
+        direction: consumes
+    acts_on:
+      joint: shoulder_motor_spin
+  - name: elbow_brake
+    type: brake
+    part: brake_24v_generic
+    mechanical:
+      - mount: body
+        body: elbow_drive
+    signals:
+      - name: elbow_brake.release
+        pin: release
+        direction: consumes
+    acts_on:
+      joint: elbow_motor_spin
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_psu
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides:
+      output_voltage: 3.3 V
+      max_current: 1 A
+  - name: estop
+    type: estop_relay
+    part: estop_relay_24v_generic
+    overrides:
+      manual_reset: false
+    signals:
+      - name: estop.status
+        pin: status
+        direction: emits
+  - name: watchdog
+    type: watchdog
+    part: watchdog_24v_generic
+    signals:
+      - name: watchdog.heartbeat
+        pin: heartbeat
+        direction: consumes
+  - name: operator_link
+    type: uart_link
+    part: uart_link_115200_generic
+    signals:
+      - name: operator_link.uart_tx
+        pin: uart_tx
+        direction: consumes
+      - name: operator_link.uart_rx
+        pin: uart_rx
+        direction: emits
+wiring:
+  - source: motor_supply.v_out
+    destination: estop.contact_in
+  - source: estop.contact_out
+    destination: watchdog.contact_in
+  - source: watchdog.contact_out
+    destination: shoulder_driver.vmot
+  - source: watchdog.contact_out
+    destination: elbow_driver.vmot
+  - source: motor_supply.gnd
+    destination: watchdog.gnd
+  - source: motor_supply.gnd
+    destination: shoulder_driver.gnd
+  - source: motor_supply.gnd
+    destination: elbow_driver.gnd
+  - source: shoulder_driver.coil_a
+    destination: shoulder_motor.coil_a
+  - source: shoulder_driver.coil_b
+    destination: shoulder_motor.coil_b
+  - source: elbow_driver.coil_a
+    destination: elbow_motor.coil_a
+  - source: elbow_driver.coil_b
+    destination: elbow_motor.coil_b
+  - source: logic_psu.v_out
+    destination: shoulder_encoder.vcc
+  - source: logic_psu.gnd
+    destination: shoulder_encoder.gnd
+  - source: logic_psu.v_out
+    destination: elbow_encoder.vcc
+  - source: logic_psu.gnd
+    destination: elbow_encoder.gnd
+  - source: watchdog.contact_out
+    destination: shoulder_brake.vcc
+  - source: motor_supply.gnd
+    destination: shoulder_brake.ground
+  - source: watchdog.contact_out
+    destination: elbow_brake.vcc
+  - source: motor_supply.gnd
+    destination: elbow_brake.ground
+pin_bindings:
+  - signal: shoulder_driver.step
+    pin: PK0
+    mode: pulse_output
+  - signal: shoulder_driver.dir
+    pin: PJ0
+    mode: digital_output
+  - signal: shoulder_driver.enable
+    pin: PJ1
+    mode: digital_output
+  - signal: elbow_driver.step
+    pin: PK1
+    mode: pulse_output
+  - signal: elbow_driver.dir
+    pin: PJ2
+    mode: digital_output
+  - signal: elbow_driver.enable
+    pin: PJ3
+    mode: digital_output
+  - signal: shoulder_home.out
+    pin: PF0
+    mode: digital_input
+  - signal: elbow_home.out
+    pin: PF2
+    mode: digital_input
+  - signal: shoulder_encoder.channel_a
+    pin: PA15
+    mode: counter_input
+  - signal: shoulder_encoder.channel_b
+    pin: PB3
+    mode: counter_input
+  - signal: elbow_encoder.channel_a
+    pin: PA6
+    mode: counter_input
+  - signal: elbow_encoder.channel_b
+    pin: PA7
+    mode: counter_input
+  - signal: watchdog.heartbeat
+    pin: PJ6
+    mode: digital_output
+  - signal: operator_link.uart_tx
+    pin: PA9
+    mode: uart_tx
+  - signal: operator_link.uart_rx
+    pin: PA10
+    mode: uart_rx
+  - signal: estop.status
+    pin: PF6
+    mode: digital_input
+  - signal: shoulder_brake.release
+    pin: PJ7
+    mode: digital_output
+  - signal: elbow_brake.release
+    pin: PJ8
+    mode: digital_output
+power:
+  rails:
+    - name: motor_power
+      supply: motor_supply
+      gated_by: [estop, watchdog]
+      consumers: [shoulder_driver, elbow_driver, shoulder_brake, elbow_brake]
+    - name: logic
+      supply: logic_psu
+      consumers: [shoulder_encoder, elbow_encoder]
+  controller_rail: logic
+firmware:
+  path: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes:
+    1: not_homed
+    2: homing
+    3: ready
+    4: moving
+    5: fault
+  fault_codes:
+    0: none
+    1: not_homed
+    2: outside_workspace
+    3: busy
+    4: malformed
+    6: in_fault
+    7: homing_failed
+    8: event_overflow
+    9: tx_overflow
+    11: estop
+    12: encoder_mismatch
+    14: nothing_to_reset
+  event_codes:
+    1: {name: state_change, argument: state}
+    2: {name: command, argument: number}
+    3: {name: refused, argument: fault}
+    4: {name: fault_latched, argument: fault}
+    5: {name: origin, argument: axis}
+    6: {name: motion_start, argument: axis}
+    7: {name: motion_end, argument: axis}
+# End-point targets and joint commands are relative to the shoulder axis, in the arm's x-y plane (round 8 ruling 7: a
+# joint-angle command for the extended pose, which lies on the reach boundary).
+operator_messages:
+  - name: target
+    label: target (x, y)
+    source: operator
+    destination: controller
+    fields:
+      - name: x
+        dimension: "[length]"
+      - name: y
+        dimension: "[length]"
+  - name: joints
+    label: joints (theta_1, theta_2)
+    source: operator
+    destination: controller
+    fields:
+      - name: t1
+        dimension: dimensionless
+      - name: t2
+        dimension: dimensionless
+  - name: home
+    label: home
+    source: operator
+    destination: controller
+  - name: reset
+    label: reset
+    source: operator
+    destination: controller
+  - name: current_joints
+    label: current joint angles
+    source: controller
+    destination: operator
+    fields:
+      - name: t1
+        dimension: dimensionless
+      - name: t2
+        dimension: dimensionless
+  - name: status
+    label: ready / fault
+    source: controller
+    destination: operator
+    fields:
+      - name: state
+        dimension: dimensionless
+      - name: fault
+        dimension: dimensionless
+structural:
+  design_load:
+    rated_load: 0.5 kg
+    allowance: 15 percent
+    note: Rated load 0.5 kg plus 15 percent, 0.575 kg, for joint and brake sizing (round 8 ruling 3).
+  accuracy_target: 1 cm
+  deflection_target: static
+  minimum_safety_factor: "1.5"

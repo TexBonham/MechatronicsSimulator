@@ -36,6 +36,8 @@ target_include_directories(test_gantry_sway PRIVATE ${MECHSIM_FW_APP_ROOT}/gantr
 target_include_directories(test_gantry PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_variant PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
 target_include_directories(test_gantry_scale PRIVATE ${MECHSIM_FW_APP_ROOT}/gantry)
+mechsim_fw_add_test(test_arm mechsim_fw_arm)
+target_include_directories(test_arm PRIVATE ${MECHSIM_FW_APP_ROOT}/arm)
 
 # The H7 board layer's portable part (ADR 0019), built for the host checks only; the image is the stm32h7 preset's.
 add_library(mechsim_board_stm32h7_core STATIC ${MECHSIM_FW_BOARD_ROOT}/stm32h7/board_core.c)
