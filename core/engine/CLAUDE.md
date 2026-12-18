@@ -102,6 +102,10 @@ E12b2 Part D, carried joints (fixed parent only): `add_carried_tier_terms` (eval
 evaluate_forces force only) adds -dQ/ds (ds/dq) to K (`tier_pair_force` at s -+ 1e-6 L) and the continuous momentum form
 -B' v with its tangent in D; `tier_evaluate` clears `carried_momentum_active_` (mutable) around evaluate, so the default
 tier's discrete form stays out. The lagged load and its check are unchanged.
+M5-E17 (U37, ruling 21): when `smooth_iteration()` names ropes (a segment smooth at the start), pass 0 is iterated:
+Newton at the trial end with `evaluate_tangent` (forces, K, D, start classes kept), S refactored, predictor rows;
+converged at max|da change| <= 1e-8 s_a, s_a = max(max|a|, max|f_i| / M_ii), or below 1e-6 s_a when the change stops halving (round-off floor), cap `unilateral_pass_cap()` then
+`InvalidConfigError` naming the ropes, the change and s_a (`%.3e`), state unchanged; `StepHealth::smooth_iterations`; no smooth rope segment: unchanged bit for bit.
 E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
 `check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 
@@ -154,7 +158,7 @@ first computed) while H at the end state is bitwise the same (a mass or configur
 Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
 `bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
-`mark_static_start(state)` records the state `static_start` returned for the tier's start rule. `gravity_mode_frequency(q)` (the tier's bias line): omega_b = sqrt of the largest |eigenvalue| of H^-1 (-dg/dq), g the generalized gravity force, central differences 1e-6; 0 without gravity.
+`mark_static_start(state)` records the state `static_start` returned for the tier's start rule. `effective_mass(q, body, point)` (PHY-039 (6), M5-E17): 1 / lambda_max(J W J^T), W the inverse mass with loop rows and transmissions (n v_in - v_out) held; inf when the point cannot move (lambda_max <= 1e-10 lambda_max(J H^-1 J^T), round-off); a non-finite J W J^T throws InvalidModelError. `gravity_mode_frequency(q)` (the tier's bias line): omega_b = sqrt of the largest |eigenvalue| of H^-1 (-dg/dq), g the generalized gravity force, central differences 1e-6; 0 without gravity.
 Transmissions: Revolute shaft to Prismatic or (gear) Revolute output; K, D += k, c a b^T in contact, a = [g_k, -1].
 Efficiency (ruling 47): gain n (1 + s_w alpha), s_w = min(|omega| / omega_s, 1), omega_s = `friction_slip_threshold`;
 explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and, in the step's first solve, the shaft
