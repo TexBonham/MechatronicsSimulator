@@ -64,3 +64,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-E17c E17's verification, `wip/08-e17` 3cf0546 (sanitizer pending in its driver) | module-writer (Opus) | 178K | 67 calls |
 | 2026-12-18 | Audit of M5-E17 and E17c | invariant-auditor (Sonnet) | 38K | 6 calls |
 | 2026-12-18 | M5-K5c fix round on resume, `wip/08-k5c` 071923a | firmware-builder (Opus) | 27K | 17 calls |
+| 2026-12-18 | Re-check of K5c's fix round (resumed) | general-purpose (Fable) | 14K | 3 calls |
+| 2026-12-18 | M5-E17c follow-up (clang-tidy fixes, ec41f18) | module-writer (Opus) | 8K | 8 calls |
+| 2026-12-18 | Landing 6 (K5c) merge and conflict, E17 review brief, E17 push for the Windows digest | inline | ~25K | ~12 calls |

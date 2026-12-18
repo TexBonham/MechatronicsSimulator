@@ -115,7 +115,15 @@ head + A2 + D1, b1ddfe7): local checks running. K5c review (Fable, 169K): accept
 (the refusing runtime now built on Linux fails clang-tidy, 11 `readability-convert-member-functions-to-static`), F3
 FW-070's row reads as measured while its worst path is not in the run, F4 no CTL row for `worst-tick.txt`; F2 carried
 (a non-contiguous binding silently on the wrong pin in emulated mode: a refusal in `emulated_refusals`). K5c resumed
-for the fixes. No shipped part drives a revolute joint from data: a stepper shaft on the
+for the fixes. K5c fix round on resume (27K; 071923a): clang-tidy clean under `debug-sanitize`
+(NOLINT with its reason), FW-070's cell says 2586 cycles is A3's worst tick and gives the counted path's estimate
+(about 4460 cycles, not measured), CTL-038 for `worst-tick.txt`; re-check (the reviewer resumed, 14K): accept. Landing
+6 (`wip/08-land6` = landing 5 + K5c, cc6e8e6; the arm test file's FW-070 test taken from K5c): local checks green, CI
+running. E17c done (186K, 75 calls; 3cf0546, ec41f18): both tier references pass on the final build (at most 2 smooth
+iterations a step, cap 50), INV-022's digests unchanged and a one-ulp scratch change failing them, G1's bodies: none
+flagged with the engine's m_eff; clang-tidy fixes in ec41f18; its sanitizer chain rerunning in the background. E17
+review (Fable) running; audit (Sonnet, 38K): the Windows digest not yet stored (by design: `wip/08-e17` pushed so the
+`python-windows` job prints it). No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
