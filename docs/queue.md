@@ -46,7 +46,14 @@ differences printed (every one the one-tick startup hold). Review (Fable, 178K):
 (`pins::BusImage::hold` a contract field with no producer and no spec clause; the `bus_stuck` refusal text and ADR
 0019 stale) and eight low; audit (Sonnet, 40K): no finding. K5b (fresh, `m5-k5b.md`) takes them; K5c (later) the K4d
 and R3 lows. E17 dispatched (`wip/08-e17`, cut from landing 2). For the owner (CTL-015's tolerance, plan assumption
-8): the review proposes "equal under a one-tick shift", which would convert the pin half without a numeric band. No shipped part drives a revolute joint from data: a stepper shaft on the
+8): the review proposes "equal under a one-tick shift", which would convert the pin half without a numeric band.
+A1 done (374K, 99 calls; eca656c): the arm validates, homes, moves within 1 mm and holds within its oracles, nothing
+under `core/`, `mechsim/` or `schemas/`. Review (Fable, 226K): accept with fixes, every oracle reproduced; F1 homing
+from an active switch takes a wrong origin silently (57 mm low, no fault), F2 the traceability matrix stale, F3 the
+command tick likely about 7000 cycles against 5120, F4 ACC-050's window fitted (derived: 10.5 s after arrival), F5 the
+power-loss drop 9.8 mm against 1 cm; audit (Sonnet, 32K): the stale matrix only. A1b (fresh, `m5-a1b.md`, ruling 12)
+takes them; A2 after A1b. Landing 2's Windows job failed on two STEP test fixtures written in text mode (CRLF); fixed
+on the landing (45c1762: bytes), CI rerunning. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -423,6 +430,11 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     until cleaned): kept strict, for the owner.
 11. The entry records the SHA-256 of the STEP file it was imported from; the build refuses a mismatch (stale hulls
     after an edited STEP file); STEP and hull errors name files relative to the design, not by absolute path.
+12. The arm's shoulder brake: `brake_torque` overridden to 0.6 N m (LIB-016; margin 1.73 against the 1.5 minimum,
+    ruling 3's level, once the elbow brake and encoder are counted: 1.44 with the part's 0.5 N m). A placeholder, as
+    the part. The driver current (ruling 8) now matters: at the generic driver's 2 A the shoulder pull-out margin
+    scales to about 1.39 to 1.44, under 1.5 (the run does not derate, no code reads the driver's current); for the
+    owner: a higher-current driver part, a larger shoulder reduction, or the margin accepted as a placeholder.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
