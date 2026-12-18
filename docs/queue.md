@@ -126,7 +126,12 @@ review (Fable) running; audit (Sonnet, 38K): the Windows digest not yet stored (
 `python-windows` job prints it). E17 review (Fable, 201K): accept with fixes, no algorithm defect (the tangent
 the true derivative, U37 and the closed forms reproduced); F1 the cap's error path untested, F2 the contact line not
 tested end to end, F3 the sanitizer suite unverified (E17c's build ended rc 1, rerunning), F4 ruling 15, low items.
-The Windows digests read from `python-windows` on 3cf0546. E17d (fresh, `m5-e17d.md`) takes them. No shipped part drives a revolute joint from data: a stepper shaft on the
+The Windows digests read from `python-windows` on 3cf0546. E17d (fresh, `m5-e17d.md`) takes them. E17d done (218K, 68 calls;
+09ed769): the Windows digests recorded, the cap's error path tested, the contact line tested end to end through the
+driver, the message in scientific notation, a NaN J W J^T an error and a round-off floor (1e-10 of the scale) reading
+infinite, the wording (U37 against E_0, Newton quadratic for undamped ropes, the shape frame's origin, ruling 15);
+the sanitizer chain rebuilt clean on the code before 09ed769, landing 7's CI the full check. Landing 7
+(`wip/08-land7` = landing 6 + E17, 035c6a4): lint, mypy, imports green; CI running; fresh narrow re-review running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
