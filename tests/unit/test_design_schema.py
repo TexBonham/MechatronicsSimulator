@@ -619,12 +619,18 @@ RECORD = {"hulls": ["link_hull_0.obj", "cad/link_hull_1.obj"], "seed": 7, "thres
         ({**RECORD, "file_units": "millimetre"}, "file_units"),
         ({**RECORD, "needs_mesh_contact": "yes"}, "needs_mesh_contact"),
         ({**RECORD, "hull_count": 2}, "hull_count"),
+        ({**RECORD, "sha256": "0123456789abcdef" * 4}, None),
+        ({"sha256": "f" * 64}, None),
+        ({**RECORD, "sha256": "F" * 64}, "sha256"),
+        ({**RECORD, "sha256": "f" * 63}, "sha256"),
+        ({**RECORD, "sha256": "f" * 65}, "sha256"),
+        ({**RECORD, "sha256": "g" * 64}, "sha256"),
     ],
 )
 def test_step_import_record_fields(record: dict[str, Any], message: str | None) -> None:
     """The step geometry's import record (DES-019, DES-020, round 8 ruling 9): hull files (OBJ, relative, unique) need
     the seed (0 to 2**32 - 1, an integer) and threshold ((0, 1]) that made them; file units are non-empty names; the
-    flag is a boolean; nothing else."""
+    flag is a boolean; the STEP file's SHA-256 is 64 lower-case hex digits (ruling 11); nothing else."""
     data = pendulum()
     link(data)["geometry"] = {**step_geometry(), **record}
     if message is None:

@@ -10,6 +10,7 @@ pattern left by an earlier import into the folder are removed. The body frame is
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import re
 import shutil
@@ -139,9 +140,11 @@ def body_entry(
     process: str | None,
     declared: MassPropertiesSI | None,
     part: tuple[str, str] | None,
+    digest: str | None = None,
 ) -> dict[str, Any]:
     """The body's design entry: the STEP copy as its geometry with the import's record (the hull files relative to
-    the entry's folder, seed, threshold, the file's length units, the DES-020 flag; DES-019, round 8 ruling 9), the
+    the entry's folder, seed, threshold, the file's length units, the DES-020 flag, the STEP file's SHA-256 `digest`;
+    DES-019, round 8 rulings 9 and 11), the
     declared mass properties when given (Decisions row 22) else the recomputed ones, the catalog part (type, part)
     when given (DES-023)."""
     entry: dict[str, Any] = {"name": result.body, "material": material}
@@ -159,6 +162,8 @@ def body_entry(
         geometry["threshold"] = result.threshold
     geometry["file_units"] = list(result.file_units)
     geometry["needs_mesh_contact"] = result.needs_mesh_contact
+    if digest is not None:
+        geometry["sha256"] = digest
     entry["geometry"] = geometry
     if declared is not None:
         entry["mass_properties"] = _mass_entry(declared)
@@ -207,6 +212,7 @@ def entry_text(
     declared: MassPropertiesSI | None,
     part: tuple[str, str] | None,
     check: MassCheckReport | None,
+    digest: str | None = None,
 ) -> str:
     """The body entry file: a header comment carrying the import record, then the entry mapping."""
     units = ", ".join(result.file_units)
@@ -232,7 +238,7 @@ def entry_text(
     yaml.default_flow_style = None
     yaml.width = 120
     stream = io.StringIO()
-    yaml.dump(body_entry(result, material, process, declared, part), stream)
+    yaml.dump(body_entry(result, material, process, declared, part, digest), stream)
     return "\n".join(lines) + "\n" + stream.getvalue()
 
 
@@ -289,7 +295,8 @@ def import_step(
     check = None
     if declared is not None:
         check = cross_check_mass(body, declared, result.mass_properties, MASS_CHECK_TOLERANCE, result.body_size)
-    text = entry_text(result, step.name, material, process, declared, reference, check)
+    digest = hashlib.sha256(step.read_bytes()).hexdigest()
+    text = entry_text(result, step.name, material, process, declared, reference, check, digest)
     out.mkdir(parents=True, exist_ok=True)
     stale = re.compile(rf"{re.escape(body)}_hull_[0-9]+\.obj")
     for path in sorted(out.iterdir()):

@@ -6,6 +6,7 @@ which parses back to the same float, and validates the whole model once.
 
 from __future__ import annotations
 
+import hashlib
 import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -383,7 +384,8 @@ def _step_body(
 ) -> list[dict[str, Any]]:
     """An imported body's collision shapes (BLD-044, round 8 ruling 9): its hull files, read without the extra, as
     neutral convex hulls; the DES-020 flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
-    imported again for the mass cross-check at the import's body size; the listed hull files still win."""
+    imported again for the mass cross-check at the import's body size; the listed hull files still win. The entry's
+    SHA-256 of the STEP file is checked (ruling 11); files are named relative to the design folder."""
     if geometry.needs_mesh_contact:
         collector.failures.append(
             f"body '{body.name}': flagged at import as needing mesh contact (DES-020), outside the v1 contact scope "
@@ -391,6 +393,20 @@ def _step_body(
         )
         return []
     hulls: list[dict[str, Any]] = []
+    if base is not None and geometry.sha256 is not None:
+        step = base / geometry.file
+        if not step.is_file():
+            collector.failures.append(
+                f"body '{body.name}': STEP file {geometry.file!r} is missing, so its hull files cannot be checked "
+                "against it (BLD-044)"
+            )
+        else:
+            digest = hashlib.sha256(step.read_bytes()).hexdigest()
+            if digest != geometry.sha256:
+                collector.failures.append(
+                    f"body '{body.name}': STEP file {geometry.file!r} has SHA-256 {digest}, the entry records "
+                    f"{geometry.sha256}: its hull files are stale, import the file again (BLD-044, ruling 11)"
+                )
     if len(geometry.hulls) > 0:
         if base is None:
             collector.failures.append(
@@ -398,11 +414,16 @@ def _step_body(
                 "design from its file or pass base) (BLD-044)"
             )
             return []
+        if geometry.sha256 is None:
+            collector.notes.append(
+                f"body '{body.name}': no SHA-256 of {geometry.file!r} recorded (an entry from before ruling 11): its "
+                "hull files are not checked against the STEP file (BLD-044)"
+            )
         for name in geometry.hulls:
             try:
-                hull = read_hull(base / name)
+                hull = read_hull(base / name, name)
             except StepError as error:
-                collector.failures.append(f"body '{body.name}': hull file {name!r}: {error} (BLD-044)")
+                collector.failures.append(f"body '{body.name}': hull file {error} (BLD-044)")
                 continue
             vertices = [_v(vertex, "m") for vertex in hull.vertices]
             hulls.append({"shape": "convex_hull", "vertices": vertices, "material": body.material})
@@ -419,7 +440,11 @@ def _step_body(
                 "import (DES-022)"
             )
         return hulls
-    result = importer.import_body(base / geometry.file, body.name, density)
+    try:
+        result = importer.import_body(base / geometry.file, body.name, density)
+    except StepError as error:
+        collector.failures.append(f"body '{body.name}': STEP file {geometry.file!r}: {error} (BLD-044)")
+        return hulls
     if result.needs_mesh_contact:
         collector.failures.append(f"body '{body.name}': needs mesh contact, outside the v1 contact scope (BLD-012)")
     if not math.isfinite(result.body_size) or result.body_size <= 0.0:

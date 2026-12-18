@@ -71,7 +71,7 @@ class SolidsRead:
 def read_step(path: Path) -> SolidsRead:
     """The solids of the STEP file at `path`; every refusal is a `StepError` naming the file."""
     if not path.is_file():
-        raise StepError(f"{path}: no such STEP file")
+        raise StepError(f"{path.name}: no such STEP file")
     with _LOCK, tempfile.TemporaryDirectory() as folder:
         log = Path(folder) / "occt.log"
         _MESSENGER.RemovePrinters(Message_PrinterOStream.get_type_descriptor_s())
@@ -85,7 +85,7 @@ def read_step(path: Path) -> SolidsRead:
         except StepError as error:
             failure = str(error)
         except Exception as error:
-            failure = f"{path}: the STEP read failed: {type(error).__name__}: {error}"
+            failure = f"{path.name}: the STEP read failed: {type(error).__name__}: {error}"
             cause = error
         finally:
             _MESSENGER.RemovePrinter(printer)
@@ -122,10 +122,10 @@ def _read(path: Path) -> SolidsRead:
     reader = STEPControl_Reader()
     status = reader.ReadFile(str(path))
     if status != IFSelect_RetDone:
-        raise StepError(f"{path}: the STEP reader refused the file ({status.name})")
+        raise StepError(f"{path.name}: the STEP reader refused the file ({status.name})")
     checks = reader.WS().ModelCheckList(True)
     if not checks.IsEmpty(True):
-        raise StepError(f"{path}: the STEP reader could not load every entity: {_load_failures(checks)}")
+        raise StepError(f"{path.name}: the STEP reader could not load every entity: {_load_failures(checks)}")
     reader.SetSystemLengthUnit(METRES)
     units = _file_units(reader)
     reader.TransferRoots()
@@ -136,10 +136,10 @@ def _read(path: Path) -> SolidsRead:
         solids.append(explorer.Current())
         explorer.Next()
     if len(solids) == 0:
-        raise StepError(f"{path}: the file holds no solid (faces or shells alone are not a body)")
+        raise StepError(f"{path.name}: the file holds no solid (faces or shells alone are not a body)")
     for kind, label in ((TopAbs_SHELL, "a shell"), (TopAbs_FACE, "a face")):
         if TopExp_Explorer(shape, kind, TopAbs_SOLID).More():
-            raise StepError(f"{path}: the file holds {label} outside every solid")
+            raise StepError(f"{path.name}: the file holds {label} outside every solid")
     total = GProp_GProps()
     volumes: list[float] = []
     for index, solid in enumerate(solids):
@@ -147,7 +147,7 @@ def _read(path: Path) -> SolidsRead:
         BRepGProp.VolumeProperties_s(solid, properties)
         volume = float(properties.Mass())
         if not volume > 0.0:
-            raise StepError(f"{path}: solid {index} has a non-positive volume {volume!r} m**3")
+            raise StepError(f"{path.name}: solid {index} has a non-positive volume {volume!r} m**3")
         volumes.append(volume)
         total.Add(properties)
     _check_disjoint(path, solids, volumes)
@@ -204,13 +204,15 @@ def _check_disjoint(path: Path, solids: list[object], volumes: list[float]) -> N
         for second in range(first + 1, len(solids)):
             common = BRepAlgoAPI_Common(solids[first], solids[second])
             if not common.IsDone():
-                raise StepError(f"{path}: could not intersect solids {first} and {second} to check they are disjoint")
+                raise StepError(
+                    f"{path.name}: could not intersect solids {first} and {second} to check they are disjoint"
+                )
             properties = GProp_GProps()
             BRepGProp.VolumeProperties_s(common.Shape(), properties)
             shared = abs(float(properties.Mass()))
             if shared > OVERLAP * min(volumes[first], volumes[second]):
                 raise StepError(
-                    f"{path}: solids {first} and {second} share {shared!r} m**3, which the sum would count twice"
+                    f"{path.name}: solids {first} and {second} share {shared!r} m**3, which the sum would count twice"
                 )
 
 
@@ -224,7 +226,7 @@ def _mesh(path: Path, solid: object, body_size: float) -> SolidMesh:
         location = TopLoc_Location()
         triangulation = BRep_Tool.Triangulation_s(face, location)
         if triangulation is None:
-            raise StepError(f"{path}: a face could not be tessellated")
+            raise StepError(f"{path.name}: a face could not be tessellated")
         transform = location.Transformation()
         base = len(points)
         for node in range(1, triangulation.NbNodes() + 1):

@@ -3,6 +3,7 @@ absence, the arguments, the hull writer, the facade method and the CLI (DES-017 
 
 from __future__ import annotations
 
+import hashlib
 import io
 import subprocess
 import sys
@@ -128,7 +129,8 @@ def _refusal_file(tmp_path: Path, case: str) -> Path:
     ],
 )
 def test_refused_files_raise_naming_the_file_in_process(tmp_path: Path, case: str, reason: str) -> None:
-    """Invariant 7: each refusal is a StepError naming the file, raised in the importing process; the subprocess makes
+    """Invariant 7: each refusal is a StepError naming the file by its name (never the folder's absolute path), raised
+    in the importing process; the subprocess makes
     a regression to report T's segfault (a transfer after a failed read) fail this test instead of the run. Two 10 mm
     cubes with the second MANIFOLD_SOLID_BREP line garbled or deleted, or one CARTESIAN_POINT deleted, read as done
     and would import one cube (1e-6 m**3 for 2e-6): the load check refuses them (brief M5-C1b)."""
@@ -138,8 +140,8 @@ def test_refused_files_raise_naming_the_file_in_process(tmp_path: Path, case: st
         [sys.executable, "-c", REFUSE, str(path)], capture_output=True, text=True, timeout=120, check=False
     )
     assert done.returncode == 0, done.stdout + done.stderr
-    assert done.stdout.startswith("REFUSED ")
-    assert str(path) in done.stdout
+    assert done.stdout.startswith(f"REFUSED {path.name}: ")
+    assert str(tmp_path) not in done.stdout
     assert reason in done.stdout
 
 
@@ -300,6 +302,7 @@ def test_facade_import_with_declared_urdf_design(tmp_path: Path) -> None:
         "threshold": 0.05,
         "file_units": ["millimetre"],
         "needs_mesh_contact": False,
+        "sha256": hashlib.sha256((tmp_path / "bracket.step").read_bytes()).hexdigest(),
     }
     assert "seed 3" in text
     assert "length units in the file: millimetre" in text
@@ -519,7 +522,8 @@ def test_other_failure_inside_a_read_names_the_file_and_removes_the_printer(
     monkeypatch.setattr(occt, "_mesh", broken)
     with pytest.raises(StepError) as caught:
         occt.read_step(path)
-    assert str(caught.value).startswith(f"{path}: the STEP read failed: RuntimeError: no triangles")
+    assert str(caught.value).startswith(f"{path.name}: the STEP read failed: RuntimeError: no triangles")
+    assert str(tmp_path) not in str(caught.value)
     assert Message.DefaultMessenger_s().Printers().Size() == printers
 
 

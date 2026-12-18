@@ -384,7 +384,8 @@ class StepGeometry(_Strict):
     The import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the
     body's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and
     `threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the
-    DES-020 flag, which the build refuses (BLD-012)."""
+    DES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which
+    the build checks (coordinator ruling 11)."""
 
     kind: Literal["step"]
     file: RepoPath
@@ -394,6 +395,7 @@ class StepGeometry(_Strict):
     threshold: float | None = Field(default=None, gt=0.0, le=1.0)
     file_units: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
     needs_mesh_contact: bool = False
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @field_validator("file")
     @classmethod

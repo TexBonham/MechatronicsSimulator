@@ -41,6 +41,14 @@ from mechsim.builder import build
 from mechsim.design.schema import design_materials, load_design
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.prepare import prepare_model
+def blocked():
+    names = []
+    for name in ("OCP", "coacd"):
+        try:
+            __import__(name)
+        except ImportError:
+            names.append(name)
+    return names
 design = load_design(Path(sys.argv[1]))
 built = build(design, default_registry(), design_materials(design))
 model = built.physics
@@ -55,7 +63,7 @@ print(json.dumps({
     "orientation": list(body.orientation),
     "velocity": list(body.linear_velocity),
     "hulls": [[list(vertex) for vertex in shape.vertices] for shape in model.bodies[0].shapes],
-    "loaded": [name for name in ("OCP", "coacd") if sys.modules.get(name) is not None],
+    "blocked": blocked(),
     "notes": list(built.notes),
 }))
 """
@@ -73,7 +81,7 @@ def _import(folder: Path, seed: int) -> dict[str, Any]:
     return entry
 
 
-def _drop_design(folder: Path, entry: dict[str, Any]) -> Path:
+def _drop_design(folder: Path, entry: dict[str, Any], status: str = "release") -> Path:
     """The entry as a free body, its STEP frame turned by nothing and raised `DROP` above the floor (z up, K_n, C_n
     per contact point), written beside the entry so its hull paths resolve."""
     linear = {"friction": "0 N", "damping": "0 N*s/m", "backlash": "0 m"}
@@ -83,7 +91,7 @@ def _drop_design(folder: Path, entry: dict[str, Any]) -> Path:
         "name": "imported_drop",
         "version": "1.0.0",
         "source_hash": "unset",
-        "status": "release",
+        "status": status,
         "environment": {
             "gravity": ["0 m/s**2", "0 m/s**2", f"{-G!r} m/s**2"],
             "ambient_temperature": "293.15 K",
@@ -118,7 +126,7 @@ def _obj_vertices(path: Path) -> list[tuple[float, float, float]]:
 
 
 def _rest(vertices: list[tuple[float, float, float]]) -> tuple[float, list[float]]:
-    """Closed-form rest of a rigid body on per-vertex springs (ENG-018 plane contact: one contact per penetrating
+    """Closed-form rest of a rigid body on per-vertex springs (ENG-020 plane contact: one contact per penetrating
     hull vertex, force K_n d at rest, w = 1; the friction law is viscous, so nothing tangential at rest).
 
     The bottom vertices (z_i on the L face, u_i = x_i - x_c, v_i = y_i - y_c about the closed-form centroid) sink by
@@ -165,7 +173,7 @@ def test_imported_body_runs_on_its_hull_files_without_the_extra(tmp_path: Path) 
     )
     assert done.returncode == 0, done.stdout + done.stderr
     out = json.loads(done.stdout.splitlines()[-1])
-    assert out["loaded"] == []
+    assert out["blocked"] == ["OCP", "coacd"]
     files = [_obj_vertices(folder / name) for name in entry["geometry"]["hulls"]]
     assert [[tuple(vertex) for vertex in hull] for hull in out["hulls"]] == files
     vertices = [vertex for hull in files for vertex in hull]
@@ -221,3 +229,106 @@ def test_flagged_import_records_the_flag_and_the_build_refuses_it(tmp_path: Path
     with pytest.raises(BuildError) as caught:
         build(design, default_registry(), design_materials(design))
     assert any("body 'bracket'" in failure and "(BLD-012)" in failure for failure in caught.value.failures)
+
+
+TETRA = "v 0.0 0.0 0.0\nv 0.01 0.0 0.0\nv 0.0 0.01 0.0\nv 0.0 0.0 0.01\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+STEP_TEXT = "ISO-10303-21;\nstand-in\n"
+
+
+def _hand_entry(folder: Path, **record: Any) -> dict[str, Any]:
+    """A hand-written step entry (no OCP): a stand-in STEP file and the declared mass properties beside it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "bracket.step").write_text(STEP_TEXT, encoding="utf-8")
+    inertia = {"ixx": "1e-6 kg*m**2", "iyy": "1e-6 kg*m**2", "izz": "2e-6 kg*m**2"}
+    return {
+        "name": "bracket",
+        "material": MATERIAL,
+        "process": {"kind": "extrusion"},
+        "geometry": {"kind": "step", "file": "bracket.step", "mass_check_tolerance": "5 percent", **record},
+        "mass_properties": {"mass": "0.01883 kg", "com": ["0.0135 m", "0.0135 m", "0.005 m"], "inertia": inertia},
+    }
+
+
+def _build_folder(folder: Path, entry: dict[str, Any], status: str = "release") -> Any:
+    design = load_design(_drop_design(folder, entry, status))
+    return build(design, default_registry(), design_materials(design))
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.parametrize("status", ["release", "draft"])
+def test_step_body_without_hulls_or_importer(tmp_path: Path, status: str) -> None:
+    """Coordinator ruling 10: no hull files and no importer means no collision shapes; a release design refuses the
+    body, a draft builds it with a note naming it."""
+    folder = tmp_path / status
+    entry = _hand_entry(folder)
+    if status == "release":
+        with pytest.raises(BuildError) as caught:
+            _build_folder(folder, entry, status)
+        assert any("body 'bracket'" in item and "ruling 10" in item for item in caught.value.failures)
+        return
+    built = _build_folder(folder, entry, status)
+    assert built.physics.bodies[0].shapes == ()
+    assert any("body 'bracket'" in note and "no hull files and no importer" in note for note in built.notes)
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.parametrize("case", ["match", "mismatch", "absent"])
+def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
+    """Coordinator ruling 11: the entry's SHA-256 of the STEP file is checked by hashing the file (no OCP). The digest
+    of the stand-in's bytes matches; one byte appended to the STEP file after the import is a failure naming the body
+    and the file (stale hulls); no recorded digest (an older entry) builds with a note."""
+    import hashlib
+
+    folder = tmp_path / case
+    record: dict[str, Any] = {"hulls": ["bracket_hull_0.obj"], "seed": 0, "threshold": 0.05}
+    if case != "absent":
+        record["sha256"] = hashlib.sha256(STEP_TEXT.encode()).hexdigest()
+    entry = _hand_entry(folder, **record)
+    (folder / "bracket_hull_0.obj").write_text(TETRA, encoding="utf-8")
+    if case == "mismatch":
+        with (folder / "bracket.step").open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write("x")
+        with pytest.raises(BuildError) as caught:
+            _build_folder(folder, entry)
+        stale = [item for item in caught.value.failures if "body 'bracket'" in item and "'bracket.step'" in item]
+        assert len(stale) == 1
+        assert "stale" in stale[0]
+        return
+    built = _build_folder(folder, entry)
+    assert len(built.physics.bodies[0].shapes) == 1
+    recorded = [note for note in built.notes if "body 'bracket'" in note and "no SHA-256" in note]
+    assert len(recorded) == (1 if case == "absent" else 0)
+
+
+@pytest.mark.req("BLD-044")
+@pytest.mark.req("DES-017")
+def test_build_failures_never_carry_the_folder_path(tmp_path: Path) -> None:
+    """Build failures from a design under a temporary folder name its files relative to the design file's folder: a
+    missing hull file, a malformed one in a subfolder, a hull file that is a folder, a stale STEP file; the reader,
+    called without a shown name, names the file by its name."""
+    import hashlib
+
+    from mechsim.design.step import StepError
+    from mechsim.design.step.obj import read_hull
+
+    folder = tmp_path / "deep" / "design"
+    record: dict[str, Any] = {
+        "hulls": ["missing.obj", "cad/bad.obj", "cad/folder.obj"],
+        "seed": 0,
+        "threshold": 0.05,
+        "sha256": hashlib.sha256(b"another file").hexdigest(),
+    }
+    entry = _hand_entry(folder, **record)
+    (folder / "cad").mkdir()
+    (folder / "cad" / "bad.obj").write_text("v 0 0\n", encoding="utf-8")
+    (folder / "cad" / "folder.obj").mkdir()
+    with pytest.raises(BuildError) as caught:
+        _build_folder(folder, entry)
+    failures = caught.value.failures
+    for name in ("'bracket.step'", "missing.obj: no such hull file", "cad/bad.obj: line 1", "cad/folder.obj: cannot"):
+        assert any(name in item for item in failures), (name, failures)
+    assert all(str(tmp_path) not in item for item in failures)
+    with pytest.raises(StepError) as raised:
+        read_hull(folder / "cad" / "bad.obj")
+    assert str(raised.value).startswith("bad.obj: line 1")
+    assert str(tmp_path) not in str(raised.value)
