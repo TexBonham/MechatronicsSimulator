@@ -4,6 +4,20 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 8 (milestone 5) STARTED 2026-12-18. The owner answered the milestone 4 report on 2026-12-18 ("yes, then go on
+the plan defaults good"): the round 7 close approved and merged into `round/07-milestone-4` as 30bddfa (traceability
+exit 0); PR #9 of `round/07-milestone-4` to main opened 2026-12-18 for the owner to merge (merge commit); the round 8
+plan (`docs/briefs/round-08/plan.md`) signed off with decisions 1 to 6 at their defaults (vertical arm, design around
+shipped parts, native first with one emulated arm case a stretch, U37 by iterating the smooth class, G12 on the tier
+after milestone 5, CTL-010 converted in K5). The milestone 4 confirmations stay at their planned defaults (plan
+assumption 2); none was ruled one by one. Deviation from plan assumption 1, process only: `round/08-milestone-5` is
+cut from `round/07-milestone-4` at 30bddfa instead of waiting for PR #9 (the same history under a merge commit);
+main is merged into it once the owner merges #9, before landing 1. Wave 1 dispatched: A0 (`m5-a0.md`, arm study,
+read-only), C1 (`m5-c1.md`, `wip/08-c1`), K5 (`m5-k5.md`, `wip/08-k5`). K5's brief holds four items; the K4d and R3
+low items of the carry list go to K5b (later, same files as K5). A0's first finding to check: no catalog type,
+design field or builder path reaches the engine's gear transmission, so a revolute joint may have no shipped drive (a
+library gap would go to the owner before A1).
+
 Round 7 CLOSED at the milestone 4 gate 2026-12-13 (Fable gate review at ab1a629: pass with owner confirmations; report below, "Milestone 4 gate report"). Every round 7 brief merged into `round/07-milestone-4` (landing 9, ab1a629, CI green on every job of the four workflows). The close (`wip/07-close`: the gate report, ADR 0017's and ADR 0019's amendments proposed for the owner, the milestones row, the CLAUDE.md sweep, the cost rows archived) comes back to the owner for review; then a PR of the round branch to main on the owner's ask. Milestone 5 (round 8): plan `docs/briefs/round-08/plan.md`, awaiting the owner's sign-off; no agent dispatched.
 
 Round 6 CLOSED at its gate 2026-12-10 (Fable gate review: pass with owner confirmations; report below, "Round 6 gate
@@ -846,11 +860,11 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: the milestone 4 gate confirmations ("Milestone 4 gate report" above, planned defaults apply until
-   ruled), the round 7 close commit on `wip/07-close`, then the PR of `round/07-milestone-4` to main when asked.
-2. Milestone 5 (round 8): the plan `docs/briefs/round-08/plan.md` for sign-off; dispatch only on the owner's explicit
-   go. Round 8 is cut from main after round 7's PR merges (merge commit).
-3. Milestone 5 carry: the list in the milestone 4 gate report.
+1. The owner: merge PR #9 (merge commit); the milestone 4 gate confirmations ("Milestone 4 gate report" above,
+   planned defaults apply until ruled).
+2. Round 8 wave 1: A0's report (any library gap to the owner before A1), C1 and K5 to their stage reviews; then wave 2
+   (A1, E17), wave 3 (A2, D1, K5b), the gate. Main merged into `round/08-milestone-5` after PR #9 merges.
+3. Milestone 5 carry: the list in the milestone 4 gate report (K5b takes the K4d and R3 lows).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 
