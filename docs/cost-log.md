@@ -67,3 +67,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Re-check of K5c's fix round (resumed) | general-purpose (Fable) | 14K | 3 calls |
 | 2026-12-18 | M5-E17c follow-up (clang-tidy fixes, ec41f18) | module-writer (Opus) | 8K | 8 calls |
 | 2026-12-18 | Landing 6 (K5c) merge and conflict, E17 review brief, E17 push for the Windows digest | inline | ~25K | ~12 calls |
+| 2026-12-18 | Review of M5-E17 and E17c, `review-m5-e17.md` | general-purpose (Fable) | 201K | 35 calls |
+| 2026-12-18 | Brief `m5-e17d.md`, ruling 15, the Windows digests read | inline | ~15K | ~5 calls |

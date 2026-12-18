@@ -123,7 +123,10 @@ running. E17c done (186K, 75 calls; 3cf0546, ec41f18): both tier references pass
 iterations a step, cap 50), INV-022's digests unchanged and a one-ulp scratch change failing them, G1's bodies: none
 flagged with the engine's m_eff; clang-tidy fixes in ec41f18; its sanitizer chain rerunning in the background. E17
 review (Fable) running; audit (Sonnet, 38K): the Windows digest not yet stored (by design: `wip/08-e17` pushed so the
-`python-windows` job prints it). No shipped part drives a revolute joint from data: a stepper shaft on the
+`python-windows` job prints it). E17 review (Fable, 201K): accept with fixes, no algorithm defect (the tangent
+the true derivative, U37 and the closed forms reproduced); F1 the cap's error path untested, F2 the contact line not
+tested end to end, F3 the sanitizer suite unverified (E17c's build ended rc 1, rerunning), F4 ruling 15, low items.
+The Windows digests read from `python-windows` on 3cf0546. E17d (fresh, `m5-e17d.md`) takes them. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -517,6 +520,10 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     separate viscous subtraction (the catalog curve taken as net; SIG-033 the owner's to revisit). The arm's oracles
     carry the case payload's offset (the box's centre 0.0773 m from the wrist, BLD-036), which A0's and A1's forms
     omitted (zero at the extended pose); A2's "the engine drops eta" diagnosis was wrong (the A2 review).
+15. The engine's m_eff for the contact line holds every transmission rigid (the energy reading: the rotor moves with
+    the carriage on approach), as built in E17; on G1 no body is flagged with it (lift_carriage and hook 1.147 kg
+    against the 1 kg limit), while a compliant belt would read about 0.51 kg (the E17 review's estimate) and flag both.
+    For the owner: keep the hold, or bound it by the transmission's stiffness.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
