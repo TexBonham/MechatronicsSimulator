@@ -36,6 +36,15 @@ def test_schema_is_current_and_well_formed(module: Any) -> None:
 @pytest.mark.req("TST-009")
 def test_reference_cases_ship() -> None:
     assert [path.relative_to(ROOT).as_posix() for path in CASES] == [
+        "test_cases/arm/A1.yaml",
+        "test_cases/arm/A2.yaml",
+        "test_cases/arm/A3.yaml",
+        "test_cases/arm/A4.yaml",
+        "test_cases/arm/A5.yaml",
+        "test_cases/arm/A6.yaml",
+        "test_cases/arm/A7.yaml",
+        "test_cases/arm/A8.yaml",
+        "test_cases/arm/A9.yaml",
         "test_cases/cantilever_beam/B1_cantilever.yaml",
         "test_cases/gantry/G1.yaml",
         "test_cases/gantry/G10.yaml",

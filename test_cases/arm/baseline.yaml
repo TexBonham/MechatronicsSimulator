@@ -2,8 +2,8 @@ design:
   name: arm
   version: 0.1.0
 suite: arm
-note: "placeholder-geometry: A1 to A9 on the draft arm, native adapter, written by brief M5-A2 (2026-12-18); every case static
-  from its first row with its evaluation start at 2 ms; README.md"
+note: 'placeholder-geometry: A1 to A9 on the draft arm, native adapter, written by brief M5-A2 (2026-12-18); every case static
+  from its first row with its evaluation start at 2 ms; README.md'
 entries:
   - case: A1
     criterion: elbow_brake_engaged
