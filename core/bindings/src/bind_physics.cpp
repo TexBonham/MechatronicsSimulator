@@ -293,6 +293,21 @@ void bind_adapter(py::module_& m) {
             "A copy: (requested, applied, solves, largest coordinate change m or rad, that coordinate's engine label, "
             "largest residual generalized force N or N m, transmission shafts solved free without a drive).");
 
+    py::class_<physics::native::ContactActivationRecord, py::smart_holder>(
+        m, "ContactActivationRecord", "The default tier's contact activation line's numbers (PHY-039 (6)).")
+        .def(
+            "values",
+            [](const physics::native::ContactActivationRecord& record) {
+                std::vector<std::tuple<std::int64_t, double, double>> bodies;
+                bodies.reserve(record.bodies.size());
+                for (const physics::native::ContactMass& body : record.bodies) {
+                    bodies.emplace_back(body.body, body.mass, body.effective_mass);
+                }
+                return std::make_tuple(record.h, record.stiffness, bodies);
+            },
+            "A copy: (engine step s, largest contact K_n N/m, [(neutral body index, own mass kg, engine m_eff kg at the "
+            "start pose, inf when the shape's points cannot move)]) per body with a contact shape.");
+
     py::class_<physics::native::TierRecord, py::smart_holder>(
         m, "TierRecord", "The native run's integrator tier and its counts (PHY-038, PHY-039).")
         .def(
@@ -365,6 +380,13 @@ void bind_adapter(py::module_& m) {
             },
             "Per transmission whose frozen efficiency damping removed more than twice its loss in some step (E9): "
             "take it before PhysicsParty takes the adapter, read it after the run.")
+        .def(
+            "contact_activation_record",
+            [](const physics::native::NativeAdapter& adapter) {
+                return std::const_pointer_cast<physics::native::ContactActivationRecord>(
+                    adapter.contact_activation_record());
+            },
+            "The contact activation line's numbers of this load (PHY-039 (6)), set by load.")
         .def(
             "tier_record",
             [](const physics::native::NativeAdapter& adapter) {

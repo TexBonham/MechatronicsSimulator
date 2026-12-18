@@ -91,7 +91,7 @@ std::unique_ptr<SignalLayer> make_layer(std::uint64_t seed, const Faults& faults
     layer->add_component(std::make_unique<EStopRelay>("estop", EStopRelayParams{0.020, true}), Stage::power);
     layer->add_component(std::make_unique<Watchdog>("watchdog", WatchdogParams{0.050, 0.010, false}), Stage::power);
     EncoderParams encoder;
-    encoder.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}};
+    encoder.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, false};
     encoder.resolution = resolution;
     auto x_encoder = std::make_unique<IncrementalEncoder>("x_encoder", encoder);
     for (const FailureInjection& fault : faults.encoder) {
@@ -99,7 +99,7 @@ std::unique_ptr<SignalLayer> make_layer(std::uint64_t seed, const Faults& faults
     }
     layer->add_component(std::move(x_encoder), Stage::sensor);
     LimitSwitchParams limit;
-    limit.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}};
+    limit.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, {}, 0.0, false};
     limit.position = 0.5;
     layer->add_component(std::make_unique<LimitSwitch>("x_max_switch", limit), Stage::sensor);
     layer->add_component(std::make_unique<StepDirDriver>("x_driver", StepDirDriverParams{16, true}), Stage::driver);

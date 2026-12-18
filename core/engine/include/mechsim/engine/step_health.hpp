@@ -22,6 +22,9 @@ struct StepHealth {
     // generalized_alpha (brief M4-E12b2): 1 when the step took the start rule's a because an element changed class
     // at its start (a rope segment between the smooth class and a row), else 0; not a restart
     int class_changes = 0;
+    // Brief M5-E17 (ENG-055 U37): iterations of the tier's smooth step beyond its first solve (0 without an iterated
+    // smooth force).
+    int smooth_iterations = 0;
     // both tiers (ENG-056, brief M4-E12b2 Part C): 1 when MultibodyProvider::step re-solved the step with E10's loss
     // torque (transmission.hpp (iv)), else 0; at most one re-solve per step
     int efficiency_resolves = 0;

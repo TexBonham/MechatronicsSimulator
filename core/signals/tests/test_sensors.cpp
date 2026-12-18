@@ -1,8 +1,10 @@
-#include <catch2/catch_test_macros.hpp>
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -16,6 +18,7 @@
 
 using mechsim::kernel::SimTime;
 using mechsim::signals::CoordinateKind;
+using mechsim::signals::derive_child_seed;
 using mechsim::signals::EncoderParams;
 using mechsim::signals::FailureInjection;
 using mechsim::signals::FailureMode;
@@ -29,7 +32,6 @@ using mechsim::signals::SensorFidelity;
 using mechsim::signals::SensorOutputKind;
 using mechsim::signals::SignalConfigError;
 using mechsim::signals::SignalRng;
-using mechsim::signals::derive_child_seed;
 using signal_test::khz_clock;
 using signal_test::state_at;
 using signal_test::Stepper;
@@ -43,7 +45,7 @@ constexpr double resolution = 2.0 * std::numbers::pi / counts_per_rev;
 
 EncoderParams encoder_params() {
     EncoderParams params;
-    params.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}};
+    params.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, false};
     params.resolution = resolution;
     return params;
 }
@@ -54,12 +56,82 @@ constexpr double switch_position = 0.5;
 
 LimitSwitchParams switch_params() {
     LimitSwitchParams params;
-    params.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}};
+    params.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, {}, 0.0, false};
     params.position = switch_position;
     return params;
 }
 
 }  // namespace
+
+TEST_CASE("The angular reader primes its first sample on the published joint coordinate plus the twist",
+          "[SIG-030][BLD-035]") {
+    // SIG-030's operation order (brief M5-E17b): with the joint named, the first sample is the wrapped pose angle plus
+    // 2 pi k, k = floor((q0 + phi - wrapped) / (2 pi) + 0.5), so the reading is q0 + phi on every branch; the pose
+    // angle carries the quaternion's round-off (a few eps per radian), asserted within 1e-12 rad. Later samples unwrap
+    // as before: a turn of 0.1 rad reads q0 + phi + 0.1.
+    using mechsim::signals::CoordinateReader;
+    for (const auto& [start, twist] : std::vector<std::pair<double, double>>{
+             {4.0, 0.0}, {1.0, 2.5}, {-4.0, 0.0}, {-1.0, -2.5}, {2.0, 0.5}, {7.0, 0.0}}) {
+        CoordinateReader reader(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 0, twist, false});
+        PhysicalState first = state_at(start + twist, 0.0);
+        first.joint_positions[0] = start;
+        const double read = reader.read(first);
+        PhysicalState next = state_at(start + twist + 0.1, 0.0);
+        next.joint_positions[0] = start + 0.1;
+        const double after = reader.read(next);
+        std::printf("primed reader q0 %g phi %g: %.15g then %.15g\n", start, twist, read, after);
+        CHECK(std::abs(read - (start + twist)) <= 1e-12);
+        CHECK(std::abs(after - (start + twist + 0.1)) <= 1e-12);
+    }
+}
+
+TEST_CASE("A start within half a turn of zero with no twist reads bit for bit as the reader without its joint",
+          "[SIG-030]") {
+    using mechsim::signals::CoordinateReader;
+    for (const double start : {0.0, 1.0, -3.0, 3.0}) {
+        CoordinateReader plain(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, false});
+        CoordinateReader primed(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 0, 0.0, false});
+        for (int k = 0; k < 4; ++k) {
+            const PhysicalState state = state_at(start + (0.7 * k), 0.0);
+            const double a = plain.read(state);
+            const double b = primed.read(state);
+            CHECK(a == b);
+            CHECK(std::signbit(a) == std::signbit(b));
+        }
+    }
+}
+
+TEST_CASE("A coordinate that reads its joint returns the joint coordinate plus the twist every sample",
+          "[SIG-030][BLD-035]") {
+    // A placement turned a half turn about the joint frame's x: the pose is (0, 1, 0, 0) for every q, the pose angle
+    // 0, so the reading is joint_positions[joint] + phi exactly.
+    using mechsim::signals::CoordinateReader;
+    CoordinateReader reader(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 0, 0.25, true});
+    for (const double q : {2.0, 2.5, -5.0}) {
+        PhysicalState state = state_at(0.0, 0.0);
+        state.bodies[0].orientation = {0.0, 1.0, 0.0, 0.0};
+        state.joint_positions[0] = q;
+        CHECK(reader.read(state) == q + 0.25);
+    }
+}
+
+TEST_CASE("The reader refuses a bad joint prime at construction and a joint outside the published state at a read",
+          "[SIG-030]") {
+    using mechsim::signals::CoordinateReader;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    CHECK_THROWS_AS(CoordinateReader(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 0, nan, false}),
+                    SignalConfigError);
+    CHECK_THROWS_AS(CoordinateReader(JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, 0, 0.0, false}),
+                    SignalConfigError);
+    CHECK_THROWS_AS(CoordinateReader(JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, {}, 0.0, true}),
+                    SignalConfigError);
+    CHECK_THROWS_AS(CoordinateReader(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, true}),
+                    SignalConfigError);
+    CoordinateReader outside(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 3, 0.0, false});
+    CHECK_THROWS_AS(outside.read(state_at(1.0, 0.0)), mechsim::signals::SignalRunError);
+    CoordinateReader blind(JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, 1, 0.0, true});
+    CHECK_THROWS_AS(blind.read(state_at(1.0, 0.0)), mechsim::signals::SignalRunError);
+}
 
 TEST_CASE("Encoder quantizes to its resolution and rejects bad parameters", "[SIG-001][SIG-011]") {
     IncrementalEncoder encoder("x_encoder", encoder_params());
@@ -232,7 +304,7 @@ constexpr double linear_resolution = 1.0 / 60000.0;
 
 EncoderParams linear_params() {
     EncoderParams params;
-    params.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}};
+    params.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, {}, 0.0, false};
     params.resolution = linear_resolution;
     params.linear = true;
     return params;
@@ -576,8 +648,7 @@ TEST_CASE("Two fault windows overlapping on one sensor are refused at start; adj
 }
 
 // ===== Debounce and chatter ================================================
-TEST_CASE("Debounce: N - 1 periods suppressed, N passes, a short gap merges, 0 passes, a long one holds",
-          "[SIG-010]") {
+TEST_CASE("Debounce: N - 1 periods suppressed, N passes, a short gap merges, 0 passes, a long one holds", "[SIG-010]") {
     // debounce 5 ms at 1 kHz: N = 5. levels[k] is the contact state sampled at step k (1 = past the switch).
     const auto run_levels = [](double debounce, const std::vector<int>& levels) {
         LimitSwitchParams params = switch_params();

@@ -324,12 +324,15 @@ def _switch_design(position: str, placement: list[float] | None = None) -> dict[
 
 
 @pytest.mark.req("BLD-035")
-def test_a_switch_on_a_joint_placed_a_half_turn_about_a_normal_is_a_wiring_error() -> None:
+def test_a_switch_on_a_joint_placed_a_half_turn_about_a_normal_is_wired_to_read_the_joint() -> None:
+    """Since brief M5-E17b the reader reads a half-turn placement's joint coordinate (SIG-030), so the wiring no longer
+    refuses it (BLD-035): the placement has no twist offset and the signal layer builds."""
     result = built(_switch_design("-1.5 rad", [0.0, 1.0, 0.0, 0.0]))
     model = result.physics
     assert model is not None
-    with pytest.raises(core_wiring.WiringError, match="limit switch 'switch': revolute joint 'swing' is placed turned"):
-        core_wiring.signal_layer(result, model, Fraction(RATE), 0, [], Fraction(RATE))
+    places, _ = core_wiring.joint_places(model)
+    assert places["swing"].offset is None
+    core_wiring.signal_layer(result, model, Fraction(RATE), 0, [], Fraction(RATE))
 
 
 @pytest.mark.req("BLD-035")

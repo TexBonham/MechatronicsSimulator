@@ -127,11 +127,11 @@ std::unique_ptr<signals::SignalLayer> chain_layer() {
     layer->add_component(std::make_unique<PowerSupply>("motor_supply", 24.0), Stage::power);
     layer->add_component(std::make_unique<PowerSupply>("logic_supply", 3.3), Stage::power);
     EncoderParams encoder;
-    encoder.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}};
+    encoder.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, false};
     encoder.resolution = 2.0 * std::numbers::pi / 2400.0;
     layer->add_component(std::make_unique<IncrementalEncoder>("x_encoder", encoder), Stage::sensor);
     LimitSwitchParams limit;
-    limit.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}};
+    limit.coordinate = JointCoordinate{CoordinateKind::linear, 0, {}, {1.0, 0.0, 0.0}, {}, 0.0, false};
     limit.position = 0.5;
     layer->add_component(std::make_unique<LimitSwitch>("x_max_switch", limit), Stage::sensor);
     layer->add_component(std::make_unique<StepDirDriver>("x_driver", StepDirDriverParams{16, true}), Stage::driver);
