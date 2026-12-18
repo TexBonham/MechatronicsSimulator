@@ -1,0 +1,90 @@
+# A9 (ACC-054; the arm, ACC-044): overload by stall detection (round 8 ruling 4, option (b), no weight sensor): with
+# ${overload_mass} on the wrist from the start, a lift of the shoulder through horizontal ends in encoder_mismatch
+# (FW-069). The payload is attached at power on: a payload attached at t = 0 is a fixed child of the wrist (ruling 24)
+# and the native adapter refuses a mass change on it (`set_payload_mass`: not a payload the document names; brief
+# M5-A2, reported), so the case cannot load it after homing. The elbow starts at -2.3 rad, 0.1 rad above its switch,
+# so homing does not lift the overload through the elbow's horizontal (from the hanging start it would ask the NEMA 17
+# for 0.363 N m against 0.405 N m at the homing speed). At the start link 2 points up and left (theta_1 + theta_2 =
+# -3.8708 rad): each joint carries g (m_2 c_2 + (m_w + m_p) l_2) cos(-3.8708) = -4.757 N m, 0.238 N m at each shaft,
+# under both brakes (0.6 and 0.5 N m, no efficiency credit at rest). Homing ends by 0.65 s (0.1 rad at 0.2 rad/s, the
+# ramp, the 50 ms brake wait); `joints -1.2 0` at 2 s takes the elbow 2.4 rad, link 2 lowering through horizontal
+# (back-driven, 6.39 x 0.9 / 20 = 0.29 N m at the shaft against 0.366 N m at 76 rpm), arrival by 8.405 s (6.4 s and the
+# command's tick); `joints 0.6 0` at 9.5 s lifts the shoulder 1.8 rad through horizontal, d / v + v / a = 4.9 s, so the
+# move would end at 14.405 s. Bounds (ACC-054, closed form; M_0 = 0.391124 kg m, the arm's moment without payload at
+# the extended pose): the shoulder stalls lifting at cruise (8 rad/s at the motor, pull-out 0.80907 N m, viscous 0.064
+# N m) above ((0.80907 - 0.064) n eta / g - M_0) / (l_1 + l_2) = 1.774 kg; the shoulder brake (0.6 N m, ruling 12)
+# slips above (T_b n / g - M_0) / (l_1 + l_2) = 1.513 kg; 2.5 kg is above both. With 2.5 kg the lift's demand reaches
+# the pull-out at cos theta_1 = (0.80907 - 0.064) n eta / (g (M_0 + 2.5 x 0.55)) = 0.7741 (theta_1 = -0.686 rad, below
+# horizontal). Held at -1.2 rad, 2.5 kg needs cos(1.2) x 17.33 / 20 = 0.314 N m at the shaft, under the 1.26 N m
+# holding torque. Pass: encoder_mismatch latched before the move would end; no end-point criterion (after the fault
+# the brake slips back, as its bound says).
+id: A9
+title: Overload by stall, lifting through horizontal
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 9
+open_parameters:
+  - name: overload_mass
+    dimension: "[mass]"
+    owed_by: owner
+    note: The payload the arm is asked to lift, over the 1.774 kg stall bound and the 1.513 kg brake bound (ACC-054).
+    default: "2.5 kg"
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: -2.3 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: ${overload_mass}
+commands:
+  - at: 0 s
+    message: home
+  - at: 2 s
+    message: joints
+    payload:
+      t1: "-1.2"
+      t2: "0"
+  - at: 9.5 s
+    message: joints
+    payload:
+      t1: "0.6"
+      t2: "0"
+end:
+  at: 15.5 s
+  max_duration: 15.5 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 2 s
+  - name: arrived_below
+    check: event
+    event: event:motion_end
+    expect: present
+    window:
+      start: 2 s
+      end: 8.405 s
+  - name: stall_fault
+    check: event
+    event: fault:encoder_mismatch
+    expect: present
+    window:
+      start: 9.5 s
+      end: 14.405 s
+baseline: baseline.yaml
