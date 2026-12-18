@@ -44,3 +44,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Re-review of M5-A1b, `rereview-m5-a1b.md` | general-purpose (Fable) | 157K | 20 calls |
 | 2026-12-18 | Landing 4 staged, briefs `m5-a2.md`, rulings 13, A2 dispatch | inline | ~30K | ~12 calls |
 | 2026-12-18 | M5-A1b last round on resume (ruling 13, FW-070), `wip/08-a1` cde9787 | firmware-builder (Opus) | 46K | 16 calls |
+| 2026-12-18 | Re-check of A1b's last round (resumed) | general-purpose (Fable) | 26K | 7 calls |
+| 2026-12-18 | Landings 1 and 2 merged, landing 4 built and pushed | inline | ~20K | ~10 calls |

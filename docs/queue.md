@@ -65,7 +65,13 @@ the IK spread over three ticks with a 32-bit CORDIC, ACC-050's window derived (S
 markers. Re-review (Fable, fresh, 157K): accept with one fix, FW-070's counted worst tick (4774, not 4057; the
 one-line-per-tick assumption false at 115200 baud); ruling 13; A1b resumed for both. Landing 4 (`wip/08-land4` =
 landing 3 + A1, 69b0ad5) staged locally, pushed after A1b's last round. A2 dispatched (`m5-a2.md`, `wip/08-a2` cut
-from landing 4). No shipped part drives a revolute joint from data: a stepper shaft on the
+from landing 4). Landings 1 and 2 green on every job and merged (f3e7dc8, bba2e97). A1b's last round on resume (46K;
+cde9787): one operator line a tick, a 256-byte receive queue, `rx_overflow` (code 15) on overflow; FW-070's worst
+4874 instructions. Re-check (the re-reviewer resumed, 26K): accept, FW-070's stream figure corrected on landing 4
+(4684). Landing 4 (`wip/08-land4` = landing 3 + A1 + A1b, 1a73d23): lint, mypy, arm tests, invariant tier green;
+CI running. Low, for the gate: after an overflow the next bytes can be the tail of a cut line (setting
+`line_overflow` to 1 in the overflow branch would discard to the next newline); a stuck switch drives the whole travel
+before faulting. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
