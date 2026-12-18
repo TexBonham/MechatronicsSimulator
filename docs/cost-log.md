@@ -78,3 +78,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-E17c's sanitizer chain read (780 of 780, reference 17 of 17) | module-writer (Opus) | 2K | 2 calls |
 | 2026-12-18 | Review of M5-E17b, `review-m5-e17b.md` | general-purpose (Fable) | 211K | 45 calls |
 | 2026-12-18 | Landing 7 Windows digest diagnosis, three bisect branches | inline | ~20K | ~10 calls |
+| 2026-12-18 | M5-E17b fix round on resume (text, CI prints), `wip/08-e17b` 816d072 | module-writer (Opus) | 13K | 7 calls |
