@@ -303,16 +303,33 @@ reached the bottom segment's whole stretch (6.3e-5 m) at the step the rise began
 (3e-5 m) and removes it by backward Euler's 1 / (1 + x^2). Probes, each still above the bound: rows alone for every
 segment (no smooth class, no class change) 2.8e-2 of E_0 at 0.5 m/s and 9.9e-3 at 0.05 m/s; rows linearised at the trial
 end (contact's form) 6.4e-2 at 0.05 m/s; the smooth step iterated to convergence diverges at the snatch; rho_inf 0 and 0.2
-blow up as 0.5 does. The class-change start rule is not the cause. A taut-throughout rope stays carried, but NOT within ADR 0017's
-energy oracle (row U37, not met, open for the owner; round 7 ruling 21): when a light node turns within a step the
-smooth class's single linearisation misses the segment's stretch. A swinging taut rope with its axial mode excited (N 8,
-EA 1e6, at its static stretch, 0.5 m/s across and 5 mm/s along, undamped) rises 6.57e-6 J (6.5e-7 of E_0) at 1 ms,
-6.4e-8 J at 0.5 ms, 0 at 0.25 ms, with no secular growth over 10 s (the writer's probe: 2.0e-6 of E_0 in 2 s), against
-the elastic class's 1e-9 of E_0 (about 650 times over) and, with the swing's own omega, the bias-driven class's
-(omega h)^2 of the swing energy (about 5 times over). A taut-to-taut step can commit a large rise before the refusal: N 8,
-EA 1e7 at its static stretch, the bob at 2 m/s across, commits +0.18 to +0.24 J (1.5 to 2.0 percent of E_0) on step 0 with
-every segment taut at both ends, and step 1 then ends the run (taut to slack). The refusal fences the rise only once a
-segment goes slack. Iterating the smooth class removes the rise (the writer's probe). Snap and
+blow up as 0.5 does. The class-change start rule is not the cause. A taut-throughout rope stays carried; before brief
+M5-E17 it was NOT within ADR 0017's energy oracle (row U37; round 7 ruling 21): when a light node turns within a step
+the smooth class's single linearisation misses the segment's stretch. Iterated smooth step (brief M5-E17, ruling 21's
+default; derivation above the iteration in `GeneralizedAlpha::step`): on a step whose start has a rope segment in the
+smooth class (the provider's `smooth_iteration()` names the ropes), the smooth step (pass 0) is solved to convergence:
+each iteration evaluates the smooth forces and their stiffness and damping at the trial end (q_k, v_k) with the start's
+classes kept (`evaluate_tangent`), forms the residual's expansion about the trial end, (1 - alpha_f)(M_k a_n - (f - c)_k
+- K_k (Delta_k - Delta_p) - D_k (v_k - v_p)) + alpha_f (M_n a_n - (f - c)_n + J_n^T lambda_n), and solves S_k = (1 -
+alpha_m) M_n + (1 - alpha_f)(gamma h D_k + beta h^2 K_k) with the predictor's bilateral rows for the whole da from the
+predictor (Newton's method; a fixed point is the step's exact residual at its own end, so the stretch of a turning node
+is the law's). Converged when max abs(da_{k+1} - da_k) <= 1e-8 s_a (`smooth_iteration_tolerance`), s_a the trial end's acceleration scale max(max abs(a_{k+1}), max_i abs(f_i) / M_ii) (max abs(a) alone falls to round-off on a rope at rest in its static shape, E13's wind reference); Newton is quadratic, so the iterate after a change within the test is converged to round-off. da's round-off floor follows the segments' own forces, which cancel at a node and so are not in s_a (2e-11 of max abs(a) on U37's chain at 1 ms, higher at smaller h, where S falls; above 1e-10 s_a at 0.25 ms): below 1e-6 s_a (`smooth_iteration_gate`) a change that does not halve the previous one is that floor and is accepted (ENG-054's stagnation rule); the cap is the provider's iteration cap (`unilateral_pass_cap()`, 50), at which the run ends with
+`InvalidConfigError` naming the ropes, the iterations and the last change (invariant 7, never a silent accept);
+`StepHealth::smooth_iterations` counts the iterations. The class (taut or slack) is not iterated: a segment whose end
+state differs from its start still ends the run (the refusal above). With the start's K and D (a chord) the iteration
+diverges at the snatch: a light node's transverse stiffness T / d rises about a hundredfold within the step (the bottom
+segment's 1.6e-5 m geometric stretch at EA 1e7 adds about 1280 N), so the chord's contraction exceeds 1; the earlier
+probe's "iterated to convergence diverges at the snatch" was that chord. The unilateral passes after pass 0 keep their
+rule (linearised at the predictor with the start's K and D, the corrector); a step with no smooth rope segment is
+unchanged bit for bit. Measured (brief M5-E17) on U37's chain: A swinging taut rope with its axial mode excited (N 8,
+EA 1e6, at its static stretch, 0.5 m/s across and 5 mm/s along, undamped) rose 6.57e-6 J (6.5e-7 of E_0) at 1 ms,
+6.4e-8 J at 0.5 ms, 0 at 0.25 ms before the iteration (about 650 times the elastic class's 1e-9 of E_0); with it the
+energy never rises above E_0 over 2 s at 1, 0.5 and 0.25 ms (largest E - E_0 printed by the test, at most 0), at most
+4 iterations a step (3 per step on average at 1 ms). A taut-to-taut step committed a large rise before the refusal: N 8,
+EA 1e7 at its static stretch, the bob at 2 m/s across, committed +0.18 to +0.24 J (1.5 to 2.0 percent of E_0) on step 0
+with every segment taut at both ends, and step 1 then ended the run (taut to slack). With the iteration step 0
+converges in 10 iterations and loses 3.5e-4 J (2.9e-5 of E_0, no rise), step 1 keeps the run within the row, and step
+2 ends it by name (rope 0 segment 0, taut to slack): the refusal still fences the transition. Snap and
 rest-length change are mid-run changes: a and lambda carried; a snapped last segment is neither smooth nor refused, and
 the remnant's recoil from taut to slack is a class change (U26).
 
@@ -414,7 +431,7 @@ in `test_generalized_alpha_carried.cpp`; proposed, T4, owner confirms at the gat
 | U34 | Carried D1: E16's rigs (steel bar 1 m, 8 segments, 1 kg carriage, critical node damping), cantilever with the carriage at 0.5 L, pinned-pinned at 0.25 L, settled (40 beta / h steps) on both tiers | the member's coordinates on the tier within 1e-12 of the default tier's largest (static equilibrium does not depend on the integrator) | cantilever 7.5e-17, pinned-pinned 2.4e-15 (brief M4-E12b2-fix: E12b2 swapped the two) |
 | U35 | Carried D2: the gate's pinned-pinned rig (node damping 0.1 of critical), settled at L / 4, the carriage coasting at 0.25 m/s for 1 s; midspan height every millisecond | the tier at 1 ms nearer the default tier's quarter-step history than the default tier at 1 ms is (max abs(y_tier,h - y_{h/4}) <= max abs(y_h - y_{h/4}) = (3 / 4) e_h, met when the tier's error is below e_h / 2); the tier's error against its h / 8 history falling by at least 3.5 per halving from 1 ms (second order reads 4.2 and 5 against that reference) | default tier's own error at 1 ms 1.50e-6 m ((4 / 3) of 1.127e-6); tier against the quarter step 3.86e-7 m; tier errors 2.04e-8, 4.88e-9, 9.80e-10 m (ratios 4.17, 4.98) |
 | U36 | Carried D3 (brief M4-E12b2-fix): the gate's pinned-pinned bar undamped, a 20 kg carriage statically settled at 0.32 m, the member in its loaded first mode (omega_1 22.49 rad/s from the eigenproblem on the loop's null space) with kinetic energy E_s 0.1 J, the carriage at 0.25 m/s for 0.2 s (inside one lever interval); h 1, 0.5, 0.25 ms; the `carried_momentum` seam off at 1 ms | the model's balance R = E - E_0 - integral of (Q . v + (1/2) v^T B' v - v^T B'_s v) (trapezoids; Part D's derivation) within ADR 0017's bias-driven bound (omega_1 h)^2 E_s at 1 ms; with the seam off R at least 100 bounds (the form absent, or flipped, is seen); the brief's 3.5 per halving and its sizing of the form's work at 100 bounds are not met (open) | R 3.06e-5, 1.81e-5, 8.71e-6 J (ratios 1.69, 2.07) against bounds 5.06e-5, 1.27e-5, 3.16e-6 J; the form's work 4.00e-3 J (79 bounds); seam off 8.57e-3 J (169 bounds); the brief's form (no B'_nodes) 2.9e-4 and 2.7e-4 J at 1 and 0.5 ms |
-| U37 | Energy of a taut-throughout rope on the tier when its axial mode is excited during a swing (the re-review's probe and the EA 1e7 step-0 case above) | ADR 0017's elastic class: rise at most 1e-9 of E_0 | elastic class | NOT MET, open for the owner (round 7 ruling 21): 6.5e-7 of E_0 at 1 ms (6.4e-9 at 0.5 ms, 0 at 0.25 ms); a committed taut-to-taut step of +1.5 to +2.0 percent of E_0 before the refusal; no test pins it |
+| U37 | Energy of a taut-throughout rope on the tier when its axial mode is excited during a swing (N 8, EA 1e6, at its static length, 0.5 m/s across and 5 mm/s along, undamped, 2 s; and the EA 1e7 case at 2 m/s across, the snatch), with the smooth step iterated (brief M5-E17, round 7 ruling 21's default) | ADR 0017's elastic class: E - E_0 at most 1e-9 of E_0 at every step at 1 ms (0.5 and 0.25 ms printed); the snatch case's step 0 converges and every step until the run ends by name (a class change or the iteration cap, naming rope 0) within the same bound | elastic class | MET (brief M5-E17): largest E - E_0 at most 0 at 1, 0.5 and 0.25 ms (before: 6.5e-7, 6.4e-9 and 0 of E_0); snatch: step 0 -2.9e-5 of E_0 in 10 iterations (before +1.5 to +2.0 percent), the run ended at step 2 (rope 0 segment 0, taut to slack); `core/engine/tests/test_generalized_alpha_elements.cpp` "tier rope U37" |
 
 ## Step cost (brief M4-P2b; measurements, no requirement)
 

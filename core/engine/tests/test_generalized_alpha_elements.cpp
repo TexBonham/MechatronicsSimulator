@@ -4,6 +4,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <memory>
 #include <numbers>
@@ -482,6 +483,104 @@ TEST_CASE("tier rope B5: a rope case twice is bit-identical", "[ENG-047][ENG-055
     CHECK(first.cause == second.cause);
     CHECK(first.state.q == second.state.q);
     CHECK(first.state.v == second.state.v);
+}
+
+// ===== U37: a taut-throughout rope within the elastic class =================
+
+namespace {
+
+// U37's chain (docs/spec/eng.md, Second-order tier, Elements of brief M4-E12b2): rope_drop's 1 kg load under 1 m of
+// rope (N 8, 0.01 kg/m, undamped) at its static length L = 1 + g (M + m_r / 2) / EA (the mean tension's stretch,
+// rope_pendulum's form; the nodes evenly spaced along it, so the axial mode starts a little excited), the load at (vx,
+// 0, vz). Stepped on the tier at the step given for `steps`; the run ends at the first error.
+struct U37Run {
+    int completed = 0;
+    std::string cause;
+    double e0 = 0.0;
+    double rise = -std::numeric_limits<double>::infinity();
+    double first_rise = 0.0;
+    int iterations = 0;
+    int most_iterations = 0;
+};
+
+U37Run run_u37(double axial, double step, double vx, double vz, int steps) {
+    const double x = std::sqrt(axial) * h;
+    const double stretch = g * (1.0 + 0.5 * 0.01) / axial;
+    const MultibodyModel model = rope_drop(Rope::default_segments, x, -stretch);
+    MultibodyProvider provider(model);
+    const std::unique_ptr<Integrator> tier = make_integrator(tier_config(step), provider);
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    const Eigen::Index load = provider.velocity_offset(model.ropes[0].to_body);
+    state.v[load] = vx;
+    state.v[load + 2] = vz;
+    const std::vector<double> rest{1.0};
+    U37Run run;
+    run.e0 = rope_energy(provider, state, rest);
+    for (int n = 0; n < steps; ++n) {
+        try {
+            const StepHealth health = provider.step(*tier, state);
+            run.iterations += health.smooth_iterations;
+            run.most_iterations = std::max(run.most_iterations, health.smooth_iterations);
+        } catch (const InvalidConfigError& error) {
+            run.cause = error.cause();
+            return run;
+        }
+        REQUIRE(state.q.allFinite());
+        const double rise = rope_energy(provider, state, rest) - run.e0;
+        run.rise = std::max(run.rise, rise);
+        if (n == 0) {
+            run.first_rise = rise;
+        }
+        ++run.completed;
+    }
+    return run;
+}
+
+}  // namespace
+
+TEST_CASE("tier rope U37: a taut swinging rope with its axial mode excited stays within the elastic class",
+          "[ENG-047][ENG-055]") {
+    // ENG-055 U37 (round 7 ruling 21's default, brief M5-E17): N 8, EA 1e6, at its static stretch, 0.5 m/s across
+    // and 5 mm/s along, undamped, 2 s. The rope's segments stay taut throughout, so the tier carries the run and the
+    // elastic class applies: the energy T + V_g + sum (EA / l)(d - l)^2 / 2 never rises above E_0 by more than 1e-9 of
+    // E_0 (ADR 0017's elastic class; the tier's high-frequency radius 0.5 only removes energy from the axial mode).
+    // Before the iteration: 6.5e-7 of E_0 at 1 ms (the smooth class's one linearisation missed the stretch of a node
+    // turning within the step, |Delta_perp|^2 / (2 d)). Asserted at 1 ms (the row); 0.5 and 0.25 ms printed.
+    for (const double step : {1e-3, 5e-4, 2.5e-4}) {
+        const int steps = static_cast<int>(std::lround(2.0 / step));
+        const U37Run run = run_u37(1e6, step, 0.5, 0.005, steps);
+        std::printf("U37 h %.2e s: %d of %d steps, largest E - E_0 %.3e J = %.3e of E_0 (E_0 %.6f J; bound 1e-9), "
+                    "smooth iterations %d (most in a step %d); error: '%s'\n",
+                    step, run.completed, steps, run.rise, run.rise / run.e0, run.e0, run.iterations,
+                    run.most_iterations, run.cause.c_str());
+        CAPTURE(step, run.cause);
+        REQUIRE(run.completed == steps);
+        CHECK(run.iterations > 0);
+        if (step == 1e-3) {
+            CHECK(run.rise <= 1e-9 * run.e0);
+        }
+    }
+}
+
+TEST_CASE("tier rope U37 snatch: the EA 1e7 step-0 case stays within the row and ends by name",
+          "[ENG-047][ENG-055]") {
+    // ENG-055 U37's second case: N 8, EA 1e7 at its static stretch, the load at 2 m/s across. Before the iteration
+    // step 0 committed +0.18 to +0.24 J (1.5 to 2.0 percent of E_0) with every segment taut at both ends and step 1
+    // ended the run (taut to slack). With the iterated smooth step, step 0 converges (no divergence) and its rise is
+    // within the row's 1e-9 of E_0; every later step either keeps the run within it or ends it with
+    // InvalidConfigError naming rope 0 (a class change or the iteration cap), never a non-finite state.
+    const U37Run run = run_u37(1e7, h, 2.0, 0.0, 200);
+    std::printf("U37 snatch EA 1e7, 2 m/s: %d steps before the end, step 0 E - E_0 %.3e J = %.3e of E_0, largest "
+                "%.3e of E_0 (largest E - E_0), smooth iterations %d (most in a step %d); ended: %s\n",
+                run.completed, run.first_rise, run.first_rise / run.e0, run.rise / run.e0, run.iterations,
+                run.most_iterations, run.cause.c_str());
+    CAPTURE(run.cause);
+    REQUIRE(run.completed >= 1);
+    CHECK(run.first_rise <= 1e-9 * run.e0);
+    CHECK(run.rise <= 1e-9 * run.e0);
+    if (run.completed < 200) {
+        CHECK(run.cause.find("rope 0") != std::string::npos);
+    }
 }
 
 // ===== Oracle 8: the default tier's bit identity ===========================

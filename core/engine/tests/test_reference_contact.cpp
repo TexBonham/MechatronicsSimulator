@@ -5,15 +5,18 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <vector>
 
 #include "contact_helpers.hpp"
 #include "mechsim/engine/collision.hpp"
 #include "mechsim/engine/contact.hpp"
+#include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/integrator.hpp"
 #include "mechsim/engine/state.hpp"
+#include "mechsim/engine/transmission.hpp"
 
 using namespace mechsim::engine;
 using namespace mechsim::engine::test;
@@ -370,4 +373,98 @@ TEST_CASE("a box on a 10 degree incline holds at mu 0.5 and slides at mu 0.1", "
     const double measured = (second.speed - first.speed) / 0.3;
     std::printf("incline mu 0.1: target %.6f m/s^2, measured %.6f m/s^2\n", expected, measured);
     CHECK(std::abs(measured - expected) <= 0.01 * expected);
+}
+
+// ===== Effective mass for the contact activation line (PHY-039 (6), brief M5-E17) =====
+
+TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a belt-driven carriage",
+          "[PHY-039][reference]") {
+    // m_eff = 1 / lambda_max(J W J^T) (round 7 ruling 30). Derivations:
+    // (1) a free body at its com: J v = R v_c, so J H^-1 J^T = I / m and m_eff = m along every direction; at a point r
+    //     off the com of a solid sphere (I_c = (2/5) m R^2 I) the rotation adds [r]x^T I_c^-1 [r]x, whose largest
+    //     eigenvalue is r^2 / I_c (directions normal to r): m_eff = 1 / (1 / m + r^2 / I_c).
+    // (2) a bob of mass m (inertia I_c about its com) at distance L below a revolute pivot: the com moves only along the
+    //     tangent, J = L t, J H^-1 J^T = (L^2 / I_pivot) t t^T with I_pivot = I_c + m L^2, so lambda_max picks the
+    //     tangent (the rod's direction has eigenvalue 0, m_eff infinite there): m_eff = I_pivot / L^2.
+    // (3) a carriage of mass m on a prismatic joint driven through a belt of radius r by a shaft of inertia J: held at
+    //     the belt's ratio, v_out = r omega, the kinetic energy (m + J / r^2) v_out^2 / 2: m_eff = m + J / r^2 along
+    //     the belt; the point on the shaft's axis cannot move, m_eff infinite.
+    // Asserted to 1e-12 relative (one LLT, one 3 x 3 eigenproblem: round-off).
+    using mechsim::engine::test::free_body;
+    using mechsim::engine::test::solid_sphere_inertia;
+    const double m = 2.5;
+    const double radius = 0.1;
+    MultibodyModel free_model;
+    free_model.bodies.push_back(free_body("ball", m, solid_sphere_inertia(m, radius)));
+    free_model.bodies[0].joint.position = Eigen::Vector3d(0.3, -0.2, 1.0);
+    MultibodyProvider free_provider(free_model);
+    const Eigen::VectorXd free_q = free_provider.neutral_positions();
+    const double at_com = free_provider.effective_mass(free_q, 0, Eigen::Vector3d::Zero());
+    const Eigen::Vector3d offset(0.0, 0.06, 0.08);
+    const double off_com = free_provider.effective_mass(free_q, 0, offset);
+    const double inertia_c = 0.4 * m * radius * radius;
+    const double off_target = 1.0 / ((1.0 / m) + (offset.squaredNorm() / inertia_c));
+    std::printf("m_eff free body: at the com %.15g kg (target %.15g), 0.1 m off %.15g kg (target %.15g)\n", at_com, m,
+                off_com, off_target);
+    CHECK(std::abs(at_com - m) <= 1e-12 * m);
+    CHECK(std::abs(off_com - off_target) <= 1e-12 * off_target);
+
+    const double length = 0.8;
+    const double bob = 1.5;
+    const double bob_inertia = 0.01;
+    MultibodyModel pendulum;
+    Body arm;
+    arm.name = "bob";
+    arm.joint.type = JointType::Revolute;
+    arm.joint.axis = Eigen::Vector3d::UnitY();
+    arm.mass = bob;
+    arm.com = Eigen::Vector3d(0.0, 0.0, -length);
+    arm.inertia = bob_inertia * Eigen::Matrix3d::Identity();
+    pendulum.bodies.push_back(arm);
+    MultibodyProvider pendulum_provider(pendulum);
+    const double tangent = pendulum_provider.effective_mass(pendulum_provider.neutral_positions(), 0, arm.com);
+    const double tangent_target = (bob_inertia + (bob * length * length)) / (length * length);
+    std::printf("m_eff pendulum bob: %.15g kg (target I_pivot / L^2 %.15g)\n", tangent, tangent_target);
+    CHECK(std::abs(tangent - tangent_target) <= 1e-12 * tangent_target);
+
+    const double carriage_mass = 1.2;
+    const double shaft_inertia = 3e-5;
+    const double pulley = 0.0127;
+    MultibodyModel belt;
+    Body shaft;
+    shaft.name = "shaft";
+    shaft.joint.type = JointType::Revolute;
+    shaft.joint.axis = Eigen::Vector3d::UnitZ();
+    shaft.mass = 0.3;
+    shaft.inertia = shaft_inertia * Eigen::Matrix3d::Identity();
+    belt.bodies.push_back(shaft);
+    Body carriage;
+    carriage.name = "carriage";
+    carriage.joint.type = JointType::Prismatic;
+    carriage.joint.axis = Eigen::Vector3d::UnitX();
+    carriage.mass = carriage_mass;
+    belt.bodies.push_back(carriage);
+    Transmission drive;
+    drive.input_body = 0;
+    drive.output_body = 1;
+    drive.ratio = pulley;
+    belt.transmissions.push_back(drive);
+    MultibodyProvider belt_provider(belt);
+    const Eigen::VectorXd belt_q = belt_provider.neutral_positions();
+    const double reflected = belt_provider.effective_mass(belt_q, 1, Eigen::Vector3d::Zero());
+    const double reflected_target = carriage_mass + (shaft_inertia / (pulley * pulley));
+    const double on_axis = belt_provider.effective_mass(belt_q, 0, Eigen::Vector3d::Zero());
+    std::printf("m_eff belt-driven carriage: %.15g kg (target m + J / r^2 %.15g; own mass %.15g); shaft axis %g\n",
+                reflected, reflected_target, carriage_mass, on_axis);
+    CHECK(std::abs(reflected - reflected_target) <= 1e-12 * reflected_target);
+    CHECK(std::isinf(on_axis));
+
+    MultibodyModel unheld = belt;
+    unheld.transmissions.clear();
+    MultibodyProvider unheld_provider(unheld);
+    const double own = unheld_provider.effective_mass(unheld_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
+    CHECK(std::abs(own - carriage_mass) <= 1e-12 * carriage_mass);
+    CHECK_THROWS_AS(belt_provider.effective_mass(belt_q, 2, Eigen::Vector3d::Zero()), InvalidModelError);
+    CHECK_THROWS_AS(belt_provider.effective_mass(Eigen::VectorXd::Zero(1), 1, Eigen::Vector3d::Zero()),
+                    InvalidModelError);
 }

@@ -16,6 +16,15 @@ namespace mechsim::engine {
 
 namespace {
 
+// Brief M5-E17 (ENG-055 U37): the iterated smooth step's convergence test, the change of da against the trial end's
+// acceleration scale, the larger of max |a| and max |f_i| / M_ii (max |a| alone falls to round-off on a rope at rest in
+// its static shape). Newton is quadratic, so the iterate after a change within the test is converged to round-off.
+// da's round-off floor follows the segments' own forces, which cancel at a node and so are not in the scale (measured
+// 2e-11 of max |a| on U37's chain at 1 ms, higher at smaller h where S falls): below the gate, a change that no longer
+// halves is that floor and is accepted (the static start's stagnation rule, ENG-054).
+constexpr double smooth_iteration_tolerance = 1e-8;
+constexpr double smooth_iteration_gate = 1e-6;
+
 void require_square(const Eigen::MatrixXd& m, Eigen::Index n, double t, const std::string& name) {
     if (m.rows() != n || m.cols() != n) {
         throw InvalidModelError(t, name + " is not nv x nv");
@@ -527,6 +536,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     int two_cycles = 0;
     int corrected_passes = 0;
     int class_changes = 0;
+    int smooth_iterations = 0;
     Eigen::LLT<Eigen::MatrixXd> mass_llt;
     if (nv == 0) {
         q_new = provider.integrate_positions(state.q, v_new, h);
@@ -668,13 +678,93 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
         a_new = a_n + da;
         lambda_new = solved.multipliers;
         keys_new = rows_p.keys;
+        // Brief M5-E17 (ENG-055 U37, round 7 ruling 21): for a provider that names an iterated smooth force (a rope
+        // segment smooth at the start), the smooth step is solved to convergence. Each iteration evaluates the forces
+        // at the trial end (q_k, v_k), takes their expansion about it (the corrector's form, integrator.hpp, Bias at
+        // the coupled end state) and solves S at the trial end with the predictor's rows again for the whole da from
+        // the predictor: a fixed point is the step's exact residual at its own end, so a node turning within the step
+        // stretches its segment by the law, not by the start's tangent. The provider's tangent at the trial end
+        // (evaluate_tangent) makes it Newton's method: with the start's K and D (a chord) a light node's transverse
+        // stiffness T / d, which a snatch raises a hundredfold within the step, is missed and the chord diverges.
+        // Converged when the change of da is at most smooth_iteration_tolerance of the trial end's acceleration scale;
+        // at the provider's cap the run ends naming the owners (invariant 7).
+        Eigen::VectorXd da_k = da;
+        const std::string iterated = provider.smooth_iteration();
+        if (!iterated.empty()) {
+            Eigen::VectorXd displacement_k = displacement;
+            int iterations = 0;
+            double previous_change = std::numeric_limits<double>::infinity();
+            for (;;) {
+                Eigen::MatrixXd frame_k;
+                Eigen::VectorXd rate_k;
+                Eigen::VectorXd body_k = v_new;
+                if (framed) {
+                    provider.step_frame(state.q, q_new, v_new, frame_k, rate_k);
+                    body_k = frame_k.transpose() * v_new;
+                }
+                provider.evaluate_tangent(t, q_new, body_k, corrector_);
+                const bool tangent = corrector_.stiffness.size() > 0;
+                check_terms(corrector_, nv, t, tangent);
+                if (!tangent) {
+                    corrector_.stiffness = terms_.stiffness;
+                    corrector_.damping = terms_.damping;
+                }
+                Eigen::MatrixXd mass_k = corrector_.mass.selfadjointView<Eigen::Lower>();
+                const double force_scale =
+                    (corrector_.force.array() / mass_k.diagonal().array()).cwiseAbs().maxCoeff();
+                Eigen::VectorXd net_k = corrector_.force - corrector_.bias;
+                if (framed) {
+                    net_k = frame_k * (net_k + mass_k * rate_k);
+                    mass_k = frame_k * mass_k * frame_k.transpose();
+                }
+                const Eigen::VectorXd residual_k =
+                    (1.0 - p.alpha_f) * (mass_k * a_n - net_k - corrector_.stiffness * (displacement_k - predicted) -
+                                         corrector_.damping * (v_new - v_p)) +
+                    p.alpha_f * (mass * a_n - net + rows_n.jacobian.transpose() * lambda_n);
+                const Eigen::MatrixXd system_k =
+                    (1.0 - p.alpha_m) * mass +
+                    (1.0 - p.alpha_f) * (p.gamma * h * corrector_.damping + p.beta * h * h * corrector_.stiffness);
+                const SaddleSolution next =
+                    solve_saddle(Eigen::PartialPivLU<Eigen::MatrixXd>(system_k), rows_p.jacobian, 1.0 - p.alpha_f,
+                                 -residual_k, -rows_p.residual / position_gain);
+                require_finite(next.primal, t, "iterated acceleration increment da");
+                require_finite(next.multipliers, t, "iterated multipliers lambda");
+                ++iterations;
+                const double change = (next.primal - da_k).cwiseAbs().maxCoeff();
+                da_k = next.primal;
+                displacement_k = predicted + (p.beta * h * h) * da_k;
+                q_new = provider.integrate_positions(q_p, (p.beta * h) * da_k, h);
+                require_size(q_new, nq, t, "integrated q");
+                provider.step_frame_positions(state.q, displacement_k, q_new);
+                v_new = v_p + (p.gamma * h) * da_k;
+                a_new = a_n + da_k;
+                lambda_new = next.multipliers;
+                const double scale = std::max(a_new.cwiseAbs().maxCoeff(), force_scale);
+                if (change <= smooth_iteration_tolerance * scale) {
+                    break;
+                }
+                if (change <= smooth_iteration_gate * scale && change > 0.5 * previous_change) {
+                    break;
+                }
+                previous_change = change;
+                if (iterations >= provider.unilateral_pass_cap()) {
+                    throw InvalidConfigError(t, iterated + ": the second-order tier's smooth step did not converge within " +
+                                                    std::to_string(iterations) +
+                                                    " iterations (change of da " + std::to_string(change) +
+                                                    " against the acceleration scale " + std::to_string(scale) +
+                                                    "; ENG-055 U37: such ropes run on the default tier)");
+                }
+            }
+            displacement = displacement_k;
+            smooth_iterations = iterations;
+        }
         Solution smooth;
         smooth.q = q_new;
         smooth.v = v_new;
         smooth.a = a_new;
         smooth.multipliers = lambda_new;
         smooth.impulse = Eigen::VectorXd::Zero(0);
-        smooth.increment = (p.beta * h) * da;
+        smooth.increment = (p.beta * h) * da_k;
 
         // Brief M4-E12b, the active set (ADR 0017, Unilateral elements; ENG-047's rule): the smooth step above is
         // pass 0 with no row. Each pass reads the candidates at the start and at the current end state; a one-sided
@@ -932,6 +1022,7 @@ StepHealth GeneralizedAlpha::step(const DynamicsProvider& provider, State& state
     health.unilateral_two_cycles = two_cycles;
     health.unilateral_corrected_passes = corrected_passes;
     health.class_changes = class_changes;
+    health.smooth_iterations = smooth_iterations;
     return health;
 }
 

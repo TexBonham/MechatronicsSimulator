@@ -322,6 +322,12 @@ public:
         add_extras(q, terms, true);
     }
 
+    void evaluate_tangent(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                          eng::DynamicsTerms& terms) const override {
+        inner_.evaluate_tangent(t, q, v, terms);
+        add_extras(q, terms, true);
+    }
+
     void bilateral_rows(double t, const Eigen::VectorXd& q, eng::BilateralRows& rows) const override {
         inner_.bilateral_rows(t, q, rows);
     }
@@ -361,6 +367,7 @@ public:
     [[nodiscard]] bool smooth_class_changed(const eng::State& start) const override {
         return inner_.smooth_class_changed(start);
     }
+    [[nodiscard]] std::string smooth_iteration() const override { return inner_.smooth_iteration(); }
 
     [[nodiscard]] bool static_start_applied(const eng::State& state) const override {
         return inner_.static_start_applied(state);
@@ -658,6 +665,7 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     carried_record_->members.clear();
     e->carried = carried_record_;
     *static_start_record_ = StaticStartRecord{};
+    *contact_record_ = ContactActivationRecord{};
     e->static_start = static_start_record_;
     *tier_record_ = TierRecord{};
     e->tier = tier_record_;
@@ -877,6 +885,7 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
 
         e->provider = std::make_unique<eng::MultibodyProvider>(model, config);
         eng::MultibodyProvider& provider = *e->provider;
+        std::vector<eng::Geometry> shapes;
 
         if (!doc.at("contact").is_null()) {
             const json::Value& c = doc.at("contact");
@@ -913,6 +922,11 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                 geometry.material = g.at("material").string("geometry material");
                 contacts.geometries.push_back(std::move(geometry));
             }
+            contact_record_->stiffness = contacts.default_parameters.stiffness;
+            for (const eng::MaterialPair& pair : contacts.pairs) {
+                contact_record_->stiffness = std::max(contact_record_->stiffness, pair.parameters.stiffness);
+            }
+            shapes = contacts.geometries;
             provider.set_contact_model(std::move(contacts));
         }
 
@@ -1063,6 +1077,22 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         e->state.q = q;
         e->state.v = Eigen::VectorXd::Zero(provider.velocity_size());
         e->state.t = 0.0;
+        contact_record_->h = e->h;
+        for (std::size_t b = 0; b < e->neutral_bodies; ++b) {
+            bool shaped = false;
+            double lowest = std::numeric_limits<double>::infinity();
+            for (const eng::Geometry& shape : shapes) {
+                if (shape.body != index_of(b)) {
+                    continue;
+                }
+                shaped = true;
+                lowest = std::min(lowest, provider.effective_mass(q, index_of(b), shape.position));
+            }
+            if (shaped) {
+                contact_record_->bodies.push_back(
+                    ContactMass{static_cast<std::int64_t>(b), model.bodies[b].mass, lowest});
+            }
+        }
         if (e->on_tier) {
             e->tier->gravity_omega = provider.gravity_mode_frequency(q);
             const double x_b = e->tier->gravity_omega * e->h;
@@ -1662,6 +1692,10 @@ std::vector<DrivenSchemeDecay> NativeAdapter::driven_scheme_decay() const {
 std::shared_ptr<const DrivenSchemeDecayRecord> NativeAdapter::scheme_decay_record() const { return decay_record_; }
 
 std::shared_ptr<const StaticStartRecord> NativeAdapter::static_start_record() const { return static_start_record_; }
+
+std::shared_ptr<const ContactActivationRecord> NativeAdapter::contact_activation_record() const {
+    return contact_record_;
+}
 
 std::shared_ptr<const TierRecord> NativeAdapter::tier_record() const {
     return tier_record_;

@@ -112,6 +112,14 @@ public:
         terms.damping.resize(0, 0);
     }
 
+    // Brief M5-E17 (ENG-055 U37): evaluate_forces with the smooth forces' stiffness and damping at (q, v), the step's
+    // start classes kept, for the tier's iterated smooth step (Newton). Default: evaluate_forces (K and D empty: the
+    // iteration keeps the start's).
+    virtual void evaluate_tangent(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
+                                  DynamicsTerms& terms) const {
+        evaluate_forces(t, q, v, terms);
+    }
+
     // The bilateral rows at q: d(residual)/dt = jacobian v; keys identify a row across steps and model changes.
     virtual void bilateral_rows(double /*t*/, const Eigen::VectorXd& /*q*/, BilateralRows& rows) const {
         rows.jacobian.resize(0, velocity_size());
@@ -169,6 +177,11 @@ public:
     // Brief M4-E12b2: true when an element's class (smooth or a unilateral row) at this step's start differs from
     // the class it had in the previous step's last solve; the tier then takes the start rule's a. Default: never.
     [[nodiscard]] virtual bool smooth_class_changed(const State& /*start*/) const { return false; }
+
+    // Brief M5-E17 (ENG-055 U37, round 7 ruling 21): the owners of a smooth force the tier iterates within the step,
+    // named for the error at the iteration cap ("rope 0, rope 2"), read after evaluate_smooth at the step's start;
+    // empty: the smooth step is solved once. Default: none.
+    [[nodiscard]] virtual std::string smooth_iteration() const { return {}; }
 
     // True when state is the static equilibrium the provider's static start produced (ENG-054); the tier then
     // starts from the smooth balance a_0 = M^-1 (f - c) instead of the filtered start.

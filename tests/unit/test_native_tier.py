@@ -27,6 +27,7 @@ from mechsim.physics.native.translate import (
     SNATCH_LIMIT,
     TIER_RESOLUTION,
     Scheme,
+    contact_activation_lines,
     driven_mode_lines,
     tier_bias_bound,
     tier_bias_loss,
@@ -583,7 +584,8 @@ def test_the_build_lines_state_the_tier_for_smooth_modes_and_ropes() -> None:
     (swing,) = [line for line in report if line.startswith("rope 'line': lumped")]
     assert tier_mode_text(x, 0.5) in swing
     (finding,) = [line for line in report if line.startswith("rope 'line' on the second-order tier")]
-    assert "6.5e-7 of E_0" in finding
+    assert "iterated to convergence" in finding
+    assert "ENG-055 U37" in finding
     default = translate(model, step=1e-3).report
     assert not [line for line in default if "second-order tier" in line]
 
@@ -603,23 +605,45 @@ def test_the_snatch_line_is_the_default_tiers_only() -> None:
 
 @pytest.mark.req("PHY-039")
 def test_the_contact_lines_follow_the_tier() -> None:
-    """Default tier: the free load of 1 kg (`free_body`) with a contact shape under K_n 1e5 N/m at 1 ms has K_n h^2 / m
-    = 0.1, not above the limit; at 2 ms it is 0.4, so one activation line names it. On the tier no activation line,
-    one line stating the unilateral elements first order."""
+    """Default tier (round 7 ruling 30, brief M5-E17): the line takes the engine's m_eff from the adapter's record. The
+    free load (`free_body`) carries a sphere at its com, so its m_eff is its engine mass along every direction (the
+    engine's closed form, `core/engine/tests/test_reference_contact.cpp`): its own mass plus the rope's end half-mass,
+    the rope's 0.01 kg/m over its rest length lumped half at each of its N segments' ends (0.5 x 0.01 x 0.25 kg here,
+    as the engine's body mass is recorded); under K_n 1e5 N/m at 1 ms K_n h^2 / m_eff is not above the limit; at 2 ms
+    one activation line names it with its m_eff, and every shaped body is named exactly when its share is above. The
+    slider 'cart' has no shape and is not in the record. On the tier the translation writes no activation line, one line
+    stating the unilateral elements first order."""
     model = _lined_model(True)
     mass = float(model.bodies[-2].mass)
 
-    def activation(step: float, integrator: str) -> list[str]:
-        report = translate(model, step=step, integrator=integrator).report
-        return [line for line in report if "first-order activation" in line]
+    def record(step: float) -> tuple[Any, ...]:
+        document = translate(model, step=step).text
+        adapter = _load(document, round(1.0 / step))
+        values: tuple[Any, ...] = adapter.contact_activation_record().values()
+        return values
 
-    share = 1e5 * 2e-3**2 / mass
+    h, stiffness, bodies = record(2e-3)
+    assert h == pytest.approx(2e-3, rel=1e-15)
+    assert stiffness == 1e5
+    names = [str(model.bodies[int(body)].name) for body, _, _ in bodies]
+    assert "load" in names
+    assert "cart" not in names
+    (_, own, effective) = bodies[names.index("load")]
+    assert own == pytest.approx(mass + 0.5 * 0.01 * 0.25, rel=1e-15)
+    assert abs(effective - own) <= 1e-12 * own
+    share = 1e5 * 2e-3**2 / effective
     assert share > CONTACT_ACTIVATION_LIMIT
-    (line,) = activation(2e-3, "backward_euler")
-    assert f"'load' ({mass:.6g} kg, {share:.3g})" in line
+    (line,) = contact_activation_lines(model, (h, stiffness, bodies))
+    assert f"'load' (m_eff {effective:.6g} kg, own mass {own:.6g} kg, {share:.3g})" in line
+    for name, (_, _, body_effective) in zip(names, bodies, strict=True):
+        flagged = 1e5 * 2e-3**2 / body_effective > CONTACT_ACTIVATION_LIMIT
+        assert (f"'{name}' (m_eff" in line) == flagged
     assert 1e5 * 1e-3**2 / mass <= CONTACT_ACTIVATION_LIMIT
-    assert activation(1e-3, "backward_euler") == []
-    assert activation(2e-3, TIER) == []
+    assert contact_activation_lines(model, record(1e-3)) == []
+    assert contact_activation_lines(model, (2e-3, 1e5, [(len(model.bodies) - 2, mass, math.inf)])) == []
+    for integrator in ("backward_euler", TIER):
+        report = translate(model, step=2e-3, integrator=integrator).report
+        assert [line for line in report if "first-order activation" in line] == []
     tier_report = translate(model, step=2e-3, integrator=TIER).report
     assert len([line for line in tier_report if "unilateral elements, first order" in line]) == 1
 
