@@ -94,7 +94,7 @@ jobs:
       - name: Configure stm32h7
         working-directory: firmware
         run: cmake --preset stm32h7
-      - name: Build stm32h7 (the reference stub, the probe and the gantry images)
+      - name: Build stm32h7 (the reference stub, the probe, the gantry and the arm images)
         working-directory: firmware
         run: cmake --build --preset stm32h7
       - name: Configure debug
