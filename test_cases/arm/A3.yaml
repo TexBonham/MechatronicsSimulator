@@ -2,7 +2,7 @@
 # (0.40, 0.10) m from the shoulder axis; the end point's final position within 1 cm of the target (the case's own
 # criterion, the G3 pattern). Oracle (elbow-up IK, closed form, ACC-048): theta_1 = 0.891231 rad, theta_2 = -1.453863
 # rad, FK (0.400000, 0.100000) m; read by pose:wrist (the displacement from the reference configuration along +x) as
-# (0.40 - 0.55, 0.10) = (-0.15, 0.10) m. Budget at that pose (ACC-048): gear compliance at most 1.15 mm, step 0.079 mm,
+# (0.40 - 0.55, 0.10) = (-0.15, 0.10) m. Budget at that pose (ACC-048): gear compliance at most 1.07 mm, step 0.079 mm,
 # the homing origin below 1.40 mm.
 # Timing (the firmware's limits, arm_config.h): homing from the hanging start ends when the elbow, 2.4 rad from its
 # switch at 0.2 rad/s ramped at 1 rad/s^2, has reached it and the 50 ms brake wait has passed: 2.4 / 0.2 + 0.2 / 1 / 2

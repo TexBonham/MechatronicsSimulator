@@ -6,6 +6,9 @@
 # count), 9 x 2 pi / 2400 / 0.4 = 58.9 ms; both profiles then stop at their deceleration, v / a = 0.4 s for each (the
 # elbow's limits are scaled together); the fault latches when they have stopped, by 16.3 + 0.0589 + 0.4 + 0.001 (the
 # row's stamp) = 16.760 s, and no step follows from 16.761 s, the release outputs low from then (FW-067).
+# The stop at the deceleration limit (ACC-053, brief M5-A2b): the fault latches only once both profiles have stopped,
+# 0.4 s after a trip no earlier than the stick, so no fault before 16.3 + 0.4 - 0.001 (the Q16 ramp may end a tick
+# early) + 0.001 (the stamp) = 16.700 s; a firmware that stopped at once would latch by 16.359 s.
 id: A8
 title: Shoulder encoder stuck mid-move
 design:
@@ -62,6 +65,13 @@ criteria:
     window:
       start: 16.3 s
       end: 16.761 s
+  - name: no_fault_before_the_stop
+    check: event
+    event: fault:encoder_mismatch
+    expect: absent
+    window:
+      start: 0 s
+      end: 16.699 s
   - name: no_step_pulses_shoulder
     check: value
     quantity: signal:shoulder_driver.step

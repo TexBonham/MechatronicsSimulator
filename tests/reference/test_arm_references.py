@@ -30,6 +30,10 @@ M2 = ALUMINIUM * 0.250 * 0.025 * 0.010
 C2 = 0.125
 M_W = ALUMINIUM * 0.020**3
 DESIGN_LOAD = 0.575
+# The case payload's offset (BLD-036, ACC-048): the 0.1 m box hangs below the wrist's reference-configuration origin by
+# the wrist's shape extent (its 0.02 m cube's half diagonal), half the box and the 0.01 m clearance, fixed in the
+# wrist's frame, so perpendicular to link 2.
+D_PAYLOAD = math.sqrt(3.0) * 0.010 + 0.050 + 0.010
 GEAR = default_registry().part("gear_pair_generic_20to1").values
 N = float(GEAR["ratio"])
 ETA = float(GEAR["efficiency"])
@@ -47,13 +51,15 @@ def _detent(part: object) -> float:
 
 
 def _torques(theta_1: float, theta_2: float, payload: float = DESIGN_LOAD) -> tuple[float, float]:
-    """The static joint torques (ACC-048's general form): every mass the links carry about each joint."""
+    """The static joint torques (ACC-048's general form): every mass the links carry about each joint, and the payload's
+    offset, its centre at R(theta_1 + theta_2) (0, -d) from the wrist, m_p g d sin(theta_1 + theta_2) on both."""
     outer = M2 * C2 + (M_W + payload) * L2
+    offset = payload * G * D_PAYLOAD * math.sin(theta_1 + theta_2)
     tau_1 = G * (
         (M1 * C1 + M_E * L1 + (M2 + M_W + payload) * L1) * math.cos(theta_1) + outer * math.cos(theta_1 + theta_2)
     )
     tau_2 = G * outer * math.cos(theta_1 + theta_2)
-    return tau_1, tau_2
+    return tau_1 + offset, tau_2 + offset
 
 
 def _fk(theta_1: float, theta_2: float) -> tuple[float, float]:
@@ -83,16 +89,27 @@ def _hold_window(driver: CoreDriver) -> tuple[float, float]:
 
 def test_arm_oracles_reproduce_the_rows() -> None:
     """The closed forms here are the rows' (ACC-050: tau_1 = 6.9393 N m, tau_2 = 1.6691 N m, tau / n 0.34697 and
-    0.08346 N m, sag 2.117 mm; ACC-048: IK (0.891231, -1.453863) rad; ACC-054: 1.774 kg, 1.513 kg, printed cut to their
-    last digit: 1.77450 kg), recomputed from the design's geometry and the catalog to the rows' printed digits."""
+    0.08346 N m, sag 2.117 mm; ACC-048: IK (0.891231, -1.453863) rad, tau_1 = 4.4913 N m, tau_2 = 1.1792 N m, budget
+    1.07 mm; ACC-054: steady 1.974 kg, the fifth microstep's 0.03647 N m at 8.880 rad/s, tau* 0.76700 N m, reconciled
+    1.835 kg, brake 1.503 kg, stall angle -0.5475 rad at 2.5 kg), recomputed from the design's geometry and the catalog
+    to the rows' printed digits."""
     tau_1, tau_2 = _torques(0.0, 0.0)
     assert (round(tau_1, 4), round(tau_2, 4)) == (6.9393, 1.6691)
     assert (round(tau_1 / N, 5), round(tau_2 / N, 5)) == (0.34697, 0.08346)
     assert round((tau_1 * (L1 + L2) + tau_2 * L2) / K_GEAR * 1e3, 3) == 2.117
     x, y = _fk(0.891231, -1.453863)
     assert (round(x, 6), round(y, 6)) == (0.4, 0.1)
-    assert abs(_stall_bound() - 1.774) < 1e-3
-    assert abs(_brake_bound() - 1.513) < 1e-3
+    target_1, target_2 = _torques(0.891231, -1.453863)
+    assert (round(target_1, 4), round(target_2, 4)) == (4.4913, 1.1792)
+    assert round((target_1 * math.hypot(0.4, 0.1) + target_2 * L2) / K_GEAR * 1e3, 2) == 1.07
+    assert round(_curve(0.4 * N), 5) == 0.80907
+    assert round(_payload_for(_curve(0.4 * N) * N * ETA / G), 3) == 1.974
+    step, omega = _fifth_microstep(_threshold())
+    assert (round(step, 5), round(omega, 3)) == (0.03647, 8.88)
+    assert round(_threshold(), 5) == 0.767
+    assert round(_stall_bound(), 3) == 1.835
+    assert round(_brake_bound(), 3) == 1.503
+    assert round(_stall_angle(2.5, _threshold()), 4) == -0.5475
 
 
 @pytest.mark.req("ACC-050")
@@ -124,7 +141,10 @@ def test_arm_extended_sag_against_the_gear_stiffness(case_runs: CaseRuns) -> Non
     start pose, each shaft placed at n times its joint's start with the gear unstretched), is the static joint torque
     over the gear stiffness, tau_i / k (3.470 and 0.835 mrad; the output-side spring carries the whole static load),
     within the 2 % of ACC-050's window, and the end-point sag it gives, (tau_1 (l_1 + l_2) + tau_2 l_2) / k = 2.117 mm,
-    is the row's figure within the same 2 %."""
+    is the row's figure within the same 2 %. The recorded end point (pose:wrist.y, -2.05 to -2.17 mm) is not held to
+    the 2 %: it carries the homing origin, each joint within the switch resolution of its true origin (ACC-047), which
+    moves the extended end point by up to 0.55 x 1.745e-3 + 0.25 x 1.745e-3 = 1.40 mm; the twists are differences of
+    motor and joint angles, which the origin does not enter."""
     driver = _run(case_runs, "A5")
     start, end = _hold_window(driver)
     twists = []
@@ -165,7 +185,7 @@ def _pose_budget(theta_1: float, theta_2: float) -> float:
 def test_arm_forward_kinematics(case_runs: CaseRuns, case: str, commanded: tuple[float, float]) -> None:
     """The homed pose (A2: the switch angles) and the target pose (A3: ACC-048's IK) at the run's end. The recorded end
     point is the FK of the recorded joint angles (rigid links: equal to 1e-9 m, rounding of 0.55 m in doubles is 1e-16
-    m), and lies within the row's budget of the FK of the commanded angles (`_pose_budget`; at the target 1.15 mm
+    m), and lies within the row's budget of the FK of the commanded angles (`_pose_budget`; at the target 1.07 mm
     compliance, 0.11 mm lag, the microstep and 1.40 mm of homing origin)."""
     driver = _run(case_runs, case)
     _, shoulder = _series(driver, "joint:shoulder.position")
@@ -186,63 +206,130 @@ def test_arm_forward_kinematics(case_runs: CaseRuns, case: str, commanded: tuple
     assert miss <= budget
 
 
-def _pull_out_at_cruise() -> tuple[float, float]:
-    """The NEMA 23's pull-out and viscous torque at the arm's cruise, 0.4 rad/s at the joint, n times at the motor."""
-    curve = SHOULDER_MOTOR.torque_speed_curve
-    assert curve is not None
-    omega = 0.4 * N
-    pull_out = available_torque(tuple((float(point.speed), float(point.torque)) for point in curve), omega)
-    return pull_out, float(SHOULDER_MOTOR.values["viscous_damping"]) * omega
-
-
 def _moment_without_payload() -> float:
     return M1 * C1 + M_E * L1 + M2 * L1 + M_W * L1 + M2 * C2 + M_W * L2
 
 
+def _payload_for(moment: float) -> float:
+    """The payload whose peak gear moment through the lift is `moment` (ACC-054): the gear torque g [A cos theta_1 + B
+    sin theta_1], A = M_0 + m_p (l_1 + l_2), B = m_p d, peaks at g R, R = sqrt(A^2 + B^2); R = `moment` is the
+    quadratic ((l_1 + l_2)^2 + d^2) m_p^2 + 2 M_0 (l_1 + l_2) m_p + M_0^2 - R^2 = 0, its positive root."""
+    a = (L1 + L2) ** 2 + D_PAYLOAD**2
+    b = 2.0 * _moment_without_payload() * (L1 + L2)
+    c = _moment_without_payload() ** 2 - moment**2
+    return (-b + math.sqrt(b * b - 4.0 * a * c)) / (2.0 * a)
+
+
+def _curve(omega: float) -> float:
+    curve = SHOULDER_MOTOR.torque_speed_curve
+    assert curve is not None
+    return available_torque(tuple((float(point.speed), float(point.torque)) for point in curve), omega)
+
+
+def _fifth_microstep(load: float) -> tuple[float, float]:
+    """ACC-054's per-tick drive torque step: at cruise the firmware issues 4.07437 microsteps a tick (FW-066), four at
+    4 mu / h = 7.854 rad/s and a fifth every 13.45 ticks; the fifth raises the detent's lead by pi / 32 of phase from
+    phi_0 (T_h sin phi_0 = load + D_m omega), Delta T = T_h [sin(phi_0 + pi / 32) - sin phi_0], and the implicit step
+    moves the rotor Delta x = Delta T / (J / h^2 + D_m / h + K_t + k / (n^2 eta)), so the drive torque read back rises
+    by Delta T - (K_t + D_m / h) Delta x and the shaft speed to 4 mu / h + Delta x / h. Returns both."""
+    holding = float(SHOULDER_MOTOR.values["holding_torque"])
+    damping = float(SHOULDER_MOTOR.values["viscous_damping"])
+    shaft_mass = STEEL * math.pi * 0.0025**2 * 0.020
+    inertia = float(SHOULDER_MOTOR.values["rotor_inertia"]) + 0.5 * shaft_mass * 0.0025**2
+    tick = 1e-3
+    microstep = 2.0 * math.pi / (200.0 * 16.0)
+    phase = math.asin((load + damping * 0.4 * N) / holding)
+    lead = phase + math.pi * microstep / (2.0 * FULL_STEP)
+    torque_step = holding * (math.sin(lead) - math.sin(phase))
+    tangent = _detent(SHOULDER_MOTOR) * math.cos(lead)
+    rotor = torque_step / (inertia / tick**2 + damping / tick + tangent + K_GEAR / (N * N * ETA))
+    return torque_step - (tangent + damping / tick) * rotor, 4.0 * microstep / tick + rotor / tick
+
+
+def _threshold() -> float:
+    """tau*, the steady shaft load at which the fifth microstep's tick crosses the curve (ACC-054): tau* = T(omega_5) -
+    Delta tau, both evaluated at tau* (a fixed point, iterated from the curve at cruise)."""
+    load = _curve(0.4 * N)
+    for _ in range(6):
+        step, omega = _fifth_microstep(load)
+        load = _curve(omega) - step
+    return load
+
+
 def _stall_bound() -> float:
-    pull_out, viscous = _pull_out_at_cruise()
-    return ((pull_out - viscous) * N * ETA / G - _moment_without_payload()) / (L1 + L2)
+    """Lifting, the shaft carries the gear torque over n eta: g R = tau* n eta."""
+    return _payload_for(_threshold() * N * ETA / G)
 
 
 def _brake_bound() -> float:
-    return (0.6 * N / G - _moment_without_payload()) / (L1 + L2)
+    """At rest, no efficiency credit: g R = T_b n, T_b = 0.6 N m (ruling 12)."""
+    return _payload_for(0.6 * N / G)
+
+
+def _stall_angle(payload: float, load: float) -> float:
+    """theta_s, where the lifting shaft load first reaches `load` (ACC-054): atan2(B, A) - acos(load n eta / (g R))."""
+    along = _moment_without_payload() + payload * (L1 + L2)
+    across = payload * D_PAYLOAD
+    return math.atan2(across, along) - math.acos(load * N * ETA / (G * math.hypot(along, across)))
 
 
 def _faults(driver: CoreDriver) -> list[str]:
     return [event.detail for event in driver.recording().events() if event.kind == "controller_fault"]
 
 
+def _first_stall_angle(driver: CoreDriver) -> float:
+    times, shoulder = _series(driver, "joint:shoulder.position")
+    stalls = [float(event.time) for event in driver.recording().events() if event.kind == "motor_stall"]
+    assert stalls, "no motor_stall event"
+    return float(shoulder[int(np.argmin(np.abs(times - stalls[0])))])
+
+
+# One fifth-microstep interval of joint travel: 0.4 rad/s over 1 / (4.07437 - 4) ticks of 1 ms.
+FIFTH_INTERVAL = 0.4 * 1e-3 / (0.4 * 64000.0 / (2.0 * math.pi) * 1e-3 - 4.0)
+
+
+def _bracket_holds() -> None:
+    """The static oracle held to ACC-050's 2 % on the demand keeps the bound inside [1.784, 1.885] kg, inside the
+    bracket 1.74 kg and 1.93 kg (5 % each side of 1.835 kg); both bounds under the case's 2.5 kg."""
+    assert _payload_for(0.98 * _threshold() * N * ETA / G) > 1.74
+    assert _payload_for(1.02 * _threshold() * N * ETA / G) < 1.93
+    assert _brake_bound() < _stall_bound() < 2.5
+
+
 @pytest.mark.req("ACC-054")
-def test_arm_stall_bounds_against_the_overload_case(case_runs: CaseRuns) -> None:
-    """A9 against ACC-054's bounds, from the catalog: the shoulder stalls lifting through horizontal at cruise above
-    ((T_po - c omega) n eta / g - M_0) / (l_1 + l_2) = 1.774 kg, and its 0.6 N m brake (ruling 12) slips above 1.513 kg.
-    With 2.5 kg, above both, the lift ends in encoder_mismatch with the shoulder below horizontal; with 1.5 kg, below
-    both (15 % under the stall bound), the same lift passes horizontal and ends at 0.6 rad with no fault, within A2's
-    per-joint origin budget of 0.0125 rad (its gear twist there is 4.9 mrad, the origin at most 1.75 mrad). The stall
-    angle the closed form gives at 2.5 kg, cos theta = (T_po - c omega) n eta / (g (M_0 + 2.5 (l_1 + l_2))), is printed
-    beside the run's first stall."""
-    over = _run(case_runs, "A9")
-    under = _run(case_runs, "A9", {"overload_mass": "1.5 kg"})
-    assert _stall_bound() < 2.5
-    assert _brake_bound() < 2.5
-    assert 1.5 < _brake_bound() < _stall_bound()
-    times, shoulder = _series(over, "joint:shoulder.position")
-    stalls = [float(event.time) for event in over.recording().events() if event.kind == "motor_stall"]
-    pull_out, viscous = _pull_out_at_cruise()
-    moment = G * (_moment_without_payload() + 2.5 * (L1 + L2))
-    with_eta = -math.acos((pull_out - viscous) * N * ETA / moment)
-    without_eta = -math.acos((pull_out - viscous) * N / moment)
-    at_stall = float(shoulder[int(np.argmin(np.abs(times - stalls[0])))])
+def test_arm_lifts_under_the_stall_bound(case_runs: CaseRuns) -> None:
+    """A9 with 1.74 kg, 5 % under ACC-054's reconciled bound (round 8 ruling 14, the payload's offset counted; the
+    model stalls once the steady shaft load exceeds tau* = 0.76700 N m, above 1.835 kg): the lift passes horizontal and
+    ends at 0.6 rad with no fault, within A2's per-joint origin budget of 0.0125 rad (the gear twist there 5.8 mrad,
+    the motor's lag 0.5 mrad, the origin at most 1.75 mrad)."""
+    _bracket_holds()
+    driver = _run(case_runs, "A9", {"overload_mass": "1.74 kg"})
+    times, shoulder = _series(driver, "joint:shoulder.position")
+    print(f"A9 1.74 kg: faults {_faults(driver)}, final shoulder {shoulder[-1]:.5f} rad")
+    assert _faults(driver) == []
+    assert float(np.max(shoulder[times >= 9.5])) > 0.0
+    assert abs(float(shoulder[-1]) - 0.6) <= 0.0125
+
+
+@pytest.mark.req("ACC-054")
+@pytest.mark.parametrize(("payload", "bindings"), [(1.93, {"overload_mass": "1.93 kg"}), (2.5, None)])
+def test_arm_stalls_over_the_bound(case_runs: CaseRuns, payload: float, bindings: dict[str, str] | None) -> None:
+    """A9 with 1.93 kg (5 % over ACC-054's reconciled 1.835 kg) and with the case's 2.5 kg: the lift ends in
+    encoder_mismatch below horizontal, the first stall at theta_1 in [theta_s(0.98 tau*), theta_s(1.02 tau*) + one
+    fifth-microstep interval]: the static oracle held to ACC-050's 2 % on the demand, and the stall on the first
+    fifth-microstep tick past the crossing."""
+    _bracket_holds()
+    driver = _run(case_runs, "A9", bindings)
+    times, shoulder = _series(driver, "joint:shoulder.position")
+    threshold = _threshold()
+    measured = _first_stall_angle(driver)
+    low = _stall_angle(payload, 0.98 * threshold)
+    high = _stall_angle(payload, 1.02 * threshold) + FIFTH_INTERVAL
     print(
-        f"A9 2.5 kg: faults {_faults(over)}, first stall {stalls[0]:.3f} s at theta_1 {at_stall:.4f} rad; closed form "
-        f"{with_eta:.4f} rad (eta in the demand), {without_eta:.4f} rad (without); bounds stall "
-        f"{_stall_bound():.4f} kg, "
-        f"brake {_brake_bound():.4f} kg"
+        f"A9 {payload} kg: faults {_faults(driver)}; first stall at theta_1 {measured:.4f} rad, closed form "
+        f"{_stall_angle(payload, threshold):.4f} rad, band [{low:.4f}, {high:.4f}]; bounds {_stall_bound():.4f} kg, "
+        f"steady {_payload_for(_curve(0.4 * N) * N * ETA / G):.4f} kg, brake {_brake_bound():.4f} kg"
     )
-    assert "encoder_mismatch" in _faults(over)
+    assert "encoder_mismatch" in _faults(driver)
     assert float(np.max(shoulder[times >= 9.5])) < 0.0
-    times_under, shoulder_under = _series(under, "joint:shoulder.position")
-    print(f"A9 1.5 kg: faults {_faults(under)}, final shoulder {shoulder_under[-1]:.5f} rad")
-    assert _faults(under) == []
-    assert float(np.max(shoulder_under[times_under >= 9.5])) > 0.0
-    assert abs(float(shoulder_under[-1]) - 0.6) <= 0.0125
+    assert low <= measured <= high

@@ -8,7 +8,8 @@
 # the holding torque (LIB-034; 1.26 N m stepperonline_23hs22_2804s, 0.59 N m stepperonline_17hs19_2004s1), so the
 # margin within 2 % x tau_i / n of T_h - tau_i / n (0.91303 within 6.9394e-3 N m, 0.50654 within 1.6692e-3 N m) is the
 # load torque within 2 %; the curve's slope from 0 rpm (-0.0573 N m per rad/s on the NEMA 23) moves it by under 1e-5
-# N m at the creep's 1e-4 rad/s. The acceptance test reads the load torque itself. Timing: the elbow's 2.4 rad is the
+# N m at the creep's 1e-4 rad/s. The reference test (`tests/reference/test_arm_references.py`) reads the load
+# torque itself. Timing: the elbow's 2.4 rad is the
 # longer travel, d / v + v / a = 6.4 s at 0.4 rad/s and 1 rad/s^2 from the command at 13 s (homed by 12.15 s, A3's
 # header) and its tick: arrival by 19.405 s; drift window [19.405, 24.405] s; torque window [29.905, 34.905] s.
 id: A5

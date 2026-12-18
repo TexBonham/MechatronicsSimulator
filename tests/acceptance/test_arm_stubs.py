@@ -240,7 +240,8 @@ def test_acc_050_arm_extended_hold(case_runs: CaseRuns) -> None:
 @pytest.mark.long_run
 def test_acc_051_arm_power_loss_brakes(case_runs: CaseRuns) -> None:
     """A6: on motor power loss at the A5 pose both brakes engage (coils on the rail, 20 ms engage delay) and the end
-    point drops at most 1 cm below its pre-loss pose (the last row before the loss, 25 s)."""
+    point drops at most 1 cm below its pre-loss pose (the last row before the loss, 25 s); the drop is the evidence of
+    engagement (ACC-051, the G9 pattern): with the drivers off nothing else holds the arm."""
     result, driver = _run(case_runs, "A6")
     _passes(result)
     drop = _drop(driver, 25.0, 28.0)
@@ -267,14 +268,16 @@ def test_acc_052_arm_estop_mid_move(case_runs: CaseRuns) -> None:
 @pytest.mark.req("ACC-053")
 @pytest.mark.long_run
 def test_acc_053_arm_encoder_stuck(case_runs: CaseRuns) -> None:
-    """A8: the stuck shoulder encoder latches encoder_mismatch, the only fault, by the derived 16.761 s; no step
-    follows and both release outputs are low (the case)."""
+    """A8: the stuck shoulder encoder latches encoder_mismatch, the only fault, by the derived 16.761 s and not before
+    the stop at the deceleration limit, 0.4 s after a trip no earlier than the stick: 16.3 + 0.4 - 0.001 (the Q16 ramp
+    may end a tick early) + 0.001 (the stamp) = 16.700 s (ACC-053); no step follows and both release outputs are low
+    (the case)."""
     result, driver = _run(case_runs, "A8")
     _passes(result)
     faults = _events(driver, "controller_fault")
     print(f"A8: controller faults {faults}")
     assert [detail for _, detail in faults] == ["encoder_mismatch"]
-    assert faults[0][0] <= 16.761
+    assert 16.700 <= faults[0][0] <= 16.761
 
 
 @pytest.mark.req("ACC-054")
@@ -295,10 +298,35 @@ def test_acc_054_arm_overload_stall(case_runs: CaseRuns) -> None:
 
 # ===== Acceptance criterion 5 =================================================
 # The arm's own identifiers: each name in designs/arm/design.yaml that holds an underscore or a digit and that no other
-# design uses, its paths, its firmware target and its config prefix. Plain words a design shares with physics prose
-# (base, shoulder, elbow, wrist, the "moment arm") are not the design.
-ARM_PATHS = r"designs/arm\b|test_cases/arm\b|app/arm\b|fw_arm\b|\barm_config\b|\bARM_[A-Z]"
-SEARCHED = (".py", ".pyi", ".cpp", ".hpp", ".h", ".c", ".json", ".yaml", ".yml", ".md", ".txt", ".cmake", ".toml")
+# design uses, its paths, its firmware target and the macros its own firmware files define (not a bare ARM_ prefix,
+# which a CPU macro such as ARM_MATH_CM7 shares). Plain words a design shares with physics prose (base, wrist, the
+# "moment arm") are not the design; the words an arm-specific module would use (ARM_WORDS, brief M5-A2b) are searched
+# in code files, where the one existing hit is allowed by path: `core/engine/tests/test_joints.cpp`, a comment naming a
+# hanging double pendulum's coordinates "shoulder, elbow relative". File names are searched too, for the pattern, the
+# words and arm as a word of the name.
+ARM_PATHS = r"designs/arm\b|test_cases/arm\b|app/arm\b|fw_arm\b|\barm_config\b"
+SEARCHED = (
+    ".py",
+    ".pyi",
+    ".cpp",
+    ".hpp",
+    ".h",
+    ".c",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".md",
+    ".txt",
+    ".cmake",
+    ".toml",
+    ".repl",
+    ".resc",
+    ".ld",
+)
+CODE = (".py", ".pyi", ".cpp", ".hpp", ".h", ".c", ".cmake", ".repl", ".resc", ".ld")
+ARM_WORDS = re.compile(r"two[-_ ]joint|two[-_ ]link|shoulder|elbow", re.IGNORECASE)
+ARM_WORDS_ALLOWED = {ROOT / "core" / "engine" / "tests" / "test_joints.cpp"}
+ARM_IN_NAME = re.compile(r"(?<![a-z])arm(?![a-z])", re.IGNORECASE)
 
 
 def _design_names(path: Path) -> set[str]:
@@ -316,18 +344,36 @@ def _arm_pattern() -> re.Pattern[str]:
     own = sorted(name for name in _design_names(DESIGN) - others if re.search(r"[_0-9]", name))
     assert "shoulder_gear" in own, own
     assert "link1" in own, own
+    for source in ("arm_config.h", "arm.c"):
+        text = (FIRMWARE / source).read_text(encoding="utf-8")
+        own += re.findall(r"^#define\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE)
+    assert "ARM_STEPS_PER_JOINT_REV" in own, own
     return re.compile(r"\b(" + "|".join(re.escape(name) for name in own) + r")\b|" + ARM_PATHS)
 
 
 def _arm_mentions(top: Path, pattern: re.Pattern[str]) -> list[str]:
-    """Every line under `top` (vendored `third_party/` code aside) the pattern finds, as `<path>:<line>: <match>`."""
+    """Every file name and line under `top` (vendored `third_party/` code aside) the search finds, as `<path>: <match>`
+    and `<path>:<line>: <match>`: the pattern in names and searched files, the arm's words in names and code files
+    (outside ARM_WORDS_ALLOWED), arm as a word of a name."""
     found: list[str] = []
     for path in sorted(top.rglob("*")):
-        if path.is_file() and path.suffix in SEARCHED and "third_party" not in path.parts:
-            for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                match = pattern.search(line)
-                if match is not None:
-                    found.append(f"{path.relative_to(top)}:{number}: {match.group(0)}")
+        if not path.is_file() or "third_party" in path.parts or path.suffix == ".pyc":
+            continue
+        relative = path.relative_to(top)
+        for name_search in (pattern, ARM_WORDS, ARM_IN_NAME):
+            match = name_search.search(path.name)
+            if match is not None:
+                found.append(f"{relative}: {match.group(0)}")
+                break
+        if path.suffix not in SEARCHED:
+            continue
+        words = path.suffix in CODE and path not in ARM_WORDS_ALLOWED
+        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            match = pattern.search(line)
+            if match is None and words:
+                match = ARM_WORDS.search(line)
+            if match is not None:
+                found.append(f"{relative}:{number}: {match.group(0)}")
     return found
 
 
@@ -338,12 +384,17 @@ def test_arm_mention_check_sees_a_mention(tmp_path: Path) -> None:
     probe.mkdir()
     (probe / "a.py").write_text("x = 'shoulder_gear'\n", encoding="utf-8")
     (probe / "b.cpp").write_text("// see designs/arm/design.yaml\n", encoding="utf-8")
-    (probe / "c.h").write_text("#define ARM_L1_UM 300000\n", encoding="utf-8")
+    (probe / "c.h").write_text("#if ARM_STEPS_PER_JOINT_REV > 0\n", encoding="utf-8")
     (probe / "d.md").write_text("the moment arm of the base about the shoulder and elbow\n", encoding="utf-8")
+    (probe / "e.cpp").write_text("double elbow_up = 0.0;\n", encoding="utf-8")
+    (probe / "f.h").write_text("#define ARM_MATH_CM7 1\n", encoding="utf-8")
+    (probe / "g.c").write_text("/* a Two-Link chain */\n", encoding="utf-8")
+    (probe / "planar_arm.repl").write_text("cpu: CPU.CortexM\n", encoding="utf-8")
+    (probe / "alarm.ld").write_text("MEMORY {}\n", encoding="utf-8")
     (probe / "third_party").mkdir()
     (probe / "third_party" / "e.h").write_text("int link1;\n", encoding="utf-8")
     found = [line.rpartition(": ")[2] for line in _arm_mentions(probe, pattern)]
-    assert found == ["shoulder_gear", "designs/arm", "ARM_L"]
+    assert found == ["shoulder_gear", "designs/arm", "ARM_STEPS_PER_JOINT_REV", "elbow", "Two-Link", "arm"]
 
 
 @pytest.mark.req("ACC-044")
@@ -383,9 +434,9 @@ def test_acc_044_second_design_from_library_and_data(tmp_path: Path) -> None:
         assert _arm_mentions(ROOT / top, pattern) == [], top
 
 
-# ===== Emulated stretch: FW-070 (stopped, brief M5-A2) =======================
+# ===== Emulated stretch: FW-070 (measured by brief M5-K5c) ===================
 @pytest.mark.req("FW-070")
-@pytest.mark.xfail(strict=True, reason="stub (brief M5-A1): measured by brief M5-A2 on the arm's emulated stretch")
+@pytest.mark.xfail(strict=True, reason="stub (brief M5-A1): measured by brief M5-K5c on the arm's emulated stretch")
 def test_fw_070_arm_tick_budget_on_the_h7() -> None:
     """The arm firmware's worst tick emulated on the H7 within 5120 of 6400 cycles, the kinematics' tick included."""
     raise NotImplementedError

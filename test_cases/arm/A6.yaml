@@ -3,6 +3,7 @@
 # not drop more than 1 cm from its pre-loss pose (the static sag is not a drop). The drop is read as half the
 # peak-to-peak excursion of pose:wrist.y from the last pre-loss row (25 s, rows stamped at the end of their step, the
 # fault active from tick 25000) at most 5 mm: max - min >= y_pre - y_min, so it is never looser than the 1 cm drop.
+# The drop is the evidence of engagement (ACC-051, the G9 pattern): with the drivers off nothing else holds the arm.
 # Brake margins (ACC-051): shoulder 0.6 / 0.34697 = 1.73 (ruling 12), elbow 5.99. The rail stays off to the end; the
 # arm reached the pose by 19.405 s (A5's header).
 id: A6
