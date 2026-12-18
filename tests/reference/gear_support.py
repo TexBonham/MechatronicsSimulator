@@ -173,9 +173,12 @@ def physics_samples(
     return samples
 
 
-def layer_rows(result: BuildResult, starts: dict[str, float], ticks: int, substeps: int = 1) -> list[dict[str, Any]]:
+def layer_rows(
+    result: BuildResult, starts: dict[str, float], ticks: int, substeps: int = 1, slow_path: tuple[str, ...] = ()
+) -> list[dict[str, Any]]:
     """The recorded rows of a run of the physics, the signal layer `core_wiring.signal_layer` builds from `result`,
-    and the core's null controller on the logic rail, at `RATE`. A layer signal reaches the rows only through a pin
+    and the core's null controller on the logic rail, at `RATE`; `slow_path` names the types run as their Python
+    plugin (LIB-009). A layer signal reaches the rows only through a pin
     binding (`pin_signals`); the layer object is the kernel's once registered."""
     model = result.physics
     assert model is not None
@@ -187,7 +190,9 @@ def layer_rows(result: BuildResult, starts: dict[str, float], ticks: int, subste
     party.rate = core.Rate(RATE)
     party.inputs = ["signals.physics_inputs"]
     kernel.register_party(core.PhysicsParty(adapter, party))
-    kernel.register_party(core_wiring.signal_layer(result, model, Fraction(RATE), 0, [], Fraction(RATE))[0])
+    kernel.register_party(
+        core_wiring.signal_layer(result, model, Fraction(RATE), 0, [], Fraction(RATE), slow_path=slow_path)[0]
+    )
     runtime = core.make_controller_runtime("null", core.Rate(RATE))
     firmware = core.FirmwareImage()
     firmware.path = "firmware/app"
@@ -200,3 +205,86 @@ def layer_rows(result: BuildResult, starts: dict[str, float], ticks: int, subste
     report = kernel.run(core.EndCondition(core.Seconds(ticks, RATE)), sink)
     assert report.outcome == core.RunOutcome.end_condition_met, str(report.fault)
     return [row.to_dict() for row in sink.drain()]
+
+
+CHIP = "stm32h7"
+SWITCH_PIN = "PF0"
+RELEASE_PIN = "PJ0"
+CHANNEL_PINS = ("PA15", "PB3")
+
+
+def rotary_switch(position: str, actuate_above: bool, joint: str = "swing") -> dict[str, Any]:
+    """A `rotary_limit_switch` instance `switch` on `joint`, resolution 0 (the level flips at `position` exactly)."""
+    return {
+        "name": "switch",
+        "type": "rotary_limit_switch",
+        "part": "rotary_microswitch_generic",
+        "overrides": {"resolution": "0 rad"},
+        "mechanical": [{"mount": "body", "body": "shaft"}],
+        "signals": [{"name": "switch.out", "pin": "out", "direction": "emits"}],
+        "senses": {"joint": joint, "position": position, "actuate_above": actuate_above},
+    }
+
+
+def brake(torque: float) -> dict[str, Any]:
+    """A `brake` instance `brake` on the shaft joint with brake torque `torque` N m, its release pin bound."""
+    return {
+        "name": "brake",
+        "type": "brake",
+        "part": "brake_24v_generic",
+        "overrides": {"brake_torque": f"{torque!r} N*m"},
+        "mechanical": [{"mount": "body", "body": "shaft"}],
+        "acts_on": {"joint": "shaft_spin"},
+        "signals": [{"name": "brake.release", "pin": "release", "direction": "consumes"}],
+    }
+
+
+def encoder(joint: str = "swing") -> dict[str, Any]:
+    """An `incremental_encoder` instance `encoder` on `joint`, both channels bound."""
+    return {
+        "name": "encoder",
+        "type": "incremental_encoder",
+        "part": "encoder_600ppr_generic",
+        "mechanical": [{"mount": "flange", "body": "shaft"}],
+        "signals": [
+            {"name": "encoder.channel_a", "pin": "channel_a", "direction": "emits"},
+            {"name": "encoder.channel_b", "pin": "channel_b", "direction": "emits"},
+        ],
+        "senses": {"joint": joint},
+    }
+
+
+def controlled(data: dict[str, Any]) -> dict[str, Any]:
+    """The design with the chip and the pin bindings of its `switch`, `brake` and `encoder` instances (so their levels
+    reach the recorded `pin_signals`), and the brake's and encoder's supply on the logic rail."""
+    names = {component["name"] for component in data["components"]}
+    bindings: list[dict[str, str]] = []
+    wiring: list[dict[str, str]] = []
+    consumers: list[str] = []
+    if "switch" in names:
+        bindings.append({"signal": "switch.out", "pin": SWITCH_PIN, "mode": "digital_input"})
+    if "brake" in names:
+        bindings.append({"signal": "brake.release", "pin": RELEASE_PIN, "mode": "digital_output"})
+        wiring += [
+            {"source": "logic_psu.v_out", "destination": "brake.vcc"},
+            {"source": "logic_psu.gnd", "destination": "brake.ground"},
+        ]
+        consumers.append("brake")
+    if "encoder" in names:
+        for channel, pin in zip(("channel_a", "channel_b"), CHANNEL_PINS, strict=True):
+            bindings.append({"signal": f"encoder.{channel}", "pin": pin, "mode": "counter_input"})
+        wiring += [
+            {"source": "logic_psu.v_out", "destination": "encoder.vcc"},
+            {"source": "logic_psu.gnd", "destination": "encoder.gnd"},
+        ]
+        consumers.append("encoder")
+    data["firmware"] = {"path": "firmware", "chip": CHIP, "tick_rate": f"{RATE} Hz"}
+    data["pin_bindings"] = bindings
+    data["wiring"] = wiring
+    data["power"]["rails"][0]["consumers"] = consumers
+    return data
+
+
+def pin_level(row: dict[str, Any], signal: str) -> float:
+    """The recorded value of a bound signal in one row."""
+    return float(next(sample["value"] for sample in row["pin_signals"] if sample["name"] == signal))
