@@ -325,7 +325,7 @@ unchanged bit for bit. Measured (brief M5-E17) on U37's chain: A swinging taut r
 EA 1e6, at its static stretch, 0.5 m/s across and 5 mm/s along, undamped) rose 6.57e-6 J (6.5e-7 of E_0) at 1 ms,
 6.4e-8 J at 0.5 ms, 0 at 0.25 ms before the iteration (about 650 times the elastic class's 1e-9 of E_0); with it the
 energy never rises above E_0 over 2 s at 1, 0.5 and 0.25 ms (largest E - E_0 printed by the test, at most 0), at most
-4 iterations a step (3 per step on average at 1 ms). A taut-to-taut step committed a large rise before the refusal: N 8,
+4 iterations a step (3 per step on average at 1 ms). The tier's other rope references on the final build (brief M5-E17c; the tests print the counts), against the cap of 50: ACC-037's rope pendulum at 1 ms (reference oracle 5) at most 2 iterations a step (1.87 on average over 40967 steps); the period-halving runs at most 2 a step at 1, 0.5 and 0.25 ms (1.00 to 1.87 on average); E13's rope hanging in a wind (N 1, 2, 4) 1 a step (the rope at rest in its static shape: the first iterate meets the test). A taut-to-taut step committed a large rise before the refusal: N 8,
 EA 1e7 at its static stretch, the bob at 2 m/s across, committed +0.18 to +0.24 J (1.5 to 2.0 percent of E_0) on step 0
 with every segment taut at both ends, and step 1 then ended the run (taut to slack). With the iteration step 0
 converges in 10 iterations and loses 3.5e-4 J (2.9e-5 of E_0, no rise), step 1 keeps the run within the row, and step

@@ -317,9 +317,17 @@ TEST_CASE("drag reference: a rope hanging in a horizontal wind takes its static 
             StepConfig config;
             config.scheme = scheme;
             const std::unique_ptr<mechsim::engine::Integrator> integrator = make_integrator(config, provider);
+            int most_smooth_iterations = 0;
+            long total_smooth_iterations = 0;
             for (int n = 0; n < 40000; ++n) {
-                provider.step(*integrator, state);
+                const mechsim::engine::StepHealth health = provider.step(*integrator, state);
+                most_smooth_iterations = std::max(most_smooth_iterations, health.smooth_iterations);
+                total_smooth_iterations += health.smooth_iterations;
             }
+            std::printf("rope in wind (scheme %d) N = %d: smooth iterations at most %d a step, %.2f a step on average "
+                        "(cap %d)\n",
+                        static_cast<int>(scheme), segments, most_smooth_iterations,
+                        static_cast<double>(total_smooth_iterations) / 40000.0, provider.unilateral_pass_cap());
             CHECK(state.v.cwiseAbs().maxCoeff() <= 1e-6);
             const Eigen::Vector3d bottom = provider.model().bodies[static_cast<std::size_t>(bob)].joint.position +
                                            state.q.segment<3>(provider.position_offset(bob));
