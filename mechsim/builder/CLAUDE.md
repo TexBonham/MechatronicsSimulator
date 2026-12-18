@@ -3,7 +3,7 @@
 Model builder (BLD, ADR 0003). Failures raise `BuildError(failures)` listing all; nothing partial (BLD-025).
 
 `build(design, registry, materials, *, chips=None, supported_elements=None, adapter="any", step_importer=None,
-base=None, blob=None, rigid_members=False) -> BuildResult`. `supported_elements` None accepts all; `blob` defaults
+base=None, blob=None, rigid_members=False) -> BuildResult`. `base` defaults to the loaded design's folder (`Design._source_dir`); `supported_elements` None accepts all; `blob` defaults
 to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, member list kept (BLD-033).
 
 ## BuildResult (`result.py`)
@@ -70,6 +70,7 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   a note, not an element, and is listed in `payload_ropes`; the native run hangs the case payload on it
   (`with_payload(..., rope=, starts=)`).
 - Reference tests: `tests/reference/lumped_beam_support.py` steps the built lumped member on `_engine` (tests only).
+- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull`, no OCP) as neutral convex hulls, vertices exact; missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`: failure (BLD-012); declared mass used (the import's check, DES-022). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer: no shapes, a note.
 
 ## Later
 
@@ -79,12 +80,12 @@ Loops as constraints (BLD-004), clamped-clamped calibration layout.
 
 | Section | File | Line |
 |---|---|---|
-| Checks | physics.py | 107 |
-| Bodies and joints | physics.py | 312 |
-| Overlap | physics.py | 438 |
-| Lumped members | physics.py | 494 |
-| Transmissions and signals | physics.py | 771 |
-| Physics model | physics.py | 952 |
+| Checks | physics.py | 109 |
+| Bodies and joints | physics.py | 314 |
+| Overlap | physics.py | 484 |
+| Lumped members | physics.py | 540 |
+| Transmissions and signals | physics.py | 817 |
+| Physics model | physics.py | 998 |
 | Structural damping | structure.py | 108 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 147 |

@@ -2,7 +2,9 @@
 
 `python -m mechsim.design.step <file.step> --body <name> --material <name> --out <dir> [--process <kind>] [--seed N]
 [--part <name>] [--declared <design.yaml>]` writes into `out` the body's entry `<body>.yaml` (a mapping the design's
-`bodies` list takes), the STEP file copied as `<body>.step` and the hulls as `<body>_hull_<n>.obj`, all LF.
+`bodies` list takes, listing the hull files, the seed, the threshold, the file's length units and the DES-020 flag as
+data), the STEP file copied as `<body>.step` and the hulls as `<body>_hull_<n>.obj`, all LF; hull files of the body's
+pattern left by an earlier import into the folder are removed. The body frame is the STEP file's own.
 """
 
 from __future__ import annotations
@@ -138,16 +140,26 @@ def body_entry(
     declared: MassPropertiesSI | None,
     part: tuple[str, str] | None,
 ) -> dict[str, Any]:
-    """The body's design entry: the STEP copy as its geometry, the declared mass properties when given (Decisions
-    row 22) else the recomputed ones, the catalog part (type, part) when given (DES-023)."""
+    """The body's design entry: the STEP copy as its geometry with the import's record (the hull files relative to
+    the entry's folder, seed, threshold, the file's length units, the DES-020 flag; DES-019, round 8 ruling 9), the
+    declared mass properties when given (Decisions row 22) else the recomputed ones, the catalog part (type, part)
+    when given (DES-023)."""
     entry: dict[str, Any] = {"name": result.body, "material": material}
     if process is not None:
         entry["process"] = {"kind": process}
-    entry["geometry"] = {
+    geometry: dict[str, Any] = {
         "kind": "step",
         "file": f"{result.body}.step",
         "mass_check_tolerance": f"{MASS_CHECK_TOLERANCE * 100.0!r} percent",
+        "hulls": [hull_name(result.body, index) for index in range(len(result.hulls))],
     }
+    if result.seed is not None:
+        geometry["seed"] = result.seed
+    if result.threshold is not None:
+        geometry["threshold"] = result.threshold
+    geometry["file_units"] = list(result.file_units)
+    geometry["needs_mesh_contact"] = result.needs_mesh_contact
+    entry["geometry"] = geometry
     if declared is not None:
         entry["mass_properties"] = _mass_entry(declared)
     else:
@@ -165,7 +177,10 @@ def scope_note(result: StepImportResult) -> str:
         f"{len(result.hulls)} hulls (limit {HULL_COUNT_LIMIT})"
     )
     if result.needs_mesh_contact:
-        return f"{quantities}: outside the v1 contact scope, needs mesh contact (DES-020); the body still imports"
+        return (
+            f"{quantities}: outside the v1 contact scope, needs mesh contact (DES-020); the body still imports, "
+            "flagged in its entry, and the build refuses it (BLD-012)"
+        )
     return f"{quantities}: inside the v1 contact scope (DES-020)"
 
 
@@ -202,10 +217,13 @@ def entry_text(
         f"# STEP file: {result.body}.step (copied byte for byte); length units in the file: {units}; "
         f"solids: {result.solids}.",
         f"# Volume {result.volume!r} m**3; body size {result.body_size!r} m (largest bounding-box edge).",
-        f"# Convex hulls (DES-019), CoACD threshold {result.threshold!r}, seed {result.seed!r}, relative to this file:",
+        "# Body frame: the STEP file's own frame, in metres; with --declared, the declared design's body frame must be "
+        "this frame.",
+        f"# Convex hulls (DES-019): {len(result.hulls)} files listed under geometry with CoACD threshold "
+        f"{result.threshold!r} and seed {result.seed!r}; the build reads them as the body's collision geometry "
+        "(BLD-044).",
+        f"# {scope_note(result)}.",
     ]
-    lines.extend(f"#   {hull_name(result.body, index)}" for index in range(len(result.hulls)))
-    lines.append(f"# {scope_note(result)}.")
     lines.extend(f"# {note}." for note in mass_notes(check))
     if len(result.messages) > 0:
         lines.append("# STEP reader messages:")
@@ -273,6 +291,10 @@ def import_step(
         check = cross_check_mass(body, declared, result.mass_properties, MASS_CHECK_TOLERANCE, result.body_size)
     text = entry_text(result, step.name, material, process, declared, reference, check)
     out.mkdir(parents=True, exist_ok=True)
+    stale = re.compile(rf"{re.escape(body)}_hull_[0-9]+\.obj")
+    for path in sorted(out.iterdir()):
+        if stale.fullmatch(path.name) is not None and path.is_file():
+            path.unlink()
     copy = out / f"{body}.step"
     if not copy.exists() or not copy.samefile(step):
         shutil.copyfile(step, copy)
@@ -323,7 +345,11 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="CoACD seed, kept in the entry (DES-019)")
     parser.add_argument("--part", default=None, help="declare the body as this catalog part (DES-023)")
     parser.add_argument(
-        "--declared", type=Path, default=None, help="a design whose body of this name declares the mass (DES-022)"
+        "--declared",
+        type=Path,
+        default=None,
+        help="a design whose body of this name declares the mass (DES-022); the body frame is the STEP file's own, "
+        "and the declared design's body frame must match it",
     )
 
 

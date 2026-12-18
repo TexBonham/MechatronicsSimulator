@@ -57,8 +57,11 @@ def build(
 
     `supported_elements` (element kinds, `physics.element_kinds`) is the target adapter's list; None accepts all.
     `blob` is the design file's git blob hash (D3); it defaults to the design's source_hash, or zeros when unset.
+    `base` (the folder STEP and hull files resolve against) defaults to the loaded design file's folder (BLD-044).
     """
     collector = Collector()
+    if base is None:
+        base = design._source_dir
     stamp = blob
     if stamp is None:
         stamp = design.source_hash

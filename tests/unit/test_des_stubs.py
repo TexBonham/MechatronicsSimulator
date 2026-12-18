@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
+from mechsim.builder import build
 from mechsim.design.cad import MassPropertiesSI
-from mechsim.design.schema import DesignError, StepGeometry, load_design, section_part_values
+from mechsim.design.schema import DesignError, StepGeometry, design_materials, load_design, section_part_values
 from mechsim.library.registry import default_registry
 from mechsim.materials.database import MaterialSet
 from mechsim.testing.schema import ROOT
@@ -213,7 +214,9 @@ def test_des_023_step_body_declared_as_a_catalog_part(tmp_path: Path) -> None:
 
     `--part steel_bar_10mm_1m` writes catalog_part with the part's type; the pendulum with its link replaced by the
     entry loads, the body's type and section values are the part's (area 1e-4 m**2, I 8.333e-10 m**4, length 1 m);
-    naming another type is refused by the loader; an unknown part is refused at import."""
+    built (a flexible body, rigid build keeping its member, the hull files read), the neutral body names the part and
+    its structural member's section is the part's 10 mm square bar, A = a^2 and I = a^4 / 12 at a = 0.01 m, not the
+    loaded design's alone; naming another type is refused by the loader; an unknown part is refused at import."""
     require_cad()
     from mechsim.design.step import StepError
     from mechsim.design.step.document import import_step
@@ -243,6 +246,18 @@ def test_des_023_step_body_declared_as_a_catalog_part(tmp_path: Path) -> None:
     assert values["area"] == pytest.approx(1e-4)
     assert values["second_moment"] == pytest.approx(8.333333333333334e-10)
     assert values["length"] == pytest.approx(1.0)
+    data["bodies"][0]["flexible"] = {"supports": ["clamped", "free"]}
+    with (folder / "design.yaml").open("w", encoding="utf-8", newline="\n") as stream:
+        yaml.dump(data, stream)
+    flexible = load_design(folder / "design.yaml")
+    built = build(flexible, registry, design_materials(flexible), rigid_members=True)
+    assert built.physics is not None
+    assert [item.catalog_part for item in built.physics.bodies if item.name == "link"] == ["steel_bar_10mm_1m"]
+    section = built.physics.structural_members[0].section
+    assert section.area == pytest.approx(0.01**2, rel=1e-12)
+    assert section.second_moment_of_area == pytest.approx(0.01**4 / 12.0, rel=1e-12)
+    assert section.length == pytest.approx(1.0, rel=1e-12)
+    del data["bodies"][0]["flexible"]
     data["bodies"][0]["catalog_part"]["type"] = "payload"
     with (folder / "design.yaml").open("w", encoding="utf-8", newline="\n") as stream:
         yaml.dump(data, stream)

@@ -23,9 +23,13 @@ class StepError(ValueError):
 
 
 class CadExtraMissingError(StepError):
-    """STEP import was asked for without the optional extra installed."""
+    """STEP import was asked for without the optional extra installed, or with the extra failing to load; `reason`
+    (an `ImportError` naming no module, a missing system library for instance) is reported as itself."""
 
-    def __init__(self, missing: str) -> None:
+    def __init__(self, missing: str, reason: str | None = None) -> None:
+        if reason is not None:
+            super().__init__(f"STEP import could not load the optional extra {CAD_EXTRA}: {reason}")
+            return
         super().__init__(
             f"STEP import needs the optional extra {CAD_EXTRA} ({missing} is not installed): {INSTALL_HINT}"
         )
@@ -44,6 +48,6 @@ def step_importer(seed: int = DEFAULT_SEED, threshold: float = DEFAULT_THRESHOLD
     except ImportError as error:
         missing = error.name
         if missing is None:
-            missing = "OCP or coacd"
+            raise CadExtraMissingError("OCP or coacd", str(error)) from error
         raise CadExtraMissingError(missing.split(".")[0]) from error
     return OcpStepImporter(seed=seed, threshold=threshold)

@@ -7,14 +7,15 @@ import io
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ruamel.yaml import YAML
 
 from mechsim.cli import main
-from mechsim.design.cad import ConvexHull
+from mechsim.design.cad import ConvexHull, StepImportResult
 from mechsim.design.step import CadExtraMissingError, StepError
-from mechsim.design.step.document import hull_text, import_step
+from mechsim.design.step.document import hull_text, import_step, write_hulls
 from mechsim.facade.service import Facade, FacadeError, FacadeServices
 from tests.unit.step_support import (
     CAD_MISSING,
@@ -25,6 +26,7 @@ from tests.unit.step_support import (
     l_section,
     remove_one_face,
     require_cad,
+    shell_of,
     write_step,
 )
 
@@ -83,6 +85,25 @@ def _refusal_file(tmp_path: Path, case: str) -> Path:
         path.write_text(remove_one_face(text), encoding="utf-8")
     elif case == "overlapping_solids":
         write_step(compound(box(10.0, 10.0, 10.0), box(10.0, 10.0, 10.0, (5.0, 5.0, 5.0))), path)
+    elif case == "solid_beside_face":
+        write_step(compound(box(10.0, 10.0, 10.0), face_only()), path)
+    elif case == "solid_beside_shell":
+        write_step(compound(box(10.0, 10.0, 10.0), shell_of(box(5.0, 5.0, 5.0, (50.0, 50.0, 50.0)))), path)
+    elif case in ("second_brep_garbled", "second_brep_deleted", "one_point_deleted"):
+        two = write_step(
+            compound(box(10.0, 10.0, 10.0), box(10.0, 10.0, 10.0, (20.0, 0.0, 0.0))), tmp_path / "two.step"
+        )
+        lines = two.read_text(encoding="utf-8").splitlines()
+        breps = [index for index, line in enumerate(lines) if "MANIFOLD_SOLID_BREP" in line]
+        points = [index for index, line in enumerate(lines) if "CARTESIAN_POINT" in line]
+        assert len(breps) == 2
+        if case == "second_brep_garbled":
+            lines[breps[1]] = "#99999 = GARBAGE LINE HERE;"
+        elif case == "second_brep_deleted":
+            del lines[breps[1]]
+        else:
+            del lines[points[-1]]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
@@ -99,11 +120,18 @@ def _refusal_file(tmp_path: Path, case: str) -> Path:
         ("face_only", "holds no solid"),
         ("one_face_removed", "holds no solid"),
         ("overlapping_solids", "share"),
+        ("solid_beside_face", "outside every solid"),
+        ("solid_beside_shell", "a shell outside every solid"),
+        ("second_brep_garbled", "could not load every entity"),
+        ("second_brep_deleted", "could not load every entity"),
+        ("one_point_deleted", "could not load every entity"),
     ],
 )
 def test_refused_files_raise_naming_the_file_in_process(tmp_path: Path, case: str, reason: str) -> None:
     """Invariant 7: each refusal is a StepError naming the file, raised in the importing process; the subprocess makes
-    a regression to report T's segfault (a transfer after a failed read) fail this test instead of the run."""
+    a regression to report T's segfault (a transfer after a failed read) fail this test instead of the run. Two 10 mm
+    cubes with the second MANIFOLD_SOLID_BREP line garbled or deleted, or one CARTESIAN_POINT deleted, read as done
+    and would import one cube (1e-6 m**3 for 2e-6): the load check refuses them (brief M5-C1b)."""
     require_cad()
     path = _refusal_file(tmp_path, case)
     done = subprocess.run(
@@ -263,10 +291,19 @@ def test_facade_import_with_declared_urdf_design(tmp_path: Path) -> None:
     text = (tmp_path / "out" / "bracket.yaml").read_text(encoding="utf-8")
     entry = YAML(typ="safe", pure=True).load(text)
     assert entry["mass_properties"]["mass"] == f"{mass!r} kg"
-    assert entry["geometry"] == {"kind": "step", "file": "bracket.step", "mass_check_tolerance": "5.0 percent"}
-    assert "#   bracket_hull_0.obj" in text
+    assert entry["geometry"] == {
+        "kind": "step",
+        "file": "bracket.step",
+        "mass_check_tolerance": "5.0 percent",
+        "hulls": ["bracket_hull_0.obj", "bracket_hull_1.obj"],
+        "seed": 3,
+        "threshold": 0.05,
+        "file_units": ["millimetre"],
+        "needs_mesh_contact": False,
+    }
     assert "seed 3" in text
     assert "length units in the file: millimetre" in text
+    assert "# Body frame: the STEP file's own frame" in text
 
 
 @pytest.mark.cad
@@ -377,3 +414,131 @@ def test_step_tests_skip_naming_the_extra_without_it(monkeypatch: pytest.MonkeyP
     monkeypatch.delenv("MECHSIM_REQUIRE_CAD", raising=False)
     with pytest.raises(pytest.skip.Exception, match=r"mechsim\[cad\]"):
         require_cad()
+
+
+class _HullImporter(ExactImporter):
+    """The stand-in with `count` tetrahedra, written by the real writer."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+
+    def import_body(self, path: Path, body: str, density: float) -> StepImportResult:
+        tetrahedron = ConvexHull(
+            vertices=[(0.0, 0.0, 0.0), (0.1, 0.0, 0.0), (0.0, 0.1, 0.0), (0.0, 0.0, 0.1)],
+            faces=[(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)],
+        )
+        result = super().import_body(path, body, density)
+        return result.model_copy(update={"hulls": [tetrahedron] * self.count, "file_units": ["millimetre"]})
+
+    def export_collision_mesh(self, result: StepImportResult, directory: Path) -> list[Path]:
+        return write_hulls(result, directory)
+
+
+@pytest.mark.req("DES-019")
+def test_reimport_removes_stale_hull_files_of_that_body_only(tmp_path: Path) -> None:
+    """Three hulls, then one: the folder keeps one `part_hull_<n>.obj`, and another body's hulls and a near name stay;
+    the entry lists the hull files, the seed and threshold, the file units and the flag as data."""
+    step = tmp_path / "part.step"
+    step.write_text("stand-in\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in ("other_hull_0.obj", "part_hull_x.obj", "part_2_hull_0.obj", "part_hull_7.obj.bak"):
+        (out / name).write_text("keep\n", encoding="utf-8")
+    kept = ["other_hull_0.obj", "part_2_hull_0.obj", "part_hull_7.obj.bak", "part_hull_x.obj"]
+    import_step(step, out, "part", MATERIAL, importer=_HullImporter(3))
+    hulls = ["part_hull_0.obj", "part_hull_1.obj", "part_hull_2.obj"]
+    assert sorted(path.name for path in out.iterdir()) == sorted([*kept, "part.step", "part.yaml", *hulls])
+    import_step(step, out, "part", MATERIAL, importer=_HullImporter(1))
+    assert sorted(path.name for path in out.iterdir()) == sorted([*kept, "part.step", "part.yaml", "part_hull_0.obj"])
+    entry = YAML(typ="safe", pure=True).load((out / "part.yaml").read_text(encoding="utf-8"))
+    assert entry["geometry"]["hulls"] == ["part_hull_0.obj"]
+    assert (entry["geometry"]["seed"], entry["geometry"]["threshold"]) == (0, 0.05)
+    assert entry["geometry"]["file_units"] == ["millimetre"]
+    assert entry["geometry"]["needs_mesh_contact"] is False
+
+
+@pytest.mark.req("DES-019")
+@pytest.mark.req("BLD-044")
+def test_hull_files_read_back_exactly(tmp_path: Path) -> None:
+    """The builder's reader (no OCP) parses what the writer writes: the same vertices bit for bit and the faces."""
+    from mechsim.design.step.obj import read_hull
+
+    result = ExactImporter().import_body(Path("x.step"), "part", 1.0)
+    hull = ConvexHull(
+        vertices=[(1.0 / 3.0, -2e-17, 0.1), (0.1 + 0.2, 1e300, -0.0), (5e-324, 0.7, 1.0 / 7.0), (0.0, 0.0, 0.1)],
+        faces=[(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)],
+    )
+    path = tmp_path / "part_hull_0.obj"
+    path.write_text(hull_text(result.model_copy(update={"hulls": [hull]}), 0), encoding="utf-8")
+    read = read_hull(path)
+    assert read.vertices == hull.vertices
+    assert read.faces == hull.faces
+
+
+@pytest.mark.req("DES-017")
+def test_an_import_error_naming_no_module_is_reported_as_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing system library raises ImportError without a module name: reported as itself, not as a missing
+    package."""
+    import builtins
+
+    from mechsim.design.step import step_importer
+
+    real = builtins.__import__
+
+    def failing(name: str, *arguments: Any, **keywords: Any) -> Any:
+        if name == "mechsim.design.step.importer":
+            raise ImportError("libGL.so.1: cannot open shared object file")
+        return real(name, *arguments, **keywords)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    with pytest.raises(CadExtraMissingError) as caught:
+        step_importer()
+    assert str(caught.value) == (
+        "STEP import could not load the optional extra mechsim[cad]: libGL.so.1: cannot open shared object file"
+    )
+
+
+@pytest.mark.cad
+@pytest.mark.req("DES-017")
+def test_other_failure_inside_a_read_names_the_file_and_removes_the_printer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-StepError failure inside a read (an OCP or numpy error while meshing) becomes a StepError naming the file,
+    and the read's file printer is removed on that exit too."""
+    require_cad()
+    from OCP.Message import Message
+
+    import mechsim.design.step.occt as occt
+
+    path = write_step(box(10.0, 10.0, 10.0), tmp_path / "cube.step")
+    printers = Message.DefaultMessenger_s().Printers().Size()
+
+    def broken(*arguments: Any) -> Any:
+        raise RuntimeError("no triangles")
+
+    monkeypatch.setattr(occt, "_mesh", broken)
+    with pytest.raises(StepError) as caught:
+        occt.read_step(path)
+    assert str(caught.value).startswith(f"{path}: the STEP read failed: RuntimeError: no triangles")
+    assert Message.DefaultMessenger_s().Printers().Size() == printers
+
+
+@pytest.mark.cad
+@pytest.mark.req("DES-019")
+def test_entry_is_byte_identical_from_two_folders(tmp_path: Path) -> None:
+    """The same STEP bytes read from two folders give the same entry and hull bytes: the reader's messages name the
+    file by its name only."""
+    require_cad()
+    (tmp_path / "a" / "deep").mkdir(parents=True)
+    first = write_step(l_section(), tmp_path / "a" / "deep" / "bracket.step")
+    second = tmp_path / "b" / "bracket.step"
+    second.parent.mkdir()
+    second.write_bytes(first.read_bytes())
+    import_step(first, tmp_path / "out_a", "bracket", MATERIAL, process="extrusion", seed=7)
+    import_step(second, tmp_path / "out_b", "bracket", MATERIAL, process="extrusion", seed=7)
+    names = sorted(path.name for path in (tmp_path / "out_a").iterdir())
+    assert names == sorted(path.name for path in (tmp_path / "out_b").iterdir())
+    for name in names:
+        assert (tmp_path / "out_a" / name).read_bytes() == (tmp_path / "out_b" / name).read_bytes(), name
+    text = (tmp_path / "out_a" / "bracket.yaml").read_text(encoding="utf-8")
+    assert str(tmp_path) not in text

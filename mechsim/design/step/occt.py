@@ -1,9 +1,10 @@
 """The OCP adapter (DES-017 to DES-019): every OCP import of the package is here, and no OCP type leaves this module.
 
 `read_step(path)` checks the reader's status before any transfer (a transfer after a failed read ends the process),
-reads in metres, requires solids and nothing outside them, integrates each solid exactly and tessellates it into a
-welded triangle mesh. OCCT's standard-output printers are removed before each read; the read's messages go to a
-file printer and come back in the result.
+refuses a file whose load check reports any failure (an entity with a syntax error or an unresolved reference reads
+as done otherwise), reads in metres, requires solids and nothing outside them, integrates each solid exactly and
+tessellates it into a welded triangle mesh. OCCT's standard-output printers are removed before each read; the read's
+messages go to a file printer, removed on every exit, and come back in the result naming the file by its name only.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.collections import Sequence_TCollection_AsciiString
 from OCP.GProp import GProp_GProps
 from OCP.IFSelect import IFSelect_RetDone
+from OCP.Interface import Interface_CheckIterator
 from OCP.Message import Message, Message_Gravity, Message_PrinterOStream
 from OCP.STEPControl import STEPControl_Reader
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED, TopAbs_SHELL, TopAbs_SOLID
@@ -75,15 +77,22 @@ def read_step(path: Path) -> SolidsRead:
         _MESSENGER.RemovePrinters(Message_PrinterOStream.get_type_descriptor_s())
         printer = Message_PrinterOStream(str(log), False, Message_Gravity.Message_Trace)
         _MESSENGER.AddPrinter(printer)
+        read: SolidsRead | None = None
+        failure: str | None = None
+        cause: BaseException | None = None
         try:
             read = _read(path)
         except StepError as error:
+            failure = str(error)
+        except Exception as error:
+            failure = f"{path}: the STEP read failed: {type(error).__name__}: {error}"
+            cause = error
+        finally:
             _MESSENGER.RemovePrinter(printer)
             del printer
-            raise StepError(_with_messages(str(error), _lines(log))) from None
-        _MESSENGER.RemovePrinter(printer)
-        del printer
-        messages = _lines(log)
+        messages = [line.replace(str(path), path.name) for line in _lines(log)]
+    if failure is not None or read is None:
+        raise StepError(_with_messages(str(failure), messages)) from cause
     return SolidsRead(
         volume=read.volume,
         center_of_mass=read.center_of_mass,
@@ -114,6 +123,9 @@ def _read(path: Path) -> SolidsRead:
     status = reader.ReadFile(str(path))
     if status != IFSelect_RetDone:
         raise StepError(f"{path}: the STEP reader refused the file ({status.name})")
+    checks = reader.WS().ModelCheckList(True)
+    if not checks.IsEmpty(True):
+        raise StepError(f"{path}: the STEP reader could not load every entity: {_load_failures(checks)}")
     reader.SetSystemLengthUnit(METRES)
     units = _file_units(reader)
     reader.TransferRoots()
@@ -166,6 +178,17 @@ def _read(path: Path) -> SolidsRead:
         file_units=units,
         messages=[],
     )
+
+
+def _load_failures(checks: Interface_CheckIterator) -> str:
+    texts: list[str] = []
+    checks.Start()
+    while checks.More():
+        check = checks.Value()
+        for index in range(1, check.NbFails() + 1):
+            texts.append(f"entity {checks.Number()}: {check.CFail(index)}")
+        checks.Next()
+    return f"{len(texts)} load failure(s): " + "; ".join(texts[:5])
 
 
 def _file_units(reader: STEPControl_Reader) -> list[str]:

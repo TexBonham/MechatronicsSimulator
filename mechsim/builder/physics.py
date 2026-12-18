@@ -36,6 +36,8 @@ from mechsim.design.schema import (
     open_name,
     section_part_values,
 )
+from mechsim.design.step import StepError
+from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
 from mechsim.physics.driven import driven_mass
@@ -379,14 +381,52 @@ def _step_body(
     base: Path | None,
     collector: Collector,
 ) -> list[dict[str, Any]]:
-    if importer is None or base is None:
-        collector.notes.append(
-            f"body '{body.name}': STEP geometry, no importer; declared mass properties used without a cross-check"
+    """An imported body's collision shapes (BLD-044, round 8 ruling 9): its hull files, read without the extra, as
+    neutral convex hulls; the DES-020 flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
+    imported again for the mass cross-check at the import's body size; the listed hull files still win."""
+    if geometry.needs_mesh_contact:
+        collector.failures.append(
+            f"body '{body.name}': flagged at import as needing mesh contact (DES-020), outside the v1 contact scope "
+            "(BLD-012)"
         )
         return []
+    hulls: list[dict[str, Any]] = []
+    if len(geometry.hulls) > 0:
+        if base is None:
+            collector.failures.append(
+                f"body '{body.name}': hull files listed with no design folder to resolve them against (load the "
+                "design from its file or pass base) (BLD-044)"
+            )
+            return []
+        for name in geometry.hulls:
+            try:
+                hull = read_hull(base / name)
+            except StepError as error:
+                collector.failures.append(f"body '{body.name}': hull file {name!r}: {error} (BLD-044)")
+                continue
+            vertices = [_v(vertex, "m") for vertex in hull.vertices]
+            hulls.append({"shape": "convex_hull", "vertices": vertices, "material": body.material})
+    if importer is None or base is None:
+        if len(geometry.hulls) == 0:
+            collector.notes.append(
+                f"body '{body.name}': STEP geometry with no hull files and no importer: no collision shapes; declared "
+                "mass properties used without a cross-check"
+            )
+        else:
+            collector.notes.append(
+                f"body '{body.name}': collision geometry from {len(geometry.hulls)} hull files (CoACD seed "
+                f"{geometry.seed!r}, threshold {geometry.threshold!r}); declared mass properties used, checked at "
+                "import (DES-022)"
+            )
+        return hulls
     result = importer.import_body(base / geometry.file, body.name, density)
     if result.needs_mesh_contact:
         collector.failures.append(f"body '{body.name}': needs mesh contact, outside the v1 contact scope (BLD-012)")
+    if not math.isfinite(result.body_size) or result.body_size <= 0.0:
+        collector.failures.append(
+            f"body '{body.name}': the importer gave no body size {result.body_size!r} m for the mass cross-check"
+        )
+        return hulls
     tensor = declared.inertia
     report = cross_check_mass(
         body.name,
@@ -397,13 +437,15 @@ def _step_body(
         ),
         result.mass_properties,
         _f(geometry.mass_check_tolerance),
-        result.volume ** (1.0 / 3.0),
+        result.body_size,
     )
     for mismatch in report.mismatches:
         collector.failures.append(
             f"body '{body.name}': declared {mismatch.quantity} differs from the STEP geometry by {mismatch.error!r}, "
             f"over the tolerance {mismatch.tolerance!r}"
         )
+    if len(geometry.hulls) > 0:
+        return hulls
     return [
         {"shape": "convex_hull", "vertices": [_v(vertex, "m") for vertex in hull.vertices], "material": body.material}
         for hull in result.hulls

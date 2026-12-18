@@ -96,6 +96,14 @@ def face_only() -> Any:
     return BRepBuilderAPI_MakeFace(gp_Pln(), 0.0, 40.0, 0.0, 20.0).Face()
 
 
+def shell_of(solid: Any) -> Any:
+    """The first shell of `solid`, a shell with no solid around it once written alone."""
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+
+    return TopExp_Explorer(solid, TopAbs_SHELL).Current()
+
+
 def transformed(
     shape: Any, turns: list[tuple[tuple[float, float, float], float]], move: tuple[float, float, float]
 ) -> Any:
