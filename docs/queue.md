@@ -139,7 +139,11 @@ green on every job and merged (34a0b0a). E17b done (module-writer, f8f3935, 4afc
 per-kind gravity scale (an exact equilibrium static with 0 solves), the reader primed from the joint coordinate (G1's
 two xfails converted, the half-turn refusals lifted, both paths), the U rows' tests printing and asserting their rows,
 PHY-039's line prints; the prints reach CI's log only with `-V`/`-rP` (a workflow change, for the review). Review and
-audit running. No shipped part drives a revolute joint from data: a stepper shaft on the
+audit running. E17c's sanitizer chain on ec41f18: 780 of 780 and the
+reference filter 17 of 17. Landing 7's `python-windows` failed on INV-022: G1's MSVC digest on landing 7 is
+6e8f891a...0c08 against 44a70510...4199 recorded from E17's own head; the Linux-gcc digests and P1 on Windows match.
+Something landed after E17's base (K5, A1, A2, D1, K5c) moved G1's MSVC recording only; bisect branches
+`wip/08-bisect-l3`, `-l4`, `-l5` (E17 on landings 3, 4, 5) pushed to find which. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
