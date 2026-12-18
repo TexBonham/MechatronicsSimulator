@@ -91,7 +91,7 @@ Loops as constraints (BLD-004), clamped-clamped calibration layout.
 | Overlap | physics.py | 505 |
 | Lumped members | physics.py | 561 |
 | Transmissions and signals | physics.py | 838 |
-| Physics model | physics.py | 1019 |
+| Physics model | physics.py | 1042 |
 | Structural damping | structure.py | 108 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 147 |

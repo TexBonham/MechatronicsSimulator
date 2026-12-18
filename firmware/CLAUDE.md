@@ -53,8 +53,7 @@ Header v3.0 (ADR 0018, FW-040): fixed sizes (fw.md Open parameters); outputs zer
 
 Gantry controller: state machine NOT_HOMED, HOMING, READY, MOVING, FAULT; homes X, Y and the lift to the min switches;
 per-axis Q16 trapezoid with end-of-travel slow zones (the profile's and the policy's speed caps take `isqrt64` only where
-a cap may bind, `root_at_least` and `min_stop_speed_cap` deciding by squares; the tick within 80 % of the H7's T/10,
-brief M4-K4d); ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open
+a cap may bind, `root_at_least` and `min_stop_speed_cap` deciding by squares; the tick within 80 % of the H7's T/10); ASCII line codec `target`, `home`, `lift`, `reset` (fw.md Open
 parameters); UART and event output queued across ticks. Tick order: encoders and sensors, queued item, commands, E-stop,
 then in MOVING the overload, encoder and limit supervisors (`begin_stop` shortens every profile to a stop at the
 deceleration limit; `stop_reason` picks READY or the latched fault on arrival), then motion, outputs, heartbeat. Motion

@@ -65,7 +65,7 @@ element; counter channels may sum several signals (A + B).
   "/bus_corrupt/" + i)`, i the window's index among that component's `bus_corrupt` windows. Drops: kind `bus_dropped`
   here and in the controller party.
 
-## Milestone 2 built-ins
+## Built-in types
 
 | Type (category, stage) | Class | Model |
 |---|---|---|
@@ -110,13 +110,13 @@ after that stage).
 | Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 784 |
 | Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 400 |
 | Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 496 |
-| Encoders and limit switch | tests/test_sensors.cpp | 37 |
-| Linear encoder | tests/test_sensors.cpp | 227 |
-| Sensor pipeline | tests/test_sensors.cpp | 327 |
-| Noise, delay and sample rate | tests/test_sensors.cpp | 388 |
-| Sensor faults | tests/test_sensors.cpp | 500 |
-| Debounce and chatter | tests/test_sensors.cpp | 578 |
-| Encoder delay and child generators | tests/test_sensors.cpp | 642 |
+| Encoders and limit switch | tests/test_sensors.cpp | 39 |
+| Linear encoder | tests/test_sensors.cpp | 299 |
+| Sensor pipeline | tests/test_sensors.cpp | 399 |
+| Noise, delay and sample rate | tests/test_sensors.cpp | 460 |
+| Sensor faults | tests/test_sensors.cpp | 572 |
+| Debounce and chatter | tests/test_sensors.cpp | 650 |
+| Encoder delay and child generators | tests/test_sensors.cpp | 713 |
 | Fixtures | tests/test_stepper.cpp | 35 |
 | Driver and torque-speed table | tests/test_stepper.cpp | 66 |
 | Shaft stub | tests/test_stepper.cpp | 102 |

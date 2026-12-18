@@ -10,7 +10,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `state.hpp` | `State { q; v; t }` |
 | `dynamics_provider.hpp` | `DynamicsTerms { mass, bias, force, stiffness, damping, transport }`, `BilateralRows { jacobian, residual, keys }`, abstract `DynamicsProvider` |
 | `integrator.hpp` | `Integrator`, `SemiImplicitEuler` (ADR 0013 A, ENG-003); ctor throws `InvalidConfigError`; `GeneralizedAlpha` (ADR 0017, ENG-055; `parameters()`, `acceleration()`, `multipliers()`, `multiplier_keys()`, `starts()`), `GeneralizedAlphaParameters::from_rho_inf`, `validate_scheme`, `make_integrator(config)`, `make_integrator(config, provider)` (refuses at configuration), `restarts()`, `require_smooth_tier(provider, t)` |
-| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes, class_changes, efficiency_resolves }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; E12b, E12b-fix5, E12b2; `efficiency_resolves` both tiers, E12b2 Part C) |
+| `step_health.hpp` | `StepHealth { max_constraint_drift, converged, iterations, time, step, scheme_restarts, unilateral_passes, unilateral_two_cycles, unilateral_corrected_passes, class_changes, efficiency_resolves }` (ENG-026; restarts ENG-055, summed over `step()`'s passes; `efficiency_resolves` both tiers) |
 | `engine_error.hpp` | `EngineError(time, cause)`; `NonFiniteStateError`, `SolverNonConvergenceError`, `DriftError` (+`constraint_index()`), `InvalidModelError`, `InvalidConfigError` |
 | `spatial.hpp` | Featherstone 6-vectors (angular first), `Transform` B_X_A (`motion`, `force`, `inverse_*`, `then_from`), `inertia`, `cross_motion/force` |
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
@@ -22,7 +22,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `validate_rope_parameters` (ENG-047, ADR 0016) |
 | `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag` (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
-| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, weight_scale, moment_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s; gravity scales W, M per kind from the subtrees, a kind at or below 1e4 eps of its own has nothing acting, scales floored at 1e-4 of it, brief M5-E17b); derivation in the header (ENG-054; neutrality in the constrained tangent) |
+| `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, weight_scale, moment_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s; gravity scales W, M per kind from the subtrees, a kind at or below 1e4 eps of its own has nothing acting, scales floored at 1e-4 of it); derivation in the header (ENG-054; neutrality in the constrained tangent) |
 
 ## DynamicsProvider hooks
 
@@ -33,8 +33,8 @@ that does not forward it factors again), `project(q, v) -> drift` (0),
 `project_positions(t, q, v)` (calls `project`).
 Second-order tier (ENG-055), defaulted for a smooth provider: `evaluate_forces(t, q, v, terms)` (mass, bias, force only),
 `bilateral_rows(t, q, rows)` (none), `unilateral_elements()` (none), `record_multipliers(rows, lambda, h)` (no-op),
-`static_start_applied(state)` (false); E12b: `evaluate_smooth` (evaluate), `unilateral_rows` (none),
-`unilateral_pass_cap()` (50), `record_unilateral` (no-op); E12b2: `smooth_class_changed(start)` (false); E12b-fix: `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
+`static_start_applied(state)` (false); `evaluate_smooth` (evaluate), `unilateral_rows` (none),
+`unilateral_pass_cap()` (50), `record_unilateral` (no-op); `smooth_class_changed(start)` (false); `step_frame(q_n, q, w, frame, rate)` (empty: B = I,
 z = 0; the provider fills B = blkdiag(I, R_n^T R) and z = (0, omega x v_b) for Free joints) and
 `step_frame_positions(q_n, increment, q)` (no-op; Free joints from q_n: p_n + R_n Delta_lin, R_n exp(Delta_ang)).
 
@@ -66,7 +66,7 @@ velocity projection onto J(q_{n+1}) v = 0 in M(q_n). Carried a, lambda keyed to 
 start state reuses a carried start (rope passes, re-solve) and takes a start-rule start afresh with that solve's terms; any other state starts afresh and counts in `StepHealth::scheme_restarts` (filtered a_0 = A^-1 (f - c - h K v_0),
 J a_0 = -Jdot v_0; after `mark_static_start` a_0 = M^-1 (f - c)). Multipliers keyed per row (16 c + row): a removed
 row's lambda drops. An element the tier does not carry (a carried joint whose member's parent is not Fixed up to the
-world, `carried_parent_fixed`, E12b2 Part D: `unilateral_elements()`) is `InvalidConfigError` naming it and ADR 0017's refusal (ruling 67) at configuration (`make_integrator(config,
+world, `carried_parent_fixed`, `unilateral_elements()`) is `InvalidConfigError` naming it and ADR 0017's refusal (ruling 67) at configuration (`make_integrator(config,
 provider)`) and each step. Unilateral elements (derivation above `GeneralizedAlpha::factor`):
 `evaluate_smooth` leaves contact and joint friction out (provider flag `tier_smooth_`); the smooth step is pass 0;
 `unilateral_rows(t, start, q_end, displacement, h)` gives `UnilateralRows` (limits rigid s e_k target -max(gap, 0) / h,
@@ -76,37 +76,36 @@ active set by the end state (one-sided: kept while y >= 0, joined when b - u > 0
 two-cycle holds the changed rows with their spring alone (`StepHealth::unilateral_two_cycles`), cap
 `unilateral_pass_cap()` (`iteration_cap`) then `SolverNonConvergenceError` naming the rows; coupled pass: LU of the
 smooth block (the smooth step's LU reused when K or P is zero), COD of the (mu, y) Schur complement; positions backward
-Euler along every active row (P, friction rows included; E12b-fix), Newmark across; rows in the step frame (end-pose
+Euler along every active row (P, friction rows included), Newmark across; rows in the step frame (end-pose
 points G B_e^T); a rigid row sets its coordinate and rate
 exactly; `record_unilateral` fills limit and lock impulses and `contacts` (end-state forces). Contact point identity
 within a step: pair plus the point on the moving body within a tenth of its half diagonal (`tier_key`; a point moving farther in a step is two rows for that step). Cost:
 two evaluations, one LU of S per step, one collision of the start pose per step (`tier_start_points_`); per pass one
-collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. E12b-fix2: a
-step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
+collision at the trial end and one dense LU unless K or P is zero; rows written into reserved storage. A step whose accepted set has an active row takes one more `evaluate_forces` at the accepted end and one more coupled
 solve with the forces linearised there (`corrector_`; the bias at the coupled end state); none without an active row.
-E12b-fix3: `factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
+`factor`/`solve` split the coupled pass (the correction back-substitutes with its pass's `Factors`); the set
 is read again after the correction and a changed set continues the loop (later passes corrected), same cap.
-E12b2: ropes (`tier_rope_classes`: a segment taut at the start is smooth, a slack one carries nothing; a segment whose
+Ropes (`tier_rope_classes`: a segment taut at the start is smooth, a slack one carries nothing; a segment whose
 state in step()'s end set differs from its start is `InvalidConfigError` naming rope, segment, direction and the step's
 start time (ADR 0017's rule: rope transitions stay on the default tier; diagnosis in the spec);
 `tier_evaluate` swaps the smooth set into the mutable `rope_set_` around evaluate); any revisited set closes a cycle
 (history since the reset); an empty set is the smooth step; a class change at a step's start (`smooth_class_changed`:
-E10's stop row that acted) takes the start rule's a (`StepHealth::class_changes`, not a restart).
-E12b2 Part C, E10's loss: the re-solve's stop rows are one-sided rigid rows s e_shaft, key 6 << 40 + r, with the cap
+a stop row that acted) takes the start rule's a (`StepHealth::class_changes`, not a restart).
+Efficiency loss: the re-solve's stop rows are one-sided rigid rows s e_shaft, key 6 << 40 + r, with the cap
 `UnilateralRows::upper` = L h (empty `upper`: no caps); a row past its cap is a fixed impulse (`Factors::capped`: y =
 upper in the Schur complement, out of P), back to holding its rate when c upper + u > b; capped keys enter the set as
 -1 - key; a cycle holds a capped-capable row at its cap. A stop row that acted (y > 0) makes the next step a class change
 (`tier_loss_acted_`, latched per start in `evaluate_smooth`). `evaluate_forces` moves a slipping offset with the shaft
 from the step's start (`tier_step_q_`; `slip_offset_` is mutable for it, restored after).
-E12b2 Part D, carried joints (fixed parent only): `add_carried_tier_terms` (evaluate_smooth with K and D,
+Carried joints (fixed parent only): `add_carried_tier_terms` (evaluate_smooth with K and D,
 evaluate_forces force only) adds -dQ/ds (ds/dq) to K (`tier_pair_force` at s -+ 1e-6 L) and the continuous momentum form
 -B' v with its tangent in D; `tier_evaluate` clears `carried_momentum_active_` (mutable) around evaluate, so the default
 tier's discrete form stays out. The lagged load and its check are unchanged.
-M5-E17 (U37, ruling 21): when `smooth_iteration()` names ropes (a segment smooth at the start), pass 0 is iterated:
+Rope iteration (ruling 21): when `smooth_iteration()` names ropes (a segment smooth at the start), pass 0 is iterated:
 Newton at the trial end with `evaluate_tangent` (forces, K, D, start classes kept), S refactored, predictor rows;
 converged at max|da change| <= 1e-8 s_a, s_a = max(max|a|, max|f_i| / M_ii), or below 1e-6 s_a when the change stops halving (round-off floor), cap `unilateral_pass_cap()` then
 `InvalidConfigError` naming the ropes, the change and s_a (`%.3e`), state unchanged; `StepHealth::smooth_iterations`; no smooth rope segment: unchanged bit for bit.
-E12b-fix5: the two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
+The two-cycle history restarts at the correction (`unilateral_corrected_passes` counts the passes after it);
 `check_unilateral` refuses exact indices outside [-1, n) (the key count against the Jacobian's rows: `size()` is it).
 
 ## MultibodyProvider
@@ -158,7 +157,7 @@ first computed) while H at the end state is bitwise the same (a mass or configur
 Step cost.
 Tier hooks (section Second-order tier hooks, end of file): `evaluate_forces` restores the caches outputs read;
 `bilateral_rows` = enabled constraints' non-zero rows, key 16 c + row; `record_multipliers` impulse = -lambda h;
-`mark_static_start(state)` records the state `static_start` returned for the tier's start rule. `effective_mass(q, body, point)` (PHY-039 (6), M5-E17): 1 / lambda_max(J W J^T), W the inverse mass with loop rows and transmissions (n v_in - v_out) held; inf when the point cannot move (lambda_max <= 1e-10 lambda_max(J H^-1 J^T), round-off); a non-finite J W J^T throws InvalidModelError. `gravity_mode_frequency(q)` (the tier's bias line): omega_b = sqrt of the largest |eigenvalue| of H^-1 (-dg/dq), g the generalized gravity force, central differences 1e-6; 0 without gravity.
+`mark_static_start(state)` records the state `static_start` returned for the tier's start rule. `effective_mass(q, body, point)` (PHY-039 (6)): 1 / lambda_max(J W J^T), W the inverse mass with loop rows and transmissions (n v_in - v_out) held; inf when the point cannot move (lambda_max <= 1e-10 lambda_max(J H^-1 J^T), round-off); a non-finite J W J^T throws InvalidModelError. `gravity_mode_frequency(q)` (the tier's bias line): omega_b = sqrt of the largest |eigenvalue| of H^-1 (-dg/dq), g the generalized gravity force, central differences 1e-6; 0 without gravity.
 Transmissions: Revolute shaft to Prismatic or (gear) Revolute output; K, D += k, c a b^T in contact, a = [g_k, -1].
 Efficiency (ruling 47): gain n (1 + s_w alpha), s_w = min(|omega| / omega_s, 1), omega_s = `friction_slip_threshold`;
 explicit gain exact n / eta_f, n eta_b at and above omega_s; g_k = n always and, in the step's first solve, the shaft
@@ -188,8 +187,7 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 
 Static start (ENG-054, `src/static_start.cpp`): `static_start(state)` moves state to the static
 equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
-(H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (brief M4-E11f,
-header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
+(H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
 limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
 dependency order (a balanced, undriven block takes no step), per block Z = null(J_b), neutral = left singular vectors
 of Z^T T Z within nu (JacobiSVD of K_r; one nu for all entry kinds, the limit in the header): unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
@@ -248,10 +246,10 @@ carried body's tree subtree, `carried_mass`), at the start-of-step configuration
 parent's rigid motion, no rotary inertia; its force -B q'' goes into the recorded reactions
 (`add_carried_inertia_wrenches`). `carried_mass_matrix(q)` for the energy oracle. Stability: the force channel's
 abs(r) <= 1/2 per mode; the decision is the coupled radius alone (a guard, not a proof).
-`MultibodyConfig::carried_added_mass` false (test seam only) is the E7c one-way pair.
+`MultibodyConfig::carried_added_mass` false (test seam only) is the one-way pair.
 Momentum form: a carriage whose s changed since the previous step's start adds -(B_n - B'_{n-1}) v_n / h
 (`add_carried_momentum_force`, B' at the previous s, `carried_previous_position_`, active only inside `step()`), and
-the reactions carry the momentum rate; a standing carriage is bit-identical; `carried_momentum` false is the E7d form.
+the reactions carry the momentum rate; a standing carriage is bit-identical; `carried_momentum` false omits the term.
 Mid-run changes (ENG-031 to 034), next step on, each listed in the next step's `outputs().events` (`ModelChange`):
 `set_spring_offset(member, node, offset)` (rest = built + offset), `set_spring_stiffness(member, node, k)`,
 `disable_constraint(c)` / `release_load(c)` (zero rows; twice throws), `release_rope(r)` (same path); `constraint_enabled`, `rope_attached`.
@@ -336,16 +334,16 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
 | Helpers | src/multibody_provider.cpp | 45 |
-| Construction | src/multibody_provider.cpp | 315 |
-| Kinematics | src/multibody_provider.cpp | 411 |
-| Dynamics | src/multibody_provider.cpp | 541 |
-| Transmissions | src/multibody_provider.cpp | 884 |
-| Constraints | src/multibody_provider.cpp | 1064 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1340 |
+| Construction | src/multibody_provider.cpp | 318 |
+| Kinematics | src/multibody_provider.cpp | 414 |
+| Dynamics | src/multibody_provider.cpp | 544 |
+| Transmissions | src/multibody_provider.cpp | 887 |
+| Constraints | src/multibody_provider.cpp | 1067 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1343 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 2908 |
-| Inputs and outputs | src/multibody_provider.cpp | 3007 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3516 |
+| Air drag | src/multibody_provider.cpp | 2978 |
+| Inputs and outputs | src/multibody_provider.cpp | 3077 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3586 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -359,9 +357,9 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Joint friction | tests/test_joint_limits.cpp | 508 |
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
-| ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 38 |
+| ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 42 |
 | Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 104 |
-| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 190 |
+| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 194 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |
 | Attachment damping and friction | tests/test_rope.cpp | 190 |

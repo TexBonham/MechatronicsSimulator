@@ -52,7 +52,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
   rail through `contact_in`/`contact_out` (LIB-019 watchdog half).
 - Milestone 2 types (LIB-019, LIB-025, LIB-027): `load_cell` (sensor; `overload_limit` is the force absolute maximum;
   tiers ideal, nonlinear), `load_cell_amplifier` (front_end; `out` binds to an adc_input pin), the analog `imu` withdrawn (LIB-036; `serial_imu` in its place), `brake` (safety; `brake_torque` is the holding torque; the
-  joint it acts on is design data, `acts_on`, owed). C++ plugins for them owed by brief A2.
+  joint it acts on is design data, `acts_on`).
 - Milestone 3 structural types (LIB-020, LIB-030): `flexible_beam` (category body; `SECTION_PARAMETERS` area,
   second_moment, length, elastic_modulus, density; mass from geometry; a design body takes the section by naming the
   part), `hook` (end_effector; mounts attach and rope), `rope` (category rope; `ROPE_PARAMETERS` axial_stiffness,
@@ -72,7 +72,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 | Section | File | Line |
 |---|---|---|
 | Parameters | schema.py | 131 |
-| Facets | schema.py | 222 |
-| ComponentType | schema.py | 323 |
-| CatalogPart | schema.py | 432 |
-| CatalogFile | schema.py | 959 |
+| Facets | schema.py | 225 |
+| ComponentType | schema.py | 326 |
+| CatalogPart | schema.py | 435 |
+| CatalogFile | schema.py | 962 |
