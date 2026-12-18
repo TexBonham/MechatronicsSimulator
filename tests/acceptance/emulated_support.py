@@ -34,12 +34,19 @@ BOARD_BLOCKS = ROOT / "firmware" / "board" / "stm32h7" / "board_blocks.h"
 GANTRY_TICK_HZ = 1000
 
 
+def mode_text(text: str, name: str, mode: str) -> str:
+    """A gantry case file's text with its one `controller_mode: native` line set to `mode` and its baseline line, when
+    it has one, dropped (a baseline holds native runs; G12 has none, brief M5-K5); no other baseline line may stay."""
+    assert text.count(NATIVE_LINE) == 1, name
+    assert text.count(BASELINE_LINE) <= 1, name
+    text = text.replace(NATIVE_LINE, f"controller_mode: {mode}\n").replace(BASELINE_LINE, "\n")
+    assert re.search(r"^baseline:", text, re.MULTILINE) is None, name
+    return text
+
+
 def mode_case(name: str, mode: str, directory: Path) -> Path:
     """`test_cases/gantry/<name>.yaml` as `<directory>/<name>_<mode>.yaml` with `controller_mode: <mode>`."""
-    text = (GANTRY / f"{name}.yaml").read_text(encoding="utf-8")
-    assert text.count(NATIVE_LINE) == 1, name
-    assert text.count(BASELINE_LINE) == 1, name
-    text = text.replace(NATIVE_LINE, f"controller_mode: {mode}\n").replace(BASELINE_LINE, "\n")
+    text = mode_text((GANTRY / f"{name}.yaml").read_text(encoding="utf-8"), name, mode)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}_{mode}.yaml"
     path.write_text(text, encoding="utf-8")
@@ -57,6 +64,12 @@ def tick_bound_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
     """The board layer's bound on a tick, e = T/10 in SysTick cycles: 6400 at 64 MHz and 1 kHz."""
     period = board_define("MECHSIM_H7_SYSTICK_HZ") // tick_hz
     return period // board_define("MECHSIM_H7_BOUND_DIVISOR")
+
+
+def tick_budget_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
+    """The gantry firmware's tick budget emulated, 80 % of the bound: 5120 cycles at 1 kHz (fw.md Open parameters, tick
+    budget, FW-035)."""
+    return (4 * tick_bound_cycles(tick_hz)) // 5
 
 
 @dataclass(frozen=True)

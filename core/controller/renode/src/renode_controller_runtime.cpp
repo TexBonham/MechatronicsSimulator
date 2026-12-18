@@ -72,6 +72,7 @@ constexpr std::size_t target_log_entry_bytes = 0x20;
 constexpr std::uint32_t target_log_capacity = 63;
 constexpr std::uint32_t target_flag_present = 0x1;
 constexpr std::uint32_t target_flag_nack = 0x2;
+constexpr std::uint32_t target_flag_hold = 0x4;
 constexpr std::uint8_t target_kind_read = 1;
 constexpr std::uint64_t source_word = 0x00;
 constexpr std::uint64_t source_ready = 0x04;
@@ -702,6 +703,7 @@ public:
         armed_ = false;
         startup_periods_ = 0;
         last_tick_ = 0;
+        last_skipped_ = 0;
         held_rx_.clear();
         held_counts_.fill(0);
         for (std::optional<TargetSlot>& slot : target_image_) {
@@ -801,6 +803,9 @@ public:
     }
     [[nodiscard]] std::uint32_t last_tick() const noexcept {
         return last_tick_;
+    }
+    [[nodiscard]] std::uint32_t last_skipped() const noexcept {
+        return last_skipped_;
     }
     [[nodiscard]] RenodeWorstTick worst_tick() const noexcept {
         return worst_;
@@ -1228,6 +1233,9 @@ private:
                 if (image.nack != 0U) {
                     flags |= target_flag_nack;
                 }
+                if (image.hold != 0U) {
+                    flags |= target_flag_hold;
+                }
                 wanted.at(0) = image.device | (flags << 8U);
                 std::memcpy(&wanted.at(target_register_word), image.registers.data(), image.registers.size());
             }
@@ -1504,6 +1512,7 @@ private:
                  std::to_string(MECHSIM_EVENT_LOG_COUNT));
         }
         last_tick_ = debug.tick_count;
+        last_skipped_ = debug.skipped_ticks;
     }
 
     // Read before the board flags are judged, so a tick over the bound is the worst one the file shows.
@@ -1697,6 +1706,7 @@ private:
     std::uint64_t rebases_ = 0;
     std::uint32_t startup_periods_ = 0;
     std::uint32_t last_tick_ = 0;
+    std::uint32_t last_skipped_ = 0;
     RenodeWorstTick worst_{};
     bool armed_ = false;
     std::vector<std::uint8_t> held_rx_;
@@ -1960,6 +1970,13 @@ std::uint32_t RenodeControllerRuntime::firmware_ticks() const noexcept {
         return 0;
     }
     return session_->last_tick();
+}
+
+std::uint32_t RenodeControllerRuntime::firmware_skipped_ticks() const noexcept {
+    if (!session_) {
+        return 0;
+    }
+    return session_->last_skipped();
 }
 
 RenodeWorstTick RenodeControllerRuntime::worst_tick() const noexcept {

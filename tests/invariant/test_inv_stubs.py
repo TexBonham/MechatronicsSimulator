@@ -6,6 +6,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.testing.schema import ROOT
+from tests.acceptance import test_ctl_stubs as emulated_cases
 
 
 @pytest.mark.req("INV-001")
@@ -263,6 +264,13 @@ def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_ski
     assert 'grep -q "Skipped"' in ctest
     assert "set -o pipefail" in ctest
     assert steps["Python Renode tests (marker renode)"]["run"] == "uv run pytest -m renode -n 2 -rsP --durations=0"
+    # The step selects by marker, so the cases it names run only while they carry it: CTL-015's G1 to G4 and G12
+    # emulated with its tick budget (FW-035, brief M5-K5).
+    for test in (
+        emulated_cases.test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded,
+        emulated_cases.test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria,
+    ):
+        assert "renode" in [mark.name for mark in getattr(test, "pytestmark", [])], test.__name__
     assert steps["Build the Renode runtime's tests"]["run"] == (
         "cmake --build --preset debug --target mechsim_controller_renode_tests"
     )

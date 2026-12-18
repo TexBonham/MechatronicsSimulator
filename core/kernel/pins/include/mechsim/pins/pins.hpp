@@ -61,6 +61,7 @@ struct BusImage {
     std::uint8_t bus = 0;
     std::uint8_t device = 0;
     std::uint8_t nack = 0;  // 1: the device does not acknowledge this tick (unpowered, or a bus_nack window)
+    std::uint8_t hold = 0;  // 1: a read of the device this tick never finishes (emulated only: FW-051's timeout)
     std::array<std::uint8_t, bus_image_bytes> registers{};
 };
 

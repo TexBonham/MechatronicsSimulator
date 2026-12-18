@@ -18,11 +18,12 @@ import pytest
 
 from mechsim.record import RunArchive
 from mechsim.record.layout import NAMED_GROUPS
-from tests.acceptance.emulated_support import TimedRun, plant_events, run_mode
+from tests.acceptance.emulated_support import TimedRun, plant_events, run_mode, tick_budget_cycles
 
 CASES = ("G1", "G2", "G3", "G4")
 PREDICTED_S = (7.5 * 60.0, 12.5 * 60.0)
 PINS = NAMED_GROUPS[0]
+SHIFTS = (1, -1, 2, -2)
 
 
 def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str]:
@@ -39,24 +40,42 @@ def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str
     return lines
 
 
+def _shift(first: np.ndarray, second: np.ndarray, rows: np.ndarray) -> int | None:
+    """The whole-row shift k (1 or 2 rows either way) under which every differing row of `second` holds `first`'s value
+    k rows earlier, as the one-tick startup hold moves a level (CTL-029); None when the differences are values."""
+    for k in SHIFTS:
+        earlier = rows - k
+        if np.all((earlier >= 0) & (earlier < len(first))) and np.array_equal(second[rows], first[earlier]):
+            return k
+    return None
+
+
 def _pin_lines(name: str, native: Path, emulated: Path) -> list[str]:
+    """Every recorded pin signal (the archive's pin group): rows differing, the largest difference with its row, time
+    and the two values there, and whether the differences are a whole-tick shift or values (printed; CTL-015's
+    pin-output half waits for the owner's tolerance)."""
     lines: list[str] = []
     with RunArchive(native) as ours, RunArchive(emulated) as theirs:
         assert ours.named(PINS) == theirs.named(PINS)
+        seconds = np.asarray(ours.series("time/seconds").values)
         for signal in ours.named(PINS):
-            first = ours.series(f"{PINS}/{signal}").values
-            second = theirs.series(f"{PINS}/{signal}").values
+            first = np.asarray(ours.series(f"{PINS}/{signal}").values)
+            second = np.asarray(theirs.series(f"{PINS}/{signal}").values)
             assert first.shape == second.shape, signal
             rows = np.nonzero(first != second)[0]
             if len(rows) == 0:
+                lines.append(f"| {name} | {signal} | 0 of {len(first)} | 0 | | | none |")
                 continue
-            largest = float(np.max(np.abs(first - second)))
+            sizes = np.abs(second[rows].astype(float) - first[rows].astype(float))
+            at = int(rows[int(np.argmax(sizes))])
+            kind = "value"
+            shift = _shift(first, second, rows)
+            if shift is not None:
+                kind = f"whole-tick shift, emulated {shift} row(s) late"
             lines.append(
-                f"| {name} | {signal} | {len(rows)} of {len(first)} rows | first row {int(rows[0])} | "
-                f"largest {largest!r} |"
+                f"| {name} | {signal} | {len(rows)} of {len(first)} | {float(np.max(sizes))!r} | row {at}, "
+                f"{float(seconds[at]):.3f} s | {float(first[at])!r} / {float(second[at])!r} | {kind} |"
             )
-    if len(lines) == 0:
-        lines.append(f"| {name} | every recorded pin signal | 0 rows differ | | |")
     return lines
 
 
@@ -82,7 +101,7 @@ def _event_lines(name: str, native: Path, emulated: Path) -> list[str]:
 @pytest.mark.renode
 def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tmp_path: Path) -> None:
     criteria = ["| Case | Criterion | Status native / emulated | Native | Emulated | Difference | Worst time |"]
-    pins = ["| Case | Pin signal | Rows differing | First | Largest difference |"]
+    pins = ["| Case | Pin signal | Rows differing | Largest difference | At | Native / emulated there | Kind |"]
     events = ["| Case | Event | Native (tick kind detail) | Emulated | Shift |"]
     walls: list[str] = []
     ticks: list[str] = []
@@ -120,3 +139,31 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
 )
 def test_ctl_015_recorded_pin_outputs_within_the_cross_mode_tolerance() -> None:
     raise NotImplementedError
+
+
+@pytest.mark.req("FW-035")
+@pytest.mark.req("CTL-015")
+@pytest.mark.renode
+def test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria(tmp_path: Path) -> None:
+    """G12 emulated in the emulated job (brief M5-K5): the gantry firmware's worst tick at most 80 % of the board
+    layer's bound e = T/10, 5120 of 6400 cycles at 1 kHz (fw.md Open parameters, tick budget), from the session's
+    `worst-tick.txt`; the run proven emulated as CTL-015's runs are (one Renode session of this process holding a
+    non-empty `renode.log`, the archive's mode); homing reached READY. The swing criteria are printed, not judged:
+    the settle criteria fail on the placeholder limits (G12 header)."""
+    run = run_mode("G12", "emulated", tmp_path / "G12")
+    score = run.result.score
+    assert run.worst is not None
+    lines = [
+        "",
+        f"G12 emulated: {run.worst.summary()}; budget {tick_budget_cycles()} cycles (80 %)",
+        f"G12 emulated: wall {run.wall_s:.1f} s, status {score.status}, end {score.end_reason} at {score.end_time!r} s",
+        "| Criterion | Status | Measured | Limit | Worst time |",
+    ]
+    lines += [
+        f"| {item.name} | {item.status} | {item.measured!r} {item.unit} | {item.limit} | {item.worst_time!r} |"
+        for item in score.criteria
+    ]
+    print("\n".join(lines))
+    assert score.error is None, score.error
+    assert [item.status for item in score.criteria if item.name == "ready_after_homing"] == ["pass"]
+    assert run.worst.tick_cycles <= tick_budget_cycles(), run.worst.summary()

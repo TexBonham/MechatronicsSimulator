@@ -16,15 +16,18 @@ import pytest
 from mechsim.record import Recorder
 from mechsim.testing.core_wiring import controller_party
 from tests.acceptance.emulated_support import (
+    GANTRY,
     WorstTick,
     check_archive_mode,
     check_runtime_sessions,
     mode_case,
+    mode_text,
     read_worst_tick,
     remove_leftover_sessions,
     renode_sessions,
     session_root,
     tick_bound_cycles,
+    tick_budget_cycles,
     timed_run,
 )
 from tests.unit.test_record_support import BASE_RATE, finished, identity, synthetic_rows
@@ -201,3 +204,40 @@ def test_a_malformed_worst_tick_file_fails(text: str, tmp_path: Path) -> None:
 def test_a_missing_worst_tick_file_fails(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         read_worst_tick(tmp_path)
+
+
+@pytest.mark.req("CTL-015")
+@pytest.mark.req("FW-035")
+@pytest.mark.parametrize(("name", "baseline"), [("G1", True), ("G12", False)])
+def test_a_case_is_copied_with_its_mode_and_without_its_baseline(name: str, baseline: bool, tmp_path: Path) -> None:
+    """G1 carries a baseline line, G12 none (brief M5-K5); both copy with the mode set and every other line kept."""
+    text = (GANTRY / f"{name}.yaml").read_text(encoding="utf-8")
+    assert ("\nbaseline: baseline.yaml\n" in text) == baseline
+    copied = mode_case(name, "emulated", tmp_path).read_text(encoding="utf-8")
+    assert copied.count("\ncontroller_mode: emulated\n") == 1
+    assert "controller_mode: native" not in copied
+    assert "baseline:" not in copied
+    expected = [line for line in text.splitlines() if not line.startswith("baseline:")]
+    assert copied.splitlines() == [
+        line.replace("controller_mode: native", "controller_mode: emulated") for line in expected
+    ]
+
+
+@pytest.mark.req("CTL-015")
+@pytest.mark.parametrize(
+    "text",
+    [
+        "id: X\nseed: 1\n",
+        "id: X\ncontroller_mode: native\ncontroller_mode: native\n",
+        "id: X\ncontroller_mode: native\n\nbaseline: baseline.yaml\n\nbaseline: baseline.yaml\n",
+        "id: X\ncontroller_mode: native\nbaseline: other.yaml\n",
+    ],
+)
+def test_a_case_without_one_mode_line_or_with_another_baseline_is_refused(text: str) -> None:
+    with pytest.raises(AssertionError):
+        mode_text(text, "X", "emulated")
+
+
+def test_the_tick_budget_is_four_fifths_of_the_bound() -> None:
+    assert tick_budget_cycles() == 5120
+    assert tick_budget_cycles(500) == 10240
