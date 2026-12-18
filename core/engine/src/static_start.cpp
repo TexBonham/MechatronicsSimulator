@@ -532,7 +532,48 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                 result.force_scale = std::max(result.force_scale, applied);
             }
         }
-        if (result.force_scale == 0.0 && result.torque_scale == 0.0) {
+        const double gravity = model_.gravity.norm();
+        if (gravity > 0.0) {
+            const std::vector<BodyOutput> poses = body_states(state.q, Eigen::VectorXd::Zero(nv_));
+            const auto count = poses.size();
+            std::vector<double> weight(count, 0.0);
+            std::vector<double> moment(count, 0.0);
+            for (std::size_t k = 0; k < count; ++k) {
+                const Body& body = model_.bodies[k];
+                const Eigen::Vector3d centre = poses[k].position + (poses[k].orientation * body.com);
+                auto a = static_cast<Eigen::Index>(k);
+                while (a >= 0) {
+                    const auto above = static_cast<std::size_t>(a);
+                    weight[above] += gravity * body.mass;
+                    moment[above] += gravity * body.mass * (centre - poses[above].position).norm();
+                    a = model_.bodies[above].parent;
+                }
+            }
+            for (std::size_t b = 0; b < count; ++b) {
+                Eigen::Index next = nv_;
+                if (b + 1 < v_offset_.size()) {
+                    next = v_offset_[b + 1];
+                }
+                for (Eigen::Index i = v_offset_[b]; i < next; ++i) {
+                    if (rotational[static_cast<std::size_t>(i)]) {
+                        result.moment_scale = std::max(result.moment_scale, moment[b]);
+                    } else {
+                        result.weight_scale = std::max(result.weight_scale, weight[b]);
+                    }
+                }
+            }
+        }
+        const double round_off = static_start_round_off * std::numeric_limits<double>::epsilon();
+        if (result.force_scale <= round_off * result.weight_scale) {
+            result.force_scale = 0.0;
+        }
+        if (result.torque_scale <= round_off * result.moment_scale) {
+            result.torque_scale = 0.0;
+        }
+        const bool unloaded = result.force_scale == 0.0 && result.torque_scale == 0.0;
+        result.force_scale = std::max(result.force_scale, static_start_gravity_floor * result.weight_scale);
+        result.torque_scale = std::max(result.torque_scale, static_start_gravity_floor * result.moment_scale);
+        if (unloaded) {
             carried_load_ = saved_carried;
             state.v = Eigen::VectorXd::Zero(nv_);
             return result;

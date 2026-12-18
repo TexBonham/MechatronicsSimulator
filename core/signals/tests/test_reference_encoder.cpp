@@ -27,7 +27,7 @@ struct Totals {
 
 Totals rotate(bool reversed, double start, double turn, int ticks) {
     EncoderParams params;
-    params.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}};
+    params.coordinate = JointCoordinate{CoordinateKind::angular, 0, {}, {0.0, 0.0, 1.0}, {}, 0.0, false};
     params.resolution = resolution;
     params.reversed = reversed;
     IncrementalEncoder encoder("x_encoder", params);

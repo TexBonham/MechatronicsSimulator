@@ -248,9 +248,16 @@ TEST_CASE("tier drag A2: a horizontal throw in zero gravity converges at second 
         errors.push_back(run(tier_config(step)));
     }
     const std::array<double, 3> euler = run(default_config());
-    std::printf("A2 tier position error %.4e %.4e %.4e m, velocity %.4e %.4e %.4e m/s; default tier at 1 ms %.4e m, "
-                "%.3e m/s\n",
-                errors[0][0], errors[1][0], errors[2][0], errors[0][1], errors[1][1], errors[2][1], euler[0], euler[1]);
+    std::printf(
+        "A2 tier position error %.4e %.4e %.4e m, velocity %.4e %.4e %.4e m/s; default tier at 1 ms %.4e m, "
+        "%.3e m/s\n",
+        errors[0][0], errors[1][0], errors[2][0], errors[0][1], errors[1][1], errors[2][1], euler[0], euler[1]);
+    std::printf(
+        "A2 (U21) position ratios %.4f %.4f, velocity ratios %.4f %.4f (bound 3.5); 1 ms position %.3e of the "
+        "default tier's (bound 0.1); largest per-step energy rise %.3e %.3e %.3e J against 1e-12 E_0 = %.3e J\n",
+        errors[0][0] / errors[1][0], errors[1][0] / errors[2][0], errors[0][1] / errors[1][1],
+        errors[1][1] / errors[2][1], errors[0][0] / euler[0], errors[0][2], errors[1][2], errors[2][2],
+        1e-12 * 0.5 * m * v0 * v0);
     for (std::size_t i = 1; i < errors.size(); ++i) {
         CHECK(errors[i - 1][0] / errors[i][0] >= 3.5);
         CHECK(errors[i - 1][1] / errors[i][1] >= 3.5);
@@ -473,11 +480,16 @@ TEST_CASE("tier rope B5: a rope case twice is bit-identical", "[ENG-047][ENG-055
         }
         runs.push_back(state);
     }
+    std::printf("B5 (U27) swing twice: largest difference q %.3e, v %.3e (bound: 0, bit-identical)\n",
+                (runs[0].q - runs[1].q).cwiseAbs().maxCoeff(), (runs[0].v - runs[1].v).cwiseAbs().maxCoeff());
     CHECK(runs[0].q == runs[1].q);
     CHECK(runs[0].v == runs[1].v);
     CHECK(runs[0].t == runs[1].t);
     const TierRopeRun first = run_rope_on_tier(rope_drop(Rope::default_segments, 10.0, 1e-2), 0.0, 300);
     const TierRopeRun second = run_rope_on_tier(rope_drop(Rope::default_segments, 10.0, 1e-2), 0.0, 300);
+    std::printf("B5 (U27) chain twice: failed at steps %d and %d, causes equal %d, states equal %d\n", first.failed_at,
+                second.failed_at, static_cast<int>(first.cause == second.cause),
+                static_cast<int>(first.state.q == second.state.q && first.state.v == second.state.v));
     REQUIRE(first.failed_at > 0);
     CHECK(first.failed_at == second.failed_at);
     CHECK(first.cause == second.cause);
@@ -697,11 +709,15 @@ TEST_CASE("tier oracle 8: the default tier is bit-identical with the tier's elem
         State left{a.neutral_positions(), Eigen::VectorXd::Zero(a.velocity_size()), 0.0};
         State right = left;
         bool equal = true;
+        int compared = 0;
         for (int n = 0; n < 1000 && equal; ++n) {
             a.step(direct, left);
             b.step(*configured, right);
             equal = left.q == right.q && left.v == right.v && left.t == right.t;
+            ++compared;
         }
+        std::printf("oracle 8 (U28) fixture %zu: %d states compared, all bit-identical %d (bound: 1000 of 1000)\n", i,
+                    compared, static_cast<int>(equal));
         CAPTURE(i);
         CHECK(equal);
         CHECK(left.q.allFinite());

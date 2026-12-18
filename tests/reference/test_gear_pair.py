@@ -20,7 +20,6 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mechsim.testing import core_wiring
 from tests.reference.gear_support import (
     LINK_IC,
     RATE,
@@ -354,7 +353,7 @@ def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(
     assert t_star - error <= changed <= t_star + 2.0 * h + error
 
 
-# ===== Core reader limits (recorded for the coordinator) ==================
+# ===== The reader's first sample and the half-turn placement ==============
 
 
 def _twisted(data: dict[str, Any], twist: float) -> dict[str, Any]:
@@ -363,34 +362,49 @@ def _twisted(data: dict[str, Any], twist: float) -> dict[str, Any]:
     return data
 
 
-FIRST_SAMPLE = (
-    "core reader limit: CoordinateReader's first sample wraps q0 + phi into (-pi, pi], so with q0 + phi outside it the "
-    "reading is 2 pi off the switch position plus phi (core/signals, carried by the coordinator)"
+@pytest.mark.req("BLD-035")
+@pytest.mark.req("SIG-030")
+@pytest.mark.parametrize("slow_path", [(), ("rotary_limit_switch",)])
+@pytest.mark.parametrize(
+    ("twist", "start"),
+    [(0.0, 2.0), (1.0, 1.5), (0.0, 4.0), (1.0, 2.5), (0.0, -4.0), (-1.0, -2.5)],
 )
+def test_a_rotary_switch_reads_its_joint_whatever_its_start_plus_twist(
+    twist: float, start: float, slow_path: tuple[str, ...]
+) -> None:
+    # BLD-035: the wiring adds the placement's twist phi to the position and hands the reader the joint and phi; the
+    # reader returns q + phi from the start, its first sample on the 2 pi branch of the published q0 + phi (SIG-030's
+    # operation order, brief M5-E17b). A still joint (no gravity) at q0 = `start`, placed with `twist` about its axis,
+    # with a switch at start - 0.5 rad, actuate_above true, is actuated (closed, level 1) from the first tick:
+    # q0 + phi = 2.0 and 2.5 rad (inside (-pi, pi]) and 4.0, 3.5, -4.0 and -3.5 rad (outside it, 2 pi off before the
+    # prime) read right, on the C++ built-in and on its Python plugin alike (SIG-030).
+    switch = rotary_switch(f"{start - 0.5!r} rad", True)
+    data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[switch], gravity=0.0)
+    rows = layer_rows(built(controlled(_twisted(data, twist))), {"swing": start}, 5, 1, slow_path)
+    assert [pin_level(row, "switch.out") for row in rows] == [1.0] * 5
+
+
+def _half_turned(data: dict[str, Any]) -> dict[str, Any]:
+    """The link's joint placed turned a half turn about the joint frame's x, normal to its axis z."""
+    data["joints"][1]["placement"]["orientation"] = [0.0, 1.0, 0.0, 0.0]
+    return data
 
 
 @pytest.mark.req("BLD-035")
 @pytest.mark.req("SIG-030")
-@pytest.mark.parametrize(
-    ("twist", "start"),
-    [
-        (0.0, 2.0),
-        (1.0, 1.5),
-        pytest.param(0.0, 4.0, marks=pytest.mark.xfail(strict=True, reason=FIRST_SAMPLE)),
-        pytest.param(1.0, 2.5, marks=pytest.mark.xfail(strict=True, reason=FIRST_SAMPLE)),
-    ],
-)
-def test_a_rotary_switch_reads_its_joint_while_start_plus_twist_is_inside_a_half_turn(
-    twist: float, start: float
+@pytest.mark.parametrize("slow_path", [(), ("rotary_limit_switch",)])
+@pytest.mark.parametrize(("position", "level"), [(1.5, 1.0), (2.5, 0.0)])
+def test_a_rotary_switch_on_a_joint_placed_a_half_turn_about_a_normal_reads_its_joint(
+    position: float, level: float, slow_path: tuple[str, ...]
 ) -> None:
-    # BLD-035: the wiring adds the placement's twist phi to the position, the reader returns q + phi up to the 2 pi its
-    # first sample fixes (SIG-030's wrap into (-pi, pi]). A still joint (no gravity) at q0 = `start`, placed with
-    # `twist` about its axis, with a switch at start - 0.5 rad, actuate_above true, is actuated (closed, level 1) from
-    # the first tick; q0 + phi = 2.0 and 2.5 rad read right, 4.0 and 3.5 rad do not.
-    switch = rotary_switch(f"{start - 0.5!r} rad", True)
+    # BLD-035 (brief M5-E17b, ruling 1's refusal lifted): the pose holds no angle about the axis there (both terms of
+    # 2 atan2(r_v . a', r_w) vanish for every q), so the reader returns the published joint coordinate q itself (phi =
+    # 0). A still joint at q = 2.0 rad: a switch at 1.5 rad, actuate_above true, is actuated from the first tick, one
+    # at 2.5 rad is not (the pose-read angle, 0, would leave both open).
+    switch = rotary_switch(f"{position!r} rad", True)
     data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[switch], gravity=0.0)
-    rows = layer_rows(built(controlled(_twisted(data, twist))), {"swing": start}, 5)
-    assert [pin_level(row, "switch.out") for row in rows] == [1.0] * 5
+    rows = layer_rows(built(controlled(_half_turned(data))), {"swing": 2.0}, 5, 1, slow_path)
+    assert [pin_level(row, "switch.out") for row in rows] == [level] * 5
 
 
 @pytest.mark.req("SIG-001")
@@ -404,12 +418,16 @@ def test_an_encoder_on_a_swinging_revolute_joint_counts() -> None:
 
 
 @pytest.mark.req("BLD-035")
-def test_an_encoder_on_a_joint_placed_a_half_turn_about_a_normal_is_a_wiring_error() -> None:
-    # The angular reader reads nothing there (both terms of 2 atan2(r_v . a', r_w) vanish for every q), so the
-    # wiring refuses the encoder as it refuses a switch.
+@pytest.mark.req("SIG-001")
+@pytest.mark.req("SIG-030")
+@pytest.mark.parametrize("slow_path", [(), ("incremental_encoder",)])
+def test_an_encoder_on_a_joint_placed_a_half_turn_about_a_normal_counts(slow_path: tuple[str, ...]) -> None:
+    # BLD-035 (brief M5-E17b, ruling 1's refusal lifted): the reader reads the published joint coordinate there, so the
+    # link released at rest from 1 rad moves under gravity over the unturned joint's first half period, whichever side
+    # of the axis the half turn leaves its mass centre on (not at an equilibrium at 1 rad), so the encoder counts and
+    # channel A changes level (SIG-001). The pose-read angle, 0 for every q, would hold it still.
     data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[encoder()])
-    data["joints"][1]["placement"]["orientation"] = [0.0, 1.0, 0.0, 0.0]
-    with pytest.raises(
-        core_wiring.WiringError, match="encoder 'encoder': revolute joint 'swing' is placed turned a half"
-    ):
-        layer_rows(built(controlled(data)), {"swing": 1.0}, 2)
+    omega = math.sqrt(MODE_MASS * G * MODE_ARM / (LINK_IC + MODE_MASS * MODE_ARM * MODE_ARM))
+    ticks = math.ceil(math.pi / omega * RATE)
+    rows = layer_rows(built(controlled(_half_turned(data))), {"swing": 1.0}, ticks, 1, slow_path)
+    assert len({pin_level(row, "encoder.channel_a") for row in rows}) > 1

@@ -49,6 +49,10 @@ jobs:
         # PHY-023's 191 s still in it); it still runs G1, G3 and G8 end to end on native, G7 on the bridge and the
         # pendulum.
         run: uv run pytest -m "not long_run" -n 4
+      - name: Reference prints
+        # The reference tier and PHY-039's line formulas again with -rP, so the log carries the printed closed forms
+        # and measured values of passing tests (brief M5-E17b); Linux only, beside the steps INV-020 matches.
+        run: uv run pytest tests/reference tests/unit/test_native_tier.py -m "not long_run" -n 4 -rP
 
   python-long:
     # The long-run marker (pyproject.toml): measured 3705 s on the WSL runner 2026-11-14 (brief M3-X2d), the G1 to G16

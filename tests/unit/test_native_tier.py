@@ -363,9 +363,15 @@ def test_the_amplification_matches_the_adr_numbers() -> None:
     (1/12 + 3 (1 - rho)^2 / (8 (1 + rho)^2)) x^2 = x^2 / 8, each coefficient at x = 0.01 within 1 percent (the next
     order is O(x) relative); x = 0 is exact."""
     kept, _ratio = tier_mode(1.30, 0.5)
+    print(f"PHY-039 (1) rho_inf 0.5, x 1.30: kept per period {kept!r} (ADR 0.877, within 0.002)")
     assert abs(kept - 0.877) <= 0.002
     small = 0.01
     kept, ratio = tier_mode(small, 0.5)
+    print(
+        f"PHY-039 (1) rho_inf 0.5, x {small}: kept {kept!r}, 1 - kept {1.0 - kept:.6e} against (pi / 27) x^3 = "
+        f"{math.pi / 27.0 * small**3:.6e}; frequency ratio {ratio!r}, 1 - ratio {1.0 - ratio:.6e} against x^2 / 8 = "
+        f"{0.125 * small**2:.6e} (each within 1 percent)"
+    )
     assert abs((1.0 - kept) / small**3 / (math.pi / 27.0) - 1.0) <= 0.01
     assert abs((1.0 - ratio) / small**2 / 0.125 - 1.0) <= 0.01
     assert tier_mode(0.0, 0.5) == (1.0, 1.0)
@@ -375,6 +381,9 @@ def test_the_amplification_matches_the_adr_numbers() -> None:
 def test_the_unresolved_flag_falls_at_the_ratio_threshold() -> None:
     """Below 0.99 in either: the frequency ratio crosses at x = 0.2860 (ADR 0.286), the amplitude at 0.4583, so the
     flag turns on between 0.2859 and 0.2861 and the amplitude's own crossing lies above it."""
+    for x in (0.2859, 0.2861, 0.4582, 0.4584):
+        kept, ratio = tier_mode(x, 0.5)
+        print(f"PHY-039 (1) rho_inf 0.5, x {x}: kept {kept!r}, frequency ratio {ratio!r} (flag < {TIER_RESOLUTION})")
     assert tier_mode(0.2859, 0.5)[1] >= TIER_RESOLUTION
     assert tier_mode(0.2861, 0.5)[1] < TIER_RESOLUTION
     assert tier_mode(0.4582, 0.5)[0] >= TIER_RESOLUTION
@@ -393,6 +402,12 @@ def test_the_bias_line_formula_and_bound() -> None:
     5e-4)."""
     assert tier_bias_loss(0.2, 0.5) == pytest.approx(math.pi / 3.0 * 0.2**3, rel=1e-12)
     matrix_loss = 1.0 - tier_mode(0.01, 0.5, bias_jacobian=False)[0]
+    print(
+        f"PHY-039 (3) rho_inf 0.5: loss at x_b 0.2 {tier_bias_loss(0.2, 0.5)!r} against (pi / 3) x_b^3 "
+        f"{math.pi / 3.0 * 0.2**3!r}; at x_b 0.01 the matrix {matrix_loss:.6e} against the formula "
+        f"{tier_bias_loss(0.01, 0.5):.6e} (1e-3); line limit x_b {(3.0 * BIAS_LOSS_LIMIT / math.pi) ** (1.0 / 3.0)!r} "
+        f"(0.0985), refusal bound {tier_bias_bound(0.5)!r} (0.655)"
+    )
     assert abs(matrix_loss / tier_bias_loss(0.01, 0.5) - 1.0) <= 1e-3
     limit = (3.0 * BIAS_LOSS_LIMIT / math.pi) ** (1.0 / 3.0)
     assert tier_bias_loss(limit * (1 - 1e-9), 0.5) < BIAS_LOSS_LIMIT < tier_bias_loss(limit * (1 + 1e-9), 0.5)
@@ -710,6 +725,8 @@ def test_the_driven_line_reads_x_from_the_decay_on_the_tier() -> None:
     model = _lined_model(False)
     x = 0.4
     (line,) = driven_mode_lines(model, [(0, math.pi * x)], Scheme(TIER, 0.5))
+    kept, ratio = tier_mode(x, 0.5)
+    print(f"PHY-039 (1) driven joint: decay pi x {math.pi * x!r}, x {x}, kept {kept!r}, ratio {ratio!r}: {line}")
     assert tier_mode_text(x, 0.5) in line
     assert "unresolved" in line
     (default,) = driven_mode_lines(model, [(0, math.pi * x)])

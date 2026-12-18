@@ -962,7 +962,7 @@ TEST_CASE("second_order: the taut rope pendulum's period error falls by 4 per ha
     // P(h / 4)) / 3 gives the 1 ms error (P(1 ms) - P_0) / P_0 against x^2 / 8 within 10 percent.
     // Measured at ACC-037's rope mass (m_r / M = 0.05, as B2) and at a negligible one (1e-4): the order is asserted on
     // both, the x^2 / 8 coefficient on the near point mass, where the swing is the chain's one slow mode; at 0.05 the
-    // coefficient is printed and reported (docs/spec/eng.md, U24: open).
+    // coefficient is printed and reported (docs/spec/eng.md, U25).
     for (const double ratio : {0.05, 1e-4}) {
         const mechsim::engine::test::RopePendulum p = mechsim::engine::test::rope_pendulum(4, 1.0, ratio, 0.02, 0.0);
         std::vector<double> periods;

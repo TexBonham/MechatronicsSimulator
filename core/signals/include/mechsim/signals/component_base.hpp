@@ -36,8 +36,8 @@ class SignalRng {
 public:
     explicit SignalRng(std::uint64_t seed = 0) noexcept;
     [[nodiscard]] std::uint64_t next() noexcept;
-    [[nodiscard]] double uniform() noexcept;   // [0, 1)
-    [[nodiscard]] double gaussian() noexcept;  // standard normal
+    [[nodiscard]] double uniform() noexcept;             // [0, 1)
+    [[nodiscard]] double gaussian() noexcept;            // standard normal
     [[nodiscard]] std::uint64_t state() const noexcept;  // the stream position: unchanged unless a draw was made
 
 private:
@@ -61,18 +61,26 @@ struct JointCoordinate {
     std::size_t body = 0;
     std::optional<std::size_t> reference;
     kernel::Vec3 axis{1.0, 0.0, 0.0};
+    // Angular only (SIG-030, BLD-035): the joint's index in the published joint_positions and the placement's twist
+    // phi about the axis. With a joint the first sample takes the multiple of 2 pi nearest q0 + phi; read_joint
+    // returns q + phi from joint_positions every sample (a placement whose pose holds no angle about the axis).
+    std::optional<std::size_t> joint;
+    double twist = 0.0;
+    bool read_joint = false;
 };
 
 // Reads a JointCoordinate each tick. Angular readings unwrap by taking the wrapped difference to the last reading,
 // so the joint must turn less than half a revolution per layer period.
 class CoordinateReader {
 public:
-    // Throws SignalConfigError on a zero or non-finite axis.
+    // Throws SignalConfigError on a zero or non-finite axis, a non-finite twist, a joint on a linear coordinate or
+    // read_joint without a joint.
     explicit CoordinateReader(JointCoordinate coordinate);
-    // Throws SignalRunError when a body index is outside the published state.
+    // Throws SignalRunError when a body or joint index is outside the published state.
     [[nodiscard]] double read(const PhysicalState& state);
 
 private:
+    [[nodiscard]] double joint_position(const PhysicalState& state) const;
     JointCoordinate coordinate_;
     bool primed_ = false;
     double last_wrapped_ = 0.0;
