@@ -74,3 +74,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Re-review of M5-E17d, `rereview-m5-e17d.md` | general-purpose (Fable) | 118K | 15 calls |
 | 2026-12-18 | M5-E17b static start, reader, reference gaps, `wip/08-e17b` f8f3935, 4afcab0 | module-writer (Opus) | 348K | 103 calls |
 | 2026-12-18 | Gate briefs, landing 5 merge, E17b review brief | inline | ~25K | ~8 calls |
+| 2026-12-18 | Audit of M5-E17b | invariant-auditor (Sonnet) | 37K | 8 calls |
+| 2026-12-18 | M5-E17c's sanitizer chain read (780 of 780, reference 17 of 17) | module-writer (Opus) | 2K | 2 calls |
