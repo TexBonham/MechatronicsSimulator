@@ -37,3 +37,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Review of M5-A1, `review-m5-a1.md` | general-purpose (Fable) | 226K | 35 calls |
 | 2026-12-18 | Audit of M5-A1 | invariant-auditor (Sonnet) | 32K | 5 calls |
 | 2026-12-18 | Landing 2 Windows fixture fix, brief `m5-a1b.md`, ruling 12 | inline | ~25K | ~12 calls |
+| 2026-12-18 | M5-K5b review fixes, `wip/08-k5` 416e32e | firmware-builder (Opus) | 173K | 52 calls |
