@@ -556,7 +556,7 @@ m_eff bounded by a transmission's stiffness if the owner rules so (ruling 15); t
 after `rx_overflow`; a stuck switch driving the whole travel); the g++ against clang print differences classified; the
 CTL-022 and CTL-015 table lines surfaced for the gate's validator.
 
-Cost: round 8 logged about 8.5M over about 82 rows, the close included, against the plan's 4M to 9M (central 5.6M),
+Cost: round 8 logged about 8.6M over 82 rows, the close included, against the plan's 4M to 9M (central 5.6M),
 about 1.5 times the central and inside the high bound. Largest lines: E17 with E17b about 1.7M (verification split
 into E17c and E17d, the arm-found static start and reader fixes, the digest chase), K5 about 1.3M (K5c took the arm's
 emulated failure and FW-070), G1 about 1.0M (unplanned: the library gap). The pattern: writers stopping at their

@@ -184,7 +184,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1098 |
 | ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2098 |
 | ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2151 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2753 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2744 |
 
 Filled gantry: `test_builder_support.py`.
 

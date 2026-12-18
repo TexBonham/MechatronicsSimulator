@@ -113,6 +113,11 @@ Round 7 (111 rows, 15.1M; rows in the archive): writer brief (module-writer, fir
 27 runs); Fable stage review median 220K (137K-249K); a fresh narrow re-review 107K-138K, a resumed re-review of a
 probe-heavy transcript 200K-237K (prefer fresh); Sonnet invariant audit median 43K; Opus gate audit 57K; Fable gate
 review 140K; Haiku close sweep 143K.
+Round 8 (82 rows, 8.6M; rows in the archive): writer brief (module-writer, firmware-builder, fresh) median 259K
+(173K-374K, 15 runs); fix round on resume median 27K; Fable stage review median 192K (169K-226K); a fresh narrow
+re-review median 135K (118K-157K), a resumed narrow re-check 14K-26K; Sonnet invariant audit median 37K; gate: Sonnet
+reference 60K, Opus audit 87K, Fable gate review 145K; Haiku close sweep 180K. Writers past about 80 calls stop and
+hand off; each fresh hand-off cost about 200K-260K, the round's main overrun.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
