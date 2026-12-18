@@ -71,7 +71,7 @@ STEP importer (M4, waits on the STEP decision); physical wire properties (a late
 | Bodies | schema.py | 274 |
 | Joints | schema.py | 794 |
 | Components | schema.py | 919 |
-| Power, environment, firmware, messages | schema.py | 1088 |
-| Design | schema.py | 1350 |
-| Cross-reference checks | schema.py | 1410 |
-| Files and schema | schema.py | 2169 |
+| Power, environment, firmware, messages | schema.py | 1087 |
+| Design | schema.py | 1349 |
+| Cross-reference checks | schema.py | 1409 |
+| Files and schema | schema.py | 2172 |

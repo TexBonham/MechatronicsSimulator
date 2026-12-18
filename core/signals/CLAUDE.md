@@ -94,20 +94,20 @@ after that stage).
 | Resolve | src/signal_layer.cpp | 269 |
 | Start | src/signal_layer.cpp | 389 |
 | Buses | src/signal_layer.cpp | 426 |
-| ReadPinOutputs | src/signal_layer.cpp | 739 |
-| ApportionDriveTorques | src/signal_layer.cpp | 781 |
-| RunStage | src/signal_layer.cpp | 864 |
-| UpdateRails | src/signal_layer.cpp | 900 |
-| WritePinInputs | src/signal_layer.cpp | 927 |
-| Step | src/signal_layer.cpp | 985 |
-| Coupling | src/signal_layer.cpp | 1108 |
-| Record | src/signal_layer.cpp | 1167 |
-| Load cell | tests/test_m2_components.cpp | 125 |
-| Amplifier | tests/test_m2_components.cpp | 367 |
-| Serial IMU | tests/test_m2_components.cpp | 418 |
-| Brake | tests/test_m2_components.cpp | 501 |
-| Power loss | tests/test_m2_components.cpp | 722 |
-| Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 762 |
+| ReadPinOutputs | src/signal_layer.cpp | 831 |
+| ApportionDriveTorques | src/signal_layer.cpp | 873 |
+| RunStage | src/signal_layer.cpp | 956 |
+| UpdateRails | src/signal_layer.cpp | 992 |
+| WritePinInputs | src/signal_layer.cpp | 1019 |
+| Step | src/signal_layer.cpp | 1080 |
+| Coupling | src/signal_layer.cpp | 1204 |
+| Record | src/signal_layer.cpp | 1263 |
+| Load cell | tests/test_m2_components.cpp | 126 |
+| Amplifier | tests/test_m2_components.cpp | 368 |
+| Serial IMU | tests/test_m2_components.cpp | 419 |
+| Brake | tests/test_m2_components.cpp | 523 |
+| Power loss | tests/test_m2_components.cpp | 744 |
+| Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 784 |
 | Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 400 |
 | Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 496 |
 | Encoders and limit switch | tests/test_sensors.cpp | 37 |
@@ -128,7 +128,7 @@ after that stage).
 | Clock arithmetic | src/serial_bus.cpp | 20 |
 | SerialDevice | src/serial_bus.cpp | 51 |
 | SerialBusHub | src/serial_bus.cpp | 412 |
-| Bus and frame bindings | tests/test_serial_layer.cpp | 217 |
-| The bus in the layer | tests/test_serial_layer.cpp | 298 |
-| The frame channel in the layer | tests/test_serial_layer.cpp | 511 |
-| Bus faults | tests/test_serial_layer.cpp | 617 |
+| Bus and frame bindings | tests/test_serial_layer.cpp | 220 |
+| The bus in the layer | tests/test_serial_layer.cpp | 301 |
+| The frame channel in the layer | tests/test_serial_layer.cpp | 515 |
+| Bus faults | tests/test_serial_layer.cpp | 624 |

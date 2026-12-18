@@ -28,7 +28,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
   `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
-  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table (brief M4-K4d)
+  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`), printed by CTL-015's table
 
 ## Stub conventions
 
@@ -100,7 +100,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Transmissions | unit/test_builder.py | 383 |
 | STEP bodies | unit/test_builder.py | 437 |
 | Shipped gantry, rigid members, module order | unit/test_builder.py | 522 |
-| Loud failures | unit/test_builder.py | 639 |
+| Loud failures | unit/test_builder.py | 640 |
 | Shipped examples | unit/test_design_schema.py | 102 |
 | Header and version | unit/test_design_schema.py | 193 |
 | Open parameters | unit/test_design_schema.py | 304 |
@@ -108,30 +108,25 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Joints | unit/test_design_schema.py | 774 |
 | Components | unit/test_design_schema.py | 950 |
 | Signals and pin bindings | unit/test_design_schema.py | 1057 |
-| Power | unit/test_design_schema.py | 1182 |
-| Environment, firmware, structural | unit/test_design_schema.py | 1219 |
-| Wiring and rail consumers | unit/test_design_schema.py | 1320 |
-| Contact environment | unit/test_design_schema.py | 1521 |
-| Chip pin map | unit/test_design_schema.py | 1766 |
-| Operator messages | unit/test_design_schema.py | 1846 |
-| Errors | unit/test_design_schema.py | 1926 |
-| CAD mass cross-check | unit/test_design_schema.py | 1983 |
-| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2065 |
-| Model level | unit/test_mjcf_translation.py | 392 |
-| Joints | unit/test_mjcf_translation.py | 521 |
-| Shapes and contacts | unit/test_mjcf_translation.py | 652 |
-| Constraints, members, transmissions | unit/test_mjcf_translation.py | 717 |
-| Payloads | unit/test_mjcf_translation.py | 1081 |
+| Power | unit/test_design_schema.py | 1183 |
+| Environment, firmware, structural | unit/test_design_schema.py | 1220 |
+| Wiring and rail consumers | unit/test_design_schema.py | 1321 |
+| Contact environment | unit/test_design_schema.py | 1522 |
+| Chip pin map | unit/test_design_schema.py | 1767 |
+| Operator messages | unit/test_design_schema.py | 1847 |
+| Errors | unit/test_design_schema.py | 1927 |
+| CAD mass cross-check | unit/test_design_schema.py | 1984 |
+| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2066 |
 | Loading, design version, resolution | unit/test_runner.py | 97 |
 | Initial state and controller precondition | unit/test_runner.py | 161 |
 | Command timeline | unit/test_runner.py | 204 |
 | Fault timeline | unit/test_runner.py | 259 |
-| End conditions and run errors | unit/test_runner.py | 375 |
-| Configuration, seeds, mode, dry | unit/test_runner.py | 451 |
-| Suites and sweeps | unit/test_runner.py | 555 |
-| Suite files | unit/test_runner.py | 659 |
-| Fault routing through the driver | unit/test_runner.py | 768 |
-| Overrides and part substitution | unit/test_runner.py | 812 |
+| End conditions and run errors | unit/test_runner.py | 392 |
+| Configuration, seeds, mode, dry | unit/test_runner.py | 468 |
+| Suites and sweeps | unit/test_runner.py | 572 |
+| Suite files | unit/test_runner.py | 676 |
+| Fault routing through the driver | unit/test_runner.py | 785 |
+| Overrides and part substitution | unit/test_runner.py | 829 |
 | Statistics | unit/test_scoring.py | 83 |
 | Criteria | unit/test_scoring.py | 183 |
 | Cases and errored runs | unit/test_scoring.py | 605 |
@@ -156,9 +151,9 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Controller state and fault log | unit/test_record.py | 384 |
 | Stepper and estop catalog entries | unit/test_library_catalog.py | 26 |
 | Milestone 2 catalog types (LIB-019, LIB-025, LIB-026, LIB-027) | unit/test_library_catalog.py | 47 |
-| Parametrized case builders | unit/test_library_catalog.py | 183 |
-| Shipped files and placeholders | unit/test_library_catalog.py | 267 |
-| Sensor types | unit/test_library_catalog.py | 324 |
+| Parametrized case builders | unit/test_library_catalog.py | 182 |
+| Shipped files and placeholders | unit/test_library_catalog.py | 266 |
+| Sensor types | unit/test_library_catalog.py | 329 |
 | Clients reach the simulator only through the facade | unit/test_facade_service.py | 72 |
 | validate, run, suite, replay (FAC-010) | unit/test_facade_service.py | 113 |
 | Run errors (FAC-014) | unit/test_facade_service.py | 281 |
@@ -172,10 +167,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Refusal helpers | acceptance/test_acc_stubs.py | 237 |
 | ACC-009 to ACC-024 | acceptance/test_acc_stubs.py | 259 |
 | ACC-025 to ACC-028 | acceptance/test_acc_stubs.py | 533 |
-| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 853 |
-| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 1853 |
-| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 1906 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2504 |
+| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1098 |
+| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2098 |
+| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2151 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2753 |
 
 Filled gantry: `test_builder_support.py`.
 
