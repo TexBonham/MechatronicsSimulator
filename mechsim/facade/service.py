@@ -18,8 +18,8 @@ import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, ValidationError
 
 from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
-from mechsim.design.step import CadExtraMissingError, StepError
-from mechsim.design.step.document import declared_mass, import_step
+from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
+from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
 from mechsim.facade.files import WRITABLE_KINDS, confine, kind_of_text, validate_file
@@ -70,6 +70,9 @@ from mechsim.viewer import (
 
 RUN_ERROR_REQUIREMENT = "INV-007"
 URDF_PROCESSES = SIMPLE_PROCESSES
+# The CLI imports only the facade (TST-034): the STEP command's arguments and install hint come through here (FAC-023).
+STEP_INSTALL_HINT = INSTALL_HINT
+add_step_arguments = add_arguments
 CORE_MODULE = "mechsim._core"
 ProbeKind = Literal["body", "joint", "pin", "signal"]
 

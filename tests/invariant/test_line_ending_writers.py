@@ -16,7 +16,7 @@ SCANNED = ("mechsim", "tools")
 
 # Reviewed calls the scan flags that are no text writes, by repository path and line: reads through an object's
 # own `open(path)` (not `Path.open(mode)`).
-ALLOWED: frozenset[tuple[str, int]] = frozenset({("mechsim/facade/service.py", 992)})
+ALLOWED: frozenset[tuple[str, int]] = frozenset({("mechsim/facade/service.py", 995)})
 
 TEMPORARY = frozenset({"NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"})
 BUFFERS = frozenset({"StringIO"})

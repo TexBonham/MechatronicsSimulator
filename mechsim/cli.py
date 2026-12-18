@@ -17,11 +17,17 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TextIO
 
-from mechsim.design.step import INSTALL_HINT
-from mechsim.design.step.document import add_arguments as add_step_arguments
 from mechsim.facade.files import file_kind
 from mechsim.facade.server import serve
-from mechsim.facade.service import URDF_PROCESSES, Facade, FacadeError, FacadeServices, default_services
+from mechsim.facade.service import (
+    STEP_INSTALL_HINT,
+    URDF_PROCESSES,
+    Facade,
+    FacadeError,
+    FacadeServices,
+    add_step_arguments,
+    default_services,
+)
 
 EXIT_PASS = 0
 EXIT_FAIL = 1
@@ -243,7 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Import one body from a STEP file into a folder: the body's design entry <body>.yaml (mass "
         "properties from the material's density, or the declared ones, with the mass check), the STEP file copied as "
         "<body>.step and the convex hulls <body>_hull_<n>.obj (CoACD, the seed kept). Needs the optional extra "
-        f"mechsim[cad] ({INSTALL_HINT}).",
+        f"mechsim[cad] ({STEP_INSTALL_HINT}).",
     )
     add_step_arguments(stepped)
     stepped.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
