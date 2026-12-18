@@ -143,7 +143,13 @@ audit running. E17c's sanitizer chain on ec41f18: 780 of 780 and the
 reference filter 17 of 17. Landing 7's `python-windows` failed on INV-022: G1's MSVC digest on landing 7 is
 6e8f891a...0c08 against 44a70510...4199 recorded from E17's own head; the Linux-gcc digests and P1 on Windows match.
 Something landed after E17's base (K5, A1, A2, D1, K5c) moved G1's MSVC recording only; bisect branches
-`wip/08-bisect-l3`, `-l4`, `-l5` (E17 on landings 3, 4, 5) pushed to find which. No shipped part drives a revolute joint from data: a stepper shaft on the
+`wip/08-bisect-l3`, `-l4`, `-l5` (E17 on landings 3, 4, 5) pushed to find which. All three match the stored Windows digest, so the
+move came with landing 6 (K5c), which changed no numeric code (renode runtime and tests, the refusing build's CMake,
+the arm's `channels.h`); landing 7's `python-windows` re-run to tell a run-to-run difference (a determinism defect on
+Windows) from a build-to-build one (MSVC codegen). Landing 6 green on every job and merged (d1920a1). E17b review
+(Fable, 211K): accept, text fixes (ENG-054's limit and band, a header clause) and the reference prints into CI (the
+C++ `LastTest.log` artifact; a `-rP` reference step on the Linux python job); fix round on resume (13K; 816d072)
+accepted on the review's text and the invariant tier. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
