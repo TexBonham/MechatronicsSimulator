@@ -1,0 +1,146 @@
+# A5 (ACC-050; the arm, ACC-044): the extended horizontal pose (`joints 0 0`, round 8 ruling 7) held at the design load.
+# The end point within 1 cm over the 5 s after arrival: pose:wrist reads (0, 0) m at the commanded pose (both joints at
+# zero, the reference configuration), the static sag (ACC-050: gear 2.117 mm plus the motors' lag 0.187 mm) inside it.
+# Each shaft's load torque within 2 % of the static oracle tau_i / n (no efficiency at rest, ruling 47): 0.34697 N m
+# (shoulder) and 0.08346 N m (elbow), over a 5 s window from 10.5 s after arrival (ACC-050's derived settle of the
+# efficiency switch's creep, 6.12 ln(11.1 / 2) s on the shoulder). The case reads the load torque through the motor's
+# torque margin (SCO-032), the part's curve at the shaft speed less abs(load torque): at rest the curve's 0 rpm point,
+# the holding torque (LIB-034; 1.26 N m stepperonline_23hs22_2804s, 0.59 N m stepperonline_17hs19_2004s1), so the
+# margin within 2 % x tau_i / n of T_h - tau_i / n (0.91303 within 6.9394e-3 N m, 0.50654 within 1.6692e-3 N m) is the
+# load torque within 2 %; the curve's slope from 0 rpm (-0.0573 N m per rad/s on the NEMA 23) moves it by under 1e-5
+# N m at the creep's 1e-4 rad/s. The reference test (`tests/reference/test_arm_references.py`) reads the load
+# torque itself. Timing: the elbow's 2.4 rad is the
+# longer travel, d / v + v / a = 6.4 s at 0.4 rad/s and 1 rad/s^2 from the command at 13 s (homed by 12.15 s, A3's
+# header) and its tick: arrival by 19.405 s; drift window [19.405, 24.405] s; torque window [29.905, 34.905] s.
+id: A5
+title: Extended pose held at the design load
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 5
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: joints
+    payload:
+      t1: "0"
+      t2: "0"
+end:
+  at: 35 s
+  max_duration: 35 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: arrived
+    check: event
+    event: event:motion_end
+    expect: present
+    window:
+      start: 13 s
+      end: 19.405 s
+  - name: held_x_minimum
+    check: value
+    quantity: pose:wrist.x
+    statistic: minimum
+    comparison: within
+    target: 0 cm
+    limit: 1 cm
+    window:
+      start: 19.405 s
+      end: 24.405 s
+  - name: held_x_maximum
+    check: value
+    quantity: pose:wrist.x
+    statistic: maximum
+    comparison: within
+    target: 0 cm
+    limit: 1 cm
+    window:
+      start: 19.405 s
+      end: 24.405 s
+  - name: held_y_minimum
+    check: value
+    quantity: pose:wrist.y
+    statistic: minimum
+    comparison: within
+    target: 0 cm
+    limit: 1 cm
+    window:
+      start: 19.405 s
+      end: 24.405 s
+  - name: held_y_maximum
+    check: value
+    quantity: pose:wrist.y
+    statistic: maximum
+    comparison: within
+    target: 0 cm
+    limit: 1 cm
+    window:
+      start: 19.405 s
+      end: 24.405 s
+  - name: load_torque_shoulder_minimum
+    check: value
+    quantity: torque_margin:shoulder_motor
+    statistic: minimum
+    comparison: within
+    target: 0.91303 N*m
+    limit: 6.9394e-3 N*m
+    window:
+      start: 29.905 s
+      end: 34.905 s
+  - name: load_torque_shoulder_maximum
+    check: value
+    quantity: torque_margin:shoulder_motor
+    statistic: maximum
+    comparison: within
+    target: 0.91303 N*m
+    limit: 6.9394e-3 N*m
+    window:
+      start: 29.905 s
+      end: 34.905 s
+  - name: load_torque_elbow_minimum
+    check: value
+    quantity: torque_margin:elbow_motor
+    statistic: minimum
+    comparison: within
+    target: 0.50654 N*m
+    limit: 1.6692e-3 N*m
+    window:
+      start: 29.905 s
+      end: 34.905 s
+  - name: load_torque_elbow_maximum
+    check: value
+    quantity: torque_margin:elbow_motor
+    statistic: maximum
+    comparison: within
+    target: 0.50654 N*m
+    limit: 1.6692e-3 N*m
+    window:
+      start: 29.905 s
+      end: 34.905 s
+baseline: baseline.yaml

@@ -24,8 +24,9 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   `pytest_runtest_setup` skips it with one reason (`renode_skip_reason`) unless `MECHSIM_RENODE_PATH` names the release,
   and `MECHSIM_REQUIRE_RENODE=1` turns that skip into a failure (a job that installs Renode); needs the `stm32h7`
   toolchain too; CI workflow `emulated` (job `renode`) runs `uv run pytest -m renode -n 2` with both set (INV-020).
-  `acceptance/emulated_support.py`: a gantry case copied with its `controller_mode` switched, timed runs that must have
-  an archive recording the mode asked for (`check_archive_mode`) and, emulated, exactly one new Renode session of the
+  `acceptance/emulated_support.py`: a gantry case (or another suite folder's, `folder=`, the arm's `ARM`) copied with
+  its `controller_mode` switched, timed runs that must have an archive recording the mode asked for
+  (`check_archive_mode`) and, emulated, exactly one new Renode session of the
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
   `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
   layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`); `tick_budget_cycles` is 80 % of it (5120 at 1 kHz,

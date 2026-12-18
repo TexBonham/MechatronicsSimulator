@@ -1,0 +1,111 @@
+# A8 (ACC-053; the arm, ACC-044): the shoulder encoder stuck mid-move; the controller latches encoder_mismatch, stops
+# at the deceleration limit and engages the brakes (FW-069; the G10 pattern). Threshold 7 counts (0.02 rad, coordinator
+# default; the trip at 8 counts, 2400 counts per joint turn). The move is A3's; the encoder sticks at 16.3 s, 3.3 s
+# into it, the shoulder at cruise 0.4 rad/s (A7's header). Bounds (closed form): the steps run on past the stuck count
+# until they lead it by 8 counts, at most 9 counts after the true angle's last count (the reading lags it by under one
+# count), 9 x 2 pi / 2400 / 0.4 = 58.9 ms; both profiles then stop at their deceleration, v / a = 0.4 s for each (the
+# elbow's limits are scaled together); the fault latches when they have stopped, by 16.3 + 0.0589 + 0.4 + 0.001 (the
+# row's stamp) = 16.760 s, and no step follows from 16.761 s, the release outputs low from then (FW-067).
+# The stop at the deceleration limit (ACC-053, brief M5-A2b): the fault latches only once both profiles have stopped,
+# 0.4 s after a trip no earlier than the stick, so no fault before 16.3 + 0.4 - 0.001 (the Q16 ramp may end a tick
+# early) + 0.001 (the stamp) = 16.700 s; a firmware that stopped at once would latch by 16.359 s.
+id: A8
+title: Shoulder encoder stuck mid-move
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 8
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: target
+    payload:
+      x: 40 cm
+      y: 10 cm
+faults:
+  - kind: sensor_stuck
+    target: shoulder_encoder
+    start: 16.3 s
+    end: 18 s
+end:
+  at: 18 s
+  max_duration: 18 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: mismatch_fault
+    check: event
+    event: fault:encoder_mismatch
+    expect: present
+    window:
+      start: 16.3 s
+      end: 16.761 s
+  - name: no_fault_before_the_stop
+    check: event
+    event: fault:encoder_mismatch
+    expect: absent
+    window:
+      start: 0 s
+      end: 16.699 s
+  - name: no_step_pulses_shoulder
+    check: value
+    quantity: signal:shoulder_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.761 s
+      end: 18 s
+  - name: no_step_pulses_elbow
+    check: value
+    quantity: signal:elbow_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.761 s
+      end: 18 s
+  - name: shoulder_brake_engaged
+    check: value
+    quantity: signal:shoulder_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.761 s
+      end: 18 s
+  - name: elbow_brake_engaged
+    check: value
+    quantity: signal:elbow_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.761 s
+      end: 18 s
+baseline: baseline.yaml

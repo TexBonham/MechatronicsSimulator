@@ -1,0 +1,126 @@
+# A4 (ACC-049; the arm, ACC-044): after homing, targets outside the reach (r > 0.55 m or r < 0.05 m from the shoulder
+# axis) or needing a joint beyond its commandable range (shoulder [-1.6, 1.7] rad, elbow [-2.4, 2.4] rad) are rejected
+# with a reported fault (outside_workspace, FW-064) and no actuator moves (the G4 pattern, ACC-007, ACC-008). One
+# command for each way out (closed forms, elbow-up IK as ACC-048): (0.60, 0.10) m, r = 0.6083 m beyond the reach;
+# (0.02, 0.02) m, r = 0.0283 m inside it; (0.10, 0.10) m, r = 0.1414 m, D = (r^2 - l_1^2 - l_2^2) / (2 l_1 l_2) =
+# -0.88333, theta_2 = -acos D = -2.6537 rad below the elbow's -2.4 rad; (-0.20, 0.30) m, r = 0.3606 m, D = -0.15,
+# theta_2 = -1.7213 rad, theta_1 = atan2(0.30, -0.20) - atan2(l_2 sin theta_2, l_1 + l_2 cos theta_2) = 2.9141 rad
+# above the shoulder's 1.7 rad; and `joints 0 2.5`, the elbow beyond 2.4 rad. Spaced 0.4 s apart, longer than the
+# four-tick solve (FW-065). "No actuator moves": no step pulse from the first command on and the end point within the
+# 1 mm hold band of its position then, per coordinate as half the peak-to-peak excursion at most 0.5 mm (A1's form,
+# never looser than the band).
+id: A4
+title: Targets outside the workspace after homing
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 4
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: target
+    payload:
+      x: 60 cm
+      y: 10 cm
+  - at: 13.4 s
+    message: target
+    payload:
+      x: 2 cm
+      y: 2 cm
+  - at: 13.8 s
+    message: target
+    payload:
+      x: 10 cm
+      y: 10 cm
+  - at: 14.2 s
+    message: target
+    payload:
+      x: -20 cm
+      y: 30 cm
+  - at: 14.6 s
+    message: joints
+    payload:
+      t1: "0"
+      t2: "2.5"
+end:
+  at: 15 s
+  max_duration: 15 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: no_step_pulses_shoulder
+    check: value
+    quantity: signal:shoulder_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 13 s
+      end: 15 s
+  - name: no_step_pulses_elbow
+    check: value
+    quantity: signal:elbow_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 13 s
+      end: 15 s
+  - name: hold_band_x
+    check: value
+    quantity: pose:wrist.x
+    statistic: amplitude
+    comparison: at_most
+    limit: 0.5 mm
+    window:
+      start: 13 s
+      end: 15 s
+  - name: hold_band_y
+    check: value
+    quantity: pose:wrist.y
+    statistic: amplitude
+    comparison: at_most
+    limit: 0.5 mm
+    window:
+      start: 13 s
+      end: 15 s
+  - name: refused
+    check: event
+    event: event:refused
+    expect: present
+    window:
+      start: 13 s
+      end: 15 s
+  - name: rejection_reported
+    check: event
+    event: fault:outside_workspace
+    expect: present
+    window:
+      start: 13 s
+      end: 15 s
+baseline: baseline.yaml
