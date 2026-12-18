@@ -397,7 +397,7 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     MultibodyModel free_model;
     free_model.bodies.push_back(free_body("ball", m, solid_sphere_inertia(m, radius)));
     free_model.bodies[0].joint.position = Eigen::Vector3d(0.3, -0.2, 1.0);
-    MultibodyProvider free_provider(free_model);
+    const MultibodyProvider free_provider(free_model);
     const Eigen::VectorXd free_q = free_provider.neutral_positions();
     const double at_com = free_provider.effective_mass(free_q, 0, Eigen::Vector3d::Zero());
     const Eigen::Vector3d offset(0.0, 0.06, 0.08);
@@ -421,7 +421,7 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     arm.com = Eigen::Vector3d(0.0, 0.0, -length);
     arm.inertia = bob_inertia * Eigen::Matrix3d::Identity();
     pendulum.bodies.push_back(arm);
-    MultibodyProvider pendulum_provider(pendulum);
+    const MultibodyProvider pendulum_provider(pendulum);
     const double tangent = pendulum_provider.effective_mass(pendulum_provider.neutral_positions(), 0, arm.com);
     const double tangent_target = (bob_inertia + (bob * length * length)) / (length * length);
     std::printf("m_eff pendulum bob: %.15g kg (target I_pivot / L^2 %.15g)\n", tangent, tangent_target);
@@ -449,7 +449,7 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     drive.output_body = 1;
     drive.ratio = pulley;
     belt.transmissions.push_back(drive);
-    MultibodyProvider belt_provider(belt);
+    const MultibodyProvider belt_provider(belt);
     const Eigen::VectorXd belt_q = belt_provider.neutral_positions();
     const double reflected = belt_provider.effective_mass(belt_q, 1, Eigen::Vector3d::Zero());
     const double reflected_target = carriage_mass + (shaft_inertia / (pulley * pulley));
@@ -461,7 +461,7 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
 
     MultibodyModel unheld = belt;
     unheld.transmissions.clear();
-    MultibodyProvider unheld_provider(unheld);
+    const MultibodyProvider unheld_provider(unheld);
     const double own = unheld_provider.effective_mass(unheld_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
     CHECK(std::abs(own - carriage_mass) <= 1e-12 * carriage_mass);
     CHECK_THROWS_AS(belt_provider.effective_mass(belt_q, 2, Eigen::Vector3d::Zero()), InvalidModelError);
