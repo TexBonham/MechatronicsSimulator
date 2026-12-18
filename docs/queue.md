@@ -71,7 +71,15 @@ cde9787): one operator line a tick, a 256-byte receive queue, `rx_overflow` (cod
 (4684). Landing 4 (`wip/08-land4` = landing 3 + A1 + A1b, 1a73d23): lint, mypy, arm tests, invariant tier green;
 CI running. Low, for the gate: after an overflow the next bytes can be the tail of a cut line (setting
 `line_overflow` to 1 in the overflow branch would discard to the next newline); a stuck switch drives the whole travel
-before faulting. No shipped part drives a revolute joint from data: a stepper shaft on the
+before faulting. D1 dispatched (`m5-d1.md`, `wip/08-d1`: ADR 0020, Decisions log rows 56 and
+57, ACC-037's limit). A2 done (334K, 113 calls; d5b5d2d, b9e66c3): all nine arm cases pass natively against their
+rows, ACC-044 converted (the arm suite passes, the design and cases validate, the firmware includes only its own
+files, no file under `core/`, `mechsim/`, `schemas/` names the arm), reference tests within their closed forms, the
+baseline (56 entries). Criterion 5 met in native mode. The emulated stretch stopped: on Renode the arm's heartbeat
+output stays 0 and the first command latches estop (the gantry on the same pins works); FW-070 a stub. Found: the
+static start cannot converge on an exact equilibrium (ENG-054's residual relative to a zero scale); a payload
+attached at t = 0 refuses a mass change; the model's stall bound about 2.05 kg against ACC-054's 1.774 (the published
+shaft load while lifting about tau / n, not tau / (n eta)). Review (Fable) and audit (Sonnet) running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
