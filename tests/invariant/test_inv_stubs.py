@@ -19,6 +19,10 @@ RENODE_MARKED = (
         "test_g12_emulated_keeps_the_tick_budget_and_prints_its_swing_criteria",
     ),
     (ROOT / "tests" / "invariant" / "test_ctl_stubs.py", "test_ctl_022_emulated_twice_gives_identical_archives"),
+    (
+        ROOT / "tests" / "acceptance" / "test_arm_stubs.py",
+        "test_fw_070_arm_tick_budget_on_the_h7_with_a3_passing_in_both_modes",
+    ),
 )
 
 
@@ -306,14 +310,15 @@ def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_ski
     assert "set -o pipefail" in ctest
     assert steps["Python Renode tests (marker renode)"]["run"] == "uv run pytest -m renode -n 2 -rsP --durations=0"
     # The step selects by marker, so the cases it names run only while they carry it: CTL-015's G1 to G4, G12
-    # emulated with its tick budget (FW-035, brief M5-K5) and CTL-022's run-twice; read from the sources, so the
-    # invariant tier imports no acceptance module.
+    # emulated with its tick budget (FW-035, brief M5-K5), CTL-022's run-twice and the arm's A3 in both modes with its
+    # tick budget (FW-070, ACC-048, brief M5-K5c); read from the sources, so the invariant tier imports no acceptance
+    # module.
     for path, name in RENODE_MARKED:
         assert "renode" in pytest_marks(path, name), f"{path.name}::{name}"
     assert steps["Build the Renode runtime's tests"]["run"] == (
         "cmake --build --preset debug --target mechsim_controller_renode_tests"
     )
-    assert steps["Build stm32h7 (the reference stub, the probe and the gantry images)"]["run"] == (
+    assert steps["Build stm32h7 (the reference stub, the probe, the gantry and the arm images)"]["run"] == (
         "cmake --build --preset stm32h7"
     )
     packages = steps["Install toolchain"]["run"]

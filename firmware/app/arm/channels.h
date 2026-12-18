@@ -10,16 +10,16 @@
 #define MECHSIM_CH_ELBOW_DRIVER_DIR 2 /* digital_output PJ2 */
 #define MECHSIM_CH_ELBOW_DRIVER_ENABLE 3 /* digital_output PJ3 */
 #define MECHSIM_CH_SHOULDER_HOME_OUT 0 /* digital_input PF0 */
-#define MECHSIM_CH_ELBOW_HOME_OUT 1 /* digital_input PF2 */
+#define MECHSIM_CH_ELBOW_HOME_OUT 1 /* digital_input PF1 */
 #define MECHSIM_CH_SHOULDER_ENCODER_CHANNEL_A 0 /* counter_input PA15 */
 #define MECHSIM_CH_SHOULDER_ENCODER_CHANNEL_B 1 /* counter_input PB3 */
 #define MECHSIM_CH_ELBOW_ENCODER_CHANNEL_A 2 /* counter_input PA6 */
 #define MECHSIM_CH_ELBOW_ENCODER_CHANNEL_B 3 /* counter_input PA7 */
-#define MECHSIM_CH_WATCHDOG_HEARTBEAT 4 /* digital_output PJ6 */
+#define MECHSIM_CH_WATCHDOG_HEARTBEAT 4 /* digital_output PJ4 */
 #define MECHSIM_CH_OPERATOR_LINK_UART_TX 0 /* uart_tx PA9 */
 #define MECHSIM_CH_OPERATOR_LINK_UART_RX 0 /* uart_rx PA10 */
-#define MECHSIM_CH_ESTOP_STATUS 2 /* digital_input PF6 */
-#define MECHSIM_CH_SHOULDER_BRAKE_RELEASE 5 /* digital_output PJ7 */
-#define MECHSIM_CH_ELBOW_BRAKE_RELEASE 6 /* digital_output PJ8 */
+#define MECHSIM_CH_ESTOP_STATUS 2 /* digital_input PF2 */
+#define MECHSIM_CH_SHOULDER_BRAKE_RELEASE 5 /* digital_output PJ5 */
+#define MECHSIM_CH_ELBOW_BRAKE_RELEASE 6 /* digital_output PJ6 */
 
 #endif /* MECHSIM_CHANNELS_H */

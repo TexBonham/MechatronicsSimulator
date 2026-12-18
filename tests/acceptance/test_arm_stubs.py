@@ -5,8 +5,9 @@ scoring). Each case's criteria are its row's tolerance; the tests here add what 
 excursion as a distance, the drop from the pose at the fault, the FK sum of ACC-047, the refusals counted. The
 oracles are the rows' closed forms in `docs/spec/acc.md`; `designs/arm/README.md` lists them. A1 and the run-twice
 check (2 s runs) are in the fast tier; the whole-run checks of A2 to A9 carry the long-run marker as the gantry's G2
-to G16 do. FW-070, the arm firmware's worst tick on the H7, stays a stub: A3 emulated latched estop on its first tick
-(brief M5-A2's report).
+to G16 do. FW-070, the arm firmware's worst tick on the H7, is measured on A3 run in both modes in the emulated job
+(brief M5-K5c: A3 emulated had latched estop on its first command until the arm's digital pins were bound in the
+H7 board layer's line order).
 """
 
 import math
@@ -22,7 +23,7 @@ from mechsim.testing.baseline import diff_baselines, load_baseline
 from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.runner import RunResult, Variant, run_case, run_suite
 from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, validate_test_case_file
-from tests.acceptance.emulated_support import ARM
+from tests.acceptance.emulated_support import ARM, over_budget, reached_end, run_mode, tick_budget_cycles
 from tests.conftest import CaseRuns
 
 DESIGN = ROOT / "designs" / "arm" / "design.yaml"
@@ -434,9 +435,36 @@ def test_acc_044_second_design_from_library_and_data(tmp_path: Path) -> None:
         assert _arm_mentions(ROOT / top, pattern) == [], top
 
 
-# ===== Emulated stretch: FW-070 (measured by brief M5-K5c) ===================
+# ===== Emulated: FW-070 and A3 in both modes (brief M5-K5c) ==================
 @pytest.mark.req("FW-070")
-@pytest.mark.xfail(strict=True, reason="stub (brief M5-A1): measured by brief M5-K5c on the arm's emulated stretch")
-def test_fw_070_arm_tick_budget_on_the_h7() -> None:
-    """The arm firmware's worst tick emulated on the H7 within 5120 of 6400 cycles, the kinematics' tick included."""
-    raise NotImplementedError
+@pytest.mark.req("ACC-048")
+@pytest.mark.renode
+def test_fw_070_arm_tick_budget_on_the_h7_with_a3_passing_in_both_modes(tmp_path: Path) -> None:
+    """A3 (ACC-048) run natively and on the H7 under Renode with the same firmware, in the emulated job: each run ends
+    at the case's end time with every criterion passing (homing to READY, the arrival, the end point within 1 cm), the
+    emulated one proven emulated (one Renode session of this process holding a non-empty `renode.log`, the archive's
+    mode), and its worst tick, the target's command and solve ticks included, at most 80 % of the board layer's bound
+    e = T/10, 5120 of 6400 cycles at 1 kHz (FW-070), from the session's `worst-tick.txt`."""
+    end = load_test_case(ARM / "A3.yaml").end.at
+    assert end is not None
+    lines = ["", "| Mode | Status | End | Wall s | Criteria |"]
+    runs = {mode: run_mode("A3", mode, tmp_path / mode, ARM) for mode in ("native", "emulated")}
+    for mode, run in runs.items():
+        score = run.result.score
+        measured = ", ".join(f"{item.name} {item.status} {item.measured!r} {item.unit}" for item in score.criteria)
+        lines.append(
+            f"| {mode} | {score.status} | {score.end_reason} at {score.end_time!r} s | {run.wall_s:.1f} | {measured} |"
+        )
+    worst = runs["emulated"].worst
+    assert worst is not None
+    lines.append(f"A3 emulated: {worst.summary()}; budget {tick_budget_cycles()} cycles (80 %)")
+    print("\n".join(lines))
+    assert runs["native"].worst is None
+    for mode, run in runs.items():
+        score = run.result.score
+        assert score.error is None, (mode, score.error)
+        assert reached_end(score.end_reason, score.end_time, end), (mode, score.end_reason, score.end_time, end)
+        assert [item.name for item in score.criteria] == ["ready_after_homing", "arrived", "final_x", "final_y"]
+        assert [item.status for item in score.criteria] == ["pass"] * 4, (mode, score.criteria)
+        assert score.status == "pass", mode
+    assert not over_budget(worst.tick_cycles), worst.summary()

@@ -22,6 +22,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -642,6 +643,7 @@ public:
         fs::create_directories(session_dir_);
         log_path_ = session_dir_ / "renode.log";
         check_script_path(session_dir_, "session directory");
+        write_worst();
         resolve_blocks(elf);
         resolve_overlay();
         seed_ = static_cast<std::int32_t>(signals::derive_child_seed(config.run_seed, "controller/renode") & seed_mask);
@@ -1531,12 +1533,28 @@ private:
         if (!grown) {
             return;
         }
-        std::ofstream file(session_dir_ / worst_tick_file, std::ios::trunc);
-        file << "tick_cycles " << worst_.tick_cycles << "\ntick_period " << worst_.tick_period << "\nburst_end_cycles "
-             << worst_.burst_end_cycles << "\nburst_period " << worst_.burst_period << "\n";
-        file.close();
-        if (!file) {
-            fail("cannot write " + (session_dir_ / worst_tick_file).string());
+        write_worst();
+    }
+
+    // Written at load (zeros) and when a value grows. The file serves callers without the runtime, so a failed write
+    // ends no run: it is reported once on stderr and the file removed, never left stale (brief M5-K5c).
+    void write_worst() {
+        const fs::path path = session_dir_ / worst_tick_file;
+        {
+            std::ofstream file(path, std::ios::trunc);
+            file << "tick_cycles " << worst_.tick_cycles << "\ntick_period " << worst_.tick_period
+                 << "\nburst_end_cycles " << worst_.burst_end_cycles << "\nburst_period " << worst_.burst_period << "\n";
+            file.close();
+            if (file) {
+                return;
+            }
+        }
+        std::error_code ignored;
+        fs::remove(path, ignored);
+        if (!worst_write_reported_) {
+            worst_write_reported_ = true;
+            std::cerr << "emulated controller: cannot write " << path.string()
+                      << "; the run goes on and worst_tick() keeps the values\n";
         }
     }
 
@@ -1708,6 +1726,7 @@ private:
     std::uint32_t last_tick_ = 0;
     std::uint32_t last_skipped_ = 0;
     RenodeWorstTick worst_{};
+    bool worst_write_reported_ = false;
     bool armed_ = false;
     std::vector<std::uint8_t> held_rx_;
     std::array<std::int64_t, pins::counter_channels> held_counts_{};
