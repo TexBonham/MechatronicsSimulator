@@ -49,3 +49,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-A2 the arm's cases, references, baseline, ACC-044, `wip/08-a2` d5b5d2d, b9e66c3 | module-writer (Opus) | 334K | 113 calls |
 | 2026-12-18 | Brief `m5-d1.md`, A2 review brief | inline | ~15K | ~6 calls |
 | 2026-12-18 | M5-D1 ADR 0020, Decisions log rows 56 and 57, `wip/08-d1` 86a1dc3 | general-purpose (Opus) | 175K | 36 calls |
+| 2026-12-18 | Audit of M5-A2 | invariant-auditor (Sonnet) | 37K | 4 calls |
+| 2026-12-18 | Brief `m5-k5c.md` | inline | ~12K | ~5 calls |
