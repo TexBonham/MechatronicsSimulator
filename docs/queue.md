@@ -149,7 +149,9 @@ the arm's `channels.h`); landing 7's `python-windows` re-run to tell a run-to-ru
 Windows) from a build-to-build one (MSVC codegen). Landing 6 green on every job and merged (d1920a1). E17b review
 (Fable, 211K): accept, text fixes (ENG-054's limit and band, a header clause) and the reference prints into CI (the
 C++ `LastTest.log` artifact; a `-rP` reference step on the Linux python job); fix round on resume (13K; 816d072)
-accepted on the review's text and the invariant tier. No shipped part drives a revolute joint from data: a stepper shaft on the
+accepted on the review's text and the invariant tier. Landing 7's `python-windows` re-run on the same commit passed (44a70510...):
+the Windows digest varies by runner (ruling 16); E17d's writer resumed to make INV-022 Linux-only. Landing 8
+(`wip/08-land8` = landing 7 + E17b, 282bf39) staged locally; pushed with the INV-022 change. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -547,6 +549,11 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     the carriage on approach), as built in E17; on G1 no body is flagged with it (lift_carriage and hook 1.147 kg
     against the 1 kg limit), while a compliant belt would read about 0.51 kg (the E17 review's estimate) and flag both.
     For the owner: keep the hold, or bound it by the transmission's stiffness.
+16. INV-022's stored default-tier digests are required on Linux-gcc only. On Windows-msvc the digest varies across CI
+    runners: one build (landing 7, 035c6a4) gave G1 6e8f891a...0c08 on one run and 44a70510...4199 on its re-run, while
+    the test's two runs within a job agree and Linux-gcc matched on every run (most likely the MSVC runtime's math
+    dispatching on CPU features). The Windows job prints its digest for information. For the owner: Decisions row 55's
+    "one platform" then means one machine on Windows.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
