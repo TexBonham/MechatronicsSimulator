@@ -439,31 +439,35 @@ def _geometry(shape: Any, body: int) -> dict[str, Any]:
     return geometry
 
 
-def _contact_activation(model: PhysicsModel, h: float) -> str | None:
-    """PHY-039 (6), the default tier's first-order contact activation (the E12b review): a point entering contact within
-    a step carries no force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u,
-    K_n h^2 / m_eff of the approach energy m_eff u^2 / 2 (w <= 1); one line naming each body with a contact shape
-    whose K_n h^2 / m exceeds `CONTACT_ACTIVATION_LIMIT` (m its own mass, K_n the contact model's largest)."""
-    contacts = model.contacts
-    if contacts is None:
-        return None
-    stiffness = max([float(contacts.default.stiffness), *(float(pair.stiffness) for pair in contacts.pairs)])
+def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...]) -> list[str]:
+    """PHY-039 (6), the default tier's first-order contact activation (the E12b review; round 7 ruling 30, brief
+    M5-E17): a point entering contact within a step carries no force that step, so the step's energy rises by at most
+    w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff of the approach energy m_eff u^2 / 2 (w <= 1); one line
+    naming each body with a contact shape whose K_n h^2 / m_eff exceeds `CONTACT_ACTIVATION_LIMIT`. `values` is
+    `NativeAdapter.contact_activation_record().values()`: (h, K_n the contact model's largest, [(neutral body, own mass,
+    m_eff)]), m_eff the engine's 1 / lambda_max(J W J^T) at the start pose (`MultibodyProvider::effective_mass`)."""
+    h, stiffness, bodies = values
     light: list[str] = []
-    for body in model.bodies:
-        if len(body.shapes) == 0:
+    for body, mass, effective in bodies:
+        if not math.isfinite(float(effective)):
             continue
-        share = stiffness * h * h / float(body.mass)
+        share = float(stiffness) * float(h) * float(h) / float(effective)
         if share > CONTACT_ACTIVATION_LIMIT:
-            light.append(f"'{body.name}' ({float(body.mass):.6g} kg, {share:.3g})")
+            light.append(
+                f"'{model.bodies[int(body)].name}' (m_eff {float(effective):.6g} kg, own mass {float(mass):.6g} kg, "
+                f"{share:.3g})"
+            )
     if len(light) == 0:
-        return None
-    return (
+        return []
+    limit_mass = float(stiffness) * float(h) ** 2 / CONTACT_ACTIVATION_LIMIT
+    return [
         "contact: first-order activation (backward Euler, PHY-039): a point entering contact within a step carries no "
         "force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff "
-        f"of the approach energy (K_n = {stiffness:.6g} N/m, h = {h:.6g} s); bodies whose K_n h^2 / m exceeds "
-        f"{CONTACT_ACTIVATION_LIMIT:g} (m below {stiffness * h * h / CONTACT_ACTIVATION_LIMIT:.6g} kg; m the body's "
-        f"own mass for m_eff): " + ", ".join(light)
-    )
+        f"of the approach energy (K_n = {float(stiffness):.6g} N/m, h = {float(h):.6g} s); bodies whose K_n h^2 / "
+        f"m_eff exceeds {CONTACT_ACTIVATION_LIMIT:g} (m_eff below {limit_mass:.6g} kg; "
+        "m_eff the engine's 1 / lambda_max(J W J^T) at the shape frame's origin in the start pose, loop "
+        "constraints and transmissions held rigid, the lowest over the body's shapes): " + ", ".join(light)
+    ]
 
 
 def _contact(
@@ -505,10 +509,6 @@ def _contact(
             "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
             "stands for them)"
         )
-    else:
-        activation = _contact_activation(model, h)
-        if activation is not None:
-            report.append(activation)
     return {
         "default": {
             "stiffness": float(contacts.default.stiffness),
@@ -631,10 +631,11 @@ def _rope(
     )
     if scheme.tier:
         report.append(
-            f"rope '{rope.name}' on the second-order tier: segments taut throughout are smooth (second order); a light "
-            "node turning within a step breaks ADR 0017's elastic energy class (6.5e-7 of E_0 at 1 ms on a kicked "
-            "swing against 1e-9, ENG-055 U37: not met, open; round 7 ruling 21), and a segment changing class (slack "
-            "to taut or back) ends the run naming the rope, the segment and the time (invariant 7)"
+            f"rope '{rope.name}' on the second-order tier: segments taut throughout are smooth (second order), the "
+            "smooth step iterated to convergence at its end (Newton, ENG-055 U37: within ADR 0017's elastic energy "
+            "class, 1e-9 of E_0, when a light node turns within a step; round 7 ruling 21), an iteration that does not "
+            "converge within its cap and a segment changing class (slack to taut or back) each end the run naming the "
+            "rope (invariant 7)"
         )
     if rope.to_body != WORLD and not scheme.tier:
         load = next(body.mass for body in model.bodies if body.name == rope.to_body)

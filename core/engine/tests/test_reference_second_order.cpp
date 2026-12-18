@@ -880,17 +880,25 @@ namespace {
 struct RopeSwing {
     std::vector<double> crossings;  // upward zero crossings of the bob's x, s
     std::vector<double> peaks;      // positive local maxima of the bob's x after the start, m
+    int most_smooth_iterations = 0;
+    long total_smooth_iterations = 0;
+    int steps = 0;
+    int cap = 0;
 };
 
 RopeSwing rope_swing(mechsim::engine::MultibodyProvider& provider, Integrator& integrator, State& state,
                      Eigen::Index bob, int steps) {
     RopeSwing out;
+    out.cap = provider.unilateral_pass_cap();
     const double step = integrator.config().h;
     double previous = mechsim::engine::test::bob_x(provider, state, bob);
     double before_previous = previous;
     for (int n = 0; n < steps; ++n) {
         const double t0 = state.t;
-        provider.step(integrator, state);
+        const mechsim::engine::StepHealth health = provider.step(integrator, state);
+        out.most_smooth_iterations = std::max(out.most_smooth_iterations, health.smooth_iterations);
+        out.total_smooth_iterations += health.smooth_iterations;
+        ++out.steps;
         const double x = mechsim::engine::test::bob_x(provider, state, bob);
         if (previous < 0.0 && x >= 0.0) {
             out.crossings.push_back(t0 + step * previous / (previous - x));
@@ -938,6 +946,9 @@ TEST_CASE("second_order: ACC-037's rope pendulum on the tier at 1 ms keeps T_N a
                 "%.9e m of %.9e m (%.3e)\n",
                 swing_period(s), closed_form, swing_period(s) / closed_form - 1.0, s.peaks[19], initial,
                 s.peaks[19] / initial - 1.0);
+    std::printf("B2 tier rope pendulum at 1 ms: smooth iterations at most %d a step, %.2f a step on average over %d "
+                "steps (cap %d)\n",
+                s.most_smooth_iterations, static_cast<double>(s.total_smooth_iterations) / s.steps, s.steps, s.cap);
     CHECK(std::abs(swing_period(s) / closed_form - 1.0) <= 1e-3);
     CHECK(std::abs(s.peaks[19] / initial - 1.0) <= 1e-3);
 }
@@ -956,7 +967,11 @@ TEST_CASE("second_order: the taut rope pendulum's period error falls by 4 per ha
         const mechsim::engine::test::RopePendulum p = mechsim::engine::test::rope_pendulum(4, 1.0, ratio, 0.02, 0.0);
         std::vector<double> periods;
         for (const double step : {1e-3, 5e-4, 2.5e-4}) {
-            periods.push_back(swing_period(tier_rope_swing(p, step, 5.5)));
+            const RopeSwing swing = tier_rope_swing(p, step, 5.5);
+            std::printf("B3 m_r / M %g at h %g s: smooth iterations at most %d a step, %.2f a step on average\n", ratio,
+                        step, swing.most_smooth_iterations,
+                        static_cast<double>(swing.total_smooth_iterations) / swing.steps);
+            periods.push_back(swing_period(swing));
         }
         const double first = periods[0] - periods[1];
         const double second = periods[1] - periods[2];
