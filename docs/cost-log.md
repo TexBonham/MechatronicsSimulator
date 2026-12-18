@@ -61,3 +61,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Re-review of M5-A2b, `rereview-m5-a2b.md` | general-purpose (Fable) | 154K | 17 calls |
 | 2026-12-18 | Review of M5-K5c, `review-m5-k5c.md` | general-purpose (Fable) | 169K | 26 calls |
 | 2026-12-18 | Brief `m5-e17b.md`, landing 4 merge, landing 5 build and text fixes | inline | ~35K | ~15 calls |
+| 2026-12-18 | M5-E17c E17's verification, `wip/08-e17` 3cf0546 (sanitizer pending in its driver) | module-writer (Opus) | 178K | 67 calls |
