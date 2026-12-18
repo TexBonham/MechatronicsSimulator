@@ -38,7 +38,15 @@ re-review (Fable, fresh, 137K) accept, one contract line fixed on landing. Landi
 G1, 8e2660f): lint set, mypy, the gear and invariant tests green locally; CI running. A1 dispatched (`m5-a1.md`,
 `wip/08-a1` cut from landing 1). C1b fix rounds on resume (rulings 10, 11: a5403c2; two tests: 1c7bd73); the
 re-reviewer resumed twice (157K in all): accept. Landing 2 (`wip/08-land2` = landing 1 + C1, 47a77a6; the BLD-044
-and BLD-045 rows both kept, traceability regenerated, schemas regenerated unchanged): local checks running. No shipped part drives a revolute joint from data: a stepper shaft on the
+and BLD-045 rows both kept, traceability regenerated, schemas regenerated unchanged): local checks running. Landing 2's
+local checks green (mypy, 951 passed); CI running on 47a77a6. K5 done (259K, 99 calls; 87568e7): CTL-010 converted
+(static native checks; the SysTick handler count on Renode), FW-051's timeout on Renode through a hold flag on the
+overlay target (no Renode model replaced), G12 emulated in the job (worst tick 4400 of 5120 asserted), CTL-015's pin
+differences printed (every one the one-tick startup hold). Review (Fable, 178K): accept with fixes, two medium
+(`pins::BusImage::hold` a contract field with no producer and no spec clause; the `bus_stuck` refusal text and ADR
+0019 stale) and eight low; audit (Sonnet, 40K): no finding. K5b (fresh, `m5-k5b.md`) takes them; K5c (later) the K4d
+and R3 lows. E17 dispatched (`wip/08-e17`, cut from landing 2). For the owner (CTL-015's tolerance, plan assumption
+8): the review proposes "equal under a one-tick shift", which would convert the pin half without a numeric band. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's

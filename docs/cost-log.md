@@ -30,3 +30,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-C1b last tests on resume, `wip/08-c1` 1c7bd73 | module-writer (Opus) | 6K | 4 calls |
 | 2026-12-18 | Landing 2 (C1) merge, conflict, checks | inline | ~20K | ~10 calls |
 | 2026-12-18 | M5-K5 firmware and emulated carry, `wip/08-k5` 87568e7 | firmware-builder (Opus) | 259K | 99 calls |
+| 2026-12-18 | Review of M5-K5, `review-m5-k5.md` | general-purpose (Fable) | 178K | 32 calls |
+| 2026-12-18 | Audit of M5-K5 | invariant-auditor (Sonnet) | 40K | 6 calls |
+| 2026-12-18 | Brief `m5-k5b.md`, E17 dispatch | inline | ~15K | ~6 calls |
