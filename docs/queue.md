@@ -134,7 +134,12 @@ the sanitizer chain rebuilt clean on the code before 09ed769, landing 7's CI the
 (`wip/08-land7` = landing 6 + E17, 035c6a4): lint, mypy, imports green; CI running. Re-review (Fable, fresh, 13 calls):
 accept, every owned finding closed (the end-to-end line test fails under a mutation; the Windows digests match the job's
 output; 1e-10 floor about 280 times the worst residue and seven orders clear of real reflected inertia); the sanitizer
-`-LE reference` pass 780 of 780 on the code before 09ed769, the reference tier under the sanitizer left to landing 7's CI. No shipped part drives a revolute joint from data: a stepper shaft on the
+`-LE reference` pass 780 of 780 on the code before 09ed769, the reference tier under the sanitizer left to landing 7's CI. Landing 5
+green on every job and merged (34a0b0a). E17b done (module-writer, f8f3935, 4afcab0): the static start floored by a
+per-kind gravity scale (an exact equilibrium static with 0 solves), the reader primed from the joint coordinate (G1's
+two xfails converted, the half-turn refusals lifted, both paths), the U rows' tests printing and asserting their rows,
+PHY-039's line prints; the prints reach CI's log only with `-V`/`-rP` (a workflow change, for the review). Review and
+audit running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
