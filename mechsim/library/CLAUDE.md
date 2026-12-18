@@ -33,13 +33,20 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 ## Rules
 
 - No default means required in every part whose tier includes the parameter.
-- Category `transmission` needs ratio, efficiency, stiffness, backlash, self_locking, slip (slip default 0); belt_pulley and lead_screw also take `damping_ratio` (tier compliant, default 0, LIB-035, ruling 78).
+- Category `transmission` needs ratio, efficiency, stiffness, backlash, self_locking, slip (slip default 0); belt_pulley, lead_screw and gear_pair also take `damping_ratio` (tier compliant, default 0, LIB-035, ruling 78).
+- `gear_pair` (LIB-040, `plugin.cpp: gear_pair`): mounts `input` (shaft, bound to the shaft joint) and `output` (clamp,
+  bound to the driven body on a revolute joint); `ratio` dimensionless, shaft angle over driven angle, its sign the
+  direction, in [-1000, 1000] and `nonzero`; `stiffness` N m/rad, `backlash` an angle; `self_locking` default false
+  (true refused at build, BLD-045); no rated torque. Part `gear_pair_generic_20to1` (placeholders).
+- `QuantityParameter.nonzero` (default false): `check_bounds` refuses exactly 0 for a default, part value or override.
 - Category `sensor` needs resolution, noise, delay, sample_rate and at least one failure mode.
 - Categories `payload` (needs `mass`) and `end_effector` (needs `capacity` [mass], `events: [attach, release]`) both
   need an `attach` mount; only an end_effector lists `events` (LIB-031).
 - `linear_encoder`: the incremental encoder with length `resolution`/`noise` (ruling 32); the wiring builds it from its
   `plugin.cpp` with `linear: true` from the length dimension.
-- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both. Signal types with both run C++ unless the run's `signals.slow_path` names them (LIB-009); `limit_switch`, `incremental_encoder`, `linear_encoder`, `load_cell` carry both.
+- `rotary_limit_switch` (LIB-041): the limit switch on a revolute joint, `resolution`/`noise` angles, the same plugins
+  as `limit_switch` (which keeps length ones and reads a prismatic joint, DES-043). Part `rotary_microswitch_generic`.
+- `thermal.held_constant` must be true in v1; plugin needs `python` (`pkg.mod:Class`), `cpp`, or both. Signal types with both run C++ unless the run's `signals.slow_path` names them (LIB-009); `limit_switch`, `rotary_limit_switch`, `incremental_encoder`, `linear_encoder`, `load_cell` carry both.
 - `load_catalog_file` errors start with the file path.
 - Safety types `estop_relay` and `watchdog` both carry a `heartbeat` input port; `watchdog` has `timeout` and gates its
   rail through `contact_in`/`contact_out` (LIB-019 watchdog half).

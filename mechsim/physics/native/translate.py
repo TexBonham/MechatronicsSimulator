@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from mechsim.physics.driven import driven_mass
+from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import (
     WORLD,
     BeltPulley,
@@ -935,14 +935,16 @@ def _transmission(
     if damping > 0.0:
         loss = f"damping {damping:.6g} at the output (ruling 78)"
     if isinstance(transmission, GearPair):
+        inertia = driven_inertia(model, driven.name)
+        omega = math.sqrt(stiffness / inertia)
         mode = (
-            "the output inertia: x = omega h from the engine's scheme decay pi x at run time, amplitude kept per "
-            "period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2"
+            f"omega = sqrt(k / I) = {omega:.6g} rad/s on the output inertia I = {inertia:.6g} kg m^2 about the driven "
+            f"joint's axis, the shaft held: {scheme.mode(omega * h)}"
         )
-        if scheme.tier:
-            mode = (
-                "the output inertia: x = omega h from the engine's scheme decay pi x at run time, amplitude kept per "
-                "period and frequency ratio from the tier's amplification matrix, unresolved below 0.99 in either"
+        if damping > 0.0:
+            loss += (
+                f", zeta = D / (2 sqrt(k I)) = {damping / (2.0 * math.sqrt(stiffness * inertia)):.6g} on that inertia "
+                f"(its subtree at the reference configuration), time constant 2 I / D = {2.0 * inertia / damping:.6g} s"
             )
     else:
         mass = driven_mass(model, driven.name)

@@ -1,0 +1,80 @@
+# Gear pair transmission (spur, planetary or harmonic reduction, lumped). Numeric part values are placeholders.
+types:
+  - name: gear_pair
+    version: 1.0.0
+    category: transmission
+    description: Rotary to rotary transmission; ratio is the shaft angle over the driven angle, its sign the direction.
+    parameters:
+      - name: mass
+        dimension: "[mass]"
+        minimum: "0 kg"
+      - name: ratio
+        dimension: dimensionless
+        minimum: "-1000"
+        maximum: "1000"
+        nonzero: true
+      - name: efficiency
+        dimension: dimensionless
+        minimum: "0.01"
+        maximum: "1"
+      - name: stiffness
+        dimension: "[mass] * [length] ** 2 / [time] ** 2"
+        minimum: "0 N*m/rad"
+      - name: backlash
+        dimension: dimensionless
+        default: "0 rad"
+        minimum: "0 rad"
+      - name: damping_ratio
+        dimension: dimensionless
+        default: "0"
+        minimum: "0"
+        maximum: "1"
+      - name: self_locking
+        kind: flag
+        default: false
+      - name: slip
+        dimension: dimensionless
+        default: "0"
+        minimum: "0"
+        maximum: "1"
+    tiers:
+      - name: rigid
+        parameters: [mass, ratio, efficiency, self_locking, slip]
+      - name: compliant
+        parameters: [stiffness, backlash, damping_ratio]
+    mechanical:
+      mass:
+        source: parameter
+        parameter: mass
+      mounts:
+        - name: input
+          kind: shaft
+          offset: ["0 mm", "0 mm", "0 mm"]
+        - name: output
+          kind: clamp
+          offset: ["0 mm", "0 mm", "0 mm"]
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical:
+      pins: []
+    ratings:
+      absolute_maximums: []
+    thermal:
+      held_constant: true
+      temperature: "298.15 K"
+    plugin:
+      cpp: gear_pair
+parts:
+  - name: gear_pair_generic_20to1
+    type: gear_pair
+    tier: rigid
+    description: Generic 20:1 reduction.
+    source: placeholder values, no datasheet assigned (round 8 ruling 1, report A0 owner decision 6)
+    values:
+      mass: "0.11 kg"
+      ratio: "20"
+      efficiency: "0.90"
+      stiffness: "2000 N*m/rad"
+      backlash: "0 rad"
+      damping_ratio: "0"
+      self_locking: false
+    placeholders: [mass, ratio, efficiency, stiffness, backlash, damping_ratio]

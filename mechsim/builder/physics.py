@@ -38,13 +38,13 @@ from mechsim.design.schema import (
 )
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
-from mechsim.physics.driven import driven_mass
+from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import LumpedMember, PhysicsModel, Rope, StructuralMember
 from mechsim.schema_base import format_errors
 
 FLOOR_MATERIAL = "floor"
 LUMPED_SUFFIX = "_beam"
-TRANSMISSION_TYPES = ("belt_pulley", "lead_screw")
+TRANSMISSION_TYPES = ("belt_pulley", "lead_screw", "gear_pair")
 LUMPED_ROOTS = ("clamped", "pinned")
 
 
@@ -780,7 +780,15 @@ def transmission_damping(ratio: float, stiffness: float, driven_mass: float) -> 
     D = 2 zeta m omega, so D = 2 zeta sqrt(k m); its free decay has the logarithmic decrement 2 pi zeta /
     sqrt(1 - zeta^2) and the time constant 1 / (zeta omega) = 2 m / D. m is the driven mass the native translation's
     mode line uses (ruling 45; its subtree's bodies and member chains, `driven.driven_mass`); a body added at run
-    time raises it, so the realised ratio is D / (2 sqrt(k m_run)), which the run's damping line prints."""
+    time raises it, so the realised ratio is D / (2 sqrt(k m_run)), which the run's damping line prints.
+
+    A gear pair's output is revolute (BLD-041, round 8 ruling 1): with the shaft held, the driven subtree turns about
+    the driven joint's axis on the gear's rotational spring k (N m/rad) and damper D (N m s/rad) at the output, the
+    stretch theta_s / N - theta_o with theta_s = 0, so I theta'' + D theta' + k theta = 0 and the same algebra gives
+    D = 2 zeta sqrt(k I), omega = sqrt(k / I), time constant 2 I / D; I is the subtree's inertia about that axis at
+    the reference configuration (`driven.driven_inertia`), passed here as `driven_mass`. With the shaft free the
+    stiff mode moves the reduced inertia I N^2 I_s / (I + N^2 I_s) as well, so it is damped more than the stated
+    ratio, which is defined on the held shaft (ruling 80)."""
     return 2.0 * ratio * math.sqrt(stiffness * driven_mass)
 
 
@@ -841,7 +849,17 @@ def _transmission(
             f"{label}: damping_ratio {ratio_value!r}: a modal damping ratio in [0, 1) (LIB-035, BLD-041)"
         )
         return None
-    if component.type == "belt_pulley":
+    if component.type == "gear_pair":
+        if bool(values["self_locking"]):
+            collector.failures.append(
+                f"{label}: part '{component.part}' is self-locking, which a gear pair cannot be: the engine's "
+                "self-locking row is the lead screw's (LIB-040, BLD-045)"
+            )
+            return None
+        entry["ratio"] = ratio
+        entry["stiffness"] = _q(float(values["stiffness"]), "N*m/rad")
+        entry["backlash"] = _q(float(values.get("backlash", 0.0)), "rad")
+    elif component.type == "belt_pulley":
         entry["pulley_radius"] = _q(ratio, "m")
     else:
         entry["lead"] = _q(ratio * 2.0 * math.pi, "m")
@@ -852,12 +870,17 @@ def _transmission(
 def _damped(model: PhysicsModel, data: dict[str, Any], stated: Sequence[tuple[float, str]]) -> PhysicsModel:
     """The model with each damped transmission's D = 2 zeta sqrt(k m) (BLD-041), m the driven mass the native
     translation's mode line uses (`driven.driven_mass`: the driven subtree's bodies and the member chains rooted in
-    it, the mass the engine moves with the driven joint); unchanged when no ratio is above 0."""
+    it, the mass the engine moves with the driven joint), for a gear pair D = 2 zeta sqrt(k I) with I that subtree's
+    inertia about the driven joint's axis (`driven.driven_inertia`); unchanged when no ratio is above 0."""
     if all(ratio == 0.0 for ratio, _ in stated):
         return model
     for entry, (ratio, driven_body) in zip(data["transmissions"], stated, strict=True):
         if ratio > 0.0:
             stiffness = _number(entry["stiffness"])
+            if entry["type"] == "gear_pair":
+                inertia = driven_inertia(model, driven_body)
+                entry["damping"] = _q(transmission_damping(ratio, stiffness, inertia), "N*m*s/rad")
+                continue
             entry["damping"] = _q(transmission_damping(ratio, stiffness, driven_mass(model, driven_body)), "N*s/m")
     return PhysicsModel.model_validate(data)
 

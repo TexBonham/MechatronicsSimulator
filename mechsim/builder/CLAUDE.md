@@ -56,6 +56,12 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   `node_damping`.
 - Transmission damping (BLD-041): `physics.transmission_damping(zeta, k, m)` = 2 zeta sqrt(k m), m the driven body's
   subtree mass at build time; written as the neutral transmission's `damping` when the part's `damping_ratio` is above 0.
+  A gear pair passes I = `driven.driven_inertia` (the subtree's inertia about the driven joint's axis, every joint at
+  zero) in place of m: D = 2 zeta sqrt(k I) in N m s/rad; `run_damping`'s gear line prints D / (2 sqrt(k I)).
+- Transmissions (BLD-005, BLD-045): `TRANSMISSION_TYPES` = belt_pulley, lead_screw, gear_pair. `_transmission` writes
+  a gear's `ratio` signed, `stiffness` N m/rad, `backlash` rad; a `self_locking: true` gear part or override fails the
+  build naming the instance; a gear on a non-revolute driven joint fails in the neutral model's check (transmission,
+  joint, both types). Belt and lead screw entries unchanged.
 - Carried joints (BLD-037, ENG-052): `flexible.carries` joints become `LumpedMember.carries` (their child bodies);
   `_check_carried_travel` (not rigid) fails a joint whose origin over its travel leaves [0, L] along the member frame x
   (prismatic between limits, an open limit unbounded; fixed, revolute, spherical at the placement; planar, free never),

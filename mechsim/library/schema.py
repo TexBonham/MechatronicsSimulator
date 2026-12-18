@@ -139,6 +139,7 @@ class QuantityParameter(StrictModel):
     minimum: SIText | None = None
     minimum_exclusive: bool = Field(default=False, description="True: a value must lie strictly above the minimum")
     maximum: SIText | None = None
+    nonzero: bool = Field(default=False, description="True: a value of exactly zero is out of bounds (LIB-040)")
     sweepable: bool = True
     description: str | None = None
 
@@ -212,6 +213,8 @@ def check_bounds(parameter: QuantityParameter, value: float) -> None:
         )
     if parameter.maximum is not None and value > parameter.maximum:
         raise ValueError(f"parameter {parameter.name!r} value {value} above maximum {parameter.maximum}")
+    if parameter.nonzero and value == 0.0:
+        raise ValueError(f"parameter {parameter.name!r} value {value} must be nonzero")
 
 
 class Tier(StrictModel):
