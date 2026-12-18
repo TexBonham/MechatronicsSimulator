@@ -1,0 +1,623 @@
+design:
+  name: arm
+  version: 0.1.0
+suite: arm
+note: "placeholder-geometry: A1 to A9 on the draft arm, native adapter, written by brief M5-A2 (2026-12-18); every case static
+  from its first row with its evaluation start at 2 ms; README.md"
+entries:
+  - case: A1
+    criterion: elbow_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: fault_not_homed
+    status: pass
+    measured: '1'
+    limit: fault:not_homed present
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: hold_band_x
+    status: pass
+    measured: 8.69415584738e-05 m
+    limit: amplitude at_most 0.5 mm
+    worst_time: 0.002 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: hold_band_y
+    status: pass
+    measured: 1.53604957642e-08 m
+    limit: amplitude at_most 0.5 mm
+    worst_time: 0.002 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: no_step_pulses_elbow
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: no_step_pulses_shoulder
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: refused
+    status: pass
+    measured: '1'
+    limit: event:refused present
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A1
+    criterion: shoulder_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 0.001 s
+    run:
+      run_id: A1-seed1
+      archive_sha256: 8362c92b3cfab9b360bfb2d950183ea4886d6fcbba079546eb765fbca96e8eda
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 1c5feef5c38b2cac87d665f2664e6cf624661ee1
+  - case: A2
+    criterion: homed_x
+    status: pass
+    measured: -0.721993119109 m
+    limit: final within 1 cm of -0.722171 m
+    worst_time: 13.0 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A2
+    criterion: homed_y
+    status: pass
+    measured: -0.110845866603 m
+    limit: final within 1 cm of -0.110671 m
+    worst_time: 13.0 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A2
+    criterion: origin_elbow
+    status: pass
+    measured: -2.40022213137 rad
+    limit: final within 0.0125 rad of -2.4 rad
+    worst_time: 13.0 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A2
+    criterion: origin_shoulder
+    status: pass
+    measured: -1.59877541335 rad
+    limit: final within 0.0125 rad of -1.6 rad
+    worst_time: 13.0 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A2
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A2
+    criterion: status_reported
+    status: pass
+    measured: '1'
+    limit: message:status present
+    worst_time: 12.154 s
+    run:
+      run_id: A2-seed2
+      archive_sha256: 93fe67459c4be2f06542d0367372d56a2bc248eecd22cf32a5db399c4be9938d
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 767b84772b6a0bd8ce0cf4c5272862dcab8c99ca
+  - case: A3
+    criterion: arrived
+    status: pass
+    measured: '2'
+    limit: event:motion_end present
+    worst_time: 19.632 s
+    run:
+      run_id: A3-seed3
+      archive_sha256: 9462248d2fd2414187ed4a828a13dbe612c2709d811d8c4b4717d44291ac03f3
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 4573cf5af3d8a2e91e1eaec105adff27c5c92287
+  - case: A3
+    criterion: final_x
+    status: pass
+    measured: -0.150011534133 m
+    limit: final within 1 cm of -15 cm
+    worst_time: 21.0 s
+    run:
+      run_id: A3-seed3
+      archive_sha256: 9462248d2fd2414187ed4a828a13dbe612c2709d811d8c4b4717d44291ac03f3
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 4573cf5af3d8a2e91e1eaec105adff27c5c92287
+  - case: A3
+    criterion: final_y
+    status: pass
+    measured: 0.0990109222219 m
+    limit: final within 1 cm of 10 cm
+    worst_time: 21.0 s
+    run:
+      run_id: A3-seed3
+      archive_sha256: 9462248d2fd2414187ed4a828a13dbe612c2709d811d8c4b4717d44291ac03f3
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 4573cf5af3d8a2e91e1eaec105adff27c5c92287
+  - case: A3
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A3-seed3
+      archive_sha256: 9462248d2fd2414187ed4a828a13dbe612c2709d811d8c4b4717d44291ac03f3
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 4573cf5af3d8a2e91e1eaec105adff27c5c92287
+  - case: A4
+    criterion: hold_band_x
+    status: pass
+    measured: 5.44454294982e-08 m
+    limit: amplitude at_most 0.5 mm
+    worst_time: 15.0 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: hold_band_y
+    status: pass
+    measured: 1.69431234598e-08 m
+    limit: amplitude at_most 0.5 mm
+    worst_time: 14.756 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: no_step_pulses_elbow
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 13.0 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: no_step_pulses_shoulder
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 13.0 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: refused
+    status: pass
+    measured: '5'
+    limit: event:refused present
+    worst_time: 13.001 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A4
+    criterion: rejection_reported
+    status: pass
+    measured: '5'
+    limit: fault:outside_workspace present
+    worst_time: 13.001 s
+    run:
+      run_id: A4-seed4
+      archive_sha256: 9a85deb2566c235b006629d902d50a64f2d39f6d7efd6fcc6b7fada002ce8408
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 3883dab2a0ca16fc76366144f1b06fabcb501e94
+  - case: A5
+    criterion: arrived
+    status: pass
+    measured: '2'
+    limit: event:motion_end present
+    worst_time: 19.4 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: held_x_maximum
+    status: pass
+    measured: -3.99959030484e-06 m
+    limit: maximum within 1 cm of 0 cm
+    worst_time: 19.477 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: held_x_minimum
+    status: pass
+    measured: -4.48549163212e-06 m
+    limit: minimum within 1 cm of 0 cm
+    worst_time: 19.436 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: held_y_maximum
+    status: pass
+    measured: -0.0020488711314 m
+    limit: maximum within 1 cm of 0 cm
+    worst_time: 19.477 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: held_y_minimum
+    status: pass
+    measured: -0.00217141554242 m
+    limit: minimum within 1 cm of 0 cm
+    worst_time: 19.436 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: load_torque_elbow_maximum
+    status: pass
+    measured: 0.506614412113 N m
+    limit: maximum within 1.6692e-3 N*m of 0.50654 N*m
+    worst_time: 34.905 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: load_torque_elbow_minimum
+    status: pass
+    measured: 0.506487358521 N m
+    limit: minimum within 1.6692e-3 N*m of 0.50654 N*m
+    worst_time: 29.905 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: load_torque_shoulder_maximum
+    status: pass
+    measured: 0.912038866234 N m
+    limit: maximum within 6.9394e-3 N*m of 0.91303 N*m
+    worst_time: 34.905 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: load_torque_shoulder_minimum
+    status: pass
+    measured: 0.910727225087 N m
+    limit: minimum within 6.9394e-3 N*m of 0.91303 N*m
+    worst_time: 29.905 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A5
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A5-seed5
+      archive_sha256: 77549c5d186134c6e08aa9e46645fd1effb02b9c6b7f96a614b37d35c9912b72
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 2ded338c6c4f41a658b5c0a3382edf4142e5c9f3
+  - case: A6
+    criterion: drop
+    status: pass
+    measured: 0.00418124871599 m
+    limit: amplitude at_most 5 mm
+    worst_time: 25.056 s
+    run:
+      run_id: A6-seed6
+      archive_sha256: 0f690e27529fd36a7b42d3f94d77cbfc3ae24fd6b5118a5de691b5716fce87b9
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: b2b62dc42a070ef00feedad90ad0414f7cd43a67
+  - case: A6
+    criterion: power_cut
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 25.001 s
+    run:
+      run_id: A6-seed6
+      archive_sha256: 0f690e27529fd36a7b42d3f94d77cbfc3ae24fd6b5118a5de691b5716fce87b9
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: b2b62dc42a070ef00feedad90ad0414f7cd43a67
+  - case: A6
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A6-seed6
+      archive_sha256: 0f690e27529fd36a7b42d3f94d77cbfc3ae24fd6b5118a5de691b5716fce87b9
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: b2b62dc42a070ef00feedad90ad0414f7cd43a67
+  - case: A7
+    criterion: drop
+    status: pass
+    measured: 0.0010458489456 m
+    limit: amplitude at_most 5 mm
+    worst_time: 16.348 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: elbow_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.322 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: estop_latched
+    status: pass
+    measured: '1'
+    limit: fault:estop present
+    worst_time: 16.32 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: no_step_pulses_elbow
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 16.322 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: no_step_pulses_shoulder
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 16.322 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: power_cut
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.321 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: relay_open
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.321 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A7
+    criterion: shoulder_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.322 s
+    run:
+      run_id: A7-seed7
+      archive_sha256: b892e6fe97726c7e84e42d2b1b045d73543162b761adb26cb719a3e84cf1fa51
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 029402de2184e61327810d6955be71866e37ae33
+  - case: A8
+    criterion: elbow_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.761 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A8
+    criterion: mismatch_fault
+    status: pass
+    measured: '1'
+    limit: fault:encoder_mismatch present
+    worst_time: 16.736 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A8
+    criterion: no_step_pulses_elbow
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 16.761 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A8
+    criterion: no_step_pulses_shoulder
+    status: pass
+    measured: 0 count
+    limit: maximum at_most 0
+    worst_time: 16.761 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A8
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 12.154 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A8
+    criterion: shoulder_brake_engaged
+    status: pass
+    measured: 0 1
+    limit: maximum at_most 0
+    worst_time: 16.761 s
+    run:
+      run_id: A8-seed8
+      archive_sha256: 5e10ac3469bb9a142ec6cc3170d85015c6bcc4d87ecdc4c63ec1c454a7489382
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 43ef3e39895065c2f1beaa41be1c53146618eebf
+  - case: A9
+    criterion: arrived_below
+    status: pass
+    measured: '2'
+    limit: event:motion_end present
+    worst_time: 8.401 s
+    run:
+      run_id: A9-seed9
+      archive_sha256: d8365996d0f4e690c7ecb38a21114fecdce3ad78180b0fc5d079204dd3f65609
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 6545e242c63536b1a47d88bf56decf759d6f805f
+  - case: A9
+    criterion: ready_after_homing
+    status: pass
+    measured: '1'
+    limit: state:ready present
+    worst_time: 0.66 s
+    run:
+      run_id: A9-seed9
+      archive_sha256: d8365996d0f4e690c7ecb38a21114fecdce3ad78180b0fc5d079204dd3f65609
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 6545e242c63536b1a47d88bf56decf759d6f805f
+  - case: A9
+    criterion: stall_fault
+    status: pass
+    measured: '1'
+    limit: fault:encoder_mismatch present
+    worst_time: 11.88 s
+    run:
+      run_id: A9-seed9
+      archive_sha256: d8365996d0f4e690c7ecb38a21114fecdce3ad78180b0fc5d079204dd3f65609
+      design_hash: 391b725a86b463a7cf7673c844a12b2b0ed96b31
+      case_hash: 6545e242c63536b1a47d88bf56decf759d6f805f
