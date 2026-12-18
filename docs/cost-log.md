@@ -19,3 +19,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Audit of M5-G1 and G1b | invariant-auditor (Sonnet) | 36K | 4 calls |
 | 2026-12-18 | M5-C1b review fixes and ruling 9, `wip/08-c1` c26d2e0 | module-writer (Opus) | 260K | 76 calls |
 | 2026-12-18 | PR #9 merge, main into round 8, re-review brief `rereview-m5-c1b.md` | inline | ~15K | ~8 calls |
+| 2026-12-18 | Review of M5-G1 and G1b, `review-m5-g1.md` | general-purpose (Fable) | 181K | 33 calls |

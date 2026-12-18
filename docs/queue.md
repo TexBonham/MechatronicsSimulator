@@ -25,7 +25,13 @@ owner's go, every CI job green on 30bddfa); main merged into `round/08-milestone
 calls; 3689d2f): every oracle within its closed form, full suite green; review (Fable) running, audit (Sonnet, 36K):
 no finding. C1b done (260K, 76 calls; c26d2e0): the three partly unreadable files refused, hulls read from the
 entry's files without the extra, the L-section at rest on its hulls at 1e-3; fresh re-review running. ID clash to
-resolve at landing: G1 and C1b each added a BLD-044. No shipped part drives a revolute joint from data: a stepper shaft on the
+resolve at landing: G1 and C1b each added a BLD-044. G1 review (Fable, 181K): accept with fixes. F1 (major): a rotary switch
+reads 2 pi off whenever its start plus the placement twist leaves (-pi, pi] (the wiring wraps the twist, the core
+reader wraps the first sample); F2 an encoder at a half-turn placement not refused; F3 a citation; F4 the twist and
+the brake's A0 held only by unit tests; F5 five contract files not updated. G1b resumed for the fixes (its BLD row
+moves to BLD-045). Carried: the core reader fix (prime the first sample from the joint coordinate; closes both
+reader limits), planned into E17; until then A1 places every switched revolute joint with zero twist about its axis
+and starts it inside (-pi, pi]. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
