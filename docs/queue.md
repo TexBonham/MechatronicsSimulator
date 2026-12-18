@@ -31,7 +31,9 @@ reader wraps the first sample); F2 an encoder at a half-turn placement not refus
 the brake's A0 held only by unit tests; F5 five contract files not updated. G1b resumed for the fixes (its BLD row
 moves to BLD-045). Carried: the core reader fix (prime the first sample from the joint coordinate; closes both
 reader limits), planned into E17; until then A1 places every switched revolute joint with zero twist about its axis
-and starts it inside (-pi, pi]. No shipped part drives a revolute joint from data: a stepper shaft on the
+and starts it inside (-pi, pi]. C1b re-review (Fable, fresh, 133K): accept with fixes (two test texts); C1b resumed
+with them and rulings 10 and 11 (`m5-c1b.md` fix round). E17's brief written (`m5-e17.md`: U37, the stored
+bit-identity check, the engine's m_eff); dispatched once K5 frees the C++ build. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -402,6 +404,12 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
    mass cross-check is the import's (DES-022, reported); the builder's re-import path (Python API) sizes the body by
    the bounding box as the import does; a flagged body (DES-020) imports with its flag and the build refuses it
    (BLD-012). Brief `m5-c1b.md`.
+10. STEP entries without collision geometry (C1b re-review): a STEP body with neither hull files nor an importer is a
+    build failure on a release design, a note on a draft. The reader's model check refuses a file with any load
+    failure, geometry-related or not (DES-017 as written; real exports with defective styling entities are refused
+    until cleaned): kept strict, for the owner.
+11. The entry records the SHA-256 of the STEP file it was imported from; the build refuses a mismatch (stale hulls
+    after an edited STEP file); STEP and hull errors name files relative to the design, not by absolute path.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
