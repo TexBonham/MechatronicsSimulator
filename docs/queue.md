@@ -95,7 +95,13 @@ exact equilibrium (`static_start.cpp:527-539`); carried: a payload attached at t
 by name; E - E_0 at most -4.5e-7 of E_0 at 1 ms; the snatch converging), INV-022's stored default-tier digests
 (Linux-gcc; Windows recorded from CI at landing), the engine's m_eff for the contact line (closed forms to 1e-12).
 Verification incomplete (two tier references at the iteration cap on an intermediate build, not rerun on the final;
-no sanitizer or full Python run; G1's bodies not re-listed): E17c (fresh, `m5-e17c.md`) finishes it before review. No shipped part drives a revolute joint from data: a stepper shaft on the
+no sanitizer or full Python run; G1's bodies not re-listed): E17c (fresh, `m5-e17c.md`) finishes it before review. Landing 3
+green on every job (the emulated job 19 min with G12) and merged (20905ff). K5c done (254K, 83 calls; ca8b5c4,
+c5ecaa5, d475861 merging `wip/08-a2`, a5af80c): the arm's emulated failure confirmed (channel n is PFn/PJn on the
+board layer; the arm's pins had gaps), fixed by data (pins rebound contiguously, channel numbers unchanged, the
+baseline unchanged); FW-070 converted (ACC-048 passes in both modes, worst tick 2586 cycles, 40.4 % of the bound);
+the case in the emulated job (+53 s); the five lows done. The general defect (a non-contiguous binding silently on the
+wrong pin) is unchecked: a refusal in `emulated_refusals` or chip data (ruling 33), carried. Review and audit running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
