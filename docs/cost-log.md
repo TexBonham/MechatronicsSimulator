@@ -83,5 +83,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Windows digest re-run and diagnosis, landing 8 build and push | inline | ~25K | ~12 calls |
 | 2026-12-18 | Landing 8 failures diagnosed (OpenBLAS kernels), ruling 17, the unit test converted | inline | ~35K | ~15 calls |
 | 2026-12-18 | Gate reference tier, `gate-reference-validator.md` | reference-validator (Sonnet) | 60K | 17 calls |
-| 2026-12-18 | Gate invariant audit, `gate-invariant-audit.md` | invariant-auditor (Opus) | ~60K | 19 calls |
+| 2026-12-18 | Gate invariant audit, `gate-invariant-audit.md` | invariant-auditor (Opus) | 87K | 22 calls |
 | 2026-12-18 | Landing 8 merge, gate briefs filled, worktrees removed | inline | ~15K | ~8 calls |
