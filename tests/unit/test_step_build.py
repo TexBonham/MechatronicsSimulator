@@ -272,11 +272,12 @@ def test_step_body_without_hulls_or_importer(tmp_path: Path, status: str) -> Non
 
 
 @pytest.mark.req("BLD-044")
-@pytest.mark.parametrize("case", ["match", "mismatch", "absent"])
+@pytest.mark.parametrize("case", ["match", "mismatch", "missing", "absent"])
 def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
     """Coordinator ruling 11: the entry's SHA-256 of the STEP file is checked by hashing the file (no OCP). The digest
     of the stand-in's bytes matches; one byte appended to the STEP file after the import is a failure naming the body
-    and the file (stale hulls); no recorded digest (an older entry) builds with a note."""
+    and the file (stale hulls); the STEP file removed after loading (the loader refuses a missing CAD file itself) is
+    a failure naming the body and the file; no recorded digest (an older entry) builds with a note."""
     import hashlib
 
     folder = tmp_path / case
@@ -294,10 +295,23 @@ def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
         assert len(stale) == 1
         assert "stale" in stale[0]
         return
+    if case == "missing":
+        design = load_design(_drop_design(folder, entry))
+        (folder / "bracket.step").unlink()
+        with pytest.raises(BuildError) as missing:
+            build(design, default_registry(), design_materials(design))
+        named = [item for item in missing.value.failures if "body 'bracket'" in item and "'bracket.step'" in item]
+        assert len(named) == 1
+        assert "is missing" in named[0]
+        assert str(tmp_path) not in named[0]
+        return
     built = _build_folder(folder, entry)
     assert len(built.physics.bodies[0].shapes) == 1
     recorded = [note for note in built.notes if "body 'bracket'" in note and "no SHA-256" in note]
-    assert len(recorded) == (1 if case == "absent" else 0)
+    if case == "absent":
+        assert len(recorded) == 1
+    else:
+        assert recorded == []
 
 
 @pytest.mark.req("BLD-044")
@@ -332,3 +346,28 @@ def test_build_failures_never_carry_the_folder_path(tmp_path: Path) -> None:
         read_hull(folder / "cad" / "bad.obj")
     assert str(raised.value).startswith("bad.obj: line 1")
     assert str(tmp_path) not in str(raised.value)
+
+
+@pytest.mark.cad
+@pytest.mark.req("BLD-044")
+@pytest.mark.parametrize("case", ["unreadable", "missing"])
+def test_reimport_step_error_is_a_build_failure(tmp_path: Path, case: str) -> None:
+    """BLD-044: on the re-import path (the real importer and a base), a STEP file the reader refuses (the stand-in
+    text is not STEP) or one removed after loading is a build failure naming the body and the file relative to the
+    design folder, never an escaping StepError or an absolute path."""
+    require_cad()
+    from mechsim.design.step import step_importer
+
+    folder = tmp_path / "deep" / case
+    design = load_design(_drop_design(folder, _hand_entry(folder)))
+    if case == "missing":
+        (folder / "bracket.step").unlink()
+    with pytest.raises(BuildError) as caught:
+        build(design, default_registry(), design_materials(design), step_importer=step_importer(), base=folder)
+    named = [item for item in caught.value.failures if item.startswith("body 'bracket': STEP file 'bracket.step': ")]
+    assert len(named) == 1
+    if case == "missing":
+        assert "bracket.step: no such STEP file" in named[0]
+    else:
+        assert "bracket.step: the STEP reader refused the file" in named[0]
+    assert all(str(tmp_path) not in item for item in caught.value.failures)
