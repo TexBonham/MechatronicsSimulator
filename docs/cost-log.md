@@ -58,3 +58,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Brief `m5-e17c.md`, landing 3 merge, K5c review brief | inline | ~20K | ~8 calls |
 | 2026-12-18 | M5-A2b arm suite fixes (ruling 14), `wip/08-a2` f5af905 | module-writer (Opus) | 220K | 65 calls |
 | 2026-12-18 | Audit of M5-K5c | invariant-auditor (Sonnet) | 41K | 7 calls |
+| 2026-12-18 | Re-review of M5-A2b, `rereview-m5-a2b.md` | general-purpose (Fable) | 154K | 17 calls |
+| 2026-12-18 | Review of M5-K5c, `review-m5-k5c.md` | general-purpose (Fable) | 169K | 26 calls |
+| 2026-12-18 | Brief `m5-e17b.md`, landing 4 merge, landing 5 build and text fixes | inline | ~35K | ~15 calls |

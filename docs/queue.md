@@ -107,7 +107,15 @@ microstep raises the drive torque), the stall test bracketed within 5 %, A8's de
 drop as the evidence, the search hardened; fresh re-review running. K5c audit (Sonnet, 41K): two minor (no CTL row
 covers `worst-tick.txt`; its failed write now non-fatal without a spec record). Landing 4 green on every job and
 merged (b73e259). Round cost so far about 6.1M (52 rows). E17b dispatched (`m5-e17b.md`: the reference gaps, the
-reader's first sample, the static start's scale); the payload mass change after t = 0 stays carried. No shipped part drives a revolute joint from data: a stepper shaft on the
+reader's first sample, the static start's scale); the payload mass change after t = 0 stays carried. A2b re-review (Fable,
+fresh, 154K): accept; three text fixes applied on landing 5 (ACC-054's stall angle held to its band, not to theta_s;
+the margins to 2.5 kg, 36 % and 66 %; the README's pull-out margins under ruling 14: shoulder 2.00 and 2.09, elbow 3.05
+and 3.81, so at the generic driver's 2 A the shoulder keeps about 1.6, above 1.5). Landing 5 (`wip/08-land5` = round
+head + A2 + D1, b1ddfe7): local checks running. K5c review (Fable, 169K): accept with fixes; F1 blocks the landing
+(the refusing runtime now built on Linux fails clang-tidy, 11 `readability-convert-member-functions-to-static`), F3
+FW-070's row reads as measured while its worst path is not in the run, F4 no CTL row for `worst-tick.txt`; F2 carried
+(a non-contiguous binding silently on the wrong pin in emulated mode: a refusal in `emulated_refusals`). K5c resumed
+for the fixes. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -489,7 +497,9 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     ruling 3's level, once the elbow brake and encoder are counted: 1.44 with the part's 0.5 N m). A placeholder, as
     the part. The driver current (ruling 8) now matters: at the generic driver's 2 A the shoulder pull-out margin
     scales to about 1.39 to 1.44, under 1.5 (the run does not derate, no code reads the driver's current); for the
-    owner: a higher-current driver part, a larger shoulder reduction, or the margin accepted as a placeholder.
+    owner: a higher-current driver part, a larger shoulder reduction, or the margin accepted as a placeholder. Under
+    ruling 14 (the curve net of the motor's viscous torque) the shoulder's margins are 2.00 and 2.09, about 1.6 at
+    2 A: above 1.5, so the driver current is a placeholder note, not a failing margin.
 13. The arm firmware handles at most one completed operator line per tick (further lines wait in the receive buffer,
     a full buffer a reported fault), so FW-070's tick budget holds whatever the link delivers (A1b re-review: six
     malformed lines on a solve tick counted 5241 instructions against 5120; the worst valid input at 115200 baud 4774).
