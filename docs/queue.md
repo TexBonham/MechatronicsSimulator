@@ -14,9 +14,18 @@ assumption 2); none was ruled one by one. Deviation from plan assumption 1, proc
 cut from `round/07-milestone-4` at 30bddfa instead of waiting for PR #9 (the same history under a merge commit);
 main is merged into it once the owner merges #9, before landing 1. Wave 1 dispatched: A0 (`m5-a0.md`, arm study,
 read-only), C1 (`m5-c1.md`, `wip/08-c1`), K5 (`m5-k5.md`, `wip/08-k5`). K5's brief holds four items; the K4d and R3
-low items of the carry list go to K5b (later, same files as K5). A0's first finding to check: no catalog type,
-design field or builder path reaches the engine's gear transmission, so a revolute joint may have no shipped drive (a
-library gap would go to the owner before A1).
+low items of the carry list go to K5b (later, same files as K5). A0 done (`report-a0.md`, 223K, 56 calls): a
+library gap, so A1 waits on the owner. No shipped part drives a revolute joint from data: a stepper shaft on the
+joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
+(`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
+screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
+`position` is a length, so on a revolute joint metres stand in for radians (`schema.py:953`, against invariant 3).
+Recommended closure G1: a generic `gear_pair` catalog type and builder branch onto the engine's existing gear (no
+C++), with an angle position for a switch on a revolute joint; one module-writer brief. The arm sized on it: links
+0.30 and 0.25 m, NEMA 23 and NEMA 17 through 20:1 gears, rated 0.5 kg, oracles in the report; draft rows ACC-046
+to ACC-054. Owner decisions raised: the gap's closure, homing, an elbow brake, rated load, the overload case, the
+gear values, motion defaults, the design status, the driver current inherited from the gantry (2 A against the
+NEMA 23's 2.8 A).
 
 Round 7 CLOSED at the milestone 4 gate 2026-12-13 (Fable gate review at ab1a629: pass with owner confirmations; report below, "Milestone 4 gate report"). Every round 7 brief merged into `round/07-milestone-4` (landing 9, ab1a629, CI green on every job of the four workflows). The close (`wip/07-close`: the gate report, ADR 0017's and ADR 0019's amendments proposed for the owner, the milestones row, the CLAUDE.md sweep, the cost rows archived) comes back to the owner for review; then a PR of the round branch to main on the owner's ask. Milestone 5 (round 8): plan `docs/briefs/round-08/plan.md`, awaiting the owner's sign-off; no agent dispatched.
 
