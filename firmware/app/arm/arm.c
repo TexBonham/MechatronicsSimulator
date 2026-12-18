@@ -129,6 +129,9 @@ typedef struct arm_app {
     uint8_t line[ARM_LINE_MAX];
     uint32_t line_length;
     uint8_t line_overflow;
+    uint8_t rx_queue[ARM_RX_QUEUE_BYTES];
+    uint32_t rx_head;
+    uint32_t rx_count;
     uint8_t tx_queue[ARM_TX_QUEUE_BYTES];
     uint32_t tx_head;
     uint32_t tx_count;
@@ -949,15 +952,45 @@ static void dispatch_line(void)
     refuse(ARM_FAULT_MALFORMED);
 }
 
+/* Round 8 ruling 13 (FW-063): this tick's bytes join the receive queue in order, or, if they do not fit, clear it and
+ * latch rx_overflow (in FAULT the latched fault stays and the loss is reported as a refusal); then queued bytes enter the line until one line completes or
+ * ARM_LINE_MAX + 1 bytes are taken, so at most one line is handled a tick (FW-070's input). */
 static void receive_bytes(const mechsim_board_inputs *inputs)
 {
     uint32_t index;
+    uint32_t taken = 0u;
     uint32_t count = inputs->uart_rx_count;
     if (count > (uint32_t)MECHSIM_UART_RX_BYTES) {
         count = (uint32_t)MECHSIM_UART_RX_BYTES;
     }
+    if (count > ((uint32_t)ARM_RX_QUEUE_BYTES - g_app.rx_count)) {
+        g_app.rx_head = 0u;
+        g_app.rx_count = 0u;
+        g_app.line_length = 0u;
+        g_app.line_overflow = 0u;
+        if (g_app.state == ARM_STATE_FAULT) {
+            refuse(ARM_FAULT_RX_OVERFLOW);
+        } else {
+            enter_fault(ARM_FAULT_RX_OVERFLOW);
+        }
+        return;
+    }
     for (index = 0u; index < count; index = index + 1u) {
-        uint8_t byte = inputs->uart_rx[index];
+        uint32_t slot = g_app.rx_head + g_app.rx_count;
+        if (slot >= (uint32_t)ARM_RX_QUEUE_BYTES) {
+            slot = slot - (uint32_t)ARM_RX_QUEUE_BYTES;
+        }
+        g_app.rx_queue[slot] = inputs->uart_rx[index];
+        g_app.rx_count = g_app.rx_count + 1u;
+    }
+    while ((g_app.rx_count > 0u) && (taken <= (uint32_t)ARM_LINE_MAX)) {
+        uint8_t byte = g_app.rx_queue[g_app.rx_head];
+        g_app.rx_head = g_app.rx_head + 1u;
+        if (g_app.rx_head == (uint32_t)ARM_RX_QUEUE_BYTES) {
+            g_app.rx_head = 0u;
+        }
+        g_app.rx_count = g_app.rx_count - 1u;
+        taken = taken + 1u;
         if (byte == (uint8_t)'\n') {
             if (g_app.line_overflow != 0u) {
                 log_event(ARM_EVENT_COMMAND, ARM_COMMAND_UNKNOWN);
@@ -967,7 +1000,9 @@ static void receive_bytes(const mechsim_board_inputs *inputs)
             }
             g_app.line_length = 0u;
             g_app.line_overflow = 0u;
-        } else if (g_app.line_length < (uint32_t)ARM_LINE_MAX) {
+            return;
+        }
+        if (g_app.line_length < (uint32_t)ARM_LINE_MAX) {
             g_app.line[g_app.line_length] = byte;
             g_app.line_length = g_app.line_length + 1u;
         } else {

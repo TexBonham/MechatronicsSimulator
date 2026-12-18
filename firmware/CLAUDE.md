@@ -64,7 +64,10 @@ Arm controller: states 1 NOT_HOMED, 2 HOMING, 3 READY, 4 MOVING, 5 FAULT. Lines 
 shoulder axis), `joints <t1> <t2>` (rad), `home`, `reset`; out: `status <state> <fault>`, `current_joints <t1> <t2>`
 (every 100 ticks in READY and MOVING, and on arrival). Faults 1 not_homed, 2 outside_workspace, 3 busy (homing, moving,
 solving or pending), 4 malformed, 6 in_fault, 7 homing_failed, 8 event_overflow, 9 tx_overflow, 11 estop (leaves by
-`reset` with the rail live), 12 encoder_mismatch (leaves by `home`; also the stall), 14 nothing_to_reset. Events 1 state,
+`reset` with the rail live), 12 encoder_mismatch (leaves by `home`; also the stall), 14 nothing_to_reset, 15 rx_overflow
+(leaves by `home`). Input: at most one completed line a tick, the rest held in order in a 256-byte receive queue
+(`ARM_RX_QUEUE_BYTES`, round 8 ruling 13), at most 49 queued bytes taken a tick; a tick's bytes that do not fit clear it
+and latch rx_overflow (a refusal if already in FAULT). Events 1 state,
 2 command, 3 refused, 4 fault, 5 origin, 6 and 7 motion start and end (arg the joint). Tick order: encoders, rail,
 pending start, solve stage, commands, E-stop, encoder supervision (READY, MOVING), homing or motion, status line,
 outputs, brakes, queues, heartbeat. Host plant (`tests/test_arm.cpp`): joints in microsteps following step and
@@ -105,23 +108,23 @@ Firmware owns `step_count[]`.
 | Load frame channel (FW-061) | tests/test_gantry_sensors.cpp | 431 |
 | Anti-sway policy (FW-033) | tests/test_gantry_sway.cpp | 10 |
 | State | app/arm/arm.c | 77 |
-| Fixed point | app/arm/arm.c | 145 |
-| Kinematics | app/arm/arm.c | 364 |
-| Queues | app/arm/arm.c | 420 |
-| Status lines | app/arm/arm.c | 455 |
-| State machine | app/arm/arm.c | 530 |
-| Command parsing | app/arm/arm.c | 686 |
-| Motion | app/arm/arm.c | 979 |
-| Supervision | app/arm/arm.c | 1087 |
-| Outputs | app/arm/arm.c | 1216 |
-| Entry points | app/arm/arm.c | 1323 |
+| Fixed point | app/arm/arm.c | 148 |
+| Kinematics | app/arm/arm.c | 367 |
+| Queues | app/arm/arm.c | 423 |
+| Status lines | app/arm/arm.c | 458 |
+| State machine | app/arm/arm.c | 533 |
+| Command parsing | app/arm/arm.c | 689 |
+| Motion | app/arm/arm.c | 1014 |
+| Supervision | app/arm/arm.c | 1122 |
+| Outputs | app/arm/arm.c | 1251 |
+| Entry points | app/arm/arm.c | 1358 |
 | Plant | tests/test_arm.cpp | 19 |
 | Not homed and homing | tests/test_arm.cpp | 273 |
 | Moves | tests/test_arm.cpp | 428 |
 | Workspace | tests/test_arm.cpp | 613 |
 | Operator link | tests/test_arm.cpp | 644 |
-| E-stop | tests/test_arm.cpp | 695 |
-| Encoder mismatch and stall | tests/test_arm.cpp | 733 |
+| E-stop | tests/test_arm.cpp | 790 |
+| Encoder mismatch and stall | tests/test_arm.cpp | 828 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).
