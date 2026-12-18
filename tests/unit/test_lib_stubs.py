@@ -138,7 +138,7 @@ def test_lib_028_catalog_part_referenced_from_an_imported_step_body(tmp_path: Pa
     folder = tmp_path / "design"
     folder.mkdir()
     step = folder / "source.step"
-    step.write_text("stand-in\n", encoding="utf-8")
+    step.write_bytes(b"stand-in\n")
     import_step(
         step,
         folder,

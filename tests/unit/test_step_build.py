@@ -238,7 +238,7 @@ STEP_TEXT = "ISO-10303-21;\nstand-in\n"
 def _hand_entry(folder: Path, **record: Any) -> dict[str, Any]:
     """A hand-written step entry (no OCP): a stand-in STEP file and the declared mass properties beside it."""
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "bracket.step").write_text(STEP_TEXT, encoding="utf-8")
+    (folder / "bracket.step").write_bytes(STEP_TEXT.encode())
     inertia = {"ixx": "1e-6 kg*m**2", "iyy": "1e-6 kg*m**2", "izz": "2e-6 kg*m**2"}
     return {
         "name": "bracket",

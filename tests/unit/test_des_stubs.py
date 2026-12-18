@@ -192,7 +192,7 @@ def test_des_022_five_percent_exactly_passes(tmp_path: Path, declared_mass: floa
     """|21 - 20| / 20 = 0.05, exact in binary floating point: an error equal to the tolerance passes; 21 against
     20 * 21 / 21.2 is 6 percent: reported. Needs no OCP: the importer is a stand-in with exact values."""
     step = tmp_path / "part.step"
-    step.write_text("stand-in\n", encoding="utf-8")
+    step.write_bytes(b"stand-in\n")
     declared = MassPropertiesSI(
         mass=declared_mass, center_of_mass=(0.0, 0.0, 0.0), inertia=(1.0, 1.0, 1.0, 0.0, 0.0, 0.0)
     )

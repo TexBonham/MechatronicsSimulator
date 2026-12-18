@@ -166,7 +166,7 @@ def test_facade_names_the_missing_extra(tmp_path: Path, monkeypatch: pytest.Monk
         raise CadExtraMissingError("OCP")
 
     monkeypatch.setattr(document, "step_importer", missing)
-    (tmp_path / "part.step").write_text("stand-in\n", encoding="utf-8")
+    (tmp_path / "part.step").write_bytes(b"stand-in\n")
     facade = Facade(FacadeServices(files_root=tmp_path))
     with pytest.raises(FacadeError) as caught:
         facade.import_step(Path("part.step"), Path("out"), "part", MATERIAL)
@@ -191,7 +191,7 @@ def test_import_arguments_refused_before_anything_is_written(
     tmp_path: Path, arguments: dict[str, str], message: str
 ) -> None:
     step = tmp_path / "part.step"
-    step.write_text("stand-in\n", encoding="utf-8")
+    step.write_bytes(b"stand-in\n")
     chosen = {"body": "part", "material": MATERIAL, "process": None, "part": None, **arguments}
     with pytest.raises(StepError, match=message):
         import_step(
@@ -442,7 +442,7 @@ def test_reimport_removes_stale_hull_files_of_that_body_only(tmp_path: Path) -> 
     """Three hulls, then one: the folder keeps one `part_hull_<n>.obj`, and another body's hulls and a near name stay;
     the entry lists the hull files, the seed and threshold, the file units and the flag as data."""
     step = tmp_path / "part.step"
-    step.write_text("stand-in\n", encoding="utf-8")
+    step.write_bytes(b"stand-in\n")
     out = tmp_path / "out"
     out.mkdir()
     for name in ("other_hull_0.obj", "part_hull_x.obj", "part_2_hull_0.obj", "part_hull_7.obj.bak"):
