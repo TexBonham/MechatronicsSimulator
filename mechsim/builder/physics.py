@@ -853,7 +853,7 @@ def _transmission(
         if bool(values["self_locking"]):
             collector.failures.append(
                 f"{label}: part '{component.part}' is self-locking, which a gear pair cannot be: the engine's "
-                "self-locking row is the lead screw's (LIB-040, BLD-044)"
+                "self-locking row is the lead screw's (LIB-040, BLD-045)"
             )
             return None
         entry["ratio"] = ratio

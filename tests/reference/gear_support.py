@@ -1,4 +1,4 @@
-"""Fixture designs and runs for the gear pair and the rotary limit switch (LIB-040, LIB-041, BLD-044, DES-043; brief
+"""Fixture designs and runs for the gear pair and the rotary limit switch (LIB-040, LIB-041, BLD-045, DES-043; brief
 M5-G1). Passive designs, run without firmware: the physics alone through the native adapter, or the physics with the
 signal layer the wiring builds and the core's null controller (as `tests/unit/test_bindings.py` drives the layer).
 

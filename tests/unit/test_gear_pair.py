@@ -1,4 +1,4 @@
-"""The gear pair transmission and the rotary limit switch, unit tier (LIB-040, LIB-041, BLD-044, BLD-041, BLD-035,
+"""The gear pair transmission and the rotary limit switch, unit tier (LIB-040, LIB-041, BLD-045, BLD-041, BLD-035,
 DES-043; briefs M5-G1, M5-G1b, round 8 ruling 1). Fixtures: `tests/reference/gear_support.py`: a shaft (axial
 inertia SHAFT_IZZ) geared to a link of mass m whose centre of mass is c from its joint, centroidal inertia LINK_IC
 about the joint axis, so the link's inertia about its joint is I_o = LINK_IC + m c^2 (parallel axes)."""
@@ -20,6 +20,7 @@ from mechsim.design.schema import AngleValue, Design, shipped_materials
 from mechsim.library.registry import RegistryError, default_registry
 from mechsim.library.schema import QuantityParameter, check_bounds, dimensions_equal, load_catalog_file
 from mechsim.physics.driven import driven_inertia
+from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import GearPair, PhysicsModel
 from mechsim.testing import core_wiring
 from tests.reference.gear_support import (
@@ -137,7 +138,7 @@ def test_rotary_limit_switch_catalog_type() -> None:
     assert part.values["noise"] == 0.0
 
 
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 def test_gear_pair_builds_the_neutral_gear_and_its_oracles() -> None:
     gear = _gear(model_of(geared_design(MASS, ARM, True)))
     assert (gear.shaft_joint, gear.driven_joint) == ("shaft_spin", "swing")
@@ -156,14 +157,14 @@ def test_gear_pair_builds_the_neutral_gear_and_its_oracles() -> None:
     assert (stiffer.stiffness, stiffer.slip) == (3000.0, 0.01)
 
 
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 def test_a_gear_driving_a_prismatic_joint_is_refused() -> None:
     data = geared_design(MASS, ARM, True, link_joint="prismatic", link_axis=(1.0, 0.0, 0.0))
     with pytest.raises(BuildError, match="transmission 'gear': driven joint 'swing' must be revolute, is prismatic"):
         built(data)
 
 
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 def test_a_self_locking_gear_is_refused_naming_the_instance() -> None:
     with pytest.raises(BuildError, match="transmission 'gear': part 'gear_pair_generic_20to1' is self-locking"):
         built(geared_design(MASS, ARM, True, gear={"self_locking": True}))  # type: ignore[dict-item]
@@ -467,3 +468,23 @@ def test_the_run_damping_line_names_the_gear_inertia() -> None:
     assert (
         run_damping_lines(undamped.physics, undamped.physics, None, stated_ratios(undamped, default_registry())) == ()
     )
+
+
+@pytest.mark.req("PHY-037")
+@pytest.mark.req("BLD-041")
+def test_the_gear_mode_line_states_omega_and_zeta_on_the_output_inertia() -> None:
+    # With the shaft held the output is I theta'' + D theta' + k theta = 0: omega = sqrt(k / I), zeta = D / (2 sqrt(k
+    # I)) (the stated 0.1 at build time) and the time constant 2 I / D, I = I_c + m c^2.
+    zeta = 0.1
+    model = model_of(geared_design(MASS, ARM, True, gear={"damping_ratio": f"{zeta}"}))
+    report = prepare_model(model, None, 1e-3).report
+    line = next(item for item in report if item.startswith("transmission 'gear': compliant"))
+    inertia = _link_inertia()
+    damping = 2.0 * zeta * math.sqrt(STIFFNESS * inertia)
+    print(line)
+    assert f"omega = sqrt(k / I) = {math.sqrt(STIFFNESS / inertia):.6g} rad/s" in line
+    assert f"output inertia I = {inertia:.6g} kg m^2" in line
+    assert f"zeta = D / (2 sqrt(k I)) = {zeta:.6g}" in line
+    assert f"time constant 2 I / D = {2.0 * inertia / damping:.6g} s" in line
+    undamped = prepare_model(model_of(geared_design(MASS, ARM, True)), None, 1e-3).report
+    assert any("no damping (ruling 10)" in item and "omega = sqrt(k / I)" in item for item in undamped)

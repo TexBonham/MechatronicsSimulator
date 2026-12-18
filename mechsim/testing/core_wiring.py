@@ -336,9 +336,12 @@ def joint_places(model: PhysicsModel) -> tuple[dict[str, JointPlace], int]:
 
 def revolute_offset(orientation: Sequence[float], axis: Sequence[float]) -> float | None:
     """The angular reader's value at q = 0 for a joint placed with quaternion (w, v) about the joint-frame unit axis a
-    (BLD-035). The child's orientation relative to the parent is t(q) o, t(q) the turn by q about a' = R(o) a, so the
-    reader's 2 atan2(r_v . a', r_w) is q + phi with phi = 2 atan2(v . a, w) (v . a' = v . a since R(o) v = v): exact
-    for every q. With w = 0 and v normal to a both terms vanish for every q and the reader reads nothing: None."""
+    (BLD-035), wrapped into (-pi, pi]. The child's orientation relative to the parent is t(q) o, t(q) the turn by q
+    about a' = R(o) a, so the reader's 2 atan2(r_v . a', r_w) is q + phi with phi = 2 atan2(v . a, w) (v . a' = v . a
+    since R(o) v = v), up to the multiple of 2 pi its first sample fixes: it wraps q0 + phi into (-pi, pi] and then
+    unwraps. A switch position plus phi therefore matches the reading only while q0 + phi lies in (-pi, pi] (a core
+    reader limit; the wiring does not see the start). With w = 0 and v normal to a both terms vanish for every q and
+    the reader reads nothing: None."""
     w = float(orientation[0])
     along = sum(float(v) * float(a) for v, a in zip(orientation[1:], axis, strict=True))
     if math.hypot(w, along) < 1e-12:
@@ -560,6 +563,11 @@ def component_parameters(
                 if name in values:
                     params[name] = values[name]
         else:
+            if place.offset is None:
+                raise WiringError(
+                    f"encoder '{instance.name}': revolute joint '{senses.joint}' is placed turned a half turn about an "
+                    "axis normal to its own, where the angular reader reads no angle (BLD-035)"
+                )
             params["resolution"] = values["resolution"]
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:

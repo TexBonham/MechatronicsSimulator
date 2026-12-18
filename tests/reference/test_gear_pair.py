@@ -1,4 +1,4 @@
-"""The gear pair and the rotary limit switch through the native adapter and the signal layer (BLD-044, BLD-035,
+"""The gear pair and the rotary limit switch through the native adapter and the signal layer (BLD-045, BLD-035,
 BLD-041, LIB-040, DES-043; the gear pair oracles row of `docs/spec/bld.md`; briefs M5-G1, M5-G1b).
 
 Fixture (`gear_support.geared_design`): a shaft of axial inertia I_s = SHAFT_IZZ on a free revolute joint, geared at
@@ -20,6 +20,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from mechsim.testing import core_wiring
 from tests.reference.gear_support import (
     LINK_IC,
     RATE,
@@ -85,7 +86,7 @@ def zero_crossings(values: list[float], rate: int) -> list[float]:
     return times
 
 
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 @pytest.mark.req("LIB-040")
 @pytest.mark.parametrize("mode", ["slow", "stiff"])
 @pytest.mark.parametrize("ratio", [20.0, -20.0])
@@ -132,7 +133,7 @@ def test_the_two_modes_are_the_roots_of_the_linearised_eigenproblem(ratio: float
 # ===== Static sag =========================================================
 
 
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 @pytest.mark.parametrize("ratio", [20.0, -20.0])
 def test_a_horizontal_link_sags_m_g_c_over_k_from_a_shaft_at_its_limit(ratio: float) -> None:
     # The link's weight m g c (cos theta_o) turns it negative; the gear's output spring holds it, k (theta_s / N -
@@ -207,18 +208,28 @@ def _shaft(row: dict[str, Any]) -> float:
     return float(row["physics"]["joint_positions"][0])
 
 
+def _torque(row: dict[str, Any]) -> float:
+    return float(row["physics"]["joint_drive_torques"][0]["torque"])
+
+
 @pytest.mark.req("BLD-035")
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 @pytest.mark.parametrize("ratio", [20.0, -20.0])
 def test_a_shaft_brake_holds_a_link_below_brake_torque_times_n(ratio: float) -> None:
     # Ruling 47: at standstill the gear's gain is n = 1 / N exactly (efficiency unused), so a link whose static joint
     # torque is m g c cos theta_o loads the shaft by m g c cos theta_o / N. At 0.9 T_b N the brake holds: after
     # settling the shaft no longer moves and the brake's read-back torque is that load. 300 ticks of the gear's
     # stiff mode (backward Euler 0.954 per step) settle it below 1e-9 by the end.
+    #
+    # The hold band T_b / K_b holds A0 behaviourally (BLD-035): the held brake is the drive tau = K_b (rest - theta_s)
+    # with no damping at the step's end state, one rest once stuck, so between two held rows K_b = -d tau / d theta_s,
+    # and K_b = 100 / (A0 h^2) with A0 = 1 / (J + I_o / N^2). The gear's settling transient after row 20 moves tau by
+    # about 1e-4 N m and theta_s by about 1e-8 rad; their rounding (ulps 1e-17 N m and 5e-20 rad) is below 1e-11 of
+    # the differences, so 1e-9 relative.
     torque, arm = 0.05, 0.2
-    rows, mass, _ = _brake_rows(ratio, 0.9 * torque * abs(ratio), torque, arm)
+    rows, mass, stiffness = _brake_rows(ratio, 0.9 * torque * abs(ratio), torque, arm)
     link = float(rows[-1]["physics"]["joint_positions"][1])
-    read_back = float(rows[-1]["physics"]["joint_drive_torques"][0]["torque"])
+    read_back = _torque(rows[-1])
     expected = mass * G * arm * math.cos(link) / abs(ratio)
     moved = abs(_shaft(rows[-1]) - _shaft(rows[300]))
     print(
@@ -226,10 +237,18 @@ def test_a_shaft_brake_holds_a_link_below_brake_torque_times_n(ratio: float) -> 
     )
     assert moved <= 1e-9
     assert abs(abs(read_back) / expected - 1.0) <= 1e-9
+    held = rows[20:]
+    high = max(held, key=_torque)
+    low = min(held, key=_torque)
+    measured = (_torque(high) - _torque(low)) / (_shaft(low) - _shaft(high))
+    print(
+        f"N {ratio}: hold band T_b / K_b measured {torque / measured:.12g} rad, closed form {torque / stiffness:.12g}"
+    )
+    assert abs(measured / stiffness - 1.0) <= 1e-9
 
 
 @pytest.mark.req("BLD-035")
-@pytest.mark.req("BLD-044")
+@pytest.mark.req("BLD-045")
 @pytest.mark.parametrize("ratio", [20.0, -20.0])
 def test_a_shaft_brake_slips_above_brake_torque_times_n_over_efficiency(ratio: float) -> None:
     # Back-driven at speed the gear's gain is n eta (ruling 47): a load of 1.1 T_b N / eta puts 1.1 T_b / eta on the
@@ -297,14 +316,20 @@ def backward_euler_crossing(theta0: float, theta1: float, omega2: float, h: floa
 @pytest.mark.req("DES-043")
 @pytest.mark.req("BLD-035")
 @pytest.mark.req("LIB-041")
+@pytest.mark.parametrize("twist", [0.0, 0.5])
 @pytest.mark.parametrize("slow_path", [(), ("rotary_limit_switch",)])
-def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(slow_path: tuple[str, ...]) -> None:
+def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(
+    slow_path: tuple[str, ...], twist: float
+) -> None:
     # A pendulum (I_o theta'' = -m g c sin theta, omega^2 = m g c / I_o) released at rest from -1.7 rad swings up
     # through -1.5 rad at t* (the energy integral). The switch at -1.5 rad with actuate_above false is actuated
     # (closed, level 1) below it and opens at the crossing. Gear pair oracles row: the level changes within
     # [t*, t* + 2 h] of t*, h the layer period (the crossing falls in one physics step, read at most one coupling
     # step late), widened by backward Euler's crossing-time error e: the modified equation's shift is exact to
     # first order and its O(h_p^2) remainder below it at omega h_p = 7e-4, so e = 2 |t_BE - t*|.
+    # With the joint placed turned by `twist` about its axis the link hangs at q = -twist, so the same swing is
+    # q0 = -1.7 - twist with the switch at -1.5 - twist in the joint's coordinate; the wiring adds the twist back
+    # (BLD-035), inside the reader's branch since q0 + twist = -1.7 rad.
     theta0, theta1, substeps = -1.7, -1.5, 10
     mass, arm = MODE_MASS, MODE_ARM
     omega2 = mass * G * arm / (LINK_IC + mass * arm * arm)
@@ -313,9 +338,10 @@ def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(slow_pat
     h = 1.0 / RATE
     shift = backward_euler_crossing(theta0, theta1, omega2, h / substeps) - t_star
     error = 2.0 * abs(shift)
-    data = controlled(geared_design(mass, arm, True, geared=False, components=[rotary_switch("-1.5 rad", False)]))
+    switch = rotary_switch(f"{theta1 - twist!r} rad", False)
+    data = controlled(_twisted(geared_design(mass, arm, True, geared=False, components=[switch]), twist))
     ticks = math.ceil((t_star + 0.05) * RATE)
-    rows = layer_rows(built(data), {"swing": theta0}, ticks, substeps, slow_path)
+    rows = layer_rows(built(data), {"swing": theta0 - twist}, ticks, substeps, slow_path)
     levels = [pin_level(row, "switch.out") for row in rows]
     first_open = next(index for index, level in enumerate(levels) if level == 0.0)
     changed = float(rows[first_open]["time"]) / RATE
@@ -331,51 +357,59 @@ def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(slow_pat
 # ===== Core reader limits (recorded for the coordinator) ==================
 
 
-@pytest.mark.req("DES-043")
+def _twisted(data: dict[str, Any], twist: float) -> dict[str, Any]:
+    """The link's joint placed turned by `twist` about its own axis z."""
+    data["joints"][1]["placement"]["orientation"] = [math.cos(twist / 2.0), 0.0, 0.0, math.sin(twist / 2.0)]
+    return data
+
+
+FIRST_SAMPLE = (
+    "core reader limit: CoordinateReader's first sample wraps q0 + phi into (-pi, pi], so with q0 + phi outside it the "
+    "reading is 2 pi off the switch position plus phi (core/signals, carried by the coordinator)"
+)
+
+
+@pytest.mark.req("BLD-035")
+@pytest.mark.req("SIG-030")
 @pytest.mark.parametrize(
-    "start",
+    ("twist", "start"),
     [
-        2.0,
-        pytest.param(
-            4.0,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="core reader limit: CoordinateReader's first sample wraps into (-pi, pi], so a joint starting "
-                "more than pi from zero reads 2 pi off (core/signals, carried by the coordinator)",
-            ),
-        ),
+        (0.0, 2.0),
+        (1.0, 1.5),
+        pytest.param(0.0, 4.0, marks=pytest.mark.xfail(strict=True, reason=FIRST_SAMPLE)),
+        pytest.param(1.0, 2.5, marks=pytest.mark.xfail(strict=True, reason=FIRST_SAMPLE)),
     ],
 )
-def test_a_rotary_switch_reads_a_joint_that_starts_beyond_a_half_turn(start: float) -> None:
-    # DES-043: the position is in the joint's own coordinate. A still joint (no gravity) at `start` with a switch at
-    # start - 0.5 rad, actuate_above true, is actuated (closed, level 1) from the first tick.
+def test_a_rotary_switch_reads_its_joint_while_start_plus_twist_is_inside_a_half_turn(
+    twist: float, start: float
+) -> None:
+    # BLD-035: the wiring adds the placement's twist phi to the position, the reader returns q + phi up to the 2 pi its
+    # first sample fixes (SIG-030's wrap into (-pi, pi]). A still joint (no gravity) at q0 = `start`, placed with
+    # `twist` about its axis, with a switch at start - 0.5 rad, actuate_above true, is actuated (closed, level 1) from
+    # the first tick; q0 + phi = 2.0 and 2.5 rad read right, 4.0 and 3.5 rad do not.
     switch = rotary_switch(f"{start - 0.5!r} rad", True)
-    data = controlled(geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[switch], gravity=0.0))
-    rows = layer_rows(built(data), {"swing": start}, 5)
+    data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[switch], gravity=0.0)
+    rows = layer_rows(built(controlled(_twisted(data, twist))), {"swing": start}, 5)
     assert [pin_level(row, "switch.out") for row in rows] == [1.0] * 5
 
 
 @pytest.mark.req("SIG-001")
-@pytest.mark.parametrize(
-    "placement",
-    [
-        [1.0, 0.0, 0.0, 0.0],
-        pytest.param(
-            [0.0, 1.0, 0.0, 0.0],
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason="core reader limit: a revolute joint placed a half turn about an axis normal to its own reads "
-                "no angle in CoordinateReader; switches refuse it in the wiring, encoders do not (carried by the "
-                "coordinator)",
-            ),
-        ),
-    ],
-)
-def test_an_encoder_on_a_swinging_revolute_joint_counts(placement: list[float]) -> None:
+def test_an_encoder_on_a_swinging_revolute_joint_counts() -> None:
     # SIG-001: a sensor turns the physical state into a signal. A pendulum released from 1 rad swings through 2 rad
     # in its first half period, thousands of 600 ppr quadrature counts, so channel A must change level.
     data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[encoder()])
-    data["joints"][1]["placement"]["orientation"] = placement
     omega = math.sqrt(MODE_MASS * G * MODE_ARM / (LINK_IC + MODE_MASS * MODE_ARM * MODE_ARM))
     rows = layer_rows(built(controlled(data)), {"swing": 1.0}, math.ceil(math.pi / omega * RATE))
     assert len({pin_level(row, "encoder.channel_a") for row in rows}) > 1
+
+
+@pytest.mark.req("BLD-035")
+def test_an_encoder_on_a_joint_placed_a_half_turn_about_a_normal_is_a_wiring_error() -> None:
+    # The angular reader reads nothing there (both terms of 2 atan2(r_v . a', r_w) vanish for every q), so the
+    # wiring refuses the encoder as it refuses a switch.
+    data = geared_design(MODE_MASS, MODE_ARM, True, geared=False, components=[encoder()])
+    data["joints"][1]["placement"]["orientation"] = [0.0, 1.0, 0.0, 0.0]
+    with pytest.raises(
+        core_wiring.WiringError, match="encoder 'encoder': revolute joint 'swing' is placed turned a half"
+    ):
+        layer_rows(built(controlled(data)), {"swing": 1.0}, 2)
