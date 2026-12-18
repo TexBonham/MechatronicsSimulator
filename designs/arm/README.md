@@ -28,9 +28,9 @@ FW-071 in `docs/spec/fw.md`.
 | Worst-pose torques, extended arm, design load | tau_1 = g [m_1 c_1 + m_E l_1 + (m_2 + m_w + m_p) l_1 + m_2 c_2 + (m_w + m_p) l_2] = 6.9393 N m; tau_2 = g [m_2 c_2 + (m_w + m_p) l_2] = 1.6691 N m |
 | Shaft load torques at standstill (tau / n) | shoulder 0.34697 N m, elbow 0.08346 N m (rated load: 0.32673, 0.07426) |
 | Holding margins (T_h n / tau) | shoulder 3.63, elbow 7.07 |
-| Brake margins (T_b n / tau, no efficiency credit) | shoulder 1.44 (below ruling 3's 1.74 and the 1.5 minimum: the elbow brake and encoder now ride the arm), elbow 5.99 |
+| Brake margins (T_b n / tau, no efficiency credit) | shoulder 0.6 / 0.34697 = 1.73 with its `brake_torque` overridden to 0.6 N m (round 8 ruling 12, a placeholder; the catalog's 0.5 N m gave 1.44, below the 1.5 minimum), elbow 5.99 |
 | Pull-out margins lifting through horizontal at 0.4 rad/s, 1 rad/s^2 (76.39 rpm at the motor) | shoulder 0.80907 / 0.46681 = 1.73 at the ramp's end, 1.80 at cruise; elbow 2.79 at the curve's 60 rpm dip, 3.36 at cruise |
-| Overload bounds | the shoulder stalls lifting at cruise above 1.774 kg; its brake slips above 1.142 kg; the A9 payload is 2.5 kg |
+| Overload bounds | the shoulder stalls lifting at cruise above 1.774 kg; its brake (0.6 N m) slips above 1.513 kg; the A9 payload is 2.5 kg |
 | IK, (0.40, 0.10) m, elbow-up | theta_1 = 0.891231 rad, theta_2 = -1.453863 rad; FK (0.400000, 0.100000) m |
 | Resolution | step 9.817e-5 rad at the joint (7.9e-5 m at the end point); encoder count 2.618e-3 rad (2.09 mm worst at the end point) |
 | Static sag, extended, design load | gear (tau_1 (l_1 + l_2) + tau_2 l_2) / k = 2.117 mm; motor lag 0.187 mm |
@@ -42,7 +42,7 @@ at zero, the arm along +x): a target (x, y) from the shoulder axis is `pose:wris
 
 The gear part (20:1, efficiency 0.90, 2000 N m/rad, no backlash; round 8 ruling 5), every body's geometry and the
 elbow drive's mass budget, joint friction, damping and backlash (zero), the joint limits and the home switches' angles,
-the brake (0.5 N m, 20 ms engage, 30 ms release, 0.3 kg), the encoder's mass, and the driver's current: the arm inherits
+the brake (0.5 N m, 20 ms engage, 30 ms release, 0.3 kg; the shoulder's `brake_torque` overridden to 0.6 N m, round 8 ruling 12), the encoder's mass, and the driver's current: the arm inherits
 `step_dir_driver_generic` at most 2 A against the NEMA 23's 2.8 A rating (round 8 ruling 8, open as on the gantry).
 
 ## Constraints carried from brief M5-G1

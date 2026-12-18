@@ -23,8 +23,11 @@ Real firmware, the controller itself (Decisions log rows 3, 4; R-02). Rules per 
 | `app/gantry/channels.h` | The builder's generated header for `designs/gantry` (`MECHSIM_CH_<SIGNAL>`, per mode in pin-table order, the H7's pins; `MECHSIM_CH_IMU_BUS`, `MECHSIM_CH_IMU_ADDRESS`, `MECHSIM_CH_LOAD_AMP_FRAME`, BLD-043); `tests/unit/test_gantry_integration.py` asserts it equals the builder output (FW-031). Encoders: A + B edge counts per axis |
 | `app/gantry/imu.c`, `imu.h` | LSM6DSO driver (FW-060): `gantry_imu_init`, `gantry_imu_receive(imu, inputs)` (this tick's replies and refusals, returns up to 3 events), `gantry_imu_request(imu, outputs)` (config writes CTRL3_C 0x44 (BDU), CTRL1_XL 0x68, CTRL2_G 0x60 when due, one 12-byte burst read from 0x22 when none outstanding); `gantry_imu` holds `gyro_urad_s[3]`, `accel_um_s2[3]`, `valid` (only from a non-zero burst with no configuration pending; an all-zero burst after a sample reconfigures), `faulted` for the anti-sway policy (FW-033); fault after `GANTRY_IMU_FAULT_REPLIES` consecutive failures, event 8, recovery event 9 |
 | `app/gantry/gantry_config.h` | Placeholder parameters (`#ifndef`, overridable; the anti-sway gains `GANTRY_SWAY_*` with their derivation), state/fault/event/command codes, IMU registers, settings, scales and tags; values in fw.md Open parameters. `GANTRY_FRAME_LOAD`, `GANTRY_CH_*`, `GANTRY_IMU_BUS`/`_ADDRESS` alias the generated names. The load is read on its HX711 frame channel (FW-061: `frame_read` 25 on each ready tick, 429497 counts/kg) |
+| `app/arm/arm.c` | Two-joint arm controller (second design, FW-062 to FW-070): homing with a back-off from an active switch, the elbow-up IK in integer fixed point (32-bit CORDIC, one atan2 per tick over the three ticks after a `target`), synchronised Q16 trapezoids, brakes released only while enabled, E-stop, encoder supervision |
+| `app/arm/arm_config.h` | Placeholder parameters (`ARM_*`, `#ifndef`, overridable): steps and counts per joint turn, links, reach, ranges, home angles, speeds, homing travel, mismatch, brake wait; state, fault, event and command codes |
+| `app/arm/channels.h` | The builder's generated header for `designs/arm`, byte for byte (FW-071, `tests/unit/test_arm_integration.py`) |
 | `board/<chip>/` | Vendor HAL and board layers; `board/stm32h7/`: the H7 layer for emulated mode (ADR 0019; FW-034 to FW-039, FW-050 to FW-052), `board_blocks.h` (block addresses, timing, the bus queue, I2C arithmetic and the HX711 channel; the blocks themselves are the header's), `board_core.c` (portable, host-tested by `test_board_stm32h7`), `board.c`, `startup.c`, `stm32h7.ld`, `board.cmake`, `vendor/` (CMSIS, Apache-2.0); pins in `chips/stm32h7/README.md` |
-| `tests/` | Catch2 via `core/cmake/Catch2.cmake`; `test_fw_reference`, `test_fw_variant` (READY after 1, 250 Hz); `test_gantry` and `test_gantry_variant` (queue policies, 500 Hz, 64-byte TX queue) over the plant in `test_gantry_plant.cpp` (included, not compiled alone: X, Y, lift; frame-side encoders with `stalled`/`slip_permille`, the HX711 frame channel `load_word` at `conversion_hz` (0: every tick), the IMU on its bus with `imu_registers`, `imu_status`, `imu_refuse`, `rail_live`, per-axis switch overrides); `test_gantry_sensors` (the IMU driver direct and through the plant, the load frame channel); `test_gantry_sway` (the anti-sway policy through the plant against a double-precision model of its law, and closed on a small-angle pendulum model: damping, a 1 dps zero-rate offset, the hold's release, the pitch and the 32.5 Hz mode in the gyroscope, the bias gate's 0.08 rad case; a stuck reading at the offset limit; moves to either travel end started with offsets); include-check fixtures |
+| `tests/` | Catch2 via `core/cmake/Catch2.cmake`; `test_fw_reference`, `test_fw_variant` (READY after 1, 250 Hz); `test_gantry` and `test_gantry_variant` (queue policies, 500 Hz, 64-byte TX queue) over the plant in `test_gantry_plant.cpp` (included, not compiled alone: X, Y, lift; frame-side encoders with `stalled`/`slip_permille`, the HX711 frame channel `load_word` at `conversion_hz` (0: every tick), the IMU on its bus with `imu_registers`, `imu_status`, `imu_refuse`, `rail_live`, per-axis switch overrides); `test_gantry_sensors` (the IMU driver direct and through the plant, the load frame channel); `test_gantry_sway` (the anti-sway policy through the plant against a double-precision model of its law, and closed on a small-angle pendulum model: damping, a 1 dps zero-rate offset, the hold's release, the pitch and the 32.5 Hz mode in the gyroscope, the bias gate's 0.08 rad case; a stuck reading at the offset limit; moves to either travel end started with offsets); include-check fixtures; `test_arm` (`tests/test_arm.cpp`: the arm against its host plant, FW-062 to FW-069) |
 
 ## Contracts
 
@@ -56,6 +59,17 @@ parameters); UART and event output queued across ticks. Tick order: encoders and
 then in MOVING the overload, encoder and limit supervisors (`begin_stop` shortens every profile to a stop at the
 deceleration limit; `stop_reason` picks READY or the latched fault on arrival), then motion, outputs, heartbeat. Motion
 start/end events bracket every profile per axis (FW-028). `mechsim_fw_add_app(name [sources...])` defaults to `main_tick.c`.
+
+Arm controller: states 1 NOT_HOMED, 2 HOMING, 3 READY, 4 MOVING, 5 FAULT. Lines in: `target <x> <y>` (metres from the
+shoulder axis), `joints <t1> <t2>` (rad), `home`, `reset`; out: `status <state> <fault>`, `current_joints <t1> <t2>`
+(every 100 ticks in READY and MOVING, and on arrival). Faults 1 not_homed, 2 outside_workspace, 3 busy (homing, moving,
+solving or pending), 4 malformed, 6 in_fault, 7 homing_failed, 8 event_overflow, 9 tx_overflow, 11 estop (leaves by
+`reset` with the rail live), 12 encoder_mismatch (leaves by `home`; also the stall), 14 nothing_to_reset. Events 1 state,
+2 command, 3 refused, 4 fault, 5 origin, 6 and 7 motion start and end (arg the joint). Tick order: encoders, rail,
+pending start, solve stage, commands, E-stop, encoder supervision (READY, MOVING), homing or motion, status line,
+outputs, brakes, queues, heartbeat. Host plant (`tests/test_arm.cpp`): joints in microsteps following step and
+direction, joint encoders, switches active at or below their angle (`switches_work`, `switch_stuck_active`), the rail
+feeding the E-stop input, no hard stops.
 
 Direction and enable (invariant 1, review ruling 2026-11-04): the pin-table `digital_out` channels are the single source
 of truth; the native shim fills the stepper `direction[]` and `enable[]` arrays from them, so firmware holds those low.
@@ -90,6 +104,24 @@ Firmware owns `step_count[]`.
 | IMU driver (FW-060) | tests/test_gantry_sensors.cpp | 13 |
 | Load frame channel (FW-061) | tests/test_gantry_sensors.cpp | 431 |
 | Anti-sway policy (FW-033) | tests/test_gantry_sway.cpp | 10 |
+| State | app/arm/arm.c | 77 |
+| Fixed point | app/arm/arm.c | 145 |
+| Kinematics | app/arm/arm.c | 364 |
+| Queues | app/arm/arm.c | 420 |
+| Status lines | app/arm/arm.c | 455 |
+| State machine | app/arm/arm.c | 530 |
+| Command parsing | app/arm/arm.c | 686 |
+| Motion | app/arm/arm.c | 979 |
+| Supervision | app/arm/arm.c | 1087 |
+| Outputs | app/arm/arm.c | 1216 |
+| Entry points | app/arm/arm.c | 1323 |
+| Plant | tests/test_arm.cpp | 19 |
+| Not homed and homing | tests/test_arm.cpp | 273 |
+| Moves | tests/test_arm.cpp | 428 |
+| Workspace | tests/test_arm.cpp | 613 |
+| Operator link | tests/test_arm.cpp | 644 |
+| E-stop | tests/test_arm.cpp | 695 |
+| Encoder mismatch and stall | tests/test_arm.cpp | 733 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).

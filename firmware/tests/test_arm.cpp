@@ -29,6 +29,8 @@ constexpr std::uint32_t encoder_channel[joint_count] = {
     MECHSIM_CH_SHOULDER_ENCODER_CHANNEL_A, MECHSIM_CH_ELBOW_ENCODER_CHANNEL_A};
 constexpr double home_rad[joint_count] = {ARM_SHOULDER_HOME_URAD * 1e-6, ARM_ELBOW_HOME_URAD * 1e-6};
 constexpr std::uint32_t brake_wait_ticks = (ARM_BRAKE_RELEASE_WAIT_MS * MECHSIM_APP_TICK_HZ + 999U) / 1000U;
+/* A target's solve runs one atan2 on each of the three ticks after the command's (FW-065, FW-070). */
+constexpr std::int64_t solve_ticks = 3;
 
 std::int64_t steps_of(double rad)
 {
@@ -53,8 +55,47 @@ void elbow_up(double x, double y, double joints[joint_count])
     if (d > 1.0) {
         d = 1.0;
     }
+    if (d < -1.0) {
+        d = -1.0;
+    }
     joints[1] = -std::acos(d);
     joints[0] = std::atan2(y, x) - std::atan2(l2 * std::sin(joints[1]), l1 + l2 * std::cos(joints[1]));
+    if (joints[0] > two_pi / 2.0) {
+        joints[0] = joints[0] - two_pi;
+    }
+}
+
+/* A coordinate in micrometres as the operator line's metres, exactly. */
+std::string metres(std::int64_t um)
+{
+    char text[32];
+    std::int64_t magnitude = std::llabs(um);
+    const char* sign = "";
+    if (um < 0) {
+        sign = "-";
+    }
+    std::snprintf(text, sizeof(text), "%s%lld.%06lld", sign, static_cast<long long>(magnitude / 1000000),
+        static_cast<long long>(magnitude % 1000000));
+    return std::string(text);
+}
+
+/* Where the double-precision solution lies against the commandable ranges: 1 clearly inside, -1 clearly outside, 0
+ * within 1e-5 rad of a bound, where the fixed-point verdict may go either way. */
+int range_verdict(const double joints[joint_count])
+{
+    const double low[joint_count] = {ARM_SHOULDER_MIN_URAD * 1e-6, ARM_ELBOW_MIN_URAD * 1e-6};
+    const double high[joint_count] = {ARM_SHOULDER_MAX_URAD * 1e-6, ARM_ELBOW_MAX_URAD * 1e-6};
+    const double margin = 1e-5;
+    int verdict = 1;
+    for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
+        if ((joints[joint] < low[joint] - margin) || (joints[joint] > high[joint] + margin)) {
+            return -1;
+        }
+        if ((joints[joint] < low[joint] + margin) || (joints[joint] > high[joint] - margin)) {
+            verdict = 0;
+        }
+    }
+    return verdict;
 }
 
 struct Event {
@@ -142,6 +183,7 @@ public:
     std::int64_t extra_counts[joint_count]{};
     std::int64_t origin_offset[joint_count]{};
     bool stalled[joint_count]{};
+    bool switch_stuck_active[joint_count]{};
     bool switches_work = true;
     bool rail_live = true;
     std::int64_t ticks = 0;
@@ -166,7 +208,7 @@ private:
             inputs.counter_delta[encoder_channel[joint]] =
                 static_cast<std::int32_t>(counts_of(position[joint]) - before + extra_counts[joint]);
             extra_counts[joint] = 0;
-            if (switches_work && (position[joint] <= steps_of(home_rad[joint]))) {
+            if (switch_stuck_active[joint] || (switches_work && (position[joint] <= steps_of(home_rad[joint])))) {
                 inputs.digital_in[switch_channel[joint]] = ARM_SWITCH_ACTIVE_LEVEL;
             }
         }
@@ -207,12 +249,17 @@ std::uint32_t total_steps(const mechsim_board_outputs& out)
 std::int64_t run_move(Plant& plant, const std::string& line, std::vector<std::uint32_t> per_tick[joint_count])
 {
     plant.tick(line);
+    bool started = false;
     for (std::int64_t count = 1; count <= 40000; ++count) {
         mechsim_board_outputs out = plant.tick();
         for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
             per_tick[joint].push_back(out.step_count[step_channel[joint]]);
         }
-        if (out.state_code == ARM_STATE_READY) {
+        if (out.state_code == ARM_STATE_MOVING) {
+            started = true;
+        }
+        /* READY while a target's solve runs; a move of zero length is MOVING within one tick only. */
+        if ((out.state_code == ARM_STATE_READY) && (started || (count > solve_ticks + 1))) {
             /* The plant applies a tick's steps on the next tick: one more tick takes in the move's last steps. */
             plant.tick();
             return count;
@@ -293,6 +340,91 @@ TEST_CASE("arm: a switch that never trips faults the homing after the joint's wh
     REQUIRE(plant.last.state_code == ARM_STATE_READY);
 }
 
+/* Review F1: a joint between its switch and its lower limit backs off positive until the switch clears, then approaches
+ * as from above, so its origin is the switch's angle and a commanded angle lands where it should. */
+TEST_CASE("arm: homing from below a switch backs off until it clears, then approaches; the origin as from above", "[FW-062]")
+{
+    const double starts[][joint_count] = {{-1.7, 0.0}, {-1.0, -2.45}, {-1.75, -2.5}, {-1.6000001, -2.4000001}};
+    for (const auto& start : starts) {
+        Plant plant(start[0], start[1]);
+        INFO("start " << start[0] << " " << start[1]);
+        std::int64_t highest[joint_count] = {plant.position[0], plant.position[1]};
+        bool turned_negative_below[joint_count] = {false, false};
+        plant.tick("home\n");
+        REQUIRE(plant.last.state_code == ARM_STATE_HOMING);
+        for (std::int64_t count = 0; (count < 40000) && (plant.last.state_code == ARM_STATE_HOMING); ++count) {
+            mechsim_board_outputs out = plant.tick();
+            for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
+                if (plant.position[joint] > highest[joint]) {
+                    highest[joint] = plant.position[joint];
+                }
+                const bool below = plant.position[joint] <= steps_of(home_rad[joint]);
+                const bool negative = out.digital_out[dir_channel[joint]] == ARM_DIR_NEGATIVE_LEVEL;
+                if (below && negative && (out.step_count[step_channel[joint]] > 0U)
+                    && (highest[joint] <= steps_of(home_rad[joint]))) {
+                    turned_negative_below[joint] = true;
+                }
+            }
+        }
+        REQUIRE(plant.last.state_code == ARM_STATE_READY);
+        for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
+            INFO("joint " << joint);
+            REQUIRE_FALSE(turned_negative_below[joint]);
+            REQUIRE(plant.has_event(ARM_EVENT_ORIGIN, static_cast<std::uint16_t>(joint)));
+            REQUIRE(plant.position[joint] <= steps_of(home_rad[joint]));
+            REQUIRE(plant.position[joint] >= steps_of(home_rad[joint]) - 4);
+            if (std::llround(start[joint] * steps_per_rad) <= steps_of(home_rad[joint])) {
+                /* Cleared above the switch and stopped on the clearing tick: at most one homing tick past it. */
+                REQUIRE(highest[joint] > steps_of(home_rad[joint]));
+                REQUIRE(highest[joint] <= steps_of(home_rad[joint]) + 3);
+            }
+        }
+        plant.home();
+        std::vector<std::uint32_t> per_tick[joint_count];
+        REQUIRE(run_move(plant, "joints 0 0\n", per_tick) > 0);
+        REQUIRE(std::llabs(plant.position[0]) <= 4);
+        REQUIRE(std::llabs(plant.position[1]) <= 4);
+    }
+}
+
+TEST_CASE("arm: after a fall below the switch latches encoder_mismatch, home recovers the true origin", "[FW-062][FW-069]")
+{
+    Plant plant;
+    plant.home();
+    const std::int64_t fallen = steps_of(-1.72);
+    plant.extra_counts[0] = counts_of(fallen) - counts_of(plant.position[0]);
+    plant.position[0] = fallen;
+    REQUIRE(plant.run_until_state(ARM_STATE_FAULT, 5) > 0);
+    REQUIRE(plant.last.fault_code == ARM_FAULT_ENCODER_MISMATCH);
+    plant.home();
+    REQUIRE(plant.position[0] <= steps_of(home_rad[0]));
+    REQUIRE(plant.position[0] >= steps_of(home_rad[0]) - 4);
+    std::vector<std::uint32_t> per_tick[joint_count];
+    REQUIRE(run_move(plant, "joints 0 0\n", per_tick) > 0);
+    REQUIRE(std::llabs(plant.position[0]) <= 4);
+}
+
+TEST_CASE("arm: a switch stuck active faults the back-off after the joint's whole travel", "[FW-062]")
+{
+    for (std::uint32_t stuck = 0U; stuck < joint_count; ++stuck) {
+        INFO("joint " << stuck);
+        Plant plant;
+        const std::int64_t start = plant.position[stuck];
+        plant.switch_stuck_active[stuck] = true;
+        plant.tick("home\n");
+        REQUIRE(plant.run_until_state(ARM_STATE_FAULT, 60000) > 0);
+        REQUIRE(plant.last.fault_code == ARM_FAULT_HOMING_FAILED);
+        const double travel[joint_count] = {ARM_HOMING_MAX_SHOULDER_URAD * 1e-6, ARM_HOMING_MAX_ELBOW_URAD * 1e-6};
+        REQUIRE(plant.position[stuck] >= start + steps_of(travel[stuck]) - 2);
+        REQUIRE(plant.position[stuck] <= start + steps_of(travel[stuck]) + 4);
+        /* The host plant has no hard stops: put the joint back where the stop would have held it before re-homing. */
+        plant.switch_stuck_active[stuck] = false;
+        plant.position[stuck] = start;
+        plant.home();
+        REQUIRE(plant.last.state_code == ARM_STATE_READY);
+    }
+}
+
 // ===== Moves ==========================================================================================================
 
 TEST_CASE("arm: a target moves both joints to the elbow-up solution, the profiles starting and ending together", "[FW-065][FW-066]")
@@ -352,6 +484,85 @@ TEST_CASE("arm: the fixed-point kinematics match the double-precision elbow-up s
     }
 }
 
+/* Review F6: a 1 cm grid over the annulus (snake order, so most moves are short), 1 degree steps on its outer boundary
+ * (coordinates cut toward zero so r <= 0.55 m) and the elbow range's refusal region 0.05 m <= r < 0.2047 m. Every
+ * target clearly inside the ranges ends within one microstep of the double-precision solution, every one clearly
+ * outside is refused. */
+TEST_CASE("arm: the kinematics stay within one microstep of the closed form over a grid of the annulus and its boundary", "[FW-065][FW-064]")
+{
+    std::vector<std::int64_t> xs;
+    std::vector<std::int64_t> ys;
+    const std::int64_t low = ARM_REACH_MIN_UM;
+    const std::int64_t high = ARM_REACH_MAX_UM;
+    for (std::int64_t row = -55; row <= 55; ++row) {
+        for (std::int64_t col = -55; col <= 55; ++col) {
+            std::int64_t column = col;
+            if ((row % 2) != 0) {
+                column = -col;
+            }
+            const std::int64_t x = column * 10000;
+            const std::int64_t y = row * 10000;
+            if ((x * x + y * y >= low * low) && (x * x + y * y <= high * high)) {
+                xs.push_back(x);
+                ys.push_back(y);
+            }
+        }
+    }
+    for (int degree = -180; degree < 180; ++degree) {
+        const double angle = static_cast<double>(degree) * two_pi / 360.0;
+        std::int64_t x = static_cast<std::int64_t>(std::trunc(static_cast<double>(high) * std::cos(angle)));
+        std::int64_t y = static_cast<std::int64_t>(std::trunc(static_cast<double>(high) * std::sin(angle)));
+        REQUIRE(x * x + y * y <= high * high);
+        xs.push_back(x);
+        ys.push_back(y);
+    }
+    const std::int64_t inner[] = {50000, 50001, 50200, 100000, 150000, 204000, 204600, 205000};
+    for (std::int64_t radius : inner) {
+        for (int degree = -180; degree < 180; degree += 30) {
+            const double angle = static_cast<double>(degree) * two_pi / 360.0;
+            xs.push_back(static_cast<std::int64_t>(std::llround(static_cast<double>(radius) * std::cos(angle))));
+            ys.push_back(static_cast<std::int64_t>(std::llround(static_cast<double>(radius) * std::sin(angle))));
+        }
+    }
+    Plant plant;
+    plant.home();
+    double worst = 0.0;
+    std::size_t accepted = 0U;
+    std::size_t refused = 0U;
+    for (std::size_t index = 0U; index < xs.size(); ++index) {
+        double joints[joint_count];
+        elbow_up(static_cast<double>(xs[index]) * 1e-6, static_cast<double>(ys[index]) * 1e-6, joints);
+        const int verdict = range_verdict(joints);
+        const std::string line = "target " + metres(xs[index]) + " " + metres(ys[index]) + "\n";
+        INFO(line);
+        mechsim_board_outputs out = plant.tick(line);
+        for (std::int64_t stage = 0; (stage < solve_ticks) && (out.fault_code == ARM_FAULT_NONE); ++stage) {
+            out = plant.tick();
+        }
+        if (out.fault_code == ARM_FAULT_OUTSIDE_WORKSPACE) {
+            REQUIRE(verdict != 1);
+            refused = refused + 1U;
+            continue;
+        }
+        REQUIRE(out.fault_code == ARM_FAULT_NONE);
+        REQUIRE(verdict != -1);
+        REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
+        plant.tick();
+        for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
+            const double error = std::fabs(static_cast<double>(plant.fw(joint)) - joints[joint] * steps_per_rad);
+            if (error > worst) {
+                worst = error;
+            }
+            REQUIRE(error <= 1.0);
+        }
+        accepted = accepted + 1U;
+    }
+    std::printf("FW-065 grid: %zu accepted, %zu refused, worst %.4f microsteps (%.3e rad) from the closed form\n",
+        accepted, refused, worst, worst / steps_per_rad);
+    REQUIRE(accepted > 1000U);
+    REQUIRE(refused > 100U);
+}
+
 TEST_CASE("arm: a joints command moves to the given angles, the extended pose included", "[FW-063][FW-066]")
 {
     Plant plant;
@@ -377,6 +588,28 @@ TEST_CASE("arm: a joints command moves to the given angles, the extended pose in
     REQUIRE(plant.fw(1) == steps_of(2.4));
 }
 
+TEST_CASE("arm: a fault during a target's solve cancels it; nothing moves after the recovery", "[FW-065][FW-068]")
+{
+    for (std::int64_t stage = 0; stage < solve_ticks; ++stage) {
+        INFO("rail cut after " << stage << " solve ticks");
+        Plant plant;
+        plant.home();
+        REQUIRE(plant.tick("target 0.4 0.1\n").fault_code == ARM_FAULT_NONE);
+        for (std::int64_t count = 0; count < stage; ++count) {
+            REQUIRE(plant.tick().state_code == ARM_STATE_READY);
+        }
+        plant.rail_live = false;
+        REQUIRE(plant.tick().fault_code == ARM_FAULT_ESTOP);
+        plant.rail_live = true;
+        REQUIRE(plant.tick("reset\n").state_code == ARM_STATE_NOT_HOMED);
+        plant.home();
+        for (int count = 0; count < 20; ++count) {
+            REQUIRE(total_steps(plant.tick()) == 0U);
+            REQUIRE(plant.last.state_code == ARM_STATE_READY);
+        }
+    }
+}
+
 // ===== Workspace ======================================================================================================
 
 TEST_CASE("arm: targets outside the reach or needing a joint beyond its range are refused with no motion", "[FW-064]")
@@ -389,6 +622,11 @@ TEST_CASE("arm: targets outside the reach or needing a joint beyond its range ar
     for (const char* line : refused) {
         INFO(line);
         mechsim_board_outputs out = plant.tick(line);
+        /* A reach refusal comes on the command's tick, a range refusal with the solve's last stage (FW-065). */
+        for (std::int64_t stage = 0; (stage < solve_ticks) && (out.fault_code == ARM_FAULT_NONE); ++stage) {
+            REQUIRE(total_steps(out) == 0U);
+            out = plant.tick();
+        }
         REQUIRE(out.fault_code == ARM_FAULT_OUTSIDE_WORKSPACE);
         REQUIRE(out.state_code == ARM_STATE_READY);
         for (int count = 0; count < 5; ++count) {
@@ -420,8 +658,14 @@ TEST_CASE("arm: malformed lines are refused and a command while busy is refused"
     REQUIRE(plant.tick("home\n").fault_code == ARM_FAULT_BUSY);
     REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
     REQUIRE(plant.tick("target 0.4 0.1\r\n").fault_code == ARM_FAULT_NONE);
+    /* Busy while the target's solve runs (FW-065), then while the move does. */
     REQUIRE(plant.tick("joints 0 0\n").fault_code == ARM_FAULT_BUSY);
-    REQUIRE(plant.last.state_code == ARM_STATE_MOVING);
+    REQUIRE(plant.last.state_code == ARM_STATE_READY);
+    REQUIRE(plant.tick("home\n").fault_code == ARM_FAULT_BUSY);
+    REQUIRE(plant.tick("target 0.3 0.3\n").fault_code == ARM_FAULT_BUSY);
+    REQUIRE(plant.last.state_code == ARM_STATE_READY);
+    REQUIRE(plant.tick().state_code == ARM_STATE_MOVING);
+    REQUIRE(plant.tick("joints 0 0\n").fault_code == ARM_FAULT_BUSY);
     REQUIRE(plant.tick("target 0.3 0.3\n").fault_code == ARM_FAULT_BUSY);
 }
 

@@ -304,10 +304,13 @@ components:
     mechanical:
       - mount: attach
         body: wrist
-  # Power-off brakes on both motor shafts (round 8 ruling 2), PLACEHOLDER part: 0.5 N m holding at the shaft.
+  # Power-off brakes on both motor shafts (round 8 ruling 2), PLACEHOLDER part: 0.5 N m holding at the shaft; the
+  # shoulder's overridden to 0.6 N m (round 8 ruling 12, PLACEHOLDER: margin 1.73 against the 1.5 minimum).
   - name: shoulder_brake
     type: brake
     part: brake_24v_generic
+    overrides:
+      brake_torque: 0.6 N*m
     mechanical:
       - mount: body
         body: base

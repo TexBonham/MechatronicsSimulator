@@ -57,11 +57,19 @@
 #define STOP_RANGE_REMAINING ((int64_t)1 << 35)
 #define URAD_PER_RAD 1000000
 #define NRAD_PER_URAD 1000
-#define CORDIC_STEPS 31u
-/* atan2_nrad normalises its larger input into [2^40, 2^42): the rotations then grow it below 2^44 and the last shift
- * (2^-30) still keeps ten bits. */
-#define CORDIC_LOW ((int64_t)1 << 40)
-#define CORDIC_HIGH ((int64_t)1 << 42)
+#define CORDIC_STEPS 24u
+/* atan2_nrad scales its pair so the larger magnitude lies in [2^28, 2^29) and rotates on 32 bits (FW-070's budget): the
+ * rotations grow it by at most 1.647 sqrt(2) < 2.4, below 2^31, the last shift (2^-23) still keeps five bits, and the
+ * angle's partial sums stay within the table's sum (1.74e9 nrad). */
+#define CORDIC_TOP_BITS 29u
+#define HOMING_PHASE_START 0u
+#define HOMING_PHASE_BACKOFF 1u
+#define HOMING_PHASE_APPROACH 2u
+/* The solve's stages (FW-065), one atan2 per tick (FW-070). */
+#define SOLVE_IDLE 0u
+#define SOLVE_ELBOW 1u
+#define SOLVE_HEADING 2u
+#define SOLVE_SHOULDER 3u
 /* The kinematics scale r^2 - l1^2 - l2^2 and 2 l1 l2 (square micrometres) down by 2^8 before squaring them, so the
  * square fits 63 bits while 2 l1 l2 stays below 7.7e11 um^2 (the shipped links: 1.5e11, 5.9e8 after the shift). */
 #define KINEMATICS_SHIFT 256
@@ -78,6 +86,7 @@ typedef struct arm_joint {
     int64_t accel_q16;
     int64_t speed_q16;
     int64_t homing_progress_q16;
+    uint8_t homing_phase;
     int32_t encoder_counts;
     uint8_t direction_level;
     uint8_t homed;
@@ -106,6 +115,14 @@ typedef struct arm_app {
     uint8_t stop_reason;
     uint8_t pending;
     int32_t pending_steps[ARM_JOINT_COUNT];
+    uint8_t solve_stage;
+    int64_t solve_x_um;
+    int64_t solve_y_um;
+    int64_t solve_c;
+    int64_t solve_d;
+    int64_t solve_s;
+    int64_t solve_elbow_nrad;
+    int64_t solve_heading_nrad;
     arm_joint joint[ARM_JOINT_COUNT];
     arm_limits limits;
     uint32_t status_ticks;
@@ -127,10 +144,10 @@ static arm_app g_app;
 
 // ===== Fixed point ====================================================================================================
 
-/* atan(2^-i) in nanoradians, i = 0 to 30. */
-static const int64_t cordic_atan_nrad[CORDIC_STEPS] = {785398163, 463647609, 244978663, 124354995, 62418810, 31239833,
+/* atan(2^-i) in nanoradians, i = 0 to 23. */
+static const int32_t cordic_atan_nrad[CORDIC_STEPS] = {785398163, 463647609, 244978663, 124354995, 62418810, 31239833,
     15623729, 7812341, 3906230, 1953123, 976562, 488281, 244141, 122070, 61035, 30518, 15259, 7629, 3815, 1907, 954,
-    477, 238, 119, 60, 30, 15, 7, 4, 2, 1};
+    477, 238, 119};
 
 static int64_t min64(int64_t a, int64_t b)
 {
@@ -163,6 +180,45 @@ static int64_t shift_down(int64_t value, uint32_t shift)
         return -((-value) >> shift);
     }
     return value >> shift;
+}
+
+static int32_t shift_down32(int32_t value, uint32_t shift)
+{
+    if (value < 0) {
+        return -((-value) >> shift);
+    }
+    return value >> shift;
+}
+
+/* The number of significant bits of value, 0 for 0. */
+static uint32_t bit_length64(uint64_t value)
+{
+    uint32_t length = 0u;
+    if (value >= ((uint64_t)1 << 32u)) {
+        value = value >> 32u;
+        length = length + 32u;
+    }
+    if (value >= ((uint64_t)1 << 16u)) {
+        value = value >> 16u;
+        length = length + 16u;
+    }
+    if (value >= ((uint64_t)1 << 8u)) {
+        value = value >> 8u;
+        length = length + 8u;
+    }
+    if (value >= ((uint64_t)1 << 4u)) {
+        value = value >> 4u;
+        length = length + 4u;
+    }
+    if (value >= ((uint64_t)1 << 2u)) {
+        value = value >> 2u;
+        length = length + 2u;
+    }
+    if (value >= ((uint64_t)1 << 1u)) {
+        value = value >> 1u;
+        length = length + 1u;
+    }
+    return length + (uint32_t)value;
 }
 
 /* Nearest integer of numerator / denominator, denominator > 0, halves away from zero. */
@@ -254,48 +310,55 @@ static uint8_t root_at_least(uint64_t squared, int64_t least)
     return 0u;
 }
 
-/* atan2(y, x) in nanoradians in (-pi, pi], 0 at the origin: CORDIC in vectoring mode, the left half plane turned by
- * pi first; within a few nanoradians (the table's rounding and the last rotation, 1 nrad). */
+/* atan2(y, x) in nanoradians in (-pi, pi], 0 at the origin: CORDIC in vectoring mode on 32-bit operands, the pair
+ * scaled first (toward zero, so atan2(-y, x) = -atan2(y, x) exactly) and the left half plane turned by pi; within
+ * 2e-7 rad (the residual atan 2^-23 and 24 truncations at 2^-28, FW-065). */
 static int64_t atan2_nrad(int64_t y, int64_t x)
 {
-    int64_t angle = 0;
+    int64_t offset = 0;
+    int32_t angle = 0;
+    int32_t x32;
+    int32_t y32;
+    uint32_t length;
     uint32_t index;
     if ((x == 0) && (y == 0)) {
         return 0;
     }
-    while ((abs64(x) >= CORDIC_HIGH) || (abs64(y) >= CORDIC_HIGH)) {
-        x = shift_down(x, 1u);
-        y = shift_down(y, 1u);
-    }
-    while ((abs64(x) < CORDIC_LOW) && (abs64(y) < CORDIC_LOW)) {
-        x = x * 2;
-        y = y * 2;
+    length = bit_length64((uint64_t)max64(abs64(x), abs64(y)));
+    if (length > CORDIC_TOP_BITS) {
+        x = shift_down(x, length - CORDIC_TOP_BITS);
+        y = shift_down(y, length - CORDIC_TOP_BITS);
+    } else {
+        x = x * ((int64_t)1 << (CORDIC_TOP_BITS - length));
+        y = y * ((int64_t)1 << (CORDIC_TOP_BITS - length));
     }
     if (x < 0) {
         if (y >= 0) {
-            angle = (int64_t)ARM_PI_NRAD;
+            offset = (int64_t)ARM_PI_NRAD;
         } else {
-            angle = -(int64_t)ARM_PI_NRAD;
+            offset = -(int64_t)ARM_PI_NRAD;
         }
         x = -x;
         y = -y;
     }
+    x32 = (int32_t)x;
+    y32 = (int32_t)y;
     for (index = 0u; index < CORDIC_STEPS; index = index + 1u) {
-        int64_t x_shifted = shift_down(x, index);
-        int64_t y_shifted = shift_down(y, index);
-        if (y > 0) {
-            x = x + y_shifted;
-            y = y - x_shifted;
+        int32_t x_shifted = shift_down32(x32, index);
+        int32_t y_shifted = shift_down32(y32, index);
+        if (y32 > 0) {
+            x32 = x32 + y_shifted;
+            y32 = y32 - x_shifted;
             angle = angle + cordic_atan_nrad[index];
-        } else if (y < 0) {
-            x = x - y_shifted;
-            y = y + x_shifted;
+        } else if (y32 < 0) {
+            x32 = x32 - y_shifted;
+            y32 = y32 + x_shifted;
             angle = angle - cordic_atan_nrad[index];
         } else {
             break;
         }
     }
-    return angle;
+    return offset + (int64_t)angle;
 }
 
 // ===== Kinematics =====================================================================================================
@@ -303,31 +366,26 @@ static int64_t atan2_nrad(int64_t y, int64_t x)
 /* FW-065: the elbow-up solution, theta_2 = -acos(D) with D = (r^2 - l1^2 - l2^2) / (2 l1 l2) and theta_1 =
  * atan2(y, x) - atan2(l2 sin theta_2, l1 + l2 cos theta_2), as atan2 of integer pairs only: with c = r^2 - l1^2 - l2^2
  * and d = 2 l1 l2 (both scaled down), sin theta_2 = -sqrt(d^2 - c^2) / d, so theta_2 = -atan2(s, c) with
- * s = sqrt(d^2 - c^2), and the second atan2 is atan2(-l2 s, l1 d + l2 c). Needs |c| <= d (the reach check). theta_1
- * is wrapped into (-pi, pi]. Angles out in microradians. */
-static void inverse_kinematics(int64_t x_um, int64_t y_um, int64_t joint_urad[ARM_JOINT_COUNT])
+ * s = sqrt(d^2 - c^2), and the second atan2 is atan2(-l2 s, l1 d + l2 c). Needs |c| <= d (the reach check). This
+ * stage finds c, d and s on the command's tick; solve_step runs the three atan2 on the next three ticks. */
+static void solve_begin(int64_t x_um, int64_t y_um)
 {
     const int64_t l1 = (int64_t)ARM_L1_UM;
     const int64_t l2 = (int64_t)ARM_L2_UM;
     int64_t c = ((x_um * x_um) + (y_um * y_um) - (l1 * l1) - (l2 * l2)) / KINEMATICS_SHIFT;
     int64_t d = (2 * l1 * l2) / KINEMATICS_SHIFT;
-    int64_t s;
-    int64_t elbow_nrad;
-    int64_t shoulder_nrad;
     if (c > d) {
         c = d;
     }
     if (c < -d) {
         c = -d;
     }
-    s = isqrt64((uint64_t)((d * d) - (c * c)));
-    elbow_nrad = -atan2_nrad(s, c);
-    shoulder_nrad = atan2_nrad(y_um, x_um) - atan2_nrad(-(l2 * s), (l1 * d) + (l2 * c));
-    if (shoulder_nrad > (int64_t)ARM_PI_NRAD) {
-        shoulder_nrad = shoulder_nrad - (int64_t)ARM_TWO_PI_NRAD;
-    }
-    joint_urad[ARM_JOINT_SHOULDER] = divide_rounded(shoulder_nrad, NRAD_PER_URAD);
-    joint_urad[ARM_JOINT_ELBOW] = divide_rounded(elbow_nrad, NRAD_PER_URAD);
+    g_app.solve_x_um = x_um;
+    g_app.solve_y_um = y_um;
+    g_app.solve_c = c;
+    g_app.solve_d = d;
+    g_app.solve_s = isqrt64((uint64_t)((d * d) - (c * c)));
+    g_app.solve_stage = SOLVE_ELBOW;
 }
 
 /* FW-064: the reach annulus, bounds inclusive; each coordinate is bounded first so the squares cannot overflow. */
@@ -539,6 +597,7 @@ static void enter_fault(uint8_t code)
     g_app.latched_fault = code;
     g_app.stop_reason = ARM_FAULT_NONE;
     g_app.pending = 0u;
+    g_app.solve_stage = SOLVE_IDLE;
     stop_joints();
     for (index = 0u; index < ARM_JOINT_COUNT; index = index + 1u) {
         g_app.joint[index].homed = 0u;
@@ -618,6 +677,7 @@ static void start_homing(void)
     for (index = 0u; index < ARM_JOINT_COUNT; index = index + 1u) {
         g_app.joint[index].homed = 0u;
         g_app.joint[index].homing_progress_q16 = 0;
+        g_app.joint[index].homing_phase = HOMING_PHASE_START;
         g_app.joint[index].direction_level = ARM_DIR_NEGATIVE_LEVEL;
         profile_begin(index);
     }
@@ -697,7 +757,8 @@ static uint8_t motion_refusal(void)
     if (g_app.state == ARM_STATE_NOT_HOMED) {
         return ARM_FAULT_NOT_HOMED;
     }
-    if ((g_app.state == ARM_STATE_HOMING) || (g_app.state == ARM_STATE_MOVING) || (g_app.pending != 0u)) {
+    if ((g_app.state == ARM_STATE_HOMING) || (g_app.state == ARM_STATE_MOVING) || (g_app.pending != 0u)
+        || (g_app.solve_stage != SOLVE_IDLE)) {
         return ARM_FAULT_BUSY;
     }
     return ARM_FAULT_NONE;
@@ -716,9 +777,44 @@ static void accept_joints(const int64_t joint_urad[ARM_JOINT_COUNT])
     g_app.pending = 1u;
 }
 
+/* FW-065: one stage a tick while READY, so no tick runs more than one atan2 (FW-070); theta_1 is wrapped into
+ * (-pi, pi], and the last stage's angles (microradians) go to the range check. */
+static void solve_step(void)
+{
+    const int64_t l1 = (int64_t)ARM_L1_UM;
+    const int64_t l2 = (int64_t)ARM_L2_UM;
+    int64_t joint_urad[ARM_JOINT_COUNT];
+    int64_t shoulder_nrad;
+    if (g_app.solve_stage == SOLVE_IDLE) {
+        return;
+    }
+    if (g_app.state != ARM_STATE_READY) {
+        g_app.solve_stage = SOLVE_IDLE;
+        return;
+    }
+    if (g_app.solve_stage == SOLVE_ELBOW) {
+        g_app.solve_elbow_nrad = -atan2_nrad(g_app.solve_s, g_app.solve_c);
+        g_app.solve_stage = SOLVE_HEADING;
+        return;
+    }
+    if (g_app.solve_stage == SOLVE_HEADING) {
+        g_app.solve_heading_nrad = atan2_nrad(g_app.solve_y_um, g_app.solve_x_um);
+        g_app.solve_stage = SOLVE_SHOULDER;
+        return;
+    }
+    g_app.solve_stage = SOLVE_IDLE;
+    shoulder_nrad = g_app.solve_heading_nrad
+        - atan2_nrad(-(l2 * g_app.solve_s), (l1 * g_app.solve_d) + (l2 * g_app.solve_c));
+    if (shoulder_nrad > (int64_t)ARM_PI_NRAD) {
+        shoulder_nrad = shoulder_nrad - (int64_t)ARM_TWO_PI_NRAD;
+    }
+    joint_urad[ARM_JOINT_SHOULDER] = divide_rounded(shoulder_nrad, NRAD_PER_URAD);
+    joint_urad[ARM_JOINT_ELBOW] = divide_rounded(g_app.solve_elbow_nrad, NRAD_PER_URAD);
+    accept_joints(joint_urad);
+}
+
 static void handle_target(uint8_t parsed, int64_t x_um, int64_t y_um)
 {
-    int64_t joint_urad[ARM_JOINT_COUNT];
     uint8_t refusal;
     log_event(ARM_EVENT_COMMAND, ARM_COMMAND_TARGET);
     if (parsed == 0u) {
@@ -734,8 +830,7 @@ static void handle_target(uint8_t parsed, int64_t x_um, int64_t y_um)
         refuse(ARM_FAULT_OUTSIDE_WORKSPACE);
         return;
     }
-    inverse_kinematics(x_um, y_um, joint_urad);
-    accept_joints(joint_urad);
+    solve_begin(x_um, y_um);
 }
 
 static void handle_joints(uint8_t parsed, int64_t shoulder_urad, int64_t elbow_urad)
@@ -785,7 +880,8 @@ static void handle_home(void)
         refuse(ARM_FAULT_ESTOP);
         return;
     }
-    if ((g_app.state == ARM_STATE_HOMING) || (g_app.state == ARM_STATE_MOVING) || (g_app.pending != 0u)) {
+    if ((g_app.state == ARM_STATE_HOMING) || (g_app.state == ARM_STATE_MOVING) || (g_app.pending != 0u)
+        || (g_app.solve_stage != SOLVE_IDLE)) {
         refuse(ARM_FAULT_BUSY);
         return;
     }
@@ -1016,7 +1112,9 @@ static void supervise_encoders(void)
     }
 }
 
-/* FW-062: both joints turn negative to their home switches together; each origin is its switch's angle. */
+/* FW-062: both joints turn negative to their home switches together; each origin is its switch's angle. A joint whose
+ * switch is active on homing's first tick lies below it (review F1): it backs off positive until the switch clears,
+ * stops on that tick and approaches as from above. Each phase is bounded by the joint's whole travel. */
 static void run_homing(const mechsim_board_inputs *inputs)
 {
     static const uint32_t switch_channel[ARM_JOINT_COUNT] = {MECHSIM_CH_SHOULDER_HOME_OUT, MECHSIM_CH_ELBOW_HOME_OUT};
@@ -1025,10 +1123,30 @@ static void run_homing(const mechsim_board_inputs *inputs)
     uint32_t index;
     for (index = 0u; index < ARM_JOINT_COUNT; index = index + 1u) {
         arm_joint *joint = &g_app.joint[index];
+        uint8_t active = 0u;
         if (joint->homed != 0u) {
             continue;
         }
         if (inputs->digital_in[switch_channel[index]] == ARM_SWITCH_ACTIVE_LEVEL) {
+            active = 1u;
+        }
+        if (joint->homing_phase == HOMING_PHASE_START) {
+            joint->homing_phase = HOMING_PHASE_APPROACH;
+            if (active != 0u) {
+                joint->homing_phase = HOMING_PHASE_BACKOFF;
+                joint->direction_level = ARM_DIR_POSITIVE_LEVEL;
+            }
+        }
+        if (joint->homing_phase == HOMING_PHASE_BACKOFF) {
+            if (active == 0u) {
+                joint->homing_phase = HOMING_PHASE_APPROACH;
+                joint->direction_level = ARM_DIR_NEGATIVE_LEVEL;
+                joint->velocity_q16 = 0;
+                joint->homing_progress_q16 = 0;
+                all_homed = 0u;
+                continue;
+            }
+        } else if (active != 0u) {
             joint->homed = 1u;
             joint->velocity_q16 = 0;
             joint->position_steps = limits->origin_steps[index];
@@ -1243,6 +1361,7 @@ void mechsim_app_tick(const mechsim_board_inputs *inputs, mechsim_board_outputs 
     accumulate_encoders(inputs);
     read_rail(inputs);
     start_pending();
+    solve_step();
     receive_bytes(inputs);
     supervise_estop();
     if ((g_app.state == ARM_STATE_MOVING) || (g_app.state == ARM_STATE_READY)) {
