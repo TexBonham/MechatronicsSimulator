@@ -129,7 +129,7 @@ CoordinateReader::CoordinateReader(JointCoordinate coordinate) : coordinate_(coo
 }
 
 double CoordinateReader::joint_position(const PhysicalState& state) const {
-    const std::size_t joint = *coordinate_.joint;
+    const std::size_t joint = coordinate_.joint.value_or(state.joint_positions.size());
     if (joint >= state.joint_positions.size()) {
         throw SignalRunError("joint index " + std::to_string(joint) + " is outside the published joint positions");
     }

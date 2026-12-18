@@ -541,7 +541,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
             for (std::size_t k = 0; k < count; ++k) {
                 const Body& body = model_.bodies[k];
                 const Eigen::Vector3d centre = poses[k].position + (poses[k].orientation * body.com);
-                Eigen::Index a = static_cast<Eigen::Index>(k);
+                auto a = static_cast<Eigen::Index>(k);
                 while (a >= 0) {
                     const auto above = static_cast<std::size_t>(a);
                     weight[above] += gravity * body.mass;
