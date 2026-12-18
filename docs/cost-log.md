@@ -56,3 +56,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-E17 engine carry (U37, INV-022, m_eff), `wip/08-e17` 50275d6 | module-writer (Opus) | 319K | 113 calls |
 | 2026-12-18 | M5-K5c the arm emulated, the lows, `wip/08-k5c` a5af80c | firmware-builder (Opus) | 254K | 83 calls |
 | 2026-12-18 | Brief `m5-e17c.md`, landing 3 merge, K5c review brief | inline | ~20K | ~8 calls |
+| 2026-12-18 | M5-A2b arm suite fixes (ruling 14), `wip/08-a2` f5af905 | module-writer (Opus) | 220K | 65 calls |
+| 2026-12-18 | Audit of M5-K5c | invariant-auditor (Sonnet) | 41K | 7 calls |
