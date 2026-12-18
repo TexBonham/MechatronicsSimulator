@@ -1,8 +1,11 @@
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstdio>
+#include <limits>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -515,6 +518,125 @@ TEST_CASE("static_start: an unloaded model is already static and takes no solve"
     REQUIRE(state.v[0] == 0.0);
 }
 
+namespace {
+
+// A 1 kg rod hanging plumb from a revolute about world x: its joint frame turned a half turn about x, its mass centre
+// 0.5 m along the body z, so the centre lies straight below the axis (gravity -z). In exact arithmetic the gravity
+// torque is zero; the half turn's quaternion has w = cos(pi / 2) = 6.1e-17, so the centre's world y and the evaluated
+// torque are round-off, not zero. Its gravity scale M = m g d = 4.905 N m, d = 0.5 m, equal to its gravity stiffness
+// k_g = m g d at the bottom.
+Body plumb_rod(Eigen::Index parent) {
+    Body body = rod("rod", parent, Eigen::Vector3d::Zero(), 1.0, 1.0);
+    body.joint.axis = Eigen::Vector3d::UnitX();
+    body.joint.orientation = Eigen::Quaterniond(Eigen::AngleAxisd(std::numbers::pi, Eigen::Vector3d::UnitX()));
+    body.com = Eigen::Vector3d(0.0, 0.0, 0.5);
+    return body;
+}
+
+constexpr double plumb_moment = g * 1.0 * 0.5;
+
+double round_off_limit() {
+    return mechsim::engine::static_start_round_off * std::numeric_limits<double>::epsilon();
+}
+
+}  // namespace
+
+TEST_CASE("static_start: a pendulum hanging plumb, an exact equilibrium with round-off torques, is static at once",
+          "[ENG-054]") {
+    // ENG-054 (brief M5-E17b, the arm hanging without a payload): the start pose's applied torque is round-off of the
+    // gravity scale M, at most 1e4 eps M (2.2e-12 M), so nothing acts (the round-off test, static_start.hpp (a)): no
+    // solve, the pose unchanged, v = 0. Before, that round-off was the scale itself and the relative residual could not
+    // fall below order 1.
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    model.bodies.push_back(plumb_rod(-1));
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    state.v[0] = 0.25;
+    mechsim::engine::DynamicsTerms start;
+    provider.evaluate(0.0, state.q, Eigen::VectorXd::Zero(1), start);
+    std::printf("plumb rod: start torque %.3e N m (force %.3e), round-off limit %.3e N m\n", start.bias[0],
+                start.force[0], round_off_limit() * plumb_moment);
+    REQUIRE(start.bias[0] != 0.0);
+    REQUIRE(std::abs(start.bias[0]) <= round_off_limit() * plumb_moment);
+    const Eigen::VectorXd before = state.q;
+    const StaticStartResult result = provider.static_start(state);
+    std::printf("plumb rod: %d solves, gravity scales %.15g N, %.15g N m\n", result.iterations, result.weight_scale,
+                result.moment_scale);
+    REQUIRE(close(result.moment_scale, plumb_moment, 1e-12));
+    REQUIRE(result.weight_scale == 0.0);
+    REQUIRE(result.iterations == 0);
+    REQUIRE(result.coordinate == -1);
+    REQUIRE(state.q == before);
+    REQUIRE(state.v[0] == 0.0);
+}
+
+TEST_CASE("static_start: a plumb pendulum on a loaded slider takes its floor and stays plumb", "[ENG-054]") {
+    // The plumb rod on a prismatic slider along z (2 kg, k = 100 N/m at rest at 0): the slider's force (m + m_rod) g =
+    // 29.43 N is real, the rod's torque round-off, so the rotational kind's scale is its floor 1e-4 M (static_start.hpp
+    // (b)), the translational kind's its own. The slider settles at -(m + m_rod) g / k to the 1e-9 tolerance; the rod's
+    // residual is within 1e-9 of 1e-4 M, so its angle within 1e-13 M / k_g = 1e-13 rad of plumb (k_g = M here).
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    Body slider;
+    slider.name = "slider";
+    slider.parent = -1;
+    slider.joint.type = JointType::Prismatic;
+    slider.joint.axis = Eigen::Vector3d::UnitZ();
+    slider.joint.stiffness = Eigen::VectorXd::Constant(1, 100.0);
+    slider.joint.rest = Eigen::VectorXd::Zero(1);
+    slider.mass = 2.0;
+    model.bodies.push_back(slider);
+    model.bodies.push_back(plumb_rod(0));
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    const StaticStartResult result = provider.static_start(state);
+    const double tolerance = mechsim::engine::static_start_tolerance;
+    std::printf(
+        "plumb rod on a slider: %d solves, scales %.15g N, %.15g N m (gravity %.15g N, %.15g N m), slider "
+        "%.15g m, rod %.3e rad\n",
+        result.iterations, result.force_scale, result.torque_scale, result.weight_scale, result.moment_scale,
+        state.q[0], state.q[1]);
+    REQUIRE(close(result.weight_scale, 3.0 * g, 1e-12));
+    REQUIRE(close(result.force_scale, 3.0 * g, 1e-12));
+    REQUIRE(close(result.moment_scale, plumb_moment, 1e-12));
+    REQUIRE(result.torque_scale == mechsim::engine::static_start_gravity_floor * result.moment_scale);
+    REQUIRE(result.relative_residual <= tolerance);
+    REQUIRE(close(state.q[0], -3.0 * g / 100.0, rel));
+    REQUIRE(std::abs(state.q[1]) <= tolerance * mechsim::engine::static_start_gravity_floor);
+}
+
+TEST_CASE("static_start: a small real torque on a plumb pendulum is solved above the round-off limit and left below",
+          "[ENG-054]") {
+    // A torque tau about the plumb rod's axis: the rod settles where m g d sin(theta) = tau. tau = 1e-9 N m lies above
+    // the round-off limit 2.2e-12 M = 1.1e-11 N m and below the floor 1e-4 M: it is solved against the floor, its
+    // residual within 1e-9 of 1e-4 M, so theta within 1e-13 M / k_g = 1e-13 rad of asin(tau / M) = 2.04e-10 rad.
+    // tau = 1e-12 N m lies below the limit: nothing acts, no solve, theta stays 0 (its true offset 2.0e-13 rad, within
+    // the limit's 2.2e-12 M / k_g).
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    model.bodies.push_back(plumb_rod(-1));
+    for (const double tau : {1e-9, 1e-12}) {
+        MultibodyProvider provider(model);
+        State state = rest(provider);
+        provider.set_generalized_forces(Eigen::VectorXd::Constant(1, tau));
+        const StaticStartResult result = provider.static_start(state);
+        const double target = std::asin(tau / plumb_moment);
+        std::printf("plumb rod under %g N m: %d solves, theta %.6e rad against %.6e, scale %.6e N m\n", tau,
+                    result.iterations, state.q[0], target, result.torque_scale);
+        if (tau > round_off_limit() * plumb_moment) {
+            REQUIRE(result.iterations >= 1);
+            REQUIRE(result.torque_scale == mechsim::engine::static_start_gravity_floor * result.moment_scale);
+            REQUIRE(std::abs(state.q[0] - target) <=
+                    mechsim::engine::static_start_tolerance * mechsim::engine::static_start_gravity_floor);
+        } else {
+            REQUIRE(result.iterations == 0);
+            REQUIRE(state.q[0] == 0.0);
+            REQUIRE(std::abs(target) <= round_off_limit());
+        }
+    }
+}
+
 // ===== Neutrality in the constrained tangent (brief M4-E11f) =============
 
 TEST_CASE("static_start: a link hanging plumb from a sprung boom settles where the unrequested run does", "[ENG-054]") {
@@ -712,11 +834,12 @@ TEST_CASE("static_start: a soft direction above the noise but below sqrt(eps) of
     // a carriage (prismatic along x, 1e-3 kg, no spring) through a belt (n = 0.05 m, k_b = 1e6 N/m), started at
     // theta = 0.1 rad with the belt unstretched (x = n theta). K = [[k_b n^2 + k_s, -k_b n], [-k_b n, k_b]] is one
     // block; its soft direction (1, n) has sigma = det / trace ~ k_s / (1 + n^2) = 9.975e-4 N m/rad, above the noise
-    // (the belt's round-off, eps k_b d / d ~ 1e-8, asserted below sigma) and below sqrt(eps) |K| = 1.49e-8 x 1.0025e6 = 1.49e-2, the resolution of an
-    // eigen-decomposition of K K^T. It is loaded (k_s theta = 1e-4 N m), so it must not be neutral: it takes the
-    // Newton step to theta = x = 0. Solves: one at s = 0.1 s, then at s = 1e3 s each solve leaves m_u / (m_u + s^2 k_u)
-    // ~ 5.5e-4 / 500 = 1.1e-6 of the residual, so 1e-4 reaches the 1e-13 x 1e-4 target in 3; at most 6 asserted.
-    // Bound: a residual b with |b_i| <= 1e-9 x 1e-4 (the scale, the shaft's start torque) leaves d = K^-1 b, K^-1 =
+    // (the belt's round-off, eps k_b d / d ~ 1e-8, asserted below sigma) and below sqrt(eps) |K| = 1.49e-8 x 1.0025e6
+    // = 1.49e-2, the resolution of an eigen-decomposition of K K^T. It is loaded (k_s theta = 1e-4 N m), so it must not
+    // be neutral: it takes the Newton step to theta = x = 0. Solves: one at s = 0.1 s, then at s = 1e3 s each solve
+    // leaves m_u / (m_u + s^2 k_u) ~ 5.5e-4 / 500 = 1.1e-6 of the residual, so 1e-4 reaches the 1e-13 x 1e-4 target in
+    // 3; at most 6 asserted. Bound: a residual b with |b_i| <= 1e-9 x 1e-4 (the scale, the shaft's start torque) leaves
+    // d = K^-1 b, K^-1 =
     // [[1 / k_s, n / k_s], [n / k_s, n^2 / k_s + 1 / k_b]], so |theta| <= (1 + n) 1e-13 / k_s = 1.05e-10 rad and
     // |x| <= (n + n^2 + k_s / k_b) 1e-13 / k_s = 5.25e-12 m.
     const double n = 0.05;

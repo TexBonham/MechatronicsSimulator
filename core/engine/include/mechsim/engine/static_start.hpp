@@ -120,24 +120,42 @@ namespace mechsim::engine {
 // coordinates (N) for a translational one, among the rotational ones (N m) for a rotational one (Planar: x, y
 // translational, theta rotational; Free: the angular three rotational). A kind on which nothing acts takes the other
 // kind's scale (read per metre of lever: 1 N m per N); nothing acting on either kind means the start pose is static (no
-// solve). The solve stops (i) at `static_start_target`, (ii) once the smallest residual is inside
-// `static_start_tolerance` (the spec tolerance, ENG-054), when it has not halved over `static_start_stall_window`
-// consecutive solves counted from that entry (stagnation: the round-off floor; Newton halves it every solve until the
-// floor, and a linear contraction slower than 2^(-1/4) = 0.84 per solve inside the tolerance also ends here, inside the
-// tolerance), (iii) at `static_start_iteration_cap` solves, or (iv) when s falls below `static_start_min_step`; the
-// state returned is the iterate with the smallest residual seen. Determinism: one platform repeats bit for bit
-// (ENG-023); across platforms only (ii) compares residuals at round-off, and either outcome is within the floor's
-// effect, inside the tolerance. Measured exits: the ENG-054 row. A residual still above the tolerance at the exit is a
-// SolverNonConvergenceError, the state unchanged (invariant 7): "unsupported", naming the coordinate, what acts on it
-// and its tangent stiffness, when the worst coordinate lies on a loaded neutral direction (the coordinate named is the
-// one with the largest share of that direction) or its T(i, i) is at most the tolerance times the scale per metre or
-// radian (no stiffness holds it: a free body under gravity keeps lowering its energy at a constant residual and
-// reaches the cap, an error in a bounded number of solves, not a fall and not a hang), else "did not converge" with the
-// largest residual, its coordinate and its scale. At the converged point a coordinate whose limit row is active is set
-// to its bound exactly (the iterate lands there within round-off; a criterion reading "at least the bound" must see the
-// bound itself).
-// Timing: a run's first step is held (`MultibodyProvider::hold`) and the solve runs at the second step's start, when
-// the first control tick's drives exist.
+// solve). Gravity scales (brief M5-E17b): per body b, W_b = |g| sum_k m_k and M_b = |g| sum_k m_k |c_k - p_b| over
+// the bodies k of b's subtree (c_k the mass centre, p_b b's origin, through which a revolute axis passes and about
+// which a spherical, free or planar joint turns); the kind's gravity scale is the largest W_b over the bodies with a
+// translational coordinate (W, N) and the largest M_b over those with a rotational one (M, N m). Each bounds every
+// gravity load of its kind: coordinate i's generalized gravity force is sum_k m_k g . J_i(c_k) over its subtree,
+// J_i(c_k) the velocity of c_k per unit velocity i, of norm at most 1 per unit translation and |c_k - p_b| per unit
+// rotation about an axis through p_b. The evaluated force is that sum formed through a chain of transforms, each
+// rounding at a few eps of the magnitudes summed: its round-off is c eps W or c eps M, c a few to a few hundred.
+// (a) Nothing acts on a kind when its largest applied force is at most `static_start_round_off` eps (2.2e-12) of its
+//     gravity scale: an exact equilibrium (gravity balanced in exact arithmetic, the arm hanging plumb without a
+//     payload) evaluates to round-off, and measured against that round-off no solve converges (the relative residual
+//     stays of order 1); now it is static at once when both kinds are, with no solve, the state unchanged. A real
+//     load below 2.2e-12 of the gravity scale is left: its static offset is at most that over its stiffness.
+// (b) Each kind's scale is floored at `static_start_gravity_floor` (1e-4) of its gravity scale, so a residual at the
+//     evaluation's round-off, c eps W <= 450 eps W, is inside the tolerance (c eps / 1e-4 <= 1e-9) and a small real
+//     load converges (exit (ii)) instead of meeting round-off it cannot reduce. A loaded start whose applied forces
+//     exceed 1e-4 of the gravity scale in each kind keeps its scale, so its solve runs bit for bit as before (the
+//     gantry's: the largest applied force or torque of each kind is many orders above it).
+// Without gravity W = M = 0: the exact-zero test and no floor, as before. The solve stops (i) at `static_start_target`,
+// (ii) once the smallest residual is inside `static_start_tolerance` (the spec tolerance, ENG-054), when it has not
+// halved over `static_start_stall_window` consecutive solves counted from that entry (stagnation: the round-off floor;
+// Newton halves it every solve until the floor, and a linear contraction slower than 2^(-1/4) = 0.84 per solve inside
+// the tolerance also ends here, inside the tolerance), (iii) at `static_start_iteration_cap` solves, or (iv) when s
+// falls below `static_start_min_step`; the state returned is the iterate with the smallest residual seen. Determinism:
+// one platform repeats bit for bit (ENG-023); across platforms only (ii) compares residuals at round-off, and either
+// outcome is within the floor's effect, inside the tolerance. Measured exits: the ENG-054 row. A residual still above
+// the tolerance at the exit is a SolverNonConvergenceError, the state unchanged (invariant 7): "unsupported", naming
+// the coordinate, what acts on it and its tangent stiffness, when the worst coordinate lies on a loaded neutral
+// direction (the coordinate named is the one with the largest share of that direction) or its T(i, i) is at most the
+// tolerance times the scale per metre or radian (no stiffness holds it: a free body under gravity keeps lowering its
+// energy at a constant residual and reaches the cap, an error in a bounded number of solves, not a fall and not a
+// hang), else "did not converge" with the largest residual, its coordinate and its scale. At the converged point a
+// coordinate whose limit row is active is set to its bound exactly (the iterate lands there within round-off; a
+// criterion reading "at least the bound" must see the bound itself). Timing: a run's first step is held
+// (`MultibodyProvider::hold`) and the solve runs at the second step's start, when the first control tick's drives
+// exist.
 struct StaticStartResult {
     int iterations = 0;                 // solves taken (0: nothing loaded, the start pose is the static state)
     double largest_change = 0.0;        // largest coordinate change, start pose to static state, m or rad
@@ -146,6 +164,8 @@ struct StaticStartResult {
     double relative_residual = 0.0;     // max |b_i| / scale of its kind at the static state
     double force_scale = 0.0;           // translational coordinates' scale, N (see Stopping)
     double torque_scale = 0.0;          // rotational coordinates' scale, N m (see Stopping)
+    double weight_scale = 0.0;          // the translational kind's gravity scale W, N (see Stopping)
+    double moment_scale = 0.0;          // the rotational kind's gravity scale M, N m (see Stopping)
     std::vector<double> residuals;      // max |b_i| / scale after each solve, in order
     std::vector<Eigen::Index> neutral;  // coordinates that are an unloaded neutral direction alone at the static state
     int neutral_directions = 0;         // unloaded neutral directions at the static state (zero step along each)
@@ -161,6 +181,8 @@ inline constexpr double static_start_initial_step = 1e-1;  // s
 inline constexpr double static_start_max_step = 1e3;       // s
 inline constexpr double static_start_min_step = 1e-6;      // s
 inline constexpr int static_start_stall_window = 4;
+inline constexpr double static_start_round_off = 1e4;       // eps multiples of the gravity scale: nothing acts
+inline constexpr double static_start_gravity_floor = 1e-4;  // the residual scale's floor, of the gravity scale
 inline constexpr double static_start_curvature_ratio = 1e-2;
 inline constexpr double static_start_difference_step = 6.0554544523933395e-6;  // cbrt(2^-52), m or rad
 

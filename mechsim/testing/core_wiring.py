@@ -338,10 +338,9 @@ def revolute_offset(orientation: Sequence[float], axis: Sequence[float]) -> floa
     """The angular reader's value at q = 0 for a joint placed with quaternion (w, v) about the joint-frame unit axis a
     (BLD-035), wrapped into (-pi, pi]. The child's orientation relative to the parent is t(q) o, t(q) the turn by q
     about a' = R(o) a, so the reader's 2 atan2(r_v . a', r_w) is q + phi with phi = 2 atan2(v . a, w) (v . a' = v . a
-    since R(o) v = v), up to the multiple of 2 pi its first sample fixes: it wraps q0 + phi into (-pi, pi] and then
-    unwraps. A switch position plus phi therefore matches the reading only while q0 + phi lies in (-pi, pi] (a core
-    reader limit; the wiring does not see the start). With w = 0 and v normal to a both terms vanish for every q and
-    the reader reads nothing: None."""
+    since R(o) v = v); the reader takes the joint and phi and primes its first sample on the published q0 + phi, so the
+    reading is q + phi from the start (SIG-030). With w = 0 and v normal to a both terms vanish for every q and the
+    pose holds no angle: None, and the reader reads the joint coordinate itself (`_coordinate`)."""
     w = float(orientation[0])
     along = sum(float(v) * float(a) for v, a in zip(orientation[1:], axis, strict=True))
     if math.hypot(w, along) < 1e-12:
@@ -356,7 +355,11 @@ def _coordinate(place: JointPlace, instance: str) -> Any:
         kind = core.CoordinateKind.angular
     else:
         raise WiringError(f"sensor '{instance}': senses a {place.kind} joint; only revolute and prismatic are read")
-    return core.JointCoordinate(kind, place.body, place.parent, list(place.axis))
+    if kind == core.CoordinateKind.linear:
+        return core.JointCoordinate(kind, place.body, place.parent, list(place.axis))
+    if place.offset is None:
+        return core.JointCoordinate(kind, place.body, place.parent, list(place.axis), place.body, 0.0, True)
+    return core.JointCoordinate(kind, place.body, place.parent, list(place.axis), place.body, place.offset)
 
 
 def _shaft_joint(instance: InstanceWiring) -> str:
@@ -552,22 +555,15 @@ def component_parameters(
         if core_type(instance) == "limit_switch":
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
-            if place.offset is None:
-                raise WiringError(
-                    f"limit switch '{instance.name}': revolute joint '{senses.joint}' is placed turned a half turn "
-                    "about an axis normal to its own, where the angular reader reads no angle (BLD-035)"
-                )
-            params["position"] = senses.position + place.offset
+            offset = 0.0
+            if place.offset is not None:
+                offset = place.offset
+            params["position"] = senses.position + offset
             params["actuate_above"] = senses.actuate_above
             for name in ("hysteresis", "resolution", "debounce_time", "normally_open"):
                 if name in values:
                     params[name] = values[name]
         else:
-            if place.offset is None:
-                raise WiringError(
-                    f"encoder '{instance.name}': revolute joint '{senses.joint}' is placed turned a half turn about an "
-                    "axis normal to its own, where the angular reader reads no angle (BLD-035)"
-                )
             params["resolution"] = values["resolution"]
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:

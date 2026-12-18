@@ -35,10 +35,9 @@ kernel::Quat conjugate(const kernel::Quat& q) noexcept {
 }
 
 kernel::Quat multiply(const kernel::Quat& a, const kernel::Quat& b) noexcept {
-    return {a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
-            a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
-            a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
-            a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]};
+    return {
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]};
 }
 
 kernel::Vec3 rotate(const kernel::Quat& q, const kernel::Vec3& v) noexcept {
@@ -118,6 +117,23 @@ CoordinateReader::CoordinateReader(JointCoordinate coordinate) : coordinate_(coo
     for (double& component : coordinate_.axis) {
         component /= norm;
     }
+    if (!std::isfinite(coordinate_.twist)) {
+        throw SignalConfigError("coordinate twist must be finite");
+    }
+    if (coordinate_.kind == CoordinateKind::linear && (coordinate_.joint.has_value() || coordinate_.read_joint)) {
+        throw SignalConfigError("a joint coordinate prime applies to an angular coordinate only");
+    }
+    if (coordinate_.read_joint && !coordinate_.joint.has_value()) {
+        throw SignalConfigError("a coordinate that reads its joint needs the joint's index");
+    }
+}
+
+double CoordinateReader::joint_position(const PhysicalState& state) const {
+    const std::size_t joint = *coordinate_.joint;
+    if (joint >= state.joint_positions.size()) {
+        throw SignalRunError("joint index " + std::to_string(joint) + " is outside the published joint positions");
+    }
+    return state.joint_positions[joint];
 }
 
 double CoordinateReader::read(const PhysicalState& state) {
@@ -133,12 +149,23 @@ double CoordinateReader::read(const PhysicalState& state) {
         const kernel::Vec3 local = rotate(conjugate(reference.orientation), offset);
         return (local[0] * a[0]) + (local[1] * a[1]) + (local[2] * a[2]);
     }
+    if (coordinate_.read_joint) {
+        return joint_position(state) + coordinate_.twist;
+    }
     const kernel::Quat relative = multiply(conjugate(reference.orientation), body.orientation);
     const double along = (relative[1] * a[0]) + (relative[2] * a[1]) + (relative[3] * a[2]);
     const double wrapped = wrap_pi(2.0 * std::atan2(along, relative[0]));
     if (!primed_) {
         primed_ = true;
         unwrapped_ = wrapped;
+        if (coordinate_.joint.has_value()) {
+            const double two_pi = 2.0 * std::numbers::pi;
+            const double turns = std::floor((((joint_position(state) + coordinate_.twist) - wrapped) / two_pi) + 0.5);
+            // Only a whole turn moves the reading, so a start inside (-pi, pi] keeps its bits (and the sign of a zero).
+            if (turns != 0.0) {
+                unwrapped_ = wrapped + (two_pi * turns);
+            }
+        }
     } else {
         unwrapped_ += wrap_pi(wrapped - last_wrapped_);
     }
