@@ -1,5 +1,9 @@
 # mechsim/testing: history
 
+## 2026-12-18: round 8 close sweep (wip/08-sweep)
+
+- Labels removed: `(E9)` on the efficiency record line; `brief M5-E17b` on the joint places offset line (BLD-035 stays).
+
 ## Round 6 close (2026-12-10)
 
 - Moved from `CLAUDE.md`: brief I1 reference (provenance only).

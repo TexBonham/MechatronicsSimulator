@@ -68,11 +68,11 @@ Physical wire properties (a later component type). Error or report for a mass mi
 |---|---|---|
 | Mass cross-check | cad.py | 148 |
 | Design document | urdf.py | 462 |
-| Open values | schema.py | 121 |
-| Bodies | schema.py | 274 |
-| Joints | schema.py | 818 |
-| Components | schema.py | 943 |
-| Power, environment, firmware, messages | schema.py | 1111 |
-| Design | schema.py | 1373 |
-| Cross-reference checks | schema.py | 1433 |
-| Files and schema | schema.py | 2196 |
+| Open values | schema.py | 122 |
+| Bodies | schema.py | 275 |
+| Joints | schema.py | 819 |
+| Components | schema.py | 944 |
+| Power, environment, firmware, messages | schema.py | 1162 |
+| Design | schema.py | 1424 |
+| Cross-reference checks | schema.py | 1484 |
+| Files and schema | schema.py | 2290 |

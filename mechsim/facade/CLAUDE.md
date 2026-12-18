@@ -20,7 +20,7 @@ runner, recorder, scoring and viewer.
 |---|---|
 | `list_designs(root)` | `DesignList`: name, path, version, errors per `<root>/*/design.yaml` |
 | `validate(path)` | `ValidationResult` per YAML file of a folder or the file; missing path `not_found` |
-| `run_case(case, design, sets, out_dir, dry, seed, mode, listener, subscriptions)` | Runs and suites archive the files they ran: an archiver with `for_run(designs_root, case_files)` (`RunFilesArchiver`, e.g. `RecordArchiver`) is bound to the run's designs root and the case file (a suite: its case files), FAC-013, M4-D1; `RunResultSummary`: run id, case id, status, archive, end reason/time, `report_text`, `error: RunErrorReport(party, t, cause, requirement_id=INV-007)`, `dry`, `notes` (the run report's notes, e.g. the integrity halt line, INT-026); never raises for a run error (FAC-014); seed/mode must equal the case's |
+| `run_case(case, design, sets, out_dir, dry, seed, mode, listener, subscriptions)` | Runs and suites archive the files they ran: an archiver with `for_run(designs_root, case_files)` (`RunFilesArchiver`, e.g. `RecordArchiver`) is bound to the run's designs root and the case file (a suite: its case files), FAC-013; `RunResultSummary`: run id, case id, status, archive, end reason/time, `report_text`, `error: RunErrorReport(party, t, cause, requirement_id=INV-007)`, `dry`, `notes` (the run report's notes, e.g. the integrity halt line, INT-026); never raises for a run error (FAC-014); seed/mode must equal the case's |
 | `run_id_of(case, design, sets)` | `<case id>-seed<seed>`, `-<adapter>` appended off the default adapter (case's own or `physics.adapter` in `sets`; unknown value `validation_failed` naming the field) (TST-040) |
 | `run_suite(suite, design, sets, out_dir, report_path, baseline_path)` | `SuiteResultSummary` (suite_id, text, diff entries and text, written paths, errors, runs); writes `<out>/<name>_report.txt`; `baseline_path` through `testing.baseline.write_baseline` (target checked by `baseline_target_note` before any case runs, an invalid one `validation_failed`, TST-027) |
 | `report(suite_id)`, `diff(suite_id)` | text + Markdown; diff entries in report order (FAC-012) |
@@ -48,8 +48,8 @@ runner, recorder, scoring and viewer.
 | `events`, `timeline`, `geometry`, `value_at`, `probe`, `member_stress`, `swing_angle`, `read_file`, `write_file`, `integrity_results`, `load_case` | same-named methods |
 | `import_urdf` (`urdf`, `out`, `material`, `process`), `fea_import` (`result`, `design`) | `import_urdf`, `fea_import` |
 
-Static route (M2-F2, VIE-012): `process_request` answers a request without `Upgrade: websocket` from `web/` (`/` is
-`index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; `/favicon.ico` an empty 204 (M4-W); else 404; `..`, `.`, empty segments, `:`, backslash,
+Static route (VIE-012): `process_request` answers a request without `Upgrade: websocket` from `web/` (`/` is
+`index.html`; top-level `*.html`, `*.js`, `*.css`; `vendor/*`; `/favicon.ico` an empty 204; else 404; `..`, `.`, empty segments, `:`, backslash,
 NUL and links resolving out of the root refused); an upgrade on any path needs the token. `mechsim serve` (CLI)
 prints `page_url()`; the browser client opens `/ws?token=` on its own origin.
 
@@ -88,7 +88,7 @@ Envelope: `version`, `message_id`, `kind`, `payload`.
 
 | Group | Kinds |
 |---|---|
-| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (M2-X5, ruling 22); M2-F1: `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`); M4-G: `import_urdf` (`urdf`, `out`, optional `material`, optional `process` machined/molded/extrusion), `fea_import` (`result`, `design`) |
+| Requests | `list_designs`, `validate_design`, `run_case`, `run_suite`, `replay_open`, `subscribe_series`, `scrub`, `pause` (`paused` bool), `step` (`forward`/`backward`), `advance` (`run_id`, `dt`), `list_runs` (ruling 22); `events`, `timeline`, `geometry` (`run_id`), `value_at` (`run_id`, `ref`, `t`), `probe` (`run_id`, `probe`, `name`), `member_stress` (`run_id`), `swing_angle` (`run_id`, `load`, `attachment`), `report`, `diff` (`suite_id`), `read_file` (`path`), `write_file` (`path`, `text`); `import_urdf` (`urdf`, `out`, optional `material`, optional `process` machined/molded/extrusion), `fea_import` (`result`, `design`) |
 | Responses | `ok` (`request_id`, `result`), `error` (`request_id` or null, `code`, `message`, `requirement_id`) |
 | Events | `run_progress`, `run_ended` (`reason`, + `integrity_halt`), `tick_batch`, `timeline_event` (`category`, `label`) |
 
@@ -126,6 +126,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 138 |
-| Helpers | service.py | 446 |
-| Facade | service.py | 560 |
+| Result models | service.py | 143 |
+| Helpers | service.py | 463 |
+| Facade | service.py | 577 |

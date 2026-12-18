@@ -52,8 +52,8 @@ mechsim/         Python package, one subpackage per module
 board_interface/ C header firmware writes against
 chips/           chip definitions (platform description, SVD, pin map)
 schemas/         JSON Schema, generated from pydantic models
-designs/         gantry/ (reference), pendulum/ (second)
-test_cases/      test suites; gantry/ holds G1-G16
+designs/         gantry/ (reference), pendulum/, arm/ (the second design, criterion 5)
+test_cases/      test suites; gantry/ holds G1-G16, arm/ holds A1-A9
 firmware/        controller sources; vendor HAL only under board/<chip>/
 web/             browser client
 tests/           the simulator's own tests
@@ -75,7 +75,7 @@ docs/            adr/ spec/ rulings/ queue.md cost-log.md
 | ADR | copy `docs/adr/0000-template.md`, `docs/adr/README.md` row, Decisions log row | Owner reviewed |
 | Agent | `.claude/agents/<name>.md`, Agents table below | First run logged, reference size recorded |
 | Tolerance | `docs/spec/<module>.md` only (T4) | Reviewed spec edit; never edit the test alone |
-| Run the suite | `uv run pytest` | All tiers green, stubs xfail |
+| Run the suite | `uv run pytest`; with `OPENBLAS_CORETYPE=Haswell` for INV-022's stored digests (round 8 ruling 17; CI sets it) | All tiers green, stubs xfail |
 | Run the C++ build | Iterate: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`; before a landing: `debug-sanitize` with `-LE reference` (the reference label runs at the gate and in CI, W-08); shared builds through `tools/locked_build.sh` (`-L reference` = reference tier; `run` takes the lock for the extension sync only); in a cloud session build and run filtered tests only, the full verification is the three workflows green on the pushed head (W-09) | Clean, green |
 
 ## Test conventions
@@ -113,6 +113,11 @@ Round 7 (111 rows, 15.1M; rows in the archive): writer brief (module-writer, fir
 27 runs); Fable stage review median 220K (137K-249K); a fresh narrow re-review 107K-138K, a resumed re-review of a
 probe-heavy transcript 200K-237K (prefer fresh); Sonnet invariant audit median 43K; Opus gate audit 57K; Fable gate
 review 140K; Haiku close sweep 143K.
+Round 8 (82 rows, 8.6M; rows in the archive): writer brief (module-writer, firmware-builder, fresh) median 259K
+(173K-374K, 15 runs); fix round on resume median 27K; Fable stage review median 192K (169K-226K); a fresh narrow
+re-review median 135K (118K-157K), a resumed narrow re-check 14K-26K; Sonnet invariant audit median 37K; gate: Sonnet
+reference 60K, Opus audit 87K, Fable gate review 145K; Haiku close sweep 180K. Writers past about 80 calls stop and
+hand off; each fresh hand-off cost about 200K-260K, the round's main overrun.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -138,12 +143,12 @@ Detail: `docs/milestones.md`.
 | Phase | Content |
 |---|---|
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
-| M4 | Gate passed 2026-12-13 with owner confirmations owed: round 6 physics, CAD, FEA, integrity (merged, PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
-| M5 | Round 8: a second design (two-joint arm, acceptance criterion 5), STEP import as `mechsim[cad]`, milestone 4's carry list; plan awaits the owner's sign-off |
+| M4 | Gate passed 2026-12-13 with owner confirmations owed; merged to main (PR #9): round 6 physics, CAD, FEA, integrity (merged, PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
+| M5 | Gate passed 2026-12-18 with owner confirmations owed (round 8, `round/08-milestone-5`): the two-joint arm built from the library and data (the generic `gear_pair` and `rotary_limit_switch` added, ruling 1), nine cases native, one emulated on the H7; STEP import as `mechsim[cad]` (ADR 0020); milestone 4's carry; plan `docs/briefs/round-08/plan.md` |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-55 at the round 7 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-57 at the round 8 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 
