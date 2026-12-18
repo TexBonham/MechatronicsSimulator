@@ -14,3 +14,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Review of M5-C1, `review-m5-c1.md` | general-purpose (Fable) | 183K | 18 calls |
 | 2026-12-18 | Audit of M5-C1 | invariant-auditor (Sonnet) | 36K | 6 calls |
 | 2026-12-18 | Briefs `m5-g1b.md`, `m5-c1b.md`, ruling 9 | inline | ~25K | ~10 calls |
+| 2026-12-18 | M5-G1b gear and switch oracles, `wip/08-g1` 3689d2f | module-writer (Opus) | 256K | 77 calls |
+| 2026-12-18 | G1 review brief `review-m5-g1.md` | inline | ~10K | ~5 calls |
