@@ -5,8 +5,10 @@
 # by a joint-side incremental encoder. Sizing and oracles: docs/briefs/round-08/report-a0.md sections 3 and 4,
 # recomputed for this file in docs/spec/acc.md (ACC-050) and designs/arm/README.md. Values marked PLACEHOLDER stand
 # until a part or a team gives them: the gear (round 8 ruling 5), the elbow drive's mass budget, the link geometry,
-# the switch angles, the brake. The power, E-stop and watchdog chain and the pins are the gantry's (designs/gantry,
-# round 7 ruling 12: the STM32 H7 in both modes), the X and Y pins reused for the shoulder and the elbow.
+# the switch angles, the brake. The power, E-stop and watchdog chain are the gantry's (designs/gantry, round 7 ruling
+# 12: the STM32 H7 in both modes), its X and Y driver and encoder pins reused for the shoulder and the elbow. The H7
+# board layer reads digital_in[n] on PFn and drives digital_out[n] on PJn (chips/stm32h7/README.md), and a channel is
+# its binding's index within its mode, so each mode's digital pins are bound in line order from line 0 (brief M5-K5c).
 #
 # Every revolute joint carrying a switch or an encoder is placed with zero twist about its own axis and starts inside
 # (-pi, pi] (brief M5-G1's constraint on the angle reader, carried).
@@ -429,7 +431,7 @@ pin_bindings:
     pin: PF0
     mode: digital_input
   - signal: elbow_home.out
-    pin: PF2
+    pin: PF1
     mode: digital_input
   - signal: shoulder_encoder.channel_a
     pin: PA15
@@ -444,7 +446,7 @@ pin_bindings:
     pin: PA7
     mode: counter_input
   - signal: watchdog.heartbeat
-    pin: PJ6
+    pin: PJ4
     mode: digital_output
   - signal: operator_link.uart_tx
     pin: PA9
@@ -453,13 +455,13 @@ pin_bindings:
     pin: PA10
     mode: uart_rx
   - signal: estop.status
-    pin: PF6
+    pin: PF2
     mode: digital_input
   - signal: shoulder_brake.release
-    pin: PJ7
+    pin: PJ5
     mode: digital_output
   - signal: elbow_brake.release
-    pin: PJ8
+    pin: PJ6
     mode: digital_output
 power:
   rails:

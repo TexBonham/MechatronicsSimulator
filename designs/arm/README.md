@@ -17,7 +17,7 @@ FW-071 in `docs/spec/fw.md`.
 | Homing | `rotary_microswitch_generic` per joint, active below shoulder -1.6 rad and elbow -2.4 rad |
 | Encoders | `encoder_600ppr_generic` per joint on the output side, 2400 counts per joint turn |
 | Power | the gantry's chain: `motor_supply`, `estop` (no manual reset), `watchdog`, rail `motor_power` gated by both; `logic_psu` 3.3 V for the encoders |
-| Pins | the STM32 H7's, the gantry's X and Y pins reused for the shoulder and the elbow (`chips/stm32h7/chip.yaml`); brake releases PJ7, PJ8 |
+| Pins | the STM32 H7's (`chips/stm32h7/chip.yaml`): the gantry's X and Y driver and encoder pins reused for the shoulder and the elbow; digital inputs PF0 shoulder switch, PF1 elbow switch, PF2 E-stop status; digital outputs PJ0 to PJ3 the drivers' direction and enable, PJ4 heartbeat, PJ5 and PJ6 the brake releases. The H7 board layer takes `digital_in[n]` from PFn and drives `digital_out[n]` on PJn, and a channel is its binding's index within its mode, so each mode's digital pins are bound in line order from line 0 (brief M5-K5c) |
 | Loads | rated 0.5 kg, design load 0.575 kg (round 8 ruling 3) |
 | Operator lines | `target <x> <y>` (metres from the shoulder axis), `joints <t1> <t2>` (radians), `home`, `reset`; out `status <state> <fault>`, `current_joints <t1> <t2>` |
 
