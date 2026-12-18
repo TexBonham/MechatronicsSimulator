@@ -9,7 +9,8 @@ confirmations; report below, "Milestone 5 gate report"). Every round 8 brief mer
 (landings 1 to 6 and 8; landing 7 superseded by 8). The close (`wip/08-close`: the gate report, ADR 0017's round 8
 amendment proposed, the milestones rows, the root `CLAUDE.md`, ACC-044's dead stub removed, the contract sweep, the cost
 rows archived) approved by the owner 2026-12-18 ("Merge close and PR") and merged into `round/08-milestone-5` as
-5b7871b; PR #10 of the round branch to main opened 2026-12-18 (merge commit when merged).
+5b7871b; PR #10 of the round branch to main merged 2026-12-18 as 7bf7930 (merge commit, on the owner's go, every CI job
+green on dfd5137).
 
 Round 8 (milestone 5) STARTED 2026-12-18. The owner answered the milestone 4 report on 2026-12-18 ("yes, then go on
 the plan defaults good"): the round 7 close approved and merged into `round/07-milestone-4` as 30bddfa (traceability
@@ -1149,8 +1150,8 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: merge PR #10 (merge commit); the milestone 5 gate confirmations ("Milestone 5 gate report" above;
-   planned defaults apply until ruled) and the milestone 4 list still owed.
+1. The owner: the milestone 5 gate confirmations ("Milestone 5 gate report" above; planned defaults apply until ruled)
+   and the milestone 4 list still owed. PR #10 merged to main as 7bf7930.
 2. After the PR: the next milestone's plan (none is written in the requirements' milestone plan past milestone 5; the
    owner sets it), from the carry list above and `docs/milestones.md` "After milestone 5".
 3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
