@@ -24,6 +24,9 @@ jobs:
     env:
       # INV-022: the default tier's stored digests (Linux-gcc); a configuration with no stored value fails here.
       MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1"
+      # Round 8 ruling 17: numpy's OpenBLAS picks its kernels by CPU at run time, and G1's build (the lumped members'
+      # calibration) moves in the last bits with them, so the runners pin one kernel set; the stored digests are its.
+      OPENBLAS_CORETYPE: Haswell
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -126,7 +129,9 @@ jobs:
       # developer environment below.
       CMAKE_GENERATOR: Ninja
       # INV-022 requires nothing here (round 8 ruling 16): the MSVC digest varies across runners, so the test prints it
-      # in the warnings summary and skips.
+      # in the warnings summary and skips. Round 8 ruling 17: OpenBLAS's kernels pinned as on Linux, so the printed
+      # digest is one value across runners.
+      OPENBLAS_CORETYPE: Haswell
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

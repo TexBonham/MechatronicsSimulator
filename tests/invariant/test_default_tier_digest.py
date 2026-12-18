@@ -27,11 +27,18 @@ from mechsim.testing.runner import run_case
 from mechsim.testing.schema import ROOT
 
 REQUIRE = "MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST"
+CORETYPE = "OPENBLAS_CORETYPE"
+PINNED_CORE = "Haswell"
 CASES = {
     "G1": ROOT / "test_cases" / "gantry" / "G1.yaml",
     "P1": ROOT / "test_cases" / "pendulum" / "P1_period.yaml",
 }
-# Linux-gcc recorded at 47a77a6 (brief M5-E17); it has matched on every run since. Windows-msvc is not stored (round 8
+# Linux-gcc under OpenBLAS's Haswell kernels (round 8 ruling 17): G1's build calibrates its lumped members with numpy,
+# whose OpenBLAS picks kernels by CPU at run time, and G1's digest follows them (on one build: SkylakeX
+# 479efcc7874cefca9759e119e800aaf43e47fbc77de685918a4536707c9c87d5, the value first recorded at 47a77a6; Haswell and Zen
+# 92730140026befe619b688e14decbc56be3fdacec6d95ebbe33f1d5625ef1a30, a landing 8 runner's; Sandybridge and Prescott two
+# others); P1 has no member and does not move. The CI jobs set OPENBLAS_CORETYPE=Haswell, and a job that requires the
+# digest fails unless it does. Windows-msvc is not stored (round 8
 # ruling 16): the python-windows job gave G1 44a70510ba10e9877d879389e184ff5e1fb88e3444f68acecdadd62a35df4199 (P1
 # 854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c) on 3cf0546 and on landings 3, 4 and 5, then
 # 6e8f891abc019941f6ff57433c3839e9eec103c05e29b4261b504558acf90c08 on landing 7 (035c6a4), whose re-run on the same
@@ -39,7 +46,7 @@ CASES = {
 # functions dispatching on CPU features), so a stored value cannot pin it there.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
-        "G1": "479efcc7874cefca9759e119e800aaf43e47fbc77de685918a4536707c9c87d5",
+        "G1": "92730140026befe619b688e14decbc56be3fdacec6d95ebbe33f1d5625ef1a30",
         "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
     },
 }
@@ -78,6 +85,10 @@ def numeric_digest(path: Path) -> str:
 @pytest.mark.req("INV-022")
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_inv_022_default_tier_digest_is_stored(case: str, tmp_path: Path) -> None:
+    if os.environ.get(REQUIRE) == "1" and os.environ.get(CORETYPE) != PINNED_CORE:
+        pytest.fail(
+            f"{REQUIRE}=1 needs {CORETYPE}={PINNED_CORE}: the stored digests are its kernels' (round 8 ruling 17)"
+        )
     result = run_case(CASES[case], core_services(), None, tmp_path / case)
     assert result.archive is not None
     digest = numeric_digest(result.archive)
@@ -120,10 +131,13 @@ def test_inv_022_one_ulp_in_a_numeric_dataset_moves_the_digest(tmp_path: Path) -
 
 @pytest.mark.req("INV-022")
 def test_inv_022_the_digest_is_required_on_linux_gcc_only() -> None:
-    """Round 8 ruling 16: the `python` job (Linux gcc) requires a stored digest; `python-windows` requires none."""
+    """Round 8 rulings 16 and 17: the `python` job (Linux gcc) requires a stored digest; `python-windows` requires
+    none; both pin OpenBLAS's kernels."""
     from tests.invariant.test_inv_stubs import _workflow_jobs
 
     jobs = _workflow_jobs("python")
     assert dict(jobs["python"]["env"]).get(REQUIRE) == "1"
     assert REQUIRE not in dict(jobs["python-windows"].get("env") or {})
+    assert dict(jobs["python"]["env"]).get(CORETYPE) == PINNED_CORE
+    assert dict(jobs["python-windows"]["env"]).get(CORETYPE) == PINNED_CORE
     assert set(DIGESTS) == {"Linux-gcc"}
