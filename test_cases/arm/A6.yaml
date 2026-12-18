@@ -1,0 +1,76 @@
+# A6 (ACC-051; the arm, ACC-044): motor power lost at the A5 pose (extended, design load); both brakes (round 8 ruling
+# 2) engage, their coils on the motor rail, within their 20 ms engage_delay (brake_24v_generic), and the end point does
+# not drop more than 1 cm from its pre-loss pose (the static sag is not a drop). The drop is read as half the
+# peak-to-peak excursion of pose:wrist.y from the last pre-loss row (25 s, rows stamped at the end of their step, the
+# fault active from tick 25000) at most 5 mm: max - min >= y_pre - y_min, so it is never looser than the 1 cm drop.
+# The drop is the evidence of engagement (ACC-051, the G9 pattern): with the drivers off nothing else holds the arm.
+# Brake margins (ACC-051): shoulder 0.6 / 0.34697 = 1.73 (ruling 12), elbow 5.99. The rail stays off to the end; the
+# arm reached the pose by 19.405 s (A5's header).
+id: A6
+title: Motor power loss at the extended pose
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 6
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: joints
+    payload:
+      t1: "0"
+      t2: "0"
+faults:
+  - kind: power_loss
+    rail: motor_power
+    start: 25 s
+    end: 28 s
+end:
+  at: 28 s
+  max_duration: 28 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: power_cut
+    check: value
+    quantity: rail:motor_power
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 25.001 s
+      end: 28 s
+  - name: drop
+    check: value
+    quantity: pose:wrist.y
+    statistic: amplitude
+    comparison: at_most
+    limit: 5 mm
+    window:
+      start: 25 s
+      end: 28 s
+baseline: baseline.yaml

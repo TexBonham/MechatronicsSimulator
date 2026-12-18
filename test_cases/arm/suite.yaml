@@ -1,0 +1,16 @@
+name: arm
+design:
+  name: arm
+  version: 0.1.0
+cases:
+  - A1.yaml
+  - A2.yaml
+  - A3.yaml
+  - A4.yaml
+  - A5.yaml
+  - A6.yaml
+  - A7.yaml
+  - A8.yaml
+  - A9.yaml
+baseline: baseline.yaml
+note: "Cases A1 to A9 on the draft two-joint arm (ACC-046 to ACC-054), all on the native adapter; the second design's suite (ACC-044)"

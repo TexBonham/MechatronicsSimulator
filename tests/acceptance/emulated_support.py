@@ -1,6 +1,7 @@
-"""Gantry cases run through the runner in a chosen controller mode (ADR 0019; brief M4-R2d): the shipped case file
-copied with its `controller_mode` switched and its baseline line dropped (the copy lies outside the suite), each run
-timed in wall seconds. Which runtime ran is proven by what only the emulated one leaves (brief M4-R3b): its session
+"""Shipped cases run through the runner in a chosen controller mode (ADR 0019; brief M4-R2d): a case file of a suite
+folder (the gantry's by default, the arm's `ARM` since brief M5-A2) copied with its `controller_mode` switched and
+its baseline line dropped (the copy lies outside the suite), each run timed in wall seconds. Which runtime ran is
+proven by what only the emulated one leaves (brief M4-R3b): its session
 directory `<work_dir>/renode-controller/<pid>-<n>/` with the Renode child's `renode.log` (`core/controller/CLAUDE.md`);
 the archive's `controller_mode` is copied from the case file, so it shows only what the run asked for. An emulated run
 also leaves the runtime's `worst-tick.txt` there: the largest tick and burst-end cycles the board layer's debug block
@@ -24,6 +25,7 @@ from mechsim.testing.runner import RunResult, run_case
 from mechsim.testing.schema import ROOT
 
 GANTRY = ROOT / "test_cases" / "gantry"
+ARM = ROOT / "test_cases" / "arm"
 NATIVE_LINE = "controller_mode: native\n"
 BASELINE_LINE = "\nbaseline: baseline.yaml\n"
 QUIET_KINDS = ("bus_transaction", "approximation")
@@ -35,7 +37,7 @@ GANTRY_TICK_HZ = 1000
 
 
 def mode_text(text: str, name: str, mode: str) -> str:
-    """A gantry case file's text with its one `controller_mode: native` line set to `mode` and its baseline line, when
+    """A case file's text with its one `controller_mode: native` line set to `mode` and its baseline line, when
     it has one, dropped (a baseline holds native runs; G12 has none, brief M5-K5); no other baseline line may stay."""
     assert text.count(NATIVE_LINE) == 1, name
     assert text.count(BASELINE_LINE) <= 1, name
@@ -44,9 +46,10 @@ def mode_text(text: str, name: str, mode: str) -> str:
     return text
 
 
-def mode_case(name: str, mode: str, directory: Path) -> Path:
-    """`test_cases/gantry/<name>.yaml` as `<directory>/<name>_<mode>.yaml` with `controller_mode: <mode>`."""
-    text = mode_text((GANTRY / f"{name}.yaml").read_text(encoding="utf-8"), name, mode)
+def mode_case(name: str, mode: str, directory: Path, folder: Path = GANTRY) -> Path:
+    """`<folder>/<name>.yaml` (`test_cases/gantry/` by default) as `<directory>/<name>_<mode>.yaml` with
+    `controller_mode: <mode>`."""
+    text = mode_text((folder / f"{name}.yaml").read_text(encoding="utf-8"), name, mode)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}_{mode}.yaml"
     path.write_text(text, encoding="utf-8")
@@ -188,8 +191,8 @@ def check_archive_mode(archive: Path, mode: str) -> None:
     assert recorded == mode, f"{archive}: the archive records controller_mode {recorded!r}, the run asked for {mode!r}"
 
 
-def run_mode(name: str, mode: str, directory: Path) -> TimedRun:
-    return timed_run(mode_case(name, mode, directory / "case"), directory / "archive", mode)
+def run_mode(name: str, mode: str, directory: Path, folder: Path = GANTRY) -> TimedRun:
+    return timed_run(mode_case(name, mode, directory / "case", folder), directory / "archive", mode)
 
 
 def plant_events(archive: Path) -> list[RecordedEvent]:

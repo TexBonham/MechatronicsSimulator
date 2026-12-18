@@ -30,7 +30,7 @@ FW-071 in `docs/spec/fw.md`.
 | Holding margins (T_h n / tau) | shoulder 3.63, elbow 7.07 |
 | Brake margins (T_b n / tau, no efficiency credit) | shoulder 0.6 / 0.34697 = 1.73 with its `brake_torque` overridden to 0.6 N m (round 8 ruling 12, a placeholder; the catalog's 0.5 N m gave 1.44, below the 1.5 minimum), elbow 5.99 |
 | Pull-out margins lifting through horizontal at 0.4 rad/s, 1 rad/s^2 (76.39 rpm at the motor) | shoulder 0.80907 / 0.46681 = 1.73 at the ramp's end, 1.80 at cruise; elbow 2.79 at the curve's 60 rpm dip, 3.36 at cruise |
-| Overload bounds | the shoulder stalls lifting at cruise above 1.774 kg; its brake (0.6 N m) slips above 1.513 kg; the A9 payload is 2.5 kg |
+| Overload bounds (ACC-054, the payload's offset counted, round 8 ruling 14) | the shoulder stalls lifting at cruise above 1.835 kg (1.974 kg steady, less the fifth microstep's drive-torque step); its brake (0.6 N m) slips above 1.503 kg; the A9 payload is 2.5 kg |
 | IK, (0.40, 0.10) m, elbow-up | theta_1 = 0.891231 rad, theta_2 = -1.453863 rad; FK (0.400000, 0.100000) m |
 | Resolution | step 9.817e-5 rad at the joint (7.9e-5 m at the end point); encoder count 2.618e-3 rad (2.09 mm worst at the end point) |
 | Static sag, extended, design load | gear (tau_1 (l_1 + l_2) + tau_2 l_2) / k = 2.117 mm; motor lag 0.187 mm |

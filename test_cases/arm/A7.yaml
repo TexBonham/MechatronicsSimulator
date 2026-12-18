@@ -1,0 +1,129 @@
+# A7 (ACC-052; the arm, ACC-044): the E-stop pressed mid-move with the design load: motor power cut within the relay's
+# 20 ms cutoff_delay, fault estop latched (FW-068), both brakes engaged and the end point not dropping more than 1 cm
+# (the G7 pattern, ACC-013, ACC-014). The move is A3's (target (0.40, 0.10) m at 13 s, the shoulder's trapezoid 2.491231
+# rad at 0.4 rad/s, 1 rad/s^2, the elbow's scaled); the press at 16.3 s, 3.3 s into it, at cruise: closed form theta_1
+# = -1.6 + 0.08 + 0.4 x 2.9 = -0.36 rad, theta_2 = -1.929 rad, the end point rising at 0.0215 m/s, so the travel through
+# the relay delay is not a drop. Rail and relay status 0 from press + 20 ms, recorded 16.321 s (rows stamped at the end
+# of their step); the firmware reads the status low on that tick and latches estop with no steps from the next row,
+# 16.322 s; the release outputs low from then (FW-067). The drop as half the peak-to-peak of pose:wrist.y from the
+# press at most 5 mm (A6's form, never looser). The press lasts 1 s; the relay has no manual reset.
+id: A7
+title: E-stop mid-move with the design load
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 7
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+  - at: 13 s
+    message: target
+    payload:
+      x: 40 cm
+      y: 10 cm
+faults:
+  - kind: estop_press
+    target: estop
+    start: 16.3 s
+    duration: 1 s
+end:
+  at: 18 s
+  max_duration: 18 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: power_cut
+    check: value
+    quantity: rail:motor_power
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.321 s
+      end: 17.3 s
+  - name: relay_open
+    check: value
+    quantity: signal:estop.status
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.321 s
+      end: 17.3 s
+  - name: estop_latched
+    check: event
+    event: fault:estop
+    expect: present
+    window:
+      start: 16.3 s
+      end: 16.322 s
+  - name: no_step_pulses_shoulder
+    check: value
+    quantity: signal:shoulder_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.322 s
+      end: 18 s
+  - name: no_step_pulses_elbow
+    check: value
+    quantity: signal:elbow_driver.step
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.322 s
+      end: 18 s
+  - name: shoulder_brake_engaged
+    check: value
+    quantity: signal:shoulder_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.322 s
+      end: 18 s
+  - name: elbow_brake_engaged
+    check: value
+    quantity: signal:elbow_brake.release
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window:
+      start: 16.322 s
+      end: 18 s
+  - name: drop
+    check: value
+    quantity: pose:wrist.y
+    statistic: amplitude
+    comparison: at_most
+    limit: 5 mm
+    window:
+      start: 16.3 s
+      end: 18 s
+baseline: baseline.yaml

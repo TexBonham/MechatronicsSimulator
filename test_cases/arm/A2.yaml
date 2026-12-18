@@ -1,0 +1,83 @@
+# A2 (ACC-047; the arm, ACC-044): after `home`, each joint's origin within the tolerance of its true origin, the home
+# switch's angle (shoulder -1.6 rad, elbow -2.4 rad, designs/arm/design.yaml). Tolerance 1 cm at the end point (FK
+# oracle): abs(d theta_1)(l_1 + l_2) + abs(d theta_2) l_2 <= 1 cm, l_1 = 0.30 m, l_2 = 0.25 m. A homed joint stops on
+# the tick its switch trips and takes the switch's angle as its origin (FW-062), so its true angle when homing has
+# ended is its origin error (the G2 pattern, ACC-003). The case states the FK budget per joint, split evenly as a
+# sufficient condition: each joint within 1 cm / (l_1 + 2 l_2) = 0.0125 rad of its switch angle gives at most
+# 0.0125 x 0.55 + 0.0125 x 0.25 = 1 cm; the acceptance test sums the row's FK form itself. The end point of the homed
+# pose against the FK of the switch angles, (0.3 cos(-1.6) + 0.25 cos(-4.0), 0.3 sin(-1.6) + 0.25 sin(-4.0)) =
+# (-0.172171, -0.110671) m from the shoulder axis, pose:wrist (-0.722171, -0.110671) m, within 1 cm. The switch
+# resolution 0.1 deg (1.745e-3 rad) bounds the error at 1.745e-3 x (0.55 + 0.25) = 1.40 mm. Homing ends by 12.15 s
+# (the elbow's 2.4 rad at 0.2 rad/s, its 0.2 s ramp and the 50 ms brake wait; A3's header); the end at 13 s.
+id: A2
+title: Home
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 2
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 0 s
+    message: home
+end:
+  at: 13 s
+  max_duration: 13 s
+criteria:
+  - name: ready_after_homing
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 13 s
+  - name: status_reported
+    check: event
+    event: message:status
+    expect: present
+  - name: origin_shoulder
+    check: value
+    quantity: joint:shoulder.position
+    statistic: final
+    comparison: within
+    target: -1.6 rad
+    limit: 0.0125 rad
+  - name: origin_elbow
+    check: value
+    quantity: joint:elbow.position
+    statistic: final
+    comparison: within
+    target: -2.4 rad
+    limit: 0.0125 rad
+  - name: homed_x
+    check: value
+    quantity: pose:wrist.x
+    statistic: final
+    comparison: within
+    target: -0.722171 m
+    limit: 1 cm
+  - name: homed_y
+    check: value
+    quantity: pose:wrist.y
+    statistic: final
+    comparison: within
+    target: -0.110671 m
+    limit: 1 cm
+baseline: baseline.yaml
