@@ -21,6 +21,9 @@ jobs:
   python:
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    env:
+      # INV-022: the default tier's stored digests; a configuration with no stored value fails here.
+      MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -118,6 +121,8 @@ jobs:
       # scikit-build-core and the per-process firmware host build (CTL-007) both use cl and Ninja from the
       # developer environment below.
       CMAKE_GENERATOR: Ninja
+      # INV-022: the default tier's stored digests; a configuration with no stored value fails here.
+      MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

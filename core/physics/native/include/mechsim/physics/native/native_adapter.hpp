@@ -109,6 +109,22 @@ struct StaticStartRecord {
 // the tier only); h the engine step (s); bias_bound the x_b above which the gravity mode is refused at load (half the
 // bias-lag stability bound at rho_inf 0.5); balanced_start true when the tier's first step started from a marked static
 // start (the engine's static_start_applied). Shared like the other records, reset by load.
+// The default tier's contact activation line (PHY-039 (6), round 7 ruling 30, brief M5-E17): per neutral body that
+// carries a contact shape, its own mass and the engine's m_eff (MultibodyProvider::effective_mass at the start pose, the
+// lowest over its shapes' reference points; infinite when none can move), with the engine step h and the contact
+// model's largest K_n; the line itself is written by mechsim/physics/native/translate.py. Shared, reset by load.
+struct ContactMass {
+    std::int64_t body = 0;
+    double mass = 0.0;
+    double effective_mass = 0.0;
+};
+
+struct ContactActivationRecord {
+    double h = 0.0;
+    double stiffness = 0.0;
+    std::vector<ContactMass> bodies;
+};
+
 struct TierRecord {
     std::string integrator = "backward_euler";
     double rho_inf = 0.0;
@@ -179,6 +195,8 @@ public:
     [[nodiscard]] std::shared_ptr<const StaticStartRecord> static_start_record() const;
     // The integrator tier of this load and its run counts (PHY-038, PHY-039); reset by each load.
     [[nodiscard]] std::shared_ptr<const TierRecord> tier_record() const;
+    // The contact activation line's numbers at this load's start pose (PHY-039 (6)); reset by each load.
+    [[nodiscard]] std::shared_ptr<const ContactActivationRecord> contact_activation_record() const;
 
 private:
     struct Engine;
@@ -199,6 +217,7 @@ private:
     std::shared_ptr<CarriedRecord> carried_record_ = std::make_shared<CarriedRecord>();
     std::shared_ptr<StaticStartRecord> static_start_record_ = std::make_shared<StaticStartRecord>();
     std::shared_ptr<TierRecord> tier_record_ = std::make_shared<TierRecord>();
+    std::shared_ptr<ContactActivationRecord> contact_record_ = std::make_shared<ContactActivationRecord>();
     kernel::PhysicsOutputs empty_;
 };
 
