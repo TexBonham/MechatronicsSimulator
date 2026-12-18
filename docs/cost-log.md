@@ -10,3 +10,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-A0 arm study, `report-a0.md` | general-purpose (Opus) | 223K | 56 calls |
 | 2026-12-18 | M5-C1 STEP import, `wip/08-c1` 1ec7555, 0bac1c6 | module-writer (Opus) | 312K | 110 calls |
 | 2026-12-18 | G1 brief `m5-g1.md`, PR #9 merge wait, C1 review brief `review-m5-c1.md` | inline | ~35K | ~20 calls |
+| 2026-12-18 | M5-G1 gear and angle switch (stopped at checkpoint), `wip/08-g1` e9ae0c4 | module-writer (Opus) | 336K | 117 calls |
+| 2026-12-18 | Review of M5-C1, `review-m5-c1.md` | general-purpose (Fable) | 183K | 18 calls |
+| 2026-12-18 | Audit of M5-C1 | invariant-auditor (Sonnet) | 36K | 6 calls |
+| 2026-12-18 | Briefs `m5-g1b.md`, `m5-c1b.md`, ruling 9 | inline | ~25K | ~10 calls |
