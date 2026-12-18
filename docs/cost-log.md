@@ -46,3 +46,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-A1b last round on resume (ruling 13, FW-070), `wip/08-a1` cde9787 | firmware-builder (Opus) | 46K | 16 calls |
 | 2026-12-18 | Re-check of A1b's last round (resumed) | general-purpose (Fable) | 26K | 7 calls |
 | 2026-12-18 | Landings 1 and 2 merged, landing 4 built and pushed | inline | ~20K | ~10 calls |
+| 2026-12-18 | M5-A2 the arm's cases, references, baseline, ACC-044, `wip/08-a2` d5b5d2d, b9e66c3 | module-writer (Opus) | 334K | 113 calls |
+| 2026-12-18 | Brief `m5-d1.md`, A2 review brief | inline | ~15K | ~6 calls |
