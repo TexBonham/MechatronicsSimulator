@@ -70,13 +70,14 @@ def tick_bound_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
 
 
 def tick_budget_cycles(tick_hz: int = GANTRY_TICK_HZ) -> int:
-    """The gantry firmware's tick budget emulated, 80 % of the bound: 5120 cycles at 1 kHz (fw.md Open parameters, tick
-    budget, FW-035)."""
+    """A firmware's tick budget emulated, 80 % of the bound: 5120 cycles at 1 kHz (fw.md Open parameters, tick budget,
+    FW-035 for the gantry; FW-070 for the arm)."""
     return (4 * tick_bound_cycles(tick_hz)) // 5
 
 
 def over_budget(tick_cycles: int, tick_hz: int = GANTRY_TICK_HZ) -> bool:
-    """A worst tick over the gantry firmware's emulated budget (FW-035): a failure in G1 to G4 and G12 emulated."""
+    """A worst tick over the emulated budget: a failure in G1 to G4 and G12 emulated (FW-035) and A3 emulated
+    (FW-070)."""
     return tick_cycles > tick_budget_cycles(tick_hz)
 
 
@@ -90,7 +91,9 @@ def reached_end(end_reason: str | None, end_time: float | None, at_s: float, tic
 
 @dataclass(frozen=True)
 class WorstTick:
-    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after."""
+    """The runtime's largest tick and burst-end cycles of one run, each with the period it was read after: the count of
+    the runtime's `run_for` calls since load, which is not the run's time (a tick held in reset or frozen runs no
+    period, and the tick at t = 0 runs period 1; brief M5-K5c)."""
 
     tick_cycles: int
     tick_period: int
@@ -100,15 +103,20 @@ class WorstTick:
     def summary(self, tick_hz: int = GANTRY_TICK_HZ) -> str:
         bound = tick_bound_cycles(tick_hz)
         return (
-            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} ({self.tick_period / tick_hz:.3f} s), "
-            f"{100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle bound; worst burst end "
+            f"worst tick {self.tick_cycles} cycles in period {self.tick_period} (run_for calls since load, not "
+            f"seconds: a held or frozen tick runs none), {100.0 * self.tick_cycles / bound:.1f} % of the {bound}-cycle "
+            "bound; worst burst end "
             f"{self.burst_end_cycles} cycles in period {self.burst_period}"
         )
 
 
 def read_worst_tick(session: Path) -> WorstTick:
-    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order."""
-    lines = (session / WORST_TICK_FILE).read_text(encoding="utf-8").splitlines()
+    """`<session>/worst-tick.txt`, four `<key> <value>` lines in `WORST_TICK_KEYS` order. The runtime writes it at load
+    with zeros, so a run that ended before any tick has it; it is absent only when a write failed, which the runtime
+    reports on stderr, removing the file rather than leaving it stale (brief M5-K5c)."""
+    path = session / WORST_TICK_FILE
+    assert path.is_file(), f"{path}: absent: a write of the worst-tick file failed (the runtime's stderr names it)"
+    lines = path.read_text(encoding="utf-8").splitlines()
     pairs = [line.split(" ") for line in lines]
     assert [pair[0] for pair in pairs] == list(WORST_TICK_KEYS), f"{session / WORST_TICK_FILE}: {lines}"
     return WorstTick(*(int(pair[1]) for pair in pairs))

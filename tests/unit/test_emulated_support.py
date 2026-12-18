@@ -181,9 +181,28 @@ def test_the_worst_tick_file_is_read_with_its_share_of_the_bound(tmp_path: Path)
     worst = read_worst_tick(tmp_path)
     assert worst == WorstTick(5120, 15101, 7275, 2)
     assert worst.summary() == (
-        "worst tick 5120 cycles in period 15101 (15.101 s), 80.0 % of the 6400-cycle bound; worst burst end 7275 "
-        "cycles in period 2"
+        "worst tick 5120 cycles in period 15101 (run_for calls since load, not seconds: a held or frozen tick runs "
+        "none), 80.0 % of the 6400-cycle bound; worst burst end 7275 cycles in period 2"
     )
+    # K4d's review: the period index is a count, never printed as a time.
+    assert " s)" not in worst.summary()
+    assert "15.101" not in worst.summary()
+
+
+@pytest.mark.req("CTL-015")
+def test_the_worst_tick_file_written_at_load_reads_zeros(tmp_path: Path) -> None:
+    """Brief M5-K5c: a run that ends before any tick has the file the runtime wrote at load."""
+    (tmp_path / "worst-tick.txt").write_text(
+        "tick_cycles 0\ntick_period 0\nburst_end_cycles 0\nburst_period 0\n", encoding="utf-8"
+    )
+    assert read_worst_tick(tmp_path) == WorstTick(0, 0, 0, 0)
+
+
+@pytest.mark.req("CTL-015")
+def test_an_absent_worst_tick_file_fails_by_name(tmp_path: Path) -> None:
+    """Brief M5-K5c: absent only when a write failed (the runtime removes the file then), named, never a bare error."""
+    with pytest.raises(AssertionError, match=r"worst-tick\.txt: absent: a write of the worst-tick file failed"):
+        read_worst_tick(tmp_path)
 
 
 @pytest.mark.req("CTL-015")
@@ -199,12 +218,6 @@ def test_the_worst_tick_file_is_read_with_its_share_of_the_bound(tmp_path: Path)
 def test_a_malformed_worst_tick_file_fails(text: str, tmp_path: Path) -> None:
     (tmp_path / "worst-tick.txt").write_text(text, encoding="utf-8")
     with pytest.raises(AssertionError, match=r"worst-tick\.txt"):
-        read_worst_tick(tmp_path)
-
-
-@pytest.mark.req("CTL-015")
-def test_a_missing_worst_tick_file_fails(tmp_path: Path) -> None:
-    with pytest.raises(FileNotFoundError):
         read_worst_tick(tmp_path)
 
 

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <latch>
 #include <memory>
 #include <mutex>
@@ -261,7 +262,7 @@ TEST_CASE("ELF symbols locate the board layer's blocks", "[FW-037][CTL-028]") {
 
 // ===== With Renode ======================================================================================================
 
-TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel tick", "[CTL-008][CTL-016][CTL-018][CTL-028][CTL-029][CTL-030][FW-034][FW-037]") {
+TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel tick", "[CTL-008][CTL-016][CTL-018][CTL-028][CTL-029][CTL-030][CTL-038][FW-034][FW-037]") {
     skip_without_renode();
     RenodeControllerRuntime runtime(base_config("lockstep"));
     runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
@@ -273,7 +274,13 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
     const std::uint64_t start_us = runtime.virtual_time_us();
     CHECK(runtime.worst_tick().tick_cycles == 0);
     CHECK(runtime.worst_tick().burst_period == 0);
-    CHECK_FALSE(fs::exists(runtime.session_dir() / "worst-tick.txt"));
+    {
+        // Brief M5-K5c: written at load, so a run that ends before any tick still has the file, with zeros.
+        const std::ifstream zeros(runtime.session_dir() / "worst-tick.txt");
+        std::stringstream text;
+        text << zeros.rdbuf();
+        CHECK(text.str() == "tick_cycles 0\ntick_period 0\nburst_end_cycles 0\nburst_period 0\n");
+    }
     runtime.reset(live_rail());
     PinOutputs outputs;
     for (std::uint32_t n = 1; n <= 30; ++n) {
@@ -301,6 +308,40 @@ TEST_CASE("lockstep: one period of virtual time and one firmware tick per kernel
                             std::to_string(worst.tick_period) + "\nburst_end_cycles " +
                             std::to_string(worst.burst_end_cycles) + "\nburst_period " +
                             std::to_string(worst.burst_period) + "\n");
+}
+
+// Brief M5-K5c (K4d's review): the measurement file serves callers without the runtime, so a write that fails ends no
+// run. A non-empty directory in the file's place fails every write and survives the removal.
+TEST_CASE("a worst-tick file that cannot be written is reported once and ends no run", "[CTL-038]") {
+    skip_without_renode();
+    RenodeControllerRuntime runtime(base_config("worst-unwritable"));
+    runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
+    const fs::path path = runtime.session_dir() / "worst-tick.txt";
+    REQUIRE(fs::remove(path));
+    REQUIRE(fs::create_directory(path));
+    std::ofstream(path / "keep") << "x";
+    const std::stringstream errors;
+    std::streambuf* const saved = std::cerr.rdbuf(errors.rdbuf());
+    runtime.reset(live_rail());
+    PinOutputs outputs;
+    bool ran = true;
+    try {
+        for (std::uint32_t n = 1; n <= 30; ++n) {
+            runtime.tick(PinInputs{}, outputs);
+        }
+    } catch (const ControllerError&) {
+        ran = false;
+    }
+    std::cerr.rdbuf(saved);
+    CHECK(ran);
+    CHECK(runtime.periods_run() == 30);
+    CHECK(runtime.firmware_ticks() == 30);
+    CHECK(runtime.worst_tick().tick_cycles > 0);
+    CHECK(runtime.worst_tick().tick_period >= 1);
+    const std::string report = "emulated controller: cannot write " + path.string() +
+                               "; the run goes on and worst_tick() keeps the values\n";
+    CHECK(errors.str() == report);
+    CHECK(fs::is_directory(path));
 }
 
 // CTL-010 (ADR 0011, C3: interrupt semantics exist only in emulated mode): each SysTick expiry enters the image's
@@ -454,6 +495,21 @@ std::optional<Failure> tick_until_error(RenodeControllerRuntime& runtime, int li
     return std::nullopt;
 }
 
+// A "tick counter went from A to B" report with A equal to B: the core did not run in the period.
+bool tick_standstill(const std::string& message) {
+    const std::string lead = "the firmware's tick counter went from ";
+    const std::size_t at = message.find(lead);
+    if (at == std::string::npos) {
+        return false;
+    }
+    std::istringstream rest(message.substr(at + lead.size()));
+    std::uint64_t before = 0;
+    std::string word;
+    std::uint64_t after = 0;
+    rest >> before >> word >> after;
+    return !rest.fail() && word == "to" && before == after;
+}
+
 void check_report(const std::string& message) {
     CHECK_THAT(message, ContainsSubstring("emulated controller: "));
     CHECK_THAT(message, ContainsSubstring("after 3 periods"));
@@ -488,8 +544,10 @@ TEST_CASE("Renode killed while the runtime waits for run_for is a ControllerErro
         killer.join();
         REQUIRE(failure.has_value());
         INFO(failure.value_or(Failure{}).message);
-        // The close reached the waiting request well before the 60 s reply timeout: the client neither exited nor hung.
-        CHECK(failure.value_or(Failure{}).seconds < 10.0);
+        // The close, not the 60 s reply timeout, ended the wait: no reply timeout is named, and the wait stayed under
+        // half the timeout (the kill lands after 0.3 s; the other half is the margin for a loaded machine).
+        CHECK(failure.value_or(Failure{}).seconds < 0.5 * config.reply_timeout_s);
+        CHECK_THAT(failure.value_or(Failure{}).message, !ContainsSubstring("No reply from Renode within"));
         CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("Renode error in run_for"));
         const bool lost = failure.value_or(Failure{}).message.find("Renode closed the connection") != std::string::npos ||
                           failure.value_or(Failure{}).message.find("Socket reception error") != std::string::npos;
@@ -504,7 +562,8 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
     skip_without_renode();
     std::int64_t pid = -1;
     {
-        RenodeControllerRuntime runtime(base_config("closed"));
+        const RenodeRuntimeConfig config = base_config("closed");
+        RenodeControllerRuntime runtime(config);
         runtime.load(FirmwareImage{stub_elf().string(), tick_hz});
         runtime.reset(live_rail());
         PinOutputs outputs;
@@ -520,12 +579,16 @@ TEST_CASE("Renode closing the connection itself is a ControllerError, the host a
         const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
         REQUIRE(failure.has_value());
         INFO(failure.value_or(Failure{}).message);
-        CHECK(seconds < 30.0);
+        // The close, not a reply timeout, ended the loop: the failing tick returned before the reply timeout (10 s) could
+        // fire, and the whole loop within three of them (Renode disposes in about a second; the rest is margin for a
+        // loaded machine).
+        CHECK(failure.value_or(Failure{}).seconds < config.reply_timeout_s);
+        CHECK(seconds < 3.0 * config.reply_timeout_s);
         // Renode, disposing, refuses the next request, answers a run_for without running the core (the tick counter
-        // stands still), closes the connection or has exited by then: each is named.
+        // stands still: any other jump is a defect, not the close), closes the connection or has exited by then: each
+        // is named.
         const std::string message = failure.value_or(Failure{}).message;
-        const bool named = message.find("while disposing") != std::string::npos ||
-                           message.find("the firmware's tick counter went from") != std::string::npos ||
+        const bool named = message.find("while disposing") != std::string::npos || tick_standstill(message) ||
                            message.find("Renode closed the connection") != std::string::npos ||
                            message.find("Socket reception error") != std::string::npos ||
                            message.find("Renode exited") != std::string::npos;
@@ -555,9 +618,10 @@ TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the hos
         const std::optional<Failure> failure = tick_until_error(*runtime, 1);
         REQUIRE(failure.has_value());
         INFO(failure.value_or(Failure{}).message);
-        // The wait ends at the reply timeout (1 s), not before it and not long after it.
-        CHECK(failure.value_or(Failure{}).seconds >= 1.0);
-        CHECK(failure.value_or(Failure{}).seconds < 5.0);
+        // The reply timeout ended the wait: it is the one named, and the wait lasted at least the timeout and under ten
+        // of them (nine timeouts of margin for a loaded machine; no other limit could end a wait on a stopped child).
+        CHECK(failure.value_or(Failure{}).seconds >= config.reply_timeout_s);
+        CHECK(failure.value_or(Failure{}).seconds < 10.0 * config.reply_timeout_s);
         CHECK_THAT(failure.value_or(Failure{}).message, ContainsSubstring("No reply from Renode within 1000 ms"));
         check_report(failure.value_or(Failure{}).message);
         CHECK_THROWS_AS(runtime->tick(PinInputs{}, outputs), ControllerError);
@@ -565,8 +629,10 @@ TEST_CASE("a stalled Renode past the reply timeout is a ControllerError, the hos
         runtime.reset();
         teardown = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
-    // The stopped child is continued, terminated and reaped within the runtime's grace period (2 s) and a margin.
-    CHECK(teardown < 5.0);
+    // The stopped child is continued, terminated and reaped: the runtime's grace period (2 s) before the kill, and 8 s of
+    // margin for closing the connection and reaping on a loaded machine; a teardown that waited on the stopped child
+    // without the kill would not return at all.
+    CHECK(teardown < 2.0 + 8.0);
     CHECK(process_group_gone(pid));
 }
 

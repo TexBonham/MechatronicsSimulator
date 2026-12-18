@@ -69,6 +69,9 @@ void RenodeControllerRuntime::brownout(double /*voltage*/) {
 bool RenodeControllerRuntime::held_in_reset() const noexcept {
     return held_;
 }
+// These define the Linux runtime's members for the refusing build, so they keep the interface's signatures though
+// none reads the object (clang-tidy since this file builds on Linux too, brief M5-K5c).
+// NOLINTBEGIN(readability-convert-member-functions-to-static)
 const std::filesystem::path& RenodeControllerRuntime::session_dir() const noexcept {
     static const std::filesystem::path none;
     return none;
@@ -109,5 +112,6 @@ std::string RenodeControllerRuntime::log_tail() const {
 void RenodeControllerRuntime::start_firmware() {
     refuse();
 }
+// NOLINTEND(readability-convert-member-functions-to-static)
 
 }  // namespace mechsim::controller

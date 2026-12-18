@@ -28,10 +28,11 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   its `controller_mode` switched, timed runs that must have an archive recording the mode asked for
   (`check_archive_mode`) and, emulated, exactly one new Renode session of the
   process (`<pid>-<n>`) with a non-empty `renode.log`, native none (`check_runtime_sessions`); an emulated run's
-  `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`), its `summary()` the share of the H7 board
-  layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`); `tick_budget_cycles` is 80 % of it (5120 at 1 kHz,
-  FW-035), a failure over it in CTL-015's G1 to G4 and in G12 emulated (`acceptance/test_ctl_stubs.py`, marker
-  `renode`, which also requires G12 to reach its end time). `mode_text` and `mode_case` require the mode line once and
+  `TimedRun.worst` is the session's `worst-tick.txt` (`read_worst_tick`; absent only after a failed write, named),
+  its `summary()` the share of the H7 board layer's tick bound (`tick_bound_cycles`, from `board_blocks.h`) with each
+  period as a `run_for` count, not seconds; `tick_budget_cycles` is 80 % of it (5120 at 1 kHz, FW-035, FW-070), a
+  failure over it in CTL-015's G1 to G4, in G12 emulated (`acceptance/test_ctl_stubs.py`) and in the arm's A3 run in
+  both modes (`acceptance/test_arm_stubs.py`), marker `renode`, each required to reach its end time. `mode_text` and `mode_case` require the mode line once and
   accept a case with no baseline line or the one baseline. The invariant tier reads the `renode` markers of the cases
   the job names from their sources (`pytest_marks` in `invariant/test_inv_stubs.py`), importing no acceptance module.
 - CTL-010's native half is static (`unit/test_ctl_stubs.py`): the board header's identifiers used as functions equal
