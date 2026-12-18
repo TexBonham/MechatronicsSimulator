@@ -15,7 +15,7 @@ cut from `round/07-milestone-4` at 30bddfa instead of waiting for PR #9 (the sam
 main is merged into it once the owner merges #9, before landing 1. Wave 1 dispatched: A0 (`m5-a0.md`, arm study,
 read-only), C1 (`m5-c1.md`, `wip/08-c1`), K5 (`m5-k5.md`, `wip/08-k5`). K5's brief holds four items; the K4d and R3
 low items of the carry list go to K5b (later, same files as K5). A0 done (`report-a0.md`, 223K, 56 calls): a
-library gap, so A1 waits on the owner. No shipped part drives a revolute joint from data: a stepper shaft on the
+library gap; the owner chose G1 on 2026-12-18 (round 8 ruling 1), G1 dispatched (`m5-g1.md`, `wip/08-g1`), A1 after it. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -365,6 +365,21 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Round 8 rulings (owner where marked; coordinator defaults for the owner's confirmation at the gate)
+
+1. (Owner, 2026-12-18) The arm's library gap is closed by G1 (`m5-g1.md`): a generic `gear_pair` transmission onto
+   the engine's existing gear, and an angle position for a limit switch on a revolute joint. Criterion 5 then reads
+   "the library plus one generic part the second design showed missing"; ACC-044's text unchanged.
+2. The elbow carries a second shipped brake (data only), so the forearm holds on power loss.
+3. Rated load 0.5 kg (design load 0.575 kg); the shoulder brake's margin 1.74 accepted against the 1.5 minimum.
+4. The overload case: a 2.5 kg payload, the firmware detecting the stall from the encoders (no new sensor).
+5. The gear part's values are placeholders, marked as such (20:1, 0.90, 2000 N m/rad, no backlash).
+6. The arm's design status is draft while placeholders remain, as the gantry's.
+7. A0's motion defaults: 0.4 rad/s cruise, 1 rad/s^2, both joints moved together, one elbow-up solution, a joint-angle
+   command for the extended pose.
+8. The driver current: the arm inherits the gantry's generic driver (at most 2 A against the NEMA 23's 2.8 A),
+   flagged as an open item, as on the gantry.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
