@@ -91,6 +91,26 @@ jobs:
       - name: Browser tests
         run: MECHSIM_REQUIRE_BROWSER=1 uv run pytest tests/acceptance/test_web_client_browser.py -q
 
+  python-cad:
+    # The STEP extra mechsim[cad] (DES-017 to DES-023, FAC-023, brief M5-C1): installed here only (about 390 MB), the
+    # tests marked cad run here only, and MECHSIM_REQUIRE_CAD=1 turns a STEP test's skip into a failure. The other jobs
+    # install no extra and those tests skip naming mechsim[cad].
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install C++ toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++
+      - name: Sync environment with the STEP extra
+        run: uv sync --locked --extra cad
+      - name: STEP tests (marker cad)
+        run: MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rs
+
   python-windows:
     runs-on: windows-2022
     timeout-minutes: 120

@@ -3077,12 +3077,28 @@
     },
     "StepGeometry": {
       "additionalProperties": false,
-      "description": "A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.",
+      "description": "A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.\n\nThe import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the\nbody's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and\n`threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the\nDES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which\nthe build checks (coordinator ruling 11).",
       "properties": {
         "file": {
           "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
           "title": "File",
           "type": "string"
+        },
+        "file_units": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "File Units",
+          "type": "array"
+        },
+        "hulls": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+            "type": "string"
+          },
+          "title": "Hulls",
+          "type": "array"
         },
         "kind": {
           "const": "step",
@@ -3101,6 +3117,52 @@
             }
           ],
           "title": "Mass Check Tolerance"
+        },
+        "needs_mesh_contact": {
+          "default": false,
+          "title": "Needs Mesh Contact",
+          "type": "boolean"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 4294967296,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seed"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sha256"
+        },
+        "threshold": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 1.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Threshold"
         }
       },
       "required": [

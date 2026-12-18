@@ -16,6 +16,13 @@ dependencies = [
     "websockets>=13",
 ]
 
+# STEP import (DES-017 to DES-020, DES-022, DES-023); report T's pins. `uv sync` installs neither (about 390 MB).
+[project.optional-dependencies]
+cad = [
+    "cadquery-ocp-novtk==8.0.1.*",
+    "coacd==1.0.14",
+]
+
 [project.scripts]
 mechsim = "mechsim.cli:main_exit"
 
@@ -78,6 +85,12 @@ modules = ["check_imports", "traceability"]
 mypy_path = "tools"
 warn_unreachable = true
 
+# The STEP extra (mechsim[cad]) is typed as Any whether installed or not, so mypy gives one answer with and without it.
+[[tool.mypy.overrides]]
+module = ["OCP", "OCP.*", "coacd"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["tools"]
@@ -89,5 +102,6 @@ markers = [
     "req(id): cites the spec requirement this test verifies, e.g. ENG-001",
     "long_run: a whole native gantry run the fast tier does not need (the acceptance checks of G2 to G16), sweeps, the batch, PHY-023 (re-runs the reference tier, 191 s); CI runs these in one Linux job only (3705 s measured 2026-11-14 before PHY-023 joined, about 3900 s with it; the rest of the suite 1328 s measured 2026-11-14, brief M3-X2e)",
     "browser: drives the browser client in a real Chromium against a served process (brief M4-W); skips without a browser unless MECHSIM_REQUIRE_BROWSER=1; MECHSIM_CHROMIUM names the executable",
+    "cad: needs the optional extra mechsim[cad] (STEP import, DES-017 to DES-023, FAC-023); skips naming the extra when it is absent unless MECHSIM_REQUIRE_CAD=1, which turns the skip into a failure (CI job python-cad)",
     "renode: runs the controller emulated on the pinned Renode (ADR 0019; brief M4-R2d); skips with one reason unless MECHSIM_RENODE_PATH names the release, and MECHSIM_REQUIRE_RENODE=1 turns that skip into a failure; needs the stm32h7 preset's toolchain (arm-none-eabi-gcc)",
 ]

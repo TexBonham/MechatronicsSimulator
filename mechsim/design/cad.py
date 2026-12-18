@@ -1,7 +1,7 @@
 """CAD import interface (DES-017 to DES-024): STEP and URDF importers, their result types, and the mass cross-check.
 
-The STEP interface waits on its implementation (Open CASCADE, CoACD); the URDF importer is `mechsim.design.urdf`. The
-mass cross-check arithmetic is complete: declared values from Fusion or URDF are the design's values, the recomputed
+The STEP importer is `mechsim.design.step` (the optional extra `mechsim[cad]`); the URDF importer is
+`mechsim.design.urdf`. The mass cross-check: declared values from Fusion or URDF are the design's values, the recomputed
 values from STEP are compared with them (decisions log row 22).
 """
 
@@ -48,15 +48,29 @@ class MassPropertiesSI(_Result):
 
 
 class ConvexHull(_Result):
+    """A convex hull in the body frame, metres; `faces` index `vertices` (empty when only the points are known)."""
+
     vertices: list[Vector3] = Field(min_length=4)
+    faces: list[tuple[int, int, int]] = Field(default_factory=list)
 
 
 class StepImportResult(_Result):
+    """One body read from a STEP file (DES-017 to DES-020): the solids' volume and mass properties, the convex hulls
+    and the DES-020 flag; the file's own length units, the decomposition's threshold and seed and the reader's
+    messages are kept for the record (invariant 3, DES-019)."""
+
     body: Name
     volume: float = Field(gt=0.0)
     mass_properties: MassPropertiesSI
     hulls: list[ConvexHull]
     needs_mesh_contact: bool = Field(description="True when the shape needs true mesh contact, outside v1 (DES-020)")
+    hull_volume: float = Field(default=0.0, ge=0.0, description="sum of the hull volumes, m**3")
+    body_size: float = Field(default=0.0, ge=0.0, description="largest edge of the solids' bounding box, m")
+    solids: int = Field(default=1, ge=1)
+    file_units: list[str] = Field(default_factory=list, description="the length unit names the file declares")
+    threshold: float | None = None
+    seed: int | None = None
+    messages: list[str] = Field(default_factory=list, description="the STEP reader's messages, never printed")
 
 
 class UrdfShape(_Result):
