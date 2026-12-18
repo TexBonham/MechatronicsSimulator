@@ -83,7 +83,14 @@ shaft load while lifting about tau / n, not tau / (n eta)). Review (Fable) and a
 ADR 0020 proposed, Decisions log rows 56 and 57, ACC-037's row says the test adds the tier's 0.1 % to the case's 2 %);
 lands with the next landing. For the gate: ACC-037's row tolerance cell (acc.md line 70) reads garbled; the hull files
 and the flag are trusted at build (a per-hull hash would close it); the root and docs `CLAUDE.md` Decisions row counts
-(now 1 to 57) at the close. No shipped part drives a revolute joint from data: a stepper shaft on the
+(now 1 to 57) at the close. A2 review (Fable, 200K): accept with fixes; F1 the payload's offset missing from
+the oracles (ruling 14), F2 the stall reference test too loose, F3 two row clauses without a criterion (ACC-053's
+deceleration stop, ACC-051's engagement), F4 the emulated failure's likely cause is data: the H7 board layer maps
+channel i to pin i, the arm's pins have gaps (heartbeat on PJ4 not PJ6, E-stop read on PF2 not PF6); passed to K5c
+(dispatched, `m5-k5c.md`, `wip/08-k5c` from landing 4); the general defect (generator and board layer agree only for
+contiguous pins, unchecked) is simulator code, carried. Confirmed for E17b: the static start's residual scale on an
+exact equilibrium (`static_start.cpp:527-539`); carried: a payload attached at t = 0 refusing a mass change
+(`core_driver.py:977-985`). Audit (Sonnet, 37K): no finding. A2b (fresh, `m5-a2b.md`) takes F1 to F3, F6, F7. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -471,6 +478,10 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     malformed lines on a solve tick counted 5241 instructions against 5120; the worst valid input at 115200 baud 4774).
     ACC-051's drop is measured from the pre-loss pose (the static sag is not a drop): from the reference pose the same
     run peaks at about 10.5 mm and would fail; for the owner.
+14. The stepper's stall is judged as built: the drive torque read back against the part's pull-out curve, with no
+    separate viscous subtraction (the catalog curve taken as net; SIG-033 the owner's to revisit). The arm's oracles
+    carry the case payload's offset (the box's centre 0.0773 m from the wrist, BLD-036), which A0's and A1's forms
+    omitted (zero at the extended pose); A2's "the engine drops eta" diagnosis was wrong (the A2 review).
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 

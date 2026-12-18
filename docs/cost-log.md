@@ -51,3 +51,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-D1 ADR 0020, Decisions log rows 56 and 57, `wip/08-d1` 86a1dc3 | general-purpose (Opus) | 175K | 36 calls |
 | 2026-12-18 | Audit of M5-A2 | invariant-auditor (Sonnet) | 37K | 4 calls |
 | 2026-12-18 | Brief `m5-k5c.md` | inline | ~12K | ~5 calls |
+| 2026-12-18 | Review of M5-A2, `review-m5-a2.md` | general-purpose (Fable) | 200K | 38 calls |
+| 2026-12-18 | Brief `m5-a2b.md`, ruling 14, F4 to K5c | inline | ~15K | ~5 calls |
