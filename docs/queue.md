@@ -53,7 +53,12 @@ from an active switch takes a wrong origin silently (57 mm low, no fault), F2 th
 command tick likely about 7000 cycles against 5120, F4 ACC-050's window fitted (derived: 10.5 s after arrival), F5 the
 power-loss drop 9.8 mm against 1 cm; audit (Sonnet, 32K): the stale matrix only. A1b (fresh, `m5-a1b.md`, ruling 12)
 takes them; A2 after A1b. Landing 2's Windows job failed on two STEP test fixtures written in text mode (CRLF); fixed
-on the landing (45c1762: bytes), CI rerunning. No shipped part drives a revolute joint from data: a stepper shaft on the
+on the landing (45c1762: bytes), CI rerunning. K5b done (173K, 52 calls; 416e32e): the eleven review findings; G1 to G4
+and G12 assert the tick budget (worst 2233, 2990, 4099, 2989, 4400 of 5120); two ADR 0019 sentences proposed (a held
+read available, a write why `bus_stuck` stays refused). Re-review (Fable, fresh, 119K): accept; four low notes to K5c
+(the header check's false alarms on parenthesised macros and `defined(`, backslash-newlines; more shim forms; a
+history phrase in `tests/CLAUDE.md`; G12's end time equal to its max duration). Landing 3 (`wip/08-land3` = landing 2
++ K5, eee617c; INV-020's row merged from C1's and K5's edits; `tests/CLAUDE.md` merged): local checks running. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
