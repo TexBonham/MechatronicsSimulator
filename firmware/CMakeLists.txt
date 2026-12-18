@@ -71,6 +71,7 @@ mechsim_fw_add_app(mechsim_fw_app)
 
 set(MECHSIM_FW_GANTRY_SOURCES ${MECHSIM_FW_APP_ROOT}/gantry/gantry.c ${MECHSIM_FW_APP_ROOT}/gantry/imu.c)
 mechsim_fw_add_app(mechsim_fw_gantry ${MECHSIM_FW_GANTRY_SOURCES})
+mechsim_fw_add_app(mechsim_fw_arm ${MECHSIM_FW_APP_ROOT}/arm/arm.c)
 
 # The emulated runtime's pin map probe (core/controller/renode/tests): inputs mapped to outputs, no design. Target
 # images only: it faults on purpose with an undefined instruction, which a host compiler (MSVC) need not accept.
