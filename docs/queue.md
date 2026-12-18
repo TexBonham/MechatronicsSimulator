@@ -154,7 +154,10 @@ the Windows digest varies by runner (ruling 16); E17d's writer resumed to make I
 (`wip/08-land8` = landing 7 + E17b + E17's ruling 16 change 2c049ba, 5e3b829) pushed, CI running; it supersedes
 landing 7 (never merged on its own). After it: the gate (briefs drafted in `docs/briefs/round-08/`). Landing 8's CI failed on
 a G1 unit test still expecting the half-turn refusal E17b lifted (converted on the landing, 195817d) and on INV-022's
-Linux G1 digest (a re-run passed: runner-dependent; ruling 17, 6869547); CI rerunning on 6869547. No shipped part drives a revolute joint from data: a stepper shaft on the
+Linux G1 digest (a re-run passed: runner-dependent; ruling 17, 6869547); CI rerunning on 6869547. Landing 8 green on every job
+at 6869547 (cpp 50291813143, python 50291813142, emulated 50291813186, firmware 50291813188; the Windows digest under the
+pin: G1 6e8f891a...0c08, P1 854b0047...242c, printed, not stored) and merged as 090019d: every round 8 brief is on the
+round branch. Next: the milestone 5 gate (reference validator, Opus audit, Fable gate review) at 090019d. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's

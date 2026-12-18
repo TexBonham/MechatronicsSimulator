@@ -1,8 +1,8 @@
 # Gate: invariant audit (round 8, milestone 5, Opus per W-01)
 
 Agent: invariant-auditor, model Opus (the gate overrides the frontmatter). Read-only; call cap 20. Worktree
-`/home/user/MechatronicsSimulator-08-coord` on `round/08-milestone-5` at the gate head `<HEAD>`; the diff is the whole
-round, `git diff ef217e1 <HEAD>` (ef217e1 is main after PR #9, round 7's merge; round 8 was cut from its parent 30bddfa).
+`/home/user/MechatronicsSimulator-08-coord` on `round/08-milestone-5` at the gate head `090019d` (code of 6869547); the diff is the whole
+round, `git diff ef217e1 090019d` (ef217e1 is main after PR #9, round 7's merge; round 8 was cut from its parent 30bddfa).
 Use `git diff --stat` and read by area; do not read the whole diff.
 
 Audit against the nine invariants and R-18, with emphasis on what round 8 added:

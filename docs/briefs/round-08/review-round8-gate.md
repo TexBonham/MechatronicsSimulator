@@ -1,7 +1,7 @@
 # Gate review: round 8 (milestone 5; the milestone 5 gate)
 
 Reviewer: Fable (general-purpose), fresh. Read-only; call cap 45. Worktree `/home/user/MechatronicsSimulator-08-coord`
-on `round/08-milestone-5` at the gate head `<HEAD>`. This is the round and milestone gate, not a diff review: the stage
+on `round/08-milestone-5` at the gate head `090019d` (code of 6869547). This is the round and milestone gate, not a diff review: the stage
 reviews of record are in scratch (`/home/user/scratch-08-*-review*/`) and summarised in `docs/queue.md`'s current
 checkpoint; the cost log's rows are in `docs/cost-log.md`; the reference-validator's report and the Opus invariant audit
 are given to you in the prompt. Read `docs/briefs/round-08/plan.md` (scope by requirement ID, briefs, waves, decisions

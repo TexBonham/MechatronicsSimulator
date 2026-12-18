@@ -1,7 +1,7 @@
 # Gate: reference tier (round 8, milestone 5)
 
 Agent: reference-validator (Sonnet). Read-only; call cap 20. W-09: the reference tier is not re-run in the cloud
-container; you read CI's output on the round branch's gate head `<HEAD>` (the coordinator gives the hash and the workflow
+container; you read CI's output on the round branch's gate head `090019d` (code of 6869547) (the coordinator gives the hash and the workflow
 run ids in the prompt). Read the specs and tests from `/home/user/MechatronicsSimulator-08-coord` (the round branch;
 build nothing). Scratch `/home/user/scratch-08-gate/` (create it; save logs there and grep; never print a whole log).
 
