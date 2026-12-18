@@ -33,3 +33,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Review of M5-K5, `review-m5-k5.md` | general-purpose (Fable) | 178K | 32 calls |
 | 2026-12-18 | Audit of M5-K5 | invariant-auditor (Sonnet) | 40K | 6 calls |
 | 2026-12-18 | Brief `m5-k5b.md`, E17 dispatch | inline | ~15K | ~6 calls |
+| 2026-12-18 | M5-A1 the arm's design and firmware, `wip/08-a1` eca656c | firmware-builder (Opus) | 374K | 99 calls |
