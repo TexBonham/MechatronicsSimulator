@@ -1,5 +1,9 @@
 # core/signals: history
 
+## 2026-12-18: round 8 close sweep (wip/08-sweep)
+
+- Heading 'Milestone 2 built-ins' renamed 'Built-in types'. Table and rules unchanged.
+
 ## Round 6 close (2026-12-10)
 
 - Moved from `CLAUDE.md`: brief M2-C2 reference (provenance only).
