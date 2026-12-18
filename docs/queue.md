@@ -58,7 +58,14 @@ and G12 assert the tick budget (worst 2233, 2990, 4099, 2989, 4400 of 5120); two
 read available, a write why `bus_stuck` stays refused). Re-review (Fable, fresh, 119K): accept; four low notes to K5c
 (the header check's false alarms on parenthesised macros and `defined(`, backslash-newlines; more shim forms; a
 history phrase in `tests/CLAUDE.md`; G12's end time equal to its max duration). Landing 3 (`wip/08-land3` = landing 2
-+ K5, eee617c; INV-020's row merged from C1's and K5's edits; `tests/CLAUDE.md` merged): local checks running. No shipped part drives a revolute joint from data: a stepper shaft on the
++ K5, eee617c; INV-020's row merged from C1's and K5's edits; `tests/CLAUDE.md` merged): local checks green
+(mypy, 343 passed), CI running. A1b done (250K, 47 calls; 0085797): homing backs off an active switch (R7 passes),
+the IK spread over three ticks with a 32-bit CORDIC, ACC-050's window derived (S3 passes on it), the shoulder brake at
+0.6 N m (R6's drop 8.36 mm peak from the pre-loss pose), the IK grid test, `firmware/CLAUDE.md` and `arm.c`'s
+markers. Re-review (Fable, fresh, 157K): accept with one fix, FW-070's counted worst tick (4774, not 4057; the
+one-line-per-tick assumption false at 115200 baud); ruling 13; A1b resumed for both. Landing 4 (`wip/08-land4` =
+landing 3 + A1, 69b0ad5) staged locally, pushed after A1b's last round. A2 dispatched (`m5-a2.md`, `wip/08-a2` cut
+from landing 4). No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
@@ -440,6 +447,11 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
     the part. The driver current (ruling 8) now matters: at the generic driver's 2 A the shoulder pull-out margin
     scales to about 1.39 to 1.44, under 1.5 (the run does not derate, no code reads the driver's current); for the
     owner: a higher-current driver part, a larger shoulder reduction, or the margin accepted as a placeholder.
+13. The arm firmware handles at most one completed operator line per tick (further lines wait in the receive buffer,
+    a full buffer a reported fault), so FW-070's tick budget holds whatever the link delivers (A1b re-review: six
+    malformed lines on a solve tick counted 5241 instructions against 5120; the worst valid input at 115200 baud 4774).
+    ACC-051's drop is measured from the pre-loss pose (the static sag is not a drop): from the reference pose the same
+    run peaks at about 10.5 mm and would fail; for the owner.
 
 ## Milestone 4 gate report (round 7, coordinator, 2026-12-13)
 
