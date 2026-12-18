@@ -151,7 +151,8 @@ Windows) from a build-to-build one (MSVC codegen). Landing 6 green on every job 
 C++ `LastTest.log` artifact; a `-rP` reference step on the Linux python job); fix round on resume (13K; 816d072)
 accepted on the review's text and the invariant tier. Landing 7's `python-windows` re-run on the same commit passed (44a70510...):
 the Windows digest varies by runner (ruling 16); E17d's writer resumed to make INV-022 Linux-only. Landing 8
-(`wip/08-land8` = landing 7 + E17b, 282bf39) staged locally; pushed with the INV-022 change. No shipped part drives a revolute joint from data: a stepper shaft on the
+(`wip/08-land8` = landing 7 + E17b + E17's ruling 16 change 2c049ba, 5e3b829) pushed, CI running; it supersedes
+landing 7 (never merged on its own). After it: the gate (briefs drafted in `docs/briefs/round-08/`). No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's

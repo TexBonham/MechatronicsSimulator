@@ -79,3 +79,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | Review of M5-E17b, `review-m5-e17b.md` | general-purpose (Fable) | 211K | 45 calls |
 | 2026-12-18 | Landing 7 Windows digest diagnosis, three bisect branches | inline | ~20K | ~10 calls |
 | 2026-12-18 | M5-E17b fix round on resume (text, CI prints), `wip/08-e17b` 816d072 | module-writer (Opus) | 13K | 7 calls |
+| 2026-12-18 | M5-E17d ruling 16 change on resume, `wip/08-e17` 2c049ba | module-writer (Opus) | 16K | 11 calls |
+| 2026-12-18 | Windows digest re-run and diagnosis, landing 8 build and push | inline | ~25K | ~12 calls |
