@@ -90,7 +90,12 @@ channel i to pin i, the arm's pins have gaps (heartbeat on PJ4 not PJ6, E-stop r
 (dispatched, `m5-k5c.md`, `wip/08-k5c` from landing 4); the general defect (generator and board layer agree only for
 contiguous pins, unchecked) is simulator code, carried. Confirmed for E17b: the static start's residual scale on an
 exact equilibrium (`static_start.cpp:527-539`); carried: a payload attached at t = 0 refusing a mass change
-(`core_driver.py:977-985`). Audit (Sonnet, 37K): no finding. A2b (fresh, `m5-a2b.md`) takes F1 to F3, F6, F7. No shipped part drives a revolute joint from data: a stepper shaft on the
+(`core_driver.py:977-985`). Audit (Sonnet, 37K): no finding. A2b (fresh, `m5-a2b.md`) takes F1 to F3, F6, F7. E17 done
+(319K, 113 calls; 50275d6): U37 met (the smooth step iterated with Newton's method, a 50-iteration cap ending the run
+by name; E - E_0 at most -4.5e-7 of E_0 at 1 ms; the snatch converging), INV-022's stored default-tier digests
+(Linux-gcc; Windows recorded from CI at landing), the engine's m_eff for the contact line (closed forms to 1e-12).
+Verification incomplete (two tier references at the iteration cap on an intermediate build, not rerun on the final;
+no sanitizer or full Python run; G1's bodies not re-listed): E17c (fresh, `m5-e17c.md`) finishes it before review. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
