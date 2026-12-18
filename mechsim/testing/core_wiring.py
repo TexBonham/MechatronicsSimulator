@@ -1006,6 +1006,13 @@ UNREFUSED_EMULATED_MODES = {
     "i2c_scl",
     "i2c_sda",
 }
+REFUSED_FAULTS = {
+    "bus_stuck": (
+        "a stuck bus cannot be held for a write, since Renode's I2C controller completes a write in one call; a read "
+        "can be held, FW-051"
+    ),
+    "bus_corrupt": "Renode's I2C controller cannot corrupt per transaction",
+}
 
 
 def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
@@ -1030,10 +1037,10 @@ def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> lis
     if len(build.wiring.frame_devices) > 1:
         problems.append(f"emulated mode: {len(build.wiring.frame_devices)} frame channels; the overlay serves one")
     for fault in faults:
-        if fault.kind in ("bus_stuck", "bus_corrupt"):
+        if fault.kind in REFUSED_FAULTS:
             problems.append(
                 f"emulated mode: fault {fault.kind!r} on {fault.target!r} is refused by name (ADR 0019 "
-                "decision 3: Renode's I2C controller cannot hold a stuck bus or corrupt per transaction)"
+                f"decision 3: {REFUSED_FAULTS[fault.kind]})"
             )
     return problems
 

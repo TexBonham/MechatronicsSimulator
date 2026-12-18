@@ -113,7 +113,8 @@ jobs:
       - name: Sync environment
         run: uv sync --locked
       - name: Python Renode tests (marker renode)
-        # CTL-015 (G1 to G4 in both modes), CTL-022 (G1 and G2 emulated twice) and the gantry image's build check;
-        # two workers, one Renode child each; -rsP prints the passed tests' output (the CTL-015 table, the run-twice
-        # lines).
+        # CTL-015 (G1 to G4 in both modes), CTL-022 (G1 and G2 emulated twice), G12 emulated with its tick budget
+        # (FW-035, brief M5-K5) and the gantry image's build check; two workers, one Renode child each; -rsP prints the
+        # passed tests' output (the CTL-015 table with the pin differences, the run-twice lines, G12's worst tick and
+        # swing criteria).
         run: uv run pytest -m renode -n 2 -rsP --durations=0
