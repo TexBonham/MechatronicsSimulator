@@ -20,7 +20,12 @@ library gap; the owner chose G1 on 2026-12-18 (round 8 ruling 1), G1 dispatched 
 the import to a build (ruling 9); audit (Sonnet, 36K): no blocker. C1b (fresh, `m5-c1b.md`) takes the fixes. G1
 stopped at its checkpoint (336K, 117 calls; e9ae0c4: code and rows, no oracle); G1b (fresh, `m5-g1b.md`) writes the
 tests. G1 found two `CoordinateReader` limits in `core/signals` (a joint turned a half turn about a normal axis reads
-nothing; the first sample wraps into (-pi, pi]): carried, G1b records them. No shipped part drives a revolute joint from data: a stepper shaft on the
+nothing; the first sample wraps into (-pi, pi]): carried, G1b records them. PR #9 merged to main 2026-12-18 as ef217e1 (merge commit, on the
+owner's go, every CI job green on 30bddfa); main merged into `round/08-milestone-5` as 27ebd13. G1b done (256K, 77
+calls; 3689d2f): every oracle within its closed form, full suite green; review (Fable) running, audit (Sonnet, 36K):
+no finding. C1b done (260K, 76 calls; c26d2e0): the three partly unreadable files refused, hulls read from the
+entry's files without the extra, the L-section at rest on its hulls at 1e-3; fresh re-review running. ID clash to
+resolve at landing: G1 and C1b each added a BLD-044. No shipped part drives a revolute joint from data: a stepper shaft on the
 joint is refused (0 transmissions on the shaft, `core_wiring.py:539`), a belt or screw must drive a prismatic joint
 (`neutral.py:640`), `gear_pair` is no catalog type and the builder turns every non-belt transmission into a lead
 screw (`builder/physics.py:844`); a closed linkage is a joint cycle, refused. Second gap: a limit switch's
