@@ -72,3 +72,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-18 | M5-E17d E17 review fixes, `wip/08-e17` 09ed769 | module-writer (Opus) | 218K | 68 calls |
 | 2026-12-18 | Landing 7 (E17) build and push, re-review brief | inline | ~15K | ~6 calls |
 | 2026-12-18 | Re-review of M5-E17d, `rereview-m5-e17d.md` | general-purpose (Fable) | 118K | 15 calls |
+| 2026-12-18 | M5-E17b static start, reader, reference gaps, `wip/08-e17b` f8f3935, 4afcab0 | module-writer (Opus) | 348K | 103 calls |
+| 2026-12-18 | Gate briefs, landing 5 merge, E17b review brief | inline | ~25K | ~8 calls |
