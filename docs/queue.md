@@ -1152,8 +1152,8 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 1. The owner: the milestone 5 gate confirmations ("Milestone 5 gate report" above; planned defaults apply until ruled)
    and the milestone 4 list still owed. PR #10 merged to main as 7bf7930.
-2. After the PR: the next milestone's plan (none is written in the requirements' milestone plan past milestone 5; the
-   owner sets it), from the carry list above and `docs/milestones.md` "After milestone 5".
+2. Milestone 6 (round 9): the plan `docs/briefs/round-09/plan.md`, a draft for the owner's sign-off (2026-12-19,
+   default theme: hardening, milestone 5's carry); dispatch only on the owner's explicit go.
 3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
