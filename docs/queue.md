@@ -70,6 +70,7 @@ re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D
 digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
 round 8. Stored once seen on two CPU types; the job's warning now names the CPU. Third run (1c0bb95, python-windows green): the
 same two values on Intel family 6 model 207.
+Fourth to sixth: the same, and on AMD family 25 model 17 (16c7adc), the second CPU type: D2 stores both.
 Landing 2 (S1, H1; fb3269d) green on all four workflows and merged into the round branch (8ee843d).
 F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
 0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
@@ -93,7 +94,22 @@ batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close
 blocker, 1 major, 3 minor. Major: the archive's integrity text carries numbers from numpy's `@` and `pinv` (the bearing
 check), which INV-023's test does not see; measured by the coordinator on G1, G3, G15 and A3, whole archives
 byte-identical under Haswell and Prescott, so an exposure and not a shipped difference. All four to D2 (`m6-d2.md`,
-`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. For the owner at the gate: every
+`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. D2 done (177K, 54 calls; ae451ec): the
+bearing check, node angles, gravity norms and the tier's mode numbers off numpy's kernels, INV-023's test now on whole
+archive bytes, a brake line after a payload's mass change, a chain with no bending mode a named build failure, the
+Windows digests stored; G1, P1, G15 and A3 byte-identical before and after. Review (Fable, `review-m6-d2.md`) running;
+on landing 6 (`wip/09-land6` 5fe976b, on landing 5), pushed, CI running; locally lint clean, 958 passed. All 16 gantry
+cases rerun on it against the new baseline, as D2 did not compare with it. Review: accept with fixes (179K), no algorithm
+defect. F1: INV-023's test hashes the archive only, and the bearing rows are in the files beside it (the archive has the
+members table and the notes), so it never saw the numbers D2 moved: the fix round hashes those files too. F2 a neutral
+chain headline, F3 `tier_mode` refuses a non-finite input, F4 every mass change listed. F5 ruled by the coordinator:
+G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round done (baed720, 55K, 10
+calls; diff read by the coordinator), merged on landing 6 (b953968), pushed, CI running; the Fable gate review runs beside it
+on that head, in `MechatronicsSimulator-09-f1`. Landing 6's first head passed `python-windows` with its digests required.
+D2 against the baseline (coordinator, all 16 gantry cases, 19 runs): 99 entries, no status, value or time moved; 6878
+archived datasets and attributes equal but `repository_commit`, which is why every archive digest moves with every
+commit (said in the gantry README). Beside the archives: 2244 integrity
+numbers moved, at most 1.1e-13 relative, the four G1 times, no text. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
@@ -101,6 +117,13 @@ criterion passes, measured values move by at most 3.5e-8 m. **For the owner:** (
 G2 to G4, CTL-015's pin half becomes plain equality with no tick allowance, three baseline entries rewritten; (B) the
 cases stay and the comparison goes per segment; (C) the tolerance stays not set. **Ruled A by the owner 2026-12-22**
 ("Yes"), superseding decision 4's one-tick shift; applied on landing 5 (`wip/09-land5`), judged by the gate review.
+By the coordinator, in `MechatronicsSimulator-09-f1`: the three cases, the comparison and the converted stub, CTL-015's
+row and tolerance, ADR 0019's open item, the README. Checked on Renode: G1 to G4, 26 of 26 pins equal row for row, every
+criterion passing in both modes. The gantry baseline regenerated whole (99 entries, no status moved, G2 to G4 by at most
+3.5e-8 m and 10 ms, three others by under 2e-7 relative from D1's solver). Pushed as 981248f with two unit tests still
+red (they assumed G3's old time), fixed with a third in 05af801; CI running. D2 joins it.
+Carry: `mechsim suite --write-baseline` on an invalid suite file ends in a `ScoringError` traceback, not the file's error.
+`home` inside the hold stays covered by CTL-029's own Renode test, which sends it there.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
