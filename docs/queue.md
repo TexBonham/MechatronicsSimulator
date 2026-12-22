@@ -45,7 +45,10 @@ D1 done (285K, 88 calls; 8e03404, 6963873): the lumped chain's four solves were 
 run in `core/structure` (new binding), INV-023 new (one digest under every OpenBLAS kernel and numpy feature set, four on
 the old code), the CI pin dropped, G1's Linux digest now 3443ae46...f7f4. Open: debug-sanitize (CI), the Windows digest,
 and glibc's own FMA variants, which still move A3's digest on a CPU without FMA or AVX2 (for the owner: Decisions row
-55). Review (Fable, `review-m6-d1.md`) and audit (Sonnet) running.
+55). Audit (Sonnet, 47K): no invariant finding, the root suite row stale. Review (Fable, `review-m6-d1.md`) running.
+Landing 3: D1 on landing 2, `wip/09-land3` (fa240cc), with the root row, the layout line and ADR 0017's round 9
+amendment (proposed, for the owner); pushed before the review for the sanitizer build and the Windows digest, merged
+only after both the review and CI.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
