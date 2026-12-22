@@ -646,8 +646,8 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 Fable gate review at b953968 (`docs/briefs/round-09/review-round9-gate.md`): **pass with owner confirmations**, no code
 defect. Its fixes are at 8614787; CI on 8614787: @@CI@@. Reference tier (reference-validator, on the code of 16c7adc): no
 miss, 0 failed; C++ 881 of 881 on g++ and clang under the sanitizers and release, 846 of 846 on Windows; Python fast tier
-6057 passed, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python; g++ and clang print the same values in all but one
-C++ test (`report-r1.md`). Opus invariant audit of the round: every invariant holds, 1 major and 3 minor findings, all
+6057 passed, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python; g++ and clang print the same
+values but for one round-off difference (`report-r1.md`). Opus invariant audit of the round: every invariant holds, 1 major and 3 minor findings, all
 fixed by M6-D2 (review: accept with fixes; fixed).
 
 The claim, as shown and no further:
@@ -670,7 +670,8 @@ ADR 0020).
 Scope: every row of the plan's table done (determinism, chip as data, STEP hulls, the runner's mass change, the arm
 firmware's lows and FW-070, the reference evidence). Carry: `docs/milestones.md`, "After milestone 6".
 
-Cost: @@COST@@
+Cost: about 3.8M over 31 rows, the close included (one fix round's tokens not known), against the plan's 2.8M to 6M,
+central 3.6M: 1.1 times the central. Unplanned: M6-D2 with its review (411K), from the gate audit.
 
 ### Owner confirmations for the milestone 6 gate (planned defaults apply until ruled)
 
