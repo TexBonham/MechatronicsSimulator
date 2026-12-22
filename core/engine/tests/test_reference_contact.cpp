@@ -405,8 +405,11 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const double off_com = free_provider.effective_mass(free_q, 0, offset);
     const double inertia_c = 0.4 * m * radius * radius;
     const double off_target = 1.0 / ((1.0 / m) + (offset.squaredNorm() / inertia_c));
-    std::printf("m_eff free body: at the com %.15g kg (target %.15g), 0.1 m off %.15g kg (target %.15g)\n", at_com, m,
-                off_com, off_target);
+    std::printf("PHY-039 m_eff free body at the com: measured %.15g kg, closed form m %.15g kg, bound %.3e kg\n", at_com,
+                m, 1e-12 * m);
+    std::printf("PHY-039 m_eff free body 0.1 m off the com: measured %.15g kg, closed form 1 / (1 / m + r^2 / I_c) %.15g "
+                "kg, bound %.3e kg\n",
+                off_com, off_target, 1e-12 * off_target);
     CHECK(std::abs(at_com - m) <= 1e-12 * m);
     CHECK(std::abs(off_com - off_target) <= 1e-12 * off_target);
 
@@ -425,7 +428,8 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const MultibodyProvider pendulum_provider(pendulum);
     const double tangent = pendulum_provider.effective_mass(pendulum_provider.neutral_positions(), 0, arm.com);
     const double tangent_target = (bob_inertia + (bob * length * length)) / (length * length);
-    std::printf("m_eff pendulum bob: %.15g kg (target I_pivot / L^2 %.15g)\n", tangent, tangent_target);
+    std::printf("PHY-039 m_eff pendulum bob: measured %.15g kg, closed form I_pivot / L^2 %.15g kg, bound %.3e kg\n",
+                tangent, tangent_target, 1e-12 * tangent_target);
     CHECK(std::abs(tangent - tangent_target) <= 1e-12 * tangent_target);
 
     const double carriage_mass = 1.2;
@@ -455,8 +459,10 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const double reflected = belt_provider.effective_mass(belt_q, 1, Eigen::Vector3d::Zero());
     const double reflected_target = carriage_mass + (shaft_inertia / (pulley * pulley));
     const double on_axis = belt_provider.effective_mass(belt_q, 0, Eigen::Vector3d::Zero());
-    std::printf("m_eff belt-driven carriage: %.15g kg (target m + J / r^2 %.15g; own mass %.15g); shaft axis %g\n",
-                reflected, reflected_target, carriage_mass, on_axis);
+    std::printf("PHY-039 m_eff belt-driven carriage: measured %.15g kg, closed form m + J / r^2 %.15g kg (own mass %.15g "
+                "kg), bound %.3e kg\n",
+                reflected, reflected_target, carriage_mass, 1e-12 * reflected_target);
+    std::printf("PHY-039 m_eff shaft axis: measured %g kg, closed form infinite, bound exact\n", on_axis);
     CHECK(std::abs(reflected - reflected_target) <= 1e-12 * reflected_target);
     CHECK(std::isinf(on_axis));
 
@@ -464,6 +470,9 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     unheld.transmissions.clear();
     const MultibodyProvider unheld_provider(unheld);
     const double own = unheld_provider.effective_mass(unheld_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
+    std::printf("PHY-039 m_eff carriage with the transmission removed: measured %.15g kg, closed form m %.15g kg, bound "
+                "%.3e kg\n",
+                own, carriage_mass, 1e-12 * carriage_mass);
     CHECK(std::abs(own - carriage_mass) <= 1e-12 * carriage_mass);
     CHECK_THROWS_AS(belt_provider.effective_mass(belt_q, 2, Eigen::Vector3d::Zero()), InvalidModelError);
     CHECK_THROWS_AS(belt_provider.effective_mass(Eigen::VectorXd::Zero(1), 1, Eigen::Vector3d::Zero()),
@@ -521,8 +530,8 @@ TEST_CASE("effective mass: a non-finite matrix is an error and a held point's ro
                 const MultibodyProvider held_provider(belts);
                 const double held =
                     held_provider.effective_mass(held_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
-                std::printf("m_eff carriage (%g kg) held by belts %g and %g to a shaft of %g kg m^2: %g kg (exact: "
-                            "infinite)\n",
+                std::printf("PHY-039 m_eff carriage (%g kg) held by belts %g and %g to a shaft of %g kg m^2: measured %g kg, "
+                            "closed form infinite, bound exact\n",
                             mass, pair[0], pair[1], inertia, held);
                 CAPTURE(pair[0], pair[1], inertia, mass, held);
                 CHECK(std::isinf(held));
