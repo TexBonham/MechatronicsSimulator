@@ -264,3 +264,27 @@ TEST_CASE("constrained: mismatched sizes, no angle and a mass that is not positi
     CHECK_THROWS_AS(constrained_lowest_eigenvalue(beam.stiffness, beam.mass, MatrixXd::Ones(4, 4)),
                     std::invalid_argument);
 }
+
+// Householder QR without pivoting spans C's null space only for independent rows: rows [a, 2a] would leave a basis of
+// the wrong size and a wrong deflection, and more rows than angles are always dependent, so both are refused.
+TEST_CASE("constrained: linearly dependent constraint rows are refused", "[BLD-019]") {
+    const Chain beam = chain(false, 4, 1.0, FarEnd::Roller, 1.0, 1.0);
+    MatrixXd doubled(2, 4);
+    doubled.row(0) = beam.constraints.row(0);
+    doubled.row(1) = 2.0 * beam.constraints.row(0);
+    CHECK_THROWS_AS(constrained_deflection(beam.stiffness, doubled, beam.influence(0.5), 1.0), std::invalid_argument);
+    CHECK_THROWS_AS(constrained_lowest_eigenvalue(beam.stiffness, beam.mass, doubled), std::invalid_argument);
+    const Chain two = chain(false, 2, 1.0, FarEnd::Roller, 1.0, 1.0);
+    MatrixXd square(2, 2);
+    square.row(0) = two.constraints.row(0);
+    square.row(1) = 2.0 * two.constraints.row(0);
+    CHECK_THROWS_AS(constrained_deflection(two.stiffness, square, two.influence(0.5), 1.0), std::invalid_argument);
+    MatrixXd tall = MatrixXd::Ones(3, 2);
+    tall.row(0) = two.constraints.row(0);
+    CHECK_THROWS_AS(constrained_deflection(two.stiffness, tall, two.influence(0.5), 1.0), std::invalid_argument);
+    CHECK_THROWS_AS(constrained_deflection(two.stiffness, MatrixXd::Zero(1, 2), two.influence(0.5), 1.0),
+                    std::invalid_argument);
+    const Chain held = chain(false, 2, 1.0, FarEnd::Clamped, 1.0, 1.0);
+    CHECK(constrained_deflection(held.stiffness, held.constraints, held.influence(0.5), 1.0) ==
+          std::optional<double>(0.0));
+}

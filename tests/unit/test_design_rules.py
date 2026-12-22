@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from mechsim.cli import EXIT_ERROR, EXIT_PASS, default_services, main
+from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, default_services, main
 from mechsim.facade.files import design_rule_errors, validate_file
 from mechsim.integrity.config import RULES, parse_config
 from mechsim.integrity.plugin import IntegrityError
@@ -696,3 +696,46 @@ def test_a_failing_rule_ends_run_and_suite_before_the_firmware_build(
         assert case.status == "error"
         assert not case.ran
     assert started == []
+
+
+@pytest.mark.req("INT-038", "BLD-019")
+def test_validate_without_the_compiled_core_reports_the_rules_unchecked() -> None:
+    """With the extension unimportable (`mechsim._core` raises `CoreNotBuiltError`), G1's design rules need a build
+    that solves the gantry's lumped chains in the core: `validate` reports them as not evaluated, naming the build
+    step, and fails, never passing silently and never a traceback. A pendulum case, whose design has no rules, still
+    validates."""
+    import subprocess
+    import sys
+
+    from mechsim.testing.schema import ROOT
+
+    script = """
+import sys
+
+class Block:
+    def find_spec(self, name, path=None, target=None):
+        if name == "mechsim._core_ext":
+            raise ImportError("extension blocked: " + name, name=name)
+        return None
+
+sys.meta_path.insert(0, Block())
+from mechsim.cli import main
+raise SystemExit(main(["validate", *sys.argv[1:]]))
+"""
+    gantry = "test_cases/gantry/G1.yaml"
+    pendulum = "test_cases/pendulum/P1_period.yaml"
+    runs = {
+        case: subprocess.run(
+            [sys.executable, "-c", script, case], cwd=ROOT, capture_output=True, text=True, check=False
+        )
+        for case in (gantry, pendulum)
+    }
+    failed = runs[gantry]
+    text = failed.stdout + failed.stderr
+    assert failed.returncode == EXIT_FAIL, text
+    assert "Traceback" not in text
+    assert f"{gantry}: design rules not evaluated, the compiled core is not built" in text
+    assert "uv sync" in text
+    passed = runs[pendulum]
+    assert passed.returncode == EXIT_PASS, passed.stdout + passed.stderr
+    assert "Traceback" not in passed.stdout + passed.stderr

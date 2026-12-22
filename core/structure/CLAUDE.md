@@ -18,12 +18,18 @@ definite, no allowed angle, or a non-converging iteration.
 ## Conventions
 
 - Determinism (invariant 4): compiled at the baseline instruction set, no runtime dispatch; every product is
-  `lazyProduct` (coefficient-based) and every triangular solve a vector `solve` (one column at a time), because Eigen's blocked
-  kernels size their blocks from cache sizes read from the CPU at run time. Keep both when editing.
+  `lazyProduct` (coefficient-based) and the eigenvalue's triangular solves are vector `solve`s (one column at a
+  time), because Eigen's blocked kernels size their blocks from cache sizes read from the CPU at run time. Eigen's
+  LLT is the one blocked path left: unblocked below size 32, blocked from 32 with those cache-derived block sizes;
+  below 32 allowed angles (hinges less constraint rows; shipped members have at most 17 hinges) nothing reads the
+  cache sizes, from 32 unmeasured (by reading, the arithmetic changes only past a block depth of a few hundred).
+  Keep these when editing; Eigen's cache sizes are not pinned.
+- Constraint rows must be independent (the `matrix_rank` rule on C via `JacobiSVD`); dependent rows throw, since the
+  unpivoted QR would give a wrong basis. The builder's rows (end influence, ones) always are.
 - Binding: `core/bindings/src/bind_structure.cpp`, top-level `mechsim._core_ext.constrained_deflection(stiffness,
   constraints, influence, load)` (None for a mechanism) and `constrained_lowest_eigenvalue(stiffness, mass,
   constraints)`; numpy arrays in, floats out. Top level, not the `engine` submodule, so the builder may import it
   (`tools/check_imports.py`).
 - Tests: `tests/test_constrained.cpp` (`ctest --preset debug -R "^structure\."`), closed forms of the chain as
   `structure.py` assembles it (cantilever, simply supported, clamped-clamped deflections; one- and two-segment
-  frequencies), constraint ordering, the mass-scaling accuracy, refusals.
+  frequencies), constraint ordering, the mass-scaling accuracy, refusals (dependent rows included).
