@@ -68,7 +68,7 @@ from mechsim.library.schema import (
     DataRegister,
     StatusRegister,
 )
-from mechsim.physics.driven import driven_inertia
+from mechsim.physics.driven import driven_inertia, driven_subtree
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
@@ -414,6 +414,10 @@ def driven_per_shaft_radian(transmission: Any) -> float:
     raise WiringError(f"transmission '{transmission.name}': type '{transmission.type}' has no driven ratio")
 
 
+def _child_of(model: PhysicsModel, joint: str) -> Body:
+    return next(body for body in model.bodies if body.joint is not None and body.joint.name == joint)
+
+
 def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace], model: PhysicsModel) -> dict[str, Any]:
     """Brake on its `acts_on` revolute joint (module docstring); any other joint is a build error (ruling 29)."""
     values = instance.parameters
@@ -434,11 +438,9 @@ def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace],
             return params
         if len(driven) > 1:
             raise WiringError(f"brake '{instance.name}': shaft joint '{joint}' drives {len(driven)} transmissions")
-        shaft = next(body for body in model.bodies if body.joint is not None and body.joint.name == joint)
+        shaft = _child_of(model, joint)
         c = driven_per_shaft_radian(driven[0])
-        driven_child = next(
-            body.name for body in model.bodies if body.joint is not None and body.joint.name == driven[0].driven_joint
-        )
+        driven_child = _child_of(model, driven[0].driven_joint).name
         if driven[0].type == "gear_pair":
             params["inverse_inertia"] = 1.0 / (axial_inertia(shaft) + driven_inertia(model, driven_child) * c * c)
             return params
@@ -451,6 +453,48 @@ def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace],
         f"brake '{instance.name}': acts on {place.kind} joint '{joint}'; a brake acts on a revolute (shaft) joint "
         "(ruling 29)"
     )
+
+
+def _with_mass(model: PhysicsModel, name: str, mass: float) -> PhysicsModel:
+    """`model` with the body's mass changed and its inertia in proportion, the engine's payload change (TST-052)."""
+    bodies = []
+    for body in model.bodies:
+        if body.name == name:
+            scale = mass / float(body.mass)
+            terms = {term: float(getattr(body.inertia, term)) * scale for term in type(body.inertia).model_fields}
+            inertia = body.inertia.model_copy(update=terms)
+            bodies.append(body.model_copy(update={"mass": mass, "inertia": inertia}))
+        else:
+            bodies.append(body)
+    return model.model_copy(update={"bodies": tuple(bodies)})
+
+
+def brake_payload_lines(
+    instances: Sequence[InstanceWiring], model: PhysicsModel, payload: str, changes: Sequence[tuple[float, float]]
+) -> tuple[str, ...]:
+    """One line per brake whose inverse inertia, set at wiring, counts the fixed case payload `payload` that the
+    `changes` (time s, mass kg) bring to another mass: the brake keeps the start's value (TST-052, invariant 7)."""
+    start = next(float(body.mass) for body in model.bodies if body.name == payload)
+    changed = [(at, mass) for at, mass in changes if mass != start]
+    places, _ = joint_places(model)
+    lines: list[str] = []
+    for instance in instances:
+        if instance.type != "brake" or len(changed) == 0:
+            continue
+        kept = brake_parameters(instance, places, model).get("inverse_inertia")
+        driven = [item.driven_joint for item in model.transmissions if item.shaft_joint == instance.acts_on]
+        if kept is None or payload not in driven_subtree(model, _child_of(model, driven[0]).name).bodies:
+            continue
+        steps = []
+        for at, mass in changed:
+            now = brake_parameters(instance, places, _with_mass(model, payload, mass))["inverse_inertia"]
+            steps.append(f"{mass:.6g} kg from {at:.6g} s ({now:.6g} 1/(kg m^2))")
+        lines.append(
+            f"brake '{instance.name}': its shaft's inverse inertia stays at {kept:.6g} 1/(kg m^2), counting the fixed "
+            f"payload '{payload}' at its start mass {start:.6g} kg, while the payload changes to {', '.join(steps)}; "
+            f"the brake's holding stiffness stays sized for {start:.6g} kg (TST-052)"
+        )
+    return tuple(lines)
 
 
 def component_parameters(
