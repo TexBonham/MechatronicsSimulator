@@ -65,7 +65,10 @@ prints only; no separate review.
 D1's fix round done (60K, 34 calls; c24bf7a): validate on G1 without the core now ends in a named error, the weld gains
 elementwise (one hash under every kernel, two before), digests unchanged, INV-023 states what is not covered. Narrow
 re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
-(fe002eb), CI running.
+(fe002eb): python-windows failed on one test of the F1 fix (a path written with forward slashes), fixed on
+`wip/09-land4`, which stacks on landing 3 so its sanitizer run finishes; landing 3 is not merged on its own. Windows
+digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
+round 8. Stored once seen on two CPU types; the job's warning now names the CPU.
 F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
 0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
 instruction: a count, not silicon timing), CTL-015 and CTL-022 one log line each. **CTL-015 stopped, for the owner:**
