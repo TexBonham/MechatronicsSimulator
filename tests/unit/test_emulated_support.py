@@ -11,10 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import h5py
 import numpy as np
 import pytest
 
 from mechsim.record import Recorder
+from mechsim.record.layout import PINS
 from mechsim.testing.core_wiring import controller_party
 from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, validate_test_case_file
 from tests.acceptance.emulated_support import (
@@ -394,6 +396,18 @@ def test_the_pins_of_two_archives_are_compared_by_name(tmp_path: Path) -> None:
     assert len(pins) > 0
     assert {pin.shift for pin in pins} == {0}
     assert {pin.off[0] for pin in pins} == {0}
+
+
+@pytest.mark.req("CTL-015")
+def test_two_archives_without_a_recorded_pin_are_refused(tmp_path: Path) -> None:
+    """Equality of no pins would pass CTL-015 without a comparison."""
+    native = _archive(tmp_path / "a.h5", "native")
+    emulated = _archive(tmp_path / "b.h5", "emulated")
+    for path in (native, emulated):
+        with h5py.File(path, "r+") as archive:
+            archive[PINS].attrs["names"] = np.array([], dtype=h5py.string_dtype())
+    with pytest.raises(AssertionError, match="no recorded pin to compare"):
+        pin_agreements(native, emulated)
 
 
 @pytest.mark.req("FW-062")

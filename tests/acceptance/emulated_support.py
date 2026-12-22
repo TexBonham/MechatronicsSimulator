@@ -281,6 +281,7 @@ def pin_agreements(native: Path, emulated: Path) -> list[PinAgreement]:
     """Every recorded pin signal (the archive's pin group) of two archives with the same pins, in record order."""
     with RunArchive(native) as ours, RunArchive(emulated) as theirs:
         assert ours.named(PINS) == theirs.named(PINS)
+        assert len(ours.named(PINS)) > 0, f"no recorded pin to compare in {native}"
         return [
             pin_agreement(
                 signal,
