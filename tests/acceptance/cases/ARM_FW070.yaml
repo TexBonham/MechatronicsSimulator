@@ -1,0 +1,82 @@
+# FW-070's counted worst path driven on the arm (brief M6-F1 item 3): evidence for the tick budget, not acceptance, so it
+# lies outside `test_cases/arm/`, in no suite and no baseline. One operator stream from 1055 ms at the link's 11.52 bytes a
+# tick: short `reset` lines, each refused on its own tick, leave more bytes queued than they take (FW-063), so the
+# range-refused target (0.1, 0) m (r below 0.2047 m, FW-064), the two lines behind it and the whole of the next target
+# are queued when its solve starts. The solve's last stage (FW-065) then refuses the range on the tick the next target's
+# line leaves the queue and is accepted, and the start time puts that tick on the 100-tick status line (FW-063); the
+# `reset` lines behind it keep bytes arriving on that tick. Both joints start just above their switches, so homing ends
+# within 1 s; `home` waits 10 ms, past the emulated startup hold (CTL-029), so both modes run it on the same ticks.
+id: ARM_FW070
+title: A range-refused target and a new target in one status tick (FW-070)
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 3
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: -2.3 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 10 ms
+    message: home
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: target
+    payload:
+      x: 10 cm
+      y: 0 cm
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: home
+  - at: 1055 ms
+    message: target
+    payload:
+      x: 0.401234 m
+      y: -0.101234 m
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: reset
+  - at: 1055 ms
+    message: reset
+end:
+  at: 1.2 s
+  max_duration: 1.2 s
+criteria:
+  - name: refused_outside_workspace
+    check: event
+    event: fault:outside_workspace
+    expect: present
+    window:
+      start: 1.05 s
+      end: 1.2 s
+  - name: next_target_moves
+    check: event
+    event: state:moving
+    expect: present
+    window:
+      start: 1.05 s
+      end: 1.2 s

@@ -1,0 +1,45 @@
+# FW-062's back-off on the engine, from rest on the limits (brief M6-F1 review, M1): evidence for its bounds, not
+# acceptance, so it lies outside `test_cases/arm/`, in no suite and no baseline. Every arm case starts above its home
+# switches; here both joints start on their lower limits with the design load on the wrist, so each backs off over the
+# whole span from its limit to its switch, 0.15 rad and 0.10 rad, before it approaches. `home` waits 10 ms, past the
+# emulated startup hold (CTL-029). The shoulder's back-off is over by 1 s: the brakes' 50 ms, the ramp's 0.2 s over
+# 0.02 rad and the span's other 0.13 rad at 0.2 rad/s, 0.65 s.
+id: ARM_LIMIT_FW062
+title: Home from both lower limits (FW-062)
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 3
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.75 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: -2.5 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 10 ms
+    message: home
+end:
+  at: 2 s
+  max_duration: 2 s
+criteria:
+  - name: ready
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 0 s
+      end: 2 s

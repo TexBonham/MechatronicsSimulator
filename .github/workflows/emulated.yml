@@ -114,7 +114,9 @@ jobs:
         run: uv sync --locked
       - name: Python Renode tests (marker renode)
         # CTL-015 (G1 to G4 in both modes), CTL-022 (G1 and G2 emulated twice), G12 emulated with its tick budget
-        # (FW-035, brief M5-K5) and the gantry image's build check; two workers, one Renode child each; -rsP prints the
-        # passed tests' output (the CTL-015 table with the pin differences, the run-twice lines, G12's worst tick and
-        # swing criteria).
+        # (FW-035, brief M5-K5), the arm's A3 and its counted worst path with theirs (FW-070) and the gantry image's
+        # build check; two workers, one Renode child each; -rsP prints the passed tests' output. The gate's validator
+        # reads the lines that start with CTL-015 (one a case, one a pin that differs) and CTL-022 (one a case), each
+        # with its measured value and bound (brief M6-F1). In the raw job log every line starts with a timestamp, so a
+        # grep must not anchor on the ID.
         run: uv run pytest -m renode -n 2 -rsP --durations=0

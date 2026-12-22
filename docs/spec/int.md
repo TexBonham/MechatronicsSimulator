@@ -69,7 +69,7 @@ proposed <value>)".
 | INT-035 | An FEA import shall record the design version it belongs to and end with an error when that version differs from the design being calibrated. | Requirements doc, Physics and structural analysis requirements, Load handoff item 3 | M4 | unit | n/a |
 | INT-036 | The integrity data model shall carry a thermal check slot that v1 accepts and does not evaluate. | ADR 0009, v1 check set, Seams only; Ruling R-20 | M3 | unit | n/a |
 | INT-037 | Integrity shall record cycle counts for the wear seam without integrating wear in v1. | ADR 0009, Consequences; Architecture doc, Seams reserved for the roadmap, wear row | M3 | unit | n/a |
-| INT-038 | Build-time design rules shall run on the design before a run and be able to fail a design without simulating it. | ADR 0009, Consequences | M4 | unit | n/a |
+| INT-038 | Build-time design rules shall run on the design before a run and be able to fail a design without simulating it. `mechsim validate` on a case whose design has rules builds the design; when that build needs the compiled core (a lumped chain's solves, BLD-019, INV-023) and the core is not built, validation fails with one line, "design rules not evaluated, the compiled core is not built" and the build step to run, never a traceback and never a pass, because the rules were not checked (`facade.files.design_rule_errors`, brief M6-D1). | ADR 0009, Consequences | M4 | unit | n/a |
 
 ## Open parameters
 

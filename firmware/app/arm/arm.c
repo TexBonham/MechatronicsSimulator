@@ -34,6 +34,14 @@
 #if (ARM_HOMING_MAX_SHOULDER_URAD < 1) || (ARM_HOMING_MAX_ELBOW_URAD < 1) || (ARM_ENCODER_MISMATCH_URAD < 0)
 #error "arm homing travel and encoder threshold out of range"
 #endif
+#if (ARM_HOMING_BACKOFF_SHOULDER_URAD < 1) || (ARM_HOMING_BACKOFF_SHOULDER_URAD > ARM_HOMING_MAX_SHOULDER_URAD) \
+    || (ARM_HOMING_BACKOFF_ELBOW_URAD < 1) || (ARM_HOMING_BACKOFF_ELBOW_URAD > ARM_HOMING_MAX_ELBOW_URAD)
+#error "arm back-off travel out of range"
+#endif
+#if (ARM_HOMING_BACKOFF_SHOULDER_URAD < ARM_SHOULDER_HOME_URAD - ARM_SHOULDER_LOWER_LIMIT_URAD) \
+    || (ARM_HOMING_BACKOFF_ELBOW_URAD < ARM_ELBOW_HOME_URAD - ARM_ELBOW_LOWER_LIMIT_URAD)
+#error "arm back-off travel shorter than the span from the lower limit to the home switch"
+#endif
 #if (ARM_HEARTBEAT_PERIOD_TICKS < 1) || (ARM_STATUS_PERIOD_TICKS < 1) || (ARM_LINE_MAX < 8)
 #error "arm heartbeat, status and line parameters out of range"
 #endif
@@ -99,6 +107,7 @@ typedef struct arm_limits {
     int64_t speed_q16;
     int64_t homing_speed_q16;
     int64_t homing_max_q16[ARM_JOINT_COUNT];
+    int64_t backoff_max_q16[ARM_JOINT_COUNT];
     int32_t origin_steps[ARM_JOINT_COUNT];
     int64_t origin_urad[ARM_JOINT_COUNT];
     int64_t mismatch_counts;
@@ -953,8 +962,10 @@ static void dispatch_line(void)
 }
 
 /* Round 8 ruling 13 (FW-063): this tick's bytes join the receive queue in order, or, if they do not fit, clear it and
- * latch rx_overflow (in FAULT the latched fault stays and the loss is reported as a refusal); then queued bytes enter the line until one line completes or
- * ARM_LINE_MAX + 1 bytes are taken, so at most one line is handled a tick (FW-070's input). */
+ * latch rx_overflow (in FAULT the latched fault stays and the loss is reported as a refusal); then queued bytes enter
+ * the line until one line completes or ARM_LINE_MAX + 1 bytes are taken, so at most one line is handled a tick
+ * (FW-070's input). Lost bytes that end inside a line leave its tail to come: line_overflow discards that tail through
+ * its newline and reports it malformed, so it is never read as a line of its own. */
 static void receive_bytes(const mechsim_board_inputs *inputs)
 {
     uint32_t index;
@@ -967,7 +978,10 @@ static void receive_bytes(const mechsim_board_inputs *inputs)
         g_app.rx_head = 0u;
         g_app.rx_count = 0u;
         g_app.line_length = 0u;
-        g_app.line_overflow = 0u;
+        g_app.line_overflow = 1u;
+        if (inputs->uart_rx[count - 1u] == (uint8_t)'\n') {
+            g_app.line_overflow = 0u;
+        }
         if (g_app.state == ARM_STATE_FAULT) {
             refuse(ARM_FAULT_RX_OVERFLOW);
         } else {
@@ -1149,7 +1163,8 @@ static void supervise_encoders(void)
 
 /* FW-062: both joints turn negative to their home switches together; each origin is its switch's angle. A joint whose
  * switch is active on homing's first tick lies below it (review F1): it backs off positive until the switch clears,
- * stops on that tick and approaches as from above. Each phase is bounded by the joint's whole travel. */
+ * stops on that tick and approaches as from above. The back-off is bounded by the span from the lower limit to the
+ * switch plus a margin, so a switch stuck active drives no further; the approach by the joint's whole travel. */
 static void run_homing(const mechsim_board_inputs *inputs)
 {
     static const uint32_t switch_channel[ARM_JOINT_COUNT] = {MECHSIM_CH_SHOULDER_HOME_OUT, MECHSIM_CH_ELBOW_HOME_OUT};
@@ -1158,6 +1173,7 @@ static void run_homing(const mechsim_board_inputs *inputs)
     uint32_t index;
     for (index = 0u; index < ARM_JOINT_COUNT; index = index + 1u) {
         arm_joint *joint = &g_app.joint[index];
+        int64_t bound_q16 = limits->homing_max_q16[index];
         uint8_t active = 0u;
         if (joint->homed != 0u) {
             continue;
@@ -1181,6 +1197,7 @@ static void run_homing(const mechsim_board_inputs *inputs)
                 all_homed = 0u;
                 continue;
             }
+            bound_q16 = limits->backoff_max_q16[index];
         } else if (active != 0u) {
             joint->homed = 1u;
             joint->velocity_q16 = 0;
@@ -1195,7 +1212,7 @@ static void run_homing(const mechsim_board_inputs *inputs)
         if (brakes_settling() != 0u) {
             continue;
         }
-        if (joint->homing_progress_q16 >= limits->homing_max_q16[index]) {
+        if (joint->homing_progress_q16 >= bound_q16) {
             enter_fault(ARM_FAULT_HOMING_FAILED);
             return;
         }
@@ -1371,6 +1388,9 @@ void mechsim_app_init(void)
     g_app.limits.homing_speed_q16 = speed_to_q16(ARM_HOMING_SPEED_URAD_S);
     g_app.limits.homing_max_q16[ARM_JOINT_SHOULDER] = (int64_t)urad_to_steps(ARM_HOMING_MAX_SHOULDER_URAD) * Q16_ONE;
     g_app.limits.homing_max_q16[ARM_JOINT_ELBOW] = (int64_t)urad_to_steps(ARM_HOMING_MAX_ELBOW_URAD) * Q16_ONE;
+    g_app.limits.backoff_max_q16[ARM_JOINT_SHOULDER] =
+        (int64_t)urad_to_steps(ARM_HOMING_BACKOFF_SHOULDER_URAD) * Q16_ONE;
+    g_app.limits.backoff_max_q16[ARM_JOINT_ELBOW] = (int64_t)urad_to_steps(ARM_HOMING_BACKOFF_ELBOW_URAD) * Q16_ONE;
     g_app.limits.origin_urad[ARM_JOINT_SHOULDER] = (int64_t)ARM_SHOULDER_HOME_URAD;
     g_app.limits.origin_urad[ARM_JOINT_ELBOW] = (int64_t)ARM_ELBOW_HOME_URAD;
     g_app.limits.origin_steps[ARM_JOINT_SHOULDER] = urad_to_steps(ARM_SHOULDER_HOME_URAD);

@@ -18,7 +18,7 @@ Checks: >
   -readability-function-cognitive-complexity,
   -readability-uppercase-literal-suffix
 WarningsAsErrors: '*'
-HeaderFilterRegex: '.*/core/(engine|kernel|signals|controller|bindings|viewer_debug)/.*'
+HeaderFilterRegex: '.*/core/(engine|kernel|signals|controller|bindings|viewer_debug|structure)/.*'
 FormatStyle: file
 CheckOptions:
   - key: readability-braces-around-statements.ShortStatementLines
