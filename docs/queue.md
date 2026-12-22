@@ -89,7 +89,11 @@ green on all four workflows and merged (16c7adc). **Milestone 6 gate running on 
 `gate-reference-validator.md` (Sonnet) and `gate-invariant-audit.md` (Opus), then `review-round9-gate.md` (Fable) with
 both reports. Validator (86K, 16 calls): no miss, 0 failed; CTL-015's pin half open as known; about 25 spec
 rows still say their tolerance is owed by the owner while tests assert a value (the gate review tables them for one
-batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close). For the owner at the gate: every
+batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close). Audit (Opus, 199K, 20 calls): no
+blocker, 1 major, 3 minor. Major: the archive's integrity text carries numbers from numpy's `@` and `pinv` (the bearing
+check), which INV-023's test does not see; measured by the coordinator on G1, G3, G15 and A3, whole archives
+byte-identical under Haswell and Prescott, so an exposure and not a shipped difference. All four to D2 (`m6-d2.md`,
+`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every

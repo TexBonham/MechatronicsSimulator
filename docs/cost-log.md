@@ -30,3 +30,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-F1 probe (`home` at 10 ms, G2 to G4), on resume | firmware-builder (Opus) | 22K | 7 calls |
 | 2026-12-22 | M6-F1 fix round (dacae12), on resume | firmware-builder (Opus) | not known (the agent's counter reset, 329K to 169K) | 21 calls |
 | 2026-12-22 | Gate reference validator, round 9 | reference-validator (Sonnet) | 86K | 16 calls |
+| 2026-12-22 | Gate invariant audit, round 9 (whole round) | invariant-auditor (Opus) | 199K | 20 calls |
