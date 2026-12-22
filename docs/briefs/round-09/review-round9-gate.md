@@ -2,7 +2,7 @@
 
 Reviewer: Fable (general-purpose), fresh. Read-only; call cap 45. Worktree `/home/user/MechatronicsSimulator-09-coord`
 on `round/09-milestone-6`; the gate head is in the prompt. This is the round and milestone gate, not a diff review: the
-stage reviews of record are in `/home/user/scratch-09-{s1,h1,d1,f1}-review/review.md` and summarised in `docs/queue.md`'s
+stage reviews of record are in `/home/user/scratch-09-{s1,h1,d1,f1,d2}-review/review.md` and summarised in `docs/queue.md`'s
 current checkpoint; the validator's report and the Opus audit are given in the prompt. Read
 `docs/briefs/round-09/plan.md`, `docs/queue.md` (the current checkpoint), `docs/milestones.md`, `docs/adr/README.md`, the
 round 9 amendments of ADR 0017 and ADR 0020, `docs/briefs/round-09/report-r1.md`, `docs/spec/traceability.md` (rows
@@ -15,9 +15,11 @@ Answer:
    in round 8 refuse what they cannot handle". Is each part true as the specs, READMEs and ADRs state it? Look for a
    statement stronger than its evidence: INV-023 and invariant 4 on a CPU without FMA or AVX2; "the chip is data" with
    the H7 assumptions left in C++; FW-070 and FW-035 as instruction counts; FW-062's bounds.
-3. CTL-015: the owner's rule fails on G2 to G4 and the probe shows plain equality with `home` at 10 ms. Is the planned
-   default (move `home`, require equality) sound? What does it stop testing, and is that covered elsewhere? If the owner
-   has ruled by now (the prompt says), judge the result instead.
+3. CTL-015, ruled by the owner 2026-12-22 ("Yes" to `home` 10 ms later in G2 to G4 and every recorded pin equal row for
+   row), superseding plan decision 4's one-tick shift; applied on landing 5 and not stage-reviewed, so review it here:
+   `git diff 3291e1d 05af801` (the cases, `emulated_support.py`, the converted stub, `ctl.md`, ADR 0019's note, the
+   baseline and its README note). Does the test assert the ruling as the spec states it? What does the change stop
+   testing, and is that covered elsewhere (CTL-029's Renode test sends `home` in the hold)? Judge the result.
 4. The libm question's two options (one fixed math library, or row 55 narrowed with a warning or refusal below the
    feature level): the cost, the risk and your recommendation, with where a check would sit.
 5. Contracts and ADRs for the owner (W-02): every contract change of the round (the hull entry and unit line,

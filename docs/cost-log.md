@@ -33,3 +33,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | Gate invariant audit, round 9 (whole round) | invariant-auditor (Opus) | 199K | 20 calls |
 | 2026-12-22 | M6-D2 writer (3df48e7, 612f808, ae451ec on `wip/09-d2`) | module-writer (Opus) | 177K | 54 calls |
 | 2026-12-22 | M6-D2 stage review: accept with fixes | general-purpose (Fable) | 179K | 25 calls |
+| 2026-12-22 | M6-D2 fix round on resume (baed720) | module-writer (Opus) | 55K | 10 calls |
