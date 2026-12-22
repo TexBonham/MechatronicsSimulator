@@ -6,7 +6,9 @@ end in a fresh interpreter per setting, because OpenBLAS reads `OPENBLAS_CORETYP
 `NPY_DISABLE_CPU_FEATURES` once, at import: with neither variable, under OpenBLAS's Haswell, Sandybridge and Prescott
 kernels (and SkylakeX where the CPU has AVX-512: a forced kernel the CPU cannot run would fault), and with every
 target numpy dispatches on turned off (the child reports each as off, so the setting cannot silently not apply). Each
-case gives one numeric digest (INV-022's) under all of them. Measured on the code before brief M6-D1 (the chain's
+case gives one SHA-256 of its archive's whole file under all of them, text included (the integrity table, the
+approximation lines and notes are text), and one numeric digest (INV-022's), which says of a difference whether a
+number or a text moved. Measured on the code before brief M6-D1 (the chain's
 solves on scipy and numpy): G1 gave four digests under the five kernels Haswell, SkylakeX, Zen, Sandybridge and
 Prescott (Zen equal to Haswell), P1 one; numpy's own dispatched loops moved neither.
 """
@@ -57,7 +59,7 @@ def kernel_probe():
 CHILD = (
     PROBE
     + """
-import json, sys
+import hashlib, json, sys
 from pathlib import Path
 from numpy._core._multiarray_umath import __cpu_dispatch__, __cpu_features__
 from tests.invariant.test_default_tier_digest import CASES, numeric_digest
@@ -65,11 +67,13 @@ from mechsim.testing.core_driver import core_services
 from mechsim.testing.runner import run_case
 out = Path(sys.argv[1])
 digests = {}
+archives = {}
 for case in sys.argv[2:]:
     result = run_case(CASES[case], core_services(), None, out / case)
     digests[case] = numeric_digest(result.archive)
+    archives[case] = hashlib.sha256(result.archive.read_bytes()).hexdigest()
 dispatch = {name: bool(__cpu_features__[name]) for name in __cpu_dispatch__}
-print(json.dumps({"digests": digests, "dispatch": dispatch, "probe": kernel_probe()}))
+print(json.dumps({"digests": digests, "archives": archives, "dispatch": dispatch, "probe": kernel_probe()}))
 """
 )
 # The weld of a breakable fastening (INT-030, `builder.breakable.weld_gains`) on 2000 masses of a bolted block holding
@@ -91,6 +95,66 @@ for index in range(2000):
     gains = weld_gains(broken, "block", welds, {"load": 7.0 + index / 997.0, "block": 2.0 + index / 1009.0})
     digest.update(json.dumps(gains, sort_keys=True).encode())
 print(json.dumps({"weld": digest.hexdigest(), "probe": kernel_probe()}))
+"""
+)
+# The text's own numbers, each on inputs its cases do not reach: the bearing check's rows and notes (INT-013) on 400
+# seeded layouts of one to six bearings, spread or on one line, ball and roller parts, some with a factor table; the
+# node springs' angles (INT-005), the magnitude of an oblique gravity (INT-019) and the second-order tier's mode line
+# (PHY-039). Measured on the code before brief M6-D2, over the six settings on a CPU with AVX-512 (neither, SkylakeX,
+# Haswell, Sandybridge, Prescott, numpy's targets off): the bearings gave five hashes, the angles two (numpy's targets
+# off apart from the rest), the magnitudes three, the mode's numbers three; the mode's line at six digits one.
+TEXT = (
+    PROBE
+    + """
+import hashlib, json, math
+from mechsim.integrity.beam import _bending_angle
+from mechsim.integrity.checks.bearing import Bearing, BearingParameters
+from mechsim.integrity.plugin import BearingPart, BearingSet, RunInputs, magnitude
+from mechsim.physics.native.translate import tier_mode, tier_mode_text
+generator = np.random.default_rng(31)
+table = ((0.17, 0.19, 0.56, 2.3), (0.7, 0.26, 0.56, 1.71), (6.9, 0.44, 0.56, 1.0))
+parts = (
+    BearingPart("ball", 1000.0, 600.0, axial_factor=1.5, rolling_diameter=0.02),
+    BearingPart("roller", 1000.0, 600.0, roller=True, rolling_diameter=0.02),
+    BearingPart("table", 1000.0, 600.0, rolling_diameter=0.02, static_factor=12.0, load_factors=table),
+)
+bearings = hashlib.sha256()
+for index in range(400):
+    count = int(generator.integers(1, 7))
+    axis = generator.standard_normal(3)
+    axis = axis / math.sqrt(axis[0] ** 2 + axis[1] ** 2 + axis[2] ** 2)
+    positions = generator.uniform(-0.1, 0.1, (count, 3))
+    if index % 4 == 0:
+        positions = np.outer(generator.uniform(-0.1, 0.1, count), positions[0])
+    found = BearingSet(
+        joint="j",
+        joint_type=("revolute", "prismatic")[index % 2],
+        axis=tuple(float(value) for value in axis),
+        names=tuple(f"b{place}" for place in range(count)),
+        parts=tuple(parts[place % 3] for place in range(count)),
+        positions=positions,
+        axes=np.tile(axis, (count, 1)),
+        turns=(1.0,) * count,
+        force=generator.uniform(-100.0, 100.0, (20, 3)),
+        moment=generator.uniform(-10.0, 10.0, (20, 3)),
+        coordinate=np.cumsum(generator.uniform(-0.1, 0.1, 20)),
+    )
+    times = np.arange(20) * 0.01
+    inputs = RunInputs(times=times, members=(), materials={}, temperature=298.15, load_factor=1.15, bearings=(found,))
+    result = Bearing().evaluate(inputs, BearingParameters(), 1)
+    bearings.update(json.dumps([row.to_dict() for row in result.rows] + list(result.notes), sort_keys=True).encode())
+turns = generator.standard_normal((2, 20000, 4))
+turns = turns / np.sqrt(np.sum(turns * turns, axis=2))[:, :, None]
+sizes = [magnitude(vector) for vector in generator.standard_normal((20000, 3))]
+modes = [math.pow(10.0, x) for x in generator.uniform(-4.0, 1.0, 5000).tolist()]
+hashes = {
+    "bearings": bearings.hexdigest(),
+    "node angles": hashlib.sha256(_bending_angle(turns[0], turns[1]).tobytes()).hexdigest(),
+    "magnitudes": hashlib.sha256(np.array(sizes).tobytes()).hexdigest(),
+    "tier modes": hashlib.sha256(np.array([tier_mode(x, 0.5) for x in modes]).tobytes()).hexdigest(),
+    "tier lines": hashlib.sha256("".join(tier_mode_text(x, 0.5) for x in modes).encode()).hexdigest(),
+}
+print(json.dumps({"hashes": hashes, "probe": kernel_probe()}))
 """
 )
 X86 = pytest.mark.skipif(
@@ -143,19 +207,23 @@ def test_inv_023_one_digest_per_case_across_dispatched_cpu_features(tmp_path: Pa
     kernels = forced_kernels()
     chosen = settings()
     digests: dict[str, dict[str, str]] = {}
+    archives: dict[str, dict[str, str]] = {}
     probes: dict[str, str] = {}
     for index, (name, variables) in enumerate(chosen.items()):
         result = run_child(variables, tmp_path / str(index))
         if DISABLE in variables:
             assert not any(dict(result["dispatch"]).values()), f"{name} left a target on: {result['dispatch']}"
         digests[name] = {case: str(value) for case, value in dict(result["digests"]).items()}
+        archives[name] = {case: str(value) for case, value in dict(result["archives"]).items()}
         probes[name] = str(result["probe"])
-        print(f"INV-023 {name}: {digests[name]}, kernel probe {probes[name][:12]}")
+        print(f"INV-023 {name}: {digests[name]}, whole archives {archives[name]}, kernel probe {probes[name][:12]}")
     forced = {probes[name] for name in kernels}
     assert len(forced) >= 2, f"the forced kernels gave one probe hash, so OPENBLAS_CORETYPE did not apply: {probes}"
     for case in CASES:
         seen = {name: digests[name][case] for name in digests}
         assert len(set(seen.values())) == 1, f"{case} digests differ across dispatched CPU features: {seen}"
+        whole = {name: archives[name][case] for name in archives}
+        assert len(set(whole.values())) == 1, f"{case}: only its archive's text differs across CPU features: {whole}"
 
 
 @pytest.mark.req("INV-023", "INT-030")
@@ -172,3 +240,21 @@ def test_inv_023_weld_gains_give_one_hash_across_forced_kernels(tmp_path: Path) 
         print(f"INV-023 {name}: weld gains {welds[name]}, kernel probe {probes[name][:12]}")
     assert len(set(probes.values())) >= 2, f"the forced kernels gave one probe hash: {probes}"
     assert len(set(welds.values())) == 1, f"weld gains differ across forced kernels: {welds}"
+
+
+@pytest.mark.req("INV-023", "INT-013", "INT-005", "PHY-039")
+@X86
+def test_inv_023_the_archived_texts_numbers_give_one_hash_across_dispatched_cpu_features(tmp_path: Path) -> None:
+    kernels = forced_kernels()
+    hashes: dict[str, dict[str, str]] = {}
+    probes: dict[str, str] = {}
+    for index, (name, variables) in enumerate(settings().items()):
+        result = run_child(variables, tmp_path / str(index), TEXT)
+        hashes[name] = {what: str(value) for what, value in dict(result["hashes"]).items()}
+        probes[name] = str(result["probe"])
+        shown = {what: value[:12] for what, value in hashes[name].items()}
+        print(f"INV-023 {name}: {shown}, kernel probe {probes[name][:12]}")
+    assert len({probes[name] for name in kernels}) >= 2, f"the forced kernels gave one probe hash: {probes}"
+    for what in ("bearings", "node angles", "magnitudes", "tier modes", "tier lines"):
+        seen = {name: hashes[name][what] for name in hashes}
+        assert len(set(seen.values())) == 1, f"{what} differ across dispatched CPU features: {seen}"

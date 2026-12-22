@@ -3,11 +3,11 @@
 G1 and P1 run end to end on the default tier (backward Euler) and the SHA-256 of their archives' numeric datasets is
 compared with the value stored here for the platform and the compiler that built the extension (invariant 4 holds per
 platform and build, Decisions row 55). A change to the default tier's arithmetic moves a digest and fails the test.
-A job with `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST=1` (the `python` job, Linux-gcc) fails on a configuration with no stored
-value; elsewhere a missing value skips, and the digest is printed and raised as a warning so a CI log's warnings summary
-carries it. Windows-msvc stores none yet: the `python-windows` job prints it, and once a value from its log is stored
-the job sets the variable too (requirable; the workflow test ties the two). No job pins OpenBLAS's kernels: the
-build's chain solves left numpy's dispatched BLAS and LAPACK (brief M6-D1, INV-023), superseding round 8 ruling 17.
+A job with `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST=1` (`python`, Linux-gcc, and `python-windows`, Windows-msvc) fails on a
+configuration with no stored value; elsewhere a missing value skips, and the digest is printed and raised as a warning
+so a CI log's warnings summary carries it. A test ties the variable on `python-windows` to the stored Windows-msvc
+values (round 8 ruling 16). No job pins OpenBLAS's kernels: the build's chain solves left numpy's dispatched BLAS and
+LAPACK (brief M6-D1, INV-023), superseding round 8 ruling 17.
 """
 
 from __future__ import annotations
@@ -48,11 +48,17 @@ CASES = {
 #   (P1 854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c), then
 #   6e8f891abc019941f6ff57433c3839e9eec103c05e29b4261b504558acf90c08 on landing 7 (035c6a4), whose re-run on the
 # same commit gave 44a70510... again. Both predate the pin, so OpenBLAS's kernel choice, as on Linux, may explain them
-# as well as the MSVC runtime's math functions; the value after M6-D1 is stored from the python-windows log at landing.
+# as well as the MSVC runtime's math functions. Stored once the job had printed the same values after M6-D1 on two CPU
+# types: Intel64 family 6 model 207 and AMD64 family 25 model 17 (16c7adc). G1 equals the Linux-gcc value; P1 does not
+# (two compilers and two math runtimes: a platform and build of its own, Decisions row 55).
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
         "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
         "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
+    },
+    "Windows-msvc": {
+        "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
+        "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
     },
 }
 
