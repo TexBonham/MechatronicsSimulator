@@ -37,7 +37,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 `member_mounts`, `rope_element`, `lumped_section`; the linearized engine chain in hinge angles, assembled elementwise
 in numpy, solved in the core: `_core.constrained_deflection`, `constrained_lowest_eigenvalue`, `core/structure/`, INV-023;
 imported on first use, so the builder imports without the extension, but a build that solves a chain then raises
-`CoreNotBuiltError` naming the build step and `mechsim validate` reports the rules not evaluated, BLD-019, INT-038);
+`CoreNotBuiltError` naming the build step and `mechsim validate` reports the rules not evaluated, BLD-019, INT-038; the core's refusal of a chain is a `ChainError`, `no_mode(body, root, end, segments, error)` its failure text, collected in `physics.py`'s calibration, `_member_damping` and `lumped_record` calls and raised as a `BuildError` by `run_damping_lines`);
 `run_damping.py` (`stated_ratios(build, registry)` -> name to the ratio the data states; `run_damping_lines(built, run, payload, stated)` -> one line per damped member and transmission of a native run: stated exactly as stated, realised at build time on the build's model, realised in this run on the run's model (end fitting `<payload>_shackle`) plus the case payload when its carrier is in the subtree; BLD-040, BLD-041, PHY-037, ruling 80); `physics.transmission_values(component, registry)` (a transmission's resolved part values, the one source of its stated `damping_ratio`); `wiring.py`; `result.py`.
 
 ## Rules
@@ -91,11 +91,11 @@ Loops as constraints (BLD-004), clamped-clamped calibration layout.
 |---|---|---|
 | Checks | physics.py | 110 |
 | Bodies and joints | physics.py | 315 |
-| Overlap | physics.py | 505 |
-| Lumped members | physics.py | 561 |
-| Transmissions and signals | physics.py | 838 |
-| Physics model | physics.py | 1042 |
-| Structural damping | structure.py | 108 |
+| Overlap | physics.py | 506 |
+| Lumped members | physics.py | 562 |
+| Transmissions and signals | physics.py | 847 |
+| Physics model | physics.py | 1051 |
+| Structural damping | structure.py | 149 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 147 |
 | Rails | wiring.py | 194 |
