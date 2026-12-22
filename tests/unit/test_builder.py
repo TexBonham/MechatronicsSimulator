@@ -626,6 +626,11 @@ def test_step_hull_files_resolve_against_the_loaded_design_folder(tmp_path: Path
         (TETRA_TEXT.replace("unit: m\n", "unit: mm\n"), "unit 'mm'"),
         (TETRA_TEXT.replace("unit: m\n", "unit: M\n"), "unit 'M'"),
         (TETRA_TEXT.replace("unit: m\n", "unit: metre\n"), "unit 'metre'"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: m\r\n"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: m\r"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: m\x0c\n"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: m\x0c"), "line 1 must be the unit header"),
+        ("\ufeff" + TETRA_TEXT, "line 1 must be the unit header"),
     ],
 )
 def test_step_missing_or_malformed_hull_file_fails_naming_it(

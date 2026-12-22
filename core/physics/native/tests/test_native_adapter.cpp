@@ -96,7 +96,8 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               rope_payloads_key() + fixed_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + tier + "}";
+               rope_payloads_key() + fixed_payloads_key() + substeps_key() + evaluation_key() + snap_key() +
+               static_start_key() + tier + "}";
     }
 
     [[nodiscard]] std::string rope_payloads_key() const {

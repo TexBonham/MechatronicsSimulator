@@ -253,12 +253,8 @@ def test_inv_020_python_steps_match_across_runners() -> None:
     # The STEP extra is installed in one Linux job only, which runs the cad tests and fails on their skips (M5-C1).
     cad = jobs["python-cad"]
     assert str(cad["runs-on"]) == "ubuntu-24.04"
-    # Its last step prints the STEP tests' measured values against their bounds (-rP, brief M6-S1).
-    assert _run_steps(cad) == [
-        "uv sync --locked --extra cad",
-        "MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rs",
-        "MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rP",
-    ]
+    # -rsP lists skips and prints the STEP tests' measured values against their bounds (brief M6-S1).
+    assert _run_steps(cad) == ["uv sync --locked --extra cad", "MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rsP"]
     for name in ("python", "python-windows", "python-long", "python-browser"):
         assert not any("--extra" in step for step in _run_steps(jobs[name])), name
 

@@ -387,6 +387,16 @@ class HullFile(_Strict):
     file: RepoPath
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_name(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            raise ValueError(
+                f"hull {value!r} is a bare file name, an entry from before brief M6-S1 with no SHA-256 of the hull: "
+                "import the STEP file again (DES-019)"
+            )
+        return value
+
     @field_validator("file")
     @classmethod
     def _obj_suffix(cls, value: str) -> str:

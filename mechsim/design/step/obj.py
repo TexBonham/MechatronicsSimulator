@@ -48,8 +48,10 @@ def read_hull(path: Path, shown: str | None = None, sha256: str | None = None) -
         text = data.decode("utf-8")
     except UnicodeDecodeError as error:
         raise StepError(f"{label}: cannot read the hull file: {error.reason}") from error
-    lines = text.splitlines()
-    _check_header(label, lines)
+    if text == "":
+        raise StepError(f"{label}: the hull file is empty; its first line must be {HULL_HEADER!r}")
+    lines = text.split("\n")
+    _check_header(label, lines[0])
     vertices: list[tuple[float, float, float]] = []
     triangles: list[tuple[int, tuple[int, int, int]]] = []
     for number, line in enumerate(lines[1:], start=2):
@@ -76,10 +78,9 @@ def read_hull(path: Path, shown: str | None = None, sha256: str | None = None) -
     return ConvexHull(vertices=vertices, faces=faces)
 
 
-def _check_header(label: str, lines: list[str]) -> None:
-    if len(lines) == 0:
-        raise StepError(f"{label}: the hull file is empty; its first line must be {HULL_HEADER!r}")
-    first = lines[0]
+def _check_header(label: str, first: str) -> None:
+    """Lines are split on LF alone, so the header is literally the file's first line: a CR, a form feed or any other
+    character after it is refused."""
     match = _HEADER.fullmatch(first)
     if match is None:
         raise StepError(f"{label}: line 1 must be the unit header {HULL_HEADER!r}, got {first!r}")

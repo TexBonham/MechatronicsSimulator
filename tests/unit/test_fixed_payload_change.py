@@ -8,8 +8,9 @@ do no work on its one DOF: started at rest, the generalized force on it is 0 at 
 fixed child stay at rest whatever the payload's mass. At rest the fixed joint's reaction on the payload (parent on
 child, world-aligned) is (0, m g, 0) and the carrier's joint carries the subtree, (0, (m_c + m) g, 0). Each is a
 Newton-Euler recursion of a few products on magnitudes under 200 N, exact to round-off: 1e-9 relative (the TST-052 row)
-is ~10^7 ulp and far below any physical term, so no settling is allowed or needed: the reaction steps on the change's
-tick.
+is ~10^7 ulp and far below any physical term, so no settling is allowed or needed. The fault's tick t_c schedules the
+change and the engine's model change is effective from the next step, so the row at t_c still reads m_1 and the row at
+t_c + h is the first at m_2 (TST-052).
 """
 
 from __future__ import annotations
@@ -137,10 +138,20 @@ def test_a_fixed_payload_steps_its_reactions_from_m1_g_to_m2_g_on_the_change_tic
     times, values, names = _reactions(_run(tmp_path / "fault", _case(f"{M2} kg")))
     payload = _vertical(values, names, "payload_fixed")
     support = _vertical(values, names, "slide")
-    before = times < CHANGE - H / 2.0
+    before = times < CHANGE + H / 2.0
     after = times > CHANGE + H / 2.0
     assert before.sum() > 10
     assert after.sum() > 10
+    (at,) = np.flatnonzero(np.abs(times - CHANGE) < H / 2.0)
+    assert times[at + 1] == pytest.approx(CHANGE + H, abs=H / 2.0)
+    print(
+        f"TST-052 row at t_c: payload {float(payload[at])!r} N target {M1 * G!r} N; "
+        f"row at t_c + h: {float(payload[at + 1])!r} N target {M2 * G!r} N; bound {TOLERANCE!r} relative"
+    )
+    assert payload[at] == pytest.approx(M1 * G, rel=TOLERANCE, abs=0.0)
+    assert payload[at + 1] == pytest.approx(M2 * G, rel=TOLERANCE, abs=0.0)
+    assert support[at] == pytest.approx((CARRIER + M1) * G, rel=TOLERANCE, abs=0.0)
+    assert support[at + 1] == pytest.approx((CARRIER + M2) * G, rel=TOLERANCE, abs=0.0)
     print(
         f"TST-052 payload reaction before: target {M1 * G!r} N measured {float(payload[before].min())!r} to "
         f"{float(payload[before].max())!r} N; after: target {M2 * G!r} N measured {float(payload[after].min())!r} to "
@@ -160,12 +171,12 @@ def test_a_fixed_payload_steps_its_reactions_from_m1_g_to_m2_g_on_the_change_tic
 @pytest.mark.req("TST-052")
 def test_the_run_before_the_change_is_bit_for_bit_the_run_without_it(tmp_path: Path) -> None:
     """Naming the payload in `fixed_payloads` changes nothing until the change's tick: every dense series agrees bit for
-    bit on every row before it, compared as bytes (a NaN column is equal to itself)."""
+    bit on every row up to and including the change's tick, compared as bytes (a NaN column is equal to itself)."""
     changed = _run(tmp_path / "fault", _case(f"{M2} kg")).recording()
     plain = _run(tmp_path / "plain", _case(None)).recording()
     times = np.asarray(changed.times(), dtype=np.float64)
     assert np.array_equal(times, np.asarray(plain.times(), dtype=np.float64))
-    rows = int((times < CHANGE - H / 2.0).sum())
+    rows = int((times < CHANGE + H / 2.0).sum())
     compared = 0
     for name, series in changed.recording.series.items():
         values = np.asarray(series.values)
@@ -196,3 +207,89 @@ def test_a_release_to_zero_still_releases_the_payload_welded_from_the_start(tmp_
     assert not attached[times > CHANGE + H / 2.0].any()
     support = _vertical(values, names, "slide")
     np.testing.assert_allclose(support[times > CHANGE + 1.5 * H], CARRIER * G, rtol=TOLERANCE, atol=0.0)
+
+
+SWING_DESIGN = DESIGN.replace("name: slide_carrier", "name: swing_carrier").replace(
+    """  - name: slide
+    type: prismatic
+    parent: world
+    child: carrier
+    placement:
+      position: [0 m, 1 m, 0 m]
+    axis: [1.0, 0.0, 0.0]
+    linear:
+      - friction: 0 N
+        damping: 0 N*s/m
+        backlash: 0 m
+""",
+    """  - name: swing
+    type: revolute
+    parent: world
+    child: carrier
+    placement:
+      position: [0 m, 1 m, 0 m]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+""",
+)
+SWING_START = 0.3
+SWING_BOUND = 1e-12
+
+
+def _swing(tmp_path: Path, start_mass: float, change: float | None) -> Any:
+    text = _case(None)
+    if change is not None:
+        text = CASE.replace(
+            "{faults}",
+            f"faults:\n  - kind: payload_change\n    start: 0 s\n    target: carrier\n    mass: {change} kg\n",
+        )
+    text = (
+        text.replace("slide_carrier", "swing_carrier")
+        .replace(
+            "joint: slide\n      position: 0 m\n      velocity: 0 m/s",
+            f"joint: swing\n      position: {SWING_START} rad\n      velocity: 0 rad/s",
+        )
+        .replace("mass: 2.5 kg", f"mass: {start_mass} kg")
+        .replace("at: 0.1 s", "at: 1 s")
+    )
+    folder = tmp_path / "designs" / "swing_carrier"
+    folder.mkdir(parents=True)
+    (folder / "design.yaml").write_text(SWING_DESIGN, encoding="utf-8")
+    case = tmp_path / "F2.yaml"
+    case.write_text(text, encoding="utf-8")
+    designs = tmp_path / "designs"
+    driver = CoreDriver(designs_root=designs)
+    result: Any = run_case(case, Services(lambda: driver, core_builder, RecordArchiver(designs), designs), None, None)
+    assert result.report is not None, result.score.error
+    assert not result.report.errored, result.report.error
+    view = driver.recording()
+    series = view.recording.series[JOINTS]
+    values = np.asarray(series.values, dtype=np.float64).reshape(len(view.times()), -1)
+    return values[:, [str(name) for name in series.names].index("swing")]
+
+
+@pytest.mark.req("TST-052", "TST-020")
+def test_a_change_at_t0_on_a_swinging_carrier_runs_as_the_payload_built_at_m2(tmp_path: Path) -> None:
+    """The carrier swings on a frictionless revolute joint about world z from 0.3 rad; its centre is on the axis, so the
+    hanging payload's weight drives the swing and its mass and inertia about the axis (m d^2 plus its own box inertia)
+    both set the motion: theta'' = -m g d sin(theta) / (I_c + I_box(m) + m d^2), and I_box scales with m. A change to
+    m_2 at t = 0 keeps q and v (v is 0 at the start) and scales the child's mass and inertia by m_2 / m_1, so from
+    the first step it is the run built with m_2. The two differ only by the rounding of m_1 I / m_1 scaled against
+    m_2 I (a few ulp, relative 1e-15); a 1 s run of a stable swing of amplitude 0.3 rad carries that to under
+    1e-14 rad, so 1e-12 rad (the TST-052 row) is two orders above round-off. The m_1 run differs (the payload's mass is
+    in the motion), so the equality is not vacuous: its frequency changes with m because I_c does not scale."""
+    changed = _swing(tmp_path / "changed", M1, M2)
+    built = _swing(tmp_path / "built", M2, None)
+    light = _swing(tmp_path / "light", M1, None)
+    assert changed.shape == built.shape == light.shape
+    worst = float(np.max(np.abs(changed - built)))
+    apart = float(np.max(np.abs(light - built)))
+    print(
+        f"TST-052 swing: change at t = 0 against the m_2 run, measured max |d theta| {worst!r} rad bound "
+        f"{SWING_BOUND!r}; the m_1 run against the m_2 run {apart!r} rad"
+    )
+    assert worst <= SWING_BOUND
+    assert apart > 1e3 * SWING_BOUND
