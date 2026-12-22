@@ -230,6 +230,10 @@ def series_shift(native: np.ndarray, emulated: np.ndarray) -> int | None:
     return None
 
 
+# What a CTL-015 line with a pin over its bound says of itself: the job that prints it passes (brief M6-F1 review, L4).
+OPEN_FINDING = "OPEN FINDING, not a pass: CTL-015's pin half is a strict xfail stub until the owner sets its rule"
+
+
 @dataclass(frozen=True)
 class PinAgreement:
     """One recorded pin signal of a native and an emulated run: its whole-series shift, and at each shift of
@@ -244,7 +248,7 @@ class PinAgreement:
 
     def line(self, case: str) -> str:
         """One CI log line for a pin that differs row for row (brief M6-F1 item 5): the ID, the case, the pin, the rows
-        off at each shift against the bound 0."""
+        off at each shift against the bound 0, and for a pin over it at both that the finding is open."""
         verdict = {0: "equal row for row", 1: "one tick late", None: "NEITHER equal row for row NOR one tick late"}
         parts = []
         for shift, count, ends in zip(PIN_SHIFTS, self.off, self.ends, strict=True):
@@ -253,7 +257,24 @@ class PinAgreement:
                 spots = ", ".join(f"row {row} native {ours!r} emulated {theirs!r}" for row, ours, theirs in ends)
                 text += f" ({spots})"
             parts.append(text)
-        return f"CTL-015 {case} pin {self.signal}: {verdict[self.shift]}; {'; '.join(parts)}; bound 0 at one shift"
+        text = f"CTL-015 {case} pin {self.signal}: {verdict[self.shift]}; {'; '.join(parts)}; bound 0 at one shift"
+        if self.shift is None:
+            text += f"; {OPEN_FINDING}"
+        return text
+
+
+def pin_counts(pins: list[PinAgreement]) -> str:
+    """The pin half of a case's CTL-015 line: how many pins agree at each whole-series shift, those at neither against
+    their bound of none, and with any there that the finding is open."""
+    shifts = [pin.shift for pin in pins]
+    neither = shifts.count(None)
+    text = (
+        f"{len(pins)} pins: {shifts.count(0)} equal row for row, {shifts.count(1)} one tick late, {neither} neither "
+        "(bound 0)"
+    )
+    if neither > 0:
+        text += f"; {OPEN_FINDING}"
+    return text
 
 
 def pin_agreement(signal: str, native: np.ndarray, emulated: np.ndarray) -> PinAgreement:

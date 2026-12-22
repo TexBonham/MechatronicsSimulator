@@ -1,0 +1,66 @@
+# FW-062's back-off on the engine after a failed approach (brief M6-F1 review, M1): evidence for its bounds, not
+# acceptance, so it lies outside `test_cases/arm/`, in no suite and no baseline. Both home switches read open from the
+# start, so the approach drives both joints into their lower stops within 1.2 s and holds them there, the motors
+# slipping, until the shoulder has issued its whole travel: 10 ms, the brakes' 50 ms, the ramp's 0.2 s over 0.02 rad and
+# 3.48 rad at 0.2 rad/s, homing_failed at 17.66 s. The switches read again and `home` comes on the next tick, the
+# earliest one homing takes and the hardest on the bounds: the joints are still pressed into their stops and the stalled
+# motors have not settled. The start angles are those that issued most among 64 a microstep apart, one electrical cycle.
+id: ARM_STOP_FW062
+title: Home after a failed approach into both lower stops (FW-062)
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 3
+physics:
+  static_start: true
+integrity:
+  evaluate_from: 2 ms
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5704 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: -2.3 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: wrist
+    mass: 0.575 kg
+commands:
+  - at: 10 ms
+    message: home
+  - at: 17.661 s
+    message: home
+faults:
+  - kind: sensor_forced
+    target: shoulder_home
+    level: low
+    start: 0 s
+    end: 17.661 s
+  - kind: sensor_forced
+    target: elbow_home
+    level: low
+    start: 0 s
+    end: 17.661 s
+end:
+  at: 20 s
+  max_duration: 20 s
+criteria:
+  - name: homing_failed
+    check: event
+    event: fault:homing_failed
+    expect: present
+    window:
+      start: 0 s
+      end: 17.661 s
+  - name: ready
+    check: event
+    event: state:ready
+    expect: present
+    window:
+      start: 17.661 s
+      end: 20 s

@@ -23,6 +23,7 @@ from tests.acceptance.emulated_support import (
     TimedRun,
     over_budget,
     pin_agreements,
+    pin_counts,
     plant_events,
     reached_end,
     run_mode,
@@ -49,17 +50,13 @@ def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str
 
 def _score_line(name: str, native: TimedRun, emulated: TimedRun, pins: list[PinAgreement]) -> str:
     """A case's one CI log line (brief M6-F1 item 5): both modes' criteria against the case's own limits, and how many
-    pins agree at each whole-series shift against the bound, none at neither."""
+    pins agree at each whole-series shift against the bound, an open finding named as one (`pin_counts`)."""
     passed = []
     for run in (native, emulated):
         criteria = run.result.score.criteria
         count = sum(item.status == "pass" for item in criteria)
         passed.append(f"{run.result.score.status} {count}/{len(criteria)}")
-    shifts = [pin.shift for pin in pins]
-    return (
-        f"CTL-015 {name}: criteria native {passed[0]}, emulated {passed[1]} (bound: all pass); {len(pins)} pins: "
-        f"{shifts.count(0)} equal row for row, {shifts.count(1)} one tick late, {shifts.count(None)} neither (bound 0)"
-    )
+    return f"CTL-015 {name}: criteria native {passed[0]}, emulated {passed[1]} (bound: all pass); {pin_counts(pins)}"
 
 
 def _pin_lines(name: str, pins: list[PinAgreement]) -> list[str]:

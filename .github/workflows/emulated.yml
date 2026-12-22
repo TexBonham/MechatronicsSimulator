@@ -117,5 +117,6 @@ jobs:
         # (FW-035, brief M5-K5), the arm's A3 and its counted worst path with theirs (FW-070) and the gantry image's
         # build check; two workers, one Renode child each; -rsP prints the passed tests' output. The gate's validator
         # reads the lines that start with CTL-015 (one a case, one a pin that differs) and CTL-022 (one a case), each
-        # with its measured value and bound (brief M6-F1).
+        # with its measured value and bound (brief M6-F1). In the raw job log every line starts with a timestamp, so a
+        # grep must not anchor on the ID.
         run: uv run pytest -m renode -n 2 -rsP --durations=0

@@ -38,6 +38,10 @@
     || (ARM_HOMING_BACKOFF_ELBOW_URAD < 1) || (ARM_HOMING_BACKOFF_ELBOW_URAD > ARM_HOMING_MAX_ELBOW_URAD)
 #error "arm back-off travel out of range"
 #endif
+#if (ARM_HOMING_BACKOFF_SHOULDER_URAD < ARM_SHOULDER_HOME_URAD - ARM_SHOULDER_LOWER_LIMIT_URAD) \
+    || (ARM_HOMING_BACKOFF_ELBOW_URAD < ARM_ELBOW_HOME_URAD - ARM_ELBOW_LOWER_LIMIT_URAD)
+#error "arm back-off travel shorter than the span from the lower limit to the home switch"
+#endif
 #if (ARM_HEARTBEAT_PERIOD_TICKS < 1) || (ARM_STATUS_PERIOD_TICKS < 1) || (ARM_LINE_MAX < 8)
 #error "arm heartbeat, status and line parameters out of range"
 #endif
@@ -1384,7 +1388,8 @@ void mechsim_app_init(void)
     g_app.limits.homing_speed_q16 = speed_to_q16(ARM_HOMING_SPEED_URAD_S);
     g_app.limits.homing_max_q16[ARM_JOINT_SHOULDER] = (int64_t)urad_to_steps(ARM_HOMING_MAX_SHOULDER_URAD) * Q16_ONE;
     g_app.limits.homing_max_q16[ARM_JOINT_ELBOW] = (int64_t)urad_to_steps(ARM_HOMING_MAX_ELBOW_URAD) * Q16_ONE;
-    g_app.limits.backoff_max_q16[ARM_JOINT_SHOULDER] = (int64_t)urad_to_steps(ARM_HOMING_BACKOFF_SHOULDER_URAD) * Q16_ONE;
+    g_app.limits.backoff_max_q16[ARM_JOINT_SHOULDER] =
+        (int64_t)urad_to_steps(ARM_HOMING_BACKOFF_SHOULDER_URAD) * Q16_ONE;
     g_app.limits.backoff_max_q16[ARM_JOINT_ELBOW] = (int64_t)urad_to_steps(ARM_HOMING_BACKOFF_ELBOW_URAD) * Q16_ONE;
     g_app.limits.origin_urad[ARM_JOINT_SHOULDER] = (int64_t)ARM_SHOULDER_HOME_URAD;
     g_app.limits.origin_urad[ARM_JOINT_ELBOW] = (int64_t)ARM_ELBOW_HOME_URAD;

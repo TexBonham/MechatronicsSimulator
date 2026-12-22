@@ -20,6 +20,7 @@ from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, valida
 from tests.acceptance.emulated_support import (
     EVIDENCE,
     GANTRY,
+    OPEN_FINDING,
     WorstTick,
     check_archive_mode,
     check_runtime_sessions,
@@ -28,6 +29,7 @@ from tests.acceptance.emulated_support import (
     over_budget,
     pin_agreement,
     pin_agreements,
+    pin_counts,
     reached_end,
     read_worst_tick,
     remove_leftover_sessions,
@@ -362,6 +364,21 @@ def test_a_pin_late_in_its_first_part_only_agrees_at_neither_shift() -> None:
     assert "shift 1: 2 of 40 rows off (row 38 native 0.0 emulated 1.0, row 39 native 1.0 emulated 0.0)" in pin.line(
         "G3"
     )
+    assert pin.line("G3").endswith(f"; bound 0 at one shift; {OPEN_FINDING}")
+
+
+@pytest.mark.req("CTL-015")
+def test_the_cases_pin_counts_say_a_pin_over_the_bound_is_an_open_finding() -> None:
+    """The job that prints the line passes, so the line must not read as a pass (brief M6-F1 review, L4)."""
+    native = _pin_series()
+    equal = pin_agreement("a", native, native)
+    late = pin_agreement("b", native, _late(native, 1))
+    neither = pin_agreement("c", native, _resynchronised(native))
+    assert pin_counts([equal, late]) == "2 pins: 1 equal row for row, 1 one tick late, 0 neither (bound 0)"
+    assert pin_counts([equal, late, neither]) == (
+        f"3 pins: 1 equal row for row, 1 one tick late, 1 neither (bound 0); {OPEN_FINDING}"
+    )
+    assert "OPEN FINDING, not a pass" in OPEN_FINDING
 
 
 @pytest.mark.req("CTL-015")
@@ -382,11 +399,12 @@ def test_the_pins_of_two_archives_are_compared_by_name(tmp_path: Path) -> None:
     assert {pin.off[0] for pin in pins} == {0}
 
 
+@pytest.mark.req("FW-062")
 @pytest.mark.req("FW-070")
 def test_the_evidence_cases_validate_and_lie_in_no_suite() -> None:
     """Cases driven for a measurement (brief M6-F1 item 3) lie outside `test_cases/`, whose tests validate its files."""
     cases = sorted(EVIDENCE.glob("*.yaml"))
-    assert [path.stem for path in cases] == ["ARM_FW070"]
+    assert [path.stem for path in cases] == ["ARM_FW070", "ARM_LIMIT_FW062", "ARM_STOP_FW062"]
     for path in cases:
         assert validate_test_case_file(path) == [], path.name
         case = load_test_case(path)

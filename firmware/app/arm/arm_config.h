@@ -58,6 +58,13 @@
 #ifndef ARM_ELBOW_HOME_URAD
 #define ARM_ELBOW_HOME_URAD (-2400000)
 #endif
+/* PLACEHOLDER: the joints' lower limits (designs/arm/design.yaml), from which a homing back-off may start (FW-062). */
+#ifndef ARM_SHOULDER_LOWER_LIMIT_URAD
+#define ARM_SHOULDER_LOWER_LIMIT_URAD (-1750000)
+#endif
+#ifndef ARM_ELBOW_LOWER_LIMIT_URAD
+#define ARM_ELBOW_LOWER_LIMIT_URAD (-2500000)
+#endif
 /* Round 8 ruling 7: joint cruise 0.4 rad/s and acceleration 1 rad/s^2 (FW-066); the shorter joint's profile is
  * scaled down so both joints start and end together. */
 #ifndef ARM_MAX_SPEED_URAD_S
