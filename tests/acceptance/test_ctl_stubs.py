@@ -1,27 +1,28 @@
 """CTL acceptance tier: G1 to G4 with the same firmware in native and emulated mode (CTL-015; ADR 0019; brief M4-R2d).
 
-CTL-015's cross-mode tolerance is not set (the owner's, `docs/spec/ctl.md`), so the test asserts each case's own pass
-criteria in both modes, as native mode is judged, and records every difference with its size: each criterion's
-measured value and worst time, each recorded pin signal, and each controller, operator and fault event's tick (where
-a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time of each emulated case against R2's
-prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each emulated case's worst tick against the
-board layer's bound e = T/10, so the margin shows at every run, a worst tick over the 80 % budget a failure (brief
-M4-K4d, M5-K5b; the board layer's flag stays the failure at the bound)."""
+CTL-015's cross-mode tolerance is not set (the owner's, `docs/spec/ctl.md`): the ruling of 2026-12-22, every recorded
+pin's whole series equal row for row or exactly one tick late, does not hold on G2 to G4 (brief M6-F1), so its half
+stays a stub and the test asserts each case's own pass criteria in both modes, as native mode is judged, and records
+every difference with its size: each criterion's measured value and worst time, each recorded pin signal's whole-series
+comparison (the lines starting with CTL-015, one a case and one a pin that differs, brief M6-F1), and each controller,
+operator and fault event's tick (where a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time
+of each emulated case against R2's prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each
+emulated case's worst tick against the board layer's bound e = T/10, so the margin shows at every run, a worst tick
+over the 80 % budget a failure (brief M4-K4d, M5-K5b; the board layer's flag stays the failure at the bound)."""
 
 from __future__ import annotations
 
 import math
 from pathlib import Path
 
-import numpy as np
 import pytest
 
-from mechsim.record import RunArchive
-from mechsim.record.layout import NAMED_GROUPS
 from mechsim.testing.schema import ROOT, load_test_case
 from tests.acceptance.emulated_support import (
+    PinAgreement,
     TimedRun,
     over_budget,
+    pin_agreements,
     plant_events,
     reached_end,
     run_mode,
@@ -30,8 +31,6 @@ from tests.acceptance.emulated_support import (
 
 CASES = ("G1", "G2", "G3", "G4")
 PREDICTED_S = (7.5 * 60.0, 12.5 * 60.0)
-PINS = NAMED_GROUPS[0]
-SHIFTS = (1, -1, 2, -2)
 
 
 def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str]:
@@ -48,43 +47,24 @@ def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str
     return lines
 
 
-def _shift(first: np.ndarray, second: np.ndarray, rows: np.ndarray) -> int | None:
-    """The whole-row shift k (1 or 2 rows either way) under which every differing row of `second` holds `first`'s value
-    k rows earlier, as the one-tick startup hold moves a level (CTL-029); None when the differences are values."""
-    for k in SHIFTS:
-        earlier = rows - k
-        if np.all((earlier >= 0) & (earlier < len(first))) and np.array_equal(second[rows], first[earlier]):
-            return k
-    return None
+def _score_line(name: str, native: TimedRun, emulated: TimedRun, pins: list[PinAgreement]) -> str:
+    """A case's one CI log line (brief M6-F1 item 5): both modes' criteria against the case's own limits, and how many
+    pins agree at each whole-series shift against the bound, none at neither."""
+    passed = []
+    for run in (native, emulated):
+        criteria = run.result.score.criteria
+        count = sum(item.status == "pass" for item in criteria)
+        passed.append(f"{run.result.score.status} {count}/{len(criteria)}")
+    shifts = [pin.shift for pin in pins]
+    return (
+        f"CTL-015 {name}: criteria native {passed[0]}, emulated {passed[1]} (bound: all pass); {len(pins)} pins: "
+        f"{shifts.count(0)} equal row for row, {shifts.count(1)} one tick late, {shifts.count(None)} neither (bound 0)"
+    )
 
 
-def _pin_lines(name: str, native: Path, emulated: Path) -> list[str]:
-    """Every recorded pin signal (the archive's pin group): rows differing, the largest difference with its row, time
-    and the two values there, and whether the differences are a whole-tick shift or values (printed; CTL-015's
-    pin-output half waits for the owner's tolerance)."""
-    lines: list[str] = []
-    with RunArchive(native) as ours, RunArchive(emulated) as theirs:
-        assert ours.named(PINS) == theirs.named(PINS)
-        seconds = np.asarray(ours.series("time/seconds").values)
-        for signal in ours.named(PINS):
-            first = np.asarray(ours.series(f"{PINS}/{signal}").values)
-            second = np.asarray(theirs.series(f"{PINS}/{signal}").values)
-            assert first.shape == second.shape, signal
-            rows = np.nonzero(first != second)[0]
-            if len(rows) == 0:
-                lines.append(f"| {name} | {signal} | 0 of {len(first)} | 0 | | | none |")
-                continue
-            sizes = np.abs(second[rows].astype(float) - first[rows].astype(float))
-            at = int(rows[int(np.argmax(sizes))])
-            kind = "value"
-            shift = _shift(first, second, rows)
-            if shift is not None:
-                kind = f"whole-tick shift, emulated {shift} row(s) late"
-            lines.append(
-                f"| {name} | {signal} | {len(rows)} of {len(first)} | {float(np.max(sizes))!r} | row {at}, "
-                f"{float(seconds[at]):.3f} s | {float(first[at])!r} / {float(second[at])!r} | {kind} |"
-            )
-    return lines
+def _pin_lines(name: str, pins: list[PinAgreement]) -> list[str]:
+    """One CI log line for every pin whose series are not equal row for row."""
+    return [pin.line(name) for pin in pins if pin.shift != 0]
 
 
 def _event_lines(name: str, native: Path, emulated: Path) -> list[str]:
@@ -109,7 +89,7 @@ def _event_lines(name: str, native: Path, emulated: Path) -> list[str]:
 @pytest.mark.renode
 def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tmp_path: Path) -> None:
     criteria = ["| Case | Criterion | Status native / emulated | Native | Emulated | Difference | Worst time |"]
-    pins = ["| Case | Pin signal | Rows differing | Largest difference | At | Native / emulated there | Kind |"]
+    pins: list[str] = []
     events = ["| Case | Event | Native (tick kind detail) | Emulated | Shift |"]
     walls: list[str] = []
     ticks: list[str] = []
@@ -131,7 +111,8 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
             if score.status != "pass":
                 failures.append(f"{name} {mode}: {score.status} {score.error} {score.criteria}")
         criteria += _criteria_lines(name, native, emulated)
-        pins += _pin_lines(name, native.archive, emulated.archive)
+        agreements = pin_agreements(native.archive, emulated.archive)
+        pins += [_score_line(name, native, emulated, agreements), *_pin_lines(name, agreements)]
         events += _event_lines(name, native.archive, emulated.archive)
     print("\n".join(["", *criteria, "", *pins, "", *events, "", *walls, "", *ticks]))
     print(
@@ -145,8 +126,10 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "stub: the pin-output half of CTL-015 needs the owner's cross-mode tolerance (not set); the differences "
-        "are recorded by test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded"
+        "stub: the pin-output half of CTL-015 waits for the owner: the ruling of 2026-12-22 (whole series equal row "
+        "for row or exactly one tick late) does not hold on G2, G3 and G4 (brief M6-F1), where what a later command "
+        "or the physics starts keeps its tick while homing runs one tick late; the CTL-015 lines of "
+        "test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded name the pins with their rows"
     ),
 )
 def test_ctl_015_recorded_pin_outputs_within_the_cross_mode_tolerance() -> None:

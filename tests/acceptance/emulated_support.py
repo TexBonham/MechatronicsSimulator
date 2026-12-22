@@ -17,7 +17,10 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
 from mechsim.record import RunArchive
+from mechsim.record.layout import PINS
 from mechsim.record.tick import RecordedEvent
 from mechsim.testing.core_driver import RecordArchiver, core_services
 from mechsim.testing.core_wiring import work_directory
@@ -26,8 +29,11 @@ from mechsim.testing.schema import ROOT
 
 GANTRY = ROOT / "test_cases" / "gantry"
 ARM = ROOT / "test_cases" / "arm"
+# Cases driven for a measurement only, in no suite and no baseline (brief M6-F1).
+EVIDENCE = ROOT / "tests" / "acceptance" / "cases"
 NATIVE_LINE = "controller_mode: native\n"
 BASELINE_LINE = "\nbaseline: baseline.yaml\n"
+PIN_SHIFTS = (0, 1)
 QUIET_KINDS = ("bus_transaction", "approximation")
 SESSIONS = "renode-controller"
 WORST_TICK_FILE = "worst-tick.txt"
@@ -201,6 +207,80 @@ def check_archive_mode(archive: Path, mode: str) -> None:
 
 def run_mode(name: str, mode: str, directory: Path, folder: Path = GANTRY) -> TimedRun:
     return timed_run(mode_case(name, mode, directory / "case", folder), directory / "archive", mode)
+
+
+def rows_off(native: np.ndarray, emulated: np.ndarray, shift: int) -> np.ndarray:
+    """The rows where the whole emulated series is not the native one `shift` rows late: the first `shift` rows are held
+    against the native series' first row (the level before any tick's outputs), and the native series' last `shift` rows
+    have no emulated row left to be read in. The two series have one length."""
+    assert native.shape == emulated.shape, (native.shape, emulated.shape)
+    late = np.concatenate((np.repeat(native[:1], shift), native[: len(native) - shift]))
+    return np.asarray(np.nonzero(emulated != late)[0])
+
+
+def series_shift(native: np.ndarray, emulated: np.ndarray) -> int | None:
+    """CTL-015's comparison of one recorded pin (owner's ruling 2026-12-22): 0 when the whole series are equal row for
+    row, 1 when the whole emulated series is the native one exactly one tick late (the startup hold, CTL-029), None
+    for anything else, a series of another length included."""
+    if native.shape != emulated.shape:
+        return None
+    for shift in PIN_SHIFTS:
+        if len(rows_off(native, emulated, shift)) == 0:
+            return shift
+    return None
+
+
+@dataclass(frozen=True)
+class PinAgreement:
+    """One recorded pin signal of a native and an emulated run: its whole-series shift, and at each shift of
+    `PIN_SHIFTS` the number of rows off and, when there are any, the first and last of them as
+    (row, native value, emulated value), the native value read `shift` rows earlier."""
+
+    signal: str
+    rows: int
+    shift: int | None
+    off: tuple[int, ...]
+    ends: tuple[tuple[tuple[int, float, float], ...], ...]
+
+    def line(self, case: str) -> str:
+        """One CI log line for a pin that differs row for row (brief M6-F1 item 5): the ID, the case, the pin, the rows
+        off at each shift against the bound 0."""
+        verdict = {0: "equal row for row", 1: "one tick late", None: "NEITHER equal row for row NOR one tick late"}
+        parts = []
+        for shift, count, ends in zip(PIN_SHIFTS, self.off, self.ends, strict=True):
+            text = f"shift {shift}: {count} of {self.rows} rows off"
+            if ends:
+                spots = ", ".join(f"row {row} native {ours!r} emulated {theirs!r}" for row, ours, theirs in ends)
+                text += f" ({spots})"
+            parts.append(text)
+        return f"CTL-015 {case} pin {self.signal}: {verdict[self.shift]}; {'; '.join(parts)}; bound 0 at one shift"
+
+
+def pin_agreement(signal: str, native: np.ndarray, emulated: np.ndarray) -> PinAgreement:
+    off: list[int] = []
+    ends: list[tuple[tuple[int, float, float], ...]] = []
+    for shift in PIN_SHIFTS:
+        rows = rows_off(native, emulated, shift)
+        off.append(len(rows))
+        spots: list[int] = []
+        if len(rows) > 0:
+            spots = sorted({int(rows[0]), int(rows[-1])})
+        ends.append(tuple((row, float(native[max(row - shift, 0)]), float(emulated[row])) for row in spots))
+    return PinAgreement(signal, len(native), series_shift(native, emulated), tuple(off), tuple(ends))
+
+
+def pin_agreements(native: Path, emulated: Path) -> list[PinAgreement]:
+    """Every recorded pin signal (the archive's pin group) of two archives with the same pins, in record order."""
+    with RunArchive(native) as ours, RunArchive(emulated) as theirs:
+        assert ours.named(PINS) == theirs.named(PINS)
+        return [
+            pin_agreement(
+                signal,
+                np.asarray(ours.series(f"{PINS}/{signal}").values),
+                np.asarray(theirs.series(f"{PINS}/{signal}").values),
+            )
+            for signal in ours.named(PINS)
+        ]
 
 
 def plant_events(archive: Path) -> list[RecordedEvent]:

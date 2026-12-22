@@ -23,6 +23,10 @@ RENODE_MARKED = (
         ROOT / "tests" / "acceptance" / "test_arm_stubs.py",
         "test_fw_070_arm_tick_budget_on_the_h7_with_a3_passing_in_both_modes",
     ),
+    (
+        ROOT / "tests" / "acceptance" / "test_arm_stubs.py",
+        "test_fw_070_counted_worst_path_on_the_h7_within_the_budget",
+    ),
 )
 
 
@@ -317,8 +321,8 @@ def test_inv_020_the_renode_job_fetches_only_the_pinned_release_and_fails_on_ski
     assert steps["Python Renode tests (marker renode)"]["run"] == "uv run pytest -m renode -n 2 -rsP --durations=0"
     # The step selects by marker, so the cases it names run only while they carry it: CTL-015's G1 to G4, G12
     # emulated with its tick budget (FW-035, brief M5-K5), CTL-022's run-twice and the arm's A3 in both modes with its
-    # tick budget (FW-070, ACC-048, brief M5-K5c); read from the sources, so the invariant tier imports no acceptance
-    # module.
+    # tick budget (FW-070, ACC-048, brief M5-K5c) and its counted worst path (FW-070, brief M6-F1); read from the
+    # sources, so the invariant tier imports no acceptance module.
     for path, name in RENODE_MARKED:
         assert "renode" in pytest_marks(path, name), f"{path.name}::{name}"
     assert steps["Build the Renode runtime's tests"]["run"] == (

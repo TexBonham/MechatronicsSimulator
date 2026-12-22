@@ -19,11 +19,21 @@ import numpy as np
 import pytest
 
 from mechsim.design.schema import validate_design_file
+from mechsim.record import RunArchive
+from mechsim.record.layout import PINS
 from mechsim.testing.baseline import diff_baselines, load_baseline
 from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.runner import RunResult, Variant, run_case, run_suite
 from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, validate_test_case_file
-from tests.acceptance.emulated_support import ARM, over_budget, reached_end, run_mode, tick_budget_cycles
+from tests.acceptance.emulated_support import (
+    ARM,
+    EVIDENCE,
+    over_budget,
+    plant_events,
+    reached_end,
+    run_mode,
+    tick_budget_cycles,
+)
 from tests.conftest import CaseRuns
 
 DESIGN = ROOT / "designs" / "arm" / "design.yaml"
@@ -467,4 +477,51 @@ def test_fw_070_arm_tick_budget_on_the_h7_with_a3_passing_in_both_modes(tmp_path
         assert [item.name for item in score.criteria] == ["ready_after_homing", "arrived", "final_x", "final_y"]
         assert [item.status for item in score.criteria] == ["pass"] * 4, (mode, score.criteria)
         assert score.status == "pass", mode
+    assert not over_budget(worst.tick_cycles), worst.summary()
+
+
+@pytest.mark.req("FW-070")
+@pytest.mark.renode
+def test_fw_070_counted_worst_path_on_the_h7_within_the_budget(tmp_path: Path) -> None:
+    """The arm firmware's counted worst path (FW-070) driven on the H7 under Renode by `cases/ARM_FW070.yaml`, evidence
+    in no suite: on one tick T the solve's last stage refuses the range of one target, the next target's whole line
+    leaves the receive queue and is accepted, and the status line is due. The recording shows each part of it, the same
+    in both modes: the refusal and the second `target` command logged on T; `home` completed on T - 1, so all of that
+    target's line, longer than the bytes that arrived on T, was taken on T; the status and joint lines both sent on T,
+    received on T + 1; the target accepted, its two profiles starting after the three solve ticks (FW-065). The run's
+    worst tick is that tick (period T + 1, the tick at t = 0 being period 1, `home` waiting out the startup hold), at
+    most 80 % of the board layer's bound e = T/10, 5120 of 6400 cycles at 1 kHz."""
+    path = EVIDENCE / "ARM_FW070.yaml"
+    end = load_test_case(path).end.at
+    assert end is not None
+    runs = {mode: run_mode("ARM_FW070", mode, tmp_path / mode, EVIDENCE) for mode in ("native", "emulated")}
+    for mode, run in runs.items():
+        score = run.result.score
+        assert score.error is None, (mode, score.error)
+        assert reached_end(score.end_reason, score.end_time, end), (mode, score.end_reason, score.end_time, end)
+        assert score.status == "pass", (mode, score.criteria)
+    logged = {mode: [(e.time, e.kind, e.detail) for e in plant_events(run.archive)] for mode, run in runs.items()}
+    assert logged["emulated"] == logged["native"]
+    events = logged["emulated"]
+    refusals = [time for time, kind, detail in events if (kind, detail) == ("refused", "outside_workspace")]
+    assert len(refusals) == 1, refusals
+    tick = refusals[0]
+    # The firmware's command codes (ARM_COMMAND_*): 1 target, 2 home.
+    assert [time for time, kind, detail in events if (kind, detail) == ("command", "1")] == [tick - 3, tick]
+    assert (tick - 1, "command", "2") in events
+    with RunArchive(runs["emulated"].archive) as archive:
+        arrived = int(archive.series(f"{PINS}/operator_link.uart_rx").values[tick])
+    assert 0 < arrived < len("target 0.401234 -0.101234\n")
+    sent = [detail for time, kind, detail in events if (time, kind) == (tick + 1, "operator_status")]
+    assert len(sent) == 2, sent
+    assert "fault=2" in sent[0]
+    assert sent[1].startswith("current joint angles")
+    assert [time for time, kind, _ in events if kind == "motion_start"][-2:] == [tick + 4, tick + 4]
+    worst = runs["emulated"].worst
+    assert worst is not None
+    print(
+        f"\nFW-070 worst path at tick {tick}, {arrived} bytes arriving: {worst.summary()}; budget "
+        f"{tick_budget_cycles()} cycles (80 %); emulated wall {runs['emulated'].wall_s:.1f} s"
+    )
+    assert worst.tick_period == tick + 1, worst.summary()
     assert not over_budget(worst.tick_cycles), worst.summary()

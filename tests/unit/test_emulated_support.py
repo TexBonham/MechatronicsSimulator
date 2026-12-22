@@ -11,11 +11,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from mechsim.record import Recorder
 from mechsim.testing.core_wiring import controller_party
+from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, validate_test_case_file
 from tests.acceptance.emulated_support import (
+    EVIDENCE,
     GANTRY,
     WorstTick,
     check_archive_mode,
@@ -23,10 +26,13 @@ from tests.acceptance.emulated_support import (
     mode_case,
     mode_text,
     over_budget,
+    pin_agreement,
+    pin_agreements,
     reached_end,
     read_worst_tick,
     remove_leftover_sessions,
     renode_sessions,
+    series_shift,
     session_root,
     tick_bound_cycles,
     tick_budget_cycles,
@@ -287,3 +293,104 @@ def test_a_run_reached_its_end_only_by_the_end_time_within_one_tick(
     reason: str | None, end: float | None, reached: bool
 ) -> None:
     assert reached_end(reason, end, 30.0) is reached
+
+
+def _pin_series() -> np.ndarray:
+    """A step pin's counts: idle, a burst of steps of uneven size, idle again, one step on the last row but one."""
+    series = np.zeros(40)
+    series[7:20] = [1, 0, 2, 1, 1, 0, 2, 2, 1, 0, 1, 1, 2]
+    series[38] = 1
+    return series
+
+
+def _late(series: np.ndarray, ticks: int) -> np.ndarray:
+    return np.concatenate((np.repeat(series[:1], ticks), series[: len(series) - ticks]))
+
+
+@pytest.mark.req("CTL-015")
+def test_a_pin_agrees_as_a_whole_series_row_for_row_or_exactly_one_tick_late() -> None:
+    """Owner's ruling 2026-12-22 (decision 4 A), brief M6-F1 item 4: the whole series, not only the rows that differ."""
+    native = _pin_series()
+    assert series_shift(native, native.copy()) == 0
+    assert series_shift(native, _late(native, 1)) == 1
+    constant = np.ones(40)
+    assert series_shift(constant, constant.copy()) == 0
+
+
+def _resynchronised(series: np.ndarray) -> np.ndarray:
+    """One tick late up to row 25, row for row after it: what a command arriving mid-run does to the startup hold."""
+    return np.concatenate((_late(series, 1)[:25], series[25:]))
+
+
+@pytest.mark.req("CTL-015")
+@pytest.mark.parametrize("late", [0, 1])
+@pytest.mark.parametrize(
+    "doctor",
+    [
+        lambda series: _late(series, 2),
+        lambda series: np.concatenate((series[:12], [series[12] + 1], series[13:])),
+        lambda series: np.concatenate(([1.0], series[1:])),
+        lambda series: np.concatenate((series[:-1], [5.0])),
+        lambda series: np.delete(series, 12),
+        lambda series: np.concatenate((np.delete(series, 12), series[-1:])),
+        lambda series: np.append(series, 0.0),
+    ],
+    ids=["two-later", "value", "first-row", "last-row", "row-dropped", "row-dropped-padded", "row-added"],
+)
+def test_a_doctored_pin_series_agrees_at_neither_shift(doctor: Callable[[np.ndarray], np.ndarray], late: int) -> None:
+    native = _pin_series()
+    assert series_shift(native, _late(native, late)) == late
+    assert series_shift(native, doctor(_late(native, late))) is None
+
+
+@pytest.mark.req("CTL-015")
+def test_an_emulated_pin_one_tick_early_agrees_at_neither_shift() -> None:
+    native = _late(_pin_series(), 1)
+    assert series_shift(native, _pin_series()) is None
+
+
+@pytest.mark.req("CTL-015")
+def test_a_pin_late_in_its_first_part_only_agrees_at_neither_shift() -> None:
+    native = _pin_series()
+    emulated = _resynchronised(native)
+    assert series_shift(native, emulated) is None
+    pin = pin_agreement("x_driver.step", native, emulated)
+    assert pin.shift is None
+    assert pin.off == (len(np.nonzero(_late(native, 1)[:25] != native[:25])[0]), 2)
+    assert pin.ends[1] == ((38, 0.0, 1.0), (39, 1.0, 0.0))
+    assert pin.line("G3").startswith("CTL-015 G3 pin x_driver.step: NEITHER equal row for row NOR one tick late; ")
+    assert "shift 1: 2 of 40 rows off (row 38 native 0.0 emulated 1.0, row 39 native 1.0 emulated 0.0)" in pin.line(
+        "G3"
+    )
+
+
+@pytest.mark.req("CTL-015")
+def test_a_late_pins_line_gives_its_rows_off_at_each_shift() -> None:
+    native = np.array([0.0, 0.0, 1.0, 1.0])
+    pin = pin_agreement("x_driver.enable", native, _late(native, 1))
+    assert pin.line("G2") == (
+        "CTL-015 G2 pin x_driver.enable: one tick late; shift 0: 1 of 4 rows off (row 2 native 1.0 emulated 0.0); "
+        "shift 1: 0 of 4 rows off; bound 0 at one shift"
+    )
+
+
+@pytest.mark.req("CTL-015")
+def test_the_pins_of_two_archives_are_compared_by_name(tmp_path: Path) -> None:
+    pins = pin_agreements(_archive(tmp_path / "a.h5", "native"), _archive(tmp_path / "b.h5", "emulated"))
+    assert len(pins) > 0
+    assert {pin.shift for pin in pins} == {0}
+    assert {pin.off[0] for pin in pins} == {0}
+
+
+@pytest.mark.req("FW-070")
+def test_the_evidence_cases_validate_and_lie_in_no_suite() -> None:
+    """Cases driven for a measurement (brief M6-F1 item 3) lie outside `test_cases/`, whose tests validate its files."""
+    cases = sorted(EVIDENCE.glob("*.yaml"))
+    assert [path.stem for path in cases] == ["ARM_FW070"]
+    for path in cases:
+        assert validate_test_case_file(path) == [], path.name
+        case = load_test_case(path)
+        assert case.id == path.stem
+        assert case.baseline is None
+        for suite in sorted((ROOT / "test_cases").glob("*/suite.yaml")):
+            assert not any(Path(name).stem == path.stem for name in load_suite_file(suite).cases), suite
