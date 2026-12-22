@@ -46,7 +46,7 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 
 ```
 core/            C++ core runtime, one library, own CMake tree
-  engine/ kernel/ signals/ controller/ integrity/ physics/ (adapter: native/; MuJoCo retired, ADR 0004) bindings/ viewer_debug/
+  engine/ kernel/ signals/ controller/ integrity/ structure/ physics/ (adapter: native/; MuJoCo retired, ADR 0004) bindings/ viewer_debug/
 mechsim/         Python package, one subpackage per module
   library/ materials/ design/ builder/ physics/ testing/ record/ integrity/ scoring/ facade/ viewer/
 board_interface/ C header firmware writes against
@@ -75,7 +75,7 @@ docs/            adr/ spec/ rulings/ queue.md cost-log.md
 | ADR | copy `docs/adr/0000-template.md`, `docs/adr/README.md` row, Decisions log row | Owner reviewed |
 | Agent | `.claude/agents/<name>.md`, Agents table below | First run logged, reference size recorded |
 | Tolerance | `docs/spec/<module>.md` only (T4) | Reviewed spec edit; never edit the test alone |
-| Run the suite | `uv run pytest`; with `OPENBLAS_CORETYPE=Haswell` for INV-022's stored digests (round 8 ruling 17; CI sets it) | All tiers green, stubs xfail |
+| Run the suite | `uv run pytest` | All tiers green, stubs xfail |
 | Run the C++ build | Iterate: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`; before a landing: `debug-sanitize` with `-LE reference` (the reference label runs at the gate and in CI, W-08); shared builds through `tools/locked_build.sh` (`-L reference` = reference tier; `run` takes the lock for the extension sync only); in a cloud session build and run filtered tests only, the full verification is the three workflows green on the pushed head (W-09) | Clean, green |
 
 ## Test conventions
