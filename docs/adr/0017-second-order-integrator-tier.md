@@ -232,9 +232,10 @@ belong to those kernels.
   `constrained_lowest_eigenvalue`.
 - Decision: no job pins OpenBLAS's kernels. INV-023 checks that G1 and P1 each give one digest under every kernel and
   numpy feature set tried.
-- Consequence: G1's stored Linux digest moved once. Calibrated values moved by at most 7.1e-13 relative.
+- Consequence: G1's stored Linux digest moved once. The gantry's calibrated values moved by at most 5.2e-13 relative.
 - Consequence: a build that solves a chain needs the compiled extension; without it the build ends in
   `CoreNotBuiltError`.
-- Not covered: glibc picks variants of its math functions by CPU. On a CPU without FMA or AVX2 the arm's A3 records
-  different last bits; G1 and P1 do not. Until that is closed or ruled on, invariant 4 (Decisions row 55) holds across
-  Linux machines that have both.
+- Not covered: glibc picks variants of its math functions (`sin`, `cos`, `atan2`, `exp`, `log`, `pow` and others) by CPU,
+  and the core and the Python build both call them. Without FMA and AVX2 some results differ in the last bit. The arm's
+  A3 recording moves; G1's and P1's do not, but only because they meet no differing input. The MSVC runtime is
+  unmeasured. Until this is closed or ruled on, invariant 4 (Decisions row 55) holds on Linux among CPUs with both.
