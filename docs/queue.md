@@ -69,6 +69,7 @@ re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D
 `wip/09-land4`, which stacks on landing 3 so its sanitizer run finishes; landing 3 is not merged on its own. Windows
 digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
 round 8. Stored once seen on two CPU types; the job's warning now names the CPU.
+Landing 2 (S1, H1; fb3269d) green on all four workflows and merged into the round branch (8ee843d).
 F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
 0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
 instruction: a count, not silicon timing), CTL-015 and CTL-022 one log line each. **CTL-015 stopped, for the owner:**
