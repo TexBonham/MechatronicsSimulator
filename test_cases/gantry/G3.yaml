@@ -9,6 +9,8 @@
 # homing from the 0.1 m starts takes 0.1 / 0.02 + 0.4 s ramp = 5.2 s (plus 50 ms lift brake wait), inside 15 s; the
 # 0.4 m X travel takes d / v + v / a = 0.4 / 0.1 + 0.1 / 0.05 = 6 s, arriving by 21 s, scored at 25 s; the target lies
 # inside the 0.5 m x 0.5 m workspace.
+# `home` is sent at 10 ms, past the one-tick startup hold of an emulated run (CTL-029), so that it reaches the firmware
+# on the same tick in both modes and every recorded pin is equal row for row (CTL-015, owner 2026-12-22).
 id: G3
 title: Target (40, 25) after homing
 design:
@@ -60,7 +62,7 @@ initial_state:
   payload:
     attached: false
 commands:
-  - at: 0 s
+  - at: 10 ms
     message: home
   - at: ${homing_time}
     message: target

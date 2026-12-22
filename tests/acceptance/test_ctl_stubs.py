@@ -1,14 +1,13 @@
 """CTL acceptance tier: G1 to G4 with the same firmware in native and emulated mode (CTL-015; ADR 0019; brief M4-R2d).
 
-CTL-015's cross-mode tolerance is not set (the owner's, `docs/spec/ctl.md`): the ruling of 2026-12-22, every recorded
-pin's whole series equal row for row or exactly one tick late, does not hold on G2 to G4 (brief M6-F1), so its half
-stays a stub and the test asserts each case's own pass criteria in both modes, as native mode is judged, and records
-every difference with its size: each criterion's measured value and worst time, each recorded pin signal's whole-series
-comparison (the lines starting with CTL-015, one a case and one a pin that differs, brief M6-F1), and each controller,
-operator and fault event's tick (where a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time
-of each emulated case against R2's prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each
-emulated case's worst tick against the board layer's bound e = T/10, so the margin shows at every run, a worst tick
-over the 80 % budget a failure (brief M4-K4d, M5-K5b; the board layer's flag stays the failure at the bound)."""
+The test asserts CTL-015's two halves: each case's own pass criteria in both modes, as native mode is judged, and every
+recorded pin's whole series equal row for row (owner's ruling 2026-12-22; G2 to G4 send `home` at 10 ms, past the
+emulated run's startup hold, CTL-029). It prints each criterion's measured value and worst time, each case's pin counts
+and each pin that differs (the lines starting with CTL-015, brief M6-F1), and each controller, operator and fault
+event's tick (where a period's transmitted UART bytes land, ADR 0019 decision 3); and the wall time of each emulated
+case against R2's prediction of 7.5 to 12.5 minutes for the four (ADR 0019 decision 6); and each emulated case's worst
+tick against the board layer's bound e = T/10, so the margin shows at every run, a worst tick over the 80 % budget a
+failure (brief M4-K4d, M5-K5b; the board layer's flag stays the failure at the bound)."""
 
 from __future__ import annotations
 
@@ -50,7 +49,7 @@ def _criteria_lines(name: str, native: TimedRun, emulated: TimedRun) -> list[str
 
 def _score_line(name: str, native: TimedRun, emulated: TimedRun, pins: list[PinAgreement]) -> str:
     """A case's one CI log line (brief M6-F1 item 5): both modes' criteria against the case's own limits, and how many
-    pins agree at each whole-series shift against the bound, an open finding named as one (`pin_counts`)."""
+    pins are equal row for row, which is the bound (`pin_counts`)."""
     passed = []
     for run in (native, emulated):
         criteria = run.result.score.criteria
@@ -84,7 +83,7 @@ def _event_lines(name: str, native: Path, emulated: Path) -> list[str]:
 
 @pytest.mark.req("CTL-015")
 @pytest.mark.renode
-def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tmp_path: Path) -> None:
+def test_ctl_015_g1_to_g4_pass_in_both_modes_with_every_recorded_pin_equal(tmp_path: Path) -> None:
     criteria = ["| Case | Criterion | Status native / emulated | Native | Emulated | Difference | Worst time |"]
     pins: list[str] = []
     events = ["| Case | Event | Native (tick kind detail) | Emulated | Shift |"]
@@ -109,7 +108,9 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
                 failures.append(f"{name} {mode}: {score.status} {score.error} {score.criteria}")
         criteria += _criteria_lines(name, native, emulated)
         agreements = pin_agreements(native.archive, emulated.archive)
-        pins += [_score_line(name, native, emulated, agreements), *_pin_lines(name, agreements)]
+        differing = _pin_lines(name, agreements)
+        failures += differing
+        pins += [_score_line(name, native, emulated, agreements), *differing]
         events += _event_lines(name, native.archive, emulated.archive)
     print("\n".join(["", *criteria, "", *pins, "", *events, "", *walls, "", *ticks]))
     print(
@@ -117,20 +118,6 @@ def test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded(tm
         f"{PREDICTED_S[0]:.0f} to {PREDICTED_S[1]:.0f} s"
     )
     assert failures == []
-
-
-@pytest.mark.req("CTL-015")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "stub: the pin-output half of CTL-015 waits for the owner: the ruling of 2026-12-22 (whole series equal row "
-        "for row or exactly one tick late) does not hold on G2, G3 and G4 (brief M6-F1), where what a later command "
-        "or the physics starts keeps its tick while homing runs one tick late; the CTL-015 lines of "
-        "test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded name the pins with their rows"
-    ),
-)
-def test_ctl_015_recorded_pin_outputs_within_the_cross_mode_tolerance() -> None:
-    raise NotImplementedError
 
 
 @pytest.mark.req("FW-035")

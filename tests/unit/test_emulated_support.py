@@ -20,7 +20,6 @@ from mechsim.testing.schema import ROOT, load_suite_file, load_test_case, valida
 from tests.acceptance.emulated_support import (
     EVIDENCE,
     GANTRY,
-    OPEN_FINDING,
     WorstTick,
     check_archive_mode,
     check_runtime_sessions,
@@ -310,8 +309,8 @@ def _late(series: np.ndarray, ticks: int) -> np.ndarray:
 
 
 @pytest.mark.req("CTL-015")
-def test_a_pin_agrees_as_a_whole_series_row_for_row_or_exactly_one_tick_late() -> None:
-    """Owner's ruling 2026-12-22 (decision 4 A), brief M6-F1 item 4: the whole series, not only the rows that differ."""
+def test_a_pins_whole_series_is_equal_row_for_row_or_named_one_tick_late() -> None:
+    """Only shift 0 agrees (owner's ruling 2026-12-22); shift 1 names the startup hold in a failure."""
     native = _pin_series()
     assert series_shift(native, native.copy()) == 0
     assert series_shift(native, _late(native, 1)) == 1
@@ -364,21 +363,19 @@ def test_a_pin_late_in_its_first_part_only_agrees_at_neither_shift() -> None:
     assert "shift 1: 2 of 40 rows off (row 38 native 0.0 emulated 1.0, row 39 native 1.0 emulated 0.0)" in pin.line(
         "G3"
     )
-    assert pin.line("G3").endswith(f"; bound 0 at one shift; {OPEN_FINDING}")
+    assert pin.line("G3").endswith("; bound 0 at shift 0")
 
 
 @pytest.mark.req("CTL-015")
-def test_the_cases_pin_counts_say_a_pin_over_the_bound_is_an_open_finding() -> None:
-    """The job that prints the line passes, so the line must not read as a pass (brief M6-F1 review, L4)."""
+def test_a_cases_pin_counts_give_the_equal_pins_against_all_of_them() -> None:
     native = _pin_series()
     equal = pin_agreement("a", native, native)
     late = pin_agreement("b", native, _late(native, 1))
     neither = pin_agreement("c", native, _resynchronised(native))
-    assert pin_counts([equal, late]) == "2 pins: 1 equal row for row, 1 one tick late, 0 neither (bound 0)"
+    assert pin_counts([equal]) == "1 pins: 1 equal row for row (bound: all), 0 one tick late, 0 neither"
     assert pin_counts([equal, late, neither]) == (
-        f"3 pins: 1 equal row for row, 1 one tick late, 1 neither (bound 0); {OPEN_FINDING}"
+        "3 pins: 1 equal row for row (bound: all), 1 one tick late, 1 neither"
     )
-    assert "OPEN FINDING, not a pass" in OPEN_FINDING
 
 
 @pytest.mark.req("CTL-015")
@@ -387,7 +384,7 @@ def test_a_late_pins_line_gives_its_rows_off_at_each_shift() -> None:
     pin = pin_agreement("x_driver.enable", native, _late(native, 1))
     assert pin.line("G2") == (
         "CTL-015 G2 pin x_driver.enable: one tick late; shift 0: 1 of 4 rows off (row 2 native 1.0 emulated 0.0); "
-        "shift 1: 0 of 4 rows off; bound 0 at one shift"
+        "shift 1: 0 of 4 rows off; bound 0 at shift 0"
     )
 
 
