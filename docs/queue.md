@@ -637,6 +637,70 @@ that head, with `docs/human-test.md` as the instructions; its findings feed the 
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 
+## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
+
+Fable gate review at b953968 (`docs/briefs/round-09/review-round9-gate.md`): **pass with owner confirmations**, no code
+defect. Its fixes are at 8614787; CI on 8614787: @@CI@@. Reference tier (reference-validator, on the code of 16c7adc): no
+miss, 0 failed; C++ 881 of 881 on g++ and clang under the sanitizers and release, 846 of 846 on Windows; Python fast tier
+6057 passed, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python; g++ and clang print the same values in all but one
+C++ test (`report-r1.md`). Opus invariant audit of the round: every invariant holds, 1 major and 3 minor findings, all
+fixed by M6-D2 (review: accept with fixes; fixed).
+
+The claim, as shown and no further:
+- Recordings repeat across the kernels numpy and OpenBLAS pick by CPU, on one platform, build and commit, among x86-64
+  CPUs with FMA and AVX2 (INV-023: the archive and every file beside it). Not shown: a CPU without them (glibc's own
+  variants, about 7 calls in 10,000 differ in the last bit; the arm's A3 moves), the MSVC runtime, the engine's Eigen
+  solves from 32 allowed angles.
+- The emulated chip's facts are data (DES-052) and a binding off its pin's line is refused (CTL-039). Assumptions of the
+  H7 are left in C++ (carry list).
+- Native and emulated runs of G1 to G4 record equal pins row for row (CTL-015), with `home` past the startup hold.
+- FW-035 and FW-070 are instruction counts on Renode: 3872 cycles stand for 6050 instructions, so above 1.06 real cycles
+  per instruction the arm's worst path would exceed the 6400-cycle bound of a real H7. Only the board can settle it.
+
+Blocking items of the review: CI green on the final head; the libm limit stated (Decisions row 55, invariant 4 in the root
+`CLAUDE.md`, the M6 row) until the owner rules; ADR 0017's round 9 amendment brought up to M6-D2; `docs/milestones.md`.
+All done on landing 6 and the close, CI as above. Also done: FW-062's back-off sentence (the lower stop's case), CTL-015
+refusing archives without a pin, the cells of INT-013, INT-032, INT-034 (confirmed 2026-12-12), DES-018 and DES-022 (with
+ADR 0020).
+
+Scope: every row of the plan's table done (determinism, chip as data, STEP hulls, the runner's mass change, the arm
+firmware's lows and FW-070, the reference evidence). Carry: `docs/milestones.md`, "After milestone 6".
+
+Cost: @@COST@@
+
+### Owner confirmations for the milestone 6 gate (planned defaults apply until ruled)
+
+1. Identical recordings on older CPUs (Decisions row 55): (A) one fixed math library linked into the core and used by the
+   Python build, 0.6M to 0.9M tokens, every digest and the baselines move once, the only option that makes row 55 true on
+   every x86-64 CPU and across a C library update; (B) row 55 narrowed to "platform, build and x86-64 feature level", about
+   0.15M: the run records the level and warns below it, and a stored digest is not compared there (planned default,
+   recommended by the reviewer and the coordinator).
+2. ADR 0017's round 9 amendment (no kernel pin; M6-D1, M6-D2) and ADR 0020's round 9 amendment (hulls hashed, unit
+   required).
+3. Contracts: hull entries `{file, sha256}` and the `# mechsim hull, unit: m` line (old entries refused); the native
+   document's `fixed_payloads`; the chip `emulation` block and `schemas/chip.json`; CTL-039's refusals;
+   `mechsim._core.constrained_deflection` and `constrained_lowest_eigenvalue`, and a build that solves a chain needing the
+   extension; INV-022 requiring its digest on Windows too, INV-023; the workflows (the OpenBLAS pin dropped,
+   `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST` on `python-windows`, `-rsP` on the cad job).
+4. Tolerances (T4). No cell below is changed until ruled; planned default: every value as listed.
+
+   | Rows | Value to confirm | What the tests assert today |
+   |---|---|---|
+   | INT-005, INT-007, INT-008, INT-010, INT-011, INT-012 | 1e-9 relative | the same (INT-007's effective length factor 1e-4 absolute) |
+   | INT-004 | the rows of INT-005 to INT-012 | those rows' tests |
+   | ENG-019 | 1e-9 m depth, 1e-6 rad normal, 1e-12 for closed forms | the same |
+   | ENG-021 | 1 % penetration and slide acceleration, no motion above 1e-6 m after 1 s | the same |
+   | ENG-024 | drift threshold 1e-6 m and 1e-6 rad | the same, the engine's defaults |
+   | ENG-042 | 5 % of the critical load | tighter: 1e-6 of the discrete chain's load, 2 % of Euler's |
+   | BLD-015, BLD-016, LIB-032 | 2 % of the closed form at 8 segments | the same (BLD-017 states it already) |
+   | BLD-019 | 2 % on frequency, 1e-6 on deflection | the same (measured -0.55 %, 1e-9) |
+   | INT-009, PHY-009, SCO-023 | "n/a": withdrawn, behaviour only, case data | no number |
+   | ACC-034, ENG-029, LIB-022 | stay open: no test asserts a number | printed only; stubs |
+
+5. Process: the gantry baseline regenerated whole (no status moved); four of G1's bearing peak times, tied, read 1 ms
+   later (coordinator's ruling); the CTL-015 change reviewed at the gate, not at a stage review; landings 1 and 3 superseded;
+   the `wip/09-*` branches left on GitHub (this environment cannot delete remote branches).
+
 ## Milestone 5 gate report (round 8, coordinator, 2026-12-18)
 
 Fable gate review at 090019d (code of 6869547; CI green on every job of the four workflows: cpp 50291813143, python
