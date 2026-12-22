@@ -58,6 +58,10 @@ Fix round on resume. For the owner at the gate, libm: every case is exposed on a
 core, the Python build's calls routed through it, digests move once; (B) row 55 narrowed to "one platform, build and
 x86-64 feature level", a run warning or refusing below it (planned default: B). The Windows digest is stored only
 after it repeats on two runner CPU types.
+R1 done (114K, 27 calls; eb42400, `report-r1.md`): g++ and clang print the same values in all 870 C++ tests, both
+presets; what differs is seeds, timings, source line numbers and one residual (9.9e-13 against 9.86e-13 rad/s, bound
+1e-9). m_eff's closed forms printed by name (PHY-039). The coordinator recompared the logs and checked the diff is
+prints only; no separate review. It joins landing 3 with D1's fixes.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`

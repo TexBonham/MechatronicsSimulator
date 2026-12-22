@@ -20,3 +20,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | Reviews, landings 1 and 2, ADR 0020 amendment, wave 2 briefs (`m6-f1.md`, `m6-r1.md`) | inline | ~90K | ~25 calls |
 | 2026-12-22 | M6-D1 writer (8e03404, 6963873 on `wip/09-d1`) | module-writer | 285K | 88 calls |
 | 2026-12-22 | M6-D1 invariant audit (one minor: the root suite row) | invariant-auditor (Sonnet) | 47K | 8 calls |
+| 2026-12-22 | M6-D1 stage review `review-m6-d1.md` | general-purpose (Fable) | 186K | 36 calls |
+| 2026-12-22 | M6-R1 (eb42400 on `wip/09-r1`, `report-r1.md`) | general-purpose (Sonnet) | 114K | 27 calls |
