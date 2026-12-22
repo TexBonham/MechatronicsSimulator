@@ -49,6 +49,15 @@ and glibc's own FMA variants, which still move A3's digest on a CPU without FMA 
 Landing 3: D1 on landing 2, `wip/09-land3` (fa240cc), with the root row, the layout line and ADR 0017's round 9
 amendment (proposed, for the owner); pushed before the review for the sanitizer build and the Windows digest, merged
 only after both the review and CI.
+D1 review (Fable, 36 calls): accept with fixes; the solver right (first frequency within 6e-15 of an exact check, the
+old code up to 1e-9 off at 100 segments), the old code failing INV-023's test as claimed. F1 `mechsim validate` on a
+gantry case crashes without the extension (a regression), F2 the weld gains' 3 x 3 products and the tier's `eigvals`
+are kernel-dependent too, F3 the libm sentence incomplete, F4 the test does not prove a kernel applied, F5 and F6 low.
+Fix round on resume. For the owner at the gate, libm: every case is exposed on a CPU without FMA or AVX2 (`sin`, `cos`,
+`atan2`, `exp`, `log`, `pow` and others differ in the last bit). Options: (A) one fixed math library linked into the
+core, the Python build's calls routed through it, digests move once; (B) row 55 narrowed to "one platform, build and
+x86-64 feature level", a run warning or refusing below it (planned default: B). The Windows digest is stored only
+after it repeats on two runner CPU types.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
