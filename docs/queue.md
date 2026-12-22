@@ -15,8 +15,13 @@ round 8's bookkeeping merged (323f07f). Wave 1 dispatched 2026-12-22 from e790e8
 own worktrees: D1 (`m6-d1.md`, `wip/09-d1`), H1 (`m6-h1.md`, `wip/09-h1`), S1 (`m6-s1.md`, `wip/09-s1`).
 S1 done (247K, 110 calls, past its cap of 80; 9fdb791): hulls `{file, sha256}` with a required `# mechsim hull,
 unit: m` header (the hash covers the file bytes), TST-052 a fixed payload's mass change (optional native key
-`fixed_payloads`), the cad job's `-rP` step (INV-020); debug-sanitize not run. Review (Fable, `review-m6-s1.md`) and
-audit (Sonnet) running.
+`fixed_payloads`), the cad job's `-rP` step (INV-020); debug-sanitize not run. Audit (Sonnet, 46K): no
+finding. Review (Fable, 181K, 26 calls): accept with fixes; F1 TST-052's step is one row after the fault's tick and
+the test skips that row, F2 the moving carrier's rule and inertia untested, F3 ADR 0020 contradicted (amendment written,
+proposed, for the owner at the gate), F4 one cad step (`-rsP`). Fix round on resume. Carried: build-time values that
+count a fixed payload (a brake's `inverse_inertia`, `core_wiring.py:443`; BLD-041's report line) stay at m_1 after a
+mass change, so the arm's brake would hold an overload step with a short inertia; the 32-hull half of DES-020 not
+rechecked at build.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`

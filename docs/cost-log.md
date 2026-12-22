@@ -9,3 +9,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-19 | PR #10 merged, round 9 plan draft `docs/briefs/round-09/plan.md`, rulings list | inline | ~25K | ~10 calls |
 | 2026-12-22 | Round 9 start: owner's answer recorded, round cut, wave 1 briefs (`m6-d1.md`, `m6-h1.md`, `m6-s1.md`) | inline | ~70K | ~30 calls |
 | 2026-12-22 | M6-S1 writer (9fdb791 on `wip/09-s1`) | module-writer | 247K | 110 calls (cap 80) |
+| 2026-12-22 | M6-S1 invariant audit (no finding) | invariant-auditor (Sonnet) | 46K | 9 calls |
+| 2026-12-22 | M6-S1 stage review `review-m6-s1.md` | general-purpose (Fable) | 181K | 26 calls |
