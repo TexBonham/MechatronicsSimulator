@@ -99,7 +99,11 @@ bearing check, node angles, gravity norms and the tier's mode numbers off numpy'
 archive bytes, a brake line after a payload's mass change, a chain with no bending mode a named build failure, the
 Windows digests stored; G1, P1, G15 and A3 byte-identical before and after. Review (Fable, `review-m6-d2.md`) running;
 on landing 6 (`wip/09-land6` 5fe976b, on landing 5), pushed, CI running; locally lint clean, 958 passed. All 16 gantry
-cases rerun on it against the new baseline, as D2 did not compare with it. For the owner at the gate: every
+cases rerun on it against the new baseline, as D2 did not compare with it. Review: accept with fixes (179K), no algorithm
+defect. F1: INV-023's test hashes the archive only, and the bearing rows are in the files beside it (the archive has the
+members table and the notes), so it never saw the numbers D2 moved: the fix round hashes those files too. F2 a neutral
+chain headline, F3 `tier_mode` refuses a non-finite input, F4 every mass change listed. F5 ruled by the coordinator:
+G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round running. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
