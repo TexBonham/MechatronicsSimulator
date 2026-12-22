@@ -645,9 +645,10 @@ are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
 ## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
 
 Fable gate review at b953968 (`docs/briefs/round-09/review-round9-gate.md`): **pass with owner confirmations**, no code
-defect. Its fixes are at 8614787; CI on 8614787: @@CI@@. Reference tier (reference-validator, on the code of 16c7adc): no
-miss, 0 failed; C++ 881 of 881 on g++ and clang under the sanitizers and release, 846 of 846 on Windows; Python fast tier
-6057 passed, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python; g++ and clang print the same
+defect. Its fixes are at 8614787, green on every job of the four workflows (cpp 50982204379, python 50982204359, emulated
+50982204390, firmware 50982204406): C++ 881 of 881 on g++ and clang under the sanitizers and release, 846 of 846 on
+Windows; Python fast tier 6093 passed on Linux and on Windows, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python,
+CTL-015 26 of 26 pins equal on each of G1 to G4. Reference tier (reference-validator, on the code of 16c7adc): no miss; g++ and clang print the same
 values but for one round-off difference (`report-r1.md`). Opus invariant audit of the round: every invariant holds, 1 major and 3 minor findings, all
 fixed by M6-D2 (review: accept with fixes; fixed).
 
