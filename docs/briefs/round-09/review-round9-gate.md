@@ -1,0 +1,29 @@
+# Gate review: round 9 (milestone 6; the milestone 6 gate)
+
+Reviewer: Fable (general-purpose), fresh. Read-only; call cap 45. Worktree `/home/user/MechatronicsSimulator-09-coord`
+on `round/09-milestone-6`; the gate head is in the prompt. This is the round and milestone gate, not a diff review: the
+stage reviews of record are in `/home/user/scratch-09-{s1,h1,d1,f1}-review/review.md` and summarised in `docs/queue.md`'s
+current checkpoint; the validator's report and the Opus audit are given in the prompt. Read
+`docs/briefs/round-09/plan.md`, `docs/queue.md` (the current checkpoint), `docs/milestones.md`, `docs/adr/README.md`, the
+round 9 amendments of ADR 0017 and ADR 0020, `docs/briefs/round-09/report-r1.md`, `docs/spec/traceability.md` (rows
+still strict-xfail stubs).
+
+Answer:
+1. Scope: per row of the plan's scope table, done, partly done or carried, with the IDs. Which open rows block
+   milestone 6's PR and which carry past it.
+2. The milestone's claim, hardening: "recordings repeat across machines, the emulated chip is data, and the seams found
+   in round 8 refuse what they cannot handle". Is each part true as the specs, READMEs and ADRs state it? Look for a
+   statement stronger than its evidence: INV-023 and invariant 4 on a CPU without FMA or AVX2; "the chip is data" with
+   the H7 assumptions left in C++; FW-070 and FW-035 as instruction counts; FW-062's bounds.
+3. CTL-015: the owner's rule fails on G2 to G4 and the probe shows plain equality with `home` at 10 ms. Is the planned
+   default (move `home`, require equality) sound? What does it stop testing, and is that covered elsewhere? If the owner
+   has ruled by now (the prompt says), judge the result instead.
+4. The libm question's two options (one fixed math library, or row 55 narrowed with a warning or refusal below the
+   feature level): the cost, the risk and your recommendation, with where a check would sit.
+5. Contracts and ADRs for the owner (W-02): every contract change of the round (the hull entry and unit line,
+   `fixed_payloads`, the chip `emulation` block, CTL-039's refusals, `core/structure`'s binding and a chain build needing
+   the extension, INV-022's and INV-023's rows, workflow changes, others you find) and the two ADR amendments.
+6. Cost against the plan's estimate (central 3.6M, low 2.8M, high 6M) from the cost log's round 9 rows.
+
+Report, under 900 words: gate verdict (pass, pass with owner confirmations, fail), the blocking items, the carry list past
+milestone 6 by ID, the owner confirmation list grouped (architecture, contracts and ADRs, process), cost note.
