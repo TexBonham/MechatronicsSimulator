@@ -152,7 +152,11 @@ def test_ctl_022_emulated_twice_gives_identical_archives(name: str, tmp_path: Pa
     print(f"{name} emulated: {first.wall_s:.1f} s and {second.wall_s:.1f} s of wall time")
     assert first.result.score.status == "pass", first.result.score
     report = archives_identical(first.archive, second.archive)
-    print(f"{name} emulated run-twice: identical={report.identical} content_identical={report.content_identical}")
+    digests = [hashlib.sha256(run.archive.read_bytes()).hexdigest()[:16] for run in (first, second)]
+    print(
+        f"CTL-022 {name}: run twice emulated, archives' sha256 {digests[0]} and {digests[1]}, "
+        f"identical={report.identical}, content_identical={report.content_identical} (bound: byte-identical)"
+    )
     assert report.identical, report.first_difference
 
 

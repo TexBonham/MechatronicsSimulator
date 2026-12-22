@@ -58,6 +58,13 @@
 #ifndef ARM_ELBOW_HOME_URAD
 #define ARM_ELBOW_HOME_URAD (-2400000)
 #endif
+/* PLACEHOLDER: the joints' lower limits (designs/arm/design.yaml), from which a homing back-off may start (FW-062). */
+#ifndef ARM_SHOULDER_LOWER_LIMIT_URAD
+#define ARM_SHOULDER_LOWER_LIMIT_URAD (-1750000)
+#endif
+#ifndef ARM_ELBOW_LOWER_LIMIT_URAD
+#define ARM_ELBOW_LOWER_LIMIT_URAD (-2500000)
+#endif
 /* Round 8 ruling 7: joint cruise 0.4 rad/s and acceleration 1 rad/s^2 (FW-066); the shorter joint's profile is
  * scaled down so both joints start and end together. */
 #ifndef ARM_MAX_SPEED_URAD_S
@@ -66,7 +73,7 @@
 #ifndef ARM_MAX_ACCEL_URAD_S2
 #define ARM_MAX_ACCEL_URAD_S2 1000000
 #endif
-/* PLACEHOLDER: homing approach speed, and each joint's travel after which a missing switch faults the homing (the
+/* PLACEHOLDER: homing speed, and each joint's approach travel after which a missing switch faults the homing (the
  * joint's whole range between its limits: 3.5 rad and 5 rad) (FW-062). */
 #ifndef ARM_HOMING_SPEED_URAD_S
 #define ARM_HOMING_SPEED_URAD_S 200000
@@ -76,6 +83,17 @@
 #endif
 #ifndef ARM_HOMING_MAX_ELBOW_URAD
 #define ARM_HOMING_MAX_ELBOW_URAD 5000000
+#endif
+/* PLACEHOLDER: the back-off's travel after which a switch still active faults the homing (FW-062): the span from the
+ * joint's lower limit to its switch (designs/arm/design.yaml: 0.15 rad and 0.10 rad) plus 0.02 rad. The margin is the
+ * homing ramp's length, 0.2^2 / (2 x 1) rad, above what a joint's angle may lag the steps issued to it: the switch's
+ * resolution 0.1 deg (0.0017 rad), a tick at the homing speed (0.0002 rad), a motor settling onto its steps when enabled
+ * (2 full steps through the gear, 0.0031 rad) and the gear's stretch and motor's lag at the design load (0.0038 rad). */
+#ifndef ARM_HOMING_BACKOFF_SHOULDER_URAD
+#define ARM_HOMING_BACKOFF_SHOULDER_URAD 170000
+#endif
+#ifndef ARM_HOMING_BACKOFF_ELBOW_URAD
+#define ARM_HOMING_BACKOFF_ELBOW_URAD 120000
 #endif
 /* PLACEHOLDER (coordinator default, ACC-053): encoder mismatch threshold per joint, 0.02 rad (11 mm at full reach);
  * in counts floor(0.02 x 2400 / 2 pi) = 7, a mismatch above 7 counts trips (FW-069). */
