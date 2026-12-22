@@ -7,3 +7,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
 | 2026-12-19 | PR #10 merged, round 9 plan draft `docs/briefs/round-09/plan.md`, rulings list | inline | ~25K | ~10 calls |
+| 2026-12-22 | Round 9 start: owner's answer recorded, round cut, wave 1 briefs (`m6-d1.md`, `m6-h1.md`, `m6-s1.md`) | inline | ~70K | ~30 calls |

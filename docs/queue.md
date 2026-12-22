@@ -11,7 +11,8 @@ ADR 0017's round 7 and round 8 amendments and ADR 0019's round 7 amendment accep
 confirmed); the round 9 plan (`docs/briefs/round-09/plan.md`) signed off with decisions 1 to 5 at their defaults
 (hardening; the calibration's linear algebra moved to C++; no second chip; CTL-015's tolerance: pin outputs equal
 under a one-tick shift; m_eff with transmissions held rigid). `round/09-milestone-6` cut from main at 7bf7930 with
-round 8's bookkeeping merged (323f07f). Wave 1: D1, H1, S1.
+round 8's bookkeeping merged (323f07f). Wave 1 dispatched 2026-12-22 from e790e8d, three writers at once in their
+own worktrees: D1 (`m6-d1.md`, `wip/09-d1`), H1 (`m6-h1.md`, `wip/09-h1`), S1 (`m6-s1.md`, `wip/09-s1`).
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
