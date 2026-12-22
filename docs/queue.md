@@ -64,7 +64,7 @@ presets; what differs is seeds, timings, source line numbers and one residual (9
 prints only; no separate review.
 D1's fix round done (60K, 34 calls; c24bf7a): validate on G1 without the core now ends in a named error, the weld gains
 elementwise (one hash under every kernel, two before), digests unchanged, INV-023 states what is not covered. Narrow
-re-check (Fable, resumed) running. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
+re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
 (fe002eb), CI running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
