@@ -101,6 +101,9 @@ criterion passes, measured values move by at most 3.5e-8 m. **For the owner:** (
 G2 to G4, CTL-015's pin half becomes plain equality with no tick allowance, three baseline entries rewritten; (B) the
 cases stay and the comparison goes per segment; (C) the tolerance stays not set. **Ruled A by the owner 2026-12-22**
 ("Yes"), superseding decision 4's one-tick shift; applied on landing 5 (`wip/09-land5`), judged by the gate review.
+By the coordinator, in `MechatronicsSimulator-09-f1`: the three cases, the comparison and the converted stub, CTL-015's
+row and tolerance, ADR 0019's open item, the README; the baseline and the emulated check running, not committed yet.
+`home` inside the hold stays covered by CTL-029's own Renode test, which sends it there.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
