@@ -98,7 +98,8 @@ byte-identical under Haswell and Prescott, so an exposure and not a shipped diff
 bearing check, node angles, gravity norms and the tier's mode numbers off numpy's kernels, INV-023's test now on whole
 archive bytes, a brake line after a payload's mass change, a chain with no bending mode a named build failure, the
 Windows digests stored; G1, P1, G15 and A3 byte-identical before and after. Review (Fable, `review-m6-d2.md`) running;
-on landing 6 (`wip/09-land6`, on landing 5). For the owner at the gate: every
+on landing 6 (`wip/09-land6` 5fe976b, on landing 5), pushed, CI running; locally lint clean, 958 passed. All 16 gantry
+cases rerun on it against the new baseline, as D2 did not compare with it. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
