@@ -38,6 +38,14 @@ the chip's lines refused, the pin table read from `board.c` by a test with 19 si
 (Fable, resumed, 24K): accept; low, left: the `board.c` tie reads the init code, not the per-tick loops' bounds. Landing
 2: H1 stacked on landing 1, `wip/09-land2` (a70fa7f), CI running. Wave 2 dispatched from a70fa7f: F1 (`m6-f1.md`,
 `wip/09-f1`) and R1 (`m6-r1.md`, `wip/09-r1`); CTL-015's and CTL-022's log lines moved from R1 to F1 (same file).
+Landing 1's CI: emulated and firmware green, python red on Windows only (25 hull tests: fixtures written in text mode,
+CRLF there, refused by the literal header; the product writes LF). Fixed in the fixtures on landing 2, which now carries
+both S1 and H1 into the round branch; landing 1 is not merged on its own.
+D1 done (285K, 88 calls; 8e03404, 6963873): the lumped chain's four solves were the only CPU-dependent paths on G1; they
+run in `core/structure` (new binding), INV-023 new (one digest under every OpenBLAS kernel and numpy feature set, four on
+the old code), the CI pin dropped, G1's Linux digest now 3443ae46...f7f4. Open: debug-sanitize (CI), the Windows digest,
+and glibc's own FMA variants, which still move A3's digest on a CPU without FMA or AVX2 (for the owner: Decisions row
+55). Review (Fable, `review-m6-d1.md`) and audit (Sonnet) running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`

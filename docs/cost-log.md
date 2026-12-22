@@ -18,3 +18,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-H1 fix round (86a1035), on resume | firmware-builder (Opus) | 53K | 7 calls |
 | 2026-12-22 | M6-H1 narrow re-check (accept), on resume | general-purpose (Fable) | 24K | 6 calls |
 | 2026-12-22 | Reviews, landings 1 and 2, ADR 0020 amendment, wave 2 briefs (`m6-f1.md`, `m6-r1.md`) | inline | ~90K | ~25 calls |
+| 2026-12-22 | M6-D1 writer (8e03404, 6963873 on `wip/09-d1`) | module-writer | 285K | 88 calls |
