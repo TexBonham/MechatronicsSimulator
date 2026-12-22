@@ -88,6 +88,9 @@
         "build_settings": {
           "$ref": "#/$defs/BuildSettings"
         },
+        "bus": {
+          "$ref": "#/$defs/EmulatedBus"
+        },
         "bus_target": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
           "title": "Bus Target",
@@ -128,6 +131,9 @@
           "title": "Firmware Preset",
           "type": "string"
         },
+        "frame_pins": {
+          "$ref": "#/$defs/EmulatedFramePins"
+        },
         "frame_source": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
           "title": "Frame Source",
@@ -158,7 +164,9 @@
         "vector_table_offset",
         "firmware_preset",
         "bus_target",
+        "bus",
         "frame_source",
+        "frame_pins",
         "build_settings",
         "channels"
       ],
@@ -247,6 +255,56 @@
         "modes"
       ],
       "title": "ChipPin",
+      "type": "object"
+    },
+    "EmulatedBus": {
+      "additionalProperties": false,
+      "description": "The one I2C bus the board layer opens: the chip's bus peripheral and its pins.",
+      "properties": {
+        "peripheral": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Peripheral",
+          "type": "string"
+        },
+        "scl": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Scl",
+          "type": "string"
+        },
+        "sda": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Sda",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peripheral",
+        "scl",
+        "sda"
+      ],
+      "title": "EmulatedBus",
+      "type": "object"
+    },
+    "EmulatedFramePins": {
+      "additionalProperties": false,
+      "description": "The pins the board layer clocks (`clock`) and reads (`data`) for the one frame channel.",
+      "properties": {
+        "clock": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Clock",
+          "type": "string"
+        },
+        "data": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Data",
+          "type": "string"
+        }
+      },
+      "required": [
+        "clock",
+        "data"
+      ],
+      "title": "EmulatedFramePins",
       "type": "object"
     },
     "EncoderTimer": {

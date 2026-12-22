@@ -38,11 +38,15 @@ def _binding(mode: str, pin: str = "PF0", signal: str = "part.signal", channel: 
 
 
 def _bus(index: int = 0, kind: str = "i2c", name: str = "sensor_bus") -> SimpleNamespace:
-    return SimpleNamespace(name=name, kind=kind, index=index)
+    pins = (SimpleNamespace(pin="PB8", mode="i2c_scl"), SimpleNamespace(pin="PB9", mode="i2c_sda"))
+    return SimpleNamespace(name=name, kind=kind, index=index, peripheral="I2C1", pins=pins)
 
 
 def _build(bindings: list[Any], buses: Sequence[Any] = (), frames: int = 0, chip: str = "stm32h7") -> Any:
-    frame_devices = [SimpleNamespace(channel=channel) for channel in range(frames)]
+    frame_devices = [
+        SimpleNamespace(component=f"amp{channel}", channel=channel, clock_pin="PE2", data_pin="PE3")
+        for channel in range(frames)
+    ]
     return SimpleNamespace(
         chip=SimpleNamespace(name=chip, bindings=bindings),
         wiring=SimpleNamespace(buses=list(buses), frame_devices=frame_devices),
@@ -56,6 +60,7 @@ def _fault(kind: str, target: str) -> Any:
 @pytest.mark.req("CTL-009")
 def test_ctl_009_served_modes_one_bus_and_one_frame_channel_are_not_refused() -> None:
     bindings = [_binding(mode, FIRST_LINE[mode], f"part.s{index}") for index, mode in enumerate(SERVED)]
+    bindings += [_binding("counter_input", "PB3", "part.line_b", 1)]
     bindings += [_binding("i2c_scl", "PB8"), _binding("i2c_sda", "PB9")]
     faults = [_fault("bus_nack", "imu"), _fault("controller_freeze", "controller"), _fault("sensor_stuck", "enc")]
     assert emulated_refusals(_build(bindings, [_bus(0), _bus(0, name="same_bus")], 1), faults) == []
@@ -411,6 +416,7 @@ def test_ctl_039_a_channel_past_the_line_map_is_refused_by_name(mode: str, pin: 
 @pytest.mark.req("CTL-039")
 def test_ctl_039_every_served_mode_is_checked_on_its_line_and_bus_modes_are_not() -> None:
     bindings = [_binding(mode, FIRST_LINE[mode], f"part.{mode}", 1) for mode in SERVED]
+    bindings += [_binding("counter_input", "PA15", "part.line_a", 0)]
     bindings += [_binding("i2c_scl", "PB8", "imu.scl", 5), _binding("i2c_sda", "PB9", "imu.sda", 5)]
     problems = emulated_refusals(_build(bindings), [])
     second = {
@@ -434,6 +440,79 @@ def test_ctl_039_every_served_mode_is_checked_on_its_line_and_bus_modes_are_not(
     assert problems == expected
 
 
+def _h7_emulation(monkeypatch: pytest.MonkeyPatch, **changes: Any) -> None:
+    """The H7 with its emulation block's named fields replaced (None for the whole block when nothing is named)."""
+    chips = dict(shipped_chips())
+    block = chips["stm32h7"].emulation
+    assert block is not None
+    replaced = block.model_copy(update=changes) if changes else None
+    chips["stm32h7"] = chips["stm32h7"].model_copy(update={"emulation": replaced})
+    monkeypatch.setattr(core_wiring, "shipped_chips", lambda: chips)
+
+
+@pytest.mark.req("CTL-039")
+def test_ctl_039_a_frame_device_on_other_pins_is_refused_by_name() -> None:
+    """The gantry's load amplifier on PJ15 and PF15, pins DES-053 accepts; the board layer clocks PE2, reads PE3."""
+    design = prepare(GANTRY_G1).design
+    frame = design.frame_devices[0]
+    pins = frame.pins.model_copy(update={"clock": "PJ15", "data": "PF15"})
+    moved = design.model_copy(update={"frame_devices": [frame.model_copy(update={"pins": pins})]})
+    assert emulated_refusals(core_builder(moved), []) == [
+        "emulated mode: frame device 'load_amp' has its clock on PJ15, which chip stm32h7 uses on PE2",
+        "emulated mode: frame device 'load_amp' has its data on PF15, which chip stm32h7 uses on PE3",
+    ]
+
+
+@pytest.mark.req("CTL-039")
+def test_ctl_039_a_bus_on_another_peripheral_or_pins_is_refused_by_name() -> None:
+    bus = _bus()
+    bus.peripheral = "I2C4"
+    bus.pins = (SimpleNamespace(pin="PF14", mode="i2c_scl"), SimpleNamespace(pin="PF15", mode="i2c_sda"))
+    assert emulated_refusals(_build([], [bus]), []) == [
+        "emulated mode: bus 'sensor_bus' is on I2C4, where chip stm32h7 opens I2C1",
+        "emulated mode: bus 'sensor_bus' has i2c_scl on PF14, which chip stm32h7 uses on PB8",
+        "emulated mode: bus 'sensor_bus' has i2c_sda on PF15, which chip stm32h7 uses on PB9",
+    ]
+
+
+@pytest.mark.req("CTL-039")
+def test_ctl_039_an_encoder_on_a_chip_without_encoder_timers_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _h7_emulation(monkeypatch, encoders=[])
+    lines = (
+        ("shoulder_encoder.channel_a", "PA15"),
+        ("shoulder_encoder.channel_b", "PB3"),
+        ("elbow_encoder.channel_a", "PA6"),
+        ("elbow_encoder.channel_b", "PA7"),
+    )
+    assert emulated_refusals(_arm_rebound({}), []) == [
+        f"emulated mode: pin binding '{signal}' on {pin} is counter_input channel {channel}, which is in no encoder "
+        "timer of chip stm32h7: it would never count"
+        for channel, (signal, pin) in enumerate(lines)
+    ]
+
+
+@pytest.mark.req("CTL-039")
+@pytest.mark.parametrize(("pin", "channel", "other", "other_pin"), [("PA15", 0, 1, "PB3"), ("PB3", 1, 0, "PA15")])
+def test_ctl_039_an_encoder_timer_with_one_line_bound_is_refused_by_name(
+    pin: str, channel: int, other: int, other_pin: str
+) -> None:
+    assert emulated_refusals(_build([_binding("counter_input", pin, "enc.line", channel)]), []) == [
+        f"emulated mode: pin binding 'enc.line' on {pin} is counter_input channel {channel}, whose encoder timer's "
+        f"other line, channel {other} on {other_pin} of chip stm32h7, is not bound: it would never count"
+    ]
+
+
+@pytest.mark.req("CTL-039")
+def test_ctl_039_encoder_lines_bound_in_the_other_order_on_their_pins_are_accepted() -> None:
+    lines = [
+        _binding("counter_input", "PA15", "enc.channel_b", 0),
+        _binding("counter_input", "PB3", "enc.channel_a", 1),
+    ]
+    assert emulated_refusals(_build(lines), []) == []
+
+
 @pytest.mark.req("CTL-039")
 def test_ctl_039_a_chip_without_the_emulation_block_is_refused_for_emulated_mode() -> None:
     """The shipped placeholder chip has no block; its refusal stands beside the others, and no line is checked."""
@@ -447,19 +526,13 @@ def test_ctl_039_a_chip_without_the_emulation_block_is_refused_for_emulated_mode
     ]
 
 
-def _h7_without_emulation(monkeypatch: pytest.MonkeyPatch) -> None:
-    chips = dict(shipped_chips())
-    chips["stm32h7"] = chips["stm32h7"].model_copy(update={"emulation": None})
-    monkeypatch.setattr(core_wiring, "shipped_chips", lambda: chips)
-
-
 @pytest.mark.req("CTL-039")
 def test_ctl_039_the_gantry_on_a_chip_without_the_block_is_refused_emulated_and_runs_native(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Native mode never reads the block: G1 passes native with the H7's block taken away, which emulated mode
     refuses by name, as does every emulated step that would read it."""
-    _h7_without_emulation(monkeypatch)
+    _h7_emulation(monkeypatch)
     build = core_builder(prepare(GANTRY_G1).design)
     assert emulated_refusals(build, []) == [
         "emulated mode: chip 'stm32h7' has no emulation block (DES-052): it runs native only"

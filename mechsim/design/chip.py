@@ -106,6 +106,35 @@ class BuildSettings(StrictModel):
     i2c_clock: Identifier
     frame_channel: Identifier
 
+    @model_validator(mode="after")
+    def _distinct(self) -> BuildSettings:
+        fields: dict[str, str] = {}
+        errors: list[str] = []
+        for field in ("i2c_bus", "i2c_clock", "frame_channel"):
+            name = getattr(self, field)
+            if name in fields:
+                errors.append(f"emulation.build_settings: {fields[name]} and {field} are both {name!r}")
+            else:
+                fields[name] = field
+        if len(errors) > 0:
+            raise ValueError("\n".join(errors))
+        return self
+
+
+class EmulatedBus(StrictModel):
+    """The one I2C bus the board layer opens: the chip's bus peripheral and its pins."""
+
+    peripheral: Peripheral
+    scl: McuPin
+    sda: McuPin
+
+
+class EmulatedFramePins(StrictModel):
+    """The pins the board layer clocks (`clock`) and reads (`data`) for the one frame channel."""
+
+    clock: McuPin
+    data: McuPin
+
 
 class EncoderTimer(StrictModel):
     """One encoder timer: the counter channels of its line A and its line B."""
@@ -121,7 +150,9 @@ class ChipEmulation(StrictModel):
     vector_table_offset: int = Field(ge=0, le=0xFFFFFFFF)
     firmware_preset: PresetName
     bus_target: RenodeName
+    bus: EmulatedBus
     frame_source: RenodeName
+    frame_pins: EmulatedFramePins
     unregister: list[RenodeName] = Field(default_factory=list)
     build_settings: BuildSettings
     channels: dict[ChannelMode, list[McuPin]] = Field(min_length=1)
@@ -259,6 +290,9 @@ class Chip(StrictModel):
                 f"brownout_threshold: {self.brownout_threshold} V must be below core_voltage {self.core_voltage} V"
             )
         if self.emulation is not None:
+            if self.platform_overlay is None:
+                errors.append("emulation: the chip names no platform_overlay, which emulated mode loads")
+            errors.extend(self._serial_errors(self.emulation))
             pins = {pin.name: pin for pin in self.pins}
             for served, names in self.emulation.channels.items():
                 for channel, name in enumerate(names):
@@ -276,6 +310,29 @@ class Chip(StrictModel):
         if len(errors) > 0:
             raise ValueError("\n".join(errors))
         return self
+
+    def _serial_errors(self, emulation: ChipEmulation) -> list[str]:
+        """The block's bus and frame pins against the chip's pins and bus peripherals."""
+        errors: list[str] = []
+        pins = {pin.name: pin for pin in self.pins}
+        bus = emulation.bus
+        peripheral = self.bus_peripheral(bus.peripheral)
+        if peripheral is None or peripheral.kind != "i2c":
+            errors.append(f"emulation.bus.peripheral: {bus.peripheral!r} is not an i2c peripheral of the chip")
+        wanted: list[tuple[str, str, PeripheralMode]] = [
+            ("bus.scl", bus.scl, "i2c_scl"),
+            ("bus.sda", bus.sda, "i2c_sda"),
+            ("frame_pins.clock", emulation.frame_pins.clock, "digital_output"),
+            ("frame_pins.data", emulation.frame_pins.data, "digital_input"),
+        ]
+        for field, name, mode in wanted:
+            if name not in pins:
+                errors.append(f"emulation.{field}: pin {name!r} is not among the chip's pins")
+            elif mode not in pins[name].modes:
+                errors.append(f"emulation.{field}: pin {name!r} does not list mode {mode!r}")
+            elif mode in BUS_MODES and bus.peripheral not in self.pin_peripherals()[name].get(mode, []):
+                errors.append(f"emulation.{field}: pin {name!r} does not carry {mode!r} of {bus.peripheral!r}")
+        return errors
 
     def pin_modes(self) -> dict[str, list[str]]:
         return {pin.name: list(pin.modes) for pin in self.pins}

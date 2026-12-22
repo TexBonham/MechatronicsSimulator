@@ -270,7 +270,9 @@ emulation:
   vector_table_offset: 0x08000000  # the image's vector table, start of flash (firmware/board/stm32h7/stm32h7.ld)
   firmware_preset: stm32h7  # firmware/CMakePresets.json, the target image's preset
   bus_target: mechsimI2CTarget  # the overlay's I2C target, answering the design's one I2C bus
+  bus: {peripheral: I2C1, scl: PB8, sda: PB9}  # the one bus the board layer opens (board.c init_i2c, init_pins)
   frame_source: mechsimHx711  # the overlay's HX711 frame source, serving the design's one frame channel
+  frame_pins: {clock: PE2, data: PE3}  # PD_SCK and DOUT, the pins board.c clocks and reads
   # The reference platform's sensors on i2c1 (README.md), which a repl cannot remove: the start-up unregisters them.
   unregister:
     - sysbus.i2c1.veml7700

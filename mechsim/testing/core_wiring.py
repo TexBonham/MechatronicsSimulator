@@ -1022,8 +1022,11 @@ def _no_emulation(chip: str) -> str:
 
 def line_refusals(bindings: Sequence[Any], chip: str, emulation: ChipEmulation) -> list[str]:
     """Each pin binding whose pin is not the pin its channel uses on the chip, by the block's line map (CTL-039): the
-    builder counts channels per mode in binding order, the board layer serves channel n of a mode on one pin."""
+    builder counts channels per mode in binding order, the board layer serves channel n of a mode on one pin. A
+    counter binding also needs an encoder timer with both lines bound: the runtime drives no other counter channel."""
     problems: list[str] = []
+    counters = {binding.channel for binding in bindings if binding.mode == "counter_input"}
+    partners = {timer.a: timer.b for timer in emulation.encoders} | {timer.b: timer.a for timer in emulation.encoders}
     for binding in bindings:
         if binding.mode not in PIN_SLOTS:
             continue
@@ -1033,15 +1036,58 @@ def line_refusals(bindings: Sequence[Any], chip: str, emulation: ChipEmulation) 
         if expected is None:
             count = len(emulation.channels.get(mode, []))
             problems.append(f"{where}, which chip {chip} has no pin for ({count} {mode} channels)")
-        elif expected != binding.pin:
+            continue
+        if expected != binding.pin:
             problems.append(f"{where}, which chip {chip} uses on {expected}")
+        if mode == "counter_input":
+            partner = partners.get(channel)
+            if partner is None:
+                problems.append(f"{where}, which is in no encoder timer of chip {chip}: it would never count")
+            elif partner not in counters:
+                problems.append(
+                    f"{where}, whose encoder timer's other line, channel {partner} on "
+                    f"{emulation.channel_pin(mode, partner)} of chip {chip}, is not bound: it would never count"
+                )
+    return problems
+
+
+def serial_refusals(wiring: Any, chip: str, emulation: ChipEmulation) -> list[str]:
+    """Each I2C bus and frame device off the peripheral or pins the board layer opens for it (CTL-039); an SPI bus is
+    refused by its kind."""
+    problems: list[str] = []
+    bus_pins = {"i2c_scl": emulation.bus.scl, "i2c_sda": emulation.bus.sda}
+    for bus in wiring.buses:
+        if bus.kind != "i2c":
+            continue
+        if bus.peripheral != emulation.bus.peripheral:
+            problems.append(
+                f"emulated mode: bus {bus.name!r} is on {bus.peripheral}, where chip {chip} opens "
+                f"{emulation.bus.peripheral}"
+            )
+        for pin in bus.pins:
+            if pin.pin != bus_pins[pin.mode]:
+                problems.append(
+                    f"emulated mode: bus {bus.name!r} has {pin.mode} on {pin.pin}, which chip {chip} uses on "
+                    f"{bus_pins[pin.mode]}"
+                )
+    for frame in wiring.frame_devices:
+        for line, pin, expected in (
+            ("clock", frame.clock_pin, emulation.frame_pins.clock),
+            ("data", frame.data_pin, emulation.frame_pins.data),
+        ):
+            if pin != expected:
+                problems.append(
+                    f"emulated mode: frame device {frame.component!r} has its {line} on {pin}, which chip {chip} "
+                    f"uses on {expected}"
+                )
     return problems
 
 
 def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
     """What emulated mode refuses by name (ADR 0019 decision 3, CTL-009, CTL-039): a chip without an emulation block,
-    a binding off its pin's line, duty-cycle PWM, CAN and SPI bindings, devices on a bus other than the chip's one I2C
-    bus, more than one frame channel, and `bus_stuck` or `bus_corrupt` windows."""
+    a binding, bus or frame device off the pins the chip uses, a counter that would never count, duty-cycle PWM, CAN
+    and SPI bindings, devices on a bus other than the chip's one I2C bus, more than one frame channel, and `bus_stuck`
+    or `bus_corrupt` windows."""
     problems: list[str] = []
     if build.chip is None:
         return ["emulated mode: the design binds no chip"]
@@ -1050,6 +1096,7 @@ def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> lis
         problems.append(_no_emulation(build.chip.name))
     else:
         problems += line_refusals(build.chip.bindings, chip.name, chip.emulation)
+        problems += serial_refusals(build.wiring, chip.name, chip.emulation)
     for binding in build.chip.bindings:
         if binding.mode not in UNREFUSED_EMULATED_MODES:
             problems.append(
