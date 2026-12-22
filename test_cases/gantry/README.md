@@ -495,4 +495,7 @@ are solved in the core (INV-023, BLD-019). 99 entries, none added or removed, no
 status 10 ms later (5.246 -> 5.256 s), G4's `hold_band` read 10 ms later (17.759 s), G3's `lift_travel_upper` and `_lower`
 6.5302e-05 -> 6.5267e-05 m (the value its emulated run already gave); case hashes changed (18 entries). Elsewhere, from
 the solver, G5 `lift_up_ignored`, G15 `deflection_rail_y` and G16 `missed_steps_x_motor` by under 2e-7 relative. Every
-archive digest changed (99 of 99).
+archive digest changed (99 of 99); one always does between commits, the archive naming its commit (`repository_commit`).
+Rerun whole after brief M6-D2 (the bearing check off numpy's kernels): no entry's status, value or time moved, and the 19
+archives are equal but for the commit; beside them, the integrity reports' numbers moved by at most 1.1e-13 relative, and
+four of G1's bearing peaks, tied over two samples, are read at 0.021 s instead of 0.020 s.
