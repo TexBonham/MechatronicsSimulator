@@ -294,7 +294,7 @@ def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
     if case != "absent":
         record["sha256"] = hashlib.sha256(STEP_TEXT.encode()).hexdigest()
     entry = _hand_entry(folder, **record)
-    (folder / "bracket_hull_0.obj").write_text(TETRA, encoding="utf-8")
+    (folder / "bracket_hull_0.obj").write_text(TETRA, encoding="utf-8", newline="\n")
     if case == "mismatch":
         with (folder / "bracket.step").open("a", encoding="utf-8", newline="\n") as stream:
             stream.write("x")
@@ -347,7 +347,7 @@ def test_build_failures_never_carry_the_folder_path(tmp_path: Path) -> None:
     }
     entry = _hand_entry(folder, **record)
     (folder / "cad").mkdir()
-    (folder / "cad" / "bad.obj").write_text("v 0 0\n", encoding="utf-8")
+    (folder / "cad" / "bad.obj").write_text("v 0 0\n", encoding="utf-8", newline="\n")
     (folder / "cad" / "folder.obj").mkdir()
     with pytest.raises(BuildError) as caught:
         _build_folder(folder, entry)

@@ -548,8 +548,8 @@ def _write_hulls(folder: Path) -> list[dict[str, str]]:
     lines.extend(f"v {x!r} {y!r} {z!r}" for x, y, z in cube)
     lines.extend(["f 1 2 4", "f 1 4 3", "f 5 7 8", "f 5 8 6", "f 1 5 6", "f 1 6 2", "f 3 4 8", "f 3 8 7"])
     lines.extend(["f 1 3 7", "f 1 7 5", "f 2 6 8", "f 2 8 4"])
-    (folder / "hook_hull_0.obj").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    (folder / "hook_hull_1.obj").write_text(TETRA_TEXT, encoding="utf-8")
+    (folder / "hook_hull_0.obj").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    (folder / "hook_hull_1.obj").write_text(TETRA_TEXT, encoding="utf-8", newline="\n")
     return [_hull_entry(folder, "hook_hull_0.obj"), _hull_entry(folder, "hook_hull_1.obj")]
 
 
@@ -642,7 +642,7 @@ def test_step_missing_or_malformed_hull_file_fails_naming_it(
     if isinstance(text, bytes):
         (tmp_path / "bad.obj").write_bytes(text)
     elif text is not None:
-        (tmp_path / "bad.obj").write_text(text, encoding="utf-8")
+        (tmp_path / "bad.obj").write_text(text, encoding="utf-8", newline="\n")
     hulls = [_hull_entry(tmp_path, "bad.obj")]
     failures = _failures(_step_gantry(hulls=hulls, seed=0, threshold=0.05), base=tmp_path)
     assert any("body 'hook'" in failure and "bad.obj" in failure and message in failure for failure in failures)

@@ -477,7 +477,7 @@ def test_hull_files_read_back_exactly(tmp_path: Path) -> None:
         faces=[(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)],
     )
     path = tmp_path / "part_hull_0.obj"
-    path.write_text(hull_text(result.model_copy(update={"hulls": [hull]}), 0), encoding="utf-8")
+    path.write_text(hull_text(result.model_copy(update={"hulls": [hull]}), 0), encoding="utf-8", newline="\n")
     read = read_hull(path)
     assert read.vertices == hull.vertices
     assert read.faces == hull.faces
