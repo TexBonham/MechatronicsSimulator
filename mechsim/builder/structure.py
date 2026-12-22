@@ -8,6 +8,10 @@ displacement at x = L. Linearized in the hinge angles theta: y(x) = sum over x_j
 span is a thin rod of mass rho A s and inertia rho A s^3 / 12 about its centre, as the engine builds it.
 Structural damping (BLD-040, ruling 78): a modal damping ratio of the first bending mode becomes stiffness-proportional
 node damping, `node_damping`.
+The chain's matrices are assembled here with elementwise products and sums only; its solves run in the core
+(`mechsim._core.constrained_deflection`, `constrained_lowest_eigenvalue`, `core/structure/`), compiled at the build's
+baseline instruction set, never on numpy's or scipy's BLAS and LAPACK, whose kernels OpenBLAS picks by CPU at run time
+(INV-023).
 """
 
 from __future__ import annotations
@@ -19,8 +23,8 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy import linalg  # type: ignore[import-untyped]
 
+from mechsim import _core
 from mechsim.design.schema import Body, Design, OpenValue, Rope
 
 
@@ -70,7 +74,8 @@ def _influence(chain: Chain, x: float) -> NDArray[np.float64]:
 def _matrices(
     chain: Chain, flexural_rigidity: float, mass_per_length: float
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """Stiffness K, mass M in the hinge angles, and a basis of the angles the roller allows."""
+    """Stiffness K, mass M in the hinge angles, and the rows of the constraints the far end holds (a roller: the
+    deflection at L; none otherwise)."""
     count = len(chain.hinges)
     segment = chain.length / sum(1 for spring in chain.springs if spring)
     stiffness = np.diag([flexural_rigidity / segment if spring else 0.0 for spring in chain.springs])
@@ -81,28 +86,39 @@ def _matrices(
         turn = np.array([1.0 if j <= index else 0.0 for j in range(count)])
         body_mass = mass_per_length * span
         mass += body_mass * np.outer(lever, lever) + body_mass * span * span / 12.0 * np.outer(turn, turn)
-    basis = np.eye(count)
+    constraints = np.zeros((0, count))
     if chain.roller:
-        basis = linalg.null_space(_influence(chain, chain.length).reshape(1, count))
-    return stiffness, mass, basis
+        constraints = _influence(chain, chain.length).reshape(1, count)
+    return stiffness, mass, constraints
+
+
+def _deflection(
+    stiffness: NDArray[np.float64], constraints: NDArray[np.float64], influence: NDArray[np.float64], load: float
+) -> float:
+    """influence . theta with K theta = load influence on the angles the constraints allow (the core's solve)."""
+    value = _core.constrained_deflection(stiffness, constraints, influence, load)
+    if value is None:
+        raise ChainError("the member's supports leave it a mechanism; it has no static deflection")
+    return float(value)
+
+
+def _first_frequency(
+    stiffness: NDArray[np.float64], mass: NDArray[np.float64], constraints: NDArray[np.float64]
+) -> float:
+    """sqrt of the lowest eigenvalue of K phi = omega^2 M phi on the allowed angles (the core's solve), rad/s."""
+    return math.sqrt(max(float(_core.constrained_lowest_eigenvalue(stiffness, mass, constraints)), 0.0))
 
 
 def chain_deflection(chain: Chain, flexural_rigidity: float, load: float, at: float) -> float:
     """Static deflection at `at` under a point load `load` there (same sense), small angles."""
-    stiffness, _mass, basis = _matrices(chain, flexural_rigidity, 1.0)
-    reduced = basis.T @ stiffness @ basis
-    influence = _influence(chain, at)
-    if np.linalg.matrix_rank(reduced) < reduced.shape[0]:
-        raise ChainError("the member's supports leave it a mechanism; it has no static deflection")
-    angles = basis @ np.linalg.solve(reduced, load * (basis.T @ influence))
-    return float(influence @ angles)
+    stiffness, _mass, constraints = _matrices(chain, flexural_rigidity, 1.0)
+    return _deflection(stiffness, constraints, _influence(chain, at), load)
 
 
 def chain_first_frequency(chain: Chain, flexural_rigidity: float, mass_per_length: float) -> float:
     """Lowest eigenfrequency of K phi = omega^2 M phi on the allowed angles, rad/s."""
-    stiffness, mass, basis = _matrices(chain, flexural_rigidity, mass_per_length)
-    values = linalg.eigh(basis.T @ stiffness @ basis, basis.T @ mass @ basis, eigvals_only=True)
-    return math.sqrt(max(float(values[0]), 0.0))
+    stiffness, mass, constraints = _matrices(chain, flexural_rigidity, mass_per_length)
+    return _first_frequency(stiffness, mass, constraints)
 
 
 # ===== Structural damping ===============================================
@@ -118,26 +134,21 @@ def _member_chain(root: str, end: str, segments: int, length: float) -> Chain:
 def _member_system(
     root: str, end: str, segments: int, length: float, flexural_rigidity: float, mass_per_length: float
 ) -> tuple[Chain, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """The one chain of any support pair (BLD-019, BLD-040): stiffness, mass and the basis of allowed angles; a
-    clamped far end holds both the end deflection and the end slope (ENG-022, ruling 16)."""
+    """The one chain of any support pair (BLD-019, BLD-040): stiffness, mass and the rows of the constraints its far
+    end holds; a clamped far end holds both the end deflection and the end slope (ENG-022, ruling 16)."""
     chain = _member_chain(root, end, segments, length)
-    stiffness, mass, basis = _matrices(chain, flexural_rigidity, mass_per_length)
+    stiffness, mass, constraints = _matrices(chain, flexural_rigidity, mass_per_length)
     if end == "clamped":
-        basis = linalg.null_space(np.vstack([_influence(chain, length), np.ones(len(chain.hinges))]))
-    return chain, stiffness, mass, basis
+        constraints = np.vstack([_influence(chain, length), np.ones(len(chain.hinges))])
+    return chain, stiffness, mass, constraints
 
 
 def member_deflection(
     root: str, end: str, segments: int, length: float, flexural_rigidity: float, load: float, at: float
 ) -> float:
     """Static deflection at `at` under a point load `load` there, on the member's chain for its supports."""
-    chain, stiffness, _mass, basis = _member_system(root, end, segments, length, flexural_rigidity, 1.0)
-    reduced = basis.T @ stiffness @ basis
-    if np.linalg.matrix_rank(reduced) < reduced.shape[0]:
-        raise ChainError("the member's supports leave it a mechanism; it has no static deflection")
-    influence = _influence(chain, at)
-    angles = basis @ np.linalg.solve(reduced, load * (basis.T @ influence))
-    return float(influence @ angles)
+    chain, stiffness, _mass, constraints = _member_system(root, end, segments, length, flexural_rigidity, 1.0)
+    return _deflection(stiffness, constraints, _influence(chain, at), load)
 
 
 def loaded_first_frequency(
@@ -154,11 +165,12 @@ def loaded_first_frequency(
     with the deflection at `at` (the engine's carried mass, ENG-052: inertia at the foot point for the deflection
     motion, no weight, no rotary inertia): M + m a a^T, a the deflection influence of the hinge angles at `at`. The
     same chain calibrates a member (BLD-019), so a calibrated member's damping uses its recorded frequency."""
-    chain, stiffness, mass, basis = _member_system(root, end, segments, length, flexural_rigidity, mass_per_length)
+    chain, stiffness, mass, constraints = _member_system(
+        root, end, segments, length, flexural_rigidity, mass_per_length
+    )
     influence = _influence(chain, at)
     mass = mass + carried_mass * np.outer(influence, influence)
-    values = linalg.eigh(basis.T @ stiffness @ basis, basis.T @ mass @ basis, eigvals_only=True)
-    return math.sqrt(max(float(values[0]), 0.0))
+    return _first_frequency(stiffness, mass, constraints)
 
 
 def node_damping(ratio: float, omega: float, node_stiffness: float) -> float:

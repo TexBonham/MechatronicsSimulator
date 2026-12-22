@@ -24,9 +24,8 @@ jobs:
     env:
       # INV-022: the default tier's stored digests (Linux-gcc); a configuration with no stored value fails here.
       MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1"
-      # Round 8 ruling 17: numpy's OpenBLAS picks its kernels by CPU at run time, and G1's build (the lumped members'
-      # calibration) moves in the last bits with them, so the runners pin one kernel set; the stored digests are its.
-      OPENBLAS_CORETYPE: Haswell
+      # No OPENBLAS_CORETYPE pin (round 8 ruling 17 superseded, brief M6-D1): the recording no longer follows the
+      # kernels OpenBLAS picks by CPU (INV-023).
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -128,10 +127,9 @@ jobs:
       # scikit-build-core and the per-process firmware host build (CTL-007) both use cl and Ninja from the
       # developer environment below.
       CMAKE_GENERATOR: Ninja
-      # INV-022 requires nothing here (round 8 ruling 16): the MSVC digest varies across runners, so the test prints it
-      # in the warnings summary and skips. Round 8 ruling 17: OpenBLAS's kernels pinned as on Linux, so the printed
-      # digest is one value across runners.
-      OPENBLAS_CORETYPE: Haswell
+      # INV-022 requires nothing here until a Windows-msvc digest is stored (round 8 ruling 16): the test prints it in
+      # the warnings summary and skips; storing one adds MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1" here (INV-022's
+      # workflow test ties the two). No OPENBLAS_CORETYPE pin (round 8 ruling 17 superseded, brief M6-D1, INV-023).
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
