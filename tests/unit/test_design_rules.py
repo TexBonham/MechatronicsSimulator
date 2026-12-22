@@ -734,7 +734,7 @@ raise SystemExit(main(["validate", *sys.argv[1:]]))
     text = failed.stdout + failed.stderr
     assert failed.returncode == EXIT_FAIL, text
     assert "Traceback" not in text
-    assert f"{gantry}: design rules not evaluated, the compiled core is not built" in text
+    assert f"{Path(gantry)}: design rules not evaluated, the compiled core is not built" in text
     assert "uv sync" in text
     passed = runs[pendulum]
     assert passed.returncode == EXIT_PASS, passed.stdout + passed.stderr

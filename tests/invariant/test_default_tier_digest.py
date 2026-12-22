@@ -101,7 +101,9 @@ def test_inv_022_default_tier_digest_is_stored(case: str, tmp_path: Path) -> Non
             f"no stored default-tier digest for {key} {case}: record DIGESTS['{key}']['{case}'] = '{digest}' in "
             "tests/invariant/test_default_tier_digest.py from a build of the commit the change lands on"
         )
-        warnings.warn(f"INV-022 default tier digest {key} {case}: {digest}", UserWarning, stacklevel=1)
+        warnings.warn(
+            f"INV-022 default tier digest {key} {case}: {digest} on {platform.processor()}", UserWarning, stacklevel=1
+        )
         if os.environ.get(REQUIRE) == "1":
             pytest.fail(message)
         pytest.skip(message)
