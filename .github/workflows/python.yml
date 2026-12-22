@@ -119,7 +119,10 @@ jobs:
       - name: Sync environment with the STEP extra
         run: uv sync --locked --extra cad
       - name: STEP tests (marker cad)
-        run: MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rs
+        # -rsP: the skip list and the passing tests' prints, so the log carries the STEP tests' measured values against
+        # their bounds (DES-017 and DES-018's 1e-6, DES-020's and DES-022's 5 %, BLD-044's drop) for the gate's
+        # validator (brief M6-S1).
+        run: MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rsP
 
   python-windows:
     runs-on: windows-2022

@@ -47,6 +47,12 @@ def test_des_017_reads_in_metres_and_keeps_the_file_units(
     result = step_importer().import_body(path, "plate", DENSITY)
     printed = capfd.readouterr()
     assert printed.out == ""
+    volume_error = abs(result.volume - 8.0e-6) / 8.0e-6
+    size_error = abs(result.body_size - 0.04) / 0.04
+    print(
+        f"\nDES-017 box ({unit}): V target 8e-06 m^3 measured {result.volume!r} relative error {volume_error!r} bound "
+        f"1e-06; body size target 0.04 m measured {result.body_size!r} relative error {size_error!r} bound 1e-06"
+    )
     assert result.file_units == names
     assert result.volume == pytest.approx(8.0e-6, rel=1e-6)
     assert result.body_size == pytest.approx(0.04, rel=1e-6)
@@ -148,7 +154,10 @@ def test_des_020_thin_torus_is_flagged_and_still_imports(tmp_path: Path) -> None
 
     result = step_importer().import_body(write_step(torus(50.0, 1.0), tmp_path / "ring.step"), "ring", DENSITY)
     excess = (result.hull_volume - result.volume) / result.volume
-    print(f"\nDES-020 torus: {len(result.hulls)} hulls, hull volume excess {excess!r}")
+    print(
+        f"\nDES-020 torus: measured hull volume excess {excess!r} bound 0.05 (flagged above), "
+        f"{len(result.hulls)} hulls bound 32 (flagged above); flagged {result.needs_mesh_contact}"
+    )
     assert result.needs_mesh_contact
     assert excess > 0.05 or len(result.hulls) > 32
     assert result.volume == pytest.approx(2.0 * math.pi**2 * 0.05 * 0.001**2, rel=1e-6)
@@ -179,6 +188,11 @@ def test_des_022_declared_values_checked_and_kept(tmp_path: Path) -> None:
     outcome = import_step(path, tmp_path / "off", "plate", MATERIAL, process="extrusion", declared=off)
     assert outcome.mass_check is not None
     assert [item.quantity for item in outcome.mass_check.mismatches] == ["mass"]
+    print(
+        f"\nDES-022 box: declared mass 6 percent off: measured mass error {outcome.mass_check.mass_error!r} "
+        f"target 0.06 tolerance 0.05, reported {[item.quantity for item in outcome.mass_check.mismatches]}; "
+        f"declared = recomputed: measured mass error {same.mass_check.mass_error!r} bound 0.05"
+    )
     assert outcome.mass_check.mass_error == pytest.approx(0.06, rel=1e-12)
     entry = _yaml(tmp_path / "off" / "plate.yaml")
     assert isinstance(entry, dict)
