@@ -84,8 +84,10 @@ native probe from the lower limits homes, 0.151 of 0.17 rad and 0.100 of 0.12 ra
 FW-035's row and the H7 README lack the instruction-count caveat, no compile-time tie of the bounds to the limits, the
 CTL-015 log lines to say the finding is open. Fix round done (21 calls; dacae12; the coordinator checked the diff): two native
 evidence cases, 1538 and 1019 microsteps from rest on the limits, 1622 and 1074 re-homed after a failed approach into
-the stops, bounds 1732 and 1222; the bounds tied to the design's limits at compile time. On landing 4 (590fe99),
-CI running. For the owner at the gate: every
+the stops, bounds 1732 and 1222; the bounds tied to the design's limits at compile time. Landing 4 (D1, R1, F1; 590fe99)
+green on all four workflows and merged (16c7adc). **Milestone 6 gate running on 16c7adc** (code of 590fe99):
+`gate-reference-validator.md` (Sonnet) and `gate-invariant-audit.md` (Opus), then `review-round9-gate.md` (Fable) with
+both reports. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
