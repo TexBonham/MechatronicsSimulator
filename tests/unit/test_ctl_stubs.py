@@ -314,3 +314,12 @@ def test_ctl_023() -> None:
     its callers.
     """
     raise NotImplementedError
+
+
+@pytest.mark.req("CTL-039")
+@pytest.mark.xfail(strict=True, reason="stub")
+def test_ctl_039() -> None:
+    """Before an emulated run starts, the wiring shall refuse by name a design whose chip file has no emulation block
+    and a pin binding whose pin is not the pin its channel uses on the chip.
+    """
+    raise NotImplementedError
