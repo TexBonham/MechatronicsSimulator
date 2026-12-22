@@ -656,6 +656,77 @@ def test_clamped_clamped_chain_matches_the_engine_closed_forms() -> None:
     assert halved.stiffness_scale == pytest.approx(2.0, rel=1e-9)
 
 
+def _no_mode(supports: str, segments: int, cause: str) -> str:
+    return (
+        f"flexible body 'bar': its chain of {segments} segment(s) with supports ({supports}) has no bending mode: "
+        f"{cause} (a clamped root has one angle per segment, a pinned root one more; a roller end holds one of them, a "
+        "clamped end two; BLD-019, BLD-040)"
+    )
+
+
+DEPENDENT = "the constraint rows are linearly dependent"
+NO_MODE = "the constraints hold every angle; there is no mode"
+
+
+@pytest.mark.req("BLD-019", "BLD-040", "BLD-025")
+@pytest.mark.parametrize("damped", [False, True])
+@pytest.mark.parametrize("calibrated", [False, True])
+@pytest.mark.parametrize(("segments", "cause"), [(1, DEPENDENT), (2, NO_MODE)])
+def test_a_clamped_clamped_member_whose_ends_hold_every_angle_fails_the_build(
+    segments: int, cause: str, calibrated: bool, damped: bool
+) -> None:
+    """A clamped far end holds the deflection and the slope at L, two conditions on the chain's one angle per segment:
+    with one segment the two rows are dependent, with two they leave no angle, so there is no first mode and the build
+    names the body. Calibrated, the segment minimum (sixteen) refuses it as well, before a damped member's frequency
+    is asked for; the calibration itself is never solved, so an undamped one has that failure alone."""
+    options: dict[str, Any] = {"segments": segments}
+    expected = []
+    if calibrated:
+        options["calibration"] = CALIBRATION
+        expected.append(
+            f"flexible body 'bar': calibrated member has {segments} segments; calibration needs at least 16 for "
+            "supports (clamped, clamped) (the 2 percent tolerance holds for N >= 8, and N >= 16 clamped-clamped, "
+            "rulings 20 and 32; BLD-018, BLD-019)"
+        )
+    if damped:
+        options["damping_ratio"] = "0.01"
+    if damped or not calibrated:
+        expected.append(_no_mode("clamped, clamped", segments, cause))
+    assert _failures(_bar(["clamped", "clamped"], **options)) == expected
+
+
+@pytest.mark.req("BLD-019", "BLD-040")
+def test_the_fewest_segments_with_a_bending_mode_build_and_one_fewer_on_a_roller_fails() -> None:
+    """One angle left after the far end's conditions is enough: three segments clamped-clamped, two clamped-roller, one
+    pinned-roller (its pin adds an angle) and one cantilevered build; clamped-roller with one segment does not."""
+    for supports, segments in (
+        (["clamped", "clamped"], 3),
+        (["clamped", "roller"], 2),
+        (["pinned", "roller"], 1),
+        (["clamped", "free"], 1),
+    ):
+        record = _build(_bar(supports, segments=segments)).lumped[0]
+        assert record.segments == segments
+        assert record.first_frequency > 0.0
+    assert _failures(_bar(["clamped", "roller"], segments=1)) == [_no_mode("clamped, roller", 1, NO_MODE)]
+
+
+@pytest.mark.req("BLD-019", "BLD-033")
+def test_a_rigid_build_asks_no_mode_of_a_one_segment_member() -> None:
+    assert _build(_bar(["clamped", "clamped"], segments=1), rigid_members=True).lumped == ()
+
+
+@pytest.mark.req("BLD-019")
+def test_the_cores_refusals_of_a_chain_are_chain_errors_with_their_cause() -> None:
+    for call in (
+        lambda: structure.loaded_first_frequency("clamped", "clamped", 1, 1.0, EI, RHO_A),
+        lambda: structure.member_deflection("clamped", "clamped", 1, 1.0, EI, 1.0, 0.5),
+    ):
+        with pytest.raises(structure.ChainError, match=DEPENDENT) as raised:
+            call()
+        assert type(raised.value.__cause__) is ValueError
+
+
 @pytest.mark.req("BLD-019")
 @pytest.mark.parametrize("segments", [8, 15])
 def test_calibrated_clamped_clamped_member_below_sixteen_segments_fails_the_build(segments: int) -> None:

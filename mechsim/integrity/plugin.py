@@ -34,6 +34,13 @@ class IntegrityError(ValueError):
     """Integrity input that cannot be evaluated: missing material, unsupported member, bad configuration."""
 
 
+def magnitude(vector: Sequence[float]) -> float:
+    """abs(v) of a 3-vector. Not numpy's `linalg.norm`: a whole vector's norm is an OpenBLAS dot, whose kernel follows
+    the CPU (INV-023); the norm along an axis of an array of rows is elementwise."""
+    x, y, z = (float(value) for value in vector)
+    return math.sqrt(x * x + y * y + z * z)
+
+
 def _parser(dimension: str) -> Callable[[Any], float]:
     def _parse(value: Any) -> float:
         try:

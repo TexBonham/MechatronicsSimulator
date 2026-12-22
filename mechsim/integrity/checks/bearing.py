@@ -12,6 +12,11 @@ one line (none about the line): the pseudo-inverse shares what the springs can c
 bearings would carry as points cannot) is reported in a note, never added to a bearing's load. No preload, no bearing
 compliance difference, no clearance.
 
+The solve: about the centroid sum p_i = 0, so A = diag(n P, K) with K_jk = sum_i P (e_j x p_i) . P (e_k x p_i), and
+the minimum-norm answer is delta = P F / n and theta = K^+ M_c: f_i = P F / n + sum_j theta_j P (e_j x p_i). K^+ comes
+from K's eigenvectors by Jacobi rotations (`_pseudo_inverse`). Every product here is elementwise, never numpy's `@`
+or `linalg`, whose OpenBLAS kernels follow the CPU, so the numbers are the same on every CPU (INV-023).
+
 Equivalent load (ISO 281): a part with a factor table (radial ball bearing) takes e, X, Y at f0 Fa / C0r, linear
 between the table's rows and held at its end rows outside them, and P = Fr at Fa / Fr <= e, else X Fr + Y Fa; a part
 without one P = Fr + Y Fa with its scalar Y, and with Y = 0 a bearing carrying an axial share is flagged
@@ -21,6 +26,8 @@ without one P = Fr + Y Fa with its scalar Y, and with Y = 0 a bearing carrying a
 from __future__ import annotations
 
 import math
+import sys
+from collections.abc import Sequence
 
 import numpy as np
 from pydantic import Field
@@ -50,6 +57,9 @@ MILLION = 1.0e6
 DEFAULT_STATIC_SAFETY_BALL = 1.0
 DEFAULT_STATIC_SAFETY_ROLLER = 1.5
 RESIDUAL_TOLERANCE = 1.0e-9
+# Eigenvalues of the plate's stiffness A at or below this share of its largest carry nothing (a rank-deficient layout).
+RANK_TOLERANCE = 1.0e-12
+JACOBI_SWEEPS = 50
 
 
 class BearingParameters(StrictModel):
@@ -66,49 +76,105 @@ class BearingParameters(StrictModel):
     )
 
 
-def _cross_matrix(vector: FloatArray) -> FloatArray:
-    x, y, z = (float(value) for value in vector)
-    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]], dtype=np.float64)
+def _along(vectors: FloatArray, axis: FloatArray) -> FloatArray:
+    """vectors (rows, 3) . axis per row."""
+    result: FloatArray = vectors[:, 0] * axis[0] + vectors[:, 1] * axis[1] + vectors[:, 2] * axis[2]
+    return result
+
+
+def _without(vectors: FloatArray, axis: FloatArray) -> FloatArray:
+    """vectors (rows, 3) less their part along the unit axis."""
+    result: FloatArray = vectors - np.outer(_along(vectors, axis), axis)
+    return result
+
+
+def _pseudo_inverse(matrix: Sequence[Sequence[float]], largest: float) -> list[list[float]]:
+    """The pseudo-inverse of a symmetric positive semidefinite 3 x 3 matrix: its eigenvalues above RANK_TOLERANCE times
+    the largest of them and `largest` inverted, the others dropped. Cyclic Jacobi rotations: the third index's two
+    off-diagonals are the only terms a rotation mixes into an off-diagonal, so they vanish without a round-off floor
+    and the loop ends when they are below eps^2 of the trace, far under the eigenvalues' own round-off."""
+    a = [[float(value) for value in row] for row in matrix]
+    vectors = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    negligible = sys.float_info.epsilon**2 * (a[0][0] + a[1][1] + a[2][2])
+    sweeps = 0
+    while not max(abs(a[0][1]), abs(a[0][2]), abs(a[1][2])) <= negligible:
+        if sweeps == JACOBI_SWEEPS:
+            raise IntegrityError(
+                f"bearing load sharing: the layout's stiffness {matrix!r} has no eigenvalues (INT-013)"
+            )
+        sweeps += 1
+        for p, q, other in ((0, 1, 2), (0, 2, 1), (1, 2, 0)):
+            if a[p][q] == 0.0:
+                continue
+            ratio = (a[q][q] - a[p][p]) / (2.0 * a[p][q])
+            t = math.copysign(1.0, ratio) / (abs(ratio) + math.sqrt(1.0 + ratio * ratio))
+            c = 1.0 / math.sqrt(1.0 + t * t)
+            s = t * c
+            a[p][p] -= t * a[p][q]
+            a[q][q] += t * a[p][q]
+            a[p][q] = a[q][p] = 0.0
+            first, second = a[other][p], a[other][q]
+            a[other][p] = a[p][other] = c * first - s * second
+            a[other][q] = a[q][other] = s * first + c * second
+            for row in vectors:
+                first, second = row[p], row[q]
+                row[p] = c * first - s * second
+                row[q] = s * first + c * second
+    values = [a[index][index] for index in range(3)]
+    floor = RANK_TOLERANCE * max(largest, *values)
+    inverse = [[0.0, 0.0, 0.0] for _ in range(3)]
+    for index, value in enumerate(values):
+        if value > floor:
+            for j in range(3):
+                for k in range(3):
+                    inverse[j][k] += vectors[j][index] * vectors[k][index] / value
+    return inverse
 
 
 def shares(bearings: BearingSet) -> tuple[tuple[FloatArray, ...], FloatArray]:
-    """Each bearing's force (rows, 3) in the child frame by the rigid-plate rule, and the unshared part of the load
-    (rows, 6): (force, moment about the centroid) the springs cannot carry."""
+    """Each bearing's force (rows, 3) in the child frame by the rigid-plate rule (module docstring, "The solve"), and
+    the unshared part of the load (rows, 6): (force, moment about the centroid) less what the bearings' forces add
+    up to."""
     axis = np.asarray(bearings.axis, dtype=np.float64)
     positions = np.asarray(bearings.positions, dtype=np.float64)
     centroid = positions.mean(axis=0)
     relative = positions - centroid
+    count = float(relative.shape[0])
     force = np.asarray(bearings.force, dtype=np.float64)
     moment = np.asarray(bearings.moment, dtype=np.float64)
-    projection = np.eye(3)
+    swings = [np.asarray(np.cross(unit, relative), dtype=np.float64) for unit in np.eye(3)]
     if bearings.joint_type == "prismatic":
-        projection = np.eye(3) - np.outer(axis, axis)
-        force = force @ projection
+        force = _without(force, axis)
+        swings = [_without(swing, axis) for swing in swings]
     else:
-        moment = moment - np.outer(moment @ axis, axis)
+        moment = _without(moment, axis)
     moment = moment - np.cross(centroid, force)
-    maps = [projection @ np.hstack((np.eye(3), -_cross_matrix(point))) for point in relative]
-    stiffness = np.zeros((6, 6))
-    for point, carried in zip(relative, maps, strict=True):
-        stiffness += np.hstack((np.eye(3), -_cross_matrix(point))).T @ carried
-    load = np.hstack((force, moment))
-    inverse = np.linalg.pinv(stiffness, rcond=1.0e-12, hermitian=True)
-    displacement = load @ inverse.T
-    residual: FloatArray = load - displacement @ stiffness.T
-    forces = tuple(np.asarray(displacement @ carried.T, dtype=np.float64) for carried in maps)
-    return forces, residual
+    stiffness = [[float(np.sum(one * two)) for two in swings] for one in swings]
+    inverse = _pseudo_inverse(stiffness, count)
+    turns = [moment[:, 0] * row[0] + moment[:, 1] * row[1] + moment[:, 2] * row[2] for row in inverse]
+    forces: list[FloatArray] = []
+    left_force = force
+    left_moment = moment
+    for index, point in enumerate(relative):
+        share = force / count
+        for turn, swing in zip(turns, swings, strict=True):
+            share = share + np.outer(turn, swing[index])
+        forces.append(share)
+        left_force = left_force - share
+        left_moment = left_moment - np.cross(point, share)
+    return tuple(forces), np.hstack((left_force, left_moment))
 
 
 def axial_loads(force: FloatArray, axis: FloatArray) -> FloatArray:
     """abs(axial share) Fa per sample along the bearing's rotation axis."""
-    axial: FloatArray = np.abs(force @ axis)
+    axial: FloatArray = np.abs(_along(force, axis))
     return axial
 
 
 def equivalent_loads(force: FloatArray, axis: FloatArray, part: BearingPart) -> FloatArray:
     """ISO 281 dynamic equivalent load per sample: from the part's factor table (P = Fr at Fa / Fr <= e, else
     X Fr + Y Fa, e, X, Y at f0 Fa / C0r), else Fr + Y Fa with the part's scalar Y (X = 1)."""
-    signed = force @ axis
+    signed = _along(force, axis)
     radial = np.linalg.norm(force - np.outer(signed, axis), axis=1)
     axial = np.abs(signed)
     if len(part.load_factors) == 0:
@@ -126,7 +192,7 @@ def equivalent_loads(force: FloatArray, axis: FloatArray, part: BearingPart) -> 
 def static_loads(force: FloatArray, axis: FloatArray, part: BearingPart) -> FloatArray:
     """ISO 76 static equivalent load per sample: P0 = max(Fr, X0 Fr + Y0 Fa) with the part's static factors, else
     Fr + Y Fa with its scalar Y."""
-    signed = force @ axis
+    signed = _along(force, axis)
     radial = np.linalg.norm(force - np.outer(signed, axis), axis=1)
     axial = np.abs(signed)
     if part.static_radial_factor > 0.0 or part.static_axial_factor > 0.0:
@@ -169,7 +235,9 @@ def equivalent_load(loads: FloatArray, steps: FloatArray, exponent: float) -> fl
     total = float(np.sum(steps))
     if total <= 0.0:
         return None
-    return float((float(np.sum(loads**exponent * steps)) / total) ** (1.0 / exponent))
+    # numpy's own power follows the CPU too (its AVX-512 loop), so each load's is the C library's (INV-023).
+    powers = np.array([math.pow(load, exponent) for load in loads.tolist()], dtype=np.float64)
+    return float((float(np.sum(powers * steps)) / total) ** (1.0 / exponent))
 
 
 def rating_life(part: BearingPart, load: float) -> float:

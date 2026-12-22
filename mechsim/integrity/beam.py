@@ -197,7 +197,9 @@ def _bending_angle(previous: FloatArray, current: FloatArray) -> FloatArray:
     relative quaternion r = conj(previous) current taken in its w >= 0 half, 2 atan2(r_z, r_w)."""
     relative = _multiply(_conjugate(previous), current)
     sign = np.where(relative[:, 0] < 0.0, -1.0, 1.0)
-    result: FloatArray = 2.0 * np.arctan2(sign * relative[:, 3], sign * relative[:, 0])
+    # Not numpy's arctan2: its AVX-512 loop rounds unlike the C library's, so the angle would follow the CPU (INV-023).
+    halves = map(math.atan2, (sign * relative[:, 3]).tolist(), (sign * relative[:, 0]).tolist())
+    result: FloatArray = 2.0 * np.array(list(halves), dtype=np.float64)
     return result
 
 
