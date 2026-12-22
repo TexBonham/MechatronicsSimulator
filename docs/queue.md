@@ -70,6 +70,7 @@ re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D
 digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
 round 8. Stored once seen on two CPU types; the job's warning now names the CPU. Third run (1c0bb95, python-windows green): the
 same two values on Intel family 6 model 207.
+Fourth to sixth: the same, and on AMD family 25 model 17 (16c7adc), the second CPU type: D2 stores both.
 Landing 2 (S1, H1; fb3269d) green on all four workflows and merged into the round branch (8ee843d).
 F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
 0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
@@ -102,7 +103,11 @@ G2 to G4, CTL-015's pin half becomes plain equality with no tick allowance, thre
 cases stay and the comparison goes per segment; (C) the tolerance stays not set. **Ruled A by the owner 2026-12-22**
 ("Yes"), superseding decision 4's one-tick shift; applied on landing 5 (`wip/09-land5`), judged by the gate review.
 By the coordinator, in `MechatronicsSimulator-09-f1`: the three cases, the comparison and the converted stub, CTL-015's
-row and tolerance, ADR 0019's open item, the README; the baseline and the emulated check running, not committed yet.
+row and tolerance, ADR 0019's open item, the README. Checked on Renode: G1 to G4, 26 of 26 pins equal row for row, every
+criterion passing in both modes. The gantry baseline regenerated whole (99 entries, no status moved, G2 to G4 by at most
+3.5e-8 m and 10 ms, three others by under 2e-7 relative from D1's solver). Pushed as 981248f with two unit tests still
+red (they assumed G3's old time), fixed with a third in 05af801; CI running. D2 joins it.
+Carry: `mechsim suite --write-baseline` on an invalid suite file ends in a `ScoringError` traceback, not the file's error.
 `home` inside the hold stays covered by CTL-029's own Renode test, which sends it there.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
