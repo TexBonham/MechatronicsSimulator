@@ -473,9 +473,15 @@ def brake_payload_lines(
     instances: Sequence[InstanceWiring], model: PhysicsModel, payload: str, changes: Sequence[tuple[float, float]]
 ) -> tuple[str, ...]:
     """One line per brake whose inverse inertia, set at wiring, counts the fixed case payload `payload` that the
-    `changes` (time s, mass kg) bring to another mass: the brake keeps the start's value (TST-052, invariant 7)."""
+    `changes` (time s, mass kg) bring to another mass: the brake keeps the start's value (TST-052, invariant 7). Every
+    change in time order is listed, a return to the start's mass included; one to the mass it already has is none."""
     start = next(float(body.mass) for body in model.bodies if body.name == payload)
-    changed = [(at, mass) for at, mass in changes if mass != start]
+    changed: list[tuple[float, float]] = []
+    held = start
+    for at, mass in sorted(changes, key=lambda change: change[0]):
+        if mass != held:
+            changed.append((at, mass))
+        held = mass
     places, _ = joint_places(model)
     lines: list[str] = []
     for instance in instances:

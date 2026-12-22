@@ -184,7 +184,8 @@ def tier_matrix(x: float, rho_inf: float, bias_jacobian: bool = True) -> np.ndar
 def tier_mode(x: float, rho_inf: float, bias_jacobian: bool = True) -> tuple[float, float]:
     """The tier on an oscillatory mode (PHY-039): the amplitude kept per period r^(2 pi / theta) and the frequency
     ratio theta / x of the principal eigenvalue r e^(i theta), the complex eigenvalue of largest modulus of
-    `tier_matrix`; (1, 1) at x = 0 and (0, 0) when no eigenvalue is complex (no oscillation left).
+    `tier_matrix`; (1, 1) at x = 0 and (0, 0) when no eigenvalue is complex (no oscillation left: a guard no
+    sampled x reaches). A non-finite x or rho_inf is an error (invariant 7).
 
     In closed form but for one bisection, never LAPACK's eigenvalues, whose rounding follows the CPU's OpenBLAS kernel
     into the recorded approximation lines (INV-023). With mu = lambda - 1, w = x^2, c = 1 - alpha_f and S of
@@ -194,6 +195,8 @@ def tier_mode(x: float, rho_inf: float, bias_jacobian: bool = True) -> tuple[flo
         a2 = (1 + w (beta + c (gamma + 1/2))) / S,  a1 = w (gamma + 1/2 + c) / S,  a0 = w / S.
     All are positive, so a real root is mu = -s with s > 0; s found, the pair solves mu^2 + b mu + d = 0 with
     d = a0 / s and b = (a1 - d) / s, neither losing digits as x goes to 0 (there s -> 1 / S and b, d -> O(x^2))."""
+    if not (math.isfinite(x) and math.isfinite(rho_inf)):
+        raise UnmappableElementError(f"second-order tier's mode at x {x!r}, rho_inf {rho_inf!r}", "not finite")
     if x <= 0.0:
         return (1.0, 1.0)
     alpha_m, alpha_f, gamma, beta = tier_parameters(rho_inf)

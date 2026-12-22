@@ -39,7 +39,9 @@ regenerate with `uv run python -m mechsim.integrity.config --write-schema`, neve
 - Strength reads the ends and every node spring (k times the relative node rotation minus the yield offset); a member that carries a joint also the moment under the load in each segment (ruling 71); a member without nodes reads its ends with a note (INT-005).
 - No numpy `@`, `dot`, `linalg` solve or whole-vector `norm`, and no numpy `arctan2`, `arcsin`, `exp`, `log` or power, in a
   value that is recorded or reported (INV-023: their kernels follow the CPU); `plugin.magnitude(vector)`, `math`, elementwise
-  products, a norm along an axis, `einsum`, `cross` and `outer` do not.
+  products, a norm along an axis, `einsum`, `hypot`, `interp`, `cross` and `outer` do not.
+- In the archive: the table (`meta_integrity`: members, mounts, ropes) and the report's notes. Beside it only: every
+  check's rows (`.integrity.json`, bearings and node stresses among them) and the load case. INV-023 hashes all of them.
 - Safety factors use the minimum strength spread for flags and the table; spreads kept in `CheckRow.margin`.
 - Post-run integrity never emits `integrity` events (ruling 26): only the tier 1 party (`core/integrity/`) does.
 - Runner: `Services.integrity` result attached to metadata; `IntegrityError` ends the run as `run_failed`;

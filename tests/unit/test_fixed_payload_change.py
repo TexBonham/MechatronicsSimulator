@@ -15,6 +15,7 @@ t_c + h is the first at m_2 (TST-052).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -383,6 +384,21 @@ def test_a_mass_change_names_each_brake_that_holds_the_payload_with_both_masses(
                 f"({values[1]:.6g} 1/(kg m^2)), 0.25 kg from 0.004 s ({values[2]:.6g} 1/(kg m^2)); the brake's holding "
                 "stiffness stays sized for 0.5 kg (TST-052)"
             )
+
+
+@pytest.mark.req("TST-052")
+def test_the_brake_line_lists_a_return_to_the_start_mass(tmp_path: Path) -> None:
+    """0.5 kg to 0.75 kg and back: the line gives both, so it does not read as if 0.75 kg stayed, and the second value
+    is the one the brake keeps. The faults are listed out of time order and one brings no new mass."""
+    lines = _brake_lines(_arm(tmp_path, "link1", [(0.006, 0.5), (0.002, 0.75), (0.004, 0.75)]))
+    (line,) = lines
+    print(line)
+    kept = line.split("stays at ")[1].split(" 1/(kg m^2)")[0]
+    changes = line.split("while the payload changes to ")[1].split("; the brake's")[0]
+    assert re.fullmatch(
+        rf"0\.75 kg from 0\.002 s \([0-9.]+ 1/\(kg m\^2\)\), 0\.5 kg from 0\.006 s \({re.escape(kept)} 1/\(kg m\^2\)\)",
+        changes,
+    )
 
 
 @pytest.mark.req("TST-052")

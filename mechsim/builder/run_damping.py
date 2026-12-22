@@ -170,7 +170,7 @@ def run_damping_lines(
                 lines.append(_member_line(built, run, member, stated.get(member.parent), payload))
             except structure.ChainError as error:
                 segments = int(member.segments)
-                failures.append(structure.no_mode(member.parent, member.root, member.end, segments, error))
+                failures.append(structure.chain_failure(member.parent, member.root, member.end, segments, error))
     if len(failures) > 0:
         raise BuildError(failures)
     for transmission in run.transmissions:

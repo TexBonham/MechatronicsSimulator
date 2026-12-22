@@ -28,6 +28,7 @@ from mechsim.physics.native.translate import (
     SNATCH_LIMIT,
     TIER_RESOLUTION,
     Scheme,
+    UnmappableElementError,
     contact_activation_lines,
     driven_mode_lines,
     tier_bias_bound,
@@ -413,6 +414,16 @@ def test_the_closed_form_mode_is_an_eigenvalue_of_the_amplification_matrix() -> 
             worst = max(worst, residual)
             assert residual <= 64.0, (x, bias_jacobian, residual)
     print(f"PHY-039 (1) rho_inf 0.5, x 1e-6 to 1e3: |det(A - lambda I)| at most {worst:.3g} u P (bound 64)")
+
+
+@pytest.mark.req("PHY-039")
+def test_a_mode_that_is_not_finite_is_an_error_not_a_line() -> None:
+    for value in (math.nan, math.inf, -math.inf):
+        for x, rho_inf in ((value, 0.5), (0.3, value)):
+            with pytest.raises(UnmappableElementError, match="not finite"):
+                tier_mode(x, rho_inf)
+            with pytest.raises(UnmappableElementError, match="not finite"):
+                tier_mode_text(x, rho_inf)
 
 
 @pytest.mark.req("PHY-039")

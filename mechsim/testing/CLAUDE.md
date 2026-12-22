@@ -79,11 +79,11 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Runner party | core_wiring.py | 195 |
 | Joint places and inertia | core_wiring.py | 285 |
 | Component parameters | core_wiring.py | 384 |
-| Fault injection and ticks | core_wiring.py | 651 |
-| Assembly | core_wiring.py | 807 |
-| Controller build | core_wiring.py | 830 |
-| Signal layer | core_wiring.py | 1336 |
-| Event and operator wiring | core_wiring.py | 1546 |
+| Fault injection and ticks | core_wiring.py | 657 |
+| Assembly | core_wiring.py | 813 |
+| Controller build | core_wiring.py | 836 |
+| Signal layer | core_wiring.py | 1342 |
+| Event and operator wiring | core_wiring.py | 1552 |
 | Structural results | driver.py | 243 |
 | Timing | runner.py | 122 |
 | Loading and resolution | runner.py | 150 |
