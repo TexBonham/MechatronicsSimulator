@@ -12,3 +12,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-S1 invariant audit (no finding) | invariant-auditor (Sonnet) | 46K | 9 calls |
 | 2026-12-22 | M6-S1 stage review `review-m6-s1.md` | general-purpose (Fable) | 181K | 26 calls |
 | 2026-12-22 | M6-H1 writer (b962a13 on `wip/09-h1`) | firmware-builder (Opus) | 203K | 66 calls |
+| 2026-12-22 | M6-S1 fix round (79b17e6), on resume | module-writer | 22K | 14 calls |
+| 2026-12-22 | M6-H1 invariant audit (one minor: a stale contract row) | invariant-auditor (Sonnet) | 40K | 6 calls |

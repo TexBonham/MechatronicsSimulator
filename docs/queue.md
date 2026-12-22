@@ -24,7 +24,9 @@ mass change, so the arm's brake would hold an overload step with a short inertia
 rechecked at build.
 H1 done (203K, 66 calls; b962a13): the H7's facts in `chip.yaml`'s optional `emulation` block (DES-052), CTL-039 the
 binding refused off its channel's pin (`emulated_refusals`), G1 and A3 digests unchanged native and emulated. Review
-(Fable, `review-m6-h1.md`) and audit (Sonnet) running; four contract and README files stale, for its fix round.
+(Fable, `review-m6-h1.md`) running; audit (Sonnet, 40K): one minor, a stale contract row; four contract and README
+files stale, for its fix round. S1's fix round done (22K, 14 calls; 79b17e6; the coordinator checked the diff). Landing 1:
+S1 on `wip/09-land1` (37c3f89), CI running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
