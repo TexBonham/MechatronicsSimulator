@@ -25,3 +25,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-D1 fix round (c24bf7a), on resume | module-writer | 60K | 34 calls |
 | 2026-12-22 | M6-D1 narrow re-check (accept), on resume | general-purpose (Fable) | 23K | 6 calls |
 | 2026-12-22 | M6-F1 writer (054b52f, d1d6967 on `wip/09-f1`) | firmware-builder (Opus) | 307K | 59 calls |
+| 2026-12-22 | M6-F1 invariant audit (no finding) | invariant-auditor (Sonnet) | 35K | 7 calls |

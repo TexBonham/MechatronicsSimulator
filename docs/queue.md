@@ -72,7 +72,14 @@ instruction: a count, not silicon timing), CTL-015 and CTL-022 one log line each
 ruling 4A's rule (each pin's whole series equal, or one tick late) holds on G1 only; G2 misses 1 pin of 26, G3 10,
 G4 2. `home` at 0 s falls in the startup hold and runs one tick late, the 15 s command does not, so one series holds
 both shifts. Stub still xfail, tolerance not set, no rule widened. Probe running: `home` at 10 ms in copies of G2 to G4.
-Review (Fable, `review-m6-f1.md`) and audit (Sonnet) running.
+Audit (Sonnet): no finding. Review (Fable, 28 calls, `review-m6-f1.md`): accept with fixes, no defect in the firmware;
+CTL-015's finding confirmed independently, and in G2 the odd pin is physics (the lift moves before either mode's brake
+releases). M1: no run on the real engine exercises a back-off (all arm cases start above the switches); the reviewer's
+native probe from the lower limits homes, 0.151 of 0.17 rad and 0.100 of 0.12 rad. Lows: FW-070's split not measured,
+FW-035's row and the H7 README lack the instruction-count caveat, no compile-time tie of the bounds to the limits, the
+CTL-015 log lines to say the finding is open. Fix round on resume, after the probe. For the owner at the gate: every
+T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
+worst path would pass the real 6400-cycle bound.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
