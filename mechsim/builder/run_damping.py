@@ -26,7 +26,7 @@ import math
 
 from mechsim.builder import structure
 from mechsim.builder.physics import transmission_values
-from mechsim.builder.result import BuildResult
+from mechsim.builder.result import BuildError, BuildResult
 from mechsim.library.registry import Registry
 from mechsim.physics.driven import driven_inertia, driven_subtree
 from mechsim.physics.neutral import BeltPulley, GearPair, LeadScrew, LumpedMember, PhysicsModel
@@ -161,11 +161,18 @@ def run_damping_lines(
     """One line per damped lumped member and damped compliant transmission of the run's model `run` (the build's
     model `built` with the run's bodies and case payload added by `builder.payload.with_payload`); `payload` is the
     case payload as (body, carrier body, mass kg, attached at the start), None for none; `stated` from
-    `stated_ratios`."""
+    `stated_ratios`. A member whose chain has no first mode, which a build refuses, is a `BuildError` naming it."""
     lines: list[str] = []
+    failures: list[str] = []
     for member in run.lumped_members:
         if float(member.node_damping) > 0.0:
-            lines.append(_member_line(built, run, member, stated.get(member.parent), payload))
+            try:
+                lines.append(_member_line(built, run, member, stated.get(member.parent), payload))
+            except structure.ChainError as error:
+                segments = int(member.segments)
+                failures.append(structure.chain_failure(member.parent, member.root, member.end, segments, error))
+    if len(failures) > 0:
+        raise BuildError(failures)
     for transmission in run.transmissions:
         if float(transmission.damping) > 0.0:
             lines.append(_transmission_line(built, run, transmission, stated.get(transmission.name), payload))

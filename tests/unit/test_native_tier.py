@@ -6,6 +6,7 @@ state the tier's scheme. The engine's own oracles are in `core/engine/tests/test
 
 from __future__ import annotations
 
+import cmath
 import dataclasses
 import hashlib
 import json
@@ -27,6 +28,7 @@ from mechsim.physics.native.translate import (
     SNATCH_LIMIT,
     TIER_RESOLUTION,
     Scheme,
+    UnmappableElementError,
     contact_activation_lines,
     driven_mode_lines,
     tier_bias_bound,
@@ -375,6 +377,53 @@ def test_the_amplification_matches_the_adr_numbers() -> None:
     assert abs((1.0 - kept) / small**3 / (math.pi / 27.0) - 1.0) <= 0.01
     assert abs((1.0 - ratio) / small**2 / 0.125 - 1.0) <= 0.01
     assert tier_mode(0.0, 0.5) == (1.0, 1.0)
+
+
+@pytest.mark.req("PHY-039", "INV-023")
+def test_the_closed_form_mode_is_an_eigenvalue_of_the_amplification_matrix() -> None:
+    """`tier_mode` solves the matrix's cubic without LAPACK; lambda rebuilt from its two numbers, theta = ratio x and
+    r = kept^(theta / 2 pi), must leave det(A - lambda I) at rounding for A = `tier_matrix`, built apart from the cubic.
+
+    With P the permanent of B = |A| + |lambda| I (each product of the determinant with its terms' sizes), u = 2^-52:
+    the entries of A carry at most 6 roundings each, their products 2 and the sum of six 5, so the evaluation errs by
+    at most (3 * 6 + 2 + 5) u P = 25 u P. An error d in lambda adds |p'(lambda)| d, and p' replaces one diagonal
+    entry, each at least |lambda| in B, by 1, so |p'| <= 3 P / |lambda|; lambda's power, square roots, arctangent and
+    its rebuilding take at most 13 roundings, 39 u P. Together 64 u P. The pair is the one complex pair of a real
+    cubic, so an eigenvalue off the real axis is the principal one."""
+    unit = 2.0**-52
+    signs = {(0, 1, 2): 1, (1, 2, 0): 1, (2, 0, 1): 1, (0, 2, 1): -1, (1, 0, 2): -1, (2, 1, 0): -1}
+    worst = 0.0
+    for bias_jacobian in (True, False):
+        for power in range(-120, 61):
+            x = 10.0 ** (power / 20)
+            kept, ratio = tier_mode(x, 0.5, bias_jacobian)
+            theta = ratio * x
+            assert 0.0 < theta < math.pi, x
+            value = cmath.rect(kept ** (theta / (2.0 * math.pi)), theta)
+            matrix = tier_matrix(x, 0.5, bias_jacobian).tolist()
+            determinant, permanent = 0.0 + 0.0j, 0.0
+            for order, sign in signs.items():
+                product, size = complex(sign), 1.0
+                for row, column in enumerate(order):
+                    diagonal = float(row == column)
+                    product *= matrix[row][column] - diagonal * value
+                    size *= abs(matrix[row][column]) + diagonal * abs(value)
+                determinant += product
+                permanent += size
+            residual = abs(determinant) / (unit * permanent)
+            worst = max(worst, residual)
+            assert residual <= 64.0, (x, bias_jacobian, residual)
+    print(f"PHY-039 (1) rho_inf 0.5, x 1e-6 to 1e3: |det(A - lambda I)| at most {worst:.3g} u P (bound 64)")
+
+
+@pytest.mark.req("PHY-039")
+def test_a_mode_that_is_not_finite_is_an_error_not_a_line() -> None:
+    for value in (math.nan, math.inf, -math.inf):
+        for x, rho_inf in ((value, 0.5), (0.3, value)):
+            with pytest.raises(UnmappableElementError, match="not finite"):
+                tier_mode(x, rho_inf)
+            with pytest.raises(UnmappableElementError, match="not finite"):
+                tier_mode_text(x, rho_inf)
 
 
 @pytest.mark.req("PHY-039")

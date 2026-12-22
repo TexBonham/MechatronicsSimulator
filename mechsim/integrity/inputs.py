@@ -24,6 +24,7 @@ from mechsim.integrity.plugin import (
     RunInputs,
     SectionProperties,
     Wrenches,
+    magnitude,
 )
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.testing.driver import RecordView
@@ -414,7 +415,7 @@ def run_inputs(
         rule = 1.0 + float(structural.design_load.allowance)
         if not design_load_carried:
             load_factor = rule
-        gravity = float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64)))
+        gravity = magnitude(design.environment.gravity)
         design_tension = float(structural.design_load.rated_load) * rule * gravity
         if structural.minimum_safety_factor is not None:
             minimum = float(structural.minimum_safety_factor)
@@ -432,7 +433,7 @@ def run_inputs(
         ropes=_ropes(build, series, rows),
         design_tension=design_tension,
         bodies=_bodies(series, rows, model, chains, names),
-        gravity=float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64))),
+        gravity=magnitude(design.environment.gravity),
         bearings=bearing_sets(build, series, rows, names),
     )
 

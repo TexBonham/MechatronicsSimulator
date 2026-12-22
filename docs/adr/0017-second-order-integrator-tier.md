@@ -227,11 +227,16 @@ This replaces the round 8 amendment's statement that CI pins `OPENBLAS_CORETYPE=
 belong to those kernels.
 
 - Decision: the lumped chain's solves (its static deflection and first frequency: BLD-019, BLD-040) run in
-  `core/structure`, in C++ with Eigen at the build's baseline instruction set. They were the only CPU-dependent
-  calculations on G1's path. The binding is two plain-number functions, `mechsim._core.constrained_deflection` and
-  `constrained_lowest_eigenvalue`.
-- Decision: no job pins OpenBLAS's kernels. INV-023 checks that G1 and P1 each give one digest under every kernel and
-  numpy feature set tried.
+  `core/structure`, in C++ with Eigen at the build's baseline instruction set. Among the kernels tried they were the only
+  calculations that changed G1's archive. The binding is two plain-number functions,
+  `mechsim._core.constrained_deflection` and `constrained_lowest_eigenvalue`.
+- Decision (brief M6-D2, from the gate audit): the other numpy calls that follow the CPU and feed the archive or the files
+  beside it are plain arithmetic too: the bearing check's load sharing (`@`, `pinv`), gravity's magnitude (`norm`), the
+  second-order tier's mode lines (`eigvals`), the node springs' angles (`arctan2`) and the bearing load powers. No shipped
+  archive had moved with them; `G1-seed1.integrity.json`, beside the archive, had, in a last digit (Haswell against
+  Prescott).
+- Decision: no job pins OpenBLAS's kernels. INV-023 checks that G1 and P1 each give one digest of the archive, and one of
+  each file beside it, under every kernel and numpy feature set tried.
 - Consequence: G1's stored Linux digest moved once. The gantry's calibrated values moved by at most 5.2e-13 relative.
 - Consequence: a build that solves a chain needs the compiled extension; without it the build ends in
   `CoreNotBuiltError`.

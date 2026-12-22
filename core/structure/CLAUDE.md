@@ -25,7 +25,10 @@ definite, no allowed angle, or a non-converging iteration.
   cache sizes, from 32 unmeasured (by reading, the arithmetic changes only past a block depth of a few hundred).
   Keep these when editing; Eigen's cache sizes are not pinned.
 - Constraint rows must be independent (the `matrix_rank` rule on C via `JacobiSVD`); dependent rows throw, since the
-  unpivoted QR would give a wrong basis. The builder's rows (end influence, ones) always are.
+  unpivoted QR would give a wrong basis. The builder's rows (end influence, ones) are from two hinges on; a
+  clamped-clamped chain of one segment has one hinge for its two rows, so both functions throw, and one of two segments
+  (or clamped-roller of one) has independent rows that leave no angle, so the eigenvalue throws and the deflection is 0.
+  `structure.py` raises either as `ChainError`, a build failure naming the body (BLD-019, BLD-040).
 - Binding: `core/bindings/src/bind_structure.cpp`, top-level `mechsim._core_ext.constrained_deflection(stiffness,
   constraints, influence, load)` (None for a mechanism) and `constrained_lowest_eigenvalue(stiffness, mass,
   constraints)`; numpy arrays in, floats out. Top level, not the `engine` submodule, so the builder may import it

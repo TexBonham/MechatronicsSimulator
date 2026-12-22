@@ -142,8 +142,8 @@ Python jobs install no extra, and the STEP tests there skip naming `mechsim[cad]
 | DES-022 | 5 percent | One value for the mass, the centre-of-mass offset over the body size and the inertia norm; an error equal to the tolerance passes; a mismatch reported, not an error | Report T's proposal; not measured against real Fusion values; revisit with the first real part |
 | DES-020 flag rule | Hull volume excess over 5 percent, or more than 32 hulls | Per body, both quantities reported | Brief M5-C1; report T's welded L-section gives 2 hulls and +0.009 percent |
 
-The spec rows carry DES-018 and DES-022 as "not set (owed by owner, proposed ...)" and DES-020's rule as proposed for
-the owner; none is changed by this ADR.
+The owner accepted all three with this ADR (2026-12-22); the DES-018 and DES-022 spec cells state them since the milestone
+6 gate.
 
 ## Open items
 - No protocol kind for `import_step`: the facade method and the CLI exist, but the WebSocket protocol (ADR 0015) has an

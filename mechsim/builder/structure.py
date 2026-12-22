@@ -29,7 +29,30 @@ from mechsim.design.schema import Body, Design, OpenValue, Rope
 
 
 class ChainError(ValueError):
-    """The member has no static solution (a pinned root with a free end is a mechanism)."""
+    """The chain has no static solution (a pinned root with a free end is a mechanism) or no bending mode (its supports
+    hold every angle); the core's refusals of a chain are raised as this."""
+
+
+# The core's two refusals of a chain whose supports leave it no angle to bend in (`core/structure`, constrained.cpp).
+NO_MODE_CAUSES = (
+    "the constraint rows are linearly dependent",
+    "the constraints hold every angle; there is no mode",
+)
+
+
+def chain_failure(body: str, root: str, end: str, segments: int, error: ChainError) -> str:
+    """The build failure of a member whose chain cannot be solved, naming the body: no bending mode where the supports
+    hold every angle, any other cause as the core states it."""
+    if str(error) in NO_MODE_CAUSES:
+        return (
+            f"flexible body '{body}': its chain of {segments} segment(s) with supports ({root}, {end}) has no bending "
+            f"mode: {error} (a clamped root has one angle per segment, a pinned root one more; a roller end holds one "
+            "of them, a clamped end two; BLD-019, BLD-040)"
+        )
+    return (
+        f"flexible body '{body}': its chain cannot be solved: {error} ({segments} segment(s), supports ({root}, "
+        f"{end}); BLD-019, BLD-040)"
+    )
 
 
 @dataclass(frozen=True)
@@ -102,7 +125,11 @@ def _deflection(
     stiffness: NDArray[np.float64], constraints: NDArray[np.float64], influence: NDArray[np.float64], load: float
 ) -> float:
     """influence . theta with K theta = load influence on the angles the constraints allow (the core's solve)."""
-    value = _core().constrained_deflection(stiffness, constraints, influence, load)
+    solve = _core().constrained_deflection
+    try:
+        value = solve(stiffness, constraints, influence, load)
+    except ValueError as error:
+        raise ChainError(str(error)) from error
     if value is None:
         raise ChainError("the member's supports leave it a mechanism; it has no static deflection")
     return float(value)
@@ -112,7 +139,12 @@ def _first_frequency(
     stiffness: NDArray[np.float64], mass: NDArray[np.float64], constraints: NDArray[np.float64]
 ) -> float:
     """sqrt of the lowest eigenvalue of K phi = omega^2 M phi on the allowed angles (the core's solve), rad/s."""
-    return math.sqrt(max(float(_core().constrained_lowest_eigenvalue(stiffness, mass, constraints)), 0.0))
+    solve = _core().constrained_lowest_eigenvalue
+    try:
+        value = float(solve(stiffness, mass, constraints))
+    except ValueError as error:
+        raise ChainError(str(error)) from error
+    return math.sqrt(max(value, 0.0))
 
 
 def chain_deflection(chain: Chain, flexural_rigidity: float, load: float, at: float) -> float:

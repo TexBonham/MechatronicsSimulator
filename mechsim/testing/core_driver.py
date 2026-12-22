@@ -113,6 +113,7 @@ from mechsim.testing.core_wiring import (
     RunnerParty,
     RunnerState,
     WiringError,
+    brake_payload_lines,
     controller_party,
     emulated_refusals,
     event_axes,
@@ -770,6 +771,8 @@ class CoreDriver:
         self.labels = {}
         if signals:
             self._register_signals(kernel, config, model, sorted(payloads))
+            if fixed_changes:
+                self.approximations = (*self.approximations, *self._brake_lines(model, config))
         stop = end.max_tick
         if end.at_tick is not None:
             stop = min(stop, end.at_tick)
@@ -995,6 +998,17 @@ class CoreDriver:
 
     def _payload_changes(self) -> bool:
         return any(fault.kind == "payload_change" for fault in self._physics_faults)
+
+    def _brake_lines(self, model: PhysicsModel, config: RunConfig) -> tuple[str, ...]:
+        """The brakes whose build-time inverse inertia misses the fixed payload's mass changes (TST-052)."""
+        if self._build is None or self._payload is None:
+            return ()
+        changes = [
+            (float(Fraction(fault.start_tick) / config.base_rate), float(dict(fault.parameters)["mass"]))
+            for fault in self._physics_faults
+            if fault.kind == "payload_change"
+        ]
+        return brake_payload_lines(self._build.wiring.instances, model, self._payload[0], changes)
 
     def _schedule_physics(self, physics: Any, model: PhysicsModel) -> None:
         """Slip on the transmission named by its instance, payload changes on the payload carried by the target body

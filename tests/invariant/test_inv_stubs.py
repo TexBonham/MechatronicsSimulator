@@ -12,7 +12,7 @@ from mechsim.testing.schema import ROOT
 RENODE_MARKED = (
     (
         ROOT / "tests" / "acceptance" / "test_ctl_stubs.py",
-        "test_ctl_015_g1_to_g4_pass_in_both_modes_and_every_difference_is_recorded",
+        "test_ctl_015_g1_to_g4_pass_in_both_modes_with_every_recorded_pin_equal",
     ),
     (
         ROOT / "tests" / "acceptance" / "test_ctl_stubs.py",

@@ -219,19 +219,15 @@ def rows_off(native: np.ndarray, emulated: np.ndarray, shift: int) -> np.ndarray
 
 
 def series_shift(native: np.ndarray, emulated: np.ndarray) -> int | None:
-    """CTL-015's comparison of one recorded pin (owner's ruling 2026-12-22): 0 when the whole series are equal row for
-    row, 1 when the whole emulated series is the native one exactly one tick late (the startup hold, CTL-029), None
-    for anything else, a series of another length included."""
+    """How one recorded pin's whole emulated series lies against the native one: 0 when they are equal row for row, the
+    only agreement CTL-015 allows (owner's ruling 2026-12-22); 1 when it is exactly one tick late (the startup hold's
+    mark, CTL-029), so that a failure names it; None for anything else, a series of another length included."""
     if native.shape != emulated.shape:
         return None
     for shift in PIN_SHIFTS:
         if len(rows_off(native, emulated, shift)) == 0:
             return shift
     return None
-
-
-# What a CTL-015 line with a pin over its bound says of itself: the job that prints it passes (brief M6-F1 review, L4).
-OPEN_FINDING = "OPEN FINDING, not a pass: CTL-015's pin half is a strict xfail stub until the owner sets its rule"
 
 
 @dataclass(frozen=True)
@@ -247,8 +243,7 @@ class PinAgreement:
     ends: tuple[tuple[tuple[int, float, float], ...], ...]
 
     def line(self, case: str) -> str:
-        """One CI log line for a pin that differs row for row (brief M6-F1 item 5): the ID, the case, the pin, the rows
-        off at each shift against the bound 0, and for a pin over it at both that the finding is open."""
+        """One line for a pin that breaks CTL-015: the ID, the case, the pin, the rows off at each shift, the bound."""
         verdict = {0: "equal row for row", 1: "one tick late", None: "NEITHER equal row for row NOR one tick late"}
         parts = []
         for shift, count, ends in zip(PIN_SHIFTS, self.off, self.ends, strict=True):
@@ -257,24 +252,16 @@ class PinAgreement:
                 spots = ", ".join(f"row {row} native {ours!r} emulated {theirs!r}" for row, ours, theirs in ends)
                 text += f" ({spots})"
             parts.append(text)
-        text = f"CTL-015 {case} pin {self.signal}: {verdict[self.shift]}; {'; '.join(parts)}; bound 0 at one shift"
-        if self.shift is None:
-            text += f"; {OPEN_FINDING}"
-        return text
+        return f"CTL-015 {case} pin {self.signal}: {verdict[self.shift]}; {'; '.join(parts)}; bound 0 at shift 0"
 
 
 def pin_counts(pins: list[PinAgreement]) -> str:
-    """The pin half of a case's CTL-015 line: how many pins agree at each whole-series shift, those at neither against
-    their bound of none, and with any there that the finding is open."""
+    """The pin half of a case's CTL-015 line: how many pins are equal row for row, and how the others differ."""
     shifts = [pin.shift for pin in pins]
-    neither = shifts.count(None)
-    text = (
-        f"{len(pins)} pins: {shifts.count(0)} equal row for row, {shifts.count(1)} one tick late, {neither} neither "
-        "(bound 0)"
+    return (
+        f"{len(pins)} pins: {shifts.count(0)} equal row for row (bound: all), {shifts.count(1)} one tick late, "
+        f"{shifts.count(None)} neither"
     )
-    if neither > 0:
-        text += f"; {OPEN_FINDING}"
-    return text
 
 
 def pin_agreement(signal: str, native: np.ndarray, emulated: np.ndarray) -> PinAgreement:
@@ -294,6 +281,7 @@ def pin_agreements(native: Path, emulated: Path) -> list[PinAgreement]:
     """Every recorded pin signal (the archive's pin group) of two archives with the same pins, in record order."""
     with RunArchive(native) as ours, RunArchive(emulated) as theirs:
         assert ours.named(PINS) == theirs.named(PINS)
+        assert len(ours.named(PINS)) > 0, f"no recorded pin to compare in {native}"
         return [
             pin_agreement(
                 signal,

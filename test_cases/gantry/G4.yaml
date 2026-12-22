@@ -4,6 +4,8 @@
 # within its hold band (placeholder 1 mm) of its position when the target arrives; the rejection
 # is the "ready / fault" status message after the target (ACC-008's test reads fault = outside_workspace). Start
 # position and homing time: open parameters with placeholder defaults (DES-044).
+# `home` is sent at 10 ms, past the one-tick startup hold of an emulated run (CTL-029), so that it reaches the firmware
+# on the same tick in both modes and every recorded pin is equal row for row (CTL-015, owner 2026-12-22).
 id: G4
 title: Target outside the workspace
 design:
@@ -55,7 +57,7 @@ initial_state:
   payload:
     attached: false
 commands:
-  - at: 0 s
+  - at: 10 ms
     message: home
   - at: ${homing_time}
     message: target

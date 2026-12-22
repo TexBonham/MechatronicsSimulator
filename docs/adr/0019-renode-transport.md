@@ -252,6 +252,7 @@ to FW-039, FW-051, FW-052). Decision 2's window and decision 5's client are amen
 - The STM32 part: closed, the H7 reference platform (owner 2026-12-12, M4-3).
 - Cross-mode tolerance (CTL-015), owner: emulated and native results differ by up to about half a control period of
   latency plus the startup periods; whether G1 to G4 pass with the same firmware under that is the tolerance to set.
+  Ruled 2026-12-22: every recorded pin equal row for row, G2 to G4 sending `home` at 10 ms, past the startup hold.
 - The gate's CI limit: 60 minutes, the job's G1 to G4 measured at 186.6 s on CI (amendment); the owner sets it.
 - Closed in round 7 (amendment): the Renode-side peripherals (compiled, decision 0 passed), virtual time on a reset
   (does not go back), the licences (MIT, read at the pinned release), the exact encoder count, the run seed (`emulation

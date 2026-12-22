@@ -184,16 +184,46 @@ def tier_matrix(x: float, rho_inf: float, bias_jacobian: bool = True) -> np.ndar
 def tier_mode(x: float, rho_inf: float, bias_jacobian: bool = True) -> tuple[float, float]:
     """The tier on an oscillatory mode (PHY-039): the amplitude kept per period r^(2 pi / theta) and the frequency
     ratio theta / x of the principal eigenvalue r e^(i theta), the complex eigenvalue of largest modulus of
-    `tier_matrix`; (1, 1) at x = 0 and (0, 0) when no eigenvalue is complex (no oscillation left)."""
+    `tier_matrix`; (1, 1) at x = 0 and (0, 0) when no eigenvalue is complex (no oscillation left: a guard no
+    sampled x reaches). A non-finite x or rho_inf is an error (invariant 7).
+
+    In closed form but for one bisection, never LAPACK's eigenvalues, whose rounding follows the CPU's OpenBLAS kernel
+    into the recorded approximation lines (INV-023). With mu = lambda - 1, w = x^2, c = 1 - alpha_f and S of
+    `tier_matrix`, the matrix less the identity is N - g q^T (N the predictor's part, g = (beta, gamma, 1),
+    q = (w, c w, 1 + c w / 2) / S), so det(mu - N + g q^T) = mu^3 + a2 mu^2 + a1 mu + a0 with a2 = q . g, a1 = q . N g,
+    a0 = q . N^2 g:
+        a2 = (1 + w (beta + c (gamma + 1/2))) / S,  a1 = w (gamma + 1/2 + c) / S,  a0 = w / S.
+    All are positive, so a real root is mu = -s with s > 0; s found, the pair solves mu^2 + b mu + d = 0 with
+    d = a0 / s and b = (a1 - d) / s, neither losing digits as x goes to 0 (there s -> 1 / S and b, d -> O(x^2))."""
+    if not (math.isfinite(x) and math.isfinite(rho_inf)):
+        raise UnmappableElementError(f"second-order tier's mode at x {x!r}, rho_inf {rho_inf!r}", "not finite")
     if x <= 0.0:
         return (1.0, 1.0)
-    values = np.linalg.eigvals(tier_matrix(x, rho_inf, bias_jacobian))
-    pairs = [value for value in values if abs(value.imag) > 0.0]
-    if len(pairs) == 0:
+    alpha_m, alpha_f, gamma, beta = tier_parameters(rho_inf)
+    w2 = x * x
+    held = 1.0 - alpha_f
+    system = 1.0 - alpha_m
+    if bias_jacobian:
+        system += held * beta * w2
+    a2 = (1.0 + w2 * (beta + held * (gamma + 0.5))) / system
+    a1 = w2 * (gamma + 0.5 + held) / system
+    a0 = w2 / system
+    low, high = 0.0, 1.0 + max(a2, a1, a0)
+    s = 0.5 * (low + high)
+    while low < s < high:
+        if ((s - a2) * s + a1) * s - a0 > 0.0:
+            high = s
+        else:
+            low = s
+        s = 0.5 * (low + high)
+    d = a0 / s
+    b = (a1 - d) / s
+    squared = d - 0.25 * b * b
+    if squared <= 0.0:
         return (0.0, 0.0)
-    principal = max(pairs, key=abs)
-    theta = abs(float(np.angle(principal)))
-    return (float(abs(principal)) ** (2.0 * math.pi / theta), theta / x)
+    real = 1.0 - 0.5 * b
+    theta = math.atan2(math.sqrt(squared), real)
+    return ((real * real + squared) ** (math.pi / theta), theta / x)
 
 
 def tier_bias_loss(x: float, rho_inf: float) -> float:

@@ -15,14 +15,19 @@ t_c + h is the first at m_2 (TST-052).
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+from mechsim.builder.payload import with_payload
+from mechsim.design.schema import load_design
+from mechsim.testing import core_wiring
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder
 from mechsim.testing.runner import Services, run_case
+from mechsim.testing.schema import CASE_PAYLOAD_BODY, DESIGNS_ROOT
 
 G = 9.81
 CARRIER = 7850.0 * 0.1**3
@@ -113,11 +118,19 @@ def _run(tmp_path: Path, case_text: str) -> CoreDriver:
     case = tmp_path / "F1.yaml"
     case.write_text(case_text, encoding="utf-8")
     designs = tmp_path / "designs"
+    return _driven(case, designs)
+
+
+def _driven(case: Path, designs: Path) -> CoreDriver:
     driver = CoreDriver(designs_root=designs)
     result: Any = run_case(case, Services(lambda: driver, core_builder, RecordArchiver(designs), designs), None, None)
     assert result.report is not None, result.score.error
     assert not result.report.errored, result.report.error
     return driver
+
+
+def _brake_lines(driver: CoreDriver) -> list[str]:
+    return [line for line in driver.approximations if "brake" in line]
 
 
 def _reactions(driver: CoreDriver) -> tuple[Any, Any, list[str]]:
@@ -293,3 +306,107 @@ def test_a_change_at_t0_on_a_swinging_carrier_runs_as_the_payload_built_at_m2(tm
     )
     assert worst <= SWING_BOUND
     assert apart > 1e3 * SWING_BOUND
+
+
+# The shipped arm (designs/arm): a shaft brake per joint, each shaft driving its link through a gear, so the shoulder's
+# brake holds link1 and everything on it and the elbow's holds link2 and the wrist.
+ARM_CASE = """id: F3
+title: A payload change on the arm with its brakes
+design:
+  name: arm
+  version: 0.1.0
+controller_mode: native
+seed: 0
+initial_state:
+  joints:
+    - joint: shoulder
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: elbow
+      position: 0 rad
+      velocity: 0 rad/s
+  controller:
+    state: not_homed
+  payload:
+    attached: true
+    body: {body}
+    mass: 0.5 kg
+{faults}end:
+  at: 0.01 s
+  max_duration: 0.01 s
+criteria:
+  - name: wrist_reported
+    check: value
+    quantity: pose:wrist.x
+    statistic: final
+    comparison: at_most
+    limit: 2 m
+"""
+
+
+def _arm(tmp_path: Path, body: str, changes: list[tuple[float, float]]) -> CoreDriver:
+    faults = ""
+    for at, mass in changes:
+        faults += f"  - kind: payload_change\n    start: {at} s\n    target: {body}\n    mass: {mass} kg\n"
+    if faults:
+        faults = f"faults:\n{faults}"
+    case = tmp_path / "F3.yaml"
+    case.write_text(ARM_CASE.replace("{faults}", faults).replace("{body}", body), encoding="utf-8")
+    return _driven(case, DESIGNS_ROOT)
+
+
+@pytest.mark.req("TST-052", "BLD-035")
+def test_a_mass_change_names_each_brake_that_holds_the_payload_with_both_masses(tmp_path: Path) -> None:
+    """The brakes' inverse inertia is set at wiring, with the payload at its start mass; the run says so for each brake
+    whose shaft drives a subtree the payload is in: both for a payload on the wrist, the shoulder's alone for one on
+    link1. The value kept is the brake's in the model with the payload at m_1 and the stated new ones are its values in
+    models built with the payload at m_2 and m_3, a route that never changes a mass in place."""
+    build: Any = core_builder(load_design(DESIGNS_ROOT / "arm" / "design.yaml"), "native")
+    names = {"wrist": ["shoulder_brake", "elbow_brake"], "link1": ["shoulder_brake"]}
+    for body, brakes in names.items():
+        folder = tmp_path / body
+        folder.mkdir()
+        lines = _brake_lines(_arm(folder, body, [(0.002, 0.75), (0.004, 0.25)]))
+        for line in lines:
+            print(line)
+        assert len(lines) == len(brakes)
+        for line, name in zip(lines, brakes, strict=True):
+            instance = next(item for item in build.wiring.instances if item.name == name)
+            values = []
+            for mass in (0.5, 0.75, 0.25):
+                model = with_payload(build.physics, CASE_PAYLOAD_BODY, body, mass, fixed=True)
+                places, _ = core_wiring.joint_places(model)
+                values.append(core_wiring.brake_parameters(instance, places, model)["inverse_inertia"])
+            assert values[2] > values[0] > values[1]
+            assert line == (
+                f"brake '{name}': its shaft's inverse inertia stays at {values[0]:.6g} 1/(kg m^2), counting the fixed "
+                f"payload 'payload' at its start mass 0.5 kg, while the payload changes to 0.75 kg from 0.002 s "
+                f"({values[1]:.6g} 1/(kg m^2)), 0.25 kg from 0.004 s ({values[2]:.6g} 1/(kg m^2)); the brake's holding "
+                "stiffness stays sized for 0.5 kg (TST-052)"
+            )
+
+
+@pytest.mark.req("TST-052")
+def test_the_brake_line_lists_a_return_to_the_start_mass(tmp_path: Path) -> None:
+    """0.5 kg to 0.75 kg and back: the line gives both, so it does not read as if 0.75 kg stayed, and the second value
+    is the one the brake keeps. The faults are listed out of time order and one brings no new mass."""
+    lines = _brake_lines(_arm(tmp_path, "link1", [(0.006, 0.5), (0.002, 0.75), (0.004, 0.75)]))
+    (line,) = lines
+    print(line)
+    kept = line.split("stays at ")[1].split(" 1/(kg m^2)")[0]
+    changes = line.split("while the payload changes to ")[1].split("; the brake's")[0]
+    assert re.fullmatch(
+        rf"0\.75 kg from 0\.002 s \([0-9.]+ 1/\(kg m\^2\)\), 0\.5 kg from 0\.006 s \({re.escape(kept)} 1/\(kg m\^2\)\)",
+        changes,
+    )
+
+
+@pytest.mark.req("TST-052")
+def test_no_brake_line_without_a_change_or_without_a_brake(tmp_path: Path) -> None:
+    """No fault, a change to the start's own mass (the brakes' value stays right), and a mass change on a design with
+    no brake each leave the run without the line; a release to 0 kg welds the payload, which no brake counts."""
+    for name, changes in (("plain", []), ("same", [(0.002, 0.5)]), ("release", [(0.002, 0.0)])):
+        folder = tmp_path / name
+        folder.mkdir()
+        assert _brake_lines(_arm(folder, "wrist", changes)) == [], name
+    assert _brake_lines(_run(tmp_path / "slide", _case(f"{M2} kg"))) == []

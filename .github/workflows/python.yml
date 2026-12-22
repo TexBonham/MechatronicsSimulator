@@ -130,9 +130,9 @@ jobs:
       # scikit-build-core and the per-process firmware host build (CTL-007) both use cl and Ninja from the
       # developer environment below.
       CMAKE_GENERATOR: Ninja
-      # INV-022 requires nothing here until a Windows-msvc digest is stored (round 8 ruling 16): the test prints it in
-      # the warnings summary and skips; storing one adds MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1" here (INV-022's
-      # workflow test ties the two). No OPENBLAS_CORETYPE pin (round 8 ruling 17 superseded, brief M6-D1, INV-023).
+      # INV-022: the default tier's stored Windows-msvc digests; INV-022's workflow test ties this to their storing
+      # (round 8 ruling 16). No OPENBLAS_CORETYPE pin (round 8 ruling 17 superseded, brief M6-D1, INV-023).
+      MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
