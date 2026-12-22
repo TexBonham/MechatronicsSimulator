@@ -27,6 +27,12 @@ binding refused off its channel's pin (`emulated_refusals`), G1 and A3 digests u
 (Fable, `review-m6-h1.md`) running; audit (Sonnet, 40K): one minor, a stale contract row; four contract and README
 files stale, for its fix round. S1's fix round done (22K, 14 calls; 79b17e6; the coordinator checked the diff). Landing 1:
 S1 on `wip/09-land1` (37c3f89), CI running.
+H1 review (Fable, 24 calls): accept with fixes; the pin table checked by hand against `board.c`, right in every row;
+every runtime config field for G1 and A3 equal to the base. F1 a frame device on other pins still runs as if on PE2 and
+PE3, F2 a counter outside every encoder timer reads zero with no error, F3 no test ties the pin table to `board.c`, F5
+schema gaps. Fix round on resume. Carried from F4 (needed before a chip unlike the H7): the 16-bit encoder limits and
+mid-scale start as constants (`renode_controller_runtime.cpp:59-64`), an error text and header comments naming the H7
+preset and settings, the HX711 protocol, one I2C bus and one frame channel, exactly three build settings.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
