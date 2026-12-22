@@ -49,19 +49,20 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 | Helpers | src/native_adapter.cpp | 75 |
 | Joint extras | src/native_adapter.cpp | 281 |
 | Engine | src/native_adapter.cpp | 460 |
-| Adapter | src/native_adapter.cpp | 626 |
-| Inputs | src/native_adapter.cpp | 1168 |
-| Step and outputs | src/native_adapter.cpp | 1367 |
-| Mid-run changes | src/native_adapter.cpp | 1714 |
+| Adapter | src/native_adapter.cpp | 627 |
+| Inputs | src/native_adapter.cpp | 1183 |
+| Step and outputs | src/native_adapter.cpp | 1382 |
+| Mid-run changes | src/native_adapter.cpp | 1729 |
 | Fixtures and helpers | tests/test_native_adapter.cpp | 34 |
-| Load and step | tests/test_native_adapter.cpp | 155 |
-| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 234 |
-| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 291 |
-| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 431 |
-| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 497 |
-| Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) | tests/test_native_adapter.cpp | 716 |
-| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1161 |
-| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1562 |
-| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 1751 |
-| JSON reader | tests/test_native_adapter.cpp | 1937 |
-| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2049 |
+| Load and step | tests/test_native_adapter.cpp | 164 |
+| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 243 |
+| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 300 |
+| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 440 |
+| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 506 |
+| Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) | tests/test_native_adapter.cpp | 725 |
+| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1170 |
+| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1651 |
+| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 1840 |
+| JSON reader | tests/test_native_adapter.cpp | 2026 |
+| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2138 |
+| Integrator tier (PHY-038, TST-051; ENG-055) | tests/test_native_adapter.cpp | 2497 |

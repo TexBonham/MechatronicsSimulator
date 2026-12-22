@@ -83,9 +83,9 @@ Physical wire properties (a later component type). Error or report for a mass mi
 | Design document | urdf.py | 462 |
 | Open values | schema.py | 122 |
 | Bodies | schema.py | 275 |
-| Joints | schema.py | 819 |
-| Components | schema.py | 944 |
-| Power, environment, firmware, messages | schema.py | 1162 |
-| Design | schema.py | 1424 |
-| Cross-reference checks | schema.py | 1484 |
-| Files and schema | schema.py | 2290 |
+| Joints | schema.py | 844 |
+| Components | schema.py | 969 |
+| Power, environment, firmware, messages | schema.py | 1187 |
+| Design | schema.py | 1449 |
+| Cross-reference checks | schema.py | 1509 |
+| Files and schema | schema.py | 2315 |
