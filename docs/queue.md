@@ -13,6 +13,10 @@ confirmed); the round 9 plan (`docs/briefs/round-09/plan.md`) signed off with de
 under a one-tick shift; m_eff with transmissions held rigid). `round/09-milestone-6` cut from main at 7bf7930 with
 round 8's bookkeeping merged (323f07f). Wave 1 dispatched 2026-12-22 from e790e8d, three writers at once in their
 own worktrees: D1 (`m6-d1.md`, `wip/09-d1`), H1 (`m6-h1.md`, `wip/09-h1`), S1 (`m6-s1.md`, `wip/09-s1`).
+S1 done (247K, 110 calls, past its cap of 80; 9fdb791): hulls `{file, sha256}` with a required `# mechsim hull,
+unit: m` header (the hash covers the file bytes), TST-052 a fixed payload's mass change (optional native key
+`fixed_payloads`), the cad job's `-rP` step (INV-020); debug-sanitize not run. Review (Fable, `review-m6-s1.md`) and
+audit (Sonnet) running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
