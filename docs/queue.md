@@ -87,7 +87,9 @@ evidence cases, 1538 and 1019 microsteps from rest on the limits, 1622 and 1074 
 the stops, bounds 1732 and 1222; the bounds tied to the design's limits at compile time. Landing 4 (D1, R1, F1; 590fe99)
 green on all four workflows and merged (16c7adc). **Milestone 6 gate running on 16c7adc** (code of 590fe99):
 `gate-reference-validator.md` (Sonnet) and `gate-invariant-audit.md` (Opus), then `review-round9-gate.md` (Fable) with
-both reports. For the owner at the gate: every
+both reports. Validator (86K, 16 calls): no miss, 0 failed; CTL-015's pin half open as known; about 25 spec
+rows still say their tolerance is owed by the owner while tests assert a value (the gate review tables them for one
+batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close). For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every

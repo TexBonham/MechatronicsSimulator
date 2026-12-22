@@ -24,6 +24,10 @@ Answer:
    `fixed_payloads`, the chip `emulation` block, CTL-039's refusals, `core/structure`'s binding and a chain build needing
    the extension, INV-022's and INV-023's rows, workflow changes, others you find) and the two ADR amendments.
 6. Cost against the plan's estimate (central 3.6M, low 2.8M, high 6M) from the cost log's round 9 rows.
+7. Tolerance cells still "not set (owed by owner)" in `docs/spec/*.md` (about 25 rows; `grep -n "owed by owner"`). The
+   owner confirmed only INT-013, INT-032, INT-034 and ACC-038 (2026-12-12), and INT-013's cell was never updated. For each
+   row: the proposed value, the value its test asserts (or that it is a stub), and whether they agree. One table; this is
+   for the owner to settle in one batch, and no cell is changed by you.
 
-Report, under 900 words: gate verdict (pass, pass with owner confirmations, fail), the blocking items, the carry list past
+Report, under 900 words plus the table of 7: gate verdict (pass, pass with owner confirmations, fail), the blocking items, the carry list past
 milestone 6 by ID, the owner confirmation list grouped (architecture, contracts and ADRs, process), cost note.
