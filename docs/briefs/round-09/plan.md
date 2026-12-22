@@ -1,7 +1,7 @@
 # Round 9 plan: milestone 6 (draft for the owner's sign-off, 2026-12-19)
 
-Status: draft. No agent is dispatched before the owner's explicit go. A reply that changes the plan is scope input:
-folded in, re-posted, then dispatch waits for the go itself.
+Status: signed off by the owner 2026-12-22 ("go with default for all, then continue"), decisions 1 to 5 at their
+defaults; the milestone 4 and 5 confirmations confirmed at their defaults the same day.
 
 ## Goal
 

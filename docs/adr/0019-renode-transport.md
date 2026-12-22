@@ -1,7 +1,7 @@
 # ADR 0019: The Renode transport for emulated-controller mode
 
 Date: 2026-12-09
-Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform); amendment of 2026-12-13 (round 7, as built) proposed, for the owner at the milestone 4 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform); amendment of 2026-12-13 (round 7, as built) accepted by the owner 2026-12-22, with round 8's two sentences on the held read
 Closes rulings: C6 (the Renode transport, deferred by ADR 0011); M4-3 (recorded here, ruled by the owner)
 Supersedes: Architecture doc, Technology recommendation, "MCU emulation" paragraph in part (pyrenode3 is not used for
 pin levels or UART bytes; every call goes through the External Control C client); ADR 0011 C6 (closed)

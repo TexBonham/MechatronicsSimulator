@@ -1,7 +1,7 @@
 # ADR 0017: Second-order integrator tier
 
 Date: 2026-12-08
-Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) proposed, for the owner at the milestone 4 gate; amendment of 2026-12-18 (round 8) proposed, for the owner at the milestone 5 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) and amendment of 2026-12-18 (round 8) accepted by the owner 2026-12-22 ("go with default for all")
 Closes rulings: round 5 ruling 21 (the scoped milestone 4 item), M4-6 (second-order tier); opens ADR 0013's reserved
 "Later tier"
 Supersedes: none (adds a tier beside ADR 0013 option A, which stays the default; invariant 6)
@@ -154,7 +154,7 @@ linear velocity is carried in the step frame (the body frame at t_n) for the who
 added to the force and one configuration update from q_n. Owner confirmed at the round 6 gate, 2026-12-12; brief
 E12b-fix, `docs/queue.md` round 6 ruling 35.
 
-## Amendment 2026-12-13: what milestone 4 ships on the tier (round 7; proposed, the owner confirms at the milestone 4 gate)
+## Amendment 2026-12-13: what milestone 4 ships on the tier (round 7; accepted 2026-12-22)
 
 Briefs E12b2, E12b2b and E12c finished the tier and made it selectable per run (ENG-055, PHY-038, PHY-039). The
 Decision table is amended in place where marked; the rest is recorded here.
@@ -174,7 +174,7 @@ Decision table is amended in place where marked; the rest is recorded here.
   parent build by a hash compared by hand (E12c: G1's numeric datasets, P1's archive); stored and repeatable since
   round 8 (INV-022, amendment of 2026-12-18).
 
-## Amendment 2026-12-18: what milestone 5 adds on the tier (round 8; proposed, the owner confirms at the milestone 5 gate)
+## Amendment 2026-12-18: what milestone 5 adds on the tier (round 8; accepted 2026-12-22)
 
 - U37 met (briefs M5-E17, E17c, E17d; round 7 ruling 21's default, decision 4 of the round 8 plan): on a step whose
   start has a smooth rope segment the tier's smooth step (pass 0) is iterated with Newton's method at the trial end

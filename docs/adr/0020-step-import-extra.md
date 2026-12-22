@@ -1,7 +1,7 @@
 # ADR 0020: STEP import as the optional extra `mechsim[cad]`
 
 Date: 2026-12-18
-Status: Proposed (for the owner at the milestone 5 gate)
+Status: Accepted (owner 2026-12-22, "go with default for all"; the proposed tolerances DES-018 1e-6, DES-022 5 % and DES-020's rule accepted with it)
 Closes rulings: M4-2 (STEP import, ruled by the owner 2026-12-12 after spike T: milestone 5, as an optional extra);
 round 8 rulings 9, 10 and 11 (coordinator, for the owner's confirmation at the milestone 5 gate)
 Supersedes: Architecture doc, Technology recommendation, "Data and files" in part (OCP and CoACD are used only in the

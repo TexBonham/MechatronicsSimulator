@@ -4,6 +4,15 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 9 (milestone 6) STARTED 2026-12-22. The owner answered the milestone 5 report and the round 9 plan on
+2026-12-22 ("go with default for all, then continue"): every confirmation owed at the milestone 5 and milestone 4
+gates confirmed at its planned default (round 8 rulings 1 to 17, round 7's rulings, the contracts, ADR 0020 accepted,
+ADR 0017's round 7 and round 8 amendments and ADR 0019's round 7 amendment accepted, Decisions log rows 56 and 57
+confirmed); the round 9 plan (`docs/briefs/round-09/plan.md`) signed off with decisions 1 to 5 at their defaults
+(hardening; the calibration's linear algebra moved to C++; no second chip; CTL-015's tolerance: pin outputs equal
+under a one-tick shift; m_eff with transmissions held rigid). `round/09-milestone-6` cut from main at 7bf7930 with
+round 8's bookkeeping merged (323f07f). Wave 1: D1, H1, S1.
+
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
 (landings 1 to 6 and 8; landing 7 superseded by 8). The close (`wip/08-close`: the gate report, ADR 0017's round 8
@@ -1150,10 +1159,8 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: the milestone 5 gate confirmations ("Milestone 5 gate report" above; planned defaults apply until ruled)
-   and the milestone 4 list still owed. PR #10 merged to main as 7bf7930.
-2. Milestone 6 (round 9): the plan `docs/briefs/round-09/plan.md`, a draft for the owner's sign-off (2026-12-19,
-   default theme: hardening, milestone 5's carry); dispatch only on the owner's explicit go.
+1. Round 9 wave 1 (D1 determinism, H1 chip data and the binding check, S1 STEP and runner carry), then wave 2 (F1, R1),
+   then the milestone 6 gate. Plan `docs/briefs/round-09/plan.md`, signed off 2026-12-22.
 3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
