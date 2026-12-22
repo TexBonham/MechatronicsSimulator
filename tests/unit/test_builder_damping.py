@@ -150,6 +150,23 @@ def test_the_run_line_of_a_member_with_no_mode_is_a_build_error_naming_it() -> N
     assert failure.startswith("flexible body 'bar': its chain of 1 segment(s) with supports (clamped, clamped) has no ")
 
 
+@pytest.mark.req("BLD-019", "BLD-040")
+def test_a_chain_the_core_refuses_for_another_cause_is_not_said_to_have_no_mode() -> None:
+    """A member without mass has a singular mass matrix, no fault of its supports: the failure gives the core's cause
+    with the body, segments and supports. The neutral model refuses a density of 0, so only an unvalidated copy has
+    one."""
+    model = _build(_bar(["clamped", "free"], segments=4, damping_ratio="0.01")).physics
+    assert model is not None
+    (member,) = model.lumped_members
+    massless = member.model_copy(update={"section": member.section.model_copy(update={"density": 0.0})})
+    with pytest.raises(BuildError) as raised:
+        run_damping_lines(model, model.model_copy(update={"lumped_members": (massless,)}), None, {"bar": 0.01})
+    assert raised.value.failures == [
+        "flexible body 'bar': its chain cannot be solved: the mass matrix on the allowed angles is not positive "
+        "definite (4 segment(s), supports (clamped, free); BLD-019, BLD-040)"
+    ]
+
+
 @pytest.mark.req("DES-047")
 def test_the_gantry_rails_state_the_placeholder_ratio_fixed_in_advance() -> None:
     """Ruling 78: each rail states its modal damping ratio as design data, fixed in advance (since brief M3-GV the

@@ -33,12 +33,25 @@ class ChainError(ValueError):
     hold every angle); the core's refusals of a chain are raised as this."""
 
 
-def no_mode(body: str, root: str, end: str, segments: int, error: ChainError) -> str:
-    """The build failure of a member whose chain has no first mode, naming the body."""
+# The core's two refusals of a chain whose supports leave it no angle to bend in (`core/structure`, constrained.cpp).
+NO_MODE_CAUSES = (
+    "the constraint rows are linearly dependent",
+    "the constraints hold every angle; there is no mode",
+)
+
+
+def chain_failure(body: str, root: str, end: str, segments: int, error: ChainError) -> str:
+    """The build failure of a member whose chain cannot be solved, naming the body: no bending mode where the supports
+    hold every angle, any other cause as the core states it."""
+    if str(error) in NO_MODE_CAUSES:
+        return (
+            f"flexible body '{body}': its chain of {segments} segment(s) with supports ({root}, {end}) has no bending "
+            f"mode: {error} (a clamped root has one angle per segment, a pinned root one more; a roller end holds one "
+            "of them, a clamped end two; BLD-019, BLD-040)"
+        )
     return (
-        f"flexible body '{body}': its chain of {segments} segment(s) with supports ({root}, {end}) has no bending "
-        f"mode: {error} (a clamped root has one angle per segment, a pinned root one more; a roller end holds one of "
-        "them, a clamped end two; BLD-019, BLD-040)"
+        f"flexible body '{body}': its chain cannot be solved: {error} ({segments} segment(s), supports ({root}, "
+        f"{end}); BLD-019, BLD-040)"
     )
 
 

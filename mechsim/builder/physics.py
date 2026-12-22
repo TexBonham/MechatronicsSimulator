@@ -821,7 +821,7 @@ def _member_damping(
         try:
             omega = structure.loaded_first_frequency(root, end, segments, length, flexural, per_length)
         except structure.ChainError as error:
-            collector.failures.append(structure.no_mode(body.name, root, end, segments, error))
+            collector.failures.append(structure.chain_failure(body.name, root, end, segments, error))
             continue
         stiffness = flexural * segments / length
         damping = structure.node_damping(ratio, omega, stiffness)
@@ -1231,7 +1231,7 @@ def build_physics(
                 records.append(lumped_record(flexible.name, lumped_member, flexible.flexible, scales))
             except structure.ChainError as error:
                 root, end, segments = lumped_member.root, lumped_member.end, int(lumped_member.segments)
-                collector.failures.append(structure.no_mode(flexible.name, root, end, segments, error))
+                collector.failures.append(structure.chain_failure(flexible.name, root, end, segments, error))
     if len(collector.failures) > 0:
         return empty
     return PhysicsOutput(model, model.structural_members, tuple(records))
