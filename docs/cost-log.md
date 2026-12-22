@@ -31,3 +31,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-F1 fix round (dacae12), on resume | firmware-builder (Opus) | not known (the agent's counter reset, 329K to 169K) | 21 calls |
 | 2026-12-22 | Gate reference validator, round 9 | reference-validator (Sonnet) | 86K | 16 calls |
 | 2026-12-22 | Gate invariant audit, round 9 (whole round) | invariant-auditor (Opus) | 199K | 20 calls |
+| 2026-12-22 | M6-D2 writer (3df48e7, 612f808, ae451ec on `wip/09-d2`) | module-writer (Opus) | 177K | 54 calls |

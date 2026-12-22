@@ -94,7 +94,11 @@ batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close
 blocker, 1 major, 3 minor. Major: the archive's integrity text carries numbers from numpy's `@` and `pinv` (the bearing
 check), which INV-023's test does not see; measured by the coordinator on G1, G3, G15 and A3, whole archives
 byte-identical under Haswell and Prescott, so an exposure and not a shipped difference. All four to D2 (`m6-d2.md`,
-`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. For the owner at the gate: every
+`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. D2 done (177K, 54 calls; ae451ec): the
+bearing check, node angles, gravity norms and the tier's mode numbers off numpy's kernels, INV-023's test now on whole
+archive bytes, a brake line after a payload's mass change, a chain with no bending mode a named build failure, the
+Windows digests stored; G1, P1, G15 and A3 byte-identical before and after. Review (Fable, `review-m6-d2.md`) running;
+on landing 6 (`wip/09-land6`, on landing 5). For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
