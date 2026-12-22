@@ -16,6 +16,7 @@ baseline instruction set, never on numpy's or scipy's BLAS and LAPACK, whose ker
 
 from __future__ import annotations
 
+import importlib
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -24,7 +25,6 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from mechsim import _core
 from mechsim.design.schema import Body, Design, OpenValue, Rope
 
 
@@ -92,11 +92,17 @@ def _matrices(
     return stiffness, mass, constraints
 
 
+def _core() -> Any:
+    """The compiled core, imported on first use: the builder imports without it (a replay needs no core), and a build
+    that solves a chain without it raises `CoreNotBuiltError` naming the build step."""
+    return importlib.import_module("mechsim._core")
+
+
 def _deflection(
     stiffness: NDArray[np.float64], constraints: NDArray[np.float64], influence: NDArray[np.float64], load: float
 ) -> float:
     """influence . theta with K theta = load influence on the angles the constraints allow (the core's solve)."""
-    value = _core.constrained_deflection(stiffness, constraints, influence, load)
+    value = _core().constrained_deflection(stiffness, constraints, influence, load)
     if value is None:
         raise ChainError("the member's supports leave it a mechanism; it has no static deflection")
     return float(value)
@@ -106,7 +112,7 @@ def _first_frequency(
     stiffness: NDArray[np.float64], mass: NDArray[np.float64], constraints: NDArray[np.float64]
 ) -> float:
     """sqrt of the lowest eigenvalue of K phi = omega^2 M phi on the allowed angles (the core's solve), rad/s."""
-    return math.sqrt(max(float(_core.constrained_lowest_eigenvalue(stiffness, mass, constraints)), 0.0))
+    return math.sqrt(max(float(_core().constrained_lowest_eigenvalue(stiffness, mass, constraints)), 0.0))
 
 
 def chain_deflection(chain: Chain, flexural_rigidity: float, load: float, at: float) -> float:
