@@ -6,3 +6,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-19 | PR #10 merged, round 9 plan draft `docs/briefs/round-09/plan.md`, rulings list | inline | ~25K | ~10 calls |
