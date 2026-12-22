@@ -66,11 +66,13 @@ solving or pending), 4 malformed, 6 in_fault, 7 homing_failed, 8 event_overflow,
 `reset` with the rail live), 12 encoder_mismatch (leaves by `home`; also the stall), 14 nothing_to_reset, 15 rx_overflow
 (leaves by `home`). Input: at most one completed line a tick, the rest held in order in a 256-byte receive queue
 (`ARM_RX_QUEUE_BYTES`, round 8 ruling 13), at most 49 queued bytes taken a tick; a tick's bytes that do not fit clear it
-and latch rx_overflow (a refusal if already in FAULT). Events 1 state,
+and latch rx_overflow (a refusal if already in FAULT), and a line they cut is discarded through its newline and refused
+as malformed (`line_overflow`; none when the last lost byte is a newline). A homing back-off is bounded by the span from
+the lower limit to the switch plus 0.02 rad (`ARM_HOMING_BACKOFF_*`), the approach by the whole travel. Events 1 state,
 2 command, 3 refused, 4 fault, 5 origin, 6 and 7 motion start and end (arg the joint). Tick order: encoders, rail,
 pending start, solve stage, commands, E-stop, encoder supervision (READY, MOVING), homing or motion, status line,
 outputs, brakes, queues, heartbeat. Host plant (`tests/test_arm.cpp`): joints in microsteps following step and
-direction, joint encoders, switches active at or below their angle (`switches_work`, `switch_stuck_active`), the rail
+direction, joint encoders, switches active at or below their angle (`switches_work`, `switch_stuck_active`, `switch_release_lag`), the rail
 feeding the E-stop input, no hard stops.
 
 Direction and enable (invariant 1, review ruling 2026-11-04): the pin-table `digital_out` channels are the single source
@@ -106,24 +108,24 @@ Firmware owns `step_count[]`.
 | IMU driver (FW-060) | tests/test_gantry_sensors.cpp | 13 |
 | Load frame channel (FW-061) | tests/test_gantry_sensors.cpp | 431 |
 | Anti-sway policy (FW-033) | tests/test_gantry_sway.cpp | 10 |
-| State | app/arm/arm.c | 77 |
-| Fixed point | app/arm/arm.c | 148 |
-| Kinematics | app/arm/arm.c | 367 |
-| Queues | app/arm/arm.c | 423 |
-| Status lines | app/arm/arm.c | 458 |
-| State machine | app/arm/arm.c | 533 |
-| Command parsing | app/arm/arm.c | 689 |
-| Motion | app/arm/arm.c | 1014 |
-| Supervision | app/arm/arm.c | 1122 |
-| Outputs | app/arm/arm.c | 1251 |
-| Entry points | app/arm/arm.c | 1358 |
+| State | app/arm/arm.c | 81 |
+| Fixed point | app/arm/arm.c | 153 |
+| Kinematics | app/arm/arm.c | 372 |
+| Queues | app/arm/arm.c | 428 |
+| Status lines | app/arm/arm.c | 463 |
+| State machine | app/arm/arm.c | 538 |
+| Command parsing | app/arm/arm.c | 694 |
+| Motion | app/arm/arm.c | 1024 |
+| Supervision | app/arm/arm.c | 1132 |
+| Outputs | app/arm/arm.c | 1264 |
+| Entry points | app/arm/arm.c | 1371 |
 | Plant | tests/test_arm.cpp | 19 |
-| Not homed and homing | tests/test_arm.cpp | 273 |
-| Moves | tests/test_arm.cpp | 428 |
-| Workspace | tests/test_arm.cpp | 613 |
-| Operator link | tests/test_arm.cpp | 644 |
-| E-stop | tests/test_arm.cpp | 790 |
-| Encoder mismatch and stall | tests/test_arm.cpp | 828 |
+| Not homed and homing | tests/test_arm.cpp | 282 |
+| Moves | tests/test_arm.cpp | 478 |
+| Workspace | tests/test_arm.cpp | 663 |
+| Operator link | tests/test_arm.cpp | 694 |
+| E-stop | tests/test_arm.cpp | 946 |
+| Encoder mismatch and stall | tests/test_arm.cpp | 984 |
 
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).

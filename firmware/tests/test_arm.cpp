@@ -184,6 +184,7 @@ public:
     std::int64_t origin_offset[joint_count]{};
     bool stalled[joint_count]{};
     bool switch_stuck_active[joint_count]{};
+    std::int64_t switch_release_lag[joint_count]{};
     bool switches_work = true;
     bool rail_live = true;
     std::int64_t ticks = 0;
@@ -192,6 +193,8 @@ public:
     mechsim_board_outputs last{};
 
 private:
+    bool switch_active[joint_count]{};
+
     void apply(mechsim_board_inputs& inputs)
     {
         for (std::uint32_t joint = 0U; joint < joint_count; ++joint) {
@@ -208,7 +211,13 @@ private:
             inputs.counter_delta[encoder_channel[joint]] =
                 static_cast<std::int32_t>(counts_of(position[joint]) - before + extra_counts[joint]);
             extra_counts[joint] = 0;
-            if (switch_stuck_active[joint] || (switches_work && (position[joint] <= steps_of(home_rad[joint])))) {
+            /* Once active, a switch releases only above its angle by its lag. */
+            std::int64_t threshold = steps_of(home_rad[joint]);
+            if (switch_active[joint]) {
+                threshold = threshold + switch_release_lag[joint];
+            }
+            switch_active[joint] = switch_stuck_active[joint] || (switches_work && (position[joint] <= threshold));
+            if (switch_active[joint]) {
                 inputs.digital_in[switch_channel[joint]] = ARM_SWITCH_ACTIVE_LEVEL;
             }
         }
@@ -336,6 +345,9 @@ TEST_CASE("arm: a switch that never trips faults the homing after the joint's wh
     REQUIRE(plant.last.fault_code == ARM_FAULT_HOMING_FAILED);
     REQUIRE(plant.position[0] <= steps_of(-1.5707963267948966 - 3.5) + 2);
     plant.switches_work = true;
+    /* The host plant has no hard stops: put the joints where the lower stops would have held them before re-homing. */
+    plant.position[0] = steps_of(-1.75);
+    plant.position[1] = steps_of(-2.5);
     plant.home();
     REQUIRE(plant.last.state_code == ARM_STATE_READY);
 }
@@ -404,24 +416,62 @@ TEST_CASE("arm: after a fall below the switch latches encoder_mismatch, home rec
     REQUIRE(std::llabs(plant.position[0]) <= 4);
 }
 
-TEST_CASE("arm: a switch stuck active faults the back-off after the joint's whole travel", "[FW-062]")
+/* FW-062: the back-off needs at most the span from the lower limit to the switch (0.15 and 0.10 rad, the design's), so a
+ * switch stuck active stops the joint within that span plus the 0.02 rad margin, not its whole travel. */
+TEST_CASE("arm: a switch stuck active faults the back-off within the lower limit's span plus the margin", "[FW-062]")
 {
-    for (std::uint32_t stuck = 0U; stuck < joint_count; ++stuck) {
-        INFO("joint " << stuck);
-        Plant plant;
-        const std::int64_t start = plant.position[stuck];
-        plant.switch_stuck_active[stuck] = true;
+    const double lower_limit[joint_count] = {-1.75, -2.5};
+    const double margin = 0.02;
+    /* The bound is checked before a tick's steps: one tick at the homing speed past it, rounded up. */
+    const std::int64_t tick_steps =
+        static_cast<std::int64_t>(std::ceil(ARM_HOMING_SPEED_URAD_S * 1e-6 / MECHSIM_APP_TICK_HZ * steps_per_rad));
+    const double starts[][joint_count] = {{-1.5707963267948966, 0.0}, {-1.75, -2.5}, {1.75, 2.5}};
+    for (const auto& pose : starts) {
+        for (std::uint32_t stuck = 0U; stuck < joint_count; ++stuck) {
+            INFO("joint " << stuck << " start " << pose[0] << " " << pose[1]);
+            Plant plant(pose[0], pose[1]);
+            const std::int64_t start = plant.position[stuck];
+            const std::int64_t bound = steps_of(home_rad[stuck] - lower_limit[stuck] + margin);
+            plant.switch_stuck_active[stuck] = true;
+            plant.tick("home\n");
+            REQUIRE(plant.run_until_state(ARM_STATE_FAULT, 60000) > 0);
+            REQUIRE(plant.last.fault_code == ARM_FAULT_HOMING_FAILED);
+            const std::int64_t travel = plant.position[stuck] - start;
+            std::printf("arm: joint %u stuck active from %.4f rad: %lld microsteps (%.5f rad), bound %lld + %lld\n",
+                static_cast<unsigned>(stuck), pose[stuck], static_cast<long long>(travel),
+                static_cast<double>(travel) / steps_per_rad, static_cast<long long>(bound),
+                static_cast<long long>(tick_steps));
+            REQUIRE(travel >= bound - 1);
+            REQUIRE(travel <= bound + tick_steps);
+            /* The host plant has no hard stops: put the joint back where the stop would have held it before re-homing. */
+            plant.switch_stuck_active[stuck] = false;
+            plant.position[stuck] = start;
+            plant.home();
+            REQUIRE(plant.last.state_code == ARM_STATE_READY);
+        }
+    }
+}
+
+TEST_CASE("arm: a joint at its lower limit homes with its switch clearing late by up to the margin, and not later", "[FW-062]")
+{
+    const double lower_limit[joint_count] = {-1.75, -2.5};
+    for (std::uint32_t late = 0U; late < joint_count; ++late) {
+        INFO("joint " << late);
+        const std::int64_t bound = steps_of(home_rad[late] - lower_limit[late] + 0.02);
+        const std::int64_t span = steps_of(home_rad[late]) - steps_of(lower_limit[late]);
+        /* The switch's own resolution, 0.1 deg, and the largest lag whose clearing is read before the bound. */
+        const std::int64_t lags[] = {steps_of(0.1 * two_pi / 360.0), bound - span - 1};
+        for (const std::int64_t lag : lags) {
+            Plant plant(lower_limit[0], lower_limit[1]);
+            plant.switch_release_lag[late] = lag;
+            plant.home();
+            REQUIRE(plant.last.state_code == ARM_STATE_READY);
+        }
+        Plant plant(lower_limit[0], lower_limit[1]);
+        plant.switch_release_lag[late] = bound - span + 4;
         plant.tick("home\n");
         REQUIRE(plant.run_until_state(ARM_STATE_FAULT, 60000) > 0);
         REQUIRE(plant.last.fault_code == ARM_FAULT_HOMING_FAILED);
-        const double travel[joint_count] = {ARM_HOMING_MAX_SHOULDER_URAD * 1e-6, ARM_HOMING_MAX_ELBOW_URAD * 1e-6};
-        REQUIRE(plant.position[stuck] >= start + steps_of(travel[stuck]) - 2);
-        REQUIRE(plant.position[stuck] <= start + steps_of(travel[stuck]) + 4);
-        /* The host plant has no hard stops: put the joint back where the stop would have held it before re-homing. */
-        plant.switch_stuck_active[stuck] = false;
-        plant.position[stuck] = start;
-        plant.home();
-        REQUIRE(plant.last.state_code == ARM_STATE_READY);
     }
 }
 
@@ -746,6 +796,9 @@ TEST_CASE("arm: the receive queue holds 256 bytes; a tick's bytes that do not fi
         REQUIRE(plant.tick().fault_code == ARM_FAULT_RX_OVERFLOW);
     }
     REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == refused);
+    /* "abc" cut a line: its end comes before `home`. */
+    plant.tick("\n");
+    REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == refused + 1U);
     plant.home();
     REQUIRE(plant.last.state_code == ARM_STATE_READY);
 
@@ -762,6 +815,109 @@ TEST_CASE("arm: the receive queue holds 256 bytes; a tick's bytes that do not fi
     REQUIRE(cut.tx.find("status 5 15\n") != std::string::npos);
     cut.rail_live = true;
     REQUIRE(cut.tick("reset\n").state_code == ARM_STATE_NOT_HOMED);
+}
+
+/* FW-063: the overflow drops the bytes that cut a line, so what follows is that line's tail, never a line of its own. */
+TEST_CASE("arm: after an rx_overflow the cut line's tail is discarded through its newline and reported", "[FW-063]")
+{
+    std::string junk;
+    for (int count = 0; count < 32; ++count) {
+        junk = junk + "x\n";
+    }
+    /* Homes, fills the queue to its 256 bytes and overflows it with `lost`; the reports are cleared after it. */
+    const auto overflow = [&junk](Plant& plant, const std::string& lost) {
+        plant.home();
+        for (int count = 0; count < 4; ++count) {
+            plant.tick(junk);
+        }
+        plant.tick("x\nx\nx\nx\n");
+        REQUIRE(plant.last.state_code == ARM_STATE_READY);
+        REQUIRE(plant.tick(lost).state_code == ARM_STATE_FAULT);
+        REQUIRE(plant.last.fault_code == ARM_FAULT_RX_OVERFLOW);
+        for (int count = 0; count < 5; ++count) {
+            plant.tick();
+        }
+        plant.events.clear();
+        plant.tx.clear();
+    };
+    const auto reported_malformed = [](const Plant& plant) {
+        REQUIRE(count_events(plant, ARM_EVENT_COMMAND) == 1U);
+        REQUIRE(plant.has_event(ARM_EVENT_COMMAND, ARM_COMMAND_UNKNOWN));
+        REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 1U);
+        REQUIRE(plant.has_event(ARM_EVENT_REFUSED, ARM_FAULT_MALFORMED));
+        REQUIRE(plant.tx == "status 5 4\n");
+    };
+
+    SECTION("a tail that reads home, whole, split or behind more than a line's bytes, starts nothing")
+    {
+        const std::vector<std::vector<std::string>> tails = {{"home\n"}, {"ho", "me\n"}, {"home", "\n"}, {"\n"},
+            {"home\r\n"}, {std::string(60U, 'x'), "home\n"}};
+        for (const std::vector<std::string>& tail : tails) {
+            Plant plant;
+            overflow(plant, "target 0.4 0.");
+            for (const std::string& part : tail) {
+                REQUIRE(plant.tick(part).state_code == ARM_STATE_FAULT);
+                REQUIRE(plant.last.fault_code == ARM_FAULT_RX_OVERFLOW);
+            }
+            for (int count = 0; count < 5; ++count) {
+                REQUIRE(plant.tick().state_code == ARM_STATE_FAULT);
+            }
+            reported_malformed(plant);
+            REQUIRE(plant.tick("home\n").state_code == ARM_STATE_HOMING);
+            REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
+        }
+    }
+    SECTION("the tail and a whole line in one tick: the tail refused, the line obeyed on the next")
+    {
+        Plant plant;
+        overflow(plant, "abc");
+        REQUIRE(plant.tick("home\nhome\n").state_code == ARM_STATE_FAULT);
+        reported_malformed(plant);
+        REQUIRE(plant.tick().state_code == ARM_STATE_HOMING);
+    }
+    SECTION("bytes lost up to a line's end cut no line: the next line is obeyed")
+    {
+        for (const char* lost : {"abc\n", "\n\n\n", "home\nx\n"}) {
+            Plant plant;
+            overflow(plant, lost);
+            REQUIRE(plant.tick("home\n").state_code == ARM_STATE_HOMING);
+            REQUIRE(count_events(plant, ARM_EVENT_REFUSED) == 0U);
+            REQUIRE(plant.run_until_state(ARM_STATE_READY, 40000) > 0);
+        }
+    }
+    SECTION("a second overflow while the tail is discarded: the stream's last lost byte decides again")
+    {
+        for (const bool ends_line : {false, true}) {
+            Plant plant;
+            overflow(plant, "abc");
+            const std::string block(64U, 'y');
+            /* 49 bytes leave the queue a tick: 64 in, 49 out, until the next 64 do not fit. */
+            std::string lost = block;
+            if (ends_line) {
+                lost.back() = '\n';
+            }
+            int overflows = 0;
+            for (int count = 0; (count < 40) && (overflows == 0); ++count) {
+                plant.tx.clear();
+                plant.tick(lost);
+                if (plant.tx.find("status 5 15\n") != std::string::npos) {
+                    overflows = overflows + 1;
+                } else {
+                    REQUIRE(plant.last.state_code == ARM_STATE_FAULT);
+                }
+            }
+            REQUIRE(overflows == 1);
+            plant.events.clear();
+            plant.tx.clear();
+            if (ends_line) {
+                REQUIRE(plant.tick("home\n").state_code == ARM_STATE_HOMING);
+            } else {
+                REQUIRE(plant.tick("home\n").state_code == ARM_STATE_FAULT);
+                reported_malformed(plant);
+                REQUIRE(plant.tick("home\n").state_code == ARM_STATE_HOMING);
+            }
+        }
+    }
 }
 
 TEST_CASE("arm: the heartbeat toggles every period and holds low in FAULT", "[FW-068]")
