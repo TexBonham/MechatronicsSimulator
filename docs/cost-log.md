@@ -23,3 +23,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-22 | M6-D1 stage review `review-m6-d1.md` | general-purpose (Fable) | 186K | 36 calls |
 | 2026-12-22 | M6-R1 (eb42400 on `wip/09-r1`, `report-r1.md`) | general-purpose (Sonnet) | 114K | 27 calls |
 | 2026-12-22 | M6-D1 fix round (c24bf7a), on resume | module-writer | 60K | 34 calls |
+| 2026-12-22 | M6-D1 narrow re-check (accept), on resume | general-purpose (Fable) | 23K | 6 calls |
