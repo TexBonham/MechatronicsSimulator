@@ -106,6 +106,10 @@ chain headline, F3 `tier_mode` refuses a non-finite input, F4 every mass change 
 G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round done (baed720, 55K, 10
 calls; diff read by the coordinator), merged on landing 6 (b953968), pushed, CI running; the Fable gate review runs beside it
 on that head, in `MechatronicsSimulator-09-f1`. Landing 6's first head passed `python-windows` with its digests required.
+Gate review (Fable, 185K, 35 calls; b953968): **pass with owner confirmations**, no code defect. Its document fixes and a
+guard for archives without a pin are on landing 6's head 8614787, CI running (b953968's browser job failed on GitHub's 403
+to a Catch2 download, not on a test). The close is being prepared on `wip/09-close` (gate report, milestones, row 55's
+limit), the contract sweep on `wip/09-sweep`; merged only after the owner's review.
 D2 against the baseline (coordinator, all 16 gantry cases, 19 runs): 99 entries, no status, value or time moved; 6878
 archived datasets and attributes equal but `repository_commit`, which is why every archive digest moves with every
 commit (said in the gantry README). Beside the archives: 2244 integrity
