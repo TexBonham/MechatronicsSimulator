@@ -477,6 +477,7 @@ struct NativeAdapter::Engine {
     std::vector<std::pair<Eigen::Index, Eigen::Index>> springs;  // (v DOF, -1) or (member, node), spring order
     std::vector<Eigen::Index> payload_bodies;
     std::vector<std::pair<Eigen::Index, std::vector<std::size_t>>> rope_payloads;  // (named payload, its ropes)
+    std::vector<Eigen::Index> fixed_payloads;  // fixed children of their carrier (ruling 24): mass changes only
     std::vector<Eigen::Index> neutral_dof_to_engine;  // neutral velocity DOF -> engine velocity DOF
     std::vector<kernel::JointDrive> drives;           // this step's drives, input order
     std::vector<Eigen::Index> driven;                 // joints carrying an engine drive (set_joint_drive)
@@ -1015,6 +1016,20 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                 throw AdapterError(0, "load: rope payload '" + hung.name + "' is the load end of no rope");
             }
             e->rope_payloads.emplace_back(body, std::move(hung_ropes));
+        }
+        if (doc.has("fixed_payloads")) {
+            for (const json::Value& p : doc.at("fixed_payloads").array("fixed_payloads")) {
+                const Eigen::Index body = body_index(p, "fixed payload body", e->neutral_bodies, false);
+                const eng::Body& held = item(provider.model().bodies, body);
+                if (held.joint.type != eng::JointType::Fixed || held.parent == -1) {
+                    throw AdapterError(0, "load: fixed payload '" + held.name +
+                                              "' is not on a fixed joint to a carrier body (ruling 24)");
+                }
+                if (std::ranges::find(e->fixed_payloads, body) != e->fixed_payloads.end()) {
+                    throw AdapterError(0, "load: fixed payload '" + held.name + "' listed twice");
+                }
+                e->fixed_payloads.push_back(body);
+            }
         }
 
         for (const eng::LumpedBeam& beam : model.members) {
@@ -1819,6 +1834,7 @@ void NativeAdapter::release_load(std::size_t load) {
 void NativeAdapter::set_payload_mass(std::size_t payload, double mass) {
     Engine& e = engine("set_payload_mass");
     if (std::ranges::find(e.payload_bodies, index_of(payload)) == e.payload_bodies.end() &&
+        std::ranges::find(e.fixed_payloads, index_of(payload)) == e.fixed_payloads.end() &&
         hanging_ropes(e.rope_payloads, payload) == nullptr) {
         throw AdapterError(e.steps, "set_payload_mass: " + body_label(*e.provider, e.neutral_bodies, payload) +
                                         " is not a payload the document names");

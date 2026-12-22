@@ -32,10 +32,11 @@ from mechsim.design.step import (
     StepError,
     step_importer,
 )
+from mechsim.design.step.obj import HULL_HEADER
 from mechsim.library.registry import Registry, default_registry
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError
-from mechsim.textfiles import write_fresh
+from mechsim.textfiles import lf_text, write_fresh
 
 PROCESSES = ("machined", "molded", "extrusion")
 _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -58,14 +59,20 @@ def hull_name(body: str, index: int) -> str:
 
 
 def hull_text(result: StepImportResult, index: int) -> str:
-    """Hull `index` of `result` as Wavefront OBJ: vertices in metres in the body frame (`repr`), 1-based triangles."""
+    """Hull `index` of `result` as Wavefront OBJ: the unit header `HULL_HEADER` first, vertices in metres in the body
+    frame (`repr`), 1-based triangles."""
     hull = result.hulls[index]
     if len(hull.faces) == 0:
         raise StepError(f"body {result.body!r}: hull {index} has no triangles to write")
-    lines = [f"# convex hull {index} of body {result.body} (DES-019), metres, body frame"]
+    lines = [HULL_HEADER, f"# convex hull {index} of body {result.body} (DES-019), metres, body frame"]
     lines.extend(f"v {x!r} {y!r} {z!r}" for x, y, z in hull.vertices)
     lines.extend(f"f {a + 1} {b + 1} {c + 1}" for a, b, c in hull.faces)
     return "\n".join(lines) + "\n"
+
+
+def hull_digest(result: StepImportResult, index: int) -> str:
+    """The SHA-256 of hull `index`'s file as `write_hulls` writes it (UTF-8, LF), which the entry records (DES-019)."""
+    return hashlib.sha256(lf_text(hull_text(result, index)).encode("utf-8")).hexdigest()
 
 
 def write_hulls(result: StepImportResult, directory: Path) -> list[Path]:
@@ -143,7 +150,8 @@ def body_entry(
     digest: str | None = None,
 ) -> dict[str, Any]:
     """The body's design entry: the STEP copy as its geometry with the import's record (the hull files relative to
-    the entry's folder, seed, threshold, the file's length units, the DES-020 flag, the STEP file's SHA-256 `digest`;
+    the entry's folder, each with its SHA-256 (brief M6-S1), seed, threshold, the file's length units, the DES-020
+    flag, the STEP file's SHA-256 `digest`;
     DES-019, round 8 rulings 9 and 11), the
     declared mass properties when given (Decisions row 22) else the recomputed ones, the catalog part (type, part)
     when given (DES-023)."""
@@ -154,7 +162,10 @@ def body_entry(
         "kind": "step",
         "file": f"{result.body}.step",
         "mass_check_tolerance": f"{MASS_CHECK_TOLERANCE * 100.0!r} percent",
-        "hulls": [hull_name(result.body, index) for index in range(len(result.hulls))],
+        "hulls": [
+            {"file": hull_name(result.body, index), "sha256": hull_digest(result, index)}
+            for index in range(len(result.hulls))
+        ],
     }
     if result.seed is not None:
         geometry["seed"] = result.seed

@@ -9,7 +9,7 @@ Renode version pinned in `tools/renode.lock` (1.17.1).
 | `models/` | The two peripheral models in C#, compiled by Renode at load (Renode's scripted peripheral is a bus peripheral only); register layouts in each file's header comment |
 | `smoke/` | Overlay feasibility check (ADR 0019 decision 0): test firmware, client, `run_feasibility.sh <renode dir> <client source dir>`; not run by CI (R3 adds the job). Results: `docs/briefs/round-07/report-r1-feasibility.md` |
 | SVD | Not here: the Renode release ships none; ST's STM32H753 SVD carries no licence notice where it was found (follow-up) |
-| `chip.yaml` | The chip file on K1's schema (`chips/README.md`): the pins below, one mode each, with their Renode handles; I2C1 with its 1 MHz limit; the platform and overlay; status `placeholder` until the SVD lands. Check: `uv run python -m mechsim.design.chip --validate chips/stm32h7/chip.yaml` |
+| `chip.yaml` | The chip file on K1's schema (`chips/README.md`): the pins below, one mode each, with their Renode handles; I2C1 with its 1 MHz limit; the platform and overlay; the `emulation` block; status `placeholder` until the SVD lands. Check: `uv run python -m mechsim.design.chip --validate chips/stm32h7/chip.yaml` |
 
 ## Pin assignment (board layer `firmware/board/stm32h7/`)
 
@@ -34,6 +34,11 @@ External Control client takes is R2's to confirm).
 | bus `MECHSIM_H7_I2C_BUS` (default 0; FW-050, FW-051) | PB8 SCL, PB9 SDA | i2c_scl, i2c_sda, AF4, open drain | I2C1, at most 1 MHz (Fast-mode Plus), built at `MECHSIM_H7_I2C_HZ` (default 400 kHz) | `mechsimI2CTarget` (on `i2c1`) |
 | frame channel `MECHSIM_H7_FRAME_CHANNEL` (default 0; FW-052) | PE2 PD_SCK, PE3 DOUT | digital_output, digital_input | GPIOE, BSRR and IDR | `mechsimHx711` input 0 (PD_SCK), output 0 (DOUT) |
 
+`chip.yaml`'s `emulation` block states this table for the wiring (DES-052, CTL-039): `channels` and `encoders` for the
+channels, `bus` and `frame_pins` for the last two rows, `build_settings` for the `MECHSIM_H7_` names. This table, the
+block and `board.c` change together; `tests/unit/test_chip_emulation.py`
+(`test_the_h7_block_is_the_map_board_c_serves`) fails when the block and `board.c` differ.
+
 A counter pin's handle in `chip.yaml` is the GPIO port and line the runtime drives, which the platform routes to the
 timer (`chips/README.md` describes it as the timer and 0 or 1; R2 confirms which the client needs). The encoder pins
 each feed one encoder timer only in the platform's routing (`stm32h7.repl`: PA0 and PA1 also feed
@@ -53,8 +58,8 @@ cut and was refused as `malformed` where native mode refuses it as `not_homed`, 
 
 Platform change: the reference platform puts five sensor models on `i2c1` (veml7700 0x10, iis2mdc 0x1E, tmp108 0x48,
 lps25hb 0x5D, lsm6dso 0x6A). A repl cannot remove them, so the start-up script removes them after loading the overlay,
-`machine UnregisterFromParent sysbus.i2c1.<name>` for each (as `smoke/feasibility.resc` does; the runtime's script must
-do the same). Every 7-bit address then belongs to the I2C target's image slots; the smoke run answers reads from slots
+`machine UnregisterFromParent sysbus.i2c1.<name>` for each (as `smoke/feasibility.resc` does; the runtime's script takes
+the list from `emulation.unregister` in `chip.yaml`). Every 7-bit address then belongs to the I2C target's image slots; the smoke run answers reads from slots
 at 0x48 and 0x6A.
 
 Clocks as seen by the board layer: SysTick at 64 MHz (HSI after reset; the layer sets no PLL), the CPU model at 100 MIPS
