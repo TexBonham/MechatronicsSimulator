@@ -35,7 +35,9 @@ mid-scale start as constants (`renode_controller_runtime.cpp:59-64`), an error t
 preset and settings, the HX711 protocol, one I2C bus and one frame channel, exactly three build settings.
 H1's fix round done (53K, 7 calls; 86a1035): `bus` and `frame_pins` in the block, a frame device, bus or counter off
 the chip's lines refused, the pin table read from `board.c` by a test with 19 single edits each caught. Narrow re-check
-(Fable, resumed) running. Landing 2: H1 stacked on landing 1, `wip/09-land2` (a70fa7f), CI running.
+(Fable, resumed, 24K): accept; low, left: the `board.c` tie reads the init code, not the per-tick loops' bounds. Landing
+2: H1 stacked on landing 1, `wip/09-land2` (a70fa7f), CI running. Wave 2 dispatched from a70fa7f: F1 (`m6-f1.md`,
+`wip/09-f1`) and R1 (`m6-r1.md`, `wip/09-r1`); CTL-015's and CTL-022's log lines moved from R1 to F1 (same file).
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
