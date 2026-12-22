@@ -103,7 +103,11 @@ cases rerun on it against the new baseline, as D2 did not compare with it. Revie
 defect. F1: INV-023's test hashes the archive only, and the bearing rows are in the files beside it (the archive has the
 members table and the notes), so it never saw the numbers D2 moved: the fix round hashes those files too. F2 a neutral
 chain headline, F3 `tier_mode` refuses a non-finite input, F4 every mass change listed. F5 ruled by the coordinator:
-G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round running. For the owner at the gate: every
+G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round running.
+D2 against the baseline (coordinator, all 16 gantry cases, 19 runs): 99 entries, no status, value or time moved; 6878
+archived datasets and attributes equal but `repository_commit`, which is why every archive digest moves with every
+commit (say so in the gantry README's new paragraph, with the fix round's merge). Beside the archives: 2244 integrity
+numbers moved, at most 1.1e-13 relative, the four G1 times, no text. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
