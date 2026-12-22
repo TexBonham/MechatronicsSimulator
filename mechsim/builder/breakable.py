@@ -99,16 +99,30 @@ def _rotation(q: Sequence[float]) -> np.ndarray:
     )
 
 
+def _dot(a: Sequence[float] | np.ndarray, b: Sequence[float] | np.ndarray) -> float:
+    """a . b of two 3-vectors, summed in a fixed order: numpy's `@` and `dot` go to OpenBLAS, whose kernel (picked
+    by CPU at run time) changes the last bits (INV-023)."""
+    return float(a[0]) * float(b[0]) + float(a[1]) * float(b[1]) + float(a[2]) * float(b[2])
+
+
+def _apply(matrix: np.ndarray, vector: Sequence[float] | np.ndarray) -> np.ndarray:
+    """matrix vector for a 3 x 3 matrix, elementwise (`_dot` per row)."""
+    return np.array([_dot(matrix[row], vector) for row in range(3)], dtype=np.float64)
+
+
+def _product(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """a b for 3 x 3 matrices, elementwise (`_dot` per entry)."""
+    return np.array([[_dot(a[row], b[:, column]) for column in range(3)] for row in range(3)], dtype=np.float64)
+
+
 def _point(model: PhysicsModel, body: str, local: Sequence[float]) -> np.ndarray:
     origin, turn = _pose(model, body)
-    point: np.ndarray = np.asarray(origin, dtype=np.float64) + _rotation(turn) @ np.asarray(
-        [float(v) for v in local], np.float64
-    )
+    point: np.ndarray = np.asarray(origin, dtype=np.float64) + _apply(_rotation(turn), [float(v) for v in local])
     return point
 
 
 def _about(tensor: np.ndarray, mass: float, arm: np.ndarray) -> np.ndarray:
-    shifted: np.ndarray = tensor + mass * (float(arm @ arm) * np.eye(3) - np.outer(arm, arm))
+    shifted: np.ndarray = tensor + mass * (_dot(arm, arm) * np.eye(3) - np.outer(arm, arm))
     return shifted
 
 
@@ -142,9 +156,7 @@ def held_composite(
     given = dict(masses or {})
     position, orientation = _pose(model, held)
     rotation = _rotation(orientation)
-    point = np.asarray(position, dtype=np.float64) + rotation @ np.asarray(
-        [float(value) for value in bodies[held].com], dtype=np.float64
-    )
+    point = np.asarray(position, dtype=np.float64) + _apply(rotation, [float(value) for value in bodies[held].com])
     seen: set[str] = set()
     pending = [held]
     while pending:
@@ -185,7 +197,7 @@ def held_composite(
             own = own * (given[name] / m)
             m = given[name]
         mass += m
-        tensor += _about(r_body @ own @ r_body.T, m, _point(model, name, body.com) - point)
+        tensor += _about(_product(_product(r_body, own), r_body.T), m, _point(model, name, body.com) - point)
         names.append(name)
     for member in model.lumped_members:
         if str(member.parent) not in seen:
@@ -200,17 +212,17 @@ def held_composite(
         rho = float(section.density)
         m = rho * float(section.area) * span
         _, turn = _pose(model, str(member.parent))
-        r_member = _rotation(turn) @ _rotation(member.orientation)
+        r_member = _product(_rotation(turn), _rotation(member.orientation))
         root = _point(model, str(member.parent), member.position)
         own = np.diag([2.0 * rho * float(section.second_moment_of_area) * span, m * span**2 / 12.0, m * span**2 / 12.0])
-        centroid = root + r_member @ np.array([0.5 * (start + length), 0.0, 0.0])
+        centroid = root + _apply(r_member, [0.5 * (start + length), 0.0, 0.0])
         mass += m
-        tensor += _about(r_member @ own @ r_member.T, m, centroid - point)
+        tensor += _about(_product(_product(r_member, own), r_member.T), m, centroid - point)
         if member.end != "free":
             roller = float(member.roller_mass_fraction) * rho * float(section.area) * length
             mass += roller
             tensor += _about(
-                roller * step * step * np.eye(3), roller, root + r_member @ np.array([length, 0.0, 0.0]) - point
+                roller * step * step * np.eye(3), roller, root + _apply(r_member, [length, 0.0, 0.0]) - point
             )
         names.append(str(member.name))
     for rope in model.ropes:
@@ -222,10 +234,10 @@ def held_composite(
         m = float(rope.mass_per_length) * float(rope.rest_length)
         mass += m
         tensor += _about(
-            m / 12.0 * (float(line @ line) * np.eye(3) - np.outer(line, line)), m, 0.5 * (top + bottom) - point
+            m / 12.0 * (_dot(line, line) * np.eye(3) - np.outer(line, line)), m, 0.5 * (top + bottom) - point
         )
         names.append(str(rope.name))
-    local = rotation.T @ tensor @ rotation
+    local = _product(_product(rotation.T, tensor), rotation)
     return mass, 0.5 * (local + local.T), tuple(sorted(names))
 
 

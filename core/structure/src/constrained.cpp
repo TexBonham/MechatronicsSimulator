@@ -4,6 +4,7 @@
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 #include <Eigen/QR>
+#include <Eigen/SVD>
 
 #include <algorithm>
 #include <limits>
@@ -40,6 +41,14 @@ MatrixXd allowed_basis(const MatrixXd& constraints, Index count) {
     const Index rows = constraints.rows();
     if (rows == 0) {
         return MatrixXd::Identity(count, count);
+    }
+    // Householder QR without pivoting spans the null space only for independent rows (numpy's matrix_rank rule).
+    const Eigen::JacobiSVD<MatrixXd> singular(constraints);
+    const VectorXd& values = singular.singularValues();
+    const double tolerance =
+        values.maxCoeff() * static_cast<double>(std::max(rows, count)) * std::numeric_limits<double>::epsilon();
+    if (!(values.maxCoeff() > 0.0) || (values.array() > tolerance).count() < rows) {
+        throw std::invalid_argument("the constraint rows are linearly dependent");
     }
     if (rows >= count) {
         MatrixXd none(count, 0);

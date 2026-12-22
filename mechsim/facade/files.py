@@ -85,11 +85,17 @@ def file_kind(path: Path) -> str | None:
     return kind_of_text(path, path.read_text(encoding="utf-8"))
 
 
+# A build that solves a lumped chain imports the compiled core (`builder.structure`, INV-023); without it the import
+# raises `mechsim._core.CoreNotBuiltError` (an ImportError naming the extension), which cannot be imported here.
+CORE_MODULES = ("mechsim._core", "mechsim._core_ext")
+
+
 def design_rule_errors(case_path: Path, designs_root: Path, runner: Services | None = None) -> list[str]:
     """`mechsim validate` on a test case (INT-038): the case resolves every open value, so its design is built with
     the caller's services (the run's builder, registry and rules hook; without a runner, the pure Python builder on
     the shipped catalog) and the design rules run. Each flagged `fail` row, a rule that cannot be evaluated, a case
-    that does not prepare or a design that does not build is an error line; a design without `rules:` gives none."""
+    that does not prepare, a design that does not build or a build that needs the compiled core when it is not built
+    (the rules then were not checked) is an error line; a design without `rules:` gives none."""
     try:
         case = load_test_case(case_path, designs_root)
     except CaseError as error:
@@ -120,6 +126,10 @@ def design_rule_errors(case_path: Path, designs_root: Path, runner: Services | N
         report = hook(built, designs_root)
     except (RunnerError, BuildError, DesignError, MaterialError) as error:
         return [f"{case_path}: design rules not evaluated, the design does not build: {error}"]
+    except ImportError as error:
+        if error.name not in CORE_MODULES:
+            raise
+        return [f"{case_path}: design rules not evaluated, the compiled core is not built: {error}"]
     except IntegrityError as error:
         return [f"{case_path}: {error}"]
     if report is None:
