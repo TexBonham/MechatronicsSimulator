@@ -66,6 +66,13 @@ D1's fix round done (60K, 34 calls; c24bf7a): validate on G1 without the core no
 elementwise (one hash under every kernel, two before), digests unchanged, INV-023 states what is not covered. Narrow
 re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
 (fe002eb), CI running.
+F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
+0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
+instruction: a count, not silicon timing), CTL-015 and CTL-022 one log line each. **CTL-015 stopped, for the owner:**
+ruling 4A's rule (each pin's whole series equal, or one tick late) holds on G1 only; G2 misses 1 pin of 26, G3 10,
+G4 2. `home` at 0 s falls in the startup hold and runs one tick late, the 15 s command does not, so one series holds
+both shifts. Stub still xfail, tolerance not set, no rule widened. Probe running: `home` at 10 ms in copies of G2 to G4.
+Review (Fable, `review-m6-f1.md`) and audit (Sonnet) running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
