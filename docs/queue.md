@@ -22,6 +22,9 @@ proposed, for the owner at the gate), F4 one cad step (`-rsP`). Fix round on res
 count a fixed payload (a brake's `inverse_inertia`, `core_wiring.py:443`; BLD-041's report line) stay at m_1 after a
 mass change, so the arm's brake would hold an overload step with a short inertia; the 32-hull half of DES-020 not
 rechecked at build.
+H1 done (203K, 66 calls; b962a13): the H7's facts in `chip.yaml`'s optional `emulation` block (DES-052), CTL-039 the
+binding refused off its channel's pin (`emulated_refusals`), G1 and A3 digests unchanged native and emulated. Review
+(Fable, `review-m6-h1.md`) and audit (Sonnet) running; four contract and README files stale, for its fix round.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
