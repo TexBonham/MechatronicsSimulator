@@ -68,7 +68,8 @@ re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D
 (fe002eb): python-windows failed on one test of the F1 fix (a path written with forward slashes), fixed on
 `wip/09-land4`, which stacks on landing 3 so its sanitizer run finishes; landing 3 is not merged on its own. Windows
 digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
-round 8. Stored once seen on two CPU types; the job's warning now names the CPU.
+round 8. Stored once seen on two CPU types; the job's warning now names the CPU. Third run (1c0bb95, python-windows green): the
+same two values on Intel family 6 model 207.
 Landing 2 (S1, H1; fb3269d) green on all four workflows and merged into the round branch (8ee843d).
 F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
 0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
@@ -81,7 +82,10 @@ CTL-015's finding confirmed independently, and in G2 the odd pin is physics (the
 releases). M1: no run on the real engine exercises a back-off (all arm cases start above the switches); the reviewer's
 native probe from the lower limits homes, 0.151 of 0.17 rad and 0.100 of 0.12 rad. Lows: FW-070's split not measured,
 FW-035's row and the H7 README lack the instruction-count caveat, no compile-time tie of the bounds to the limits, the
-CTL-015 log lines to say the finding is open. Fix round on resume, running. For the owner at the gate: every
+CTL-015 log lines to say the finding is open. Fix round done (21 calls; dacae12; the coordinator checked the diff): two native
+evidence cases, 1538 and 1019 microsteps from rest on the limits, 1622 and 1074 re-homed after a failed approach into
+the stops, bounds 1732 and 1222; the bounds tied to the design's limits at compile time. On landing 4 (590fe99),
+CI running. For the owner at the gate: every
 T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
 worst path would pass the real 6400-cycle bound.
 Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
