@@ -383,7 +383,8 @@ def _step_body(
     collector: Collector,
 ) -> list[dict[str, Any]]:
     """An imported body's collision shapes (BLD-044, round 8 ruling 9): its hull files, read without the extra, as
-    neutral convex hulls; the DES-020 flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
+    neutral convex hulls, each checked against its SHA-256 before it is read and required to state metres; the DES-020
+    flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
     imported again for the mass cross-check at the import's body size; the listed hull files still win. The entry's
     SHA-256 of the STEP file is checked (ruling 11); files are named relative to the design folder."""
     if geometry.needs_mesh_contact:
@@ -419,9 +420,9 @@ def _step_body(
                 f"body '{body.name}': no SHA-256 of {geometry.file!r} recorded (an entry from before ruling 11): its "
                 "hull files are not checked against the STEP file (BLD-044)"
             )
-        for name in geometry.hulls:
+        for entry in geometry.hulls:
             try:
-                hull = read_hull(base / name, name)
+                hull = read_hull(base / entry.file, entry.file, entry.sha256)
             except StepError as error:
                 collector.failures.append(f"body '{body.name}': hull file {error} (BLD-044)")
                 continue

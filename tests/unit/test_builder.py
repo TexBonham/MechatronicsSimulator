@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from pathlib import Path
 from typing import Any
@@ -534,21 +535,31 @@ def test_step_body_needing_mesh_contact_fails() -> None:
 
 CUBE_HULL = [(x, y, z) for z in (0.0, 0.02) for y in (0.0, 0.02) for x in (0.0, 0.02)]
 TETRA_TEXT = (
-    "# tetrahedron\nv 0.0 0.0 0.0\nv 0.1 0.0 0.0\nv 0.0 0.1 0.0\nv 0.0 0.0 0.1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+    "# mechsim hull, unit: m\n# tetrahedron\n"
+    "v 0.0 0.0 0.0\nv 0.1 0.0 0.0\nv 0.0 0.1 0.0\nv 0.0 0.0 0.1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
 )
 
 
-def _write_hulls(folder: Path) -> list[str]:
+def _write_hulls(folder: Path) -> list[dict[str, str]]:
     """Two OBJ files as the import writes them: a 20 mm cube (vertices from awkward repr floats included) and a
     tetrahedron."""
     cube = [(x + 1.0 / 3.0 * 1e-3, y, z - 1e-17) for x, y, z in CUBE_HULL]
-    lines = ["# convex hull 0 of body hook (DES-019), metres, body frame"]
+    lines = ["# mechsim hull, unit: m", "# convex hull 0 of body hook (DES-019), metres, body frame"]
     lines.extend(f"v {x!r} {y!r} {z!r}" for x, y, z in cube)
     lines.extend(["f 1 2 4", "f 1 4 3", "f 5 7 8", "f 5 8 6", "f 1 5 6", "f 1 6 2", "f 3 4 8", "f 3 8 7"])
     lines.extend(["f 1 3 7", "f 1 7 5", "f 2 6 8", "f 2 8 4"])
     (folder / "hook_hull_0.obj").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (folder / "hook_hull_1.obj").write_text(TETRA_TEXT, encoding="utf-8")
-    return ["hook_hull_0.obj", "hook_hull_1.obj"]
+    return [_hull_entry(folder, "hook_hull_0.obj"), _hull_entry(folder, "hook_hull_1.obj")]
+
+
+def _hull_entry(folder: Path, name: str) -> dict[str, str]:
+    """The entry's record of a hull file as the import writes it: its name and the SHA-256 of its bytes."""
+    path = folder / name
+    digest = "0" * 64
+    if path.is_file():
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {"file": name, "sha256": digest}
 
 
 @pytest.mark.req("BLD-044")
@@ -594,7 +605,7 @@ def test_step_hull_files_resolve_against_the_loaded_design_folder(tmp_path: Path
     ("text", "message"),
     [
         (None, "no such hull file"),
-        ("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "at least 4 vertices"),
+        ("# mechsim hull, unit: m\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "at least 4 vertices"),
         (TETRA_TEXT.replace("f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n", ""), "no triangles"),
         (TETRA_TEXT.replace("f 2 3 4", "f 2 3 5"), "vertex 5 outside 1 to 4"),
         (TETRA_TEXT.replace("f 2 3 4", "f 0 3 4"), "vertex 0 outside 1 to 4"),
@@ -606,18 +617,57 @@ def test_step_hull_files_resolve_against_the_loaded_design_folder(tmp_path: Path
         (TETRA_TEXT.replace("f 2 3 4", "f 2 3 a"), "three vertex numbers"),
         (TETRA_TEXT + "vn 0 0 1\n", "neither a vertex nor a triangle"),
         (b"\xff\xfe", "cannot read the hull file"),
+        ("", "the hull file is empty"),
+        (TETRA_TEXT.removeprefix("# mechsim hull, unit: m\n"), "line 1 must be the unit header"),
+        ("# tetrahedron\n" + TETRA_TEXT, "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: m \n"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit:m\n"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: \n"), "line 1 must be the unit header"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: mm\n"), "unit 'mm'"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: M\n"), "unit 'M'"),
+        (TETRA_TEXT.replace("unit: m\n", "unit: metre\n"), "unit 'metre'"),
     ],
 )
 def test_step_missing_or_malformed_hull_file_fails_naming_it(
     tmp_path: Path, text: str | bytes | None, message: str
 ) -> None:
-    """BLD-044: a missing or malformed hull file is a build failure naming the body and the file."""
+    """BLD-044: a missing or malformed hull file, or one whose first line is not the metres unit header (no header,
+    another first line, another unit: the build never rescales), is a build failure naming the body and the file;
+    the entry's digest matches each file here, so the reader's own refusal is what fails."""
     if isinstance(text, bytes):
         (tmp_path / "bad.obj").write_bytes(text)
     elif text is not None:
         (tmp_path / "bad.obj").write_text(text, encoding="utf-8")
-    failures = _failures(_step_gantry(hulls=["bad.obj"], seed=0, threshold=0.05), base=tmp_path)
+    hulls = [_hull_entry(tmp_path, "bad.obj")]
+    failures = _failures(_step_gantry(hulls=hulls, seed=0, threshold=0.05), base=tmp_path)
     assert any("body 'hook'" in failure and "bad.obj" in failure and message in failure for failure in failures)
+
+
+@pytest.mark.req("BLD-044", "DES-019")
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda text: text.replace("v 0.1 0.0 0.0", "v 0.2 0.0 0.0"),
+        lambda text: text.replace("# tetrahedron", "# tetrahedron, checked"),
+        lambda text: text.replace("\n", "\r\n"),
+        lambda text: text + "\n",
+    ],
+)
+def test_step_hull_file_changed_after_the_import_fails_naming_it(tmp_path: Path, edit: Any) -> None:
+    """BLD-044: a hull file whose bytes no longer have the entry's SHA-256 (a vertex moved, a comment edited, line
+    endings changed, a line added) is a build failure naming the body and the file, giving both digests, before the
+    file is parsed; the hash covers the whole file, comments and header included."""
+    hulls = _write_hulls(tmp_path)
+    path = tmp_path / "hook_hull_1.obj"
+    recorded = hulls[1]["sha256"]
+    path.write_bytes(edit(path.read_bytes().decode("utf-8")).encode("utf-8"))
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert digest != recorded
+    failures = _failures(_step_gantry(hulls=hulls, seed=0, threshold=0.05), base=tmp_path)
+    assert [failure for failure in failures if "hull file" in failure] == [
+        f"body 'hook': hull file hook_hull_1.obj: SHA-256 {digest}, the entry records {recorded}: the hull file "
+        "changed after the import, import the STEP file again (BLD-044)"
+    ]
 
 
 @pytest.mark.req("BLD-012")

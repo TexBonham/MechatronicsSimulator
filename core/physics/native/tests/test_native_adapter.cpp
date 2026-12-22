@@ -69,6 +69,7 @@ struct Doc {
     std::string contact = "null";
     std::string payloads = "[]";
     std::string rope_payloads = "[]";  // empty string: the key is left out (an older document)
+    std::string fixed_payloads;        // empty: the key is left out (no fixed payload named)
     std::string starts = "[]";
     int substeps = 0;  // 0: the key is left out (one engine step per adapter step)
     std::string evaluation_start;  // empty: the key is left out (the carried-load flag evaluated from 0)
@@ -95,7 +96,7 @@ struct Doc {
                list + R"(], "neutral_bodies": )" + std::to_string(neutral) + R"(, "constraints": )" + constraints +
                R"(, "members": )" + members + R"(, "transmissions": )" + transmissions + R"(, "ropes": )" + ropes +
                R"(, "contact": )" + contact + R"(, "payloads": )" + payloads + R"(, "starts": )" + starts +
-               rope_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + tier + "}";
+               rope_payloads_key() + fixed_payloads_key() + substeps_key() + evaluation_key() + snap_key() + static_start_key() + tier + "}";
     }
 
     [[nodiscard]] std::string rope_payloads_key() const {
@@ -103,6 +104,13 @@ struct Doc {
             return "";
         }
         return R"(, "rope_payloads": )" + rope_payloads;
+    }
+
+    [[nodiscard]] std::string fixed_payloads_key() const {
+        if (fixed_payloads.empty()) {
+            return "";
+        }
+        return R"(, "fixed_payloads": )" + fixed_payloads;
     }
 
     [[nodiscard]] std::string substeps_key() const {
@@ -1426,6 +1434,86 @@ TEST_CASE("native adapter: the rope payloads are the document's list, never infe
         CHECK_THROWS_WITH(load(d, welded), Catch::Matchers::ContainsSubstring("welded"));
         Doc outside = hung_load(1.0);
         outside.rope_payloads = "[5]";
+        NativeAdapter f;
+        CHECK_THROWS_AS(load(f, outside), AdapterError);
+    }
+}
+
+namespace {
+
+Doc fixed_load(double carrier_mass, double payload_mass) {
+    Doc doc;
+    doc.elements = R"(["body", "joint.prismatic", "joint.fixed"])";
+    doc.bodies.push_back(body("carrier", -1, "prismatic", "[1, 0, 0]", carrier_mass));
+    doc.bodies.push_back(body("payload", 0, "fixed", "[0, 0, 1]", payload_mass, "[]", "[]", {}, "[0, 0, -0.2]"));
+    doc.fixed_payloads = "[1]";
+    return doc;
+}
+
+}  // namespace
+
+// Ruling 24: a payload attached at t = 0 that no fault releases is a fixed child of its carrier, and a mass change
+// on it is a mass change on that child (TST-052). The carrier slides on x under gravity along -z, so neither gravity
+// nor the payload's weight does work on the one DOF and the system stays at rest whatever the payload's mass. At rest
+// the fixed joint carries the payload's weight, reaction (parent on child, world-aligned) = (0, 0, m g), and the
+// carrier's joint carries the subtree, (0, 0, (m_c + m) g). Both are Newton-Euler recursions of a few products on
+// magnitudes near 50 N, exact to round-off; 1e-12 relative is ~10^4 ulp, far below any physical term.
+TEST_CASE("native adapter: a fixed payload named by the document takes a mass change", "[TST-052][PHY-008]") {
+    const double mc = 3.0;
+    const double m1 = 2.5;
+    const double m2 = 5.216;
+    NativeAdapter adapter;
+    load(adapter, fixed_load(mc, m1));
+    CHECK(adapter.outputs().payloads.empty());
+    for (int n = 0; n < 20; ++n) {
+        adapter.step();
+    }
+    CHECK_THAT(adapter.outputs().joints[1].reaction.force[2], WithinRel(m1 * g, 1e-12));
+    CHECK_THAT(adapter.outputs().joints[0].reaction.force[2], WithinRel((mc + m1) * g, 1e-12));
+    adapter.set_payload_mass(1, m2);
+    adapter.step();
+    REQUIRE(adapter.events().size() == 1);
+    CHECK(adapter.events()[0].kind == "payload_mass");
+    CHECK_THAT(adapter.outputs().joints[1].reaction.force[2], WithinRel(m2 * g, 1e-12));
+    CHECK_THAT(adapter.outputs().joints[0].reaction.force[2], WithinRel((mc + m2) * g, 1e-12));
+    CHECK(adapter.outputs().bodies[0].linear_velocity[0] == 0.0);
+    CHECK_THROWS_AS(adapter.set_payload_mass(0, 2.0), AdapterError);
+    CHECK_THROWS_AS(adapter.set_payload_mass(1, 0.0), AdapterError);
+    CHECK_THROWS_AS(adapter.set_payload_attachment(1, mechsim::kernel::kWorldBody), AdapterError);
+    CHECK_THROWS_AS(adapter.release_load(1), AdapterError);
+}
+
+TEST_CASE("native adapter: the fixed payloads are the document's list, never inferred", "[TST-052][DES-050]") {
+    SECTION("without the key a fixed child takes no mass change, as before") {
+        NativeAdapter adapter;
+        Doc doc = fixed_load(3.0, 2.5);
+        doc.fixed_payloads.clear();
+        load(adapter, doc);
+        adapter.step();
+        CHECK_THROWS_WITH(adapter.set_payload_mass(1, 5.0), Catch::Matchers::ContainsSubstring("'payload'"));
+    }
+    SECTION("a listed body must be on a fixed joint to a carrier body, listed once, and no other payload") {
+        Doc free_body = fixed_load(3.0, 2.5);
+        free_body.elements = R"(["body", "joint.prismatic", "joint.fixed", "joint.free"])";
+        free_body.bodies.push_back(body("loose", -1, "free", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[2, 0, 0]"));
+        free_body.fixed_payloads = "[2]";
+        NativeAdapter a;
+        CHECK_THROWS_WITH(load(a, free_body), Catch::Matchers::ContainsSubstring("'loose' is not on a fixed joint"));
+        Doc slider = fixed_load(3.0, 2.5);
+        slider.fixed_payloads = "[0]";
+        NativeAdapter b;
+        CHECK_THROWS_WITH(load(b, slider), Catch::Matchers::ContainsSubstring("'carrier' is not on a fixed joint"));
+        Doc to_world = fixed_load(3.0, 2.5);
+        to_world.bodies.push_back(body("anchor", -1, "fixed", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[2, 0, 0]"));
+        to_world.fixed_payloads = "[2]";
+        NativeAdapter c;
+        CHECK_THROWS_WITH(load(c, to_world), Catch::Matchers::ContainsSubstring("'anchor' is not on a fixed joint"));
+        Doc twice = fixed_load(3.0, 2.5);
+        twice.fixed_payloads = "[1, 1]";
+        NativeAdapter d;
+        CHECK_THROWS_WITH(load(d, twice), Catch::Matchers::ContainsSubstring("twice"));
+        Doc outside = fixed_load(3.0, 2.5);
+        outside.fixed_payloads = "[5]";
         NativeAdapter f;
         CHECK_THROWS_AS(load(f, outside), AdapterError);
     }
