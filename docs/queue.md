@@ -61,7 +61,11 @@ after it repeats on two runner CPU types.
 R1 done (114K, 27 calls; eb42400, `report-r1.md`): g++ and clang print the same values in all 870 C++ tests, both
 presets; what differs is seeds, timings, source line numbers and one residual (9.9e-13 against 9.86e-13 rad/s, bound
 1e-9). m_eff's closed forms printed by name (PHY-039). The coordinator recompared the logs and checked the diff is
-prints only; no separate review. It joins landing 3 with D1's fixes.
+prints only; no separate review.
+D1's fix round done (60K, 34 calls; c24bf7a): validate on G1 without the core now ends in a named error, the weld gains
+elementwise (one hash under every kernel, two before), digests unchanged, INV-023 states what is not covered. Narrow
+re-check (Fable, resumed) running. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
+(fe002eb), CI running.
 
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
