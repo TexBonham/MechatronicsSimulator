@@ -39,6 +39,19 @@ folder or `placeholder`; verified needs both files), optional `platform_overlay`
 optional `renode`: mode to `RenodeHandle {peripheral, index}`), optional `bus_peripherals` (`BusPeripheral` name,
 `kind` i2c or spi matching the modes that name it, `max_clock` > 0); `pin_peripherals()`, `bus_peripheral(name)`
 (DES-052; `chips/README.md`).
+Optional `emulation` (`ChipEmulation | None`; emulated mode requires it, native never reads it; needs `platform_overlay`):
+
+| Field | Rule |
+|---|---|
+| `machine`, `firmware_preset` | Renode machine name; the firmware tree's CMake preset |
+| `vector_table_offset` | 0 to 2^32 - 1 |
+| `bus_target`, `bus` (`EmulatedBus`: `peripheral`, `scl`, `sda`) | overlay peripheral; the one I2C bus the board layer opens: an i2c bus peripheral of the chip, pins carrying its modes |
+| `frame_source`, `frame_pins` (`EmulatedFramePins`: `clock`, `data`) | overlay peripheral; pins listing digital_output and digital_input |
+| `unregister` | Renode paths, unique; default none |
+| `build_settings` (`BuildSettings`: `i2c_bus`, `i2c_clock`, `frame_channel`) | CMake cache variable names, all different |
+| `channels` | line map: `ChannelMode` (the seven non-bus modes) to the pins of channels 0, 1, ...; unique per mode, each a chip pin listing the mode with a Renode handle for it; `channel_pin(mode, channel)` gives the pin or None |
+| `encoders` (`EncoderTimer`: `a`, `b`) | counter channels of a timer's lines, distinct, in the line map, one timer each; default none |
+
 Electrical facts, all required (CTL-013, SIG-014 consume them): `core_voltage`, `brownout_threshold` (both voltage
 strings > 0, threshold strictly below core), `adc` (`resolution_bits` 1..32, `reference_voltage` > 0), `counter_bits`
 1..64 (timer encoder counter width); SI floats inside.

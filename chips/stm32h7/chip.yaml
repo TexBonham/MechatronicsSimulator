@@ -264,3 +264,39 @@ pins:
     modes: [digital_input]
     renode:
       digital_input: {peripheral: mechsimHx711, index: 0}
+# What emulated mode reads beyond the pins (DES-052, CTL-039); native mode never reads it.
+emulation:
+  machine: h7
+  vector_table_offset: 0x08000000  # the image's vector table, start of flash (firmware/board/stm32h7/stm32h7.ld)
+  firmware_preset: stm32h7  # firmware/CMakePresets.json, the target image's preset
+  bus_target: mechsimI2CTarget  # the overlay's I2C target, answering the design's one I2C bus
+  bus: {peripheral: I2C1, scl: PB8, sda: PB9}  # the one bus the board layer opens (board.c init_i2c, init_pins)
+  frame_source: mechsimHx711  # the overlay's HX711 frame source, serving the design's one frame channel
+  frame_pins: {clock: PE2, data: PE3}  # PD_SCK and DOUT, the pins board.c clocks and reads
+  # The reference platform's sensors on i2c1 (README.md), which a repl cannot remove: the start-up unregisters them.
+  unregister:
+    - sysbus.i2c1.veml7700
+    - sysbus.i2c1.iis2mdc
+    - sysbus.i2c1.tmp108
+    - sysbus.i2c1.lps25hb
+    - sysbus.i2c1.lsm6dso
+  # The board layer's cache variables (firmware/board/stm32h7/board.cmake) taking the design's settings, FW-050 to FW-052
+  build_settings:
+    i2c_bus: MECHSIM_H7_I2C_BUS
+    i2c_clock: MECHSIM_H7_I2C_HZ
+    frame_channel: MECHSIM_H7_FRAME_CHANNEL
+  # The line map: per mode, the pin the board layer serves channel 0, 1, ... on (README.md's pin assignment)
+  channels:
+    digital_input: [PF0, PF1, PF2, PF3, PF4, PF5, PF6, PF7, PF8, PF9, PF10, PF11, PF12, PF13, PF14, PF15]
+    digital_output: [PJ0, PJ1, PJ2, PJ3, PJ4, PJ5, PJ6, PJ7, PJ8, PJ9, PJ10, PJ11, PJ12, PJ13, PJ14, PJ15]
+    pulse_output: [PK0, PK1, PK2, PK3, PK4, PK5, PK6, PK7]
+    counter_input: [PA15, PB3, PA6, PA7, PB6, PB7, PH10, PH11]
+    adc_input: [PC0, PC1, PC2, PC3]
+    uart_tx: [PA9]
+    uart_rx: [PA10]
+  # Encoder timers TIM2 to TIM5 in x4 mode: timer i takes counter channels 2i (line A) and 2i + 1 (line B)
+  encoders:
+    - {a: 0, b: 1}
+    - {a: 2, b: 3}
+    - {a: 4, b: 5}
+    - {a: 6, b: 7}

@@ -57,7 +57,7 @@ from typing import Any
 from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
-from mechsim.design.chip import CHIPS_DIR, Chip, shipped_chips
+from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import Registry, default_registry
 from mechsim.library.schema import (
@@ -984,13 +984,8 @@ def _rail_voltage(build: CoreBuild) -> float:
     raise WiringError("the controller rail has no supply")
 
 
-# Emulated mode (ADR 0019): the overlay's I2C target and HX711 source by their names in the chip's overlay, the
-# platform's stock i2c1 sensors the start-up script removes (chips/stm32h7/README.md), the H7 board layer's defines.
-RENODE_I2C_TARGET = "mechsimI2CTarget"
-RENODE_FRAME_SOURCE = "mechsimHx711"
-RENODE_STOCK_I2C1 = ("veml7700", "iis2mdc", "tmp108", "lps25hb", "lsm6dso")
+# Emulated mode (ADR 0019): every chip-specific fact comes from the chip file's `emulation` block (DES-052).
 RENODE_LOCK = ROOT / "tools" / "renode.lock"
-FIRMWARE_TARGET_PRESET = "stm32h7"
 UNREFUSED_EMULATED_MODES = {
     "digital_input",
     "digital_output",
@@ -1011,13 +1006,97 @@ REFUSED_FAULTS = {
 }
 
 
+def chip_emulation(build: CoreBuild) -> ChipEmulation:
+    """The design's chip's `emulation` block (DES-052); a chip without one runs native only (CTL-039)."""
+    chip = design_chip(build)
+    if chip is None:
+        raise WiringError("emulated mode: the design binds no chip")
+    if chip.emulation is None:
+        raise WiringError(_no_emulation(chip.name))
+    return chip.emulation
+
+
+def _no_emulation(chip: str) -> str:
+    return f"emulated mode: chip {chip!r} has no emulation block (DES-052): it runs native only"
+
+
+def line_refusals(bindings: Sequence[Any], chip: str, emulation: ChipEmulation) -> list[str]:
+    """Each pin binding whose pin is not the pin its channel uses on the chip, by the block's line map (CTL-039): the
+    builder counts channels per mode in binding order, the board layer serves channel n of a mode on one pin. A
+    counter binding also needs an encoder timer with both lines bound: the runtime drives no other counter channel."""
+    problems: list[str] = []
+    counters = {binding.channel for binding in bindings if binding.mode == "counter_input"}
+    partners = {timer.a: timer.b for timer in emulation.encoders} | {timer.b: timer.a for timer in emulation.encoders}
+    for binding in bindings:
+        if binding.mode not in PIN_SLOTS:
+            continue
+        mode, channel = binding.mode, binding.channel
+        expected = emulation.channel_pin(mode, channel)
+        where = f"emulated mode: pin binding {binding.signal!r} on {binding.pin} is {mode} channel {channel}"
+        if expected is None:
+            count = len(emulation.channels.get(mode, []))
+            problems.append(f"{where}, which chip {chip} has no pin for ({count} {mode} channels)")
+            continue
+        if expected != binding.pin:
+            problems.append(f"{where}, which chip {chip} uses on {expected}")
+        if mode == "counter_input":
+            partner = partners.get(channel)
+            if partner is None:
+                problems.append(f"{where}, which is in no encoder timer of chip {chip}: it would never count")
+            elif partner not in counters:
+                problems.append(
+                    f"{where}, whose encoder timer's other line, channel {partner} on "
+                    f"{emulation.channel_pin(mode, partner)} of chip {chip}, is not bound: it would never count"
+                )
+    return problems
+
+
+def serial_refusals(wiring: Any, chip: str, emulation: ChipEmulation) -> list[str]:
+    """Each I2C bus and frame device off the peripheral or pins the board layer opens for it (CTL-039); an SPI bus is
+    refused by its kind."""
+    problems: list[str] = []
+    bus_pins = {"i2c_scl": emulation.bus.scl, "i2c_sda": emulation.bus.sda}
+    for bus in wiring.buses:
+        if bus.kind != "i2c":
+            continue
+        if bus.peripheral != emulation.bus.peripheral:
+            problems.append(
+                f"emulated mode: bus {bus.name!r} is on {bus.peripheral}, where chip {chip} opens "
+                f"{emulation.bus.peripheral}"
+            )
+        for pin in bus.pins:
+            if pin.pin != bus_pins[pin.mode]:
+                problems.append(
+                    f"emulated mode: bus {bus.name!r} has {pin.mode} on {pin.pin}, which chip {chip} uses on "
+                    f"{bus_pins[pin.mode]}"
+                )
+    for frame in wiring.frame_devices:
+        for line, pin, expected in (
+            ("clock", frame.clock_pin, emulation.frame_pins.clock),
+            ("data", frame.data_pin, emulation.frame_pins.data),
+        ):
+            if pin != expected:
+                problems.append(
+                    f"emulated mode: frame device {frame.component!r} has its {line} on {pin}, which chip {chip} "
+                    f"uses on {expected}"
+                )
+    return problems
+
+
 def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> list[str]:
-    """What emulated mode refuses by name at milestone 4 (ADR 0019 decision 3, CTL-009): duty-cycle PWM, CAN and SPI
-    bindings, devices on a bus other than the chip's one I2C bus, more than one frame channel, and `bus_stuck` or
-    `bus_corrupt` windows."""
+    """What emulated mode refuses by name (ADR 0019 decision 3, CTL-009, CTL-039): a chip without an emulation block,
+    a binding, bus or frame device off the pins the chip uses, a counter that would never count, duty-cycle PWM, CAN
+    and SPI bindings, devices on a bus other than the chip's one I2C bus, more than one frame channel, and `bus_stuck`
+    or `bus_corrupt` windows."""
     problems: list[str] = []
     if build.chip is None:
         return ["emulated mode: the design binds no chip"]
+    chip = design_chip(build)
+    if chip is None or chip.emulation is None:
+        problems.append(_no_emulation(build.chip.name))
+    else:
+        problems += line_refusals(build.chip.bindings, chip.name, chip.emulation)
+        problems += serial_refusals(build.wiring, chip.name, chip.emulation)
     for binding in build.chip.bindings:
         if binding.mode not in UNREFUSED_EMULATED_MODES:
             problems.append(
@@ -1042,14 +1121,16 @@ def emulated_refusals(build: CoreBuild, faults: Sequence[ScheduledFault]) -> lis
 
 
 def target_settings(build: CoreBuild) -> list[str]:
-    """The H7 board layer's cache settings from the design's bindings (FW-050 to FW-052): the bus index and I2C clock
-    of its I2C bus, the frame channel; passed as CMake cache variables (`firmware/board/stm32h7/board.cmake`), never
-    as `CMAKE_C_FLAGS`, which would replace the preset's CPU flags."""
+    """The board layer's cache settings from the design's bindings (FW-050 to FW-052): the bus index and I2C clock
+    of its I2C bus, the frame channel, under the names the chip's `emulation.build_settings` gives (its board layer's
+    cache variables); passed as CMake cache variables, never as `CMAKE_C_FLAGS`, which would replace the preset's CPU
+    flags."""
+    names = chip_emulation(build).build_settings
     settings: list[str] = []
     for bus in build.wiring.buses:
-        settings += [f"-DMECHSIM_H7_I2C_BUS={bus.index}", f"-DMECHSIM_H7_I2C_HZ={round(bus.clock)}"]
+        settings += [f"-D{names.i2c_bus}={bus.index}", f"-D{names.i2c_clock}={round(bus.clock)}"]
     for frame in build.wiring.frame_devices:
-        settings.append(f"-DMECHSIM_H7_FRAME_CHANNEL={frame.channel}")
+        settings.append(f"-D{names.frame_channel}={frame.channel}")
     return settings
 
 
@@ -1062,14 +1143,15 @@ def _target_image(build: CoreBuild, tick_hz: int) -> Path:
         raise WiringError("the design has no firmware")
     tree = ROOT / str(firmware.path)
     target = app_target(build)
+    preset = chip_emulation(build).firmware_preset
     settings = target_settings(build)
     digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
-    out = NATIVE_BUILD_DIR / "target" / f"{FIRMWARE_TARGET_PRESET}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
+    out = NATIVE_BUILD_DIR / "target" / f"{preset}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
     key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
 
     def make() -> str:
         defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
-        configure = ["cmake", "--preset", FIRMWARE_TARGET_PRESET, "-S", str(tree), "-B", str(out), *defines]
+        configure = ["cmake", "--preset", preset, "-S", str(tree), "-B", str(out), *defines]
         build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
         for command in (configure, build_cmd):
             done = subprocess.run(command, capture_output=True, text=True, check=False)
@@ -1093,6 +1175,7 @@ def emulated_runtime(
         raise WiringError(
             f"emulated mode is not built on this host ({platform.system()}): Linux only (ADR 0019 decision 7)"
         )
+    emulation = chip_emulation(build)
     chip = design_chip(build)
     if chip is None or build.chip is None or chip.platform_overlay is None:
         raise WiringError("emulated mode: the design's chip has no Renode platform overlay")
@@ -1112,9 +1195,9 @@ def emulated_runtime(
     config.platform_description = str(chip_dir / str(chip.platform_description))
     config.platform_overlay = str(chip_dir / str(chip.platform_overlay))
     config.peripheral_models = [str(model) for model in sorted((chip_dir / "models").glob("*.cs"))]
-    config.unregister_peripherals = [f"sysbus.i2c1.{name}" for name in RENODE_STOCK_I2C1]
-    config.machine_name = "h7"
-    config.vector_table_offset = 0x08000000
+    config.unregister_peripherals = list(emulation.unregister)
+    config.machine_name = emulation.machine
+    config.vector_table_offset = emulation.vector_table_offset
     config.quantum_us = round(renode.quantum * 1e6)
     config.startup_limit_periods = renode.startup_limit
     config.connect_timeout_s = renode.connect_timeout
@@ -1156,12 +1239,11 @@ def emulated_runtime(
             steps[binding.instance] = binding.channel
         if binding.mode == "digital_output":
             outs[binding.signal] = binding.channel
-    # The board layer's encoder timer i takes counter channels 2i (line A) and 2i + 1 (line B), chips/stm32h7/README.md.
-    for channel in sorted(counters):
-        if channel % 2 == 0:
-            partner = counters.get(channel + 1)
-            if partner is not None:
-                handles.append(handle(PIN_SLOTS["counter_input"], channel, partner, "counter_input"))
+    # An encoder timer's line B handle rides on its line A channel, after line A's own (the chip's `encoders`).
+    for timer in sorted(emulation.encoders, key=lambda item: item.a):
+        partner = counters.get(timer.b)
+        if timer.a in counters and partner is not None:
+            handles.append(handle(PIN_SLOTS["counter_input"], timer.a, partner, "counter_input"))
     for instance, axis in sorted(steps.items(), key=lambda item: item[1]):
         direction = outs.get(f"{instance}.dir")
         enable = outs.get(f"{instance}.enable")
@@ -1171,12 +1253,12 @@ def emulated_runtime(
     config.pins = sorted(handles, key=lambda item: (int(item.slot), item.channel))
     for bus in build.wiring.buses:
         target = core.RenodeBusTarget()
-        target.peripheral = RENODE_I2C_TARGET
+        target.peripheral = emulation.bus_target
         target.bus = bus.index
         config.bus_target = target
     for frame in build.wiring.frame_devices:
         source = core.RenodeFrameSource()
-        source.peripheral = RENODE_FRAME_SOURCE
+        source.peripheral = emulation.frame_source
         source.channel = frame.channel
         config.frame_source = source
     runtime = core.RenodeControllerRuntime(config)
