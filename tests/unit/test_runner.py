@@ -147,8 +147,7 @@ def test_a_binding_must_name_an_open_parameter_and_match_its_dimension(tmp_path:
 def test_a_case_open_parameter_resolves_and_keeps_its_written_limit_text(tmp_path: Path) -> None:
     text = MACHINE_CASE.replace(
         "initial_state:",
-        "open_parameters:\n  - name: tolerance\n    dimension: dimensionless\n"
-        "    owed_by: t\n    note: n\ninitial_state:",
+        'open_parameters:\n  - name: tolerance\n    dimension: "[angle]"\n    owed_by: t\n    note: n\ninitial_state:',
     ).replace("    limit: 0.001 rad", "    limit: ${tolerance}")
     designs, case = machine(tmp_path, text)
     prepared = prepare(case, {**BIND, "tolerance": "0.002 rad"}, designs)
@@ -804,7 +803,7 @@ def test_signal_faults_reach_the_driver_with_their_windows(tmp_path: Path) -> No
     # 1 kHz base tick: a window [start, start + duration) of 0.1 s + 0.2 s is ticks [100, 300).
     faults = """faults:
   - {kind: sensor_stuck, target: x_min_switch, start: 0.1 s, duration: 0.2 s}
-  - {kind: sensor_noisy, target: x_encoder, standard_deviation: "0.1", start: 0.1 s, duration: 0.2 s}
+  - {kind: sensor_noisy, target: x_encoder, standard_deviation: 0.1 rad, start: 0.1 s, duration: 0.2 s}
   - {kind: sensor_dropped, target: y_encoder, start: 0.1 s, duration: 0.2 s}
   - {kind: sensor_forced, target: y_min_switch, level: high, start: 0.5 s, end: 0.75 s}
   - {kind: motor_stall, target: x_motor, available_torque: "0.25", start: 1 s, duration: 0.5 s}

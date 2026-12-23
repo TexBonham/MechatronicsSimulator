@@ -29,6 +29,7 @@ import numpy as np
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
 from mechsim.builder.breakable import breakable_fastenings, weld_gains
+from mechsim.builder.build import unused_value_lines
 from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
@@ -704,6 +705,9 @@ class CoreDriver:
         )
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
+        if self._build is not None:
+            unused = unused_value_lines(self._build.design, self._registry or default_registry())
+            self.approximations = (*self.approximations, *unused)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:

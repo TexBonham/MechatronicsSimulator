@@ -9,7 +9,7 @@ types:
         dimension: "[mass]"
         minimum: "0 kg"
       - name: ratio
-        dimension: "[length]"
+        dimension: "[length] / [angle]"
         minimum: "1 mm/turn"
         maximum: "1000 mm/turn"
       - name: efficiency
@@ -70,7 +70,7 @@ types:
 parts:
   - name: gt2_20t_6mm_generic
     type: belt_pulley
-    tier: rigid
+    tier: compliant
     description: GT2 belt, 6 mm wide, 20-tooth pulley.
     source: placeholder values, no datasheet assigned
     values:
@@ -83,7 +83,7 @@ parts:
     placeholders: [mass, efficiency, stiffness, max_tension]
   - name: gates_gt2_2mr_6mm_20t
     type: belt_pulley
-    tier: rigid
+    tier: compliant
     description: Gates PowerGrip GT2 2MR belt, 6 mm wide, on a 20-tooth GT2 pulley (2 mm pitch, 12.70 mm pitch 
       diameter).
     source: >-

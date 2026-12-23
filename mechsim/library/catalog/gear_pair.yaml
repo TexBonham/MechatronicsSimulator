@@ -18,10 +18,10 @@ types:
         minimum: "0.01"
         maximum: "1"
       - name: stiffness
-        dimension: "[mass] * [length] ** 2 / [time] ** 2"
+        dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]"
         minimum: "0 N*m/rad"
       - name: backlash
-        dimension: dimensionless
+        dimension: "[angle]"
         default: "0 rad"
         minimum: "0 rad"
       - name: damping_ratio
@@ -66,7 +66,7 @@ types:
 parts:
   - name: gear_pair_generic_20to1
     type: gear_pair
-    tier: rigid
+    tier: compliant
     description: Generic 20:1 reduction.
     source: placeholder values, no datasheet assigned (round 8 ruling 1, report A0 owner decision 6)
     values:

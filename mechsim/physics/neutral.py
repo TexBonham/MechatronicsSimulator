@@ -89,9 +89,7 @@ def _unit_interval(value: float) -> float:
     return value
 
 
-_AngularVelocityField = units.Frequency
 _LinearDampingField = units.quantity_field("[mass] / [time]")
-_RotationalDampingField = units.quantity_field("[mass] * [length] ** 2 / [time]")
 
 Length = Annotated[float, _validator(units.Length), _serializer("m"), _schema("[length]", "m")]
 Mass = Annotated[float, _validator(units.Mass), _serializer("kg"), _schema("[mass]", "kg")]
@@ -107,11 +105,11 @@ LinearDamping = Annotated[
     float, _validator(_LinearDampingField), _serializer("N*s/m"), _schema("[mass]/[time]", "N*s/m")
 ]
 RotationalDamping = Annotated[
-    float, _validator(_RotationalDampingField), _serializer("N*m*s/rad"), _schema("torque*time/angle", "N*m*s/rad")
+    float, _validator(units.RotationalDamping), _serializer("N*m*s/rad"), _schema("torque*time/angle", "N*m*s/rad")
 ]
 Velocity = Annotated[float, _validator(units.Velocity), _serializer("m/s"), _schema("velocity", "m/s")]
 AngularVelocity = Annotated[
-    float, _validator(_AngularVelocityField), _serializer("rad/s"), _schema("angle/[time]", "rad/s")
+    float, _validator(units.AngularSpeed), _serializer("rad/s"), _schema("angle/[time]", "rad/s")
 ]
 Pressure = Annotated[float, _validator(units.Pressure), _serializer("Pa"), _schema("pressure", "Pa")]
 Density = Annotated[float, _validator(units.Density), _serializer("kg/m**3"), _schema("density", "kg/m**3")]

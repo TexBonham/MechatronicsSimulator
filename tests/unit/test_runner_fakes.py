@@ -251,7 +251,7 @@ operator_messages:
     destination: controller
     fields:
       - name: angle
-        dimension: dimensionless
+        dimension: "[angle]"
   - name: done
     label: done
     source: controller

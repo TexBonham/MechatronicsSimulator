@@ -29,7 +29,7 @@ from mechsim.materials import schema as material
 from mechsim.physics import neutral
 from mechsim.testing import baseline
 from mechsim.testing import schema as case
-from mechsim.testing.schema import ROOT, validate_test_case_file
+from mechsim.testing.schema import ROOT, load_test_case, validate_test_case_file
 
 SCHEMAS = ROOT / "schemas"
 # `file_kind`'s word where the schema file has another name.
@@ -191,12 +191,12 @@ def test_every_quantity_of_the_shipped_files_is_refused_as_a_bare_number() -> No
 def test_a_quantity_written_as_text_without_its_unit_is_refused(
     source: str, validate: Callable[[Path], list[str]], tmp_path: Path
 ) -> None:
-    """`"0.5"` for `"0.5 m"` passes a schema's text pattern, so the loader's dimension check decides it. Angles and
-    percentages are left out: the next test holds them."""
+    """`"0.5"` for `"0.5 m"` passes a schema's text pattern, so the loader's dimension check decides it. Percentages
+    are left out: a ratio needs no unit, as `test_a_ratio_is_a_bare_number_or_a_percentage` has it."""
     path = tmp_path / source
     path.parent.mkdir(parents=True)
     data = yaml_loader().load((ROOT / source).read_text(encoding="utf-8"))
-    places = [(place, text) for place, text in quantities(data) if not text.endswith((" rad", " percent"))]
+    places = [(place, text) for place, text in quantities(data) if not text.endswith(" percent")]
     assert len(places) > 0
     for place, text in places:
         path.write_text(json.dumps(data), encoding="utf-8")
@@ -207,25 +207,45 @@ def test_a_quantity_written_as_text_without_its_unit_is_refused(
         put(data, place, text)
 
 
-@pytest.mark.req("INV-003")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="INV-003 does not hold for a unit without a dimension written as text (brief M7-V2): the loader takes "
-    "`'0.05'` for `'0.05 rad'`, so degrees run as radians, and `'0.1'` for `'0.1 percent'`, a limit 100 times wider",
-)
-@pytest.mark.parametrize(
-    ("written", "unitless"),
-    [("position: 0.05 rad\n", 'position: "0.05"\n'), ("relative_limit: 0.1 percent\n", 'relative_limit: "0.1"\n')],
-)
-def test_an_angle_or_a_percentage_written_as_text_without_its_unit_is_refused(
-    written: str, unitless: str, tmp_path: Path
-) -> None:
-    path = tmp_path / "P1_period.yaml"
+def _pendulum_case(folder: Path, written: str, other: str) -> Path:
+    path = folder / "P1_period.yaml"
     text = (ROOT / "test_cases" / "pendulum" / "P1_period.yaml").read_text(encoding="utf-8")
     assert text.count(written) == 1
-    path.write_text(text.replace(written, unitless), encoding="utf-8")
-    assert validate_test_case_file(path) != []
+    path.write_text(text.replace(written, other), encoding="utf-8")
+    return path
+
+
+@pytest.mark.req("INV-003")
+@pytest.mark.parametrize(
+    ("written", "message"),
+    [
+        ('"0.05"', "position '0.05' must be a length or an angle"),
+        ("5 percent", "position '5 percent' must be a length or an angle"),
+        ("3 Hz", "position '3 Hz' must be a length or an angle"),
+    ],
+)
+def test_an_angle_written_without_an_angle_unit_is_refused(written: str, message: str, tmp_path: Path) -> None:
+    """The start angle of the pendulum, whose degrees would otherwise run as radians."""
+    path = _pendulum_case(tmp_path, "position: 0.05 rad\n", f"position: {written}\n")
+    assert any(message in error for error in validate_test_case_file(path)), validate_test_case_file(path)
+
+
+@pytest.mark.req("INV-003")
+@pytest.mark.parametrize(("written", "value"), [('"0.1"', 0.1), ("10 percent", 0.1), ("0.1 percent", 0.001)])
+def test_a_ratio_is_a_bare_number_or_a_percentage(written: str, value: float, tmp_path: Path) -> None:
+    """`"0.1"` states the ratio 0.1: a ratio has no unit to leave out (INV-003)."""
+    path = _pendulum_case(tmp_path, "relative_limit: 0.1 percent\n", f"relative_limit: {written}\n")
+    assert validate_test_case_file(path) == []
+    limits = [getattr(item, "relative_limit", None) for item in load_test_case(path).criteria]
+    # A percentage is the number times 1 / 100, one rounding; the literal is the nearest double: 1 ulp apart at most.
+    assert [limit for limit in limits if limit is not None] == [pytest.approx(value, rel=2.0**-52)]
+
+
+@pytest.mark.req("INV-003")
+def test_a_ratio_written_as_an_angle_is_refused(tmp_path: Path) -> None:
+    path = _pendulum_case(tmp_path, "relative_limit: 0.1 percent\n", "relative_limit: 3 deg\n")
+    message = "quantity '3 deg' is an angle; expected a ratio (a bare number or a percentage)"
+    assert any(message in error for error in validate_test_case_file(path)), validate_test_case_file(path)
 
 
 @pytest.mark.req("INV-003")

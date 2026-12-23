@@ -73,8 +73,8 @@ def test_gear_pair_catalog_type_and_part() -> None:
     ratio = _quantity("ratio")
     assert dimensions_equal(ratio.dimension, "dimensionless")
     assert (ratio.minimum, ratio.maximum, ratio.nonzero) == (-1000.0, 1000.0, True)
-    assert dimensions_equal(_quantity("stiffness").dimension, TORQUE)
-    assert dimensions_equal(_quantity("backlash").dimension, "dimensionless")
+    assert dimensions_equal(_quantity("stiffness").dimension, f"{TORQUE} / [angle]")
+    assert dimensions_equal(_quantity("backlash").dimension, "[angle]")
     assert _quantity("backlash").default == 0.0
     assert _quantity("damping_ratio").default == 0.0
     assert _quantity("slip").default == 0.0
@@ -130,7 +130,7 @@ def test_rotary_limit_switch_catalog_type() -> None:
     assert (rotary.plugin.cpp, rotary.plugin.python) == ("limit_switch", "mechsim.library.slow_path:LimitSwitch")
     assert (linear.plugin.cpp, linear.plugin.python) == (rotary.plugin.cpp, rotary.plugin.python)
     for name in ("resolution", "noise"):
-        assert dimensions_equal(_quantity(name, "rotary_limit_switch").dimension, "dimensionless")
+        assert dimensions_equal(_quantity(name, "rotary_limit_switch").dimension, "[angle]")
         assert dimensions_equal(_quantity(name, "limit_switch").dimension, "[length]")
     assert {parameter.name for parameter in rotary.parameters} == {parameter.name for parameter in linear.parameters}
     part = registry.resolve_part("rotary_microswitch_generic")
@@ -445,7 +445,7 @@ def test_an_open_switch_position_takes_a_length_or_an_angle() -> None:
         return data
 
     registry = default_registry()
-    for dimension in ("dimensionless", "[length]"):
+    for dimension in ("[angle]", "[length]"):
         Design.model_validate(opened(dimension), context={"registry": registry})
     with pytest.raises(ValidationError, match=r"open parameter 'switch_at' has dimension \[mass\], expected"):
         Design.model_validate(opened("[mass]"), context={"registry": registry})

@@ -41,6 +41,7 @@ from mechsim.design.schema import (
 from mechsim.design.step import HULL_COUNT_LIMIT, StepError
 from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
+from mechsim.library.schema import ComponentType
 from mechsim.materials.schema import Material
 from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import LumpedMember, PhysicsModel, Rope, StructuralMember
@@ -933,6 +934,15 @@ def transmission_values(component: ComponentInstance, registry: Registry) -> Map
     return registry.resolve_part(component.part, concrete).values
 
 
+def _no_stiffness(part: str, kind: ComponentType, registry: Registry) -> str:
+    """A transmission below the tier that gives it a stiffness has no engine form (BLD-005)."""
+    reason = f"part '{part}' at tier '{registry.resolve_part(part).tier}' sets no stiffness, which the engine needs"
+    for tier in kind.tiers:
+        if "stiffness" in tier.parameters:
+            return f"{reason}; choose a part at tier '{tier.name}' (BLD-005)"
+    return reason
+
+
 def _transmission(
     component: ComponentInstance,
     registry: Registry,
@@ -964,7 +974,7 @@ def _transmission(
         collector.failures.append(f"{label}: {error} (BLD-027)")
         return None
     if "stiffness" not in values:
-        collector.failures.append(f"{label}: part '{component.part}' sets no stiffness")
+        collector.failures.append(f"{label}: {_no_stiffness(component.part, kind, registry)}")
         return None
     ratio = float(values["ratio"])
     entry: dict[str, Any] = {

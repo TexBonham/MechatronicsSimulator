@@ -37,8 +37,8 @@ commands:
   - at: 13 s
     message: joints
     payload:
-      t1: "0"
-      t2: "0"
+      t1: 0 rad
+      t2: 0 rad
 faults:
   - kind: power_loss
     rail: motor_power
