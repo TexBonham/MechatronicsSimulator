@@ -21,3 +21,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Landing 2 (L1, V4) assembled, V6 and S1 briefs | inline | ~35K | `wip/10-land2` 6dd42d9 |
 | 2026-12-23 | M7-L1 re-check of the fix round | general-purpose (Fable) | 24K | 12 calls; resumed (225K in all); accept |
 | 2026-12-23 | Landing 1 stage review | general-purpose (Fable) | 250K | 35 calls; accept with fixes: 1 high, 6 medium, 6 low |
+| 2026-12-23 | M7-V3 second fix round (FW-006 again, KER-023, KER-026, FW-008) | firmware-builder | 357K | 20 calls on resume; a982374 |
+| 2026-12-23 | P1 brief, PR 11 merged to main | inline | ~40K | `m7-p1.md`; main b5f3993 |
+| 2026-12-23 | M7-V2 fix round (scans, notes below the CPU level) | module-writer | 314K | 20 calls on resume; 578fec1 |
+| 2026-12-23 | M7-V6 reference test per shipped type (LIB-021) | module-writer | 217K | 58 calls; 894ef8d; hook and end effector left, two proof loads wrong |
