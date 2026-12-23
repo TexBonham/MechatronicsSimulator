@@ -40,12 +40,14 @@ M2_BUILT_INS = {
 @dataclass
 class ReferenceTest:
     """A reference-tier test citing LIB-021: the rows it cites, the types it says it is the reference of, and what it
-    builds (the strings its code and helpers hold, or the C++ built-in classes it constructs)."""
+    builds (the strings its code and helpers hold, or the C++ built-in classes it constructs). One marked xfail as a
+    whole records a type that misses its reference: the type is still owed one that passes."""
 
     name: str
     rows: set[str]
     types: set[str] = field(default_factory=set)
     builds: set[str] = field(default_factory=set)
+    expected_failure: bool = False
 
 
 def reference_test_cases() -> list[str]:
@@ -126,16 +128,20 @@ def python_references(path: Path) -> list[ReferenceTest]:
         if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
             continue
         rows: set[str] = set()
+        expected_failure = False
         for decorator in node.decorator_list:
             if isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "pytest.mark.req":
                 rows |= set(marker_ids(decorator, path.name, []) or [])
+            if ast.unparse(decorator).startswith("pytest.mark.xfail"):
+                expected_failure = True
         if ROW not in rows:
             continue
         listed = re.search(rf"{ROW}: ((?:`\w+`(?:,\s+)?)+)", ast.get_docstring(node) or "")
         types: set[str] = set()
         if listed is not None:
             types = set(re.findall(r"`(\w+)`", listed.group(1)))
-        found.append(ReferenceTest(f"{path.name}: {node.name}", rows, types, strings_used(path, node.name, set())))
+        builds = strings_used(path, node.name, set())
+        found.append(ReferenceTest(f"{path.name}: {node.name}", rows, types, builds, expected_failure))
     return found
 
 
@@ -236,27 +242,13 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
 
 
 # The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"): a type added to the
-# catalog, or one whose citing test goes, is not here and fails.
-OWED_A_REFERENCE_TEST = {
-    "end_effector",
-    "estop_relay",
-    "fastener_grade",
-    "hook",
-    "lead_screw",
-    "limit_switch",
-    "linear_encoder",
-    "payload",
-    "power_supply",
-    "rope",
-    "step_dir_driver",
-    "stepper_behavioral",
-    "uart_link",
-    "watchdog",
-}
+# catalog, or one whose citing test goes, is not here and fails. `end_effector` and `hook` have only an expected
+# failure: a run reads nothing of either (test_shipped_load_types.py).
+OWED_A_REFERENCE_TEST = {"end_effector", "hook", "stepper_behavioral"}
 
 
 def without_a_reference_test() -> list[str]:
-    covered = {kind for test in reference_tests() for kind in test.types}
+    covered = {kind for test in reference_tests() for kind in test.types if not test.expected_failure}
     return [name for name in default_registry().type_names() if name not in covered]
 
 
@@ -265,6 +257,24 @@ def test_every_type_but_those_owed_one_has_a_reference_test() -> None:
     missing = set(without_a_reference_test())
     assert missing < set(default_registry().type_names())
     assert sorted(missing - OWED_A_REFERENCE_TEST) == []
+
+
+@pytest.mark.req("LIB-021")
+@pytest.mark.parametrize(
+    ("mark", "expected"),
+    [
+        ("", False),
+        ('@pytest.mark.xfail(strict=True, reason="missing mass")\n', True),
+        ("@pytest.mark.xfail\n", True),
+        ('@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.xfail), 2])\n', False),
+    ],
+)
+def test_an_expected_failure_is_not_a_types_reference_test(tmp_path: Path, mark: str, expected: bool) -> None:
+    module = tmp_path / "test_x.py"
+    citing = '@pytest.mark.req("LIB-021")\ndef test_y() -> None:\n    """LIB-021: `hook`."""\n    build("hook")\n'
+    module.write_text(mark + citing, encoding="utf-8")
+    (test,) = python_references(module)
+    assert (test.types, test.expected_failure) == ({"hook"}, expected)
 
 
 @pytest.mark.req("LIB-021")
