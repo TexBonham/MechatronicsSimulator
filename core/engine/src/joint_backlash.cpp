@@ -2,21 +2,31 @@
 
 namespace mechsim::engine {
 
-DriveForce drive_force(double lead, double rate, double stiffness, double damping, double backlash) {
+DriveFlank drive_flank(double lead, double backlash) {
     const double half = 0.5 * backlash;
-    DriveForce out;
-    double deflection = 0.0;
     if (lead >= half) {
-        deflection = lead - half;
-        out.in_contact = true;
-    } else if (lead <= -half) {
-        deflection = lead + half;
-        out.in_contact = true;
+        return DriveFlank{1.0, lead - half};
     }
-    if (out.in_contact) {
-        out.force = (stiffness * deflection) - (damping * rate);
+    if (lead <= -half) {
+        return DriveFlank{-1.0, -lead - half};
     }
-    return out;
+    return DriveFlank{};
+}
+
+double flank_force(const DriveFlank& flank, double rate, double stiffness, double damping) {
+    if (flank.side == 0.0) {
+        return 0.0;
+    }
+    return (stiffness * (flank.side * flank.depth)) - (damping * rate);
+}
+
+double drive_force(double lead, double rate, double stiffness, double damping, double backlash) {
+    const DriveFlank flank = drive_flank(lead, backlash);
+    const double force = flank_force(flank, rate, stiffness, damping);
+    if (flank.side * force > 0.0) {
+        return force;
+    }
+    return 0.0;
 }
 
 }  // namespace mechsim::engine

@@ -52,8 +52,14 @@ Adapters live under `mechsim/physics/<name>/`: `mujoco/` (the bridge) and `nativ
 - Transmissions keep their own `backlash`. On a transmission's output joint the two act as one dead band of their sum;
   the adapter reports the sum (PHY-040).
 - The model refuses by name what no engine behind it could solve without a new state: a backlash on a spherical or free
-  joint, and a joint with a backlash held twice (two transmissions, or a transmission and a joint drive).
+  joint, and a joint with a backlash held twice (two transmissions, a transmission and a joint drive, or a joint that is
+  one transmission's output and another's shaft).
+- A joint drive pushes the body through the flank and never pulls it: s max(0, K d - D s q') at a depth d past the flank
+  and 0 in the gap, on both tiers, and the adapter publishes the force the body received (fix round; the brief's first
+  law let the drive's damper pull). The part's own position is not a state: off the flank it is taken as settled at the
+  drive's rest, which it reaches with the time constant D / K (ENG-015).
 - An adapter that cannot carry a non-zero backlash refuses the model by name (the element rule above). The native
-  adapter carries it, and refuses one behind a transmission on the second-order tier (ADR 0017).
+  adapter carries it, and refuses one behind a transmission on the second-order tier, as it does a transmission's own
+  (ADR 0017).
 - A model without backlash is the model it was before the field: the same native document and recording (invariant 6,
   INV-022).

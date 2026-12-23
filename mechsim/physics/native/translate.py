@@ -912,7 +912,7 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     "(ENG-015)"
                 )
             elif joint.name in drivable and index == 0:
-                flanks = "each flank read at the step's start (backward Euler)"
+                flanks = "contact read at the step's start, the push at its end (backward Euler)"
                 if scheme.tier:
                     flanks = "each flank a unilateral row of the second-order tier, first order in contact"
                 where = ""
@@ -924,7 +924,8 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                 lines.append(
                     f"{label} between the joint's drive and its body: no force while the body is within "
                     f"{0.5 * play:.6g} {unit} of the drive's rest, beyond it the drive's spring and damper from the "
-                    f"flank; the driving part without mass and settled at the rest inside the gap, {flanks} "
+                    "flank while they push the body, 0 where they would pull it; the driving part without mass and, "
+                    f"off its flank, taken as settled at the rest (it lags with the drive's D / K), {flanks} "
                     f"(ENG-015){where}"
                 )
             else:

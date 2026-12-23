@@ -806,6 +806,9 @@ StepHealth MultibodyProvider::hold(State& state, double h) {
     lock_impulse_.assign(lock_rows_.size(), 0.0);
     loss_impulse_.assign(loss_rows_.size(), 0.0);
     limit_overshoot_.setZero();
+    for (const Eigen::Index d : backlash_dofs_) {
+        drive_applied_[d] = backlash_force(d, before.q[dof_position_[static_cast<std::size_t>(d)]], 0.0);
+    }
     State after = before;
     after.t = before.t + h;
     record_outputs(before, after, h);
