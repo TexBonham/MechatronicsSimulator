@@ -9,7 +9,10 @@ import pytest
 
 import realtime_factor
 from mechsim import _core as core
+from mechsim.design.schema import load_design
 from mechsim.physics.native import _engine as eng
+from mechsim.testing.runner import DEFAULT_PHYSICS_STEP
+from mechsim.testing.schema import load_test_case
 
 
 def _slider(axis: tuple[float, float, float], mass: float) -> Any:
@@ -163,14 +166,13 @@ def test_eng_020() -> None:
 
 # ===== ENG-029: real-time factor ===========================================
 
-# Simulated time over the time inside the engine's steps: the owner's floor (2026-12-23), on the CI machine.
+# Simulated time over the time inside the engine's steps: the owner's floor (2026-12-23), on the CI machine, for a case
+# at the 1 ms step whose payload does not hang on a rope. The others are timed and printed.
 REAL_TIME_FACTOR = 1.0
+FLOOR_STEP = 1e-3
 REPEATS = 3
-TEST_CASES = Path(__file__).resolve().parents[2] / "test_cases"
-SLOWER = (
-    "ENG-029 is not met where a case steps finer than 1 ms: the engine took about ten times the simulated time of G15 "
-    "(100 us, substeps 10) and of S1_settle (1 us). The owner's call with the numbers (eng.md, Open parameters)"
-)
+ROOT = Path(__file__).resolve().parents[2]
+TEST_CASES = ROOT / "test_cases"
 # Per shipped design its reference case and the case that costs the engine most per simulated second; of the gantry also
 # G9, the shortest of its 1 ms cases with a payload on the rope, which cost about three times the others.
 TIMED_CASES = {
@@ -183,24 +185,32 @@ TIMED_CASES = {
     "rope_spring": ("S1_settle",),
     "simple_beam": ("B2_simply_supported",),
 }
-# Cases whose engine is too slow by far more than a neighbour could cost: one reading, for G15 minutes long, is enough.
-TOO_SLOW = {("gantry", "G15"), ("rope_spring", "S1_settle")}
-# Too near the floor to judge until the owner rules: 1.14 on one CI machine, 0.89 on another alone on its core, so the
-# verdict would be the machine's (eng.md, Open parameters). Timed and printed.
-NEAR_THE_FLOOR = {("gantry", "G9")}
+REPORTED = {
+    ("gantry", "G9"): "a payload on a rope",
+    ("gantry", "G15"): "an engine step of 0.1 ms",
+    ("rope_spring", "S1_settle"): "an engine step of 0.001 ms",
+    ("simple_beam", "B2_simply_supported"): "an engine step of 0.25 ms",
+}
+# Slower than real time by about ten, G15 minutes long: one reading is enough.
+ONE_READING = {("gantry", "G15"), ("rope_spring", "S1_settle")}
+TIMED = [(design, name) for design, names in TIMED_CASES.items() for name in names]
 
 
-def timed_cases() -> list[Any]:
-    cases = []
-    for design, names in TIMED_CASES.items():
-        for name in names:
-            if (design, name) in NEAR_THE_FLOOR:
-                continue
-            marks = []
-            if (design, name) in TOO_SLOW:
-                marks.append(pytest.mark.xfail(strict=True, raises=AssertionError, reason=SLOWER))
-            cases.append(pytest.param(design, name, marks=marks, id=name))
-    return cases
+def why_no_floor(design: str, name: str) -> str:
+    """What takes a case out of ENG-029's floor, read from its files; empty for a case held to it."""
+    case = load_test_case(TEST_CASES / design / f"{name}.yaml")
+    step = DEFAULT_PHYSICS_STEP
+    if case.rates is not None and case.rates.physics_step is not None:
+        assert isinstance(case.rates.physics_step, float)
+        step = case.rates.physics_step
+    step /= case.physics.substeps
+    if step < FLOOR_STEP * (1.0 - 1e-9):
+        return f"an engine step of {step * 1e3:g} ms"
+    ropes = load_design(ROOT / "designs" / design / "design.yaml").ropes
+    payload = case.initial_state.payload
+    if payload is not None and payload.attached and any(rope.to_end.payload is not None for rope in ropes):
+        return "a payload on a rope"
+    return ""
 
 
 def needs_the_machine_to_itself() -> None:
@@ -213,27 +223,33 @@ def needs_the_machine_to_itself() -> None:
 
 
 @pytest.mark.req("ENG-029")
-@pytest.mark.parametrize(("design", "case"), timed_cases())
+@pytest.mark.parametrize(("design", "case"), [case for case in TIMED if case not in REPORTED])
 def test_eng_029_the_engine_runs_a_shipped_case_faster_than_real_time(design: str, case: str) -> None:
-    """The engine shall run faster than real time for batch runs: `mechsim run` with nobody watching, the engine alone
-    (`tools/realtime_factor.py`; the whole run's factor is printed beside it, not judged)."""
+    """The engine shall run faster than real time for batch runs, at the 1 ms step and without a payload on a rope:
+    `mechsim run` with nobody watching, the engine alone (`tools/realtime_factor.py`; the whole run's factor is printed
+    beside it, not judged)."""
     needs_the_machine_to_itself()
-    path = TEST_CASES / design / f"{case}.yaml"
-    if (design, case) in TOO_SLOW:
-        timing = realtime_factor.measure(path, 1, plain=False)
-    else:
-        timing = realtime_factor.measure(path, REPEATS)
+    timing = realtime_factor.measure(TEST_CASES / design / f"{case}.yaml", REPEATS)
     print(f"{timing.line()}\n{timing.split()}")
     assert timing.engine_factor >= REAL_TIME_FACTOR
 
 
-@pytest.mark.parametrize(("design", "case"), sorted(NEAR_THE_FLOOR), ids=lambda value: value)
-def test_eng_029_reports_a_case_too_near_the_floor_to_judge(design: str, case: str) -> None:
-    """Prints both factors for the owner's ruling and holds no floor: a pass here says nothing about ENG-029."""
+@pytest.mark.req("ENG-029")
+@pytest.mark.parametrize(("design", "case"), sorted(REPORTED))
+def test_eng_029_reports_the_factor_of_a_case_without_a_floor(design: str, case: str) -> None:
     needs_the_machine_to_itself()
-    timing = realtime_factor.measure(TEST_CASES / design / f"{case}.yaml", REPEATS)
-    print(f"{timing.line()}\n{timing.split()}\nENG-029 {design} {case}: not judged, too near the floor")
+    path = TEST_CASES / design / f"{case}.yaml"
+    if (design, case) in ONE_READING:
+        timing = realtime_factor.measure(path, 1, plain=False)
+    else:
+        timing = realtime_factor.measure(path, REPEATS)
+    print(f"{timing.line()}\n{timing.split()}\nENG-029 {design} {case}: no floor, {REPORTED[(design, case)]}")
     assert timing.engine_factor > 0.0
+
+
+@pytest.mark.req("ENG-029")
+def test_eng_029_only_a_finer_step_or_a_payload_on_a_rope_takes_a_case_off_the_floor() -> None:
+    assert {case: why_no_floor(*case) for case in TIMED if why_no_floor(*case) != ""} == REPORTED
 
 
 @pytest.mark.req("ENG-029")

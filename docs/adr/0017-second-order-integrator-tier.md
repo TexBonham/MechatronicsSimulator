@@ -136,7 +136,7 @@ that solve is coupled with a backward Euler impulse for the unilateral elements.
   snatch flag threshold (snatch is a transition: first order on both tiers).
 - Native adapter: `integrator()` returns `generalized_alpha` on the tier; the approximation lines above; the recording
   header names the scheme and rho_inf. Testing schema (TST-040): the two run-configuration fields.
-- Refused on the tier at load (round 10, fix round of brief M7-B1; status proposed, for the owner's review): a transmission
+- Refused on the tier at load (round 10, fix round of brief M7-B1; accepted, owner 2026-12-23): a transmission
   with a dead band above zero, its own backlash or its output joint's. Its spring-damper is a smooth force here, and a
   one-sided spring in the trapezoid stage gains energy, the finding contact was moved to unilateral rows for. The
   refusal names the transmission and backward Euler as the tier to use (ENG-055).

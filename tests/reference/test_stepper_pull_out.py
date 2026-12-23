@@ -249,18 +249,16 @@ def test_the_pull_out_torque_is_the_published_curves_below_its_last_speed(name: 
 
 
 @pytest.mark.req("LIB-022")
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="no torque is available above a curve's last speed (LIB-034) and the model reads its speed from the shaft's "
-    "travel over a tick, so the first tick above the last speed loses the motor. The step ripple puts one there from "
-    "about 1 % under it (745 and 895 rpm at 16 microsteps), so at 750 and 900 rpm the motor is lost even unloaded (0 "
-    "against 0.23 and 0.215 N m). Owed: what the curve does past its last point, or the pull-out "
-    "judged at the commanded rate; the owner's call (lib.md, Open parameters)",
-)
 @pytest.mark.parametrize("name", sorted(PUBLISHED))
-def test_the_pull_out_torque_is_the_published_curves_at_its_last_speed(name: str) -> None:
-    compare(name, PUBLISHED[name][-1])
+def test_the_models_range_ends_below_the_curves_last_speed(name: str) -> None:
+    """No torque is available above a curve's last speed (LIB-034) and the model reads its speed from the shaft's travel
+    over a tick, so the first tick above the last speed loses the motor. The step ripple puts one there from about 1 %
+    under it (745 and 895 rpm at 16 microsteps): at the last speed the motor is lost even unloaded. A model that holds
+    its curve there fails this, and LIB-022's range is then the row to widen."""
+    rpm = PUBLISHED[name][-1]
+    measured = pull_out(name, rpm)
+    print(f"LIB-022 {name} at {rpm} rpm, its last: published {published(catalog_part(name), rpm)} N m, {measured} N m")
+    assert measured == 0.0
 
 
 @pytest.mark.req("LIB-022")

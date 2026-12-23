@@ -1,5 +1,7 @@
 # Milestone 7 gate: decisions for the owner
 
+**Ruled 2026-12-23: "Defaults", every recommendation below.** Record: `docs/queue.md`, "Owner answers, milestone 7 gate".
+
 "Defaults" takes every recommendation. The gate's own rule is "no version 1 requirement without a real test, a ruling or a
 named debtor": answers 1, 2, 3, 9, 10 and tolerance C2 are the rulings that nine rows still lack. Numbers are of the runs
 named in the specs.

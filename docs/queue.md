@@ -5,13 +5,14 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 ## Current checkpoint
 
 Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmations, report below, "Milestone 7 gate report".
-Every landing is merged into `round/10-milestone-7` (c1ad95f, the code of 304790c). The close waits on `wip/10-close` for the
-owner's review; nothing is merged to main and no pull request is open. Owed by the owner: the close, the decisions in
-`docs/briefs/round-10/gate-decisions.md`, and the word for main.
+The close (55157b9, green on the cpp, python and firmware workflows) approved by the owner 2026-12-23 ("Defaults, close and
+PR") and merged into `round/10-milestone-7` as 98d53c4; PR #12 of the round branch to main opened on the same word. Every
+decision of `docs/briefs/round-10/gate-decisions.md` is ruled at its recommendation (record under "Owner answers,
+milestone 7 gate (2026-12-23)"), applied on landing 7 (`wip/10-land7`). Owed by the owner: the word to merge PR #12.
 
-Next: the round 11 plan, after the owner's answers. Proposed first: `mechsim validate` finding the mistakes that now fail at
-the run, and a guide to writing a design (decision 4), with decisions 7 and 8; then a user's own part types (decision 3). When
-round 11's branch is cut, `HEADS` in `tests/invariant/test_inv_stubs.py` names it.
+Next: round 11, asked for by the owner 2026-12-23 ("then start next round"): the plan `docs/briefs/round-11/plan.md` for the
+owner's sign-off; no agent is dispatched before it. When round 11's branch is cut, `HEADS` in
+`tests/invariant/test_inv_stubs.py` names it.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
@@ -694,6 +695,29 @@ Cost: about 7.2M tokens over 45 rows, the close included, against the plan's 3.2
 Fresh writers cost what was planned (median 217K against 247K); the overrun is reviews (six fresh Fable reviews, median 252K
 against 181K), fix rounds (about 100K against 54K) and Sonnet audits (96K against 43K), plus V5, V6 and the second review of
 B1, none of them in the plan.
+
+### Owner answers, milestone 7 gate (2026-12-23)
+
+"Defaults, close and PR": every recommendation of `gate-decisions.md` taken, every item to confirm confirmed.
+
+| # | Ruling | Where it is applied |
+|---|---|---|
+| 1 | ENG-029's floor of 1 holds for a case at the 1 ms step whose payload does not hang on a rope; the others are reported | ENG-029, `test_eng_stubs.py` (the case files say which); the rope's speed a candidate, carried |
+| 2 | The stepper model's range: 16 microsteps or finer, below the curve's last speed | LIB-022, lib.md rows; the last-speed tests now state the limit; the report line outside the range is round 11's |
+| 3 | LIB-008 stands and is fixed | Round 11 |
+| 4 | The checks at `validate` and a design guide | Round 11, first |
+| 5 | A component's mass is in no body's | BLD-047; the tool test now holds it |
+| 6 | The gantry team names the hook; a rating check is added | `docs/gantry-team-inputs.md`; the check round 11 |
+| 7 | `--write-baseline` refuses a design that does not load | Round 11 |
+| 8 | The design file's text out of INV-022's digest | Round 11 |
+| 9 | INV-010 and INV-016 withdrawn, in force as rulings R-18 and T3; INV-018 reworded | inv.md; the three stubs gone |
+| 10 | LIB-021 asks a test of the types a run reads | lib.md, `test_lib_stubs.py` |
+
+Joint backlash (ADR 0003 and ADR 0017 amendments, row 59), ADR 0021 (row 58), the contracts and C1 to C6 accepted. C1 is
+asserted now (ACC-034: at most 0.17 % against 2 %, `ACC_034`). C2, ACC-038, stays an expected failure. As in the milestone 6
+gate, a tolerance is a current value, changeable by a reviewed spec edit (`docs/spec/README.md`, "Changing a tolerance").
+
+The simple beam's case (0.25 ms step) held the floor before the ruling and is now reported only, by the ruling's words.
 
 ## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
 

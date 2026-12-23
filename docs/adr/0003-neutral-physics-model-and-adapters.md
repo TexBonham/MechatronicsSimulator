@@ -44,7 +44,7 @@ Adapters live under `mechsim/physics/<name>/`: `mujoco/` (the bridge) and `nativ
 - Own-engine integrator: engine ADR (ADR 0001).
 - The neutral model's schema: phase 1 contracts and schemas.
 
-## Amendment 2026-12-23: joint backlash (round 10 brief M7-B1; status proposed, for the owner's review)
+## Amendment 2026-12-23: joint backlash (round 10 brief M7-B1; accepted, owner 2026-12-23)
 
 - The neutral joint's degrees of freedom carry `backlash` (m or rad, zero or above, default 0): the total free play in
   the freedom's own coordinate between the part that drives or holds the joint and the body (ENG-015). The part has no

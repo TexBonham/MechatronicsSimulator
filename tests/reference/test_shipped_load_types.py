@@ -1,7 +1,7 @@
-"""Reference tests of the shipped end effector, hook, rope and fastener grade types (LIB-021, brief M7-V6) and of a
-case's payload.
+"""Reference tests of the shipped rope and fastener grade types (LIB-021, brief M7-V6), of a case's payload and of a
+mount that carries a tool.
 
-Tolerances: `docs/spec/lib.md`, "Shipped type reference tolerances" (proposed, owner reviews). The loads run through a
+Tolerances: `docs/spec/lib.md`, "Shipped type reference tolerances". The loads run through a
 case on a small design, the way a user's do: a light arm on a joint to the world, 1 m up, gravity along -y, the case's
 payload on the arm. At rest a joint's reaction (parent on child) carries the weight of everything below it.
 
@@ -127,7 +127,7 @@ class Loaded:
 
 @pytest.mark.req("LIB-031", "BLD-036")
 def test_the_payload_hangs_by_its_weight_and_swings_with_its_boxs_inertia(tmp_path: Path) -> None:
-    """The case's payload, not the shipped type's part, which no run reads: LIB-021 is still owed `payload`."""
+    """The case's payload, not the shipped type's part, which no run reads."""
     # At rest the payload's joint carries m g and the arm's mount (M + m) g, in the first row already: the pose is the
     # equilibrium and the payload is rigid on the arm, so a Newton-Euler recursion of a few products gives both.
     #
@@ -175,22 +175,18 @@ def test_the_payload_hangs_by_its_weight_and_swings_with_its_boxs_inertia(tmp_pa
 TOOL_MASS = 0.05
 
 
-@pytest.mark.req("LIB-020", "LIB-031", "LIB-021")
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="nothing in a run reads a mounted tool: the builder drops its mass"
-)
+@pytest.mark.req("LIB-020", "LIB-031", "BLD-047")
 @pytest.mark.parametrize(
     ("kind", "part", "overrides"),
     [("end_effector", "hook_generic", {"mass": f"{TOOL_MASS} kg"}), ("hook", "hook_5kg_generic", {})],
 )
-def test_a_tools_own_weight_is_in_its_mounts_reaction(
+def test_a_tools_own_weight_is_not_in_its_mounts_reaction(
     tmp_path: Path, kind: str, part: str, overrides: dict[str, str]
 ) -> None:
-    """LIB-021: `end_effector`, `hook`."""
-    # The arm's mount carries the arm, the tool on it and the payload the tool holds: (M + m_tool + m) g, a static
-    # balance, 1e-9. The shipped hook has a mass of its own, 0.05 kg; the shipped end effector's is 0 kg ("the hook
-    # body carries it", lib.md), with which a run without the tool would give the same, so it is given 0.05 kg here.
-    # The run gives (M + m) g for both, 0.49 N short. The other parameter, the capacity, is a rating no check reads.
+    """A body's stated mass is all it carries (BLD-047), so the arm's mount carries (M + m) g, a static balance, 1e-9,
+    and not the tool's own 0.49 N: a design that wants it states it in the body."""
+    # The shipped hook has a mass of its own, 0.05 kg; the shipped end effector's is 0 kg ("the hook body carries it",
+    # lib.md), with which the sum would be the same either way, so it is given 0.05 kg here.
     design = DESIGN + (
         f"components:\n  - name: tool\n    type: {kind}\n    part: {part}\n    overrides: {json.dumps(overrides)}\n"
         "    mechanical:\n      - {mount: attach, body: arm}\n"
@@ -199,7 +195,7 @@ def test_a_tools_own_weight_is_in_its_mounts_reaction(
     if not overrides:
         assert value(part, "mass") == TOOL_MASS
     measured = float(Loaded(tmp_path, design, mass, 0.1).reaction("mount")[-1])
-    target = (ARM_MASS + TOOL_MASS + mass) * G
+    target = (ARM_MASS + mass) * G
     print(f"{kind}: mount {measured!r} N, closed form {target!r} N ({measured - target:+.6f} N)")
     assert measured == pytest.approx(target, rel=EXACT, abs=0.0)
 

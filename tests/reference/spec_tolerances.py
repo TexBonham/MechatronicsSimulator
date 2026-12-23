@@ -6,6 +6,7 @@ core/engine/tests/spec_tolerances.hpp. The ACC rows' limits also stand in their 
 test compares.
 """
 
+ACC_034 = 0.02
 ACC_037_PERIOD = 1e-3
 ACC_037_AMPLITUDE = 0.02
 ACC_039 = 0.02
