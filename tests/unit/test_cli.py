@@ -12,12 +12,13 @@ import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, CliServices, file_kind, main
 from mechsim.facade import service as facade_service
-from mechsim.testing.runner import Services
+from mechsim.testing.runner import RunnerError, Services
 from tests.unit.test_runner_fakes import (
     MACHINE_CASE,
     FakeArchiver,
@@ -143,6 +144,27 @@ def test_validate_a_missing_path_is_an_error(tmp_path: Path) -> None:
     code, _, err = call(["validate", str(tmp_path / "none.yaml")])
     assert code == EXIT_ERROR
     assert "no such file or folder" in err
+
+
+@pytest.mark.req("TST-030", "FAC-010")
+def test_validate_takes_the_design_file_as_run_does(tmp_path: Path) -> None:
+    """`--design` for a case whose design lies elsewhere: the right one passes, a missing one is an error once, the
+    design of another machine fails with both names, and a second case path is checked against it as well."""
+    services = cli_services(tmp_path)
+    assert services.runner is not None
+    design = services.designs_root / "machine" / "design.yaml"
+    case = write_case(tmp_path / "cases", MACHINE_CASE.replace("name: machine", "name: pendulum"))
+    other = ROOT / "designs" / "pendulum" / "design.yaml"
+    code, out, err = call(["validate", str(case), str(case), "--design", str(design)], services)
+    assert (code, out) == (EXIT_FAIL, "")
+    assert err.count("the case is for design 'pendulum', --design names 'machine'") == 2
+    missing = tmp_path / "none" / "design.yaml"
+    code, out, err = call(["validate", str(case), str(case), "--design", str(missing)], services)
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.count(str(missing)) == 1
+    shipped = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
+    code, out, err = call(["validate", str(shipped), "--design", str(other)], services)
+    assert (code, out, err) == (EXIT_PASS, f"{shipped}: valid case\n", "")
 
 
 def test_a_usage_error_exits_2_and_help_exits_0(capsys: pytest.CaptureFixture[str]) -> None:
@@ -387,30 +409,84 @@ def test_a_case_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: P
 
 @pytest.mark.req("TST-027", "TST-032", "SCO-011")
 @pytest.mark.parametrize("broken", ["invalid", "missing", "other_version"])
-def test_an_invalid_design_is_the_cases_error_and_a_baseline_of_cases_not_run(tmp_path: Path, broken: str) -> None:
+def test_an_invalid_design_is_the_cases_error_and_leaves_the_baseline_as_it_is(tmp_path: Path, broken: str) -> None:
     """A design that does not load leaves its cases not run (TST-023): the design's error in the report, exit code 2,
-    and with the flag the same output plus the baseline's line; the baseline lists each criterion as `not_run`."""
+    and with the flag the same output plus one line that names both cases and the reason. The baseline already there
+    keeps its bytes, and none is made where there was none (milestone 7 gate, decision 7)."""
     services = cli_services(tmp_path)
     assert services.runner is not None
     design = services.designs_root / "machine" / "design.yaml"
     message = f"design.name: no design file {design}"
+    reason = f"no design file {design}"
     if broken == "invalid":
         design.write_text("name: machine\nbogus: 1\n", encoding="utf-8")
         message = f"design: the design does not load: {design}: "
+        reason = f"its design does not load: {design}: "
     elif broken == "missing":
         design.unlink()
     else:
         design.write_text(design.read_text(encoding="utf-8").replace("version: 0.1.0", "version: 0.2.0"), "utf-8")
         message = "design.version: case was written against 0.1.0, design is 0.2.0"
+        reason = "it is written against machine 0.1.0, the design is 0.2.0"
     suite = tmp_path / "demo"
     case = write_case(suite, MACHINE_CASE)
+    write_case(suite, MACHINE_CASE.replace("id: M1", "id: M2"), "M2.yaml")
     baseline = tmp_path / "next.yaml"
     argv = ["suite", str(suite), "--out", str(tmp_path / "runs")]
     code, out, err = call(argv, services)
     assert (code, err) == (EXIT_ERROR, "")
     assert f"{case}: {message}" in out
-    assert call([*argv, "--write-baseline", str(baseline)], services) == (code, f"{out}baseline: {baseline}\n", err)
-    assert "status: not_run\n" in baseline.read_text(encoding="utf-8")
+    refused = call([*argv, "--write-baseline", str(baseline)], services)
+    assert refused[:2] == (code, out)
+    assert refused[2].startswith(f"--write-baseline: nothing written: M1, M2 did not run: {reason}")
+    assert not baseline.exists()
+    good = unrun_baseline("demo", ["M1"]).replace("\n", "\r\n").encode("utf-8")
+    baseline.write_bytes(good)
+    assert call([*argv, "--write-baseline", str(baseline)], services) == refused
+    assert baseline.read_bytes() == good
+
+
+class _NoBuild(FakeBuilder):
+    def __call__(self, design: Any, adapter: str) -> Any:
+        raise RunnerError("build failed:\nrail 'a': no wire\nrail 'b': no wire")
+
+
+class _NoFirmware(InMemoryFakeDriver):
+    def set_initial_state(self, state: Any) -> None:
+        raise RunnerError("firmware host build failed: main.c:3: error: expected ';'")
+
+
+@pytest.mark.req("TST-027")
+@pytest.mark.parametrize("broken", ["build", "firmware", "case"])
+def test_a_design_that_does_not_build_leaves_the_baseline_as_it_is(
+    tmp_path: Path, broken: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused by the builder, or its firmware does not compile: nothing is written and the line says why, each
+    failure of the build in it. A case that did not run for a reason of its own, here a value nobody gave, is a
+    result like another: listed `not_run` as before."""
+    services = cli_services(tmp_path)
+    assert services.runner is not None
+    argv = ["suite", str(tmp_path / "demo"), "--out", str(tmp_path / "runs"), "--set", "link_mass=1 kg"]
+    said = "its design does not build: rail 'a': no wire; rail 'b': no wire"
+    runner = replace(services.runner, builder=_NoBuild())
+    if broken == "firmware":
+        said = "its design does not build: firmware host build failed: main.c:3: error: expected ';'"
+        runner = replace(services.runner, driver=lambda: _NoFirmware(lambda n, t: Row({}), {}, {}))
+    elif broken == "case":
+        # The fake machine's firmware stands in no tree of its own; with nothing wrong in the design, the case is why.
+        monkeypatch.setattr(facade_service, "design_problems", lambda design, registry: [])
+        argv = argv[:-2]
+        runner = services.runner
+    write_case(tmp_path / "demo", MACHINE_CASE)
+    baseline = tmp_path / "next.yaml"
+    code, _, err = call([*argv, "--write-baseline", str(baseline)], replace(services, runner=runner))
+    assert code == EXIT_ERROR
+    if broken == "case":
+        assert err == ""
+        assert "status: not_run\n" in baseline.read_text(encoding="utf-8")
+        return
+    assert err == f"--write-baseline: nothing written: M1 did not run: {said}\n"
+    assert not baseline.exists()
 
 
 @pytest.mark.req("TST-027", "TST-032")

@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import ntpath
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -121,6 +122,98 @@ def test_validate_reports_each_file_and_a_missing_path_is_not_found(tmp_path: Pa
     with pytest.raises(FacadeError) as raised:
         facade.validate(tmp_path / "missing")
     assert (raised.value.code, raised.value.message) == ("not_found", f"{tmp_path / 'missing'}: no such file or folder")
+
+
+def _outside(tmp_path: Path, name: str = "pendulum") -> tuple[Path, Path]:
+    """A copy of the pendulum and one of its cases outside the repository, the design under `name`."""
+    design = tmp_path / "mine" / name / "design.yaml"
+    design.parent.mkdir(parents=True)
+    text = (ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8")
+    design.write_text(text.replace("name: pendulum\n", f"name: {name}\n", 1), encoding="utf-8")
+    case = tmp_path / "cases" / "P1.yaml"
+    case.parent.mkdir()
+    text = (ROOT / "test_cases" / "pendulum" / "P1_period.yaml").read_text(encoding="utf-8")
+    case.write_text(re.sub(r"name: pendulum\b", f"name: {name}", text, count=1), encoding="utf-8")
+    return design, case
+
+
+@pytest.mark.req("FAC-010", "DES-058")
+def test_validate_takes_the_design_of_a_case_outside_the_designs_folder(tmp_path: Path) -> None:
+    """Every case among the paths is checked against the design given, and a file that is no case is not."""
+    design, case = _outside(tmp_path, "swing")
+    facade = Facade(replace(fake_services(tmp_path), runner=None))
+    assert "no design file" in facade.validate(case).files[0].errors[0]
+    assert [(f.kind, f.errors) for f in facade.validate(case, design).files] == [("case", [])]
+    (case.parent / "design.yaml").write_text(design.read_text(encoding="utf-8"), encoding="utf-8")
+    (case.parent / "broken.yaml").write_text("design: {name: [\n", encoding="utf-8")
+    found = {Path(f.path).name: (f.kind, len(f.errors)) for f in facade.validate(case.parent, design).files}
+    assert found == {"P1.yaml": ("case", 0), "design.yaml": ("design", 0), "broken.yaml": (None, 1)}
+
+
+@pytest.mark.req("FAC-010")
+def test_validate_refuses_a_case_of_another_design_and_says_both_names(tmp_path: Path) -> None:
+    design, case = _outside(tmp_path, "swing")
+    other = ROOT / "designs" / "pendulum" / "design.yaml"
+    files = Facade(fake_services(tmp_path)).validate(case, other).files
+    assert [f.kind for f in files] == ["case"]
+    assert len(files[0].errors) == 1
+    assert (
+        files[0]
+        .errors[0]
+        .startswith(f"{case}: design.name: the case is for design 'swing', --design names 'pendulum' ({other})")
+    )
+    assert design.is_file()
+
+
+@pytest.mark.req("FAC-010")
+@pytest.mark.parametrize("wrong", ["missing", "folder", "other_name"])
+def test_validate_refuses_a_design_argument_that_is_no_design_file(tmp_path: Path, wrong: str) -> None:
+    design, case = _outside(tmp_path, "swing")
+    given = {
+        "missing": design.parent.parent / "none" / "design.yaml",
+        "folder": design.parent,
+        "other_name": design.rename(design.parent / "machine.yaml"),
+    }[wrong]
+    with pytest.raises(FacadeError) as raised:
+        Facade(fake_services(tmp_path)).validate(case, given)
+    assert (raised.value.code, raised.value.field) == ("not_found", "design")
+    assert str(given) in raised.value.message
+
+
+@pytest.mark.req("DES-058")
+def test_a_case_is_checked_for_what_a_run_refuses_in_its_design(tmp_path: Path) -> None:
+    """The design's problem is the case's error, with the design's name; a value the case closes with something the
+    design does not have is one too; a value left to `--set` is none."""
+    designs = tmp_path / "designs"
+    text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
+    (designs / "arm").mkdir(parents=True)
+    path = designs / "arm" / "design.yaml"
+    path.write_text(text.replace("  path: firmware\n", "  path: myfw\n", 1), encoding="utf-8")
+    case = next(iter(sorted((ROOT / "test_cases" / "arm").glob("A*.yaml"))))
+    facade = Facade(replace(fake_services(tmp_path), runner=None, designs_root=designs))
+    errors = facade.validate(case).files[0].errors
+    assert len(errors) == 1
+    assert errors[0].startswith(f"{case}: design 'arm': firmware.path: 'myfw' is no folder")
+    opened = text.replace("      supply: logic_psu\n", "      supply: ${logic_supply}\n", 1)
+    declared = "open_parameters:\n  - {name: logic_supply, dimension: choice, owed_by: owner, note: test%s}\nbodies:\n"
+    for default, expected in (("", 0), (", default: logic_psu", 0), (", default: other_psu", 1)):
+        path.write_text(opened.replace("bodies:\n", declared % default, 1), encoding="utf-8")
+        errors = facade.validate(case).files[0].errors
+        assert len(errors) == expected, errors
+        assert all("its values do not fit the design" in line and "'other_psu'" in line for line in errors)
+
+
+@pytest.mark.req("FAC-017", "DES-058")
+def test_a_design_a_run_would_refuse_can_still_be_written(tmp_path: Path) -> None:
+    """A write is checked against the schema alone: a design is saved while it is being made."""
+    facade = Facade(fake_services(tmp_path))
+    text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
+    text = text.replace("  path: firmware\n", "  path: myfw\n", 1)
+    (tmp_path / "designs" / "arm").mkdir(parents=True)
+    facade.write_file(Path("designs/arm/design.yaml"), text)
+    written = tmp_path / "designs" / "arm" / "design.yaml"
+    assert written.read_text(encoding="utf-8") == text
+    assert "'myfw' is no folder" in facade.validate(written).files[0].errors[0]
 
 
 @pytest.mark.req("FAC-010")
