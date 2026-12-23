@@ -6,3 +6,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-23 | Round 10 plan, wave 1 and 2 briefs, dispatch | inline | ~120K | `docs/briefs/round-10/` |
+| 2026-12-23 | M7-V1 CPU level (REC-029), accepted tolerances named | inline | ~130K | f4c6964 |
+| 2026-12-23 | M7-L1 closed loops in a design file | module-writer | 180K | 80 calls; 764b470 |
+| 2026-12-23 | M7-V3 firmware and kernel rows | firmware-builder | 354K | 55 calls; 3230f5d |
