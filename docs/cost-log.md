@@ -12,3 +12,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-V3 firmware and kernel rows | firmware-builder | 354K | 55 calls; 3230f5d |
 | 2026-12-23 | M7-L1 stage review | general-purpose (Fable) | 201K | 30 calls; accept with fixes |
 | 2026-12-23 | M7-L1 invariant audit | invariant-auditor | 81K | 14 calls; 0 blockers, 1 major (load case export silent on the closing pin) |
+| 2026-12-23 | M7-V2 invariant rows | module-writer | 207K | 80 calls; ab294f4; INV-003 and INV-006 do not hold (V5) |
+| 2026-12-23 | M7-V3 fix round (FW-006, KER-016, KER-023) | firmware-builder | 236K | 81 calls in all; b10d9ec |
