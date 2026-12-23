@@ -941,7 +941,8 @@ def _backlash_problems(
         if any(dof.backlash != 0.0 for dof in dofs):
             problems.append(
                 f"joint '{name}': a backlash with two holders, {' and '.join(named)}: both would hold "
-                "the one massless part behind the free play (ENG-015)"
+                "the one massless part behind the free play (ENG-015); state the free play as the backlash of a "
+                "transmission that drives the joint"
             )
     return problems
 

@@ -464,8 +464,13 @@ def test_a_runs_folder_that_cannot_be_made_is_refused_before_any_case_runs(tmp_p
     blocked = tmp_path / "taken"
     blocked.write_text("", encoding="utf-8")
     services = cli_services(tmp_path)
-    for target in (blocked, blocked / "runs", blocked / "a" / "b"):
-        refused = (EXIT_ERROR, "", f"error: --out: {target}: {blocked} is not a folder\n")
+    targets = [(blocked, blocked), (blocked / "runs", blocked), (blocked / "a" / "b", blocked)]
+    nowhere = tmp_path / "nowhere"
+    if os.name != "nt":  # Windows makes a symbolic link only with a privilege.
+        nowhere.symlink_to(tmp_path / "absent")
+        targets += [(nowhere, nowhere), (nowhere / "runs", nowhere)]
+    for target, on_path in targets:
+        refused = (EXIT_ERROR, "", f"error: --out: {target}: {on_path} is not a folder\n")
         assert call(["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(target)], services) == refused
         case = ["run", str(suite / "M1.yaml"), "--set", "link_mass=1 kg", "--out", str(target)]
         assert call(case, services) == refused
@@ -512,11 +517,17 @@ def test_a_broken_case_file_is_not_a_second_design(tmp_path: Path) -> None:
     suite = tmp_path / "demo"
     write_case(suite, MACHINE_CASE)
     write_case(suite, "id: M2\n  criteria: [\n", "M2.yaml")
-    code, out, err = call(
-        ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")], cli_services(tmp_path)
-    )
+    services = cli_services(tmp_path)
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    code, out, err = call(argv, services)
     assert code == EXIT_ERROR
     assert "more than one design" not in out + err
+    assert "M2.yaml: " in out + err
+    (suite / "suite.yaml").write_text(SUITE_FILE.replace("[M1.yaml]", "[M1.yaml, M2.yaml]"), encoding="utf-8")
+    (suite / "baseline.yaml").write_text(unrun_baseline("demo", ["M1", "M2"]), encoding="utf-8")
+    code, out, err = call(argv, services)
+    assert code == EXIT_ERROR
+    assert "is written against" not in out + err
     assert "M2.yaml: " in out + err
 
 

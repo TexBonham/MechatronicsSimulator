@@ -603,7 +603,7 @@ def _check_runs_folder(folder: Path) -> None:
     """Refuses a runs folder that cannot be made because a file stands on its path (REC-012), so no run is lost to it
     at its end."""
     for path in (folder, *folder.parents):
-        if path.exists():
+        if path.exists() or path.is_symlink():
             if not path.is_dir():
                 raise FacadeError("validation_failed", f"--out: {folder}: {path} is not a folder", "REC-012", "out")
             return

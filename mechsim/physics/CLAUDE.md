@@ -52,4 +52,4 @@ Regenerate after any model change: `uv run python -m mechsim.physics.neutral --w
 | Ropes and fastenings | neutral.py | 651 |
 | Signals and structural members | neutral.py | 696 |
 | Physics model | neutral.py | 740 |
-| Files and schema | neutral.py | 949 |
+| Files and schema | neutral.py | 950 |

@@ -19,8 +19,9 @@ namespace mechsim::engine {
 //    holds back, and nothing passes (fix round, review finding F1; the first law let the damper pull there). The law
 //    has no state of its own: once off the flank the part is taken as settled at r. A part with a coordinate of its own
 //    follows with the time constant D / K, p' = K (r - p) / D, and until it has arrived the far flank meets it short of
-//    r. The law is therefore exact up to the separation, and after it while D / K is short against the flight across
-//    the gap (ENG-015 states the size at damping ratios 0.3, 1 and 3).
+//    r and brakes the body there. The law is therefore exact up to the separation, at the depth d_s = D abs(q') / K;
+//    after it the law's body crosses unbraked and runs ahead by up to about d_s, for a time of the order D / K. That is
+//    small while d_s is small against b (D / K against the flight (b + d_s) / abs(q')); ENG-015 states the size.
 // 3. A torque or force input on the joint (set_generalized_forces, a load, a motor given as a torque) acts on the body
 //    and stays outside the max. On a joint without a drive that is the part's balance too: K = D = 0, and the input
 //    presses the part to its flank at once. An input u of the drive's own would enter the max: K (r - p) - D p' + u = F

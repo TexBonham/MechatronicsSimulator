@@ -56,8 +56,9 @@ Adapters live under `mechsim/physics/<name>/`: `mujoco/` (the bridge) and `nativ
   one transmission's output and another's shaft).
 - A joint drive pushes the body through the flank and never pulls it: s max(0, K d - D s q') at a depth d past the flank
   and 0 in the gap, on both tiers, and the adapter publishes the force the body received (fix round; the brief's first
-  law let the drive's damper pull). The part's own position is not a state: off the flank it is taken as settled at the
-  drive's rest, which it reaches with the time constant D / K (ENG-015).
+  law let the drive's damper pull). The part's own position is not a state: once the flank lets go it is taken as
+  settled at the drive's rest, which a real part reaches with the time constant D / K. The body then runs ahead by up to
+  about D abs(q') / K at that moment; a flank that holds a load is exact (ENG-015).
 - An adapter that cannot carry a non-zero backlash refuses the model by name (the element rule above). The native
   adapter carries it, and refuses one behind a transmission on the second-order tier, as it does a transmission's own
   (ADR 0017).

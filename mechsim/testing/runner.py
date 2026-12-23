@@ -1251,7 +1251,7 @@ def run_suite(
     if suite is not None:
         design = suite.design
         for case in runs:
-            if case.score.design != suite.design:
+            if case.score.design not in (suite.design, UNKNOWN_DESIGN):
                 errors.append(
                     f"suite {name}: case {case.score.case_id} is written against "
                     f"{case.score.design.name} {case.score.design.version}, the suite file names "

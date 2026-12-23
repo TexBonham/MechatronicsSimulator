@@ -193,6 +193,10 @@ def test_on_the_tier_a_drive_through_a_backlash_is_stated_first_order() -> None:
     assert "unilateral rows on the second-order tier" in drive[0]
     assert "smooth force" not in drive[0]
     assert "unilateral row of the second-order tier" in _lines(report)[0]
+    (line,) = _lines(translate(model, step=STEP).report)
+    for stated in (_lines(report)[0], line):
+        assert "Exact while a flank pushes" in stated
+        assert f"up to about D |v| / K, which matters when that is not small against {PLAY:.6g} m" in stated
     tier = Scheme("generalized_alpha", 0.5)
     line = driven_mode_lines(model, [(0, math.pi * 0.1)], tier)[0]
     assert f"amplitude kept per period {scheme_mode(0.1)[0]:.3g}" in line
@@ -233,6 +237,7 @@ def test_the_neutral_model_refuses_a_backlash_with_two_holders() -> None:
     with pytest.raises(ValidationError) as caught:
         PhysicsModel.model_validate(data)
     assert "joint 'swing': a backlash with two holders, transmission 'gear' and a joint drive" in str(caught.value)
+    assert "state the free play as the backlash of a transmission that drives the joint" in str(caught.value)
     data["signals"]["drive_joints"] = []
     second = {**data["transmissions"][0], "name": "gear_two"}
     data["transmissions"].append(second)

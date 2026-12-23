@@ -551,6 +551,12 @@ def _contact(
             "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
             "stands for them)"
         )
+        if any(float(pair.damping) > 0.0 for pair in (contacts.default, *contacts.pairs)):
+            report.append(
+                "contact damping on the second-order tier: a point's damper acts only while it pushes at the step's "
+                "start, so a damped rebound leaves too fast, by up to about sqrt(1 + 4 zeta^2), at any step (ENG-055, "
+                "known limit); backward_euler has the damped rebound"
+            )
     return {
         "default": {
             "stiffness": float(contacts.default.stiffness),
@@ -925,7 +931,9 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     f"{label} between the joint's drive and its body: no force while the body is within "
                     f"{0.5 * play:.6g} {unit} of the drive's rest, beyond it the drive's spring and damper from the "
                     "flank while they push the body, 0 where they would pull it; the driving part without mass and, "
-                    f"off its flank, taken as settled at the rest (it lags with the drive's D / K), {flanks} "
+                    f"once the flank lets go, taken as settled at the rest, {flanks}. Exact while a flank pushes; "
+                    "after it lets go at a speed v the body runs ahead of the real one by up to about D |v| / K, "
+                    f"which matters when that is not small against {play:.6g} {unit} "
                     f"(ENG-015){where}"
                 )
             else:
