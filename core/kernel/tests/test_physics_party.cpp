@@ -752,3 +752,213 @@ TEST_CASE("Physics party model change requests: A list stays published but appli
     CHECK(run.listed ==
           std::vector<std::string>{"2 spring_offset spring 3 value 0.25", "5 spring_offset spring 3 value 0.5"});
 }
+
+// ===== Solver health (KER-016) =======================================================================================
+namespace {
+
+struct HealthRun {
+    RunReport report;
+    std::vector<std::int64_t> row_ticks;
+    std::vector<std::int64_t> row_steps;
+    std::int64_t steps_taken = 0;
+};
+
+// Physics at 500 Hz under a 1 kHz party (base 1 kHz, one row per two ticks). The health turns to `failed` at tick 5,
+// between the physics steps at ticks 4 and 6: steps 1 to 3 (rows at ticks 2, 4 and 6) are healthy, step 4 is not.
+HealthRun run_health(const PhysicsHealth& failed, const DriftThresholds& drift) {
+    auto shared = std::make_shared<CountingAdapter::Shared>();
+    RunConfig config;
+    config.physics_rate = Rate(500);
+    PhysicsPartyConfig party_config;
+    party_config.rate = Rate(500);
+    party_config.inputs = {};
+    party_config.drift = drift;
+    CoSimKernel kernel{config};
+    kernel.register_party(std::make_unique<PhysicsParty>(std::make_unique<CountingAdapter>(shared), party_config));
+    std::vector<std::string> log;
+    auto fast = std::make_unique<ScriptedParty>("fast", Rate(1000), log);
+    fast->on_step = [shared, failed](SimTime t, Duration, const ScriptedParty::Inputs&) {
+        if (t == SimTime(5)) {
+            shared->health = failed;
+        }
+    };
+    kernel.register_party(std::move(fast));
+    InMemoryRecorderSink sink;
+    HealthRun result;
+    result.report = kernel.run(EndCondition{Seconds(20, 1000), {}}, sink);
+    for (const TickRecord& row : sink.rows()) {
+        result.row_ticks.push_back(row.time.count());
+        result.row_steps.push_back(row.physics.steps);
+    }
+    result.steps_taken = static_cast<std::int64_t>(shared->received.size());
+    return result;
+}
+
+}  // namespace
+
+TEST_CASE("A solver failure or drift found mid-run is a run error and its step is in no recorded row", "[KER-016]") {
+    DriftThresholds drift;
+    drift.translational_m = 1e-6;
+    drift.rotational_rad = 4e-6;
+    PhysicsHealth failed;
+    std::string expected;
+    SECTION("the solver did not converge") {
+        failed.converged = false;
+        failed.iterations = 37;
+        expected = "solver did not converge after 37 iterations";
+    }
+    SECTION("the drift is one rounding step above the larger threshold") {
+        failed.max_constraint_drift = drift.rotational_rad * (1.0 + std::numeric_limits<double>::epsilon());
+        REQUIRE(failed.max_constraint_drift > drift.rotational_rad);
+        expected = "constraint drift";
+    }
+    SECTION("the drift is infinite") {
+        failed.max_constraint_drift = std::numeric_limits<double>::infinity();
+        expected = "constraint drift inf";
+    }
+    const HealthRun run = run_health(failed, drift);
+    REQUIRE(run.report.outcome == RunOutcome::run_error);
+    CHECK(run.report.end_reason == EndReason::run_error);
+    const PartyFault fault = run.report.fault.value_or(PartyFault("none", SimTime(-1), ""));
+    CHECK(fault.party() == "physics");
+    CHECK(fault.time() == SimTime(6));
+    CHECK(run.report.end_time == SimTime(6));
+    CHECK(fault.cause().find(expected) != std::string::npos);
+    CHECK(run.steps_taken == 4);
+    CHECK(run.row_ticks == std::vector<std::int64_t>{2, 4, 6});
+    CHECK(run.row_steps == std::vector<std::int64_t>{1, 2, 3});
+}
+
+TEST_CASE("A drift at the larger threshold is not a run error", "[KER-016]") {
+    DriftThresholds drift;
+    drift.translational_m = 1e-6;
+    drift.rotational_rad = 4e-6;
+    PhysicsHealth held;
+    held.max_constraint_drift = drift.rotational_rad;
+    const HealthRun run = run_health(held, drift);
+    CHECK(run.report.outcome == RunOutcome::end_condition_met);
+    CHECK(run.steps_taken == 10);
+    CHECK(run.row_steps == std::vector<std::int64_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
+}
+
+// Not met: the party's `drift > limit` is false for a NaN, so a step whose drift is not a number is recorded and the
+// run goes on (the native engine refuses a non-finite drift itself; another adapter's reaches the rows).
+TEST_CASE("A drift that is not a number is a run error", "[KER-016][!shouldfail]") {
+    PhysicsHealth failed;
+    failed.max_constraint_drift = std::numeric_limits<double>::quiet_NaN();
+    const HealthRun run = run_health(failed, DriftThresholds{});
+    CHECK(run.report.outcome == RunOutcome::run_error);
+}
+
+// ===== Delivery at sync points (KER-023) =============================================================================
+namespace {
+
+struct SyncGrid {
+    Rate physics;
+    Rate fast;
+    // Base ticks per physics step: the sync points are its multiples.
+    std::int64_t period;
+};
+
+// The adapter calls of a physics-owned schedule on `grid`, as "operation @completed steps".
+std::vector<std::string> delivered_calls(const SyncGrid& grid, const std::function<void(PhysicsParty&)>& schedule) {
+    auto shared = std::make_shared<CountingAdapter::Shared>();
+    RunConfig config;
+    config.physics_rate = grid.physics;
+    PhysicsPartyConfig party_config;
+    party_config.rate = grid.physics;
+    party_config.inputs = {};
+    auto party = std::make_unique<PhysicsParty>(std::make_unique<CountingAdapter>(shared), party_config);
+    schedule(*party);
+    CoSimKernel kernel{config};
+    kernel.register_party(std::move(party));
+    std::vector<std::string> log;
+    kernel.register_party(std::make_unique<ScriptedParty>("fast", grid.fast, log));
+    InMemoryRecorderSink sink;
+    const RunReport report = kernel.run(EndCondition{Seconds(20, 1000), {}}, sink);
+    REQUIRE(report.outcome == RunOutcome::end_condition_met);
+    REQUIRE(grid.period == period_in_ticks(grid.physics, report.base_rate).count());
+    return shared->calls;
+}
+
+}  // namespace
+
+TEST_CASE("A fault scheduled just before, on and just after a sync point acts at the first step at or after it",
+          "[KER-023]") {
+    // Equal rates: every base tick is a sync point. Unequal: physics at 500 Hz under a 3 kHz party, one step per 6
+    // ticks, so ticks 11, 12 and 13 stand just before, on and just after the sync point at tick 12 (step 2).
+    const SyncGrid equal{Rate(1000), Rate(1000), 1};
+    const SyncGrid unequal{Rate(500), Rate(3000), 6};
+    struct Case {
+        SyncGrid grid;
+        std::int64_t at;
+        std::int64_t step;
+    };
+    const std::vector<Case> cases{{equal, 0, 0},     {equal, 11, 11},   {equal, 12, 12},   {equal, 13, 13},
+                                  {unequal, 0, 0},   {unequal, 1, 1},   {unequal, 11, 2},  {unequal, 12, 2},
+                                  {unequal, 13, 3},  {unequal, 17, 3},  {unequal, 18, 3}};
+    for (const Case& c : cases) {
+        CAPTURE(c.grid.period, c.at);
+        const std::vector<std::string> calls = delivered_calls(c.grid, [&c](PhysicsParty& party) {
+            party.schedule_payload_change(0, SimTime(c.at), PayloadMass{2.0});
+        });
+        CHECK(calls == std::vector<std::string>{"mass 0 2.000000 @" + std::to_string(c.step)});
+        const std::vector<std::string> window = delivered_calls(c.grid, [&c](PhysicsParty& party) {
+            party.schedule_slip(0, SimTime(c.at), SimTime(c.at + c.grid.period), 0.5);
+        });
+        CHECK(window == std::vector<std::string>{"slip 0 0.500000 @" + std::to_string(c.step),
+                                                 "slip 0 0.000000 @" + std::to_string(c.step + 1)});
+    }
+}
+
+// ===== What a controller-role party can read (KER-020) ===============================================================
+namespace {
+
+// Names one variable in consumed() and reads another through the reader the kernel hands it.
+class PeekingController final : public Party {
+public:
+    explicit PeekingController(std::string peeked) : peeked_(std::move(peeked)) {}
+
+    [[nodiscard]] std::string_view name() const override { return "controller"; }
+    [[nodiscard]] Rate nominal_rate() const override { return Rate(1000); }
+    [[nodiscard]] PartyRole role() const override { return PartyRole::controller; }
+    [[nodiscard]] std::span<const std::string> published() const override { return {}; }
+    [[nodiscard]] std::span<const std::string> consumed() const override { return consumed_; }
+    void start(const Rate& /*base_rate*/) override {}
+    void read_inputs(const CouplingReader& inputs) override { static_cast<void>(inputs.value(peeked_)); }
+    void step(SimTime /*t*/, Duration /*dt*/) override {}
+    void on_fault(const PartyFault& /*fault*/) noexcept override {}
+
+private:
+    std::string peeked_;
+    std::vector<std::string> consumed_{"signals.pin_inputs"};
+};
+
+RunReport run_peek(const std::string& peeked) {
+    auto shared = std::make_shared<CountingAdapter::Shared>();
+    CoSimKernel kernel{RunConfig{}};
+    PhysicsPartyConfig config;
+    config.inputs = {};
+    kernel.register_party(std::make_unique<PhysicsParty>(std::make_unique<CountingAdapter>(shared), config));
+    std::vector<std::string> log;
+    auto layer = std::make_unique<ScriptedParty>("signals", Rate(1000), log);
+    layer->consumed_names = {"physics.outputs"};
+    layer->published_names = {"signals.pin_inputs"};
+    layer->on_write = [](SimTime t, CouplingWriter& out) { out.set("signals.pin_inputs", CouplingValue{t.count()}); };
+    kernel.register_party(std::move(layer));
+    kernel.register_party(std::make_unique<PeekingController>(peeked));
+    InMemoryRecorderSink sink;
+    return kernel.run(EndCondition{Seconds(3, 1000), {}}, sink);
+}
+
+}  // namespace
+
+TEST_CASE("A controller party reading physics outputs it did not declare ends the run", "[KER-020]") {
+    REQUIRE(run_peek("signals.pin_inputs").outcome == RunOutcome::end_condition_met);
+    const RunReport report = run_peek("physics.outputs");
+    REQUIRE(report.outcome == RunOutcome::run_error);
+    const PartyFault fault = report.fault.value_or(PartyFault("none", SimTime(-1), ""));
+    CHECK(fault.party() == "controller");
+    CHECK(fault.time() == SimTime(0));
+    CHECK(fault.cause().find("physics.outputs") != std::string::npos);
+}
