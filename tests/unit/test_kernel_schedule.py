@@ -73,19 +73,32 @@ class Listener(core.Party):  # type: ignore[misc]
         return None
 
 
-def deliver(commands: list[tuple[int, str]], press: tuple[int, int], runner_hz: int, finest_hz: int) -> Seen:
-    """20 ms of a kernel holding the runner party at `runner_hz` and a listener at `finest_hz`; ticks are base ticks,
-    1 / `finest_hz` each."""
+def run(
+    commands: list[tuple[int, str]],
+    presses: list[tuple[int, int]],
+    runner_hz: int,
+    finest_hz: int,
+    configured_hz: int | None = None,
+) -> tuple[Any, Seen]:
+    """20 ms of a kernel holding the runner party at `runner_hz`, or at `configured_hz` where the run configuration
+    gives it another rate, and a listener at `finest_hz`; ticks are base ticks, 1 / `finest_hz` each."""
     state = RunnerState(externals={PRESSED: 1.0})
     state.commands = [(tick, core.OperatorMessage(name, [])) for tick, name in commands]
-    state.presses = [("estop", *press)]
+    state.presses = [("estop", *press) for press in presses]
     config = core.RunConfig()
     config.physics_rate = core.Rate(runner_hz)
+    if configured_hz is not None:
+        config.party_rates = {"runner": core.Rate(configured_hz)}
     kernel = core.make_kernel(config)
     seen = Seen()
     kernel.register_party(RunnerParty(state, core.Rate(runner_hz)))
     kernel.register_party(Listener(seen, core.Rate(finest_hz)))
-    report = kernel.run(core.EndCondition(core.Seconds(20, 1000)), core.InMemoryRecorderSink())
+    return kernel.run(core.EndCondition(core.Seconds(20, 1000)), core.InMemoryRecorderSink()), seen
+
+
+def deliver(commands: list[tuple[int, str]], press: tuple[int, int], runner_hz: int, finest_hz: int) -> Seen:
+    """What the listener saw of a run that went to its end."""
+    report, seen = run(commands, [press], runner_hz, finest_hz)
     assert report.outcome == core.RunOutcome.end_condition_met, report.fault
     assert seen.steps == list(range(finest_hz // 50))
     return seen
@@ -116,19 +129,58 @@ def test_ker_023_commands_due_at_one_step_arrive_together_in_their_order() -> No
     assert seen.commands == [(12, "first"), (12, "second"), (18, "third")]
 
 
+def refusal(press: tuple[int, int], period: int) -> str:
+    return (
+        f"KernelConfigError: E-stop press window [{press[0]}, {press[1]}) on 'estop' holds none of the runner party's "
+        f"steps, one every {period} ticks (KER-023)"
+    )
+
+
 @pytest.mark.req("KER-023")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "KER-023 not met: an E-stop press window that holds none of the runner party's steps is dropped without a "
-        "word, where the physics and controller parties refuse such a window at start (brief M7-V3; core_wiring.py is "
-        "not this brief's to change)"
-    ),
-)
-def test_ker_023_a_press_between_two_steps_is_refused_or_delivered() -> None:
-    """Ticks 13 to 16 lie between the runner's steps at 12 and 18."""
-    try:
-        seen = deliver([], (13, 17), 500, 3000)
-    except (AssertionError, core.KernelConfigError):
-        return
-    assert seen.pressed != []
+@pytest.mark.parametrize("press", [(1, 6), (13, 17), (13, 18), (17, 18), (13, 14)])
+def test_ker_023_a_press_holding_none_of_the_runners_steps_is_refused_before_t_0(press: tuple[int, int]) -> None:
+    """The runner steps at 0, 6, 12 and 18: no party takes a step, no command is delivered."""
+    report, seen = run([(0, "home")], [press], 500, 3000)
+    assert report.outcome == core.RunOutcome.run_error
+    assert report.end_reason == core.EndReason.run_error
+    assert report.fault.party == "runner"
+    assert report.fault.time.count() == 0
+    assert report.fault.cause == refusal(press, 6)
+    assert seen == Seen()
+
+
+@pytest.mark.req("KER-023")
+@pytest.mark.parametrize(("press", "delivered"), [((0, 1), 0), ((1, 7), 6), ((12, 13), 12), ((13, 19), 18)])
+def test_ker_023_a_press_holding_one_step_is_delivered_for_one_period(press: tuple[int, int], delivered: int) -> None:
+    seen = deliver([], press, 500, 3000)
+    assert seen.pressed == list(range(delivered, delivered + 6))
+
+
+@pytest.mark.req("KER-023")
+def test_ker_023_one_refused_press_among_others_is_named() -> None:
+    report, seen = run([], [(0, 6), (13, 17), (18, 24)], 500, 3000)
+    assert report.fault.cause == refusal((13, 17), 6)
+    assert seen == Seen()
+
+
+@pytest.mark.req("KER-023")
+@pytest.mark.parametrize("scheduled", [0, 11, 12, 13])
+def test_ker_023_at_equal_rates_a_press_of_one_tick_is_delivered(scheduled: int) -> None:
+    """As every shipped design runs: a window holds a step wherever it lies."""
+    assert deliver([], (scheduled, scheduled + 1), 1000, 1000).pressed == [scheduled]
+
+
+@pytest.mark.req("KER-023")
+def test_ker_023_a_runner_rate_the_windows_were_not_checked_at_is_a_fault() -> None:
+    """The press at 6 holds a step of the nominal 500 Hz, and none of the 250 Hz the configuration gives the runner."""
+    report, seen = run([], [(6, 7)], 500, 3000, configured_hz=250)
+    assert report.outcome == core.RunOutcome.run_error
+    assert report.fault.party == "runner"
+    assert report.fault.time.count() == 0
+    assert report.fault.cause == (
+        "KernelConfigError: the runner party steps every 12 ticks, but its E-stop press windows were checked at its "
+        "nominal rate (6 ticks)"
+    )
+    assert seen.pressed == []
+    without, _ = run([(6, "home")], [], 500, 3000, configured_hz=250)
+    assert without.outcome == core.RunOutcome.end_condition_met

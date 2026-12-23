@@ -794,6 +794,19 @@ HealthRun run_health(const PhysicsHealth& failed, const DriftThresholds& drift) 
     return result;
 }
 
+void check_ended_at_step_four(const HealthRun& run, const std::string& cause) {
+    REQUIRE(run.report.outcome == RunOutcome::run_error);
+    CHECK(run.report.end_reason == EndReason::run_error);
+    const PartyFault fault = run.report.fault.value_or(PartyFault("none", SimTime(-1), ""));
+    CHECK(fault.party() == "physics");
+    CHECK(fault.time() == SimTime(6));
+    CHECK(run.report.end_time == SimTime(6));
+    CHECK(fault.cause().find(cause) != std::string::npos);
+    CHECK(run.steps_taken == 4);
+    CHECK(run.row_ticks == std::vector<std::int64_t>{2, 4, 6});
+    CHECK(run.row_steps == std::vector<std::int64_t>{1, 2, 3});
+}
+
 }  // namespace
 
 TEST_CASE("A solver failure or drift found mid-run is a run error and its step is in no recorded row", "[KER-016]") {
@@ -810,23 +823,10 @@ TEST_CASE("A solver failure or drift found mid-run is a run error and its step i
     SECTION("the drift is one rounding step above the larger threshold") {
         failed.max_constraint_drift = drift.rotational_rad * (1.0 + std::numeric_limits<double>::epsilon());
         REQUIRE(failed.max_constraint_drift > drift.rotational_rad);
-        expected = "constraint drift";
-    }
-    SECTION("the drift is infinite") {
-        failed.max_constraint_drift = std::numeric_limits<double>::infinity();
-        expected = "constraint drift inf";
+        expected = "exceeds the threshold";
     }
     const HealthRun run = run_health(failed, drift);
-    REQUIRE(run.report.outcome == RunOutcome::run_error);
-    CHECK(run.report.end_reason == EndReason::run_error);
-    const PartyFault fault = run.report.fault.value_or(PartyFault("none", SimTime(-1), ""));
-    CHECK(fault.party() == "physics");
-    CHECK(fault.time() == SimTime(6));
-    CHECK(run.report.end_time == SimTime(6));
-    CHECK(fault.cause().find(expected) != std::string::npos);
-    CHECK(run.steps_taken == 4);
-    CHECK(run.row_ticks == std::vector<std::int64_t>{2, 4, 6});
-    CHECK(run.row_steps == std::vector<std::int64_t>{1, 2, 3});
+    check_ended_at_step_four(run, expected);
 }
 
 TEST_CASE("A drift at the larger threshold is not a run error", "[KER-016]") {
@@ -841,13 +841,21 @@ TEST_CASE("A drift at the larger threshold is not a run error", "[KER-016]") {
     CHECK(run.row_steps == std::vector<std::int64_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10});
 }
 
-// Not met: the party's `drift > limit` is false for a NaN, so a step whose drift is not a number is recorded and the
-// run goes on (the native engine refuses a non-finite drift itself; another adapter's reaches the rows).
-TEST_CASE("A drift that is not a number is a run error", "[KER-016][!shouldfail]") {
+TEST_CASE("A drift that is not a finite number is a run error that says so", "[KER-016]") {
     PhysicsHealth failed;
-    failed.max_constraint_drift = std::numeric_limits<double>::quiet_NaN();
+    SECTION("not a number") {
+        failed.max_constraint_drift = std::numeric_limits<double>::quiet_NaN();
+    }
+    SECTION("infinite") {
+        failed.max_constraint_drift = std::numeric_limits<double>::infinity();
+    }
+    SECTION("negative and infinite") {
+        failed.max_constraint_drift = -std::numeric_limits<double>::infinity();
+    }
     const HealthRun run = run_health(failed, DriftThresholds{});
-    CHECK(run.report.outcome == RunOutcome::run_error);
+    check_ended_at_step_four(run, "constraint drift is not a finite number (KER-016)");
+    const PartyFault fault = run.report.fault.value_or(PartyFault("none", SimTime(-1), ""));
+    CHECK(fault.cause().find("threshold") == std::string::npos);
 }
 
 // ===== Delivery at sync points (KER-023) =============================================================================

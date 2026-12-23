@@ -256,6 +256,9 @@ void PhysicsParty::step(SimTime t, Duration dt) {
         throw AdapterError(health.steps, "solver did not converge after " + std::to_string(health.iterations) +
                                              " iterations (KER-016)");
     }
+    if (!std::isfinite(health.max_constraint_drift)) {
+        throw AdapterError(health.steps, "constraint drift is not a finite number (KER-016)");
+    }
     const double limit = std::max(config_.drift.translational_m, config_.drift.rotational_rad);
     if (health.max_constraint_drift > limit) {
         throw AdapterError(health.steps, "constraint drift " + std::to_string(health.max_constraint_drift) +

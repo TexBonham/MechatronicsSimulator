@@ -49,6 +49,13 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,
   `remove_one_face`) and `ExactImporter`, a stand-in with exact values and no OCP
 
+## Firmware builds (`unit/firmware_support.py`)
+
+`copy_tree(directory)` (the firmware tree with the board interface beside it, to build from or break), `configure` /
+`configured` (a preset into an output folder), `build(out, target)`, `compile_lines(tree, out)` -> `CompileLine`s,
+`application_sources`, `require_cross_compiler()` (with marker `renode`). Users: `unit/test_firmware_language.py`,
+`unit/test_firmware_presets.py`, `invariant/test_firmware_boundary.py`.
+
 ## Stub conventions
 
 - Python: `req` plus strict xfail; body `raise NotImplementedError`.

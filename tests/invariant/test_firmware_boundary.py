@@ -43,9 +43,10 @@ FREESTANDING = frozenset(
         "stdnoreturn.h",
     }
 )
-SPLICE = re.compile(r"\\[ \t]*\r?\n")
-COMMENT_OR_LITERAL = re.compile(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', re.DOTALL)
-DIRECTIVE = re.compile(r"^\s*(?:#|%:|\?\?=)\s*(include|include_next|import|embed)\b[ \t]*(.*?)\s*$", re.MULTILINE)
+SPLICE = re.compile(r"\\[^\S\n]*\n")
+# A quote left open ends with its line.
+COMMENT_OR_LITERAL = re.compile(r""""(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|/\*.*?\*/|//[^\n]*""", re.DOTALL)
+DIRECTIVE = re.compile(r"^\s*(?:#|%:|\?\?=)[^\S\n]*(include|include_next|import|embed)\b[ \t]*(.*?)\s*$", re.MULTILINE)
 
 
 def includes(text: str) -> list[str]:
@@ -53,7 +54,7 @@ def includes(text: str) -> list[str]:
     `#include_next`, `#import`): translation phases 2 and 3 first, so a splice or a comment hides none."""
 
     def drop(match: re.Match[str]) -> str:
-        if match.group(0).startswith('"'):
+        if match.group(0)[0] in "\"'":
             return match.group(0)
         return " "
 
@@ -79,7 +80,7 @@ def foreign_includes(app_root: Path) -> list[str]:
         where = path.relative_to(app_root).as_posix()
         if path.name == BOARD_HEADER.name:
             problems.append(f"{where}: shadows the board interface header")
-        for operand in includes(path.read_text(encoding="utf-8")):
+        for operand in includes(path.read_text(encoding="utf-8-sig")):
             name = operand[1:-1]
             if name == BOARD_HEADER.name or name in FREESTANDING:
                 continue
@@ -132,14 +133,30 @@ FOREIGN = {
     "absolute path": '#include "/usr/include/stdio.h"',
     "macro operand": "#define HEADER <stdio.h>\n#include HEADER",
 }
-# Forms C reads as an include that the text match of include_check.cmake passes over.
+# Forms C reads as an include and a match on the raw text of one line passes over.
 HIDDEN = {
     "comment before the directive": "/* first */ #include <stdio.h>",
     "comment inside the directive": "#/**/include <stdio.h>",
+    "comment over two lines inside the directive": "# /* first\n */ include <stdio.h>",
+    "end of a comment over two lines before it": "/* first\n */ #include <stdio.h>",
     "digraph": "%:include <stdio.h>",
     "spliced line": "#inc\\\nlude <stdio.h>",
     "open bracket in a comment above it": "/* the half-open range [0, 5) */\n#include <stdio.h>",
+    "comment opener in a string above it": 'static const char opener[] = "/*";\n#include <stdio.h>',
+    "comment opener after a quote left open above it": "#if 0\ndon't /*\n#endif\n#include <stdio.h>",
+    "NUL byte in a comment above it": "/* \0 */\n#include <stdio.h>",
+    "byte order mark before it": "\ufeff#include <stdio.h>",
     "through an application file that is neither .c nor .h": '#include "table.inc"',
+}
+# Text that holds an include for a match on the raw text and none for C.
+LOOKALIKES = {
+    "in a comment over two lines": "/* #include <stdio.h>\n#include <stdlib.h> */",
+    "in a line comment": "// #include <stdio.h>",
+    "in a comment after an allowed include": "#include <stdint.h> /*\n#include <stdio.h> */",
+    "in a string": 'const char *const lookalike = "#include <stdio.h>";',
+    "at the head of a spliced string line": 'const char *const lookalike = "\\\n#include <stdio.h>";',
+    "in a comment that holds a quote": "/* a quote \" and don't\n#include <stdio.h>\n*/",
+    "allowed include after a comment opener in a string": 'const char *const opener = "/*";\n#include <stdint.h> // */',
 }
 
 
@@ -178,6 +195,12 @@ def test_fw_005_a_foreign_include_is_found_in_every_form(broken: tuple[Path, Pat
 
 
 @pytest.mark.req("FW-005")
+@pytest.mark.parametrize("broken", _forms(LOOKALIKES), indirect=True)
+def test_fw_005_text_that_is_no_include_is_not_found(broken: tuple[Path, Path]) -> None:
+    assert foreign_includes(broken[0] / "app") == []
+
+
+@pytest.mark.req("FW-005")
 def test_fw_005_what_is_no_include_is_not_found(tmp_path: Path) -> None:
     app = tmp_path / "app"
     (app / "arm").mkdir(parents=True)
@@ -195,28 +218,29 @@ def test_fw_005_what_is_no_include_is_not_found(tmp_path: Path) -> None:
 
 # ===== FW-006: the host build refuses it ================================
 CHECK_FAILED = "firmware_include_check failed (invariant 8)"
-NOT_MET = (
-    "FW-006 not met: include_check.cmake matches the raw text line by line, so the host build accepts an include in "
-    "this form (brief M7-V3; the check is not this brief's to change)"
-)
 
 
 @pytest.mark.req("FW-006")
-@pytest.mark.parametrize("broken", _forms(FOREIGN), indirect=True)
+@pytest.mark.parametrize("broken", _forms(FOREIGN, HIDDEN), indirect=True)
 def test_fw_006_the_host_build_fails_on_a_foreign_include(broken: tuple[Path, Path]) -> None:
-    result = build(broken[1])
+    """In every form C reads, with the file and the include named."""
+    tree, out = broken
+    problems = foreign_includes(tree / "app")
+    assert len(problems) == 1
+    where, operand = problems[0].split(": ", 1)
+    result = build(out)
     assert result.returncode != 0
     assert CHECK_FAILED in result.stdout, result.stdout
-    assert "main_tick.c" in result.stdout
+    named = rf"{re.escape(where)}:\d+: rejected include (?:form ')?{re.escape(operand)}"
+    assert re.search(named, result.stdout) is not None, result.stdout
 
 
 @pytest.mark.req("FW-006")
-@pytest.mark.xfail(strict=True, reason=NOT_MET)
-@pytest.mark.parametrize("broken", _forms(HIDDEN), indirect=True)
-def test_fw_006_the_host_build_fails_on_a_hidden_foreign_include(broken: tuple[Path, Path]) -> None:
-    result = build(broken[1])
-    assert result.returncode != 0
-    assert CHECK_FAILED in result.stdout, result.stdout
+@pytest.mark.parametrize("broken", _forms(LOOKALIKES), indirect=True)
+def test_fw_006_the_host_build_accepts_text_that_is_no_include(broken: tuple[Path, Path]) -> None:
+    result = build(broken[1], "firmware_include_check")
+    assert result.returncode == 0, result.stdout
+    assert "files clean" in result.stdout
 
 
 @pytest.mark.req("FW-006")
