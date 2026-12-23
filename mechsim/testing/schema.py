@@ -167,8 +167,11 @@ def parse_any_quantity(text: Any) -> Quantity:
 
 def si_unit(text: str) -> str:
     """The SI base unit of a quantity's text, abbreviated as pint writes it ("kg * m ** 2 / s"); empty when the
-    quantity is a plain number."""
-    return format(read_quantity(text).to_base_units().units, "~")
+    quantity is a plain number. A frequency's is Hz: pint's 1/s is no frequency in a file (INV-003)."""
+    quantity = read_quantity(text)
+    if dimension_problem(quantity, FREQUENCY) is None:
+        return "Hz"
+    return format(quantity.to_base_units().units, "~")
 
 
 def _amount(value: Any) -> Any:

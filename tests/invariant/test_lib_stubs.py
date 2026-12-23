@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -99,9 +99,19 @@ def _bindings(tree: ast.Module) -> dict[str, ast.AST]:
     return names
 
 
+def _outside_value_reads(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of `node` but for the arguments of `value(<part>, <parameter>)`: a test that copies a part's number
+    into what it runs has not built the part."""
+    yield node
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == "value":
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _outside_value_reads(child)
+
+
 def strings_used(path: Path, name: str, seen: set[tuple[Path, str]]) -> set[str]:
     """Every string the module-level `name` of `path` holds, itself or through the module-level names it uses, across
-    the test support modules it imports."""
+    the test support modules it imports; none that only a read of a part's value takes."""
     if (path, name) in seen or not path.is_file():
         return set()
     seen.add((path, name))
@@ -113,7 +123,7 @@ def strings_used(path: Path, name: str, seen: set[tuple[Path, str]]) -> set[str]
     if bound is None:
         return set()
     used: set[str] = set()
-    for node in ast.walk(bound):
+    for node in _outside_value_reads(bound):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             used.add(node.value)
         if isinstance(node, ast.Name):
@@ -243,8 +253,9 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
 
 # The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"), exactly: a type added to
 # the catalog without one, one whose citing test goes, and an entry that has one by now each fail. `end_effector` and
-# `hook` have only an expected failure: a run reads nothing of either (test_shipped_load_types.py).
-OWED_A_REFERENCE_TEST = {"end_effector", "hook"}
+# `hook` have only an expected failure: a run reads nothing of either (test_shipped_load_types.py). A case states its
+# payload's mass itself, so no run reads a `payload` part either; the test there holds the case payload's physics.
+OWED_A_REFERENCE_TEST = {"end_effector", "hook", "payload"}
 
 
 def without_a_reference_test() -> list[str]:
@@ -275,6 +286,17 @@ def test_an_expected_failure_is_not_a_types_reference_test(tmp_path: Path, mark:
     module.write_text(mark + citing, encoding="utf-8")
     (test,) = python_references(module)
     assert (test.types, test.expected_failure) == ({"hook"}, expected)
+
+
+@pytest.mark.req("LIB-021")
+def test_a_part_whose_number_is_only_copied_is_not_built(tmp_path: Path) -> None:
+    module = tmp_path / "test_x.py"
+    citing = '@pytest.mark.req("LIB-021")\ndef test_y() -> None:\n    """LIB-021: `payload`."""\n    '
+    for body, built in (('run(value(PART, "mass"))', False), ('run(f"{value(PART, 1)}", PART)', True)):
+        module.write_text(f'PART = "payload_2kg_generic"\n{citing}{body}\n', encoding="utf-8")
+        (test,) = python_references(module)
+        assert ("payload_2kg_generic" in test.builds) == built
+        assert ("test_x.py: test_y: builds no payload" in problems(test, set(), "test_x.py")) != built
 
 
 @pytest.mark.req("LIB-021")

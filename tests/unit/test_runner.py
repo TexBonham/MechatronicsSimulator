@@ -13,10 +13,11 @@ import pytest
 
 from mechsim.builder import build
 from mechsim.design import schema as design_schema
-from mechsim.design.schema import shipped_materials, yaml_loader
+from mechsim.design.schema import load_design, shipped_materials, yaml_loader
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
+from mechsim.testing import runner as runner_module
 from mechsim.testing.baseline import load_baseline
 from mechsim.testing.driver import MESSAGE_KIND, IntegrityResults, RecordedEvent
 from mechsim.testing.runner import (
@@ -43,6 +44,7 @@ from mechsim.testing.runner import (
     variation_seed,
 )
 from mechsim.testing.schema import Case, SuiteFile
+from mechsim.units import parse_quantity
 from tests.unit.test_runner_fakes import (
     MACHINE_CASE,
     FakeArchiver,
@@ -803,7 +805,7 @@ def test_signal_faults_reach_the_driver_with_their_windows(tmp_path: Path) -> No
     # 1 kHz base tick: a window [start, start + duration) of 0.1 s + 0.2 s is ticks [100, 300).
     faults = """faults:
   - {kind: sensor_stuck, target: x_min_switch, start: 0.1 s, duration: 0.2 s}
-  - {kind: sensor_noisy, target: x_encoder, standard_deviation: 0.1 rad, start: 0.1 s, duration: 0.2 s}
+  - {kind: sensor_noisy, target: x_encoder, standard_deviation: 0.1 mm, start: 0.1 s, duration: 0.2 s}
   - {kind: sensor_dropped, target: y_encoder, start: 0.1 s, duration: 0.2 s}
   - {kind: sensor_forced, target: y_min_switch, level: high, start: 0.5 s, end: 0.75 s}
   - {kind: motor_stall, target: x_motor, available_torque: "0.25", start: 1 s, duration: 0.5 s}
@@ -1239,3 +1241,101 @@ def test_drawing_a_variation_needs_a_nominal_and_a_resolved_matching_spread() ->
     drawn = draw_variation(variations, 1, {"instance:m.inertia": "2 kg*m^2"})
     expected = 2.0 + float(np.random.default_rng(1).standard_normal())
     assert drawn == (("instance:m.inertia", f"{expected:.17g} kg * m ** 2"),)
+
+
+@pytest.mark.req("TST-026", "INV-003")
+@pytest.mark.parametrize(
+    ("nominal", "spread", "dimension", "unit"),
+    [
+        ("80 Hz", "1 Hz", "1 / [time]", "Hz"),
+        ("2 kHz", "10 Hz", "1 / [time]", "Hz"),
+        ("30 deg", "1 deg", "[angle]", "rad"),
+        ("60 rpm", "1 deg/s", "[angle] / [time]", "rad / s"),
+        ("20 percent", "0.01", "dimensionless", ""),
+        ("40 mm/turn", "1 mm/turn", "[length] / [angle]", "m / rad"),
+        ("0.2 N*m*s/rad", "0.01 N*m*s/rad", "[mass] * [length] ** 2 / [time] / [angle]", None),
+        ("20 degC", "1 K", "[temperature]", "K"),
+        ("20 degC", "1 delta_degC", "[temperature]", "K"),
+    ],
+)
+def test_a_drawn_value_is_read_back_as_the_quantity_it_varies(
+    nominal: str, spread: str, dimension: str, unit: str | None
+) -> None:
+    """The draw is written as text and read again by the field it varies, which takes a frequency in Hz only."""
+    variations = minimal_case(
+        variations={"count": 1, "parameters": [{"parameter": "${x}", "distribution": "normal", "spread": spread}]}
+    ).variations
+    assert variations is not None
+    ((_, text),) = draw_variation(variations, 1, {"${x}": nominal})
+    step = parse_quantity(spread.replace("delta_degC", "K"), dimension)
+    expected = parse_quantity(nominal, dimension) + step * float(np.random.default_rng(1).standard_normal())
+    assert parse_quantity(text, dimension) == pytest.approx(expected, rel=1e-15)
+    if unit is not None:
+        assert text.partition(" ")[2] == unit
+
+
+@pytest.mark.req("TST-026", "INV-003")
+@pytest.mark.parametrize("spread", ["1 degC", "0 degC", "2 degF"])
+def test_a_spread_given_as_a_temperature_is_refused(spread: str) -> None:
+    """1 degC is 274.15 K as a temperature and 1 K as a difference; a spread is a difference."""
+    variations = minimal_case(
+        variations={"count": 1, "parameters": [{"parameter": "${x}", "distribution": "normal", "spread": spread}]}
+    ).variations
+    assert variations is not None
+    with pytest.raises(RunnerError, match=f"spread '{spread}' is a temperature, not a difference of two; write it in"):
+        draw_variation(variations, 1, {"${x}": "20 degC"})
+
+
+@pytest.mark.req("TST-004", "INV-003")
+@pytest.mark.parametrize(
+    ("target", "deviation", "problem"),
+    [
+        ("x_encoder", "0.1 mm", None),
+        ("x_encoder", "0.5 deg", "is an angle; expected [length], the unit of what 'x_encoder' measures"),
+        ("x_encoder", "2 Hz", "is a frequency; expected [length], the unit of what 'x_encoder' measures"),
+        ("x_encoder", "1 kg", "has dimension [mass], expected [length], the unit of what 'x_encoder' measures"),
+        ("x_min_switch", "0.1 mm", None),
+        ("x_min_switch", "1 mrad", "is an angle; expected [length], the unit of what 'x_min_switch' measures"),
+    ],
+)
+def test_sensor_noise_states_the_unit_of_what_the_sensor_measures(
+    tmp_path: Path, target: str, deviation: str, problem: str | None
+) -> None:
+    faults = (
+        f"faults:\n  - {{kind: sensor_noisy, target: {target}, standard_deviation: {deviation}, start: 0.1 s, "
+        "duration: 0.2 s}\n"
+    )
+    driver = fake(reported={"state": "not_homed"})
+    result = run_case(_gantry_case(tmp_path, faults), _gantry_services(driver), dry=True)
+    if problem is None:
+        assert result.score.error == "dry run: configured, not run"
+        return
+    assert result.score.error is not None
+    assert result.score.error.endswith(f"faults[0].standard_deviation: '{deviation}' {problem}")
+
+
+@pytest.mark.req("TST-004", "INV-003")
+def test_noise_on_a_sensor_of_two_quantities_states_either() -> None:
+    """The gantry's motion sensor reads accelerations and rates, whose parts' noise is stated per root hertz; a
+    fault's one number acts on each in its own unit (sig.md, IMU model). The arm's shoulder encoder reads an angle."""
+    designs = Path(__file__).resolve().parents[2] / "designs"
+    gantry = load_design(designs / "gantry" / "design.yaml")
+    arm = load_design(designs / "arm" / "design.yaml")
+    imu = next(component.name for component in gantry.components if component.type == "serial_imu")
+    encoder = next(component.name for component in arm.components if component.type == "incremental_encoder")
+    for design, target, deviation, count in (
+        (gantry, imu, "0.1 m/s^2", 0),
+        (gantry, imu, "1 deg/s", 0),
+        (gantry, imu, "1 deg", 1),
+        (gantry, imu, "1 m", 1),
+        (arm, encoder, "1 mrad", 0),
+        (arm, encoder, "1 mm", 1),
+    ):
+        fault = {
+            "kind": "sensor_noisy",
+            "target": target,
+            "standard_deviation": deviation,
+            "start": "0 s",
+            "duration": "1 s",
+        }
+        assert len(runner_module._noise_problems(minimal_case(faults=[fault]), design, None)) == count

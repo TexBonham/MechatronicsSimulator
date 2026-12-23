@@ -1,4 +1,5 @@
-"""Reference tests of the shipped payload, end effector, hook, rope and fastener grade types (LIB-021, brief M7-V6).
+"""Reference tests of the shipped end effector, hook, rope and fastener grade types (LIB-021, brief M7-V6) and of a
+case's payload.
 
 Tolerances: `docs/spec/lib.md`, "Shipped type reference tolerances" (proposed, owner reviews). The loads run through a
 case on a small design, the way a user's do: a light arm on a joint to the world, 1 m up, gravity along -y, the case's
@@ -124,9 +125,9 @@ class Loaded:
 # ===== Payload ==============================================================
 
 
-@pytest.mark.req("LIB-031", "BLD-036", "LIB-021")
+@pytest.mark.req("LIB-031", "BLD-036")
 def test_the_payload_hangs_by_its_weight_and_swings_with_its_boxs_inertia(tmp_path: Path) -> None:
-    """LIB-021: `payload`."""
+    """The case's payload, not the shipped type's part, which no run reads: LIB-021 is still owed `payload`."""
     # At rest the payload's joint carries m g and the arm's mount (M + m) g, in the first row already: the pose is the
     # equilibrium and the payload is rigid on the arm, so a Newton-Euler recursion of a few products gives both.
     #

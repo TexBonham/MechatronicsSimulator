@@ -1312,10 +1312,10 @@ def _ropes(design: Design, registry: Registry, collector: Collector) -> list[dic
     noted and left to the case (the payload is placed at run time)."""
     out: list[dict[str, Any]] = []
     for rope in design.ropes:
-        values = registry.part(rope.part).values
-        element = structure.rope_element(rope, values)
+        part = registry.part(rope.part)
+        element = structure.rope_element(rope, part.values)
         if element is not None:
-            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
+            element.update(drag.rope_drag(rope, part, collector.notes, collector.failures))
         if element is None:
             collector.notes.append(
                 f"rope '{rope.name}': its to end is case payload '{rope.to_end.payload}'; not emitted until the case "
@@ -1331,10 +1331,10 @@ def payload_ropes(design: Design, registry: Registry, collector: Collector) -> t
     its drag failures and notes go to `collector` (BLD-042)."""
     out: list[Rope] = []
     for rope in design.ropes:
-        values = registry.part(rope.part).values
-        element = structure.payload_rope_element(rope, values)
+        part = registry.part(rope.part)
+        element = structure.payload_rope_element(rope, part.values)
         if element is not None:
-            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
+            element.update(drag.rope_drag(rope, part, collector.notes, collector.failures))
             out.append(Rope.model_validate(element))
     return tuple(out)
 

@@ -265,8 +265,17 @@ def test_bld_042_rope_segments_take_the_part_diameter() -> None:
     assert (bare.physics.ropes[0].drag_coefficient, bare.physics.ropes[0].diameter) == (None, None)
     failures: list[str] = []
     rope_entry = Rope.model_validate({"name": "r", "part": "p", "from": {"body": "a"}, "to": {"body": "b"}, "drag": {}})
-    assert drag_build.rope_drag(rope_entry, {}, [], failures) == {}
+    part = default_registry().part("rope_3mm_steel_generic")
+    without = part.model_copy(update={"values": {"breaking_tension": 1.0}})
+    assert drag_build.rope_drag(rope_entry, without, [], failures) == {}
     assert failures == ["rope 'r': drag needs the part's diameter (LIB-020) and part 'p' states none"]
+    failures.clear()
+    below = without.model_copy(update={"tier": "breaking", "unused": ["diameter"]})
+    assert drag_build.rope_drag(rope_entry, below, [], failures) == {}
+    assert failures == [
+        "rope 'r': drag needs the part's diameter (LIB-020), which part 'p' at tier 'breaking' states above its tier; "
+        "choose a part at the diameter's tier (LIB-006)"
+    ]
 
 
 @pytest.mark.req("BLD-042")

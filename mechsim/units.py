@@ -84,6 +84,11 @@ def si_value(quantity: Any) -> float:
     return float(quantity.to_base_units().magnitude)
 
 
+def has_offset(quantity: Any) -> bool:
+    """Its unit's zero is not SI's (degC, degF), so its value is a level and not a difference."""
+    return float(_registry.Quantity(0.0, quantity.units).to_base_units().magnitude) != 0.0
+
+
 def _unit_names(quantity: Any) -> set[str]:
     """The quantity's units by name, their prefixes left out."""
     return {_registry.parse_unit_name(name)[0][1] for name, _ in quantity.unit_items()}

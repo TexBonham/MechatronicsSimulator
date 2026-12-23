@@ -39,6 +39,7 @@ from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import Registry, RegistryError, default_registry
+from mechsim.library.schema import QuantityParameter
 from mechsim.schema_base import format_errors
 from mechsim.scoring.score import (
     CaseScore,
@@ -81,6 +82,7 @@ from mechsim.testing.schema import (
     Case,
     DesignRef,
     Quantity,
+    SensorNoisy,
     SuiteError,
     SuiteFile,
     Sweep,
@@ -90,7 +92,15 @@ from mechsim.testing.schema import (
     parse_any_quantity,
     si_unit,
 )
-from mechsim.units import UnitError, dimensions_equal, parse_quantity
+from mechsim.units import (
+    UnitError,
+    dimension_problem,
+    dimensionality,
+    dimensions_equal,
+    has_offset,
+    parse_quantity,
+    read_quantity,
+)
 
 DEFAULT_PHYSICS_STEP = 0.001
 SIGNIFICANT_DIGITS = 12
@@ -441,10 +451,41 @@ def prepare(
             if registry.has_type(component.type)
         ]
         errors.extend(slow_path_problems(case.signals.slow_path, registry, instances))
+    errors.extend(_noise_problems(case, design, registry))
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
     return Prepared(case_path, design_path, written, case, design, limits, tuple(sorted(given.items())))
+
+
+def _noise_problems(case: Case, design: Design, registry: Registry | None) -> list[str]:
+    """Each `sensor_noisy` fault whose standard deviation is in another unit than its sensor's reading (TST-004). The
+    unit is that of the type's own noise parameters, a density's (per root hertz) without the density; a type with no
+    such parameter is not checked."""
+    parts = {component.name: component.type for component in design.components}
+    errors: list[str] = []
+    for index, fault in enumerate(case.faults):
+        if not isinstance(fault, SensorNoisy) or not isinstance(fault.standard_deviation, Quantity):
+            continue
+        if registry is None:
+            registry = default_registry()
+        type_name = parts.get(fault.target)
+        if type_name is None or not registry.has_type(type_name):
+            continue
+        problems: list[str] = []
+        for parameter in registry.component_type(type_name).parameters:
+            if not isinstance(parameter, QuantityParameter) or not f"_{parameter.name}".endswith("_noise"):
+                continue
+            dimension = parameter.dimension
+            if dimensionality(dimension).get("[time]", 0) % 1 != 0:
+                dimension = f"{dimension} / [time] ** 0.5"
+            problems.append(dimension_problem(read_quantity(fault.standard_deviation.text), dimension) or "")
+        if len(problems) > 0 and "" not in problems:
+            errors.append(
+                f"faults[{index}].standard_deviation: {fault.standard_deviation.text!r} {', or '.join(problems)}, the "
+                f"unit of what '{fault.target}' measures"
+            )
+    return errors
 
 
 # ===== Timelines =======================================================
@@ -1023,6 +1064,11 @@ def draw_variation(variations: Variations, seed: int, nominals: Mapping[str, str
         nominal = _quantity_text(nominals[item.parameter], f"variation {item.parameter} nominal")
         if not isinstance(item.spread, Quantity):
             raise RunnerError(f"variation {item.parameter}: spread {item.spread} is unresolved")
+        if has_offset(read_quantity(item.spread.text)):
+            raise RunnerError(
+                f"variation {item.parameter}: spread {item.spread.text!r} is a temperature, not a difference of two; "
+                "write it in K or delta_degC"
+            )
         if not dimensions_equal(nominal.dimension, item.spread.dimension):
             raise RunnerError(
                 f"variation {item.parameter}: spread {item.spread.text!r} does not match nominal {nominal.text!r}"

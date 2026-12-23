@@ -43,7 +43,7 @@ commands:
 faults:
   - kind: sensor_noisy
     target: x_encoder
-    standard_deviation: 0.001 rad
+    standard_deviation: 0.001 m
     start: 0.05 s
     duration: 0.05 s
   - kind: estop_press

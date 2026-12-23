@@ -91,7 +91,7 @@ def fault(kind: str, **fields: Any) -> dict[str, Any]:
 
 VALID_FAULTS = {
     "sensor_stuck": fault("sensor_stuck", target="x_min_switch"),
-    "sensor_noisy": fault("sensor_noisy", target="x_encoder", standard_deviation="0.1 rad"),
+    "sensor_noisy": fault("sensor_noisy", target="x_encoder", standard_deviation="0.1 mm"),
     "sensor_dropped": fault("sensor_dropped", target="x_encoder"),
     "sensor_forced": fault("sensor_forced", target="x_min_switch", level="high"),
     "slip": fault("slip", target="x_belt", fraction="20 percent"),

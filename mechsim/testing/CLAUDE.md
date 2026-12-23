@@ -86,20 +86,20 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Signal layer | core_wiring.py | 1406 |
 | Event and operator wiring | core_wiring.py | 1623 |
 | Structural results | driver.py | 243 |
-| Timing | runner.py | 121 |
-| Loading and resolution | runner.py | 149 |
-| Timelines | runner.py | 450 |
-| Runs | runner.py | 618 |
-| Variations | runner.py | 998 |
-| Suites | runner.py | 1128 |
+| Timing | runner.py | 131 |
+| Loading and resolution | runner.py | 159 |
+| Timelines | runner.py | 491 |
+| Runs | runner.py | 659 |
+| Variations | runner.py | 1039 |
+| Suites | runner.py | 1174 |
 | Quantities of any dimension | schema.py | 124 |
-| Header | schema.py | 207 |
-| Initial state | schema.py | 381 |
-| Commands and faults | schema.py | 462 |
-| End condition | schema.py | 633 |
-| Pass criteria | schema.py | 665 |
-| Sweeps and variations | schema.py | 950 |
-| Test case | schema.py | 997 |
-| Cross-check against the design | schema.py | 1067 |
-| Suite file | schema.py | 1392 |
-| Files and schema | schema.py | 1468 |
+| Header | schema.py | 210 |
+| Initial state | schema.py | 384 |
+| Commands and faults | schema.py | 465 |
+| End condition | schema.py | 636 |
+| Pass criteria | schema.py | 668 |
+| Sweeps and variations | schema.py | 953 |
+| Test case | schema.py | 1000 |
+| Cross-check against the design | schema.py | 1070 |
+| Suite file | schema.py | 1395 |
+| Files and schema | schema.py | 1471 |

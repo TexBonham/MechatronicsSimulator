@@ -1080,10 +1080,11 @@ def _length_or_angle(value: Any) -> Any:
         return OpenValue(name, LENGTH_OR_ANGLE)
     if isinstance(value, str):
         quantity = read_quantity(value)
-        if dimension_problem(quantity, ANGLE) is None:
+        problem = dimension_problem(quantity, ANGLE)
+        if problem is None:
             return AngleValue(si_value(quantity))
         if quantity.unitless:
-            raise ValueError(f"quantity {value!r} has no unit; expected a length or an angle (rad, deg)")
+            raise ValueError(f"quantity {value!r} {problem.split(';')[0]}; expected a length or an angle (rad, deg)")
     try:
         return parse_quantity(value, "[length]")
     except ValueError as error:
