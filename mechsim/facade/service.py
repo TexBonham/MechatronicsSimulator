@@ -23,7 +23,7 @@ from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
 from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
-from mechsim.facade.files import WRITABLE_KINDS, confine, kind_of_text, other_design, validate_file
+from mechsim.facade.files import WRITABLE_KINDS, DesignLines, confine, kind_of_text, other_design, validate_file
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
 from mechsim.integrity.export import design_joints, load_case
@@ -594,8 +594,18 @@ class _NotedBuilder:
             raise
 
 
-# How the driver's error opens when the design's firmware is what does not build (`mechsim/testing/core_wiring.py`).
-FIRMWARE_FAILURES = ("firmware host build failed", "firmware load failed", "target firmware build failed")
+# How the driver's error opens when the design's firmware is what does not build or load (`mechsim/testing/
+# core_wiring.py`), for the host and for the chip. A score carries the error as text alone: the driver raises one type
+# for all it refuses. "emulated firmware load failed" is not one: no Renode on this computer reads the same.
+FIRMWARE_FAILURES = (
+    "firmware host build failed",
+    "firmware load failed",
+    "target firmware build failed",
+    "target firmware build made no image",
+)
+# What `mechsim.scoring.score.run_failed` puts before the error of a run that failed once started, where the emulated
+# target is built.
+RUN_FAILED = "run error: "
 
 
 def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -> str | None:
@@ -613,6 +623,8 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
     if design.version != case.design.version:
         return f"it is written against {case.design.name} {case.design.version}, the design is {design.version}"
     said = case.error or ""
+    if case.end_reason == "run_error":
+        said = said.removeprefix(RUN_FAILED)
     for failure in unbuilt:
         if said.startswith(failure):
             return "its design does not build: " + "; ".join(failure.removeprefix("build failed:").strip().splitlines())
@@ -754,6 +766,7 @@ class Facade:
         else:
             raise FacadeError("not_found", f"{path}: no such file or folder", "FAC-010", "path")
         results: list[FileValidation] = []
+        known = DesignLines()
         for file in files:
             other: str | None = None
             if design is not None:
@@ -761,7 +774,7 @@ class Facade:
             if other is not None:
                 results.append(FileValidation(path=str(file), kind="case", errors=[other]))
                 continue
-            kind, errors = validate_file(file, designs_root, self._services.runner)
+            kind, errors = validate_file(file, designs_root, self._services.runner, known=known)
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
         return ValidationResult(files=results)
 

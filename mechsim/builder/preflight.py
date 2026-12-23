@@ -120,7 +120,8 @@ class _Found:
 
 @dataclass(frozen=True)
 class _Drive:
-    """A transmission instance: the joints its mounts reach, and whether a mount is an open value."""
+    """A transmission instance: the joints its mounts reach, and whether its shaft's, or any mount's, is an open
+    value."""
 
     name: str
     form: str | None
@@ -128,6 +129,7 @@ class _Drive:
     driven: str | None
     shaft_mounts: tuple[str, ...]
     other_mounts: tuple[str, ...]
+    open_shaft: bool
     open: bool
 
 
@@ -183,9 +185,11 @@ class _View:
         mounts = {mount.name: mount.kind for mount in self.kinds[component.name].mechanical.mounts}
         shaft: str | None = None
         driven: str | None = None
+        open_shaft = False
         unset = False
         for binding in component.mechanical:
-            unset = unset or _is_open(binding.joint) or _is_open(binding.body)
+            open_shaft = open_shaft or _is_open(binding.joint)
+            unset = unset or open_shaft or _is_open(binding.body)
             if mounts.get(binding.mount) == "shaft" and isinstance(binding.joint, str):
                 shaft = binding.joint
             elif isinstance(binding.body, str):
@@ -197,6 +201,7 @@ class _View:
             driven,
             tuple(name for name, kind in mounts.items() if kind == "shaft"),
             tuple(name for name, kind in mounts.items() if kind != "shaft"),
+            open_shaft,
             unset,
         )
 
@@ -237,10 +242,10 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
         electrical = [name for name in view.components if view.category(name) in SIGNAL_CATEGORIES]
         electrical.sort(key=lambda name: view.built_in(name) != MOTOR)
         if len(electrical) > 0:
+            verb = _agree(len(electrical), "runs", "run")
             found.add(
-                f"firmware: missing, and {_some([view.label(name) for name in electrical])} run only with a "
-                "controller: add a 'firmware' block "
-                "with 'path', 'chip' and 'tick_rate'"
+                f"firmware: missing, and {_some([view.label(name) for name in electrical])} {verb} only with a "
+                "controller: add a 'firmware' block with 'path', 'chip' and 'tick_rate'"
             )
         return
     rate = firmware.tick_rate
@@ -273,47 +278,84 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
         )
 
 
-_COMMENT = re.compile(r'"(?:\\.|[^"\\])*"|#\[(=*)\[.*?\]\1\]|#[^\n]*', re.DOTALL)
-_SCAFFOLD = re.compile(r"function\s*\(\s*mechsim_fw_\w+.*?endfunction\s*\([^)]*\)", re.DOTALL | re.IGNORECASE)
-_BUILT_NAME = re.compile(r"\b(?:mechsim_fw_add_app|add_library)\s*\(\s*\"?[^\s\")]*\$", re.IGNORECASE)
+# A quoted or bracket argument, an escaped character: none of them opens a comment. Then a block or a line comment.
+_COMMENT = re.compile(r'\\.|"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|#\[(=*)\[.*?\]\2\]|#[^\n]*', re.DOTALL)
+_DEFINITION = re.compile(
+    r"\b(function|macro)\s*\(\s*([\w.-]+)([^)]*)\)(.*?)\bend\1\s*\([^)]*\)", re.DOTALL | re.IGNORECASE
+)
 _READ_ON = re.compile(r"\b(include|add_subdirectory)\s*\(\s*(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
 _SET = re.compile(r"\bset\s*\(\s*(\w+)\s+(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
 _VARIABLE = re.compile(r"\$\{(\w+)\}")
+# The commands that make a target of their first argument; a tree's own functions that call one join them.
+_MAKES_TARGET = ("add_library", "add_executable", "add_custom_target", "mechsim_fw_add_app")
+# Modules CMake or Catch2 ships, none of which adds an application. Any other `include(<name>)`, and any
+# `find_package`, may run a file of the user's own.
+_KNOWN_MODULES = frozenset(
+    {
+        "Catch",
+        "CheckCCompilerFlag",
+        "CheckCSourceCompiles",
+        "CheckCXXCompilerFlag",
+        "CheckIPOSupported",
+        "CheckIncludeFile",
+        "CheckLinkerFlag",
+        "CheckSymbolExists",
+        "CMakeDependentOption",
+        "CMakePackageConfigHelpers",
+        "CMakeParseArguments",
+        "CMakePrintHelpers",
+        "CPack",
+        "CTest",
+        "ExternalProject",
+        "FetchContent",
+        "GNUInstallDirs",
+        "GenerateExportHeader",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _Definition:
+    """A function or macro a CMake text defines."""
+
+    name: str
+    parameters: tuple[str, ...]
+    body: str
 
 
 def _cmake_text(path: Path) -> str:
-    """A CMake file without its comments; strings are kept, a `#` inside one is no comment."""
+    """A CMake file without its comments."""
 
     def keep(match: re.Match[str]) -> str:
-        if match.group(0).startswith('"'):
-            return match.group(0)
-        return " "
+        if match.group(0).startswith("#"):
+            return " "
+        return match.group(0)
 
     return _COMMENT.sub(keep, path.read_text(encoding="utf-8", errors="replace"))
 
 
 def builds_application(tree: Path, target: str) -> bool:
     """Whether the firmware tree builds `target`, read from its CMakeLists.txt and the files that one includes, nothing
-    configured. True as well when the reading cannot tell: a name built from a variable, a file included by a path it
-    cannot resolve, code CMake writes itself (`cmake_language`), a module folder of the tree's own. A name found only
-    in a comment does not count; a condition around the call is not evaluated."""
+    configured. True as well when the reading cannot tell, since a design that runs is never refused: a target named
+    from a variable, but for a function that names it after its own first argument, as the shipped `mechsim_fw_add_app`
+    does; a file included by a path it cannot resolve, or a module that is not CMake's own; code CMake writes itself
+    (`cmake_language`); a module folder or a package of the tree's own. A name found only in a comment does not
+    count; a condition around the call is not evaluated."""
     named = re.compile(rf"(?<!\w){re.escape(target)}(?:_native)?(?!\w)")
     variables: dict[str, str | None] = {}
     queue = [(tree / "CMakeLists.txt", tree)]
-    read: set[Path] = set()
+    read: dict[Path, str] = {}
     while len(queue) > 0:
         path, folder = queue.pop(0)
         if path.resolve() in read or not path.is_file():
             continue
-        read.add(path.resolve())
         text = _cmake_text(path)
+        read[path.resolve()] = text
         if named.search(text) is not None:
             return True
         lowered = text.lower()
         own = path.resolve().is_relative_to(tree.resolve())
-        if "cmake_language" in lowered or (own and "cmake_module_path" in lowered):
-            return True
-        if _BUILT_NAME.search(_SCAFFOLD.sub(" ", text)) is not None:
+        if "cmake_language" in lowered or (own and ("cmake_module_path" in lowered or "find_package" in lowered)):
             return True
         for match in _SET.finditer(text):
             value = match.group(2).strip('"')
@@ -330,11 +372,60 @@ def builds_application(tree: Path, target: str) -> bool:
             named_path = _expanded(match.group(2).strip('"'), known)
             if named_path is None:
                 return True
-            if match.group(1).lower() == "include":
-                queue.append((folder / named_path, folder))
-            else:
+            if match.group(1).lower() == "add_subdirectory":
                 queue.append((folder / named_path / "CMakeLists.txt", folder / named_path))
-    return False
+            elif "/" in named_path or "." in named_path:
+                queue.append((folder / named_path, folder))
+            elif named_path not in _KNOWN_MODULES:
+                return True
+    return _names_from_variables(list(read.values()), target)
+
+
+def _names_from_variables(texts: Sequence[str], target: str) -> bool:
+    """Whether a target anywhere in the texts is named from a variable in a way that may make `target`, which stands
+    nowhere in them as written. A function is understood when each target it makes is its first argument, alone or with
+    an ending `target` does not have (`<name>_native` is known, DES-040): its calls then show the names it makes."""
+    definitions = [
+        _Definition(match.group(2).lower(), tuple(match.group(3).split()), match.group(4))
+        for text in texts
+        for match in _DEFINITION.finditer(text)
+    ]
+    makers = set(_MAKES_TARGET)
+    while True:
+        more = {item.name for item in definitions if len(_made(item.body, makers)) > 0} - makers
+        if len(more) == 0:
+            break
+        makers |= more
+    for item in definitions:
+        if item.name in makers and not _understood(item, makers, target):
+            return True
+    outside = [_DEFINITION.sub(" ", text) for text in texts]
+    return any("$" in name for text in outside for name in _made(text, makers))
+
+
+def _made(text: str, makers: Iterable[str]) -> list[str]:
+    """The first argument of each call that makes a target, as written; empty for a call without one."""
+    call = rf"(?<![\w${{])(?:{'|'.join(sorted(map(re.escape, makers)))})\s*\(\s*(\"[^\"]*\"|[^\s()]*)"
+    return [match.group(1).strip('"') for match in re.finditer(call, text, re.IGNORECASE)]
+
+
+def _understood(item: _Definition, makers: Iterable[str], target: str) -> bool:
+    if re.search(r"\b(function|macro)\s*\(", item.body, re.IGNORECASE) is not None:
+        return False
+    for name in _made(item.body, makers):
+        if name != "" and "$" not in name:
+            continue
+        if len(item.parameters) == 0:
+            return False
+        first = item.parameters[0]
+        ending = name.removeprefix(f"${{{first}}}")
+        if ending == name or "$" in ending:
+            return False
+        if ending not in ("", "_native") and any(built.endswith(ending) for built in (target, f"{target}_native")):
+            return False
+        if re.search(rf"(?<![\w{{]){re.escape(first)}(?![\w}}])", item.body) is not None:
+            return False
+    return True
 
 
 def _expanded(text: str, variables: Mapping[str, str | None]) -> str | None:
@@ -381,9 +472,10 @@ def _check_rails(view: _View, found: _Found) -> None:
         if design.firmware is not None:
             users.insert(0, "the controller")
         if len(users) > 0:
+            verb = _agree(len(users), "has", "have")
             found.add(
-                f"power: missing, so {_some(users)} have no supply: add 'power' with a rail (its 'name', 'supply' and "
-                "'consumers') and name the controller's rail as 'controller_rail'"
+                f"power: missing, so {_some(users)} {verb} no supply: add 'power' with a rail (its 'name', 'supply' "
+                "and 'consumers') and name the controller's rail as 'controller_rail'"
             )
         return
     reached: set[str] = set()
@@ -439,6 +531,12 @@ def _power_pin(view: _View, name: str) -> str | None:
     if ports is None:
         return None
     return ports.rail
+
+
+def _agree(count: int, one: str, more: str) -> str:
+    if count == 1:
+        return one
+    return more
 
 
 def _some(names: Sequence[str], limit: int = 3) -> str:
@@ -532,7 +630,7 @@ def _check_motors(view: _View, found: _Found) -> None:
                 f"{label}: its shaft is on no joint: add 'mount: {_first(mounts)}' with 'joint: <a revolute joint of "
                 "its own>' under its 'mechanical'"
             )
-        elif shaft is not None and len(view.drives_on(shaft)) == 0:
+        elif shaft is not None and len(view.drives_on(shaft)) == 0 and not any(d.open_shaft for d in view.drives):
             found.add(
                 f"{label}: no belt, screw or gear is on its shaft joint '{shaft}', and a motor moves nothing by "
                 f"itself: add a transmission whose shaft mount names joint '{shaft}' and whose other mount names the "
@@ -546,9 +644,10 @@ def _check_motors(view: _View, found: _Found) -> None:
             )
         named = drivers[motor.name]
         if len(named) == 0:
+            coils = [pin.name for pin in view.kinds[motor.name].electrical.pins if pin.signal_kind == "coil"]
             found.add(
-                f"{label}: nothing drives it: add a stepper driver and wire its coil pins to the motor's under "
-                f"'wiring' ('source: <driver>.coil_a', 'destination: {motor.name}.coil_a', the same for 'coil_b')"
+                f"{label}: nothing drives it: add a stepper driver and wire its coil pins, as 'source', to "
+                f"{_some([f"'{motor.name}.{coil}'" for coil in coils])}, as 'destination', under 'wiring'"
             )
         elif len(named) > 1:
             found.add(
@@ -725,8 +824,8 @@ def _check_signals(view: _View, found: _Found) -> None:
     for mode, limit in CHANNELS.items():
         if counts.get(mode, 0) > limit:
             found.add(
-                f"pin_bindings: {counts[mode]} signals in mode {mode}, and the controller has {limit} such channels: "
-                f"remove {counts[mode] - limit}"
+                f"pin_bindings: {counts[mode]} signals in mode {mode}, and the controller has {limit} such "
+                f"{_agree(limit, 'channel', 'channels')}: remove {counts[mode] - limit}"
             )
 
 
@@ -751,7 +850,8 @@ def _signal_wire(view: _View, source: str, out: tuple[str, str], target: str, in
 
 
 def _check_inputs(view: _View, found: _Found) -> None:
-    """Each input of a built-in has exactly one source: the signal layer refuses none and refuses two."""
+    """Each input of a built-in has a source, but for those the run itself works, which have none. Two sources on one
+    input are the schema's to refuse."""
     sources: dict[str, list[str]] = {}
     for signal in (item for component in view.design.components for item in component.signals):
         if signal.direction == "consumes":
@@ -789,8 +889,8 @@ def _check_inputs(view: _View, found: _Found) -> None:
 def _unfed(view: _View, name: str, port: str) -> str:
     if view.built_in(name) == AMPLIFIER:
         return (
-            f"nothing feeds its pin '{port}': wire a load cell's signal pin to it under 'wiring' ('source: <load "
-            f"cell>.signal', 'destination: {name}.{port}')"
+            f"nothing feeds its pin '{port}': wire a load cell's output pin, as 'source', to '{name}.{port}', as "
+            "'destination', under 'wiring'"
         )
     return f"the controller does not reach its pin '{port}': {_bind_advice(name, port, 'consumes')}"
 

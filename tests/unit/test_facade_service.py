@@ -150,6 +150,60 @@ def test_validate_takes_the_design_of_a_case_outside_the_designs_folder(tmp_path
     assert found == {"P1.yaml": ("case", 0), "design.yaml": ("design", 0), "broken.yaml": (None, 1)}
 
 
+@pytest.mark.req("FAC-010", "DES-058")
+def test_a_case_whose_design_is_not_in_the_designs_folder_is_told_of_the_design_option(tmp_path: Path) -> None:
+    _, case = _outside(tmp_path, "swing")
+    facade = Facade(fake_services(tmp_path))
+    (line,) = facade.validate(case).files[0].errors
+    assert line.startswith(f"{case}: design.name: no design file ")
+    assert line.endswith(": if the design lies elsewhere, add `--design <folder>/<name>/design.yaml`")
+    text = case.read_text(encoding="utf-8").replace("name: swing", "name: pendulum").replace("0.1.0", "9.9.9", 1)
+    case.write_text(text, encoding="utf-8")
+    (line,) = facade.validate(case).files[0].errors
+    assert "--design" not in line
+
+
+@pytest.mark.req("FAC-010", "DES-058", "INT-038")
+def test_the_cases_of_a_folder_have_each_design_checked_and_built_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Once per design as a case leaves it: the gantry in three cases of one temperature and one of another, and the
+    lines of a design that fails are told of each case."""
+    from mechsim.facade import files
+    from mechsim.facade.service import default_services
+
+    text = (ROOT / "test_cases" / "gantry" / "G3.yaml").read_text(encoding="utf-8")
+    text = re.sub(r"^baseline: .*\n", "", text, flags=re.MULTILINE)
+    folder = tmp_path / "cases"
+    folder.mkdir()
+    for index in range(1, 4):
+        (folder / f"G{index}.yaml").write_text(text.replace("id: G3", f"id: G{index}"), encoding="utf-8")
+    (folder / "G4.yaml").write_text(
+        text.replace("id: G3", "id: G4") + "parameters: {ambient_temperature: 300 K}\n", encoding="utf-8"
+    )
+    checked: list[str] = []
+    built: list[str] = []
+
+    def check(design: Any, registry: Any) -> list[str]:
+        checked.append(design.name)
+        return said
+
+    def builder(design: Any, adapter: str) -> Any:
+        built.append(adapter)
+        return services.runner.builder(design, adapter)
+
+    said: list[str] = []
+    services: Any = default_services()
+    monkeypatch.setattr(files, "design_problems", check)
+    facade = Facade(replace(services, runner=replace(services.runner, builder=builder)))
+    assert [file.errors for file in facade.validate(folder).files] == [[], [], [], []]
+    assert (len(checked), len(built)) == (2, 2)
+    said = ["arm: a line"]
+    found = facade.validate(folder).files
+    assert [file.errors for file in found] == [[f"{file.path}: design 'gantry': arm: a line"] for file in found]
+    assert (len(checked), len(built)) == (4, 2)
+
+
 @pytest.mark.req("FAC-010")
 def test_validate_refuses_a_case_of_another_design_and_says_both_names(tmp_path: Path) -> None:
     design, case = _outside(tmp_path, "swing")

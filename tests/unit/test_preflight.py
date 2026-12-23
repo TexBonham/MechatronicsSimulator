@@ -1,5 +1,5 @@
-"""What a run would refuse, found in the design alone (DES-058): planted mistakes, shipped designs, and the property
-that a design `validate` passes also starts a run."""
+"""What a run would refuse, found in the design alone (DES-058): planted mistakes, designs that must pass, open values
+in every field, and the property that a design `validate` passes also starts a run."""
 
 from __future__ import annotations
 
@@ -8,8 +8,10 @@ import copy
 import itertools
 import random
 import re
+import shutil
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from mechsim.design.chip import shipped_chips
 from mechsim.design.schema import Design, DesignError, design_materials, load_design
 from mechsim.facade.service import Facade, default_services
 from mechsim.library.registry import Registry, default_registry
+from mechsim.units import UnitError, read_quantity
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGNS = sorted(ROOT.glob("designs/*/design.yaml"))
@@ -61,8 +64,34 @@ def _load(data: Data, folder: Path, registry: Registry | None = None) -> Design:
     return load_design(_write(data, folder), registry or default_registry())
 
 
+@contextmanager
+def own_builds(folder: Path) -> Iterator[None]:
+    """Firmware built in here goes under `folder` and is removed again, so that a tree or a design of a test leaves
+    nothing in the build directory every checkout shares."""
+    from mechsim.testing import core_wiring
+
+    builds = folder / "builds"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(core_wiring, "NATIVE_BUILD_DIR", builds)
+        patch.setattr(core_wiring, "_LIBRARIES", {})
+        patch.setattr(core_wiring, "_TARGET_IMAGES", {})
+        try:
+            yield
+        finally:
+            shutil.rmtree(builds, ignore_errors=True)
+
+
 def _run_error(data: Data, folder: Path) -> str | None:
-    """Five steps of the design at rest under the native controller: why the run was refused, or None."""
+    """Five steps of the design at rest under the native controller: why the run was refused, or None. The builds of
+    the arm and the gantry at 1 kHz are those every test shares."""
+    shared = data["name"] in ("arm", "gantry") and data.get("firmware", {}).get("tick_rate", "1 kHz") == "1 kHz"
+    if shared:
+        return _run(data, folder)
+    with own_builds(folder):
+        return _run(data, folder)
+
+
+def _run(data: Data, folder: Path) -> str | None:
     path = _write(data, folder)
     mode = ""
     if "firmware" in data:
@@ -327,7 +356,7 @@ def _no_driver(data: Data) -> None:
     _without_component(data, "shoulder_driver")
 
 
-@_plant(("motor 'shoulder_motor': nothing drives it", "'destination: shoulder_motor.coil_a'"))
+@_plant(("motor 'shoulder_motor': nothing drives it", "to 'shoulder_motor.coil_a' and 'shoulder_motor.coil_b'"))
 def _coils_not_wired(data: Data) -> None:
     for coil in ("coil_a", "coil_b"):
         _without_wire(data, f"shoulder_driver.{coil}", f"shoulder_motor.{coil}")
@@ -418,7 +447,13 @@ def _heartbeat_not_bound(data: Data) -> None:
     _without_signal(data, "watchdog.heartbeat")
 
 
-@_plant(("amplifier 'load_amp': nothing feeds its pin 'signal_in'", "destination: load_amp.signal_in"), base="gantry")
+@_plant(
+    (
+        "amplifier 'load_amp': nothing feeds its pin 'signal_in'",
+        "wire a load cell's output pin, as 'source', to 'load_amp.signal_in'",
+    ),
+    base="gantry",
+)
 def _amplifier_without_a_cell(data: Data) -> None:
     data["wiring"] = [item for item in data["wiring"] if item["destination"] != "load_amp.signal_in"]
 
@@ -534,7 +569,7 @@ def test_more_signals_in_a_mode_than_the_controller_has_channels_are_counted(
     """The shipped chips have no more pins of a mode than the interface has channels, so a controller with fewer
     stands in for a chip with more."""
     monkeypatch.setitem(CHANNELS, "pulse_output", 1)
-    said = "pin_bindings: 2 signals in mode pulse_output, and the controller has 1 such channels: remove 1"
+    said = "pin_bindings: 2 signals in mode pulse_output, and the controller has 1 such channel: remove 1"
     assert design_problems(_load(copy.deepcopy(ARM), tmp_path), default_registry()) == [said]
 
 
@@ -622,6 +657,288 @@ def test_a_type_is_known_by_its_built_in_and_not_by_its_name(tmp_path: Path) -> 
         assert design_problems(own, renamed)[:1] == design_problems(design, registry)[:1]
 
 
+# ===== An open value in every field =====================================
+
+
+Steps = tuple[str | int, ...]
+REFERENCES = ("joint", "body", "supply", "gated_by", "chip", "tick_rate")
+# What of those a case may close: every one of them the arm uses.
+OPENABLE = {
+    "components.mechanical.joint",
+    "components.mechanical.body",
+    "components.acts_on.joint",
+    "components.senses.joint",
+    "power.rails.supply",
+    "power.rails.gated_by",
+    "firmware.chip",
+    "firmware.tick_rate",
+}
+
+
+def _nodes(value: Any, path: Steps = ()) -> Iterator[Steps]:
+    keys: list[str | int] = []
+    if isinstance(value, dict):
+        keys = list(value)
+    elif isinstance(value, list):
+        keys = list(range(len(value)))
+    for key in keys:
+        yield (*path, key)
+        yield from _nodes(value[key], (*path, key))
+
+
+def _dimensions(value: Any) -> list[str]:
+    try:
+        return [str(read_quantity(str(value)).dimensionality), "choice"]
+    except (UnitError, ValueError):
+        return ["choice"]
+
+
+def _open_at(base: Data, path: Steps, folder: Path) -> Design | None:
+    """The design with that field left open, or None for a field the schema leaves to no case."""
+    value: Any = base
+    for key in path:
+        value = value[key]
+    for dimension in _dimensions(value):
+        data = copy.deepcopy(base)
+        holder: Any = data
+        for key in path[:-1]:
+            holder = holder[key]
+        holder[path[-1]] = "${left_open}"
+        data["status"] = "draft"
+        declared = {"name": "left_open", "dimension": dimension, "owed_by": "a case", "note": "test"}
+        data.setdefault("open_parameters", []).append(declared)
+        try:
+            return _load(data, folder)
+        except DesignError:
+            continue
+    return None
+
+
+def _lines_of_open_fields(base: Data, folder: Path, paths: Sequence[Steps]) -> tuple[set[str], dict[str, list[str]]]:
+    """The fields that can be left open, places in a list left out, and the lines each gives that the design as it
+    stands does not."""
+    closed = design_problems(_load(copy.deepcopy(base), folder), default_registry())
+    held: set[str] = set()
+    told: dict[str, list[str]] = {}
+    for path in paths:
+        design = _open_at(base, path, folder)
+        if design is None:
+            continue
+        held.add(".".join(key for key in path if isinstance(key, str)))
+        lines = [line for line in design_problems(design, default_registry()) if line not in closed]
+        if len(lines) > 0:
+            told[".".join(map(str, path))] = lines
+    return held, told
+
+
+@pytest.mark.req("DES-058")
+def test_a_reference_left_open_gives_no_line(tmp_path: Path) -> None:
+    """Every joint, body, supply and gate the arm names, its chip and its tick rate, one at a time."""
+    paths = [path for path in _nodes(ARM) if path[0] != "bodies" and any(key in REFERENCES for key in path[-2:])]
+    paths = [path for path in paths if path[0] in ("components", "power", "firmware")]
+    held, told = _lines_of_open_fields(ARM, tmp_path, paths)
+    assert told == {}
+    assert held >= OPENABLE
+
+
+@pytest.mark.req("DES-058")
+@pytest.mark.long_run
+@pytest.mark.parametrize("name", list(BASES))
+def test_no_field_left_open_gives_a_line(tmp_path: Path, name: str) -> None:
+    """Every field of the design the schema lets a case close, one at a time."""
+    base = BASES[name]
+    paths = [path for path in _nodes(base) if path[0] != "open_parameters"]
+    held, told = _lines_of_open_fields(base, tmp_path, paths)
+    assert told == {}
+    assert held >= {*OPENABLE, "components.overrides.output_voltage", "bodies.mass_properties.mass"}
+
+
+# ===== Designs that must pass ===========================================
+
+
+PASSES: dict[str, Callable[[Data], None]] = {}
+
+
+def _passes(edit: Callable[[Data], None]) -> Callable[[Data], None]:
+    PASSES[edit.__name__.removeprefix("_")] = edit
+    return edit
+
+
+def _keep(data: Data, *names: str) -> None:
+    for name in [item["name"] for item in data["components"] if item["name"] not in names]:
+        _without_component(data, name)
+
+
+def _slide(data: Data, kind: str, part: str, shaft: str, clamp: str) -> None:
+    """The shoulder as a slide, moved by a belt or a screw, with a linear encoder and a linear switch."""
+    joint = _joint(data, "shoulder")
+    joint["type"] = "prismatic"
+    joint.pop("angular")
+    limits = {"lower": "-0.1 m", "upper": "0.1 m"}
+    joint["linear"] = [{"limits": limits, "friction": "0 N", "damping": "0 N*s/m", "backlash": "0 m"}]
+    mounts = [{"mount": shaft, "joint": "shoulder_motor_spin"}, {"mount": clamp, "body": "link1"}]
+    _component(data, "shoulder_gear").update(type=kind, part=part, mechanical=mounts)
+    _component(data, "shoulder_encoder").update(type="linear_encoder", part="linear_encoder_generic")
+    _component(data, "shoulder_home").update(type="limit_switch", part="microswitch_generic")
+    _component(data, "shoulder_home")["senses"]["position"] = "0.05 m"
+
+
+@_passes
+def _a_belt_on_a_slide(data: Data) -> None:
+    _slide(data, "belt_pulley", "gt2_20t_6mm_generic", "pulley_bore", "belt_clamp")
+
+
+@_passes
+def _a_screw_on_a_slide(data: Data) -> None:
+    _slide(data, "lead_screw", "tr8x8_generic", "drive_end", "nut")
+
+
+@_passes
+def _a_supply_and_a_rail_for_each_motor(data: Data) -> None:
+    _twin(data, "motor_supply", "elbow_supply")
+    for name, pin in (("elbow_driver", "vmot"), ("elbow_brake", "vcc")):
+        _without_wire(data, "watchdog.contact_out", f"{name}.{pin}")
+        _without_consumer(data, "motor_power", name)
+        _wire(data, "elbow_supply.v_out", f"{name}.{pin}")
+    rail = {"name": "elbow_power", "supply": "elbow_supply", "consumers": ["elbow_driver", "elbow_brake"]}
+    data["power"]["rails"].append(rail)
+
+
+@_passes
+def _sensors_and_a_brake_on_a_joint_no_motor_moves(data: Data) -> None:
+    for name in ("elbow_motor", "elbow_driver", "elbow_gear"):
+        _without_component(data, name)
+    _component(data, "elbow_brake")["acts_on"]["joint"] = "elbow"
+
+
+@_passes
+def _a_gear_on_a_shaft_no_motor_turns(data: Data) -> None:
+    _without_component(data, "elbow_motor")
+    _without_component(data, "elbow_driver")
+
+
+@_passes
+def _only_sensors(data: Data) -> None:
+    _keep(data, "logic_psu", "shoulder_encoder", "shoulder_home")
+    data["power"]["rails"] = [_rail(data, "logic")]
+
+
+@_passes
+def _only_an_imu_on_a_bus(data: Data) -> None:
+    _keep(data, "logic_psu")
+    data["power"]["rails"] = [_rail(data, "logic")]
+    imu = copy.deepcopy(_component(GANTRY, "imu"))
+    imu["mechanical"][0]["body"] = "wrist"
+    imu["senses"]["body"] = "wrist"
+    data["components"].append(imu)
+    data["buses"] = copy.deepcopy(GANTRY["buses"])
+    _wire(data, "logic_psu.v_out", "imu.vcc")
+    _rail(data, "logic")["consumers"].append("imu")
+
+
+@_passes
+def _a_driver_enabled_by_the_watchdog(data: Data) -> None:
+    _without_signal(data, "shoulder_driver.enable")
+    _wire(data, "watchdog.tripped", "shoulder_driver.enable")
+
+
+@_passes
+def _a_brake_released_by_a_switch(data: Data) -> None:
+    _without_signal(data, "shoulder_brake.release")
+    _without_signal(data, "shoulder_home.out")
+    _wire(data, "shoulder_home.out", "shoulder_brake.release")
+
+
+@_passes
+def _references_and_the_tick_rate_open_with_a_default(data: Data) -> None:
+    opened: list[Data] = []
+
+    def leave_open(holder: Data, key: str, dimension: str) -> None:
+        name = f"value_{len(opened)}"
+        declared = {"name": name, "dimension": dimension, "owed_by": "a case", "note": "test"}
+        opened.append({**declared, "default": holder[key]})
+        holder[key] = f"${{{name}}}"
+
+    for component in data["components"]:
+        holders = [*component.get("mechanical", []), component.get("acts_on", {}), component.get("senses", {})]
+        for holder in holders:
+            for key in ("joint", "body"):
+                if key in holder:
+                    leave_open(holder, key, "choice")
+    for rail in data["power"]["rails"]:
+        leave_open(rail, "supply", "choice")
+    leave_open(data["firmware"], "tick_rate", "1 / [time]")
+    data["status"] = "draft"
+    data["open_parameters"] = opened
+
+
+@_passes
+def _encoder_lines_read_as_levels(data: Data) -> None:
+    pins = {"shoulder_encoder.channel_a": "PF14", "shoulder_encoder.channel_b": "PF15"}
+    for item in data["pin_bindings"]:
+        if item["signal"] in pins:
+            item.update(mode="digital_input", pin=pins[item["signal"]])
+
+
+@_passes
+def _step_bound_as_a_level(data: Data) -> None:
+    for item in data["pin_bindings"]:
+        if item["signal"] == "shoulder_driver.step":
+            item.update(mode="digital_output", pin="PJ15")
+
+
+@_passes
+def _an_encoder_with_no_signal_and_no_power(data: Data) -> None:
+    for channel in ("channel_a", "channel_b"):
+        _without_signal(data, f"shoulder_encoder.{channel}")
+    _without_wire(data, "logic_psu.v_out", "shoulder_encoder.vcc")
+    _without_consumer(data, "logic", "shoulder_encoder")
+
+
+@_passes
+def _a_relay_and_a_watchdog_that_gate_nothing(data: Data) -> None:
+    for item in data["wiring"]:
+        if item["source"] == "watchdog.contact_out":
+            item["source"] = "motor_supply.v_out"
+    for ends in (("motor_supply.v_out", "estop.contact_in"), ("estop.contact_out", "watchdog.contact_in")):
+        _without_wire(data, *ends)
+    _rail(data, "motor_power")["gated_by"] = []
+
+
+@_passes
+def _half_the_tick_rate(data: Data) -> None:
+    data["firmware"]["tick_rate"] = "0.5 kHz"
+
+
+@_passes
+def _one_coil_wired(data: Data) -> None:
+    _without_wire(data, "shoulder_driver.coil_b", "shoulder_motor.coil_b")
+
+
+@_passes
+def _coils_crossed(data: Data) -> None:
+    for coil in ("coil_a", "coil_b"):
+        _without_wire(data, f"shoulder_driver.{coil}", f"shoulder_motor.{coil}")
+    for source, target in (("coil_a", "coil_b"), ("coil_b", "coil_a")):
+        _wire(data, f"shoulder_driver.{source}", f"shoulder_motor.{target}")
+
+
+@_passes
+def _no_ground_wire(data: Data) -> None:
+    data["wiring"] = [item for item in data["wiring"] if not item["source"].endswith(".gnd")]
+
+
+@pytest.mark.req("DES-058")
+@pytest.mark.parametrize("name", list(PASSES))
+def test_a_design_a_run_starts_is_never_refused(tmp_path: Path, name: str) -> None:
+    """Each starts a run today, so each must pass: a check that refuses more than the run fails here, and so does a
+    run that has come to refuse one, which then wants a line."""
+    data = copy.deepcopy(ARM)
+    PASSES[name](data)
+    assert _run_error(data, tmp_path) is None
+    assert design_problems(_load(data, tmp_path), default_registry()) == []
+
+
 # ===== The core's own components ========================================
 
 
@@ -663,6 +980,105 @@ def test_the_ports_are_those_of_the_cores_components(tmp_path: Path) -> None:
     assert seen == set(PORTS)
 
 
+def _refused(design: Design, registry: Registry, instance: str) -> bool:
+    return any(f"'{instance}': its part" in line for line in design_problems(design, registry))
+
+
+@pytest.mark.req("DES-058")
+def test_the_registers_an_imu_is_read_by_are_the_runs(tmp_path: Path) -> None:
+    """The gantry's IMU part with each of its registers left out in turn: refused by both or by neither."""
+    from mechsim.testing import core_wiring
+
+    design = _load(copy.deepcopy(GANTRY), tmp_path)
+    name = next(component.part for component in design.components if component.name == "imu")
+    device = default_registry().part(name).serial_device
+    assert device is not None
+    refused = 0
+    for index in range(len(device.registers)):
+        registers = [item for place, item in enumerate(device.registers) if place != index]
+        registry = _with_part(
+            default_registry(), name, serial_device=device.model_copy(update={"registers": registers})
+        )
+        raised = False
+        try:
+            core_wiring._imu_rate_tables("imu", registry.part(name))
+        except core_wiring.WiringError:
+            raised = True
+        assert _refused(design, registry, "imu") is raised, index
+        refused += int(raised)
+    assert refused == 2
+
+
+@pytest.mark.req("DES-058")
+@pytest.mark.parametrize(
+    ("change", "starts"),
+    [
+        ("shipped", True),
+        ("selections in another order", True),
+        ("16 bits", False),
+        ("32 bits", False),
+        ("unsigned", False),
+        ("no selection of 27 pulses", False),
+        ("a selection of 28 pulses", False),
+    ],
+)
+def test_the_words_a_frame_device_sends_are_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, starts: bool
+) -> None:
+    """The gantry with its amplifier's part changed in the catalog every run reads."""
+    name = next(item["part"] for item in GANTRY["components"] if item["name"] == "load_amp")
+    registry = default_registry()
+    facet = registry.part(name).frame_device
+    assert facet is not None
+    selections = list(facet.selections)
+    last = next(item for item in selections if item.pulses == 27)
+    others = [item for item in selections if item.pulses != 27]
+    update: dict[str, Any] = {
+        "shipped": {},
+        "selections in another order": {"selections": selections[::-1]},
+        "16 bits": {"word_bits": 16},
+        "32 bits": {"word_bits": 32},
+        "unsigned": {"signed": False},
+        "no selection of 27 pulses": {"selections": others},
+        "a selection of 28 pulses": {"selections": [*others, last.model_copy(update={"pulses": 28})]},
+    }[change]
+    changed = _with_part(registry, name, frame_device=facet.model_copy(update=update)).part(name)
+    monkeypatch.setitem(registry._parts, name, changed)
+    data = copy.deepcopy(GANTRY)
+    assert (_run_error(data, tmp_path) is None) is starts
+    assert _refused(_load(data, tmp_path), registry, "load_amp") is not starts
+
+
+@pytest.mark.req("DES-058")
+def test_a_line_names_the_pins_of_the_instances_own_type(tmp_path: Path) -> None:
+    registry = default_registry()
+    kind = registry.component_type("stepper_behavioral")
+    names = {"coil_a": "phase_1", "coil_b": "phase_2"}
+    pins = [pin.model_copy(update={"name": names.get(pin.name, pin.name)}) for pin in kind.electrical.pins]
+    own = kind.model_copy(update={"electrical": kind.electrical.model_copy(update={"pins": pins})})
+    types = {name: registry.component_type(name) for name in registry.type_names()}
+    parts = {name: registry.part(name) for name in registry.part_names()}
+    design = _load(_planted("no_driver"), tmp_path)
+    lines = design_problems(design, Registry({**types, "stepper_behavioral": own}, {}, parts))
+    (line,) = [line for line in lines if line.startswith("motor 'shoulder_motor': nothing drives it")]
+    assert "to 'shoulder_motor.phase_1' and 'shoulder_motor.phase_2'" in line
+
+
+@pytest.mark.req("DES-058")
+def test_a_line_about_one_instance_says_so_in_the_singular(tmp_path: Path) -> None:
+    data = copy.deepcopy(ARM)
+    _keep(data, "logic_psu")
+    for key in ("firmware", "power", "operator_messages"):
+        data.pop(key, None)
+    (line,) = design_problems(_load(data, tmp_path / "one"), default_registry())
+    assert line.startswith("firmware: missing, and supply 'logic_psu' runs only with a controller")
+    data = copy.deepcopy(ARM)
+    _keep(data, "logic_psu")
+    data.pop("power")
+    (line,) = design_problems(_load(data, tmp_path / "controller"), default_registry())
+    assert line.startswith("power: missing, so the controller has no supply")
+
+
 @pytest.mark.req("DES-058")
 def test_the_channel_counts_are_the_board_interfaces() -> None:
     header = (ROOT / "board_interface" / "mechsim_board.h").read_text(encoding="utf-8")
@@ -680,6 +1096,12 @@ def test_the_channel_counts_are_the_board_interfaces() -> None:
 
 
 CALL = "mechsim_fw_add_app(mechsim_fw_robot app/robot/robot.c)\n"
+# The shipped tree's own function (`firmware/CMakeLists.txt`), and one that puts the start of the name before its own.
+SCAFFOLD = (
+    "function(mechsim_fw_add_app name)\n    set(sources ${ARGN})\n    add_library(${name} STATIC ${sources})\n"
+    "    add_library(${name}_native SHARED ${sources})\nendfunction()\n"
+)
+ADDS_START = "function(mechsim_fw_add_design design)\n    mechsim_fw_add_app(mechsim_fw_${design} a.c)\nendfunction()\n"
 TREES: dict[str, tuple[dict[str, str], bool]] = {
     "the call": ({"CMakeLists.txt": CALL}, True),
     "over lines and quoted": ({"CMakeLists.txt": 'mechsim_fw_add_app(\n    "mechsim_fw_robot"\n    a.c)\n'}, True),
@@ -705,6 +1127,86 @@ TREES: dict[str, tuple[dict[str, str], bool]] = {
     "a variable set twice": ({"CMakeLists.txt": "set(A x)\nset(A y)\ninclude(${A}/apps.cmake)\n"}, True),
     "code CMake writes": ({"CMakeLists.txt": "cmake_language(EVAL CODE ${LINES})\n"}, True),
     "a module folder": ({"CMakeLists.txt": "set(CMAKE_MODULE_PATH cmake)\ninclude(Apps)\n"}, True),
+    "a module of a folder given elsewhere": ({"CMakeLists.txt": "include(Apps)\n"}, True),
+    "a module that only sounds like CMake's own": ({"CMakeLists.txt": "include(CMakeApps)\n"}, True),
+    "a package of its own": ({"CMakeLists.txt": "find_package(Apps)\n"}, True),
+    "a module of CMake's own": ({"CMakeLists.txt": "include(FetchContent)\ninclude(CheckCCompilerFlag)\n"}, False),
+    "a function of the tree's own that adds the name's start": (
+        {"CMakeLists.txt": SCAFFOLD + ADDS_START + "mechsim_fw_add_design(robot)\n"},
+        True,
+    ),
+    "the same as a macro": (
+        {"CMakeLists.txt": SCAFFOLD + ADDS_START.replace("function", "macro") + "mechsim_fw_add_design(robot)\n"},
+        True,
+    ),
+    "the same called from a file it includes": (
+        {
+            "CMakeLists.txt": SCAFFOLD + ADDS_START + "include(apps.cmake)\n",
+            "apps.cmake": "mechsim_fw_add_design(robot)\n",
+        },
+        True,
+    ),
+    "the shipped function made to take the short name": (
+        {
+            "CMakeLists.txt": SCAFFOLD.replace("${name}", "mechsim_fw_${name}")
+            + "mechsim_fw_add_app(arm arm.c)\nmechsim_fw_add_app(robot robot.c)\n"
+        },
+        True,
+    ),
+    "the shipped function that sets its own name again": (
+        {
+            "CMakeLists.txt": SCAFFOLD.replace("ARGN})", "ARGN})\n    set(name mechsim_fw_${name})")
+            + "mechsim_fw_add_app(robot robot.c)\n"
+        },
+        True,
+    ),
+    "a function that adds each folder": (
+        {
+            "CMakeLists.txt": SCAFFOLD
+            + "function(mechsim_fw_add_all)\n    file(GLOB found app/*)\n    foreach(folder ${found})\n"
+            "        get_filename_component(design ${folder} NAME)\n"
+            "        mechsim_fw_add_app(mechsim_fw_${design} ${folder}/${design}.c)\n    endforeach()\nendfunction()\n"
+            "mechsim_fw_add_all()\n"
+        },
+        True,
+    ),
+    "a function that adds an ending the target has": (
+        {
+            "CMakeLists.txt": SCAFFOLD
+            + "function(add_kind start)\n    mechsim_fw_add_app(${start}_robot a.c)\nendfunction()\n"
+            + "add_kind(mechsim_fw)\n"
+        },
+        True,
+    ),
+    "a function inside a function": (
+        {"CMakeLists.txt": "function(a)\n" + ADDS_START + "mechsim_fw_add_design(robot)\nendfunction()\na()\n"},
+        True,
+    ),
+    "the shipped function alone, for others": (
+        {"CMakeLists.txt": SCAFFOLD + "mechsim_fw_add_app(mechsim_fw_arm arm.c)\n"},
+        False,
+    ),
+    "the shipped function given a name from a variable": (
+        {
+            "CMakeLists.txt": SCAFFOLD
+            + "foreach(d arm robot)\n    mechsim_fw_add_app(mechsim_fw_${d} a.c)\nendforeach()\n"
+        },
+        True,
+    ),
+    "a function handing its name on": (
+        {
+            "CMakeLists.txt": SCAFFOLD
+            + "function(add_mine design)\n    mechsim_fw_add_app(${design} a.c)\nendfunction()\n"
+            + "add_mine(mechsim_fw_arm)\n"
+        },
+        False,
+    ),
+    "after a hash in a bracket argument": ({"CMakeLists.txt": f"message([[#]]) {CALL}"}, True),
+    "after a comment's opening in a bracket argument": (
+        {"CMakeLists.txt": f"message([==[ #[[ ]==])\n{CALL}message([[ ]])\n"},
+        True,
+    ),
+    "after an escaped quote": ({"CMakeLists.txt": f'message(\\")\n{CALL}message(\\")\n'}, True),
 }
 
 

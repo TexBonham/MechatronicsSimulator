@@ -27,6 +27,8 @@ A motor moves nothing by itself. Each motorised joint needs this whole chain:
 The motor's shaft is a small body on a revolute joint of its own. The transmission ties that joint to the body it moves, and
 is the only thing that does: a motor put straight on the lever's joint is refused.
 
+- **Its state.** `status: draft` is a machine still in work; a `release` may leave no value open. `source_hash` is the commit the
+  numbers were taken from, or `unset`.
 - **Bodies and joints.** A tree from `world`: each body hangs on its parent by one joint. `position` is in the parent's frame,
   a shape's in its own body's. Bodies may not overlap.
 - **Parts.** `type` says what a component is and `part` which one. One file per type under `mechsim/library/catalog/`: its pins and
@@ -150,7 +152,7 @@ provides without a library (`stdint.h` and the like).
 `state_code` is what the case and the report call the controller's state; the design's `state_codes` names each value, the one at
 power on included.
 
-A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the gear turns 20 times for one turn of
+A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the motor turns 20 times for one turn of
 the lever, so 200 x 16 x 20 = 64000 pulses a turn and 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a
 ramp; `firmware/app/arm/arm.c` has one.
 
@@ -196,8 +198,8 @@ uint32_t mechsim_app_board_interface_version(void)
 }
 ```
 
-The build finds it by one line in `firmware/CMakeLists.txt`, after the other designs' lines. The name is `mechsim_fw_` and the
-design's name:
+The build finds it by one line you add to `firmware/CMakeLists.txt`, after the other designs' lines. This step edits a file of the
+repository, the one file of the machine that is not its own. The name is `mechsim_fw_` and the design's name:
 
 ```cmake
 mechsim_fw_add_app(mechsim_fw_lever ${MECHSIM_FW_APP_ROOT}/lever/lever.c)
@@ -221,6 +223,19 @@ Path("firmware/app/lever/channels.h").write_text(header, encoding="utf-8")
 Firmware lives in this repository's `firmware/` folder today: `firmware.path` is relative to the repository and cannot leave it. The
 design and its cases may lie elsewhere as `<folder>/<name>/design.yaml`; `validate`, `run` and `suite` then take `--design` with that file.
 
+## Sensors and other inputs
+
+The lever reads nothing. `designs/arm/design.yaml` and `firmware/app/arm/arm.c` have a sensor of each kind below at work.
+
+- **What it reads.** A sensor names its joint under `senses`: `incremental_encoder` and `rotary_limit_switch` for a joint that turns,
+  `linear_encoder` and `limit_switch` for one that slides. A switch adds the `position` where it changes and `actuate_above`, the side
+  on which it is pressed. A `brake` names the joint it holds under `acts_on`: a motor's shaft joint, not the geared one.
+- **Its signals.** What a sensor sends has `direction: emits`. An encoder's two channels go on two pins that count, in mode
+  `counter_input`, `channel_a` first: `PA15` and `PB3`, `PA6` and `PA7`, `PB6` and `PB7`, or `PH10` and `PH11`. A switch goes on a level
+  pin, `digital_input`. The pins that make pulses, `pulse_output`, are `PK0` to `PK7`: a driver's `step`.
+- **In the firmware.** `inputs->digital_in[<channel>]` is the switch's level. `inputs->counter_delta[<channel>]` is what the channel
+  counted in the tick just ended: add up both channels, tick after tick, for the position. The arm's encoder counts 2400 a turn.
+
 ## The case
 
 What to run, for how long, and what counts as a pass. `controller_mode: native` runs the firmware on your computer. The criteria read
@@ -238,7 +253,6 @@ initial_state:
   joints:
     - {joint: lever_joint, position: 0 rad, velocity: 0 rad/s}
   controller: {state: turning}
-  payload: {attached: false}
 end: {at: 2.5 s, max_duration: 2.5 s}
 criteria:
   - name: a_quarter_turn

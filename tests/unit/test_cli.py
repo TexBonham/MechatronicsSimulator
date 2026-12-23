@@ -451,27 +451,33 @@ class _NoBuild(FakeBuilder):
         raise RunnerError("build failed:\nrail 'a': no wire\nrail 'b': no wire")
 
 
-class _NoFirmware(InMemoryFakeDriver):
-    def set_initial_state(self, state: Any) -> None:
-        raise RunnerError("firmware host build failed: main.c:3: error: expected ';'")
-
-
 @pytest.mark.req("TST-027")
-@pytest.mark.parametrize("broken", ["build", "firmware", "case"])
+@pytest.mark.parametrize("broken", ["build", *facade_service.FIRMWARE_FAILURES, "case"])
+@pytest.mark.parametrize("in_the_run", [False, True])
 def test_a_design_that_does_not_build_leaves_the_baseline_as_it_is(
-    tmp_path: Path, broken: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, broken: str, in_the_run: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Refused by the builder, or its firmware does not compile: nothing is written and the line says why, each
-    failure of the build in it. A case that did not run for a reason of its own, here a value nobody gave, is a
-    result like another: listed `not_run` as before."""
+    """Refused by the builder, or its firmware does not compile, before the run or in it: nothing is written and the
+    line says why, each failure of the build in it. A case that did not run for a reason of its own, here a value
+    nobody gave, is a result like another: listed `not_run` as before."""
     services = cli_services(tmp_path)
     assert services.runner is not None
     argv = ["suite", str(tmp_path / "demo"), "--out", str(tmp_path / "runs"), "--set", "link_mass=1 kg"]
     said = "its design does not build: rail 'a': no wire; rail 'b': no wire"
     runner = replace(services.runner, builder=_NoBuild())
-    if broken == "firmware":
-        said = "its design does not build: firmware host build failed: main.c:3: error: expected ';'"
-        runner = replace(services.runner, driver=lambda: _NoFirmware(lambda n, t: Row({}), {}, {}))
+    if broken in facade_service.FIRMWARE_FAILURES:
+        failure = f"{broken}: main.c:3: error: expected ';'"
+        said = f"its design does not build: {failure}"
+        step = "set_initial_state"
+        if in_the_run:
+            step = "run"
+
+        def refuse(*_: Any) -> Any:
+            raise RunnerError(failure)
+
+        driver = services.runner.driver()
+        monkeypatch.setattr(driver, step, refuse)
+        runner = replace(services.runner, driver=lambda: driver)
     elif broken == "case":
         # The fake machine's firmware stands in no tree of its own; with nothing wrong in the design, the case is why.
         monkeypatch.setattr(facade_service, "design_problems", lambda design, registry: [])
