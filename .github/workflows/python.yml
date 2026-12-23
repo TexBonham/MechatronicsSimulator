@@ -55,6 +55,10 @@ jobs:
         # The reference tier and PHY-039's line formulas again with -rP, so the log carries the printed closed forms
         # and measured values of passing tests (brief M5-E17b); Linux only, beside the steps INV-020 matches.
         run: uv run pytest tests/reference tests/unit/test_native_tier.py -m "not long_run" -n 4 -rP
+      - name: Real-time factor
+        # ENG-029's wall times (brief M7-P1): one process with nothing beside it, no -n; -s puts a line per case with
+        # both factors and one with where the time went in the log.
+        run: MECHSIM_REQUIRE_REALTIME=1 uv run pytest tests/unit/test_eng_stubs.py -k eng_029 -s -v
 
   python-long:
     # The long-run marker (pyproject.toml): measured 3705 s on the WSL runner 2026-11-14 (brief M3-X2d), the G1 to G16
