@@ -32,3 +32,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-V4 fix round (every type copied, LIB-008 extent) | module-writer | 360K | 31 calls on resume; 10ccae8; 20 of 24 types refused as a user's copy |
 | 2026-12-23 | Invariant audit of V5 and V6 | invariant-auditor | 85K | 14 calls; 2 spec-marking findings, applied on landing 4 |
 | 2026-12-23 | Landing 4 assembled (V4 fixes, P1), stale constructor call in V6's test bench fixed | inline | ~40K | `wip/10-land4`; replaces landing 3 |
+| 2026-12-23 | Stage review of V5, V6 and V4's fixes | general-purpose (Fable) | 285K | 57 calls; 1 blocker (already fixed on landing 4), 4 medium, 6 low |
+| 2026-12-23 | M7-S1 test runner carry | module-writer | 353K | 61 calls; 9881d6b |
+| 2026-12-23 | Review fixes, two baseline crashes, landing 5 | inline | ~110K | 0a3b5f4, 6c2afde; `lib-008-user-types.md` |
