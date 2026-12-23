@@ -48,3 +48,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Its fixes, landing 6 pushed, gate briefs | inline | ~90K | 304790c |
 | 2026-12-23 | Round 10 gate review: pass with owner confirmations | general-purpose (Fable) | 193K | 39 calls; hand trial of a new design; `gate-decisions.md` reworked |
 | 2026-12-23 | Round 10 contract sweep | docs-indexer (Haiku) | 211K | 21 calls; index lines only, its source markers not taken |
+| 2026-12-23 | Round 10 gate invariant audit: no blocker, two marking findings, three minor (applied on `wip/10-close`) | invariant-auditor (Opus) | 187K | 22 calls; its own invariant-tier run did not finish within its cap |
