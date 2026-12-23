@@ -18,17 +18,16 @@ millstones for the next section are done, then report at the gate"); main green.
 gate, or a decision that changes what gets built. The close waits for the owner's review.
 
 - Landing 2 (V1, V2, V3, L1, V4 and their fix rounds) merged into the round branch as f3fe885: reviews accepted, green.
-- Landing 5 (`wip/10-land5`, bce26e1; holds landing 4, 39c80d6, green on all four): V5 (units, part tiers), V6 (reference
-  test per type), V4's second fix round, P1 (engine speed, stepper torque), S1 (brake and payload change, baselines) and
-  the fixes of both reviews. CI running; merged into the round branch when green. The last fixes (0a3b5f4's follow-up,
-  dd2ea97, cb595e5) get their second look with B1's review.
+- Landing 5 (V5 units and part tiers, V6 a reference test per type, V4's second fix round, P1 engine speed and stepper
+  torque, S1 brake and baselines, both reviews' fixes) merged into the round branch as 420a950: bce26e1 green on all four.
 - Landing 6 (`wip/10-land6`, on landing 5): B1, joint backlash, BLD-047 (a component's mass in no body's mass, with a report
   line) and the suite command's refusals. Audit done, its findings fixed. Fable review done: the drive's damper at the free
   play wrong on both tiers, a transmission's own backlash on the second-order tier gains energy, four low findings in the
   suite command (fixed by the coordinator). The author's fix round runs on `wip/10-fix4` (`m7-b1-fix.md`), then a narrow
   fresh re-review of the engine part, one push, CI. The full local run at 29584c1: 7076 passed, one test to follow the new
   note line (fixed, db7cef6); 82f4d0e's CI shows that one failure too.
-- Then the gate: reference-validator, invariant-auditor (Opus), Fable gate review, close sweep, close commit for the owner.
+- Then the gate (briefs written: `gate-reference-validator.md`, `gate-invariant-audit.md`, `review-round10-gate.md`), the close
+  sweep, the close commit for the owner.
 
 The gate's decision list is `docs/briefs/round-10/gate-decisions.md`, kept current. Carried, not for the gate: two case
 files of one id in a folder suite pass without a baseline in play, and their archives share a name.
