@@ -7,7 +7,7 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 Round 11 (milestone 8, "bring your own machine") STARTED 2026-12-23. The owner approved the merge of PR #12 and the plan
 (`docs/briefs/round-11/plan.md`) with decisions 1 to 5 at their defaults ("Merge PR 12, start round"). PR #12 merged as
 16cb607 after every job of 3702f13 passed; `round/11-milestone-8` cut from it with the briefs. The writers' base, 3d9aacd,
-holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1, landing 2 U1.
+holds the same tree as that main plus the briefs.
 
 - S1 (inline, `wip/11-s1`, b13d31b): the input files' texts out of INV-022's digest. Four new stored values; the arithmetic
   is the same, the old values held on the build the new were read from. Windows P1 read from CI on b5948aa.
@@ -15,8 +15,7 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
   (Sonnet, 100K): invariants held, two findings reproduced by the coordinator: an open shaft joint on a gear makes `validate`
   refuse its motor; a target firmware build failing inside the run does not stop `--write-baseline`. Review (Fable, 231K, 29
   calls; 62 designs of its own): accept with fixes, the first a design that runs refused (an application added by a function
-  named `mechsim_fw_...`). Fix round (`m8-v1-fix.md`) running. `test_library_user_copies.py`'s `PLACES` map gets
-  `builder/preflight.py` at the landing. For the owner at the gate: a baseline entry `pass` or `fail` replaced by `not_run`
+  named `mechsim_fw_...`). Fix round (`m8-v1-fix.md`) done at 8f92ea0. For the owner at the gate: a baseline entry `pass` or `fail` replaced by `not_run`
   when a case no longer fits its edited design (proposed: never); the rules `preflight.py` restates moved into a module the
   run shares (proposed: its own small brief).
 - U1 (`m8-u1.md`, `wip/11-u1`, e7279dd; 252K, 86 calls): a parts-only catalog file, the run's catalog everywhere, built-ins by
@@ -25,10 +24,14 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
   the coordinator's miss), 22 passed on a current one. Audit (Sonnet, 96K): invariants held; a stale row in
   `sig.md`, and `validate` passes files of one folder that do not load together (reproduced). Review (Fable, 218K,
   35 calls): accept with fixes, no silent wrong result found; the guard test misses the table form the code uses. Fix
-  round (`m8-u1-fix.md`) running. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
-  catalog file no longer validates (its names are taken). Left for the
-  landing or C1: `validate` of an integrity file and of design rules reads the shipped catalog (`tier1.run_config(path,
-  registry)`), `run_config` repeats `load_config`.
+  round (`m8-u1-fix.md`) done at 9a3f673. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
+  catalog file no longer validates (its names are taken).
+- Landing 1 (`wip/11-land1`, d8e687a: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
+  the run id and the seed and mode check read the run's catalog, so a case whose design names a user's part validates as it
+  runs; the guard against a type's name learnt V1's `built_in(name)`. U1's re-check (Fable): closed, a user's part in each of the 12
+  categories validated and ran alike. V1's: two items open, fixed there: a firmware tree that builds was refused when a
+  path was changed by anything but `set`; a design whose state codes the firmware does not fit lost its baseline. Still by message
+  text: the wider rule is the owner's (above). `PORTS` beside `BUILT_INS` goes to U2.
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in
