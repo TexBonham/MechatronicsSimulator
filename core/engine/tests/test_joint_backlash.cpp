@@ -513,7 +513,7 @@ TEST_CASE("joint_backlash: a static start leaves an unloaded body in the gap whe
 // the carriage (b_t + b) / 2 + m g / k further down.
 TEST_CASE("joint_backlash: a static start rests a belt-held carriage on the series dead band's flank",
           "[ENG-015][ENG-054][ENG-043]") {
-    MultibodyModel model = belt_rig(3e-4, 7e-4);
+    const MultibodyModel model = belt_rig(3e-4, 7e-4);
     Rig rig(model, scheme(IntegratorScheme::BackwardEuler, 1e-3));
     const double hold = 50.0;
     rig.provider.set_joint_drive(0, 0, 0.0, hold, 0.05);
@@ -595,7 +595,7 @@ TEST_CASE("joint_backlash: a drive's damper alone acts on a flank and not in the
 // Invariant 6: a joint stating a backlash of zero steps the numbers of a joint stating none.
 TEST_CASE("joint_backlash: a backlash of zero is bit-identical to none", "[ENG-015]") {
     const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
-    MultibodyModel zero = belt_rig(3e-4, 0.0);
+    const MultibodyModel zero = belt_rig(3e-4, 0.0);
     MultibodyModel none = zero;
     for (Body& body : none.bodies) {
         body.joint.backlash.resize(0);
