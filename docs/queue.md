@@ -8,7 +8,8 @@ Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmation
 The close (55157b9, green on the cpp, python and firmware workflows) approved by the owner 2026-12-23 ("Defaults, close and
 PR") and merged into `round/10-milestone-7` as 98d53c4; PR #12 of the round branch to main opened on the same word. Every
 decision of `docs/briefs/round-10/gate-decisions.md` is ruled at its recommendation (record under "Owner answers,
-milestone 7 gate (2026-12-23)"), applied on landing 7 (`wip/10-land7`). Owed by the owner: the word to merge PR #12.
+milestone 7 gate (2026-12-23)"), applied on landing 7 (`wip/10-land7`, 6ae4215, four workflows green, reviewed) and merged.
+Owed by the owner: the word to merge PR #12.
 
 Next: round 11, asked for by the owner 2026-12-23 ("then start next round"): the plan `docs/briefs/round-11/plan.md` for the
 owner's sign-off; no agent is dispatched before it. When round 11's branch is cut, `HEADS` in
