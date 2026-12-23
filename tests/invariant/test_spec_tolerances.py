@@ -6,10 +6,13 @@ without a constant in the two files are not checked.
 
 from __future__ import annotations
 
+import math
 import re
 from collections import defaultdict
+from typing import Any
 
 import pytest
+from ruamel.yaml import YAML
 
 from mechsim.physics.neutral import RunConfig
 from tests.reference import spec_tolerances
@@ -72,3 +75,37 @@ def test_a_named_tolerance_is_the_specs(row: str, values: set[float]) -> None:
 )
 def test_the_numbers_read_from_a_cell(cell: str, numbers: set[float]) -> None:
     assert stated(cell) == numbers
+
+
+def criteria(case: str) -> dict[str, dict[str, Any]]:
+    document = YAML(typ="safe").load((ROOT / "test_cases" / case).read_text(encoding="utf-8"))
+    return {criterion["name"]: criterion for criterion in document["criteria"]}
+
+
+@pytest.mark.req("INV-018")
+@pytest.mark.parametrize(
+    ("case", "criterion", "tolerance"),
+    [
+        ("rope_pendulum/R1_period.yaml", "period", spec_tolerances.ACC_037_PERIOD),
+        ("rope_pendulum/R1_period.yaml", "amplitude_after_20_periods", spec_tolerances.ACC_037_AMPLITUDE),
+        ("cantilever_beam/B1_cantilever.yaml", "settled_deflection", spec_tolerances.ACC_040),
+        ("cantilever_beam/B1_cantilever.yaml", "first_frequency", spec_tolerances.ACC_041_FREQUENCY),
+        ("simple_beam/B2_simply_supported.yaml", "settled_deflection", spec_tolerances.ACC_042),
+        ("simple_beam/B2_simply_supported.yaml", "first_frequency", spec_tolerances.ACC_043_FREQUENCY),
+    ],
+)
+def test_a_case_files_relative_limit_is_the_rows(case: str, criterion: str, tolerance: float) -> None:
+    assert float(criteria(case)[criterion]["relative_limit"]) == tolerance
+
+
+@pytest.mark.req("INV-018")
+def test_the_settle_cases_limits_follow_acc_039() -> None:
+    """ACC-039's band about t_s = 2 M ln(50) / c, its lower end half a damped period earlier, to the file's 1 us."""
+    m, k, c = 1.0175, 5e5, 50.0
+    settle = 2.0 * m * math.log(50.0) / c
+    half_period = math.pi / math.sqrt(k / m - (c / (2.0 * m)) ** 2)
+    found = criteria("rope_spring/S1_settle.yaml")
+    lower = settle * (1.0 - spec_tolerances.ACC_039) - half_period
+    upper = settle * (1.0 + spec_tolerances.ACC_039)
+    assert found["settle_not_early"]["limit"] == f"{lower:.6f} s"
+    assert found["settle_not_late"]["limit"] == f"{upper:.6f} s"

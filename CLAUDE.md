@@ -19,7 +19,7 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 | 1 | Controller never sees true state; physics-controller traffic crosses the signal layer via the pin-binding table | Review |
 | 2 | Nothing design-specific in code; gantry only under `designs/`, `test_cases/`, `firmware/` | Review |
 | 3 | Data files are the source of truth; every YAML validates; SI inside, units explicit in files | Schema hook; CI invariant tier |
-| 4 | Determinism: same design, test case, seed, mode give an identical recording on one platform, build and x86-64 feature level (shown with FMA and AVX2); across them within tolerance (Decisions row 55) | CI invariant tier: run-twice determinism, INV-022, INV-023 |
+| 4 | Determinism: same design, test case, seed, mode give an identical recording on one platform, build and x86-64 feature level (shown with FMA and AVX2); across them within tolerance (Decisions row 55) | CI invariant tier: run-twice determinism, INV-022, INV-023, REC-029 |
 | 5 | Engines and emulators stay behind `mechsim/physics/`, `core/physics/` and `core/controller/`; only the neutral model crosses | Import-boundary hook; CI invariant tier |
 | 6 | Fidelity tiers are additive | Review |
 | 7 | Failures are errors: drift, solver failure, emulator fault end the run with a report | Review |
