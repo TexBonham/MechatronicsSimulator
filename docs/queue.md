@@ -4,6 +4,13 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
+confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
+firmware workflows; the emulated one does not run on that branch) approved by the owner 2026-12-23 ("Merge close and PR")
+and merged into `round/09-milestone-6` as c4d8b6e; the PR of the round branch to main opened on the same word. **Still
+owed by the owner:** the five confirmations under "Owner confirmations for the milestone 6 gate"; the owner asked to see
+them on 2026-12-23, none is recorded as ruled, and the planned defaults apply until then.
+
 Round 9 (milestone 6) STARTED 2026-12-22. The owner answered the milestone 5 report and the round 9 plan on
 2026-12-22 ("go with default for all, then continue"): every confirmation owed at the milestone 5 and milestone 4
 gates confirmed at its planned default (round 8 rulings 1 to 17, round 7's rulings, the contracts, ADR 0020 accepted,
@@ -1342,9 +1349,10 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. Round 9 wave 1 (D1 determinism, H1 chip data and the binding check, S1 STEP and runner carry), then wave 2 (F1, R1),
-   then the milestone 6 gate. Plan `docs/briefs/round-09/plan.md`, signed off 2026-12-22.
-3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
+1. The owner's five rulings for the milestone 6 gate, then their record: ADR 0017 and 0020 statuses, the tolerance cells,
+   Decisions row 55. Under default 1B the row 55 warning (about 0.15M) is the next round's first brief.
+2. The PR of `round/09-milestone-6` to main, merged with a merge commit on the owner's go. The next round's plan on request.
+3. Delete the `wip/09-*` and the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 
