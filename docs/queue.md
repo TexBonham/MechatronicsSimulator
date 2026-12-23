@@ -31,8 +31,8 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
   registry)`), `run_config` repeats `load_config`.
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
-pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and posted; neither is dispatched
-before the go-ahead on the amendment. (1) `firmware.path` is relative to the repository and an application needs a line in
+pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in
+turn"): F1 after V1 lands, C1 after U1, U2 and F1. (1) `firmware.path` is relative to the repository and an application needs a line in
 `firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Both go in the design's
 own folder, named by optional fields of the design file.
 

@@ -94,8 +94,8 @@ limit returns.
 
 ## Amendment 1: a machine wholly outside the repository (2026-12-23)
 
-Scope approved by the owner 2026-12-23 ("Add both pieces"); the plan below is posted for the go-ahead before either brief is
-dispatched. The goal says "no shipped file edited", and two things stand in its way: `firmware.path` is relative to the
+Scope approved by the owner 2026-12-23 ("Add both pieces"), and the plan below with its assumptions the same day ("Start both in
+turn"): each brief is dispatched when its wave comes. The goal says "no shipped file edited", and two things stand in its way: `firmware.path` is relative to the
 repository and an application needs a line in `firmware/CMakeLists.txt`; no command takes a user's catalog, and the archive
 does not record one.
 
