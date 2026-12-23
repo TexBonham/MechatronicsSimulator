@@ -1,0 +1,42 @@
+# The crank-rocker started from another pose, crank at 90 deg (DES-057). A closed loop has one free coordinate, so the
+# case gives all three joints of the loop, from the closed form (tests/reference/four_bar_support.py): with q = 90 deg,
+# A = (0, 0.1) m, |AD| = sqrt(0.1) m; the coordinates are the link angles less their reference ones. A pose that left the
+# loop open by more than the drift threshold (1e-6 m, ENG-024) would end the run before its first step, naming the
+# closure and the gap (BLD-004). The crank sweeps to V(q) = V(90 deg), q = 418.618 deg, past both of the rocker's extreme
+# positions: crank and coupler folded (q = 236.251 deg) and stretched (q = 44.415 + 360 deg, |OB| = a + b = 0.35 m,
+# cos(angle DOB) = 0.714286). Both are geometric, whatever the speed; limits as in F1.
+id: F2
+title: Crank-rocker from a given start pose, the rocker's full travel
+design:
+  name: four_bar
+  version: 0.1.0
+seed: 0
+initial_state:
+  joints:
+    - joint: crank_pivot
+      position: -1.5707963267948966 rad
+      velocity: 0 rad/s
+    - joint: crank_pin
+      position: 1.4916217873975839 rad
+      velocity: 0 rad/s
+    - joint: rocker_pivot
+      position: -0.5643265693959716 rad
+      velocity: 0 rad/s
+end:
+  at: 2 s
+  max_duration: 3 s
+criteria:
+  - name: rocker_folded_extreme
+    check: value
+    quantity: joint:rocker_pivot.position
+    statistic: maximum
+    comparison: within
+    target: 0.12118628698723555 rad
+    limit: 4e-5 rad
+  - name: rocker_stretched_extreme
+    check: value
+    quantity: joint:rocker_pivot.position
+    statistic: minimum
+    comparison: within
+    target: -0.7259372972112814 rad
+    limit: 4e-5 rad

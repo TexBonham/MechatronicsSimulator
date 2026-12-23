@@ -35,6 +35,7 @@ def test_the_reference_designs_and_fixtures_ship() -> None:
     assert [path.parent.name for path in DESIGNS] == [
         "arm",
         "cantilever_beam",
+        "four_bar",
         "gantry",
         "pendulum",
         "rope_pendulum",

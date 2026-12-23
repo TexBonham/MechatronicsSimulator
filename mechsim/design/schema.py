@@ -966,6 +966,65 @@ class Joint(_Strict):
         return self
 
 
+# ===== Loop closures ===================================================
+
+
+CLOSURE_TYPES = ("hinge", "point")
+CLOSURE_JOINT_WORDS = {"revolute": "hinge", "spherical": "point"}
+CLOSURE_FIELDS = ("name", "type", "parent", "child", "position", "axis")
+
+
+class LoopClosure(_Strict):
+    """The joint that closes a kinematic loop between two bodies the joint tree already places (DES-056, ADR 0021).
+
+    `hinge` is a revolute closure (the point and the axis held), `point` a spherical one (the point held). `position`
+    and, on a hinge, `axis` are given once, in the parent's frame (the world frame when the parent is `world`); the
+    builder finds the same point and axis in the child from the design's reference configuration, every joint at zero
+    (BLD-004), so the loop is closed there and the two ends cannot disagree."""
+
+    name: Name
+    type: Literal["hinge", "point"]
+    parent: Name
+    child: Name
+    position: LengthVector
+    axis: Annotated[UnitVector | OpenValue | None, BeforeValidator(_choice)] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _supported(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        label = f"closure {data.get('name')!r}"
+        problems: list[str] = []
+        kind = data.get("type")
+        if isinstance(kind, str) and kind not in CLOSURE_TYPES:
+            problem = f"{label}: type {kind!r} is not supported in version 1; a closure is a hinge or a point (DES-056)"
+            if kind in CLOSURE_JOINT_WORDS:
+                problem = f"{label}: type {kind!r}: write a {kind} closure as {CLOSURE_JOINT_WORDS[kind]!r} (DES-056)"
+            problems.append(problem)
+        extra = [str(key) for key in data if key not in CLOSURE_FIELDS]
+        if len(extra) > 0:
+            problems.append(
+                f"{label}: {', '.join(extra)} not supported on a closing joint in version 1: it has no limits, "
+                "friction, damping, backlash, bearings or motor (DES-056)"
+            )
+        if len(problems) > 0:
+            raise ValueError("; ".join(problems))
+        return data
+
+    @model_validator(mode="after")
+    def _valid(self) -> LoopClosure:
+        if self.type == "hinge" and self.axis is None:
+            raise ValueError(f"closure {self.name!r} of type hinge needs an axis (DES-056)")
+        if self.type == "point" and self.axis is not None:
+            raise ValueError(f"closure {self.name!r} of type point takes no axis (DES-056)")
+        if isinstance(self.axis, list):
+            _unit_vector(self.axis, f"closure {self.name!r} axis")
+        if self.parent == self.child:
+            raise ValueError(f"closure {self.name!r} closes body {self.child!r} on itself (DES-056)")
+        return self
+
+
 # ===== Components ======================================================
 
 
@@ -1463,6 +1522,7 @@ class Design(_Strict):
     environment: Environment
     bodies: list[Body] = Field(min_length=1)
     joints: list[Joint] = Field(min_length=1)
+    closures: list[LoopClosure] = Field(default_factory=list, exclude_if=lambda value: len(value) == 0)
     components: list[ComponentInstance] = Field(default_factory=list)
     wiring: list[Wire] = Field(default_factory=list)
     pin_bindings: list[PinBinding] = Field(default_factory=list)
@@ -1610,6 +1670,7 @@ def cross_check(
         errors.append(f"bodies: {WORLD!r} is reserved")
     _check_joints(design, errors)
     _check_carries(design, errors)
+    _check_closures(design, errors)
     for index, component in enumerate(design.components):
         _check_component(f"components[{index}]", component, design, registry, declared, errors)
     _check_signals(design, errors)
@@ -1770,6 +1831,125 @@ def _check_joints(design: Design, errors: list[str]) -> None:
                 break
             seen.add(current)
             current = parent_of[current]
+
+
+def _rigid_groups(design: Design) -> dict[str, str]:
+    """Each body (and the world) to the first body of the group fixed joints make of it."""
+    fixed = [joint for joint in design.joints if joint.type == "fixed"]
+    group = {WORLD: WORLD, **{body.name: body.name for body in design.bodies}}
+    for joint in fixed:
+        if joint.parent not in group or joint.child not in group:
+            continue
+        kept, merged = group[joint.parent], group[joint.child]
+        for name, held in group.items():
+            if held == merged:
+                group[name] = kept
+    return group
+
+
+def _loop_bodies(design: Design, closure: LoopClosure) -> list[str]:
+    """The bodies of the loop a closure makes: the tree path between its two ends, both included, in path order from
+    the parent end; the world when the path meets there. Empty when an end has no path to the world (reported by
+    `_check_joints`)."""
+    parent_of = {joint.child: joint.parent for joint in design.joints}
+    chains: list[list[str]] = []
+    for end in (closure.parent, closure.child):
+        chain = [end]
+        while chain[-1] != WORLD:
+            above = parent_of.get(chain[-1])
+            if above is None or above in chain:
+                return []
+            chain.append(above)
+        chains.append(chain)
+    first, second = chains
+    meet = next(name for name in first if name in second)
+    return [*first[: first.index(meet) + 1], *reversed(second[: second.index(meet)])]
+
+
+def _check_closures(design: Design, errors: list[str]) -> None:
+    """Loop closures (DES-056): names free in the neutral model's one name space, known bodies, one closure at most
+    between two bodies that nothing else joins, no flexible body in the loop, and nothing mounted on, sensing or acting
+    on a closure."""
+    if len(design.closures) == 0:
+        return
+    bodies = {body.name: body for body in design.bodies}
+    taken = dict.fromkeys(bodies, "body")
+    taken.update({joint.name: "joint" for joint in design.joints})
+    taken.update({component.name: "component" for component in design.components})
+    taken.update({rope.name: "rope" for rope in design.ropes})
+    _duplicates([closure.name for closure in design.closures], "closure name", errors)
+    group = _rigid_groups(design)
+    closed: dict[frozenset[str], str] = {}
+    for index, closure in enumerate(design.closures):
+        path = f"closures[{index}]"
+        if closure.name == WORLD:
+            errors.append(f"{path}.name: {WORLD!r} is reserved")
+        if closure.name in taken:
+            errors.append(f"{path}.name: {closure.name!r} is already a {taken[closure.name]} name")
+        if closure.parent != WORLD and closure.parent not in bodies:
+            errors.append(f"{path}.parent: unknown body {closure.parent!r}")
+            continue
+        if closure.child == WORLD:
+            errors.append(f"{path}.child: closure {closure.name!r} names the world as its child; name it as the parent")
+            continue
+        if closure.child not in bodies:
+            errors.append(f"{path}.child: unknown body {closure.child!r}")
+            continue
+        label = f"{path}: closure {closure.name!r} between {closure.parent!r} and {closure.child!r}"
+        ends = frozenset((group[closure.parent], group[closure.child]))
+        if len(ends) == 1:
+            errors.append(f"{label}: the two are rigidly fixed to each other, so there is no freedom left to close")
+            continue
+        between = [
+            joint.name
+            for joint in design.joints
+            if joint.type != "free" and {group.get(joint.parent), group.get(joint.child)} == ends
+        ]
+        if len(between) > 0:
+            errors.append(
+                f"{label}: joint {between[0]!r} already joins the two (or bodies fixed to them); a closure beside a "
+                "joint is not supported in version 1 (DES-056)"
+            )
+            continue
+        if ends in closed:
+            errors.append(
+                f"{label}: closure {closed[ends]!r} already joins the two (or bodies fixed to them); a second closure "
+                "between them is not supported in version 1: write two points on one axis as one hinge (DES-056)"
+            )
+            continue
+        closed[ends] = closure.name
+        for name in _loop_bodies(design, closure):
+            if name in bodies and bodies[name].flexible is not None:
+                errors.append(
+                    f"{label}: its loop runs through flexible body {name!r}, whose beam would miss the loop's load "
+                    "(the closure's force acts on the member's rigid root frame); not supported in version 1"
+                )
+    names = {closure.name for closure in design.closures}
+    for path, name in _joint_references(design):
+        if name in names:
+            errors.append(
+                f"{path}: {name!r} is a loop closure: a motor, transmission, sensor, brake or carried load on a "
+                "closing joint is not supported in version 1; put it on a joint of the tree (DES-056)"
+            )
+
+
+def _joint_references(design: Design) -> Iterator[tuple[str, str]]:
+    """Every place a design names a joint, outside the joints themselves."""
+    for index, body in enumerate(design.bodies):
+        if body.flexible is not None:
+            for place, name in enumerate(body.flexible.carries):
+                yield f"bodies[{index}].flexible.carries[{place}]", name
+    for index, component in enumerate(design.components):
+        for place, binding in enumerate(component.mechanical):
+            if isinstance(binding.joint, str):
+                yield f"components[{index}].mechanical[{place}].joint", binding.joint
+        if component.senses is not None:
+            if isinstance(component.senses.joint, str):
+                yield f"components[{index}].senses.joint", component.senses.joint
+            if isinstance(component.senses.joint_reaction, str):
+                yield f"components[{index}].senses.joint_reaction", component.senses.joint_reaction
+        if component.acts_on is not None and isinstance(component.acts_on.joint, str):
+            yield f"components[{index}].acts_on.joint", component.acts_on.joint
 
 
 def _check_component(

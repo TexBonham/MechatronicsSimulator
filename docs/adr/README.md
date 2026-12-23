@@ -26,6 +26,7 @@ Decisions log.
 | [0018](0018-serial-buses.md) | Serial buses: I2C and SPI transaction mailbox, HX711 frame channel, board interface 3.0 | Accepted (owner 2026-12-12) | round 4 ruling 2; M4-4 |
 | [0019](0019-renode-transport.md) | Renode transport: External Control C client from a per-run Renode child process, kernel-owned lockstep, pin map, faults, Linux-only CI | Accepted (owner 2026-12-12; the H7 part); round 7 amendment (as built) accepted 2026-12-22 | C6; M4-3 |
 | [0020](0020-step-import-extra.md) | STEP import as the optional extra `mechsim[cad]`: OCP and CoACD behind `mechsim/design/step/`, hulls written as files the build reads without the extra, the STEP file's hash checked at build | Accepted (owner 2026-12-22); round 9 amendment (hull hashes) accepted 2026-12-23 | M4-2 (owner 2026-12-12); round 8 rulings 9, 10, 11 |
+| [0021](0021-closed-loops-in-the-design.md) | Closed loops in the design file: `closures`, a hinge or point closure between two bodies of the joint tree, its place given once, an open start pose refused | Proposed (round 10, brief M7-L1) | round 10 plan, decision 2; DES-056 |
 
 To add an ADR, copy `0000-template.md` to the next free number with a short slug and fill every section. Add a row to
 the table above and a row to the Decisions log in the architecture doc, marking "Changes doc" Yes where the ADR

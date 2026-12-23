@@ -1,0 +1,98 @@
+# Planar crank-rocker (DES-057): the smallest design with a closed loop (DES-056, ADR 0021). Ground pivots O = (0, 0)
+# and D = (d, 0), crank a from O to A, coupler b from A to B, rocker c from D to B, with d = 0.30 m, a = 0.10 m,
+# b = 0.25 m, c = 0.25 m. Shortest plus longest a + d = 0.40 m <= b + c = 0.50 m and the shortest link is the crank
+# beside the ground link, so the crank turns fully (Grashof).
+#
+# Every body frame has its origin at the link's tree pivot and its x along the link. The reference configuration (every
+# joint at zero) has the crank at 180 deg: A = (-0.10, 0) m, A to D 0.40 m, so half the isosceles triangle A B D is the
+# 0.15, 0.20, 0.25 m right triangle and B = (0.10, 0.15) m exactly: the coupler points along (0.8, 0.6), the rocker
+# along (-0.8, 0.6). Rotations about z, w first: crank 180 deg (0, 0, 0, 1); rocker cos t = -0.8, so
+# cos(t / 2) = sqrt(0.1), sin(t / 2) = sqrt(0.9); coupler in the crank frame cos t = -0.8, sin t = -0.6, so
+# cos(t / 2) = sqrt(0.1), sin(t / 2) = -sqrt(0.9).
+#
+# The tree is world - crank - coupler and world - rocker; the closure rocker_pin holds the coupler's end B on the
+# rocker's. Links are 10 mm square aluminium bars drawn in one plane: the design states no contact, so they pass each
+# other. Gravity acts in the plane; joints are free of friction and damping. PLACEHOLDER GEOMETRY.
+name: four_bar
+version: 0.1.0
+source_hash: unset
+status: draft
+description: Planar crank-rocker four-bar linkage, a kinematic loop closed by a hinge; example of a loop closure.
+environment:
+  gravity: [0 m/s**2, -9.81 m/s**2, 0 m/s**2]
+  ambient_temperature: 298.15 K
+bodies:
+  - name: crank
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0.05 m, 0 m, 0 m]
+          size: [0.10 m, 0.01 m, 0.01 m]
+  - name: coupler
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0.125 m, 0 m, 0 m]
+          size: [0.25 m, 0.01 m, 0.01 m]
+  - name: rocker
+    material: aluminium_6063_t5_extrusion
+    process:
+      kind: extrusion
+    geometry:
+      kind: primitives
+      shapes:
+        - shape: box
+          position: [0.125 m, 0 m, 0 m]
+          size: [0.25 m, 0.01 m, 0.01 m]
+joints:
+  - name: crank_pivot
+    type: revolute
+    parent: world
+    child: crank
+    placement:
+      position: [0 m, 0 m, 0 m]
+      orientation: [0.0, 0.0, 0.0, 1.0]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: crank_pin
+    type: revolute
+    parent: crank
+    child: coupler
+    placement:
+      position: [0.10 m, 0 m, 0 m]
+      orientation: [0.31622776601683794, 0.0, 0.0, -0.9486832980505138]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+  - name: rocker_pivot
+    type: revolute
+    parent: world
+    child: rocker
+    placement:
+      position: [0.30 m, 0 m, 0 m]
+      orientation: [0.31622776601683794, 0.0, 0.0, 0.9486832980505138]
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - friction: 0 N*m
+        damping: 0 N*m*s/rad
+        backlash: 0 rad
+closures:
+  - name: rocker_pin
+    type: hinge
+    parent: coupler
+    child: rocker
+    position: [0.25 m, 0 m, 0 m]
+    axis: [0.0, 0.0, 1.0]

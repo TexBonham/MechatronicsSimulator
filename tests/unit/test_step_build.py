@@ -4,6 +4,7 @@ oracles are closed forms of the L-section and of the engine's stated contact law
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import subprocess
@@ -18,6 +19,7 @@ from ruamel.yaml import YAML
 from mechsim.builder import BuildError, build
 from mechsim.builder.mass import apply, rotation
 from mechsim.design.schema import design_materials, load_design
+from mechsim.design.step import HULL_COUNT_LIMIT
 from mechsim.library.registry import default_registry
 from tests.unit.step_support import l_section, require_cad, write_step
 
@@ -262,6 +264,26 @@ def _build_folder(folder: Path, entry: dict[str, Any], status: str = "release") 
     return build(design, default_registry(), design_materials(design))
 
 
+@pytest.mark.req("BLD-012", "DES-020")
+@pytest.mark.parametrize("count", [HULL_COUNT_LIMIT, HULL_COUNT_LIMIT + 1])
+def test_hull_count_limit_checked_again_at_build(tmp_path: Path, count: int) -> None:
+    """DES-020's hull limit on an entry whose flag does not say so (written by hand, or by an importer with another
+    limit): at the limit the body builds with every hull, one over it is refused by name before a file is read."""
+    folder = tmp_path / str(count)
+    digest = hashlib.sha256(TETRA.encode()).hexdigest()
+    hulls = [{"file": f"bracket_hull_{number}.obj", "sha256": digest} for number in range(count)]
+    entry = _hand_entry(folder, hulls=hulls, seed=0, threshold=0.05)
+    if count <= HULL_COUNT_LIMIT:
+        for hull in hulls:
+            (folder / hull["file"]).write_text(TETRA, encoding="utf-8", newline="\n")
+        assert len(_build_folder(folder, entry).physics.bodies[0].shapes) == count
+        return
+    with pytest.raises(BuildError) as caught:
+        _build_folder(folder, entry)
+    (failure,) = caught.value.failures
+    assert failure.startswith(f"body 'bracket': lists {count} hull files, over DES-020's limit of {HULL_COUNT_LIMIT}")
+
+
 @pytest.mark.req("BLD-044")
 @pytest.mark.parametrize("status", ["release", "draft"])
 def test_step_body_without_hulls_or_importer(tmp_path: Path, status: str) -> None:
@@ -286,8 +308,6 @@ def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
     of the stand-in's bytes matches; one byte appended to the STEP file after the import is a failure naming the body
     and the file (stale hulls); the STEP file removed after loading (the loader refuses a missing CAD file itself) is
     a failure naming the body and the file; no recorded digest (an older entry) builds with a note."""
-    import hashlib
-
     folder = tmp_path / case
     hull = {"file": "bracket_hull_0.obj", "sha256": hashlib.sha256(TETRA.encode()).hexdigest()}
     record: dict[str, Any] = {"hulls": [hull], "seed": 0, "threshold": 0.05}
@@ -329,8 +349,6 @@ def test_build_failures_never_carry_the_folder_path(tmp_path: Path) -> None:
     """Build failures from a design under a temporary folder name its files relative to the design file's folder: a
     missing hull file, a malformed one in a subfolder, a hull file that is a folder, a stale STEP file; the reader,
     called without a shown name, names the file by its name."""
-    import hashlib
-
     from mechsim.design.step import StepError
     from mechsim.design.step.obj import read_hull
 
