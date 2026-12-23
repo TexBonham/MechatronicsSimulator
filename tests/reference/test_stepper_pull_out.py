@@ -47,10 +47,21 @@ from tests.reference.spec_tolerances import LIB_022
 STEPPER = "stepper_behavioral"
 DRIVER_PART = "step_dir_driver_generic"
 # The parts whose curve is a published graph. The other two carry placeholder curves (lib.md, Open parameters).
-PUBLISHED = {
-    "stepperonline_17hs19_2004s1": (0, 60, 90, 180, 300, 450, 600, 750),
-    "stepperonline_23hs22_2804s": (0, 75, 150, 300, 600, 900),
+# (rpm, N m) as read off the graphs, so an edit of a catalog's curve does not move the reference with it.
+GRAPHS = {
+    "stepperonline_17hs19_2004s1": (
+        (0, 0.59),
+        (60, 0.30),
+        (90, 0.42),
+        (180, 0.43),
+        (300, 0.42),
+        (450, 0.39),
+        (600, 0.33),
+        (750, 0.23),
+    ),
+    "stepperonline_23hs22_2804s": ((0, 1.26), (75, 0.81), (150, 0.76), (300, 0.70), (600, 0.43), (900, 0.215)),
 }
+PUBLISHED = {name: tuple(rpm for rpm, _ in points) for name, points in GRAPHS.items()}
 PLACEHOLDER_CURVES = {"nema17_class_generic", "nema23_class_generic"}
 RATE = 1000
 H = 1.0 / RATE
@@ -242,8 +253,9 @@ def test_the_pull_out_torque_is_the_published_curves_below_its_last_speed(name: 
     strict=True,
     raises=AssertionError,
     reason="no torque is available above a curve's last speed (LIB-034) and the model reads its speed from the shaft's "
-    "travel over a tick, so the first tick a hair above the last speed loses the motor: it does not reach 750 or 900 "
-    "rpm even unloaded (0 against 0.23 and 0.215 N m). Owed: what the curve does past its last point, or the pull-out "
+    "travel over a tick, so the first tick above the last speed loses the motor. The step ripple puts one there from "
+    "about 1 % under it (745 and 895 rpm at 16 microsteps), so at 750 and 900 rpm the motor is lost even unloaded (0 "
+    "against 0.23 and 0.215 N m). Owed: what the curve does past its last point, or the pull-out "
     "judged at the commanded rate; the owner's call (lib.md, Open parameters)",
 )
 @pytest.mark.parametrize("name", sorted(PUBLISHED))
@@ -286,5 +298,6 @@ def test_every_part_of_the_type_has_a_published_or_a_placeholder_curve() -> None
     registry = default_registry()
     parts = {name for name in registry.part_names() if registry.part(name).type == STEPPER}
     assert parts == set(PUBLISHED) | PLACEHOLDER_CURVES
-    for name, speeds in PUBLISHED.items():
-        assert [round(speed * 30.0 / math.pi, 9) for speed, _ in curve(catalog_part(name))] == list(speeds)
+    for name, points in GRAPHS.items():
+        held = [(round(speed * 30.0 / math.pi, 9), torque) for speed, torque in curve(catalog_part(name))]
+        assert held == list(points)

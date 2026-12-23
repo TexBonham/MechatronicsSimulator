@@ -44,6 +44,7 @@ from mechsim.scoring.score import (
 from mechsim.testing.baseline import Baseline, BaselineDiff, BaselineError, baseline_target_note, write_baseline
 from mechsim.testing.driver import Archiver, ArchiveReader, RecordView, RunMetadata
 from mechsim.testing.runner import (
+    UNKNOWN_DESIGN,
     RunnerError,
     RunResult,
     Services,
@@ -576,7 +577,13 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
 
 def _next_baseline(run: SuiteRun) -> tuple[Baseline | None, list[str]]:
     """The suite's summary as a baseline (`suite --write-baseline`, TST-027), or None and why it makes none. A suite
-    that did not load or whose runs errored has said why already and adds no line, so it ends as without the flag."""
+    that did not load or whose runs errored has said why already and adds no line, so it ends as without the flag: so
+    does one without a design of its own, or with a case file that did not load (it has no criterion to list)."""
+    nominal = [case for case in run.score.cases if case.sweep is None and case.variation is None]
+    if len(run.errors) > 0 and run.score.design.name == UNKNOWN_DESIGN.name:
+        return None, []
+    if any(case.error is not None and len(case.criteria) == 0 for case in nominal):
+        return None, []
     try:
         return suite_baseline(run.score), []
     except ValidationError as error:

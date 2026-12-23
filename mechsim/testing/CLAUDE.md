@@ -86,12 +86,12 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Signal layer | core_wiring.py | 1406 |
 | Event and operator wiring | core_wiring.py | 1623 |
 | Structural results | driver.py | 243 |
-| Timing | runner.py | 131 |
-| Loading and resolution | runner.py | 159 |
-| Timelines | runner.py | 491 |
-| Runs | runner.py | 659 |
-| Variations | runner.py | 1039 |
-| Suites | runner.py | 1174 |
+| Timing | runner.py | 134 |
+| Loading and resolution | runner.py | 162 |
+| Timelines | runner.py | 494 |
+| Runs | runner.py | 662 |
+| Variations | runner.py | 1040 |
+| Suites | runner.py | 1175 |
 | Quantities of any dimension | schema.py | 124 |
 | Header | schema.py | 210 |
 | Initial state | schema.py | 384 |

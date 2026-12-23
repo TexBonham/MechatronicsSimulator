@@ -327,6 +327,48 @@ def test_a_suite_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: 
 
 
 @pytest.mark.req("TST-027", "TST-032")
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("id: M2\ncriteria: 3\n", "criteria: Input should be a valid list"),
+        ("id: M2\n  criteria: [\n", "M2.yaml: "),
+        (MACHINE_CASE.replace("id: M1", "id: M2").replace("name: machine", "name: elsewhere"), "elsewhere"),
+    ],
+)
+def test_a_suite_with_one_case_that_does_not_load_writes_no_baseline(tmp_path: Path, text: str, said: str) -> None:
+    """Beside a case that passes: a broken case, a file that is no YAML, a case of a design that does not exist. The
+    suite's output and exit code are the same with the flag as without, and a baseline without the case is not made."""
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    write_case(suite, text, "M2.yaml")
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    baseline = tmp_path / "next.yaml"
+    services = cli_services(tmp_path)
+    plain = call(argv, services)
+    assert plain[0] == EXIT_ERROR
+    assert said in plain[1] + plain[2]
+    assert call([*argv, "--write-baseline", str(baseline)], services) == plain
+    assert not baseline.exists()
+
+
+@pytest.mark.req("TST-027")
+def test_a_stale_baseline_of_the_suites_own_can_be_written_anew(tmp_path: Path) -> None:
+    """An error of the diff alone leaves the summary whole: the suite ends as an error and the new file is written."""
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    services = cli_services(tmp_path)
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    own = suite / "baseline.yaml"
+    assert call([*argv, "--write-baseline", str(own)], services)[0] == EXIT_PASS
+    own.write_text(own.read_text(encoding="utf-8").replace("suite: demo", "suite: other"), encoding="utf-8")
+    baseline = tmp_path / "next.yaml"
+    code, _, err = call([*argv, "--write-baseline", str(baseline)], services)
+    assert code == EXIT_ERROR
+    assert "other" in err
+    assert "suite: demo" in baseline.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("TST-027", "TST-032")
 def test_a_case_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: Path) -> None:
     """A folder whose only case has no criterion to list: the case's error stands in the report, exit code 2, with the
     flag as without it, and no baseline is written."""

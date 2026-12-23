@@ -512,7 +512,7 @@ class RemassedBrake(core.SignalComponent):  # type: ignore[misc]
     and that step applies the drive the layer published one period earlier, so the new brake publishes from the layer
     step whose next one is at or after the tick. Every brake gets every call: a brake engages, slips, sticks and rests
     by the coil, the joint's motion and its read-back torque, never by its stiffness (SIG-020), so all hold one state
-    and a change moves the published stiffness alone."""
+    and a change moves the published stiffness alone. The rows agree because the layer steps at the physics rate."""
 
     def __init__(self, first: Any, later: Sequence[tuple[int, Any]]) -> None:
         super().__init__()

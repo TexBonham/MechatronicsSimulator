@@ -585,7 +585,9 @@ def test_a_suite_runs_every_case_in_one_batch(tmp_path: Path) -> None:
     write_case(suite, MACHINE_CASE.replace("id: M1", "id: M10"), "M10.yaml")
     write_case(suite, MACHINE_CASE.replace("id: M1", "id: M2"), "M2_second.yaml")
     (suite / "notes.yaml").write_text("just: notes\n", encoding="utf-8")
+    (suite / "baseline.yaml").write_text("[ no yaml", encoding="utf-8")
     assert [path.name for path in case_files(suite)] == ["M1.yaml", "M2_second.yaml", "M10.yaml"]
+    (suite / "baseline.yaml").unlink()
     run = run_suite(suite, services(designs, fake()), BIND)
     assert [case.case_id for case in run.score.cases] == ["M1", "M2", "M10"]
     assert run.score.status == "pass"

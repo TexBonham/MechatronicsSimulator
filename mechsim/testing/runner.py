@@ -104,6 +104,9 @@ from mechsim.units import (
 
 DEFAULT_PHYSICS_STEP = 0.001
 SIGNIFICANT_DIGITS = 12
+BASELINE_FILE = "baseline.yaml"
+# The design of a case or suite that did not load far enough to name one.
+UNKNOWN_DESIGN = DesignRef(name="unknown", version="0.0.0")
 FAULT_OWNERS: dict[str, FaultOwner] = {
     "sensor_stuck": "signals",
     "sensor_noisy": "signals",
@@ -1000,9 +1003,7 @@ def _unrun(case_path: Path, error: str, variant: Variant) -> CaseScore:
     try:
         written = Case.model_validate(_plain(case_path, "test case"))
     except (RunnerError, ValidationError):
-        return not_run(
-            None, case_path.stem.partition("_")[0], DesignRef(name="unknown", version="0.0.0"), 0, error, variant.sweep
-        )
+        return not_run(None, case_path.stem.partition("_")[0], UNKNOWN_DESIGN, 0, error, variant.sweep)
     seed = written.seed
     if variant.seed is not None:
         seed = variant.seed
@@ -1185,14 +1186,18 @@ class SuiteRun:
 
 
 def case_files(directory: Path) -> list[Path]:
-    """The test case files of a suite folder: YAML mappings with `criteria`, in natural case-id order."""
+    """The test case files of a suite folder: YAML mappings with `criteria`, in natural case-id order. A file that is
+    no YAML could be one, so it is listed and its run says so; the folder's suite and baseline files have readers of
+    their own."""
     found: list[tuple[tuple[str, int, str], Path]] = []
     for path in sorted(directory.glob("*.yaml")):
+        unread = False
+        data: Any = None
         try:
             data = yaml_loader().load(path.read_text(encoding="utf-8"))
         except Exception:
-            continue
-        if isinstance(data, dict) and "criteria" in data:
+            unread = path.name not in (SUITE_FILE, BASELINE_FILE)
+        if unread or (isinstance(data, dict) and "criteria" in data):
             match = re.match(r"^(.*?)([0-9]+)", path.stem)
             key = (path.stem, 0, path.name)
             if match is not None:
@@ -1227,7 +1232,7 @@ def run_suite(
     try:
         name, paths, suite = suite_cases(path)
     except RunnerError as error:
-        empty = SuiteScore(path.stem, DesignRef(name="unknown", version="0.0.0"), ())
+        empty = SuiteScore(path.stem, UNKNOWN_DESIGN, ())
         return SuiteRun(empty, (), errors=(str(error),))
     runs: list[RunResult] = []
     suite_sweeps: list[Sweep] = []
@@ -1241,7 +1246,7 @@ def run_suite(
         runs.extend(variation_runs(case_path, services, bindings, out_dir, suite_variations))
     errors: list[str] = []
     designs = sorted({(run.score.design.name, run.score.design.version) for run in runs})
-    design = DesignRef(name="unknown", version="0.0.0")
+    design = UNKNOWN_DESIGN
     if suite is not None:
         design = suite.design
         for case in runs:
@@ -1268,8 +1273,8 @@ def run_suite(
         errors.append(f"suite {name}: cases name more than one baseline")
     elif len(named) == 1:
         baseline_file = named.pop()
-    elif (path / "baseline.yaml").is_file():
-        baseline_file = (path / "baseline.yaml").resolve()
+    elif (path / BASELINE_FILE).is_file():
+        baseline_file = (path / BASELINE_FILE).resolve()
     if baseline_file is None:
         return SuiteRun(score, tuple(runs), errors=tuple(errors))
     baseline, diff = _diff(baseline_file, score, errors)
