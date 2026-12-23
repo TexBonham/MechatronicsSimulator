@@ -67,8 +67,11 @@ def _lenient(lines: dict[tuple[str, str], CompileLine]) -> dict[tuple[str, str],
     found: dict[tuple[str, str], str] = {}
     for key, line in lines.items():
         warnings = line.warnings()
+        excepted = sorted(option for option in warnings if option.startswith("-Wno-error="))
         if not warnings & WARNINGS_AS_ERRORS or "-Wno-error" in warnings:
             found[key] = "without warnings as errors"
+        elif excepted:
+            found[key] = f"with {excepted} no error"
         elif "-w" in warnings:
             found[key] = "with every warning silenced"
     return found
@@ -136,6 +139,7 @@ def test_fw_008_an_option_one_preset_lacks_is_found() -> None:
         (("-Wall",), ("-Wall",), "without warnings as errors"),
         ((*shared, "-w"), (*shared, "-w"), "with every warning silenced"),
         ((*shared, "-Wno-error"), (*shared, "-Wno-error"), "without warnings as errors"),
+        ((*shared, "-Wno-error=shadow"), (*shared, "-Wno-error=shadow"), "with ['-Wno-error=shadow'] no error"),
     ):
         problems = warning_differences(_database(*host_options), _database(*target_options))
         assert sum(expected in problem for problem in problems) in (4, 8), problems

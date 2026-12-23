@@ -1,9 +1,9 @@
 """The board interface as the firmware's only coupling (invariant 8): what application code includes (FW-005), the host
 build refusing anything else (FW-006), and vendor HAL code under `firmware/board/<chip>/` only (FW-012).
 
-FW-005 is decided here from the sources by a reader of its own (`includes`: splices joined, comments dropped, digraphs
-and trigraphs read as C reads them), not by `firmware/cmake/include_check.cmake`, whose refusals FW-006 tests by
-building."""
+FW-005 is decided here from the sources by a reader of its own (`includes`: trigraphs replaced, splices joined, comments
+dropped, digraphs read as C reads them), not by `firmware/cmake/include_check.cmake`, whose refusals FW-006 tests by
+building. The check refuses unread what a compiler could read otherwise than it does; the reader here reads it."""
 
 from __future__ import annotations
 
@@ -43,23 +43,30 @@ FREESTANDING = frozenset(
         "stdnoreturn.h",
     }
 )
+TRIGRAPHS = {"=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~"}
+TRIGRAPH = re.compile(r"\?\?([=/'()!<>-])")
 SPLICE = re.compile(r"\\[^\S\n]*\n")
-# A quote left open ends with its line.
-COMMENT_OR_LITERAL = re.compile(r""""(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|/\*.*?\*/|//[^\n]*""", re.DOTALL)
-DIRECTIVE = re.compile(r"^\s*(?:#|%:|\?\?=)[^\S\n]*(include|include_next|import|embed)\b[ \t]*(.*?)\s*$", re.MULTILINE)
+# A quote left open ends with its line; a header name in a condition is no comment and knows no escape.
+COMMENT_OR_LITERAL = re.compile(
+    r"""\([ \t]*<[^>\n]*>|__has_\w+[ \t]*\([ \t]*"[^"\n]*"|"""
+    r""""(?:\\[^\n]|[^"\\\n])*"?|'(?:\\[^\n]|[^'\\\n])*'?|/\*.*?\*/|//[^\n]*""",
+    re.DOTALL,
+)
+DIRECTIVE = re.compile(r"^\s*(?:#|%:)[^\S\n]*(include|include_next|import|embed)\b[ \t]*(.*?)\s*$", re.MULTILINE)
 
 
 def includes(text: str) -> list[str]:
     """Each directive that brings a file into C source, as `<name>` or `"name"`, or whole when it is neither (a macro,
-    `#include_next`, `#import`): translation phases 2 and 3 first, so a splice or a comment hides none."""
+    `#include_next`, `#import`): translation phases 1 to 3 first, so a trigraph, splice or comment hides none."""
 
     def drop(match: re.Match[str]) -> str:
-        if match.group(0)[0] in "\"'":
-            return match.group(0)
-        return " "
+        if match.group(0).startswith("/"):
+            return " "
+        return match.group(0)
 
     found: list[str] = []
-    for word, operand in DIRECTIVE.findall(COMMENT_OR_LITERAL.sub(drop, SPLICE.sub("", text))):
+    spliced = SPLICE.sub("", TRIGRAPH.sub(lambda match: TRIGRAPHS[match.group(1)], text.replace("\0", " ")))
+    for word, operand in DIRECTIVE.findall(COMMENT_OR_LITERAL.sub(drop, spliced)):
         if word == "include" and re.fullmatch(r'<[^>]+>|"[^"]+"', operand) is not None:
             found.append(operand)
         else:
@@ -144,9 +151,79 @@ HIDDEN = {
     "open bracket in a comment above it": "/* the half-open range [0, 5) */\n#include <stdio.h>",
     "comment opener in a string above it": 'static const char opener[] = "/*";\n#include <stdio.h>',
     "comment opener after a quote left open above it": "#if 0\ndon't /*\n#endif\n#include <stdio.h>",
-    "NUL byte in a comment above it": "/* \0 */\n#include <stdio.h>",
     "byte order mark before it": "\ufeff#include <stdio.h>",
     "through an application file that is neither .c nor .h": '#include "table.inc"',
+    "import": "#import <stdio.h>",
+    "include_next": "#include_next <stdio.h>",
+    "embed": "#embed <stdio.h>",
+    "import in a header whose warnings are silenced": '#include "quiet.h"',
+}
+# What a compiler reads otherwise than the check could, each with the refusal that stands for the include behind it.
+UNREAD = {
+    "lone carriage return": ("static const int one = 1;\r#include <stdio.h>", "holds a carriage return without"),
+    "carriage return before a line end": ("// x\r\r\n#include <stdio.h>", "holds a carriage return without"),
+    "control byte in a string": (
+        'static const char text[] = "\x05\\" /*";\n#include <stdio.h>\n/* */',
+        "holds the control byte 0x05",
+    ),
+    "control byte that stands for a splice": ("/* \x01 */\n#include <stdio.h>", "holds the control byte 0x01"),
+    "NUL byte in a line comment": ('// "\0 /*\n#include <stdio.h>\n/* */', "holds the control byte 0x00"),
+    "NUL byte in a comment above it": ("/* \0 */\n#include <stdio.h>", "holds the control byte 0x00"),
+    "trigraph for the hash": ("??=include <stdio.h>", "rejected trigraph in '??='"),
+    "trigraph for the hash, warning off": (
+        '#pragma GCC diagnostic ignored "-Wtrigraphs"\n??=include <stdio.h>',
+        "rejected trigraph in '??='",
+    ),
+    "trigraph for a splice in the directive": ("#inc??/\nlude <stdio.h>", "ends a line with the trigraph ??/"),
+    "trigraph for a splice that opens a comment": (
+        "/??/ \n* */ #include <stdio.h>",
+        "ends a line with the trigraph ??/",
+    ),
+    "trigraph for a splice that closes a comment": (
+        "/* *??/\n/ #include <stdio.h>",
+        "ends a line with the trigraph ??/",
+    ),
+    "trigraph for a backslash in a string": (
+        'static const char text[] = "??/" /*";\n#include <stdio.h>\n/* */',
+        "rejected trigraph in 'static const char text[] = \"??/\"'",
+    ),
+    "trigraph that takes a quote away": (
+        "#define MARK ??' '\"' \"/*\"\n#include <stdio.h>\n/* */",
+        "rejected trigraph in '#define MARK ??''",
+    ),
+    "trigraph for the hash in a header whose warnings are silenced": (
+        '#include "quiet_trigraph.h"',
+        "rejected trigraph",
+    ),
+    "comment opener in a header name asked for": (
+        "#if __has_include(<none/*none>)\n#endif\n#include <stdio.h>\n/* */",
+        "rejected header name in '#if __has_include(<none/*none>)'",
+    ),
+    "comment opener in a header name asked for by another name": (
+        "#define ASK __has_include\n#if ASK(<none/*none>)\n#endif\n#include <stdio.h>\n/* */",
+        "rejected header name in '#if ASK(<none/*none>)'",
+    ),
+    "backslash before the quote of a header name asked for": (
+        '#if __has_include("a\\") && __has_include("/*")\n#endif\n#include <stdio.h>\n/* */',
+        'rejected header name in \'#if __has_include("a\\") && __has_include("\'',
+    ),
+    "backslash before a quote behind a header name": (
+        '#include <stdint.h> "a\\" "/*"\n#include <stdio.h>\n/* */',
+        'rejected header name in \'#include <stdint.h> "a\\" "\'',
+    ),
+}
+# The pragma that makes the compiler silent about the rest of a file, no include behind it.
+SILENCED = {
+    "directive": "#pragma GCC system_header",
+    "directive, digraph and comment": "%:pragma/**/GCC system_header",
+    "directive, spliced": "#pragma GCC system_\\\nheader",
+    "operator": '_Pragma("GCC system_header")',
+    "operator over two lines": '_Pragma(\n"GCC system_header")',
+    "operator on a macro's argument": "#define DO(x) _Pragma(#x)\nDO(GCC system_header)",
+    "operator on a macro": '#define TEXT "GCC system_header"\n_Pragma(TEXT)',
+    "operator by another name": '#define DO _Pragma\nDO("GCC system_header")',
+    "operator after a quote character": '#define TEXT \'"\' _Pragma("GCC system_header")',
+    "operator on a wide string": '_Pragma(L"GCC system_header")',
 }
 # Text that holds an include for a match on the raw text and none for C.
 LOOKALIKES = {
@@ -157,21 +234,42 @@ LOOKALIKES = {
     "at the head of a spliced string line": 'const char *const lookalike = "\\\n#include <stdio.h>";',
     "in a comment that holds a quote": "/* a quote \" and don't\n#include <stdio.h>\n*/",
     "allowed include after a comment opener in a string": 'const char *const opener = "/*";\n#include <stdint.h> // */',
+    "import, embed and include_next in comments": "/* #import <a.h>\n#embed <b.h> */\n// #include_next <c.h>",
+    "import in a string": 'const char *const lookalike = "#import <stdio.h>";',
+    "trigraph in a comment": "/* ??=include <stdio.h>, ??/ and ??' */ // ??=include <stdio.h> ??/ .",
+    "question marks that make no trigraph": 'const char *const asked = "??";',
+    "pragma in a comment and a string": (
+        "/* #pragma GCC system_header */ // _Pragma(x)\n"
+        'const char *const lookalike = "#pragma GCC system_header, _Pragma(\\"GCC system_header\\")";'
+    ),
+    "another pragma": '#pragma GCC diagnostic push\n_Pragma("GCC diagnostic pop")',
+    "header names asked for": (
+        '#if defined(__has_include) && __has_include(<stdint.h>) /* it is */ && __has_include("mechsim_board.h")\n'
+        "#include <stdint.h>\n#endif"
+    ),
+    "a comparison and a quote in a condition": "#if (1 < 2) /* less */ && '\\\\' // so\n#endif",
+}
+# The local headers a form may name, written for its turn.
+LOCAL = {
+    "table.inc": "#include <stdio.h>\n",
+    "quiet.h": "#pragma GCC system_header\n#import <stdio.h>\n",
+    "quiet_trigraph.h": "#pragma GCC system_header\n??=include <stdio.h>\n",
 }
 
 
 def _break(tree: Path, text: str) -> Iterator[None]:
-    """`text` at the head of the reference stub, with the `table.inc` it may name beside it, which includes a hosted
-    header; undone after the caller's turn."""
+    """`text` at the head of the reference stub, with the local header it may name beside it; undone after the caller's
+    turn."""
     source = tree / "app" / "main_tick.c"
-    table = tree / "app" / "table.inc"
     original = source.read_bytes()
     source.write_bytes(f"{text}\n".encode() + original)
-    if table.name in text:
-        table.write_text("#include <stdio.h>\n", encoding="utf-8")
+    written = [tree / "app" / name for name in LOCAL if f'"{name}"' in text]
+    for path in written:
+        path.write_text(LOCAL[path.name], encoding="utf-8")
     yield
     source.write_bytes(original)
-    table.unlink(missing_ok=True)
+    for path in written:
+        path.unlink()
 
 
 @pytest.fixture
@@ -185,12 +283,12 @@ def _forms(*groups: dict[str, str]) -> list[object]:
 
 
 @pytest.mark.req("FW-005")
-@pytest.mark.parametrize("broken", _forms(FOREIGN, HIDDEN), indirect=True)
+@pytest.mark.parametrize(
+    "broken", _forms(FOREIGN, HIDDEN, {name: text for name, (text, _) in UNREAD.items()}), indirect=True
+)
 def test_fw_005_a_foreign_include_is_found_in_every_form(broken: tuple[Path, Path]) -> None:
     app = broken[0] / "app"
-    where = "main_tick.c"
-    if (app / "table.inc").is_file():
-        where = "table.inc"
+    where = next((name for name in LOCAL if (app / name).is_file()), "main_tick.c")
     assert [problem.split(": ", 1)[0] for problem in foreign_includes(app)] == [where]
 
 
@@ -233,6 +331,28 @@ def test_fw_006_the_host_build_fails_on_a_foreign_include(broken: tuple[Path, Pa
     assert CHECK_FAILED in result.stdout, result.stdout
     named = rf"{re.escape(where)}:\d+: rejected include (?:form ')?{re.escape(operand)}"
     assert re.search(named, result.stdout) is not None, result.stdout
+
+
+@pytest.mark.req("FW-006")
+@pytest.mark.parametrize(
+    ("broken", "refusal"), [pytest.param(*form, id=name) for name, form in UNREAD.items()], indirect=["broken"]
+)
+def test_fw_006_the_host_build_refuses_what_a_compiler_could_read_otherwise(
+    broken: tuple[Path, Path], refusal: str
+) -> None:
+    result = build(broken[1])
+    assert result.returncode != 0
+    assert CHECK_FAILED in result.stdout, result.stdout
+    where = next((name for name in LOCAL if (broken[0] / "app" / name).is_file()), "main_tick.c")
+    assert re.search(rf"/{re.escape(where)}(?::\d+)?: {re.escape(refusal)}", result.stdout) is not None, result.stdout
+
+
+@pytest.mark.req("FW-006")
+@pytest.mark.parametrize("broken", _forms(SILENCED), indirect=True)
+def test_fw_006_the_host_build_refuses_the_pragma_that_silences_a_file(broken: tuple[Path, Path]) -> None:
+    result = build(broken[1], "firmware_include_check")
+    assert result.returncode != 0
+    assert re.search(r"/main_tick\.c:[12]: rejected pragma '", result.stdout) is not None, result.stdout
 
 
 @pytest.mark.req("FW-006")

@@ -91,7 +91,7 @@ def run(
         config.party_rates = {"runner": core.Rate(configured_hz)}
     kernel = core.make_kernel(config)
     seen = Seen()
-    kernel.register_party(RunnerParty(state, core.Rate(runner_hz)))
+    kernel.register_party(RunnerParty(state, kernel.config))
     kernel.register_party(Listener(seen, core.Rate(finest_hz)))
     return kernel.run(core.EndCondition(core.Seconds(20, 1000)), core.InMemoryRecorderSink()), seen
 
@@ -171,16 +171,32 @@ def test_ker_023_at_equal_rates_a_press_of_one_tick_is_delivered(scheduled: int)
 
 
 @pytest.mark.req("KER-023")
-def test_ker_023_a_runner_rate_the_windows_were_not_checked_at_is_a_fault() -> None:
+@pytest.mark.parametrize(
+    ("configured_hz", "press", "delivered", "period"),
+    [
+        (250, (12, 13), 12, 12),
+        (250, (7, 13), 12, 12),
+        (250, (13, 25), 24, 12),
+        (1000, (3, 4), 3, 3),
+        (3000, (13, 14), 13, 1),
+    ],
+)
+def test_ker_023_a_press_is_checked_and_delivered_at_the_rate_the_configuration_gives_the_runner(
+    configured_hz: int, press: tuple[int, int], delivered: int, period: int
+) -> None:
+    """The nominal rate, 500 Hz, steps every 6th tick: the last three windows hold none of those steps or start between
+    two, and each holds one at the configured rate."""
+    report, seen = run([], [press], 500, 3000, configured_hz=configured_hz)
+    assert report.outcome == core.RunOutcome.end_condition_met, report.fault
+    assert seen.pressed == list(range(delivered, delivered + period))
+
+
+@pytest.mark.req("KER-023")
+def test_ker_023_a_press_holding_no_step_of_the_configured_rate_is_refused_before_t_0() -> None:
     """The press at 6 holds a step of the nominal 500 Hz, and none of the 250 Hz the configuration gives the runner."""
-    report, seen = run([], [(6, 7)], 500, 3000, configured_hz=250)
+    report, seen = run([(0, "home")], [(6, 7)], 500, 3000, configured_hz=250)
     assert report.outcome == core.RunOutcome.run_error
     assert report.fault.party == "runner"
     assert report.fault.time.count() == 0
-    assert report.fault.cause == (
-        "KernelConfigError: the runner party steps every 12 ticks, but its E-stop press windows were checked at its "
-        "nominal rate (6 ticks)"
-    )
-    assert seen.pressed == []
-    without, _ = run([(6, "home")], [], 500, 3000, configured_hz=250)
-    assert without.outcome == core.RunOutcome.end_condition_met
+    assert report.fault.cause == refusal((6, 7), 12)
+    assert seen == Seen()
