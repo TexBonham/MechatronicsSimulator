@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -23,7 +24,8 @@ from mechsim.integrity.tier1 import (
     limits_table,
     requests_enabled,
 )
-from mechsim.library.registry import default_registry
+from mechsim.library.registry import default_registry, load_registry
+from mechsim.library.schema import CATALOG_DIR
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel
 from tests.unit.test_integrity_tier1 import build_of, cantilever_model, views
@@ -394,6 +396,23 @@ def test_a_breakable_fastening_reads_its_weld_and_carries_its_breaking_load() ->
         {"name": "block_mount", "joint": 1, "load_limit": 60.0, "member": None, "weld": 1},
         {"name": "block_bolts", "joint": 1, "load_limit": 90.0, "member": None, "weld": 1, "breaking_load": 100.0},
     ]
+
+
+@pytest.mark.req("INT-030", "LIB-007")
+def test_a_breakable_fastening_of_a_users_grade_takes_its_load_from_the_runs_catalog(tmp_path: Path) -> None:
+    """Two bolts of a class the shipped table does not have, 9 kN each."""
+    values = {"proof_load": "8 kN", "ultimate_load": "9 kN", "stress_area": "14.2 mm^2", "pitch": "0.8 mm"}
+    part = {"name": "iso898_9_9_m5", "type": "fastener_grade", "tier": "rated", "source": "test", "values": values}
+    (tmp_path / "mine.yaml").write_text(json.dumps({"types": [], "parts": [part]}), encoding="utf-8")
+    model = bolted_model()
+    broken, welds = breakable_fastenings(model, ["block_bolts"])
+    native = native_with(broken, welds)
+    bolts = {"block_bolts": {"grade": "9.9", "size": "M5", "count": 2}}
+    listed = config({"check": "fastener_break", "fastenings": bolts})
+    table = limits_table(build_of(broken), broken, listed, views(), native, load_registry(CATALOG_DIR, tmp_path))
+    assert table["fastenings"][0]["breaking_load"] == 18000.0
+    with pytest.raises(IntegrityError, match=r"no fastener grade '9\.9' in size 'M5'"):
+        limits_table(build_of(broken), broken, listed, views(), native)
 
 
 @pytest.mark.req("INT-030")

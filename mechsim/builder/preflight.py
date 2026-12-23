@@ -132,7 +132,7 @@ class _Drive:
     value."""
 
     name: str
-    form: str | None
+    built_in: str | None
     shaft: str | None
     driven: str | None
     shaft_mounts: tuple[str, ...]
@@ -587,12 +587,13 @@ def _check_transmissions(view: _View, found: _Found) -> None:
                 f"{builder}: needs a shaft joint",
             )
             continue
-        expected = DRIVEN_JOINT_TYPES.get(drive.form or "")
+        expected = DRIVEN_JOINT_TYPES.get(drive.built_in or "")
         if expected is not None and view.joints[drive.driven] != expected:
             found.add(
                 f"{label}: it moves joint '{drive.driven}', which is {view.joints[drive.driven]}, and a "
-                f"{WORDS[drive.form or '']} moves a {expected} one: make that joint {expected}, or use a transmission "
-                "for the joint it has (a gear for a revolute joint, a belt or lead screw for a prismatic one)",
+                f"{WORDS[drive.built_in or '']} moves a {expected} one: make that joint {expected}, or use a "
+                "transmission for the joint it has (a gear for a revolute joint, a belt or lead screw for a "
+                "prismatic one)",
                 f"{builder}: driven joint",
             )
         if drive.shaft == drive.driven:

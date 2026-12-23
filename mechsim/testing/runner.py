@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from mechsim.builder.wiring import core_type
 from mechsim.design.schema import (
     CHOICE,
     Design,
@@ -38,7 +39,7 @@ from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
-from mechsim.library.registry import Registry, RegistryError, default_registry
+from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError, default_registry
 from mechsim.library.schema import QuantityParameter
 from mechsim.schema_base import format_errors
 from mechsim.scoring.score import (
@@ -190,10 +191,8 @@ def _validate_case(data: Any, path: Path) -> Case:
         raise RunnerError("\n".join(f"{path}: {message}" for message in format_errors(error))) from error
 
 
-def _validate_design(data: Any, path: Path, registry: Registry | None = None) -> Design:
-    context: dict[str, Any] = {"base": path.parent}
-    if registry is not None:
-        context["registry"] = registry
+def _validate_design(data: Any, path: Path, registry: Registry) -> Design:
+    context: dict[str, Any] = {"base": path.parent, "registry": registry}
     try:
         return Design.model_validate(data, context=context)
     except ValidationError as error:
@@ -360,7 +359,10 @@ def prepare(
     """Load and validate the case (TST-009), check the design version (TST-011) and the case against the design,
     then resolve every `${}` in both from `bindings`; anything left unresolved is an error. `instance:` entries of
     `bindings` and the case's `parameters` override catalog parameters and parts (LIB-016, LIB-017), `bindings`
-    first; each applied override is listed in the prepared bindings, so the archive records it."""
+    first; each applied override is listed in the prepared bindings, so the archive records it. `registry` is the run's
+    catalog, default the shipped one."""
+    if registry is None:
+        registry = default_registry()
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
     static_start = given_all.pop(STATIC_START_SETTING, None)
@@ -424,8 +426,6 @@ def prepare(
         set_design_path(raw_design, path, value)
     instance_values = {**case_instances, **given_instances}
     if len(instance_values) > 0:
-        if registry is None:
-            registry = default_registry()
         problems = apply_instance_overrides(raw_design, design_written, instance_values, registry)
         if len(problems) > 0:
             raise RunnerError("\n".join(f"{case_path}: {message}" for message in problems))
@@ -446,8 +446,6 @@ def prepare(
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in unresolved))
     errors = cross_check(case, design)
     if len(case.signals.slow_path) > 0:
-        if registry is None:
-            registry = default_registry()
         instances = [
             (component.type, registry.component_type(component.type).category)
             for component in design.components
@@ -461,7 +459,7 @@ def prepare(
     return Prepared(case_path, design_path, written, case, design, limits, tuple(sorted(given.items())))
 
 
-def _noise_problems(case: Case, design: Design, registry: Registry | None) -> list[str]:
+def _noise_problems(case: Case, design: Design, registry: Registry) -> list[str]:
     """Each `sensor_noisy` fault whose standard deviation is in another unit than its sensor's reading (TST-004). The
     unit is that of the type's own noise parameters, a density's (per root hertz) without the density; a type with no
     such parameter is not checked."""
@@ -470,8 +468,6 @@ def _noise_problems(case: Case, design: Design, registry: Registry | None) -> li
     for index, fault in enumerate(case.faults):
         if not isinstance(fault, SensorNoisy) or not isinstance(fault.standard_deviation, Quantity):
             continue
-        if registry is None:
-            registry = default_registry()
         type_name = parts.get(fault.target)
         if type_name is None or not registry.has_type(type_name):
             continue
@@ -932,10 +928,6 @@ def design_gravity(design: Design) -> tuple[float, float, float] | None:
     return (values[0], values[1], values[2])
 
 
-STEPPER = "stepper_behavioral"
-STEP_DIR_DRIVER = "step_dir_driver"
-
-
 def stepper_drives(build: BuildResult) -> tuple[StepperDrive, ...]:
     """Each stepper motor instance of the build as scoring reads it (SCO-031, SCO-032): its part's catalog data
     after the run's overrides and part substitution (LIB-016, LIB-017), its shaft joint, the step and direction driver
@@ -951,11 +943,11 @@ def stepper_drives(build: BuildResult) -> tuple[StepperDrive, ...]:
         destination = wire.destination.split(".")[0]
         if source not in instances or destination not in instances:
             continue
-        if instances[source].type == STEP_DIR_DRIVER and instances[destination].type == STEPPER:
+        if core_type(instances[source]) == STEP_DIR_DRIVER and core_type(instances[destination]) == STEPPER:
             drivers.setdefault(destination, source)
     out: list[StepperDrive] = []
     for instance in wiring.instances:
-        if instance.type != STEPPER:
+        if core_type(instance) != STEPPER:
             continue
         shafts = [mount.joint for mount in instance.mounts if mount.kind == "shaft" and mount.joint is not None]
         if len(shafts) == 0:

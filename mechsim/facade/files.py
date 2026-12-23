@@ -17,8 +17,8 @@ from mechsim.integrity.config import load_config
 from mechsim.integrity.fea_import import FeaImportError, load_result
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport, rules_for_build
-from mechsim.library.registry import Registry, default_registry
-from mechsim.library.schema import CatalogError, load_catalog_file
+from mechsim.library.registry import Registry, RegistryError, check_catalog_file, default_registry
+from mechsim.library.schema import CatalogError
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
@@ -122,14 +122,14 @@ def design_rule_errors(
         name = prepared.case.design.name
     else:
         try:
-            name = load_test_case(case_path, designs_root).design.name
+            name = load_test_case(case_path, designs_root, _registry(runner)).design.name
         except CaseError as error:
             return [f"{case_path}: design rules not evaluated, the case does not prepare: {error}"]
     config_path = designs_root / name / INTEGRITY_FILE_NAME
     if not config_path.is_file():
         return []
     try:
-        if len(load_config(config_path).rules) == 0:
+        if len(load_config(config_path, _registry(runner)).rules) == 0:
             return []
     except IntegrityError as error:
         return [f"{case_path}: design rules: {error}"]
@@ -195,7 +195,7 @@ def _case_errors(
         refused = [line for line in str(error).splitlines() if ": unresolved " not in line]
         if len(refused) > 0:
             return [f"{path}: its values do not fit the design: {line.removeprefix(f'{path}: ')}" for line in refused]
-        name = load_test_case(path, designs_root).design.name
+        name = load_test_case(path, designs_root, registry).design.name
         design = load_design(designs_root / name / "design.yaml", registry)
     lines = known.of(design, ("problems",), lambda: design_problems(design, registry))
     if len(lines) > 0:
@@ -254,7 +254,7 @@ def validate_file(
     if kind == "chip":
         return kind, validate_chip_file(path)
     if kind == "case":
-        errors = validate_test_case_file(path, designs_root)
+        errors = validate_test_case_file(path, designs_root, _registry(runner))
         if len(errors) == 0:
             errors = _case_errors(path, designs_root, runner, preflight, known)
         return kind, _with_design_option(path, errors)
@@ -290,7 +290,7 @@ def validate_file(
         return kind, []
     if kind == "integrity":
         try:
-            load_config(path)
+            load_config(path, _registry(runner))
         except IntegrityError as error:
             return kind, [str(error)]
         return kind, []
@@ -302,8 +302,8 @@ def validate_file(
         return kind, []
     if kind == "catalog":
         try:
-            load_catalog_file(path)
-        except CatalogError as error:
+            check_catalog_file(path, _registry(runner))
+        except (CatalogError, RegistryError) as error:
             return kind, [str(error)]
         return kind, []
     return None, [

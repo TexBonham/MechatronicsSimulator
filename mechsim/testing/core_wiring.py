@@ -59,11 +59,30 @@ from typing import Any
 from mechsim import _core as core
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
+from mechsim.builder.wiring import core_type as core_type
 from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import (
+    BRAKE,
+    BUILT_INS,
+    ESTOP_RELAY,
+    INCREMENTAL_ENCODER,
+    LIMIT_SWITCH,
+    LOAD_CELL,
+    LOAD_CELL_AMPLIFIER,
+    POWER_SUPPLY,
+    SERIAL_IMU,
+    STEP_DIR_DRIVER,
+    STEPPER,
+    UART_LINK,
+    WATCHDOG,
+    Registry,
+    built_in_of,
+    default_registry,
+)
 from mechsim.library.schema import (
     CatalogPart,
+    ComponentType,
     ConstantRegister,
     ControlRegister,
     DataRegister,
@@ -120,19 +139,16 @@ WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, *BUS_FAULTS, "estop_press")
 # The native frame channel's selections, its words 24-bit two's complement (ADR 0018 "HX711 representation").
 FRAME_SELECTIONS = (25, 26, 27)
 DRIVER_TO_MOTOR = ("full_steps", "direction", "enabled", "supply")
-RAIL_INPUTS = {"step_dir_driver": "vmot", "brake": "vcc"}
-TYPE_STAGES: dict[str, Any] = {"brake": core.Stage.actuator}
+# By C++ built-in, as every table below: a type is known by the built-in it declares (`core_type`), never by its name.
+RAIL_INPUTS = {
+    name: port
+    for name, built_in in BUILT_INS.items()
+    for port, direction in built_in.ports.items()
+    if direction == "power_in"
+}
+BUILT_IN_STAGES: dict[str, Any] = {BRAKE: core.Stage.actuator}
 SIGNAL_PORT_KINDS = ("power", "ground")
 CONTROLLER_OUTPUTS = "controller.pin_outputs"
-ESTOP_TYPE = "estop_relay"
-OPERATOR_LINK_TYPE = "uart_link"
-# Tiers a type accepts in data and its component does not evaluate (sig.md note "Tiers accepted, not evaluated"):
-# each instance at one gets an approximation line (`tier_approximations`). An evaluated tier leaves this table.
-UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
-    "power_supply": ("resistive",),
-    "step_dir_driver": ("timing",),
-    "stepper_behavioral": ("electrical",),
-}
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
 _LIBRARIES: dict[tuple[str, int, str], str] = {}
@@ -394,10 +410,27 @@ def axial_inertia(body: Body) -> float:
 
 
 # ===== Component parameters =================================================
-def _fidelity(values: Mapping[str, float | bool], params: dict[str, Any]) -> None:
-    for name in ("noise", "delay", "sample_rate"):
-        if name in values:
-            params[name] = values[name]
+def _value(instance: InstanceWiring, name: str) -> float | bool:
+    if name not in instance.parameters:
+        raise WiringError(
+            f"instance '{instance.name}': part '{instance.part}' of type '{instance.type}' gives no '{name}' at its "
+            "tier"
+        )
+    return instance.parameters[name]
+
+
+def built_in_values(instance: InstanceWiring) -> dict[str, Any]:
+    """The part values the instance's C++ built-in reads, by the parameters' names in the catalog
+    (`library.registry.BUILT_INS`): each it needs, an error when the part does not give it, and each other the part's
+    tier gives."""
+    built_in = BUILT_INS.get(core_type(instance))
+    if built_in is None:
+        raise WiringError(
+            f"instance '{instance.name}': type '{instance.type}' has no signal-layer model: no C++ built-in is named "
+            f"'{core_type(instance)}'; known: {', '.join(sorted(BUILT_INS))}"
+        )
+    needed = {name: _value(instance, name) for name in built_in.needs}
+    return {**needed, **{name: value for name, value in instance.parameters.items() if name in built_in.reads()}}
 
 
 def _subtree_mass(model: PhysicsModel, root: str) -> float:
@@ -432,18 +465,11 @@ def _child_of(model: PhysicsModel, joint: str) -> Body:
 
 def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace], model: PhysicsModel) -> dict[str, Any]:
     """Brake on its `acts_on` revolute joint (module docstring); any other joint is a build error (ruling 29)."""
-    values = instance.parameters
     joint = instance.acts_on
     if joint is None or joint not in places:
         raise WiringError(f"brake '{instance.name}': acts on no joint of the model (DES-043 acts_on)")
     place = places[joint]
-    params: dict[str, Any] = {
-        "joint": place.body,
-        "brake_torque": values["brake_torque"],
-        "engage_delay": values["engage_delay"],
-        "release_delay": values["release_delay"],
-        "power_off_engaged": values["power_off_engaged"],
-    }
+    params: dict[str, Any] = {**built_in_values(instance), "joint": place.body}
     if place.kind == "revolute":
         driven = [item for item in model.transmissions if item.shaft_joint == joint]
         if len(driven) == 0:
@@ -491,7 +517,7 @@ def brake_mass_changes(
     """(base tick, the model from there on) of each of `changes` (base tick, mass kg) to the fixed case payload's mass
     that changes the brake's inverse inertia A0 (TST-052), in time order: none for another component, a brake without
     an A0, a payload outside what its shaft drives, or a change to the mass the payload already has."""
-    if instance.type != "brake" or payload is None or len(changes) == 0:
+    if core_type(instance) != BRAKE or payload is None or len(changes) == 0:
         return []
     held = brake_parameters(instance, places, model).get("inverse_inertia")
     if held is None:
@@ -582,24 +608,13 @@ def component_parameters(
     amplifier), `case_payload` the name of the run's payload body if the case attaches one. A load cell whose target
     does not resolve reads zero only when the run has no payload at all (BLD-036); with one, it is a WiringError
     naming the cell and the target (invariant 7)."""
-    values = instance.parameters
-    if instance.type == "load_cell":
+    built_in = core_type(instance)
+    values = built_in_values(instance)
+    if built_in == LOAD_CELL:
         senses = instance.senses
         if senses is None:
             raise WiringError(f"load cell '{instance.name}': no senses block (DES-043)")
-        cell: dict[str, Any] = {
-            name: values[name]
-            for name in (
-                "capacity",
-                "sensitivity",
-                "excitation_voltage",
-                "resolution",
-                "overload_limit",
-                "nonlinearity",
-            )
-            if name in values
-        }
-        _fidelity(values, cell)
+        cell = values
         reaction = senses.joint_reaction
         if reaction is not None:
             places_of = joint_places(model)[0]
@@ -628,45 +643,40 @@ def component_parameters(
             raise WiringError(f"load cell '{instance.name}': senses unknown joint '{senses.joint}'")
         cell["joint"] = places[senses.joint].body
         return cell
-    if instance.type == "serial_imu":
+    if built_in == SERIAL_IMU:
         senses = instance.senses
         names = [body.name for body in model.bodies]
         if senses is None or senses.body is None or senses.body not in names:
             raise WiringError(f"serial imu '{instance.name}': senses no body of the model (DES-043)")
+        offsets = tuple(float(values.pop(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
         found: dict[str, Any] = {
+            **values,
             "body": names.index(senses.body),
             "gravity": tuple(float(value) for value in model.gravity),
         }
-        for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay"):
-            if name in values:
-                found[name] = values[name]
-        offsets = tuple(float(values.get(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
         if any(offset != 0.0 for offset in offsets):
             found["gyro_offset"] = offsets
         if registry is not None and registry.has_part(instance.part):
             found.update(_imu_rate_tables(instance.name, registry.part(instance.part)))
         return found
-    if instance.type == "load_cell_amplifier":
+    if built_in == LOAD_CELL_AMPLIFIER:
         if chip is None:
             raise WiringError(f"amplifier '{instance.name}': the design names no chip, so no ADC")
-        amp: dict[str, Any] = {
-            name: values[name] for name in ("gain", "offset", "output_full_scale", "bandwidth") if name in values
-        }
+        amp = {name: value for name, value in values.items() if name != "supply_voltage"}
         amp["adc_bits"] = int(chip.adc.resolution_bits)
         amp["adc_reference"] = float(chip.adc.reference_voltage)
         return amp
-    if instance.type == "brake":
+    if built_in == BRAKE:
         return brake_parameters(instance, places, model)
-    if instance.category == "sensor":
+    if built_in in (LIMIT_SWITCH, INCREMENTAL_ENCODER):
         senses = instance.senses
         if senses is None:
             raise WiringError(f"sensor '{instance.name}': no senses block (DES-043)")
         if senses.joint is None or senses.joint not in places:
             raise WiringError(f"sensor '{instance.name}': senses unknown joint '{senses.joint}'")
         place = places[senses.joint]
-        params: dict[str, Any] = {"coordinate": _coordinate(place, instance.name)}
-        _fidelity(values, params)
-        if core_type(instance) == "limit_switch":
+        params: dict[str, Any] = {**values, "coordinate": _coordinate(place, instance.name)}
+        if built_in == LIMIT_SWITCH:
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
             offset = 0.0
@@ -674,24 +684,23 @@ def component_parameters(
                 offset = place.offset
             params["position"] = senses.position + offset
             params["actuate_above"] = senses.actuate_above
-            for name in ("hysteresis", "resolution", "debounce_time", "normally_open"):
-                if name in values:
-                    params[name] = values[name]
         else:
-            params["resolution"] = values["resolution"]
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:
                 params["linear"] = True
         return params
-    if instance.type == "step_dir_driver":
+    if built_in == STEP_DIR_DRIVER:
         return {"microsteps": int(values["microsteps"])}
-    if instance.type == "stepper_behavioral":
+    if built_in == STEPPER:
         shaft = _shaft_joint(instance)
         transmissions = [item.name for item in model.transmissions if item.shaft_joint == shaft]
         if len(transmissions) != 1:
             raise WiringError(f"actuator '{instance.name}': {len(transmissions)} transmissions on shaft '{shaft}'")
         if len(instance.torque_speed) == 0:
-            raise WiringError(f"actuator '{instance.name}': part '{instance.part}' has no torque-speed curve")
+            raise WiringError(
+                f"actuator '{instance.name}': part '{instance.part}' of type '{instance.type}' has no torque-speed "
+                f"curve, which the C++ built-in '{built_in}' needs"
+            )
         position = [item.name for item in model.transmissions].index(transmissions[0])
         body = model.bodies[places[shaft].body]
         return {
@@ -705,16 +714,10 @@ def component_parameters(
             "shaft_axial_inertia": axial_inertia(body),
             "shaft_body": body.name,
         }
-    if instance.type == "power_supply":
+    if built_in == POWER_SUPPLY:
         return {"voltage": values["output_voltage"]}
-    if instance.type == "estop_relay":
-        return {"cutoff_delay": values["cutoff_delay"], "manual_reset": values["manual_reset"]}
-    if instance.type == "watchdog":
-        return {
-            "timeout": values["timeout"],
-            "cutoff_delay": values["cutoff_delay"],
-            "manual_reset": values["manual_reset"],
-        }
+    if built_in in (ESTOP_RELAY, WATCHDOG):
+        return values
     raise WiringError(f"instance '{instance.name}': type '{instance.type}' has no signal-layer model")
 
 
@@ -864,7 +867,7 @@ def bus_bindings(
         spec = core.FrameDeviceSpec()
         spec.component = frame.component
         spec.part = instance.part
-        spec.avdd = float(instance.parameters["supply_voltage"])
+        spec.avdd = float(_value(instance, "supply_voltage"))
         spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_SELECTIONS]
         spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_SELECTIONS]
         spec.power_up_selection = facet.power_up_selection
@@ -1094,7 +1097,7 @@ def _rail_voltage(build: CoreBuild) -> float:
         if rail.name == build.wiring.controller_rail and rail.supply is not None:
             for instance in build.wiring.instances:
                 if instance.name == rail.supply:
-                    return float(instance.parameters["output_voltage"])
+                    return float(_value(instance, "output_voltage"))
     raise WiringError("the controller rail has no supply")
 
 
@@ -1467,7 +1470,7 @@ def signal_layer(
         source, destination = wire.source.split(".")[0], wire.destination.split(".")[0]
         if source not in instances or destination not in instances:
             continue
-        coil = instances[source].type == "step_dir_driver" and instances[destination].type == "stepper_behavioral"
+        coil = core_type(instances[source]) == STEP_DIR_DRIVER and core_type(instances[destination]) == STEPPER
         if coil and (source, destination) not in paired:
             paired.add((source, destination))
             for port in DRIVER_TO_MOTOR:
@@ -1480,7 +1483,7 @@ def signal_layer(
     config.connections = connections
     externals: dict[str, float] = {}
     for instance in wiring.instances:
-        if instance.type == ESTOP_TYPE:
+        if core_type(instance) == ESTOP_RELAY:
             externals[f"{instance.name}.estop_loop"] = 1.0
             externals[f"{instance.name}.reset"] = 0.0
     config.externals = [core.ExternalInput(name, value) for name, value in externals.items()]
@@ -1489,9 +1492,9 @@ def signal_layer(
         if rail.supply is None:
             raise WiringError(f"rail '{rail.name}': supply is not set")
         consumers = [
-            f"{name}.{RAIL_INPUTS[instances[name].type]}"
+            f"{name}.{RAIL_INPUTS[core_type(instances[name])]}"
             for name in rail.consumers
-            if instances[name].type in RAIL_INPUTS
+            if core_type(instances[name]) in RAIL_INPUTS
         ]
         gates = [f"{gate}.contact_closed" for gate in rail.gates]
         rails.append(core.RailSpec(rail.name, f"{rail.supply}.voltage", gates, consumers))
@@ -1500,7 +1503,7 @@ def signal_layer(
         config.controller_rail = wiring.controller_rail
     actuators: list[Any] = []
     for instance in wiring.instances:
-        if instance.type == "stepper_behavioral":
+        if core_type(instance) == STEPPER:
             actuators.append(
                 core.ActuatorOutput(f"{instance.name}.torque", places[_shaft_joint(instance)].dof, applied=False)
             )
@@ -1530,8 +1533,8 @@ def signal_layer(
         return lambda item: component_parameters(item, places, of, payloads, chip, case_payload, registry)
 
     for instance in wiring.instances:
-        if instance.type == OPERATOR_LINK_TYPE:
-            layer.add_operator_link(core.make_operator_link(instance.name, specs, int(instance.parameters["baud"])))
+        if core_type(instance) == UART_LINK:
+            layer.add_operator_link(core.make_operator_link(instance.name, specs, int(_value(instance, "baud"))))
             continue
         if instance.category not in STAGES:
             continue
@@ -1547,27 +1550,37 @@ def signal_layer(
             component = component.component
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
-        layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
+        layer.add_component(component, BUILT_IN_STAGES.get(core_type(instance), STAGES[instance.category]))
     for fault in bus_faults:
         layer.inject_bus_fault(str(fault.target), _injection(fault, base_rate))
     return layer, externals, labels, dofs, slow
 
 
+def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
+    """The tiers a type accepts in data and its built-in does not evaluate (sig.md note "Tiers accepted, not
+    evaluated"): those above the first with no parameter the built-in reads (`BUILT_INS`)."""
+    built_in = built_in_of(kind)
+    if built_in is None:
+        return ()
+    return tuple(tier.name for tier in kind.tiers[1:] if set(tier.parameters).isdisjoint(built_in.reads()))
+
+
 def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
-    (`UNEVALUATED_TIERS`, SIG-031): the results are those of the highest evaluated tier below it."""
+    (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
     if registry is None:
         registry = default_registry()
     lines: list[str] = []
     for instance in build.wiring.instances:
-        skipped = UNEVALUATED_TIERS.get(instance.type, ())
-        if instance.category not in STAGES or len(skipped) == 0 or not registry.has_part(instance.part):
+        if instance.category not in STAGES or not registry.has_part(instance.part):
             continue
+        kind = registry.component_type(instance.type)
+        skipped = unevaluated_tiers(kind)
         tier = registry.part(instance.part).tier
         if tier not in skipped:
             continue
         lower = tier
-        for candidate in registry.component_type(instance.type).tiers:
+        for candidate in kind.tiers:
             if candidate.name == tier:
                 break
             if candidate.name not in skipped:
@@ -1621,15 +1634,8 @@ def _component(
 
 
 # ===== Event and operator wiring ============================================
-def core_type(instance: InstanceWiring) -> str:
-    """The core built-in a catalog type runs as: its `plugin.cpp`, else the type name."""
-    if instance.core_type is not None:
-        return instance.core_type
-    return instance.type
-
-
 def undrivable_brake(instance: InstanceWiring, model: PhysicsModel) -> str | None:
-    if instance.type != "brake" or instance.acts_on is None:
+    if core_type(instance) != BRAKE or instance.acts_on is None:
         return None
     driven = {item.driven_joint: item.name for item in model.transmissions}
     if instance.acts_on not in driven:
@@ -1650,9 +1656,7 @@ def design_chip(build: CoreBuild) -> Chip | None:
     return chips[build.chip.name]
 
 
-def _port_kind(instance: InstanceWiring, port: str, registry: Registry | None = None) -> tuple[str, str] | None:
-    if registry is None:
-        registry = default_registry()
+def _port_kind(instance: InstanceWiring, port: str, registry: Registry) -> tuple[str, str] | None:
     if not registry.has_type(instance.type):
         return None
     for pin in registry.component_type(instance.type).electrical.pins:
@@ -1666,7 +1670,7 @@ def _signal_wire(
     source_port: str,
     destination: InstanceWiring,
     destination_port: str,
-    registry: Registry | None = None,
+    registry: Registry,
 ) -> bool:
     """An output port wired to an input port, neither power nor ground: a signal-layer connection (DES-041)."""
     if source.category not in STAGES or destination.category not in STAGES:

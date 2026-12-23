@@ -29,7 +29,7 @@ from mechsim.facade.protocol import ErrorCode
 from mechsim.integrity.export import design_joints, load_case
 from mechsim.integrity.fea_import import FeaImportError, import_results
 from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, IntegrityError
-from mechsim.library.registry import default_registry
+from mechsim.library.registry import Registry, default_registry
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
@@ -1000,7 +1000,7 @@ class Facade:
         `-<adapter>` on any adapter but the default, the case's own or `physics.adapter` in `sets` (TST-040)."""
         runner = self._runner(design)
         try:
-            loaded = load_test_case(case, runner.designs_root)
+            loaded = load_test_case(case, runner.designs_root, runner.registry)
         except CaseError as error:
             raise FacadeError("validation_failed", str(error), "TST-009", "case") from error
         adapter: str = loaded.physics.adapter
@@ -1011,13 +1011,15 @@ class Facade:
             raise FacadeError("validation_failed", refusal, "TST-040", ADAPTER_SETTING)
         return run_id(loaded, None, None, adapter)
 
-    def _check_identity(self, case: Path, designs_root: Path, seed: int | None, mode: str | None) -> None:
+    def _check_identity(
+        self, case: Path, designs_root: Path, seed: int | None, mode: str | None, registry: Registry | None
+    ) -> None:
         """A requested seed or mode must be the case's own; a case that does not load is left to the runner, which
         scores it as not run with the reason (TST-023)."""
         if seed is None and mode is None:
             return
         try:
-            loaded = load_test_case(case, designs_root)
+            loaded = load_test_case(case, designs_root, registry)
         except (CaseError, OSError):
             return
         if seed is not None and seed != loaded.seed:
@@ -1046,7 +1048,7 @@ class Facade:
         A run error is the summary's `error`, never an exception (FAC-014). With a listener and live wiring, rows
         stream as progress and decimated batches while the run goes (FAC-006, FAC-007)."""
         runner = _for_run(self._runner(design), [case])
-        self._check_identity(case, runner.designs_root, seed, mode)
+        self._check_identity(case, runner.designs_root, seed, mode, runner.registry)
         live = self._services.live
         if listener is not None and live is not None:
             runner = replace(runner, driver=live_factory(live, listener, subscriptions))

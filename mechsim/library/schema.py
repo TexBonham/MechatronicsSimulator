@@ -969,12 +969,24 @@ def _resolve_value(part: str, parameter: QuantityParameter | FlagParameter, raw:
 
 
 class CatalogFile(StrictModel):
-    """Root of a file under `mechsim/library/catalog/`: component types and the parts that instantiate them."""
+    """Root of a file under `mechsim/library/catalog/` or in a user's catalog folder: component types and the parts that
+    instantiate them. A part may be of a type another file of the catalog states."""
 
-    model_config = ConfigDict(extra="forbid", strict=True, title="ComponentCatalogFile")
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        title="ComponentCatalogFile",
+        json_schema_extra={
+            "anyOf": [{"properties": {"types": {"minItems": 1}}}, {"properties": {"parts": {"minItems": 1}}}]
+        },
+    )
 
-    types: list[ComponentType] = Field(min_length=1)
-    parts: list[PartEntry]
+    types: list[ComponentType] = Field(
+        description="The component types this file states; empty when all its parts are of types other files state."
+    )
+    parts: list[PartEntry] = Field(
+        description="Catalog parts, each of a type stated in this file or in another file of the catalog."
+    )
 
     _resolved: list[CatalogPart] = PrivateAttr(default_factory=list)
 
@@ -989,14 +1001,24 @@ class CatalogFile(StrictModel):
         raise KeyError(f"catalog file has no component type {name!r}")
 
     @model_validator(mode="after")
-    def _resolve_parts(self) -> CatalogFile:
+    def _resolve_parts(self, info: ValidationInfo) -> CatalogFile:
+        """The validation context's `types` (type name to `ComponentType`) holds the types other files state, as
+        `load_registry` gives them; without it only the file's own are known."""
+        if len(self.types) + len(self.parts) == 0:
+            raise ValueError("a catalog file states at least one type or part")
         _unique([component.name for component in self.types], "component type")
         _unique([part.name for part in self.parts], "catalog part")
-        by_name = {component.name: component for component in self.types}
+        by_name: dict[str, ComponentType] = {}
+        if isinstance(info.context, Mapping):
+            by_name.update(info.context.get("types", {}))
+        by_name.update({component.name: component for component in self.types})
         resolved: list[CatalogPart] = []
         for part in self.parts:
             if part.type not in by_name:
-                raise ValueError(f"part {part.name!r} references unknown component type {part.type!r}")
+                raise ValueError(
+                    f"part {part.name!r} references unknown component type {part.type!r}, which neither this file nor "
+                    "another of the catalog states"
+                )
             resolved.append(_resolve_in_file(part, by_name[part.type]))
         self._resolved = resolved
         return self
@@ -1019,15 +1041,39 @@ def yaml_loader() -> YAML:
     return yaml
 
 
-def load_catalog_file(path: Path) -> CatalogFile:
+class _StatedTypes(StrictModel):
+    model_config = ConfigDict(extra="ignore", strict=True, title="ComponentCatalogFile")
+
+    types: list[ComponentType] = Field(default_factory=list)
+
+
+def read_catalog(path: Path) -> Any:
     try:
-        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+        return yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
         raise CatalogError(f"{path}: YAML parse error: {error}") from error
+
+
+def stated_types(path: Path, data: Any) -> list[ComponentType]:
+    """The types the catalog file `path` states, before its parts are read; `data` is `read_catalog(path)`."""
+    if not isinstance(data, Mapping):
+        return []
     try:
-        return CatalogFile.model_validate(data)
+        return _StatedTypes.model_validate(dict(data)).types
     except ValidationError as error:
         raise CatalogError(f"{path}: {error}") from error
+
+
+def catalog_file(path: Path, data: Any, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:
+    """`data` (`read_catalog(path)`) as a catalog file, its parts resolved against its own types and `types`."""
+    try:
+        return CatalogFile.model_validate(data, context={"types": types or {}})
+    except ValidationError as error:
+        raise CatalogError(f"{path}: {error}") from error
+
+
+def load_catalog_file(path: Path, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:
+    return catalog_file(path, read_catalog(path), types)
 
 
 def component_json_schema() -> dict[str, Any]:

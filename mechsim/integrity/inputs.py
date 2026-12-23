@@ -351,11 +351,16 @@ def body_names(series: Mapping[str, Any]) -> tuple[str, ...]:
 
 # ===== Run inputs ===========================================================
 def run_inputs(
-    build: Any, recording: RecordView, materials: Mapping[str, MaterialView], design_load_carried: bool = False
+    build: Any,
+    recording: RecordView,
+    materials: Mapping[str, MaterialView],
+    design_load_carried: bool = False,
+    registry: Registry | None = None,
 ) -> RunInputs:
     """`build` is the builder's `BuildResult`; `recording` the run's `RecordView` (a `RecordingView` carries the raw
     recording the end-loads come from). The load factor is the design's rule 1 + allowance (INT-019), or 1 when the
-    case states that the run carries the design load (`design_load_carried`, TST-043, ruling 52)."""
+    case states that the run carries the design load (`design_load_carried`, TST-043, ruling 52). `registry` is the
+    run's catalog, default the shipped one."""
     times = np.asarray(recording.times(), dtype=np.float64)
     rows = times.shape[0]
     raw = getattr(recording, "recording", None)
@@ -434,7 +439,7 @@ def run_inputs(
         design_tension=design_tension,
         bodies=_bodies(series, rows, model, chains, names),
         gravity=magnitude(design.environment.gravity),
-        bearings=bearing_sets(build, series, rows, names),
+        bearings=bearing_sets(build, series, rows, names, registry),
     )
 
 
