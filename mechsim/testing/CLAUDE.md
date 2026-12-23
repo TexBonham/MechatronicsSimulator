@@ -80,6 +80,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Joint places and inertia | core_wiring.py | 285 |
 | Component parameters | core_wiring.py | 384 |
 | Fault injection and ticks | core_wiring.py | 657 |
+| Buses and frame devices | core_wiring.py | 684 |
 | Assembly | core_wiring.py | 813 |
 | Controller build | core_wiring.py | 836 |
 | Signal layer | core_wiring.py | 1342 |
