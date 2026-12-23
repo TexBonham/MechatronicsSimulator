@@ -5,7 +5,7 @@
 # the fastener check's `grades` (INT-010) take the proof load as the rating. Every value from Engineering ToolBox's
 # ISO 898-1 tables, https://www.engineeringtoolbox.com/metric-bolts-minimum-ultimate-tensile-proof-loads-d_2026.html
 # ("Metric Bolts - Coarse Threads - Proof Loads" and "- Minimum Ultimate Tensile Loads"), sizes M3 to M10 and classes
-# 4.6 to 12.9 as the source lists them; REPLACEABLE sourced data (ruling M4-5): a secondary source of the standard.
+# 4.6 to 12.9 as the source lists them, but for two proof loads it has wrong (class 4.8, M4 and M7); REPLACEABLE sourced data (ruling M4-5): a secondary source of the standard.
 types:
   - name: fastener_grade
     version: 1.0.0
@@ -248,9 +248,11 @@ parts:
     type: fastener_grade
     tier: rated
     description: ISO 898-1 property class 4.8, M4 x 0.7 coarse thread.
-    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 4.8.
+    source: >-
+      Engineering ToolBox ISO 898-1 tables (URL in the file header), M4 class 4.8; proof load corrected: the page's
+      2770 N contradicts the class's 310 MPa on the 8.78 mm^2 stress area, 2720 N to three figures (LIB-021).
     values:
-      proof_load: "2770 N"
+      proof_load: "2720 N"
       ultimate_load: "3690 N"
       stress_area: "8.78 mm**2"
       pitch: "0.7 mm"
@@ -518,9 +520,11 @@ parts:
     type: fastener_grade
     tier: rated
     description: ISO 898-1 property class 4.8, M7 x 1 coarse thread.
-    source: Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 4.8.
+    source: >-
+      Engineering ToolBox ISO 898-1 tables (URL in the file header), M7 class 4.8; proof load corrected: the page's
+      8920 N contradicts the class's 310 MPa on the 28.9 mm^2 stress area, 8960 N to three figures (LIB-021).
     values:
-      proof_load: "8920 N"
+      proof_load: "8960 N"
       ultimate_load: "12100 N"
       stress_area: "28.9 mm**2"
       pitch: "1 mm"

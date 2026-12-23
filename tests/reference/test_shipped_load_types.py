@@ -264,12 +264,6 @@ CLASSES = {
     "12.9": (970.0, 1220.0),
 }
 PITCHES = {"M3": 0.5, "M3.5": 0.6, "M4": 0.7, "M5": 0.8, "M6": 1.0, "M7": 1.0, "M8": 1.25, "M10": 1.5}
-# Two of the 72 proof loads are off the class's stress on the part's own stress area, as the catalog's secondary source
-# lists them: class 4.8, 310 MPa, on 8.78 mm^2 is 2722 N and on 28.9 mm^2 8959 N.
-WRONG_PROOF_LOADS = {
-    ("4.8", "M4"): "catalog proof load 2770 N, 1.8 % above 310 MPa x 8.78 mm^2 = 2722 N",
-    ("4.8", "M7"): "catalog proof load 8920 N, 0.4 % below 310 MPa x 28.9 mm^2 = 8959 N",
-}
 
 
 def stress_area(size: str) -> float:
@@ -287,16 +281,8 @@ def third_figure(number: float) -> float:
     return float(10.0 ** (math.floor(math.log10(number)) - 2))
 
 
-def grades() -> list[Any]:
-    cases: list[Any] = []
-    for grade in CLASSES:
-        for size in PITCHES:
-            marks: list[Any] = []
-            if (grade, size) in WRONG_PROOF_LOADS:
-                reason = WRONG_PROOF_LOADS[(grade, size)]
-                marks.append(pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason))
-            cases.append(pytest.param(grade, size, marks=marks))
-    return cases
+def grades() -> list[tuple[str, str]]:
+    return [(grade, size) for grade in CLASSES for size in PITCHES]
 
 
 @pytest.mark.req("LIB-039", "INT-010", "LIB-021")
