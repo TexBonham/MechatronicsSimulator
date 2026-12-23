@@ -106,7 +106,8 @@ def _suite(arguments: argparse.Namespace, facade: Facade, out: TextIO, err: Text
     out.write(run.report_text)
     if run.diff_text is not None:
         out.write(run.diff_text)
-    out.write(f"report: {run.report_path}\n")
+    if run.report_path is not None:
+        out.write(f"report: {run.report_path}\n")
     if run.markdown_path is not None:
         out.write(f"shareable report: {run.markdown_path}\n")
     if run.baseline_path is not None:

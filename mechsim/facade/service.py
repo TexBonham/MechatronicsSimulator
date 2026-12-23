@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
 import h5py  # type: ignore[import-untyped]
-from pydantic import Field, JsonValue, ValidationError
+from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
-from mechsim.design.schema import DesignError, load_design, validate_design_file, yaml_loader
+from mechsim.design.schema import DesignError, Name, load_design, validate_design_file, yaml_loader
 from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
 from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
@@ -58,6 +58,7 @@ from mechsim.testing.schema import (
     ADAPTER_SETTING,
     DESIGNS_ROOT,
     ROOT,
+    SUITE_FILE,
     Case,
     CaseError,
     adapter_refusal,
@@ -228,7 +229,7 @@ class SuiteResultSummary(StrictModel):
     report_text: str
     diff_text: str | None
     diff: list[DiffEntry]
-    report_path: str
+    report_path: str | None = None
     markdown_path: str | None
     baseline_path: str | None
     errors: list[str]
@@ -594,6 +595,32 @@ def _next_baseline(run: SuiteRun) -> tuple[Baseline | None, list[str]]:
         return None, [f"--write-baseline: {error}"]
 
 
+def _reason(error: OSError) -> str:
+    return error.strerror or str(error) or type(error).__name__
+
+
+def _check_runs_folder(folder: Path) -> None:
+    """Refuses a runs folder that cannot be made because a file stands on its path (REC-012), so no run is lost to it
+    at its end."""
+    for path in (folder, *folder.parents):
+        if path.exists():
+            if not path.is_dir():
+                raise FacadeError("validation_failed", f"--out: {folder}: {path} is not a folder", "REC-012", "out")
+            return
+
+
+def _check_baseline_name(suite: Path) -> None:
+    """Refuses `--write-baseline` for a suite folder whose name no baseline can hold (TST-027): it names its suite."""
+    if not suite.is_dir() or (suite / SUITE_FILE).is_file():
+        return
+    try:
+        TypeAdapter(Name).validate_python(suite.name)
+    except ValidationError as error:
+        (reason,) = format_errors(error)
+        message = f"--write-baseline: suite folder {suite.name!r}: {reason}; rename it or give it a {SUITE_FILE}"
+        raise FacadeError("validation_failed", message, "TST-027", "baseline") from error
+
+
 def _plain(value: Any) -> JsonValue:
     if isinstance(value, dict):
         return {str(key): _plain(item) for key, item in value.items()}
@@ -934,6 +961,8 @@ class Facade:
         if listener is not None and live is not None:
             runner = replace(runner, driver=live_factory(live, listener, subscriptions))
         target = out_dir or self.runs_dir
+        if not dry:
+            _check_runs_folder(target)
         result = run_case(case, runner, sets, target, dry)
         if result.archive is not None:
             self._scores[result.archive.resolve()] = result.score.criteria
@@ -955,28 +984,35 @@ class Facade:
                 baseline_target_note(baseline_path)
             except BaselineError as error:
                 raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
+            _check_baseline_name(suite)
         if report_path is not None and not report_path.parent.is_dir():
             message = f"--report: {report_path}: no such folder: {report_path.parent}"
             raise FacadeError("not_found", message, "SCO-012", "report")
         target = out_dir or self.runs_dir
+        _check_runs_folder(target)
         run = run_suite(suite, _for_run(self._runner(design), _suite_case_files(suite)), sets, target)
         text = report_text(run.score)
         entries = _diff_entries(run.diff)
         diff_text: str | None = None
         if run.diff is not None:
             diff_text = _diff_text(entries)
-        target.mkdir(parents=True, exist_ok=True)
         report = target / f"{run.score.name}_report.txt"
-        write_fresh(report, text)
         markdown = report_markdown(run.score, run.diff)
         markdown_path: str | None = None
         errors = list(run.errors)
+        written_report: str | None = None
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+            write_fresh(report, text)
+            written_report = str(report)
+        except OSError as error:
+            errors.append(f"--out: {report}: {_reason(error)}")
         if report_path is not None:
             try:
                 write_fresh(report_path, markdown)
                 markdown_path = str(report_path)
             except OSError as error:
-                errors.append(f"--report: {report_path}: {error.strerror}")
+                errors.append(f"--report: {report_path}: {_reason(error)}")
         written_baseline: str | None = None
         if baseline_path is not None:
             baseline, refused = _next_baseline(run)
@@ -990,7 +1026,7 @@ class Facade:
                         "validation_failed", f"--write-baseline: {error}", "TST-027", "baseline"
                     ) from error
                 except OSError as error:
-                    errors.append(f"--write-baseline: {baseline_path}: {error.strerror}")
+                    errors.append(f"--write-baseline: {baseline_path}: {_reason(error)}")
         for case_run in run.runs:
             if case_run.archive is not None:
                 self._scores[case_run.archive.resolve()] = case_run.score.criteria
@@ -1002,7 +1038,7 @@ class Facade:
             report_text=text,
             diff_text=diff_text,
             diff=entries,
-            report_path=str(report),
+            report_path=written_report,
             markdown_path=markdown_path,
             baseline_path=written_baseline,
             errors=errors,
