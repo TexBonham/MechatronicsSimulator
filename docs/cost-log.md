@@ -17,3 +17,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Landing 1 (V1 to V3) assembled, V5 brief, review briefs | inline | ~45K | `wip/10-land1` ee499ba |
 | 2026-12-23 | Landing 1 invariant audit | invariant-auditor | 144K | 23 calls; 0 blockers, 0 major, 2 minor; far above its peers (43K): 4,300-line diff of tests |
 | 2026-12-23 | M7-L1 fix round (review and audit) | module-writer | 279K | 103 calls in all; dfeb361 |
+| 2026-12-23 | M7-V4 library and data rows | module-writer | 197K | 77 calls; 7d892ed; LIB-006, LIB-008, LIB-021 do not hold in full |
+| 2026-12-23 | Landing 2 (L1, V4) assembled, V6 and S1 briefs | inline | ~35K | `wip/10-land2` 6dd42d9 |
