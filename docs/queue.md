@@ -13,30 +13,22 @@ tier), ENG-053 (drag: 1 % and 5 %), ENG-054 (static start: 1e-9 of scale). `roun
 `wip/10-v2`, in `MechatronicsSimulator-09-f1`), V3 (`m7-v3.md`, `wip/10-v3`, in `-09-h1`), L1 (`m7-l1.md`, `wip/10-l1`, in
 `-09-s1`).
 
-State 2026-12-23, 03:40 UTC. Landing 7 of round 9 merged into `round/09-milestone-6` (783c2e4), PR 11 updated. V1, V2, V3 done and on landing 1 (`wip/10-land1`, ee499ba): audit clean (two minor wordings to
-apply: `test_firmware_includes.py:37`'s comment, `fma4` outside REC-029's level), Fable review and CI running. L1 done and
-accepted after one fix round (ADR 0021 proposed); V4 done; both on landing 2 (`wip/10-land2`, stacked on landing 1, not
-pushed until landing 1's review is in). Found by the new tests and given briefs beyond the plan: V5 (`m7-v5.md`,
-`wip/10-v5`, in `-10-v1`: INV-003 units, INV-006 and LIB-006 a part's tier read), V6 (`m7-v6.md`, `wip/10-v6`, in
-`-09-f1`: LIB-021's thirteen types without a reference test). Running too: B1 (`m7-b1.md`, `wip/10-b1`, in `-10-b1`). To
-come: S1 (`m7-s1.md`), P1, a review of V4 to V6 together, the gate. The owner's models question 2026-12-23: agents name
-families only and run on the newest versions; nothing to change.
+State 2026-12-23, 07:15 UTC. PR 11 merged to main as b5f3993 on the owner's word ("Merge PR 11, keep going until all the
+millstones for the next section are done, then report at the gate"); main green. No report per agent; the next stop is the
+gate, or a decision that changes what gets built. The close waits for the owner's review.
 
-Landing 1's Fable review (250K): accept with fixes; H1, four includes pass the firmware check, before landing. Fix rounds
-running: V3's author on `wip/10-fix1` (in `-09-h1`), V2's on `wip/10-fix2` (in `-09-s1`). Landings 1 and 2 go in together
-as landing 2 once both are merged into it. P1's brief is written (`m7-p1.md`), dispatched with S1 when two writers have
-finished. The owner 2026-12-23, after hearing that V5 and V6 were added: "continue through until next stopping point":
-no report per agent; the next stop is the gate, or a decision that changes what gets built. PR 11 merged to main as
-b5f3993 on the owner's word 2026-12-23 ("Merge PR 11, keep going until all the millstones for the next section are done, then
-report at the gate"). The close still waits for the owner's review.
+- Landing 2 (V1, V2, V3, L1, V4 and their fix rounds) merged into the round branch as f3fe885: reviews accepted, green.
+- Landing 5 (`wip/10-land5`, bce26e1; holds landing 4, 39c80d6, green on all four): V5 (units, part tiers), V6 (reference
+  test per type), V4's second fix round, P1 (engine speed, stepper torque), S1 (brake and payload change, baselines) and
+  the fixes of both reviews. CI running; merged into the round branch when green. The last fixes (0a3b5f4's follow-up,
+  dd2ea97, cb595e5) get their second look with B1's review.
+- Running: B1, joint backlash (`m7-b1.md`, `wip/10-b1`, in `-10-b1`; branched from L1 before its last two fixes, dfeb361
+  and a82c0cb). Its own Fable review, then landing 6.
+- After B1: the rule that a component's mass is not added to its body, in a BLD row with a report line (builder files).
+- Then the gate: reference-validator, invariant-auditor (Opus), Fable gate review, close sweep, close commit for the owner.
 
-For the gate's decision list: ADR 0021 and the `closures` format, DES-057's and BLD-004's tolerances, joint backlash (ADR
-0003 amendment), REC-029, the four owed tolerances above, wordings FW-008, KER-023, LIB-006, LIB-018, LIB-021, LIB-023,
-LIB-029, INV-014, INV-018, INV-010 and INV-016 (withdraw, keep as process rules), and LIB-008: fourteen shipped types are
-wired by name, so a user's copy of one is refused (choices: say "the same interface check" and keep it, or let a type
-declare what it is and drop the name lists; recommendation to be written with its cost). The two
-placeholder steppers cannot reach their own torque curves at speed (computed, P1 measures): placeholder data left as it
-is, or the motor's drag taken against the commanded speed, which changes every gantry and arm recording.
+The gate's decision list is `docs/briefs/round-10/gate-decisions.md`, kept current. Carried, not for the gate: two case
+files of one id in a folder suite pass without a baseline in play, and their archives share a name.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
