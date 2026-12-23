@@ -176,6 +176,7 @@ def test_every_stepper_gets_its_shaft_body_and_axial_inertia() -> None:
 
 
 @pytest.mark.req("SCO-013")
+@pytest.mark.req("BLD-047")
 def test_approximations_reach_the_report_the_score_and_the_suite_text(tmp_path: Path) -> None:
     """ADR 0003: the native adapter's translation report holds lines (the adapter's name first); each reaches the
     run report, the score and the printed text."""
@@ -186,6 +187,7 @@ def test_approximations_reach_the_report_the_score_and_the_suite_text(tmp_path: 
     lines = result.report.approximations
     assert len(lines) > 0
     assert lines[0] == "physics adapter: native"
+    assert [line.startswith("component masses are in no body's mass") for line in lines].count(True) == 1  # BLD-047
     # The score adds the signal layer's recorded notes after the report's (SCO-013): on the gantry the HX711 frame
     # device's settling note (round 7 ruling 6, brief M4-K3), naming power-up since brief M4-K2c (SIG-043).
     layer = result.score.approximations[len(lines) :]

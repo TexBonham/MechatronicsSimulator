@@ -67,8 +67,12 @@ def component_mass_lines(design: Design, registry: Registry) -> list[str]:
     """One line naming the components whose parts state a mass, with their sum (BLD-047): the builder adds none of them
     to a body, so a design whose bodies leave them out runs too light."""
     masses: dict[str, float] = {}
+    open_masses: list[str] = []
     for component in design.components:
         if not registry.has_part(str(component.part)):
+            continue
+        if open_name(component.overrides.get("mass")) is not None:
+            open_masses.append(component.name)
             continue
         overrides = {name: value for name, value in component.overrides.items() if open_name(value) is None}
         try:
@@ -77,9 +81,12 @@ def component_mass_lines(design: Design, registry: Registry) -> list[str]:
             continue
         if isinstance(mass, float) and mass > 0.0:
             masses[component.name] = mass
-    if len(masses) == 0:
+    if len(masses) + len(open_masses) == 0:
         return []
-    named = ", ".join(f"{name} {mass:.6g} kg" for name, mass in masses.items())
+    named = ", ".join(
+        [f"{name} {mass:.6g} kg" for name, mass in masses.items()]
+        + [f"{name} an open value, not in the sum" for name in open_masses]
+    )
     return [
         f"component masses are in no body's mass, which states all it carries: {math.fsum(masses.values()):.6g} kg in "
         f"{len(masses)} components (BLD-047): {named}"

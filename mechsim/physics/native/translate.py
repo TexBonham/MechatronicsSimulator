@@ -887,7 +887,7 @@ def _joints_with_backlash(model: PhysicsModel) -> frozenset[str]:
 
 def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> list[str]:
     """One line per joint DOF with a backlash (ENG-015, PHY-040): what it acts in series with, or that nothing drives or
-    holds the joint and it has no effect."""
+    holds the joint and it has no effect. A joint drive acts on a joint's first DOF only."""
     driven = {transmission.driven_joint: transmission for transmission in model.transmissions}
     shafts = {transmission.shaft_joint for transmission in model.transmissions}
     lines: list[str] = []
@@ -911,7 +911,7 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     f"one dead band of {band + play:.6g} {unit} at the joint, the part between them without mass "
                     "(ENG-015)"
                 )
-            elif joint.name in drivable:
+            elif joint.name in drivable and index == 0:
                 flanks = "each flank read at the step's start (backward Euler)"
                 if scheme.tier:
                     flanks = "each flank a unilateral row of the second-order tier, first order in contact"

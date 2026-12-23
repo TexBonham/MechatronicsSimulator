@@ -1023,5 +1023,9 @@ def test_bld_047_an_overridden_mass_counts_and_a_massless_design_has_no_line() -
     (line,) = component_mass_lines(design.model_copy(update={"components": [heavier]}), registry)
     assert line.endswith(f"2.5 kg in 1 components (BLD-047): {first.name} 2.5 kg")
     weightless = first.model_copy(update={"overrides": {**first.overrides, "mass": "0 kg"}})
+    held_open = first.model_copy(update={"overrides": {**first.overrides, "mass": "${motor_mass}"}})
+    (line,) = component_mass_lines(design.model_copy(update={"components": [held_open]}), registry)
+    assert ": 0 kg in 0 components (BLD-047): " in line
+    assert line.endswith(f"{first.name} an open value, not in the sum")
     assert component_mass_lines(design.model_copy(update={"components": [weightless]}), registry) == []
     assert component_mass_lines(design.model_copy(update={"components": []}), registry) == []
