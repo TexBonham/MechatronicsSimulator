@@ -17,3 +17,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Stage review of M8-U1 | Fable (general-purpose) | 218K | 35 calls; accept with fixes |
 | 2026-12-23 | M8-U1 fix round (transcript total) | module-writer | 313K | 18 calls; seven items |
 | 2026-12-23 | M8-V1 fix round (transcript total) | module-writer | 227K | 40 calls; eight items |
+| 2026-12-23 | Re-check of M8-U1 and landing 1 (transcript total) | Fable (general-purpose) | 265K | 12 calls; closed, two test failures found that the landing had fixed |
