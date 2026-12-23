@@ -1,7 +1,6 @@
-# Round 10 plan: milestone 7 (draft for the owner's sign-off, 2026-12-23)
+# Round 10 plan: milestone 7 (signed off 2026-12-23)
 
-Status: draft. The owner asked for the next gate on 2026-12-23. Only V1 is ruled (Decisions row 55, option B); the rest
-waits for the sign-off.
+Status: signed off by the owner 2026-12-23 ("Start with defaults"): decisions 1 to 6 at their defaults.
 
 ## Goal
 

@@ -4,6 +4,13 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 10 (milestone 7, finish version 1) STARTED 2026-12-23: plan `docs/briefs/round-10/plan.md` signed off by the owner
+("Start with defaults"), decisions 1 to 6 at their defaults; decision 6 accepts the ten tolerance cells still marked
+"proposed". `round/10-milestone-7` cut from landing 7 of round 9 (7b2509c, its CI running). Wave 1: V1 the coordinator, inline
+(`wip/10-v1`: Decisions row 55's feature level, and the ten cells with their named constants); V2 (`m7-v2.md`,
+`wip/10-v2`, in `MechatronicsSimulator-09-f1`), V3 (`m7-v3.md`, `wip/10-v3`, in `-09-h1`), L1 (`m7-l1.md`, `wip/10-l1`, in
+`-09-s1`).
+
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
 firmware workflows; the emulated one does not run on that branch) approved by the owner 2026-12-23 ("Merge close and PR")
@@ -1365,9 +1372,9 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The next round's first brief: a run records its x86-64 feature level and warns below FMA and AVX2, where no stored
-   digest is compared (Decisions row 55, owner 2026-12-23, option B; about 0.15M).
-2. The PR of `round/09-milestone-6` to main, merged with a merge commit on the owner's go. The next round's plan on request.
+1. Round 10, wave 1 (above), then wave 2 (B1 after L1, V4), wave 3 (P1, S1), then the milestone 7 gate.
+2. The PR of `round/09-milestone-6` to main (#11): landing 7 merged into the branch once its CI is green; the PR merged with
+   a merge commit on the owner's go.
 3. Delete the `wip/09-*` and the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
