@@ -16,3 +16,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-V3 fix round (FW-006, KER-016, KER-023) | firmware-builder | 236K | 81 calls in all; b10d9ec |
 | 2026-12-23 | Landing 1 (V1 to V3) assembled, V5 brief, review briefs | inline | ~45K | `wip/10-land1` ee499ba |
 | 2026-12-23 | Landing 1 invariant audit | invariant-auditor | 144K | 23 calls; 0 blockers, 0 major, 2 minor; far above its peers (43K): 4,300-line diff of tests |
+| 2026-12-23 | M7-L1 fix round (review and audit) | module-writer | 279K | 103 calls in all; dfeb361 |
