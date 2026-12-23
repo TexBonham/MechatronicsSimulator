@@ -1258,6 +1258,9 @@ def _diff(path: Path, score: SuiteScore, errors: list[str]) -> tuple[Baseline | 
         return None, None
     try:
         new = suite_baseline(score)
+    except ValidationError as error:
+        errors.extend(f"baseline: suite {score.name}: {message}" for message in format_errors(error))
+        return None, None
     except ScoringError as error:
         errors.append(f"baseline: {error}")
         return None, None

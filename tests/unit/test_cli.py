@@ -398,6 +398,14 @@ def test_a_summary_that_makes_no_baseline_says_so(tmp_path: Path) -> None:
     argv += ["--write-baseline", str(baseline)]
     refused = "--write-baseline: suite demo: entries[1]: duplicate entry M1/final_angle\n"
     assert call(argv, services) == (EXIT_ERROR, out, refused)
+    # The diff against the suite's own baseline needs the same summary, so it names the same reason.
+    own = suite / "baseline.yaml"
+    (suite / "M1_again.yaml").rename(tmp_path / "again.yaml")
+    assert call([*argv[:-1], str(own)], services)[0] == EXIT_PASS
+    (tmp_path / "again.yaml").rename(suite / "M1_again.yaml")
+    code, _, err = call(argv[:-2], services)
+    assert (code, err) == (EXIT_ERROR, "baseline: suite demo: entries[1]: duplicate entry M1/final_angle\n")
+    own.unlink()
     (suite / "M1_again.yaml").unlink()
     assert services.runner is not None
     unarchived = replace(services, runner=replace(services.runner, archiver=None))
