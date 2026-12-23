@@ -40,3 +40,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Fixes of that review, unwritable files, landing 5 pushed | inline | ~90K | `wip/10-land5` |
 | 2026-12-23 | M7-B1 joint backlash in the engine | module-writer | 305K | 109 calls; 2e911df, 2f78b8f; found a transmission's backlash gaining energy on the second-order tier |
 | 2026-12-23 | Landing 6 assembled, BLD-047 (component masses) | inline | ~60K | `wip/10-land6`, 29584c1 |
+| 2026-12-23 | Joint backlash and coordinator commits: invariant audit | invariant-auditor (Sonnet) | 109K | 15 calls; 7 findings, all marks, tests and wording |

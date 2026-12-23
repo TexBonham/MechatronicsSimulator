@@ -22,9 +22,9 @@ gate, or a decision that changes what gets built. The close waits for the owner'
   test per type), V4's second fix round, P1 (engine speed, stepper torque), S1 (brake and payload change, baselines) and
   the fixes of both reviews. CI running; merged into the round branch when green. The last fixes (0a3b5f4's follow-up,
   dd2ea97, cb595e5) get their second look with B1's review.
-- Running: B1, joint backlash (`m7-b1.md`, `wip/10-b1`, in `-10-b1`; branched from L1 before its last two fixes, dfeb361
-  and a82c0cb). Its own Fable review, then landing 6.
-- After B1: the rule that a component's mass is not added to its body, in a BLD row with a report line (builder files).
+- Landing 6 (`wip/10-land6`, 82f4d0e, on landing 5): B1, joint backlash, and BLD-047, a component's mass in no body's mass
+  with a report line. Audit (Sonnet) done, its findings fixed; Fable review running (`review-m7-b1.md`, covers dd2ea97,
+  cb595e5, bce26e1 and 29584c1 too); CI and one full local run going.
 - Then the gate: reference-validator, invariant-auditor (Opus), Fable gate review, close sweep, close commit for the owner.
 
 The gate's decision list is `docs/briefs/round-10/gate-decisions.md`, kept current. Carried, not for the gate: two case

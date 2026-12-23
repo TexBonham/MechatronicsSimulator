@@ -11,8 +11,9 @@ Each has a recommendation; "default" applies if the owner says "defaults". Numbe
 | A3 | Stepper at half step or full step: low-speed torque reads up to 18 % low at half step, a motor at full step cannot run | (a) state 16 microsteps or finer as the model's range and warn below it; (b) model the step's torque as a mean | (a) |
 | A4 | The two placeholder motors cannot reach their own curves (58 to 100 % short at the top) | (a) leave; (b) say so in their source text; (c) change the damping, which changes every gantry and arm recording | (b) |
 | A5 | User types and parts, LIB-008: 20 of 24 shipped types refuse a renamed copy, and a user cannot add a part of a shipped type (`lib-008-user-types.md`) | per kind, fix or narrow the wording | Fix the shipped-catalog lookups, the by-name wiring and parts of shipped types in the next milestone (two small briefs); `senses` in the catalog with them; no new ratio laws |
-| A6 | Component masses are not added to the bodies they sit on (a motor's mass is catalog data only) | (a) keep, state the rule and name each part's unused mass in the report; (b) add them, which changes every design with a mass in its body already | (a) |
+| A6 | Component masses are not added to the bodies they sit on (a motor's mass is catalog data only) | (a) keep, state the rule and name each part's mass in the report (built, BLD-047: gantry 4.43 kg in 27 components, arm 3.64 kg in 17); (b) add them, which changes every design with a mass in its body already | (a) |
 | A7 | The gantry's placeholder hook is rated 5 kg, below the 5.216 kg overload limit, and nothing checks `capacity` | (a) gantry team gives the hook; add a check; (b) leave | (a) |
+| A9 | A transmission's own backlash gains energy on the second-order tier (worst ratio 1.16 at omega h 0.5, 2.7 at 2; older than this round; no shipped case selects both) | (a) refuse the pair by name; (b) make its flanks unilateral rows as the joint drive's are | from the stage review |
 | A8 | `suite --write-baseline` with a design that does not load replaces a good baseline by `not_run` entries (as before this round) | (a) refuse to overwrite; (b) keep | (a) |
 
 ## B. Contracts and ADRs to confirm
@@ -20,7 +21,7 @@ Each has a recommendation; "default" applies if the owner says "defaults". Numbe
 | # | What | Where |
 |---|---|---|
 | B1 | ADR 0021, closed loops, and the design file's `closures` | `docs/adr/0021-*`, DES-056, DES-057, BLD-004 |
-| B2 | Joint backlash in the engine, ADR 0003's amendment | filled in when the brief lands |
+| B2 | Joint backlash in the engine: free play between a joint's drive or transmission and its body. Refused by name: spherical and free joints, two holders, a joint a brake holds, behind a transmission on the second-order tier | ADR 0003's amendment, Decisions row 59, ENG-015, PHY-040, BLD-046 |
 | B3 | Units: angle, ratio, angular speed and frequency told apart; `[angle]` as a dimension; noise and spread units | INV-003, DES-013, DES-038, LIB-012, tst.md |
 | B4 | A part is read at its tier; an override above it is refused; six parts relabelled to the tier they always ran at | LIB-006, LIB-016, BLD-005 |
 | B5 | The CPU feature level recorded, a warning below FMA and AVX2 | REC-029 |
@@ -40,6 +41,7 @@ Each has a recommendation; "default" applies if the owner says "defaults". Numbe
 
 ## D. Wording only
 
-FW-008, KER-023, LIB-006, LIB-018, LIB-021 (three types owed a reference test because no run reads them: `end_effector`,
+LIB-023 (travel limits only for revolute and prismatic joints: narrower than the Requirements doc's Joints row), FW-008,
+KER-023, LIB-006, LIB-018, LIB-021 (three types owed a reference test because no run reads them: `end_effector`,
 `hook`, `payload`), LIB-023, LIB-029, INV-014, INV-018; INV-010 and INV-016 (withdraw as requirements, keep as process
 rules). Two proof loads of bolts, class 4.8, corrected against the source page (LIB-039).
