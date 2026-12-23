@@ -1068,8 +1068,12 @@ class Facade:
         target = out_dir or self.runs_dir
         _check_runs_folder(target)
         runner = _for_run(self._runner(design), _suite_case_files(suite))
-        builder = _NotedBuilder(runner.builder)
-        run = run_suite(suite, replace(runner, builder=builder), sets, target)
+        unbuilt: list[str] = []
+        if baseline_path is not None:
+            builder = _NotedBuilder(runner.builder)
+            unbuilt = builder.failures
+            runner = replace(runner, builder=builder)
+        run = run_suite(suite, runner, sets, target)
         text = report_text(run.score)
         entries = _diff_entries(run.diff)
         diff_text: str | None = None
@@ -1094,7 +1098,7 @@ class Facade:
                 errors.append(f"--report: {report_path}: {_reason(error)}")
         written_baseline: str | None = None
         if baseline_path is not None:
-            baseline, refused = _next_baseline(run, runner, builder.failures)
+            baseline, refused = _next_baseline(run, runner, unbuilt)
             errors += refused
             if baseline is not None:
                 try:
