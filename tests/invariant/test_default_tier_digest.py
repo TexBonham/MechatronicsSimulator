@@ -69,7 +69,7 @@ DIGESTS: dict[str, dict[str, str]] = {
     },
     "Windows-msvc": {
         "G1": "497f12aac1aef5181565e54aa432fdeeddab721754bd6982a423e7326e80e780",
-        "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
+        "P1": "41bcb73dd4febb6f6771da03d3ff5c3f3a8e94005964d919def23f933db38050",
     },
 }
 
