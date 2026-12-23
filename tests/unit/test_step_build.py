@@ -174,7 +174,7 @@ def test_imported_body_runs_on_its_hull_files_without_the_extra(tmp_path: Path) 
     assert done.returncode == 0, done.stdout + done.stderr
     out = json.loads(done.stdout.splitlines()[-1])
     assert out["blocked"] == ["OCP", "coacd"]
-    files = [_obj_vertices(folder / name) for name in entry["geometry"]["hulls"]]
+    files = [_obj_vertices(folder / hull["file"]) for hull in entry["geometry"]["hulls"]]
     assert [[tuple(vertex) for vertex in hull] for hull in out["hulls"]] == files
     vertices = [vertex for hull in files for vertex in hull]
     sink, depths = _rest(vertices)
@@ -186,6 +186,11 @@ def test_imported_body_runs_on_its_hull_files_without_the_extra(tmp_path: Path) 
     print(f"\nhulls {len(files)}, vertices {len(vertices)}, bottom {len(depths)}; mass {DENSITY * VOLUME!r} kg")
     print(f"centre of mass height target {THICKNESS / 2.0 - sink!r} m measured {centre!r} m")
     print(f"lowest vertex target {-max(depths)!r} m measured {min(world)!r} m; m g / (n K_n) {floor!r} m")
+    print(
+        f"BLD-044 drop at rest: centre height target {THICKNESS / 2.0 - sink!r} m measured {centre!r} m, lowest vertex "
+        f"target {-max(depths)!r} m measured {min(world)!r} m, bound 1e-3 relative; speed "
+        f"{math.hypot(*out['velocity'])!r} m/s bound 1e-6"
+    )
     assert THICKNESS / 2.0 - centre == pytest.approx(sink, rel=1e-3)
     assert -min(world) == pytest.approx(max(depths), rel=1e-3)
     assert math.hypot(*out["velocity"]) < 1e-6
@@ -231,7 +236,10 @@ def test_flagged_import_records_the_flag_and_the_build_refuses_it(tmp_path: Path
     assert any("body 'bracket'" in failure and "(BLD-012)" in failure for failure in caught.value.failures)
 
 
-TETRA = "v 0.0 0.0 0.0\nv 0.01 0.0 0.0\nv 0.0 0.01 0.0\nv 0.0 0.0 0.01\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+TETRA = (
+    "# mechsim hull, unit: m\n"
+    "v 0.0 0.0 0.0\nv 0.01 0.0 0.0\nv 0.0 0.01 0.0\nv 0.0 0.0 0.01\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n"
+)
 STEP_TEXT = "ISO-10303-21;\nstand-in\n"
 
 
@@ -281,11 +289,12 @@ def test_step_file_hash_checked_at_build(tmp_path: Path, case: str) -> None:
     import hashlib
 
     folder = tmp_path / case
-    record: dict[str, Any] = {"hulls": ["bracket_hull_0.obj"], "seed": 0, "threshold": 0.05}
+    hull = {"file": "bracket_hull_0.obj", "sha256": hashlib.sha256(TETRA.encode()).hexdigest()}
+    record: dict[str, Any] = {"hulls": [hull], "seed": 0, "threshold": 0.05}
     if case != "absent":
         record["sha256"] = hashlib.sha256(STEP_TEXT.encode()).hexdigest()
     entry = _hand_entry(folder, **record)
-    (folder / "bracket_hull_0.obj").write_text(TETRA, encoding="utf-8")
+    (folder / "bracket_hull_0.obj").write_text(TETRA, encoding="utf-8", newline="\n")
     if case == "mismatch":
         with (folder / "bracket.step").open("a", encoding="utf-8", newline="\n") as stream:
             stream.write("x")
@@ -327,14 +336,18 @@ def test_build_failures_never_carry_the_folder_path(tmp_path: Path) -> None:
 
     folder = tmp_path / "deep" / "design"
     record: dict[str, Any] = {
-        "hulls": ["missing.obj", "cad/bad.obj", "cad/folder.obj"],
+        "hulls": [
+            {"file": "missing.obj", "sha256": "0" * 64},
+            {"file": "cad/bad.obj", "sha256": hashlib.sha256(b"v 0 0\n").hexdigest()},
+            {"file": "cad/folder.obj", "sha256": "0" * 64},
+        ],
         "seed": 0,
         "threshold": 0.05,
         "sha256": hashlib.sha256(b"another file").hexdigest(),
     }
     entry = _hand_entry(folder, **record)
     (folder / "cad").mkdir()
-    (folder / "cad" / "bad.obj").write_text("v 0 0\n", encoding="utf-8")
+    (folder / "cad" / "bad.obj").write_text("v 0 0\n", encoding="utf-8", newline="\n")
     (folder / "cad" / "folder.obj").mkdir()
     with pytest.raises(BuildError) as caught:
         _build_folder(folder, entry)

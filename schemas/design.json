@@ -1410,6 +1410,28 @@
       "title": "FramePins",
       "type": "object"
     },
+    "HullFile": {
+      "additionalProperties": false,
+      "description": "One convex hull file of an imported STEP body (DES-019, brief M6-S1): `file`, Wavefront OBJ relative to the\ndesign file, and `sha256`, the SHA-256 of its bytes as the import wrote them, which the build checks before\nreading it (BLD-044).",
+      "properties": {
+        "file": {
+          "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+          "title": "File",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "sha256"
+      ],
+      "title": "HullFile",
+      "type": "object"
+    },
     "I2cBus": {
       "additionalProperties": false,
       "description": "An I2C bus: its board-interface index, the chip's peripheral instance, its pins and clock, its devices.",
@@ -3077,7 +3099,7 @@
     },
     "StepGeometry": {
       "additionalProperties": false,
-      "description": "A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.\n\nThe import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the\nbody's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and\n`threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the\nDES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which\nthe build checks (coordinator ruling 11).",
+      "description": "A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.\n\nThe import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the\nbody's collision geometry (Wavefront OBJ, relative to the design file, each with its SHA-256, BLD-044); the\ndecomposition's `seed` and\n`threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the\nDES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which\nthe build checks (coordinator ruling 11).",
       "properties": {
         "file": {
           "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
@@ -3094,8 +3116,7 @@
         },
         "hulls": {
           "items": {
-            "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
-            "type": "string"
+            "$ref": "#/$defs/HullFile"
           },
           "title": "Hulls",
           "type": "array"

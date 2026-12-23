@@ -113,6 +113,7 @@ from mechsim.testing.core_wiring import (
     RunnerParty,
     RunnerState,
     WiringError,
+    brake_payload_lines,
     controller_party,
     emulated_refusals,
     event_axes,
@@ -655,10 +656,12 @@ class CoreDriver:
         integrity = self._integrity_config()
         model, snap_lines = _rope_snap_gate(model, integrity)
         fitting_lines: tuple[str, ...] = ()
+        fixed_changes = False
         if self._payload is not None:
             name, carrier, mass, _ = self._payload
             fixed = self._payload_fixed()
             rope = self._payload_rope(name)
+            fixed_changes = fixed and rope is None and self._payload_changes()
             if rope is not None and not fixed:
                 raise DriverError(f"payload '{name}': hangs on rope '{rope.name}'; a mid-run release has no rope form")
             fitting: float | None = None
@@ -710,7 +713,9 @@ class CoreDriver:
         if self._evaluate_from() > 0.0:
             document["carried_evaluation_start"] = self._evaluate_from()
             document["rope_snap_evaluation_start"] = self._evaluate_from()
-        if gains or self._evaluate_from() > 0.0:
+        if fixed_changes and self._payload is not None:
+            document["fixed_payloads"] = [[str(body.name) for body in model.bodies].index(self._payload[0])]
+        if gains or self._evaluate_from() > 0.0 or fixed_changes:
             prepared = core.PreparedModel(json.dumps(document), "", prepared_native.version)
         tier1 = self._tier1_setup(model, document)
         springs = self._first_springs(document)
@@ -766,6 +771,8 @@ class CoreDriver:
         self.labels = {}
         if signals:
             self._register_signals(kernel, config, model, sorted(payloads))
+            if fixed_changes:
+                self.approximations = (*self.approximations, *self._brake_lines(model, config))
         stop = end.max_tick
         if end.at_tick is not None:
             stop = min(stop, end.at_tick)
@@ -979,14 +986,29 @@ class CoreDriver:
         return {self._payload[0]: heaviest}
 
     def _payload_fixed(self) -> bool:
-        """Ruling 24: a payload attached at t = 0 that no fault releases is a fixed child of its carrier; a released
-        or never-attached one is welded (BLD-036)."""
+        """Ruling 24: a payload attached at t = 0 that no fault releases is a fixed child of its carrier, which the
+        native document names in `fixed_payloads` when a fault changes its mass (TST-052); a released or never-attached
+        one is welded (BLD-036)."""
         if self._payload is None or not self._payload[3]:
             return False
         for fault in self._physics_faults:
             if fault.kind == "payload_change" and float(dict(fault.parameters)["mass"]) == 0.0:
                 return False
         return True
+
+    def _payload_changes(self) -> bool:
+        return any(fault.kind == "payload_change" for fault in self._physics_faults)
+
+    def _brake_lines(self, model: PhysicsModel, config: RunConfig) -> tuple[str, ...]:
+        """The brakes whose build-time inverse inertia misses the fixed payload's mass changes (TST-052)."""
+        if self._build is None or self._payload is None:
+            return ()
+        changes = [
+            (float(Fraction(fault.start_tick) / config.base_rate), float(dict(fault.parameters)["mass"]))
+            for fault in self._physics_faults
+            if fault.kind == "payload_change"
+        ]
+        return brake_payload_lines(self._build.wiring.instances, model, self._payload[0], changes)
 
     def _schedule_physics(self, physics: Any, model: PhysicsModel) -> None:
         """Slip on the transmission named by its instance, payload changes on the payload carried by the target body

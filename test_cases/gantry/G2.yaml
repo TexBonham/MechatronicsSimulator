@@ -4,6 +4,8 @@
 # status message. Start position and homing time: open parameters with placeholder defaults (DES-044). Homing at the
 # gantry team's 0.02 m/s (2026-11-11) from the 0.1 m starts, exactly the 10 cm homing travel, takes 0.1 m / 0.02 m/s +
 # the 0.02 / 0.05 s ramp = 5.2 s per axis, all at once, plus the lift's 50 ms brake release wait: inside the 15 s budget.
+# `home` is sent at 10 ms, past the one-tick startup hold of an emulated run (CTL-029), so that it reaches the firmware
+# on the same tick in both modes and every recorded pin is equal row for row (CTL-015, owner 2026-12-22).
 id: G2
 title: Homing
 design:
@@ -50,7 +52,7 @@ initial_state:
   payload:
     attached: false
 commands:
-  - at: 0 s
+  - at: 10 ms
     message: home
 end:
   at: ${homing_time}

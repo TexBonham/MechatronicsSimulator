@@ -1,6 +1,6 @@
 """Lumped-beam references through the builder on the own engine binding (BLD-015 to BLD-017, BLD-019).
 
-Bounds: the spec tolerance (proposed 2 percent at N = 8, T4) on the raw quantity; the chain's own closed forms at
+Bounds: the spec tolerance (2 percent at N = 8, T4) on the raw quantity; the chain's own closed forms at
 1e-6 for statics (the load gives 1e-4 L, geometric nonlinearity O(1e-8)); the step's dispersion atan(omega h) / h
 within 10 percent of its correction for frequencies (ENG-039, ENG-041). Derivations in `lumped_beam_support`.
 """
@@ -14,7 +14,6 @@ from mechsim.physics.neutral import LumpedMember
 from tests.reference.lumped_beam_support import (
     CANTILEVER_ROOT,
     SEGMENTS,
-    TOLERANCE,
     beam_design,
     built_member,
     dispersion_expected,
@@ -22,6 +21,13 @@ from tests.reference.lumped_beam_support import (
     frequency_scale,
     settled_deflection,
     simulated_frequency,
+)
+from tests.reference.spec_tolerances import (
+    BLD_015,
+    BLD_016,
+    BLD_017,
+    BLD_019_DEFLECTION,
+    BLD_019_FREQUENCY,
 )
 
 
@@ -46,7 +52,7 @@ def test_cantilever_tip_deflection_through_the_builder() -> None:
     )
     assert last_change <= 1e-9 * closed_form
     assert abs(measured / chain - 1.0) <= 1e-6
-    assert abs(measured / closed_form - 1.0) <= TOLERANCE
+    assert abs(measured / closed_form - 1.0) <= BLD_015
 
 
 @pytest.mark.req("BLD-016")
@@ -63,7 +69,7 @@ def test_cantilever_first_frequency_through_the_builder() -> None:
         f"error {measured / closed_form - 1:.3e}"
     )
     assert abs(measured / expected - 1.0) <= 0.1 * correction
-    assert abs(measured / closed_form - 1.0) <= TOLERANCE
+    assert abs(measured / closed_form - 1.0) <= BLD_016
 
 
 @pytest.mark.req("BLD-017")
@@ -84,7 +90,7 @@ def test_simply_supported_midspan_deflection_and_frequency_through_the_builder()
     )
     assert last_change <= 1e-9 * closed_form
     assert abs(measured / chain_deflection - 1.0) <= 1e-6
-    assert abs(measured / closed_form - 1.0) <= TOLERANCE
+    assert abs(measured / closed_form - 1.0) <= BLD_017
 
     chain = structure.chain_first_frequency(_chain(member), rigidity, member.section.density * member.section.area)
     frequency = simulated_frequency(member, chain)
@@ -94,7 +100,7 @@ def test_simply_supported_midspan_deflection_and_frequency_through_the_builder()
         f"error {frequency / omega - 1:.3e}"
     )
     assert abs(frequency / expected - 1.0) <= 0.1 * correction
-    assert abs(frequency / omega - 1.0) <= TOLERANCE
+    assert abs(frequency / omega - 1.0) <= BLD_017
 
 
 @pytest.mark.req("BLD-019")
@@ -132,11 +138,10 @@ def test_calibrated_beam_reproduces_the_recorded_deflection_and_frequency(suppor
     measured = -final
     print(f"BLD-019 {supports}: recorded {recorded_deflection:.9e} m, measured {measured:.9e} m")
     assert last_change <= 1e-9 * recorded_deflection
-    assert abs(measured / recorded_deflection - 1.0) <= 1e-6
-    assert abs(measured / recorded_deflection - 1.0) <= TOLERANCE
+    assert abs(measured / recorded_deflection - 1.0) <= BLD_019_DEFLECTION
 
     frequency = simulated_frequency(member, recorded_omega)
     expected, correction = dispersion_expected(recorded_omega)
     print(f"BLD-019 {supports}: recorded {recorded_omega:.6f} rad/s, measured {frequency:.6f} rad/s")
     assert abs(frequency / expected - 1.0) <= 0.1 * correction
-    assert abs(frequency / recorded_omega - 1.0) <= TOLERANCE
+    assert abs(frequency / recorded_omega - 1.0) <= BLD_019_FREQUENCY

@@ -383,7 +383,8 @@ def _step_body(
     collector: Collector,
 ) -> list[dict[str, Any]]:
     """An imported body's collision shapes (BLD-044, round 8 ruling 9): its hull files, read without the extra, as
-    neutral convex hulls; the DES-020 flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
+    neutral convex hulls, each checked against its SHA-256 before it is read and required to state metres; the DES-020
+    flag refused (BLD-012). With an importer and a base (Python API) the STEP file is
     imported again for the mass cross-check at the import's body size; the listed hull files still win. The entry's
     SHA-256 of the STEP file is checked (ruling 11); files are named relative to the design folder."""
     if geometry.needs_mesh_contact:
@@ -419,9 +420,9 @@ def _step_body(
                 f"body '{body.name}': no SHA-256 of {geometry.file!r} recorded (an entry from before ruling 11): its "
                 "hull files are not checked against the STEP file (BLD-044)"
             )
-        for name in geometry.hulls:
+        for entry in geometry.hulls:
             try:
-                hull = read_hull(base / name, name)
+                hull = read_hull(base / entry.file, entry.file, entry.sha256)
             except StepError as error:
                 collector.failures.append(f"body '{body.name}': hull file {error} (BLD-044)")
                 continue
@@ -698,18 +699,22 @@ def _flexible(
             "clamped-clamped, rulings 20 and 32; BLD-018, BLD-019)"
         )
     elif isinstance(calibration, Calibration) and root == "clamped" and end == "clamped":
-        scales = clamped_calibration(
-            segments,
-            constants["length"],
-            constants["elastic_modulus"] * constants["second_moment_of_area"],
-            constants["density"] * constants["area"],
-            _f(calibration.load),
-            _f(calibration.deflection),
-            _f(calibration.first_natural_frequency),
-        )
-        lumped_constants["elastic_modulus"] *= scales.stiffness_scale
-        lumped_constants["density"] *= scales.mass_scale
-        collector.notes.extend(structure.approximation_notes(body.name, scales))
+        try:
+            scales = clamped_calibration(
+                segments,
+                constants["length"],
+                constants["elastic_modulus"] * constants["second_moment_of_area"],
+                constants["density"] * constants["area"],
+                _f(calibration.load),
+                _f(calibration.deflection),
+                _f(calibration.first_natural_frequency),
+            )
+        except structure.ChainError as error:
+            collector.failures.append(f"flexible body '{body.name}': calibration failed: {error} (BLD-019)")
+        else:
+            lumped_constants["elastic_modulus"] *= scales.stiffness_scale
+            lumped_constants["density"] *= scales.mass_scale
+            collector.notes.extend(structure.approximation_notes(body.name, scales))
     elif isinstance(calibration, Calibration) and not lumped_form:
         collector.notes.append(
             f"flexible body '{body.name}': supports ({root}, {end}) have no calibration chain layout yet (owed, "
@@ -813,7 +818,11 @@ def _member_damping(
         length = _number(section["length"])
         segments = int(member["segments"])
         root, end = member["root"], member["end"]
-        omega = structure.loaded_first_frequency(root, end, segments, length, flexural, per_length)
+        try:
+            omega = structure.loaded_first_frequency(root, end, segments, length, flexural, per_length)
+        except structure.ChainError as error:
+            collector.failures.append(structure.chain_failure(body.name, root, end, segments, error))
+            continue
         stiffness = flexural * segments / length
         damping = structure.node_damping(ratio, omega, stiffness)
         member["node_damping"] = _q(damping, "N*m*s/rad")
@@ -1218,7 +1227,13 @@ def build_physics(
     for lumped_member in model.lumped_members:
         flexible, scales = flexible_bodies[lumped_member.name]
         if flexible.flexible is not None:
-            records.append(lumped_record(flexible.name, lumped_member, flexible.flexible, scales))
+            try:
+                records.append(lumped_record(flexible.name, lumped_member, flexible.flexible, scales))
+            except structure.ChainError as error:
+                root, end, segments = lumped_member.root, lumped_member.end, int(lumped_member.segments)
+                collector.failures.append(structure.chain_failure(flexible.name, root, end, segments, error))
+    if len(collector.failures) > 0:
+        return empty
     return PhysicsOutput(model, model.structural_members, tuple(records))
 
 

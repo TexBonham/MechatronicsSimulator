@@ -4,12 +4,146 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
+confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
+firmware workflows; the emulated one does not run on that branch) approved by the owner 2026-12-23 ("Merge close and PR")
+and merged into `round/09-milestone-6` as c4d8b6e; the PR of the round branch to main opened on the same word. The
+owner confirmed the five items of the gate at their defaults 2026-12-23 ("Accept defaults, but make sure tolerances are
+changeable if needed"; record under "Owner answers (2026-12-23)"), applied on landing 7 (`wip/09-land7`).
+
+Round 9 (milestone 6) STARTED 2026-12-22. The owner answered the milestone 5 report and the round 9 plan on
+2026-12-22 ("go with default for all, then continue"): every confirmation owed at the milestone 5 and milestone 4
+gates confirmed at its planned default (round 8 rulings 1 to 17, round 7's rulings, the contracts, ADR 0020 accepted,
+ADR 0017's round 7 and round 8 amendments and ADR 0019's round 7 amendment accepted, Decisions log rows 56 and 57
+confirmed); the round 9 plan (`docs/briefs/round-09/plan.md`) signed off with decisions 1 to 5 at their defaults
+(hardening; the calibration's linear algebra moved to C++; no second chip; CTL-015's tolerance: pin outputs equal
+under a one-tick shift; m_eff with transmissions held rigid). `round/09-milestone-6` cut from main at 7bf7930 with
+round 8's bookkeeping merged (323f07f). Wave 1 dispatched 2026-12-22 from e790e8d, three writers at once in their
+own worktrees: D1 (`m6-d1.md`, `wip/09-d1`), H1 (`m6-h1.md`, `wip/09-h1`), S1 (`m6-s1.md`, `wip/09-s1`).
+S1 done (247K, 110 calls, past its cap of 80; 9fdb791): hulls `{file, sha256}` with a required `# mechsim hull,
+unit: m` header (the hash covers the file bytes), TST-052 a fixed payload's mass change (optional native key
+`fixed_payloads`), the cad job's `-rP` step (INV-020); debug-sanitize not run. Audit (Sonnet, 46K): no
+finding. Review (Fable, 181K, 26 calls): accept with fixes; F1 TST-052's step is one row after the fault's tick and
+the test skips that row, F2 the moving carrier's rule and inertia untested, F3 ADR 0020 contradicted (amendment written,
+proposed, for the owner at the gate), F4 one cad step (`-rsP`). Fix round on resume. Carried: build-time values that
+count a fixed payload (a brake's `inverse_inertia`, `core_wiring.py:443`; BLD-041's report line) stay at m_1 after a
+mass change, so the arm's brake would hold an overload step with a short inertia; the 32-hull half of DES-020 not
+rechecked at build.
+H1 done (203K, 66 calls; b962a13): the H7's facts in `chip.yaml`'s optional `emulation` block (DES-052), CTL-039 the
+binding refused off its channel's pin (`emulated_refusals`), G1 and A3 digests unchanged native and emulated. Review
+(Fable, `review-m6-h1.md`) running; audit (Sonnet, 40K): one minor, a stale contract row; four contract and README
+files stale, for its fix round. S1's fix round done (22K, 14 calls; 79b17e6; the coordinator checked the diff). Landing 1:
+S1 on `wip/09-land1` (37c3f89), CI running.
+H1 review (Fable, 24 calls): accept with fixes; the pin table checked by hand against `board.c`, right in every row;
+every runtime config field for G1 and A3 equal to the base. F1 a frame device on other pins still runs as if on PE2 and
+PE3, F2 a counter outside every encoder timer reads zero with no error, F3 no test ties the pin table to `board.c`, F5
+schema gaps. Fix round on resume. Carried from F4 (needed before a chip unlike the H7): the 16-bit encoder limits and
+mid-scale start as constants (`renode_controller_runtime.cpp:59-64`), an error text and header comments naming the H7
+preset and settings, the HX711 protocol, one I2C bus and one frame channel, exactly three build settings.
+H1's fix round done (53K, 7 calls; 86a1035): `bus` and `frame_pins` in the block, a frame device, bus or counter off
+the chip's lines refused, the pin table read from `board.c` by a test with 19 single edits each caught. Narrow re-check
+(Fable, resumed, 24K): accept; low, left: the `board.c` tie reads the init code, not the per-tick loops' bounds. Landing
+2: H1 stacked on landing 1, `wip/09-land2` (a70fa7f), CI running. Wave 2 dispatched from a70fa7f: F1 (`m6-f1.md`,
+`wip/09-f1`) and R1 (`m6-r1.md`, `wip/09-r1`); CTL-015's and CTL-022's log lines moved from R1 to F1 (same file).
+Landing 1's CI: emulated and firmware green, python red on Windows only (25 hull tests: fixtures written in text mode,
+CRLF there, refused by the literal header; the product writes LF). Fixed in the fixtures on landing 2, which now carries
+both S1 and H1 into the round branch; landing 1 is not merged on its own.
+D1 done (285K, 88 calls; 8e03404, 6963873): the lumped chain's four solves were the only CPU-dependent paths on G1; they
+run in `core/structure` (new binding), INV-023 new (one digest under every OpenBLAS kernel and numpy feature set, four on
+the old code), the CI pin dropped, G1's Linux digest now 3443ae46...f7f4. Open: debug-sanitize (CI), the Windows digest,
+and glibc's own FMA variants, which still move A3's digest on a CPU without FMA or AVX2 (for the owner: Decisions row
+55). Audit (Sonnet, 47K): no invariant finding, the root suite row stale. Review (Fable, `review-m6-d1.md`) running.
+Landing 3: D1 on landing 2, `wip/09-land3` (fa240cc), with the root row, the layout line and ADR 0017's round 9
+amendment (proposed, for the owner); pushed before the review for the sanitizer build and the Windows digest, merged
+only after both the review and CI.
+D1 review (Fable, 36 calls): accept with fixes; the solver right (first frequency within 6e-15 of an exact check, the
+old code up to 1e-9 off at 100 segments), the old code failing INV-023's test as claimed. F1 `mechsim validate` on a
+gantry case crashes without the extension (a regression), F2 the weld gains' 3 x 3 products and the tier's `eigvals`
+are kernel-dependent too, F3 the libm sentence incomplete, F4 the test does not prove a kernel applied, F5 and F6 low.
+Fix round on resume. For the owner at the gate, libm: every case is exposed on a CPU without FMA or AVX2 (`sin`, `cos`,
+`atan2`, `exp`, `log`, `pow` and others differ in the last bit). Options: (A) one fixed math library linked into the
+core, the Python build's calls routed through it, digests move once; (B) row 55 narrowed to "one platform, build and
+x86-64 feature level", a run warning or refusing below it (planned default: B). The Windows digest is stored only
+after it repeats on two runner CPU types.
+R1 done (114K, 27 calls; eb42400, `report-r1.md`): g++ and clang print the same values in all 870 C++ tests, both
+presets; what differs is seeds, timings, source line numbers and one residual (9.9e-13 against 9.86e-13 rad/s, bound
+1e-9). m_eff's closed forms printed by name (PHY-039). The coordinator recompared the logs and checked the diff is
+prints only; no separate review.
+D1's fix round done (60K, 34 calls; c24bf7a): validate on G1 without the core now ends in a named error, the weld gains
+elementwise (one hash under every kernel, two before), digests unchanged, INV-023 states what is not covered. Narrow
+re-check (Fable, resumed, 6 calls): accept, no open item. Landing 3's head now D1 with its fixes, R1 and ADR 0017's corrected figures
+(fe002eb): python-windows failed on one test of the F1 fix (a path written with forward slashes), fixed on
+`wip/09-land4`, which stacks on landing 3 so its sanitizer run finishes; landing 3 is not merged on its own. Windows
+digests after D1: G1 3443ae46...f7f4 on fa240cc and fe002eb, equal to Linux gcc's; P1 854b0047...242c on every run since
+round 8. Stored once seen on two CPU types; the job's warning now names the CPU. Third run (1c0bb95, python-windows green): the
+same two values on Intel family 6 model 207.
+Fourth to sixth: the same, and on AMD family 25 model 17 (16c7adc), the second CPU type: D2 stores both.
+Landing 2 (S1, H1; fb3269d) green on all four workflows and merged into the round branch (8ee843d).
+F1 done (307K, 59 calls; 054b52f, d1d6967): the cut line's tail discarded after rx_overflow, a stuck switch stopped after
+0.17 and 0.12 rad, FW-070's worst path measured emulated at 3872 of 5120 cycles (Renode's fixed 0.64 cycles per
+instruction: a count, not silicon timing), CTL-015 and CTL-022 one log line each. **CTL-015 stopped, for the owner:**
+ruling 4A's rule (each pin's whole series equal, or one tick late) holds on G1 only; G2 misses 1 pin of 26, G3 10,
+G4 2. `home` at 0 s falls in the startup hold and runs one tick late, the 15 s command does not, so one series holds
+both shifts. Stub still xfail, tolerance not set, no rule widened. Probe running: `home` at 10 ms in copies of G2 to G4.
+Audit (Sonnet): no finding. Review (Fable, 28 calls, `review-m6-f1.md`): accept with fixes, no defect in the firmware;
+CTL-015's finding confirmed independently, and in G2 the odd pin is physics (the lift moves before either mode's brake
+releases). M1: no run on the real engine exercises a back-off (all arm cases start above the switches); the reviewer's
+native probe from the lower limits homes, 0.151 of 0.17 rad and 0.100 of 0.12 rad. Lows: FW-070's split not measured,
+FW-035's row and the H7 README lack the instruction-count caveat, no compile-time tie of the bounds to the limits, the
+CTL-015 log lines to say the finding is open. Fix round done (21 calls; dacae12; the coordinator checked the diff): two native
+evidence cases, 1538 and 1019 microsteps from rest on the limits, 1622 and 1074 re-homed after a failed approach into
+the stops, bounds 1732 and 1222; the bounds tied to the design's limits at compile time. Landing 4 (D1, R1, F1; 590fe99)
+green on all four workflows and merged (16c7adc). **Milestone 6 gate running on 16c7adc** (code of 590fe99):
+`gate-reference-validator.md` (Sonnet) and `gate-invariant-audit.md` (Opus), then `review-round9-gate.md` (Fable) with
+both reports. Validator (86K, 16 calls): no miss, 0 failed; CTL-015's pin half open as known; about 25 spec
+rows still say their tolerance is owed by the owner while tests assert a value (the gate review tables them for one
+batch ruling; INT-013, confirmed 2026-12-12, needs its cell updated at the close). Audit (Opus, 199K, 20 calls): no
+blocker, 1 major, 3 minor. Major: the archive's integrity text carries numbers from numpy's `@` and `pinv` (the bearing
+check), which INV-023's test does not see; measured by the coordinator on G1, G3, G15 and A3, whole archives
+byte-identical under Haswell and Prescott, so an exposure and not a shipped difference. All four to D2 (`m6-d2.md`,
+`wip/09-d2`, module-writer Opus). The gate review waits for D2 and landing 5. D2 done (177K, 54 calls; ae451ec): the
+bearing check, node angles, gravity norms and the tier's mode numbers off numpy's kernels, INV-023's test now on whole
+archive bytes, a brake line after a payload's mass change, a chain with no bending mode a named build failure, the
+Windows digests stored; G1, P1, G15 and A3 byte-identical before and after. Review (Fable, `review-m6-d2.md`) running;
+on landing 6 (`wip/09-land6` 5fe976b, on landing 5), pushed, CI running; locally lint clean, 958 passed. All 16 gantry
+cases rerun on it against the new baseline, as D2 did not compare with it. Review: accept with fixes (179K), no algorithm
+defect. F1: INV-023's test hashes the archive only, and the bearing rows are in the files beside it (the archive has the
+members table and the notes), so it never saw the numbers D2 moved: the fix round hashes those files too. F2 a neutral
+chain headline, F3 `tier_mode` refuses a non-finite input, F4 every mass change listed. F5 ruled by the coordinator:
+G1's four tied bearing peak times 0.020 -> 0.021 s accepted (values held, no status moved). Fix round done (baed720, 55K, 10
+calls; diff read by the coordinator), merged on landing 6 (b953968), pushed, CI running; the Fable gate review runs beside it
+on that head, in `MechatronicsSimulator-09-f1`. Landing 6's first head passed `python-windows` with its digests required.
+Gate review (Fable, 185K, 35 calls; b953968): **pass with owner confirmations**, no code defect. Its document fixes and a
+guard for archives without a pin are on landing 6's head 8614787, green on every job of the four workflows (cpp 50982204379,
+python 50982204359, emulated 50982204390, firmware 50982204406); landings 5 and 6 merged into the round branch.
+(b953968's browser job had failed on GitHub's 403 to a Catch2 download, not on a test.) The close is being prepared on `wip/09-close` (gate report, milestones, row 55's
+limit), the contract sweep on `wip/09-sweep`; merged only after the owner's review.
+D2 against the baseline (coordinator, all 16 gantry cases, 19 runs): 99 entries, no status, value or time moved; 6878
+archived datasets and attributes equal but `repository_commit`, which is why every archive digest moves with every
+commit (said in the gantry README). Beside the archives: 2244 integrity
+numbers moved, at most 1.1e-13 relative, the four G1 times, no text. For the owner at the gate: every
+T/10 check on Renode bounds instructions per tick (8000), not the H7's time; above 1.06 cycles per instruction the
+worst path would pass the real 6400-cycle bound.
+Probe done (22K, 7 calls): with `home` at 10 ms all 26 pins are equal row for row in both modes on G2, G3 and G4, every
+criterion passes, measured values move by at most 3.5e-8 m. **For the owner:** (A, planned default) `home` at 10 ms in
+G2 to G4, CTL-015's pin half becomes plain equality with no tick allowance, three baseline entries rewritten; (B) the
+cases stay and the comparison goes per segment; (C) the tolerance stays not set. **Ruled A by the owner 2026-12-22**
+("Yes"), superseding decision 4's one-tick shift; applied on landing 5 (`wip/09-land5`), judged by the gate review.
+By the coordinator, in `MechatronicsSimulator-09-f1`: the three cases, the comparison and the converted stub, CTL-015's
+row and tolerance, ADR 0019's open item, the README. Checked on Renode: G1 to G4, 26 of 26 pins equal row for row, every
+criterion passing in both modes. The gantry baseline regenerated whole (99 entries, no status moved, G2 to G4 by at most
+3.5e-8 m and 10 ms, three others by under 2e-7 relative from D1's solver). Pushed as 981248f with two unit tests still
+red (they assumed G3's old time), fixed with a third in 05af801; CI running. D2 joins it.
+Carry: `mechsim suite --write-baseline` on an invalid suite file ends in a `ScoringError` traceback, not the file's error.
+`home` inside the hold stays covered by CTL-029's own Renode test, which sends it there.
+
 Round 8 CLOSED at the milestone 5 gate 2026-12-18 (Fable gate review at 090019d, code of 6869547: pass with owner
 confirmations; report below, "Milestone 5 gate report"). Every round 8 brief merged into `round/08-milestone-5`
 (landings 1 to 6 and 8; landing 7 superseded by 8). The close (`wip/08-close`: the gate report, ADR 0017's round 8
 amendment proposed, the milestones rows, the root `CLAUDE.md`, ACC-044's dead stub removed, the contract sweep, the cost
 rows archived) approved by the owner 2026-12-18 ("Merge close and PR") and merged into `round/08-milestone-5` as
-5b7871b; PR #10 of the round branch to main opened 2026-12-18 (merge commit when merged).
+5b7871b; PR #10 of the round branch to main merged 2026-12-18 as 7bf7930 (merge commit, on the owner's go, every CI job
+green on dfd5137).
 
 Round 8 (milestone 5) STARTED 2026-12-18. The owner answered the milestone 4 report on 2026-12-18 ("yes, then go on
 the plan defaults good"): the round 7 close approved and merged into `round/07-milestone-4` as 30bddfa (traceability
@@ -514,6 +648,88 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
+
+Fable gate review at b953968 (`docs/briefs/round-09/review-round9-gate.md`): **pass with owner confirmations**, no code
+defect. Its fixes are at 8614787, green on every job of the four workflows (cpp 50982204379, python 50982204359, emulated
+50982204390, firmware 50982204406): C++ 881 of 881 on g++ and clang under the sanitizers and release, 846 of 846 on
+Windows; Python fast tier 6093 passed on Linux and on Windows, long tier 56, `python-cad` 48; Renode 35 C++ and 7 Python,
+CTL-015 26 of 26 pins equal on each of G1 to G4. Reference tier (reference-validator, on the code of 16c7adc): no miss; g++ and clang print the same
+values but for one round-off difference (`report-r1.md`). Opus invariant audit of the round: every invariant holds, 1 major and 3 minor findings, all
+fixed by M6-D2 (review: accept with fixes; fixed).
+
+The claim, as shown and no further:
+- Recordings repeat across the kernels numpy and OpenBLAS pick by CPU, on one platform, build and commit, among x86-64
+  CPUs with FMA and AVX2 (INV-023: the archive and every file beside it). Not shown: a CPU without them (glibc's own
+  variants, about 7 calls in 10,000 differ in the last bit; the arm's A3 moves), the MSVC runtime, the engine's Eigen
+  solves from 32 allowed angles.
+- The emulated chip's facts are data (DES-052) and a binding off its pin's line is refused (CTL-039). Assumptions of the
+  H7 are left in C++ (carry list).
+- Native and emulated runs of G1 to G4 record equal pins row for row (CTL-015), with `home` past the startup hold.
+- FW-035 and FW-070 are instruction counts on Renode: 3872 cycles stand for 6050 instructions, so above 1.06 real cycles
+  per instruction the arm's worst path would exceed the 6400-cycle bound of a real H7. Only the board can settle it.
+
+Blocking items of the review: CI green on the final head; the libm limit stated (Decisions row 55, invariant 4 in the root
+`CLAUDE.md`, the M6 row) until the owner rules; ADR 0017's round 9 amendment brought up to M6-D2; `docs/milestones.md`.
+All done on landing 6 and the close, CI as above. Also done: FW-062's back-off sentence (the lower stop's case), CTL-015
+refusing archives without a pin, the cells of INT-013, INT-032, INT-034 (confirmed 2026-12-12), DES-018 and DES-022 (with
+ADR 0020).
+
+Scope: every row of the plan's table done (determinism, chip as data, STEP hulls, the runner's mass change, the arm
+firmware's lows and FW-070, the reference evidence). Carry: `docs/milestones.md`, "After milestone 6".
+
+Cost: about 3.8M over 31 rows, the close included (one fix round's tokens not known), against the plan's 2.8M to 6M,
+central 3.6M: 1.1 times the central. Unplanned: M6-D2 with its review (411K), from the gate audit.
+
+### Owner confirmations for the milestone 6 gate (all confirmed at the default 2026-12-23)
+
+1. Identical recordings on older CPUs (Decisions row 55): (A) one fixed math library linked into the core and used by the
+   Python build, 0.6M to 0.9M tokens, every digest and the baselines move once, the only option that makes row 55 true on
+   every x86-64 CPU and across a C library update; (B) row 55 narrowed to "platform, build and x86-64 feature level", about
+   0.15M: the run records the level and warns below it, and a stored digest is not compared there (planned default,
+   recommended by the reviewer and the coordinator).
+2. ADR 0017's round 9 amendment (no kernel pin; M6-D1, M6-D2) and ADR 0020's round 9 amendment (hulls hashed, unit
+   required).
+3. Contracts: hull entries `{file, sha256}` and the `# mechsim hull, unit: m` line (old entries refused); the native
+   document's `fixed_payloads`; the chip `emulation` block and `schemas/chip.json`; CTL-039's refusals;
+   `mechsim._core.constrained_deflection` and `constrained_lowest_eigenvalue`, and a build that solves a chain needing the
+   extension; INV-022 requiring its digest on Windows too, INV-023; the workflows (the OpenBLAS pin dropped,
+   `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST` on `python-windows`, `-rsP` on the cad job).
+4. Tolerances (T4). No cell below is changed until ruled; planned default: every value as listed.
+
+   | Rows | Value to confirm | What the tests assert today |
+   |---|---|---|
+   | INT-005, INT-007, INT-008, INT-010, INT-011, INT-012 | 1e-9 relative | the same (INT-007's effective length factor 1e-4 absolute) |
+   | INT-004 | the rows of INT-005 to INT-012 | those rows' tests |
+   | ENG-019 | 1e-9 m depth, 1e-6 rad normal, 1e-12 for closed forms | the same |
+   | ENG-021 | 1 % penetration and slide acceleration, no motion above 1e-6 m after 1 s | the same |
+   | ENG-024 | drift threshold 1e-6 m and 1e-6 rad | the same, the engine's defaults |
+   | ENG-042 | 5 % of the critical load | tighter: 1e-6 of the discrete chain's load, 2 % of Euler's |
+   | BLD-015, BLD-016, LIB-032 | 2 % of the closed form at 8 segments | the same (BLD-017 states it already) |
+   | BLD-019 | 2 % on frequency, 1e-6 on deflection | the same (measured -0.55 %, 1e-9) |
+   | INT-009, PHY-009, SCO-023 | "n/a": withdrawn, behaviour only, case data | no number |
+   | ACC-034, ENG-029, LIB-022 | stay open: no test asserts a number | printed only; stubs |
+
+5. Process: the gantry baseline regenerated whole (no status moved); four of G1's bearing peak times, tied, read 1 ms
+   later (coordinator's ruling); the CTL-015 change reviewed at the gate, not at a stage review; landings 1 and 3 superseded;
+   the `wip/09-*` branches left on GitHub (this environment cannot delete remote branches).
+
+### Owner answers (2026-12-23)
+
+"Accept defaults, but make sure tolerances are changeable if needed." Items 1 to 5 confirmed at their defaults: 1 option B
+(row 55 narrowed; the warning is the next round's), 2 both amendments accepted, 3 the contracts, 4 every value of the table,
+5 the process items.
+
+The condition on item 4: the values are current, not frozen. Each accepted number is now one named constant, by row
+(`tests/reference/spec_tolerances.py`, `core/engine/tests/spec_tolerances.hpp`), `tests/invariant/test_spec_tolerances.py`
+fails while a constant and its spec cell differ, and `docs/spec/README.md`, "Changing a tolerance", gives the steps. No
+value moved but one: INT-007's effective length factor was compared with a rounded 0.6992 within 1e-4, and is now compared
+with the root of tan(x) = x within the row's 1e-9. The test of ENG-042 now also asserts the row's 5 %.
+
+Not in the table given to the owner, found while recording it: the cells of INT-006, ENG-020, ACC-037, ACC-039 to ACC-043,
+PHY-021 and PHY-024 still read "proposed". They stay so until the owner rules on them. Every other row's number is still
+written in its own tests, not in the two files.
 
 ## Milestone 5 gate report (round 8, coordinator, 2026-12-18)
 
@@ -1149,11 +1365,10 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner: merge PR #10 (merge commit); the milestone 5 gate confirmations ("Milestone 5 gate report" above;
-   planned defaults apply until ruled) and the milestone 4 list still owed.
-2. After the PR: the next milestone's plan (none is written in the requirements' milestone plan past milestone 5; the
-   owner sets it), from the carry list above and `docs/milestones.md` "After milestone 5".
-3. Delete the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
+1. The next round's first brief: a run records its x86-64 feature level and warns below FMA and AVX2, where no stored
+   digest is compared (Decisions row 55, owner 2026-12-23, option B; about 0.15M).
+2. The PR of `round/09-milestone-6` to main, merged with a merge commit on the owner's go. The next round's plan on request.
+3. Delete the `wip/09-*` and the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
 

@@ -110,5 +110,7 @@ def test_des_018_step_mass_properties_match_the_closed_forms(tmp_path: Path, cas
     print(f"  closed-form tensor {tensor.tolist()}")
     print(f"  measured tensor {measured.tolist()}")
     print(f"  relative errors {errors} (tolerance {TOLERANCE})")
+    worst = max(errors, key=lambda quantity: errors[quantity])
+    print(f"DES-018 {case} ({unit}): measured worst relative error {errors[worst]!r} ({worst}) bound {TOLERANCE!r}")
     for quantity, error in errors.items():
         assert error <= TOLERANCE, quantity

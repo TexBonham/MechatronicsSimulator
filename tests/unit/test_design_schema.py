@@ -588,7 +588,8 @@ def test_step_mass_check_tolerance_bounds(tolerance: str, ok: bool) -> None:
         rejected(data, "mass_check_tolerance must be positive")
 
 
-RECORD = {"hulls": ["link_hull_0.obj", "cad/link_hull_1.obj"], "seed": 7, "threshold": 0.05}
+HULL_0 = {"file": "link_hull_0.obj", "sha256": "a" * 64}
+RECORD = {"hulls": [HULL_0, {"file": "cad/link_hull_1.obj", "sha256": "b" * 64}], "seed": 7, "threshold": 0.05}
 
 
 @pytest.mark.req("DES-019")
@@ -602,12 +603,21 @@ RECORD = {"hulls": ["link_hull_0.obj", "cad/link_hull_1.obj"], "seed": 7, "thres
         ({**RECORD, "seed": 0, "threshold": 1.0}, None),
         ({**RECORD, "seed": 2**32 - 1, "threshold": 1e-9}, None),
         ({"file_units": ["INCH"], "needs_mesh_contact": False}, None),
-        ({"hulls": ["link_hull_0.obj"], "threshold": 0.05}, "need the seed and threshold"),
-        ({"hulls": ["link_hull_0.obj"], "seed": 0}, "need the seed and threshold"),
-        ({**RECORD, "hulls": ["link_hull_0.stl"]}, "must end in .obj"),
-        ({**RECORD, "hulls": ["a.obj", "a.obj"]}, "must not repeat"),
-        ({**RECORD, "hulls": ["../a.obj"]}, "hulls"),
-        ({**RECORD, "hulls": ["/abs/a.obj"]}, "hulls"),
+        ({"hulls": [HULL_0], "threshold": 0.05}, "need the seed and threshold"),
+        ({"hulls": [HULL_0], "seed": 0}, "need the seed and threshold"),
+        ({**RECORD, "hulls": [{**HULL_0, "file": "link_hull_0.stl"}]}, "must end in .obj"),
+        ({**RECORD, "hulls": [{**HULL_0, "file": "a.obj"}, {"file": "a.obj", "sha256": "c" * 64}]}, "must not repeat"),
+        ({**RECORD, "hulls": [{**HULL_0, "file": "../a.obj"}]}, "hulls"),
+        ({**RECORD, "hulls": [{**HULL_0, "file": "/abs/a.obj"}]}, "hulls"),
+        ({**RECORD, "hulls": ["link_hull_0.obj"]}, "bare file name, an entry from before brief M6-S1"),
+        ({**RECORD, "hulls": [HULL_0, "link_hull_1.obj"]}, "import the STEP file again (DES-019)"),
+        ({**RECORD, "hulls": [{"file": "link_hull_0.obj"}]}, "sha256"),
+        ({**RECORD, "hulls": [{"sha256": "a" * 64}]}, "file"),
+        ({**RECORD, "hulls": [{**HULL_0, "sha256": "A" * 64}]}, "sha256"),
+        ({**RECORD, "hulls": [{**HULL_0, "sha256": "a" * 63}]}, "sha256"),
+        ({**RECORD, "hulls": [{**HULL_0, "sha256": "a" * 65}]}, "sha256"),
+        ({**RECORD, "hulls": [{**HULL_0, "sha256": "g" * 64}]}, "sha256"),
+        ({**RECORD, "hulls": [{**HULL_0, "unit": "m"}]}, "unit"),
         ({**RECORD, "seed": -1}, "seed"),
         ({**RECORD, "seed": 2**32}, "seed"),
         ({**RECORD, "seed": True}, "seed"),

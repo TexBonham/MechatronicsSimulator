@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "contact_helpers.hpp"
+#include "spec_tolerances.hpp"
 #include "mechsim/engine/collision.hpp"
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/engine_error.hpp"
@@ -24,11 +25,11 @@ using namespace mechsim::engine::test;
 
 namespace {
 
-// ENG-019 tolerances (docs/spec/eng.md, proposed): depth 1e-9 m, normal 1e-6 rad. The oracle is the closed form
+// ENG-019's tolerances are the spec's (spec_tolerances.hpp). The oracle is the closed form
 // written beside each case; no reference collision library is installed (ENG-018 keeps it out of the runtime and
 // none installs through uv here), so the closed-form set is the differential oracle.
-constexpr double depth_tolerance = 1e-9;
-constexpr double normal_tolerance = 1e-6;
+constexpr double depth_tolerance = spec_tolerance::eng_019_depth;
+constexpr double normal_tolerance = spec_tolerance::eng_019_normal;
 
 void check_contact(const ContactPoint& c, const Eigen::Vector3d& normal, double depth) {
     std::printf("  depth target %.12e measured %.12e; normal angle %.3e rad\n", depth, c.depth,
@@ -252,10 +253,10 @@ TEST_CASE("a sphere dropped on a plane rests at m g / K_n", "[ENG-021][reference
     }
     const double penetration = drop_radius - drop.state.q[2];
     std::printf("sphere drop: target %.6e m, measured %.6e m, residual motion %.3e m\n", target, penetration, high - low);
-    CHECK(std::abs(penetration - target) <= 0.01 * target);
-    CHECK(high - low <= 1e-6);
+    CHECK(std::abs(penetration - target) <= spec_tolerance::eng_021_penetration * target);
+    CHECK(high - low <= spec_tolerance::eng_021_rest_motion);
     REQUIRE(drop.provider.outputs().contacts.size() == 1);
-    CHECK(std::abs(drop.provider.outputs().contacts[0].force.z() + 1.0 * g) <= 0.01 * g);
+    CHECK(std::abs(drop.provider.outputs().contacts[0].force.z() + 1.0 * g) <= spec_tolerance::eng_021_penetration * g);
 }
 
 TEST_CASE("the sphere drop is bitwise identical on a second run", "[ENG-021][ENG-023][reference]") {
@@ -300,7 +301,7 @@ TEST_CASE("a body driven into a hard stop stops at F / K_n", "[ENG-021][referenc
     const double target = force / contact_stiffness;
     const double penetration = state.q[0] + drop_radius - 0.5;
     std::printf("hard stop: target %.6e m, measured %.6e m\n", target, penetration);
-    CHECK(std::abs(penetration - target) <= 0.01 * target);
+    CHECK(std::abs(penetration - target) <= spec_tolerance::eng_021_penetration * target);
     CHECK(std::abs(state.v[0]) <= 1e-6);
 }
 
@@ -373,7 +374,7 @@ TEST_CASE("a box on a 10 degree incline holds at mu 0.5 and slides at mu 0.1", "
     const auto [first, second] = box_on_incline(0.1, 0.3, 0.6);
     const double measured = (second.speed - first.speed) / 0.3;
     std::printf("incline mu 0.1: target %.6f m/s^2, measured %.6f m/s^2\n", expected, measured);
-    CHECK(std::abs(measured - expected) <= 0.01 * expected);
+    CHECK(std::abs(measured - expected) <= spec_tolerance::eng_021_slide_acceleration * expected);
 }
 
 // ===== Effective mass for the contact activation line (PHY-039 (6), brief M5-E17) =====
@@ -405,8 +406,11 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const double off_com = free_provider.effective_mass(free_q, 0, offset);
     const double inertia_c = 0.4 * m * radius * radius;
     const double off_target = 1.0 / ((1.0 / m) + (offset.squaredNorm() / inertia_c));
-    std::printf("m_eff free body: at the com %.15g kg (target %.15g), 0.1 m off %.15g kg (target %.15g)\n", at_com, m,
-                off_com, off_target);
+    std::printf("PHY-039 m_eff free body at the com: measured %.15g kg, closed form m %.15g kg, bound %.3e kg\n", at_com,
+                m, 1e-12 * m);
+    std::printf("PHY-039 m_eff free body 0.1 m off the com: measured %.15g kg, closed form 1 / (1 / m + r^2 / I_c) %.15g "
+                "kg, bound %.3e kg\n",
+                off_com, off_target, 1e-12 * off_target);
     CHECK(std::abs(at_com - m) <= 1e-12 * m);
     CHECK(std::abs(off_com - off_target) <= 1e-12 * off_target);
 
@@ -425,7 +429,8 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const MultibodyProvider pendulum_provider(pendulum);
     const double tangent = pendulum_provider.effective_mass(pendulum_provider.neutral_positions(), 0, arm.com);
     const double tangent_target = (bob_inertia + (bob * length * length)) / (length * length);
-    std::printf("m_eff pendulum bob: %.15g kg (target I_pivot / L^2 %.15g)\n", tangent, tangent_target);
+    std::printf("PHY-039 m_eff pendulum bob: measured %.15g kg, closed form I_pivot / L^2 %.15g kg, bound %.3e kg\n",
+                tangent, tangent_target, 1e-12 * tangent_target);
     CHECK(std::abs(tangent - tangent_target) <= 1e-12 * tangent_target);
 
     const double carriage_mass = 1.2;
@@ -455,8 +460,10 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     const double reflected = belt_provider.effective_mass(belt_q, 1, Eigen::Vector3d::Zero());
     const double reflected_target = carriage_mass + (shaft_inertia / (pulley * pulley));
     const double on_axis = belt_provider.effective_mass(belt_q, 0, Eigen::Vector3d::Zero());
-    std::printf("m_eff belt-driven carriage: %.15g kg (target m + J / r^2 %.15g; own mass %.15g); shaft axis %g\n",
-                reflected, reflected_target, carriage_mass, on_axis);
+    std::printf("PHY-039 m_eff belt-driven carriage: measured %.15g kg, closed form m + J / r^2 %.15g kg (own mass %.15g "
+                "kg), bound %.3e kg\n",
+                reflected, reflected_target, carriage_mass, 1e-12 * reflected_target);
+    std::printf("PHY-039 m_eff shaft axis: measured %g kg, closed form infinite, bound exact\n", on_axis);
     CHECK(std::abs(reflected - reflected_target) <= 1e-12 * reflected_target);
     CHECK(std::isinf(on_axis));
 
@@ -464,6 +471,9 @@ TEST_CASE("effective mass: closed forms for a free body, a pendulum bob and a be
     unheld.transmissions.clear();
     const MultibodyProvider unheld_provider(unheld);
     const double own = unheld_provider.effective_mass(unheld_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
+    std::printf("PHY-039 m_eff carriage with the transmission removed: measured %.15g kg, closed form m %.15g kg, bound "
+                "%.3e kg\n",
+                own, carriage_mass, 1e-12 * carriage_mass);
     CHECK(std::abs(own - carriage_mass) <= 1e-12 * carriage_mass);
     CHECK_THROWS_AS(belt_provider.effective_mass(belt_q, 2, Eigen::Vector3d::Zero()), InvalidModelError);
     CHECK_THROWS_AS(belt_provider.effective_mass(Eigen::VectorXd::Zero(1), 1, Eigen::Vector3d::Zero()),
@@ -521,8 +531,8 @@ TEST_CASE("effective mass: a non-finite matrix is an error and a held point's ro
                 const MultibodyProvider held_provider(belts);
                 const double held =
                     held_provider.effective_mass(held_provider.neutral_positions(), 1, Eigen::Vector3d::Zero());
-                std::printf("m_eff carriage (%g kg) held by belts %g and %g to a shaft of %g kg m^2: %g kg (exact: "
-                            "infinite)\n",
+                std::printf("PHY-039 m_eff carriage (%g kg) held by belts %g and %g to a shaft of %g kg m^2: measured %g kg, "
+                            "closed form infinite, bound exact\n",
                             mass, pair[0], pair[1], inertia, held);
                 CAPTURE(pair[0], pair[1], inertia, mass, held);
                 CHECK(std::isinf(held));

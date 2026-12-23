@@ -147,7 +147,7 @@ def test_g3_holds_homing_then_target_and_si_values() -> None:
     assert case.controller_mode == "native"
     assert case.seed == 3
     assert [command.message for command in case.commands] == ["home", "target"]
-    assert case.commands[0].at == 0.0
+    assert case.commands[0].at == pytest.approx(0.01)
     assert case.initial_state.controller == {"state": "not_homed"}
     assert case.initial_state.payload is not None
     assert case.initial_state.payload.attached is False
@@ -546,6 +546,7 @@ def test_command_field_missing_rejected(field: str) -> None:
 @pytest.mark.req("TST-003")
 def test_equal_command_times_accepted_and_decreasing_rejected() -> None:
     data = with_faults()
+    data["commands"][0]["at"] = "0 s"
     data["commands"][1]["at"] = "0 s"
     assert [command.at for command in accepted(data).commands] == [0.0, 0.0]
     data["commands"] = [data["commands"][1], {"at": "1 ms", "message": "home"}, {"at": "0.5 ms", "message": "home"}]

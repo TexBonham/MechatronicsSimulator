@@ -22,7 +22,15 @@ from mechsim.integrity.checks.fastener import rating
 from mechsim.integrity.checks.strength import hogging_note
 from mechsim.integrity.config import FILE_NAME, BreakingRating, IntegrityConfig, load_config
 from mechsim.integrity.inputs import SPRINGS_PER_JOINT, member_axes, node_chains, section_properties
-from mechsim.integrity.plugin import IntegrityError, MaterialView, MemberInputs, NodeChain, Spread, Wrenches
+from mechsim.integrity.plugin import (
+    IntegrityError,
+    MaterialView,
+    MemberInputs,
+    NodeChain,
+    Spread,
+    Wrenches,
+    magnitude,
+)
 from mechsim.library.registry import RegistryError, default_registry
 from mechsim.materials.database import MaterialSet
 from mechsim.testing.schema import DESIGNS_ROOT
@@ -243,7 +251,7 @@ def limits_table(
             minimum = float(structural.minimum_safety_factor)
         deflection_limit = float(structural.accuracy_target)
     temperature = float(design.environment.ambient_temperature)
-    gravity = float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64)))
+    gravity = magnitude(design.environment.gravity)
     structural_members = {str(member.name): member for member in build.members}
     records = {str(record.member): record for record in getattr(build, "lumped", ())}
     axes = member_axes(build)
@@ -422,7 +430,7 @@ def break_lines(
     the rigid joint it replaces and the static deflection it adds under the design load (the design's rated load times
     1 + allowance times g, else the composite's weight) and under the breaking load."""
     fastenings = {str(fastening.name): fastening for fastening in model.fastenings}
-    gravity = float(np.linalg.norm(np.asarray(model.gravity, dtype=np.float64)))
+    gravity = magnitude(model.gravity)
     entries = {int(entry["body"]): entry for entry in native.get("payloads", [])}
     lines: list[str] = []
     for record in table["fastenings"]:
@@ -467,7 +475,7 @@ def design_load(design: Any) -> float | None:
     structural = design.structural
     if structural is None:
         return None
-    gravity = float(np.linalg.norm(np.asarray(design.environment.gravity, dtype=np.float64)))
+    gravity = magnitude(design.environment.gravity)
     return float(structural.design_load.rated_load) * (1.0 + float(structural.design_load.allowance)) * gravity
 
 

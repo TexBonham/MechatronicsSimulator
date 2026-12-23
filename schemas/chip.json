@@ -1,5 +1,33 @@
 {
   "$defs": {
+    "BuildSettings": {
+      "additionalProperties": false,
+      "description": "The board layer's CMake cache variable names that take the design's settings (FW-050 to FW-052).",
+      "properties": {
+        "frame_channel": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Frame Channel",
+          "type": "string"
+        },
+        "i2c_bus": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "I2C Bus",
+          "type": "string"
+        },
+        "i2c_clock": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "I2C Clock",
+          "type": "string"
+        }
+      },
+      "required": [
+        "i2c_bus",
+        "i2c_clock",
+        "frame_channel"
+      ],
+      "title": "BuildSettings",
+      "type": "object"
+    },
     "BusPeripheral": {
       "additionalProperties": false,
       "description": "A bus peripheral instance of the chip and its clock limit (DES-052).",
@@ -51,6 +79,98 @@
         "reference_voltage"
       ],
       "title": "ChipAdc",
+      "type": "object"
+    },
+    "ChipEmulation": {
+      "additionalProperties": false,
+      "description": "What emulated mode reads from the chip beyond its pins (DES-052, CTL-039); native mode never reads it.",
+      "properties": {
+        "build_settings": {
+          "$ref": "#/$defs/BuildSettings"
+        },
+        "bus": {
+          "$ref": "#/$defs/EmulatedBus"
+        },
+        "bus_target": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "Bus Target",
+          "type": "string"
+        },
+        "channels": {
+          "additionalProperties": {
+            "items": {
+              "pattern": "^[A-Z][A-Z0-9_]*$",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "digital_input",
+              "digital_output",
+              "counter_input",
+              "adc_input",
+              "pulse_output",
+              "uart_rx",
+              "uart_tx"
+            ]
+          },
+          "title": "Channels",
+          "type": "object"
+        },
+        "encoders": {
+          "items": {
+            "$ref": "#/$defs/EncoderTimer"
+          },
+          "title": "Encoders",
+          "type": "array"
+        },
+        "firmware_preset": {
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.\\-]*$",
+          "title": "Firmware Preset",
+          "type": "string"
+        },
+        "frame_pins": {
+          "$ref": "#/$defs/EmulatedFramePins"
+        },
+        "frame_source": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+          "title": "Frame Source",
+          "type": "string"
+        },
+        "machine": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Machine",
+          "type": "string"
+        },
+        "unregister": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Unregister",
+          "type": "array"
+        },
+        "vector_table_offset": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Vector Table Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "machine",
+        "vector_table_offset",
+        "firmware_preset",
+        "bus_target",
+        "bus",
+        "frame_source",
+        "frame_pins",
+        "build_settings",
+        "channels"
+      ],
+      "title": "ChipEmulation",
       "type": "object"
     },
     "ChipPin": {
@@ -137,6 +257,78 @@
       "title": "ChipPin",
       "type": "object"
     },
+    "EmulatedBus": {
+      "additionalProperties": false,
+      "description": "The one I2C bus the board layer opens: the chip's bus peripheral and its pins.",
+      "properties": {
+        "peripheral": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Peripheral",
+          "type": "string"
+        },
+        "scl": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Scl",
+          "type": "string"
+        },
+        "sda": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Sda",
+          "type": "string"
+        }
+      },
+      "required": [
+        "peripheral",
+        "scl",
+        "sda"
+      ],
+      "title": "EmulatedBus",
+      "type": "object"
+    },
+    "EmulatedFramePins": {
+      "additionalProperties": false,
+      "description": "The pins the board layer clocks (`clock`) and reads (`data`) for the one frame channel.",
+      "properties": {
+        "clock": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Clock",
+          "type": "string"
+        },
+        "data": {
+          "pattern": "^[A-Z][A-Z0-9_]*$",
+          "title": "Data",
+          "type": "string"
+        }
+      },
+      "required": [
+        "clock",
+        "data"
+      ],
+      "title": "EmulatedFramePins",
+      "type": "object"
+    },
+    "EncoderTimer": {
+      "additionalProperties": false,
+      "description": "One encoder timer: the counter channels of its line A and its line B.",
+      "properties": {
+        "a": {
+          "minimum": 0,
+          "title": "A",
+          "type": "integer"
+        },
+        "b": {
+          "minimum": 0,
+          "title": "B",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ],
+      "title": "EncoderTimer",
+      "type": "object"
+    },
     "RenodeHandle": {
       "additionalProperties": false,
       "description": "What the emulated-mode runtime addresses for one pin and mode (ADR 0019 decision 3): the Renode peripheral\n(a GPIO port, an ADC, the encoder timer, a USART) and its index (the GPIO line, the ADC channel, the timer's\ninput line, 0 for A and 1 for B); a USART needs no index.",
@@ -209,6 +401,17 @@
       ],
       "default": null,
       "title": "Description"
+    },
+    "emulation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ChipEmulation"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "family": {
       "minLength": 1,

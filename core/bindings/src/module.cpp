@@ -30,6 +30,7 @@ PYBIND11_MODULE(_core_ext, m) {
     mechsim::bindings::bind_controller(m);
     mechsim::bindings::bind_cosim(m);
     mechsim::bindings::bind_integrity(m);
+    mechsim::bindings::bind_structure(m);
     // Engine types live in their own submodule so the import-boundary check can keep them behind
     // mechsim/physics/native/ (invariant 5); registering it in sys.modules makes it importable by its dotted name.
     pybind11::module_ engine =

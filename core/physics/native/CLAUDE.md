@@ -15,7 +15,7 @@ Implements `kernel::PhysicsAdapter` over `engine::MultibodyProvider` + the integ
 | `set_spring_offset/_stiffness(i)` | Spring order: each revolute, prismatic, planar DOF, then member nodes root to tip; joint springs through the extras, member nodes through the engine; each listed once in the next tick's `model_changes` |
 | `disable_constraint(c)` | Neutral constraints only |
 | `release_load(i)` | Payload body index: weld released (a listed rope payload: every rope ending on it, same step); another body index: `AdapterError` naming the body; body count + r: rope r; second release ends the run |
-| `set_payload_mass/attachment` | Payload bodies the document names only (DES-050), else `AdapterError` naming the body: welded (`payloads`) or rope-hung (`rope_payloads`, never inferred from topology; not in `outputs().payloads`; mass change keeps the rope's end half-mass); `kWorldBody` releases (rope-hung: all its ropes); a carrier for a rope-hung payload is an `AdapterError` |
+| `set_payload_mass/attachment` | Payload bodies the document names only (DES-050), else `AdapterError` naming the body: welded (`payloads`) or rope-hung (`rope_payloads`, never inferred from topology; not in `outputs().payloads`; mass change keeps the rope's end half-mass); optional `fixed_payloads` (a fixed joint to a carrier body, listed once, else load error): mass change only, no attachment change, not in `outputs().payloads` (TST-052); `kWorldBody` releases (rope-hung: all its ropes); a carrier for a rope-hung payload is an `AdapterError` |
 | `set_transmission_slip(t, s)` | s in [0, 1] -> `set_slip` |
 | `static_start_record()` | Shared `StaticStartRecord{requested, applied, iterations, largest_change, coordinate, residual}` (ENG-054, PHY-038): optional document key `static_start` (boolean; else ParseError at load) sets `requested`; the first `step()` is held (`MultibodyProvider::hold` per substep), the second applies `MultibodyProvider::static_start` once (`apply_static_start`) after the tick-0 drives (`set_substep_rests`), listing in `undriven` every transmission shaft without an enabled drive; a failure is `AdapterError(1, "engine: static start ...")` naming the coordinate; reset by `load`; bound as `NativeAdapter.static_start_record()` (`values()` the 6-tuple), read by `CoreDriver` after the run |
 | `integrator()`, `timestep()`, `events()`, `rope_segment_tensions()`, `rope_load_end_tensions()` | Extras for tests (PHY-004, I2); `integrator()` is `backward_euler` or `generalized_alpha` |
@@ -49,19 +49,20 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 | Helpers | src/native_adapter.cpp | 75 |
 | Joint extras | src/native_adapter.cpp | 281 |
 | Engine | src/native_adapter.cpp | 460 |
-| Adapter | src/native_adapter.cpp | 626 |
-| Inputs | src/native_adapter.cpp | 1168 |
-| Step and outputs | src/native_adapter.cpp | 1367 |
-| Mid-run changes | src/native_adapter.cpp | 1714 |
+| Adapter | src/native_adapter.cpp | 627 |
+| Inputs | src/native_adapter.cpp | 1183 |
+| Step and outputs | src/native_adapter.cpp | 1382 |
+| Mid-run changes | src/native_adapter.cpp | 1729 |
 | Fixtures and helpers | tests/test_native_adapter.cpp | 34 |
-| Load and step | tests/test_native_adapter.cpp | 155 |
-| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 234 |
-| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 291 |
-| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 431 |
-| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 497 |
-| Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) | tests/test_native_adapter.cpp | 716 |
-| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1161 |
-| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1562 |
-| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 1751 |
-| JSON reader | tests/test_native_adapter.cpp | 1937 |
-| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2049 |
+| Load and step | tests/test_native_adapter.cpp | 164 |
+| Joint drives (PHY-034) | tests/test_native_adapter.cpp | 243 |
+| Friction and limits (PHY-027, PHY-030; engine ENG-013, ENG-014) | tests/test_native_adapter.cpp | 300 |
+| Transmissions (PHY-006, PHY-018, PHY-033) | tests/test_native_adapter.cpp | 440 |
+| Energy through a limit, a belt and a drive hand-off (PHY-034, ruling 49; ENG-013) | tests/test_native_adapter.cpp | 506 |
+| Drives through transmissions (PHY-034, ruling 39; PHY-006, PHY-018) | tests/test_native_adapter.cpp | 725 |
+| Payloads and mid-run changes (PHY-006, PHY-008) | tests/test_native_adapter.cpp | 1170 |
+| Members and ropes (PHY-004, PHY-007) | tests/test_native_adapter.cpp | 1651 |
+| Model change events (PHY-008, ruling 40) | tests/test_native_adapter.cpp | 1840 |
+| JSON reader | tests/test_native_adapter.cpp | 2026 |
+| Static start (PHY-038; ENG-054) | tests/test_native_adapter.cpp | 2138 |
+| Integrator tier (PHY-038, TST-051; ENG-055) | tests/test_native_adapter.cpp | 2497 |

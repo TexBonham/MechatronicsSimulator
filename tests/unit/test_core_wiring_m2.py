@@ -293,8 +293,13 @@ def test_model_columns_label_joints_transmissions_and_payloads(built: object) ->
 @pytest.mark.req("FW-028")
 @pytest.mark.req("TST-020")
 def test_g3_run_records_joints_payload_and_motion_events(tmp_path: Path) -> None:
+    # `home` at 0 s, as an operator may send it: G3 itself sends it at 10 ms (CTL-015), past the first controller step.
+    text = G3.read_text(encoding="utf-8")
+    assert text.count("  - at: 10 ms\n") == 1
+    case = tmp_path / "G3.yaml"
+    case.write_text(text.replace("  - at: 10 ms\n", "  - at: 0 s\n"), encoding="utf-8")
     driver = CoreDriver()
-    result = run_case(G3, Services(lambda: driver, core_builder), None, None)
+    result = run_case(case, Services(lambda: driver, core_builder), None, None)
     assert result.report is not None
     assert not result.report.errored, result.report
     view = driver.recording()

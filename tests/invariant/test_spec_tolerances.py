@@ -1,0 +1,74 @@
+"""The named tolerances the reference tests assert equal the numbers in the spec's Tolerance cells (T4, INV-018).
+
+A tolerance is changed in two places: the row's cell in docs/spec and its constant. Changing one alone fails here. Rows
+without a constant in the two files are not checked.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+
+import pytest
+
+from mechsim.physics.neutral import RunConfig
+from tests.reference import spec_tolerances
+from traceability import collect_requirements, default_root, split_row
+
+ROOT = default_root()
+CPP_CONSTANTS = ROOT / "core" / "engine" / "tests" / "spec_tolerances.hpp"
+ENGINE_DEFAULTS = ROOT / "core" / "engine" / "include" / "mechsim" / "engine" / "multibody_model.hpp"
+
+# "1e-9", "2 %" or "2 percent". A signed number is a stated error of the model, not a tolerance.
+_NUMBER = re.compile(r"(?<![\d.+\-^])(?:(\d+(?:\.\d+)?)\s*(?:%|percent)|(\d+(?:\.\d+)?e-\d+))")
+
+
+def stated(cell: str) -> set[float]:
+    numbers = set()
+    for percent, plain in _NUMBER.findall(cell):
+        if percent:
+            numbers.add(float(percent) / 100.0)
+        else:
+            numbers.add(float(plain))
+    return numbers
+
+
+def named() -> dict[str, set[float]]:
+    rows: dict[str, set[float]] = defaultdict(set)
+    for name, value in vars(spec_tolerances).items():
+        if not name.startswith("__"):
+            prefix, number = name.split("_")[:2]
+            rows[f"{prefix}-{number}"].add(value)
+    header = CPP_CONSTANTS.read_text(encoding="utf-8")
+    constants = re.findall(r"^constexpr double ([a-z]+)_(\d{3})_\w+ = ([^;]+);", header, re.MULTILINE)
+    assert len(constants) == header.count("constexpr")
+    for prefix, number, value in constants:
+        rows[f"{prefix.upper()}-{number}"].add(float(value))
+    defaults = re.findall(r"default_drift_threshold_\w+ = ([^;]+);", ENGINE_DEFAULTS.read_text(encoding="utf-8"))
+    assert len(defaults) == 2
+    run = RunConfig()
+    rows["ENG-024"] = {float(value) for value in defaults} | {run.drift_threshold_linear, run.drift_threshold_angular}
+    return dict(rows)
+
+
+@pytest.mark.req("INV-018")
+@pytest.mark.parametrize(("row", "values"), sorted(named().items()))
+def test_a_named_tolerance_is_the_specs(row: str, values: set[float]) -> None:
+    requirements, _violations = collect_requirements(ROOT)
+    (found,) = [requirement for requirement in requirements if requirement.req_id == row]
+    cell = split_row((ROOT / found.path).read_text(encoding="utf-8").splitlines()[found.line - 1])[-1]
+    assert stated(cell) == values, f"{row}: the spec's cell reads {cell!r}, the tests assert {values}"
+
+
+@pytest.mark.req("INV-018")
+@pytest.mark.parametrize(
+    ("cell", "numbers"),
+    [
+        ("set (owner 2026-12-23): 1e-9 relative", {1e-9}),
+        ("within 1 % of m*g/K_n, no motion above 1e-6 m after 1 s, slide within 2.5 percent", {0.01, 1e-6, 0.025}),
+        ("2 percent from N = 8; tip -1 / (4 N^2), first mode +2.49 percent", {0.02}),
+        ("n/a", set()),
+    ],
+)
+def test_the_numbers_read_from_a_cell(cell: str, numbers: set[float]) -> None:
+    assert stated(cell) == numbers

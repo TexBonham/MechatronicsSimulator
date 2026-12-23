@@ -247,7 +247,8 @@ def test_hull_text_is_obj_and_refuses_a_hull_without_triangles() -> None:
     )
     with_hull = result.model_copy(update={"hulls": [tetrahedron]})
     text = hull_text(with_hull, 0)
-    assert text.splitlines()[1:6] == ["v 0.0 0.0 0.0", "v 0.1 0.0 0.0", "v 0.0 0.1 0.0", "v 0.0 0.0 0.1", "f 1 3 2"]
+    assert text.splitlines()[0] == "# mechsim hull, unit: m"
+    assert text.splitlines()[2:7] == ["v 0.0 0.0 0.0", "v 0.1 0.0 0.0", "v 0.0 0.1 0.0", "v 0.0 0.0 0.1", "f 1 3 2"]
     points = with_hull.model_copy(update={"hulls": [ConvexHull(vertices=tetrahedron.vertices)]})
     with pytest.raises(StepError, match="hull 0 has no triangles"):
         hull_text(points, 0)
@@ -297,7 +298,10 @@ def test_facade_import_with_declared_urdf_design(tmp_path: Path) -> None:
         "kind": "step",
         "file": "bracket.step",
         "mass_check_tolerance": "5.0 percent",
-        "hulls": ["bracket_hull_0.obj", "bracket_hull_1.obj"],
+        "hulls": [
+            {"file": name, "sha256": hashlib.sha256((tmp_path / "out" / name).read_bytes()).hexdigest()}
+            for name in ("bracket_hull_0.obj", "bracket_hull_1.obj")
+        ],
         "seed": 3,
         "threshold": 0.05,
         "file_units": ["millimetre"],
@@ -454,7 +458,8 @@ def test_reimport_removes_stale_hull_files_of_that_body_only(tmp_path: Path) -> 
     import_step(step, out, "part", MATERIAL, importer=_HullImporter(1))
     assert sorted(path.name for path in out.iterdir()) == sorted([*kept, "part.step", "part.yaml", "part_hull_0.obj"])
     entry = YAML(typ="safe", pure=True).load((out / "part.yaml").read_text(encoding="utf-8"))
-    assert entry["geometry"]["hulls"] == ["part_hull_0.obj"]
+    digest = hashlib.sha256((out / "part_hull_0.obj").read_bytes()).hexdigest()
+    assert entry["geometry"]["hulls"] == [{"file": "part_hull_0.obj", "sha256": digest}]
     assert (entry["geometry"]["seed"], entry["geometry"]["threshold"]) == (0, 0.05)
     assert entry["geometry"]["file_units"] == ["millimetre"]
     assert entry["geometry"]["needs_mesh_contact"] is False
@@ -472,7 +477,7 @@ def test_hull_files_read_back_exactly(tmp_path: Path) -> None:
         faces=[(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)],
     )
     path = tmp_path / "part_hull_0.obj"
-    path.write_text(hull_text(result.model_copy(update={"hulls": [hull]}), 0), encoding="utf-8")
+    path.write_text(hull_text(result.model_copy(update={"hulls": [hull]}), 0), encoding="utf-8", newline="\n")
     read = read_hull(path)
     assert read.vertices == hull.vertices
     assert read.faces == hull.faces

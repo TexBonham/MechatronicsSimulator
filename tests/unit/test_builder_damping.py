@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from mechsim.builder import BuildError, BuildResult, structure
+from mechsim.builder.run_damping import run_damping_lines
 from mechsim.design.schema import Design, FlexibleMember, OpenValue
 from mechsim.library.registry import default_registry
 from mechsim.physics.driven import driven_mass
@@ -131,6 +132,39 @@ def test_a_carried_mass_lowers_the_first_mode_most_at_the_cantilever_tip() -> No
     assert structure.loaded_first_frequency("pinned", "roller", 8, 1.0, EI, RHO_A, 0.5, 0.0) == pytest.approx(
         structure.loaded_first_frequency("pinned", "roller", 8, 1.0, EI, RHO_A), rel=1e-12
     )
+
+
+@pytest.mark.req("BLD-040", "PHY-037")
+def test_the_run_line_of_a_member_with_no_mode_is_a_build_error_naming_it() -> None:
+    """A build refuses such a member, so only a model made elsewhere reaches the run's line with one."""
+    model = _build(_bar(["clamped", "clamped"], segments=3, damping_ratio="0.01")).physics
+    assert model is not None
+    (line,) = run_damping_lines(model, model, None, {"bar": 0.01})
+    assert "flexible body 'bar'" in line
+    single = model.model_copy(
+        update={"lumped_members": tuple(member.model_copy(update={"segments": 1}) for member in model.lumped_members)}
+    )
+    with pytest.raises(BuildError) as raised:
+        run_damping_lines(single, single, None, {"bar": 0.01})
+    (failure,) = raised.value.failures
+    assert failure.startswith("flexible body 'bar': its chain of 1 segment(s) with supports (clamped, clamped) has no ")
+
+
+@pytest.mark.req("BLD-019", "BLD-040")
+def test_a_chain_the_core_refuses_for_another_cause_is_not_said_to_have_no_mode() -> None:
+    """A member without mass has a singular mass matrix, no fault of its supports: the failure gives the core's cause
+    with the body, segments and supports. The neutral model refuses a density of 0, so only an unvalidated copy has
+    one."""
+    model = _build(_bar(["clamped", "free"], segments=4, damping_ratio="0.01")).physics
+    assert model is not None
+    (member,) = model.lumped_members
+    massless = member.model_copy(update={"section": member.section.model_copy(update={"density": 0.0})})
+    with pytest.raises(BuildError) as raised:
+        run_damping_lines(model, model.model_copy(update={"lumped_members": (massless,)}), None, {"bar": 0.01})
+    assert raised.value.failures == [
+        "flexible body 'bar': its chain cannot be solved: the mass matrix on the allowed angles is not positive "
+        "definite (4 segment(s), supports (clamped, free); BLD-019, BLD-040)"
+    ]
 
 
 @pytest.mark.req("DES-047")

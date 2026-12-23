@@ -65,6 +65,27 @@ pins:
 | Renode handles per pin | In the pin map, `renode`: for each pin and mode, the Renode peripheral and index the runtime addresses (GPIO port and line, ADC and channel, the encoder timer's A and B lines, the USART) |
 | Electrical facts | As above; `adc.resolution_bits` and `reference_voltage` also convert the signal layer's code to the voltage Renode is given |
 
+The `emulation` block holds the chip's facts beyond its pins (DES-052). Emulated mode requires it and refuses a chip
+without it by name (CTL-039); such a chip runs native only. A chip with the block also names its `platform_overlay`.
+Every field but `unregister` and `encoders` is required; `stm32h7/chip.yaml` is the example.
+
+| Field | Content | H7 |
+|---|---|---|
+| `machine` | Renode machine name | `h7` |
+| `vector_table_offset` | Where the image's vector table sits | `0x08000000` |
+| `firmware_preset` | CMake preset in `firmware/` that builds the target image | `stm32h7` |
+| `bus_target` | Overlay peripheral that answers the I2C bus | `mechsimI2CTarget` |
+| `bus` | The one I2C bus the board layer opens: `peripheral`, `scl`, `sda` | I2C1, PB8, PB9 |
+| `frame_source` | Overlay peripheral that serves the frame channel | `mechsimHx711` |
+| `frame_pins` | The pins the board layer clocks and reads: `clock`, `data` | PE2, PE3 |
+| `unregister` | Platform peripherals the start-up removes | the five `sysbus.i2c1` sensors |
+| `build_settings` | The board layer's CMake cache variables for the bus index, I2C clock and frame channel: `i2c_bus`, `i2c_clock`, `frame_channel`, all different | `MECHSIM_H7_...` |
+| `channels` | The line map: per mode, the pins of channels 0, 1, ... in order | PF0 to PF15 for `digital_input`, ... |
+| `encoders` | Per encoder timer, the counter channels of its line A and B (`a`, `b`) | (0, 1), (2, 3), (4, 5), (6, 7) |
+
+The line map, `encoders`, `bus` and `frame_pins` must be the board layer's own assignment: a design whose binding, bus
+or frame device is anywhere else is refused, as is a counter binding without a whole encoder timer (CTL-039).
+
 The chip file never names a Renode path or version: the binary's path is run configuration and the version is pinned
 in `tools/renode.lock`. A pin or mode with no Renode handle is refused by name when emulated mode is asked for. The
 NUCLEO-G474RE has no Renode platform in the release the smoke test used (`docs/briefs/round-06/report-s.md`, (b)); its

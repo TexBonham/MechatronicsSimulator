@@ -1,7 +1,7 @@
 # ADR 0017: Second-order integrator tier
 
 Date: 2026-12-08
-Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) proposed, for the owner at the milestone 4 gate; amendment of 2026-12-18 (round 8) proposed, for the owner at the milestone 5 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) and amendment of 2026-12-18 (round 8) accepted by the owner 2026-12-22 ("go with default for all"); amendment of 2026-12-22 (round 9, no kernel pin) accepted by the owner 2026-12-23 ("Accept defaults")
 Closes rulings: round 5 ruling 21 (the scoped milestone 4 item), M4-6 (second-order tier); opens ADR 0013's reserved
 "Later tier"
 Supersedes: none (adds a tier beside ADR 0013 option A, which stays the default; invariant 6)
@@ -154,7 +154,7 @@ linear velocity is carried in the step frame (the body frame at t_n) for the who
 added to the force and one configuration update from q_n. Owner confirmed at the round 6 gate, 2026-12-12; brief
 E12b-fix, `docs/queue.md` round 6 ruling 35.
 
-## Amendment 2026-12-13: what milestone 4 ships on the tier (round 7; proposed, the owner confirms at the milestone 4 gate)
+## Amendment 2026-12-13: what milestone 4 ships on the tier (round 7; accepted 2026-12-22)
 
 Briefs E12b2, E12b2b and E12c finished the tier and made it selectable per run (ENG-055, PHY-038, PHY-039). The
 Decision table is amended in place where marked; the rest is recorded here.
@@ -174,7 +174,7 @@ Decision table is amended in place where marked; the rest is recorded here.
   parent build by a hash compared by hand (E12c: G1's numeric datasets, P1's archive); stored and repeatable since
   round 8 (INV-022, amendment of 2026-12-18).
 
-## Amendment 2026-12-18: what milestone 5 adds on the tier (round 8; proposed, the owner confirms at the milestone 5 gate)
+## Amendment 2026-12-18: what milestone 5 adds on the tier (round 8; accepted 2026-12-22)
 
 - U37 met (briefs M5-E17, E17c, E17d; round 7 ruling 21's default, decision 4 of the round 8 plan): on a step whose
   start has a smooth rope segment the tier's smooth step (pass 0) is iterated with Newton's method at the trial end
@@ -221,3 +221,26 @@ Decision table is amended in place where marked; the rest is recorded here.
 - True stick state (ruling 38) and full two-way coupling (rulings 69, 70): after milestone 5 (plan ruling 8).
 - Event location for contact onset and taut-set changes (second order through events): not planned.
 - Whether the gantry's remaining cases move to the tier: X1 and the owner, case by case.
+
+## Amendment 2026-12-22: the recording no longer follows numpy's kernels (round 9; accepted 2026-12-23)
+This replaces the round 8 amendment's statement that CI pins `OPENBLAS_CORETYPE=Haswell` and that the stored digests
+belong to those kernels.
+
+- Decision: the lumped chain's solves (its static deflection and first frequency: BLD-019, BLD-040) run in
+  `core/structure`, in C++ with Eigen at the build's baseline instruction set. Among the kernels tried they were the only
+  calculations that changed G1's archive. The binding is two plain-number functions,
+  `mechsim._core.constrained_deflection` and `constrained_lowest_eigenvalue`.
+- Decision (brief M6-D2, from the gate audit): the other numpy calls that follow the CPU and feed the archive or the files
+  beside it are plain arithmetic too: the bearing check's load sharing (`@`, `pinv`), gravity's magnitude (`norm`), the
+  second-order tier's mode lines (`eigvals`), the node springs' angles (`arctan2`) and the bearing load powers. No shipped
+  archive had moved with them; `G1-seed1.integrity.json`, beside the archive, had, in a last digit (Haswell against
+  Prescott).
+- Decision: no job pins OpenBLAS's kernels. INV-023 checks that G1 and P1 each give one digest of the archive, and one of
+  each file beside it, under every kernel and numpy feature set tried.
+- Consequence: G1's stored Linux digest moved once. The gantry's calibrated values moved by at most 5.2e-13 relative.
+- Consequence: a build that solves a chain needs the compiled extension; without it the build ends in
+  `CoreNotBuiltError`.
+- Not covered: glibc picks variants of its math functions (`sin`, `cos`, `atan2`, `exp`, `log`, `pow` and others) by CPU,
+  and the core and the Python build both call them. Without FMA and AVX2 some results differ in the last bit. The arm's
+  A3 recording moves; G1's and P1's do not, but only because they meet no differing input. The MSVC runtime is
+  unmeasured. The owner ruled on 2026-12-23: invariant 4 (Decisions row 55) is promised within one x86-64 feature level.

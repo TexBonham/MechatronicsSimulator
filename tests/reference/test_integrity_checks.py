@@ -36,11 +36,7 @@ from mechsim.integrity.plugin import (
     Wrenches,
 )
 from mechsim.materials.database import MaterialSet
-
-# Closed forms evaluated in double precision: the check and the reference perform the same few operations, so they
-# agree to rounding; 1e-9 relative is the proposed tolerance (INT-004, T4) for strength, buckling, fatigue, fastener,
-# impact and resonance.
-EXACT = 1e-9
+from tests.reference.spec_tolerances import INT_005, INT_007, INT_008, INT_010, INT_011, INT_012
 
 LENGTH = 0.5
 WIDTH = 0.02
@@ -147,7 +143,7 @@ def test_strength_cantilever_root_stress_is_m_c_over_i() -> None:
     (row,) = result.rows
     report("cantilever root stress", target, row.value)
     assert (row.subject, row.quantity, row.tier) == ("rail", "normal_stress", 1)
-    assert row.value == pytest.approx(target, rel=EXACT)
+    assert row.value == pytest.approx(target, rel=INT_005)
     # Safety factor against the yield spread (min, typ, max) of the material.
     assert row.margin == Spread(40e6 / row.value, 50e6 / row.value, 60e6 / row.value)
     assert row.limit == 40e6
@@ -163,7 +159,7 @@ def test_strength_sums_axial_and_bending_about_both_axes() -> None:
     target = axial / AREA + moment_y * C_Z / I_Y + moment_z * C_Y / I_Z
     (row,) = Strength().evaluate(inputs([member(loads)], 2), NoParameters(), 1).rows
     report("combined stress", target, row.value)
-    assert row.value == pytest.approx(target, rel=EXACT)
+    assert row.value == pytest.approx(target, rel=INT_005)
 
 
 @pytest.mark.req("INT-005")
@@ -180,8 +176,8 @@ def test_strength_uses_the_materials_direction_dependent_strength_at_ambient_tem
     (row,) = Strength().evaluate(run, NoParameters(), 1).rows
     strength = view.strength_spread("yield", TEMPERATURE, (1.0, 0.0, 0.0))
     assert row.margin is not None
-    assert row.margin.min == pytest.approx(strength.min / stress, rel=EXACT)
-    assert row.margin.max == pytest.approx(strength.max / stress, rel=EXACT)
+    assert row.margin.min == pytest.approx(strength.min / stress, rel=INT_005)
+    assert row.margin.max == pytest.approx(strength.max / stress, rel=INT_005)
 
 
 @pytest.mark.req("INT-005")
@@ -195,7 +191,7 @@ def test_strength_mount_uses_the_joint_reaction_on_the_held_members_section() ->
     rows_out = Strength().evaluate(run, NoParameters(), 1).rows
     target = 50.0 / AREA + 2.0 * C_Y / I_Y
     assert rows_out[1].subject == "base_mount"
-    assert rows_out[1].value == pytest.approx(target, rel=EXACT)
+    assert rows_out[1].value == pytest.approx(target, rel=INT_005)
 
 
 @pytest.mark.req("INT-005")
@@ -205,10 +201,10 @@ def test_strength_tier_two_adds_shear_and_von_mises() -> None:
     sigma = load * LENGTH * C_Y / I_Z
     rows = Strength().evaluate(inputs([member(cantilever(load))], 3), NoParameters(), 2).rows
     assert [row.quantity for row in rows] == ["normal_stress", "shear_stress", "von_mises_stress"]
-    assert rows[1].value == pytest.approx(shear, rel=EXACT)
-    assert rows[2].value == pytest.approx(math.sqrt(sigma**2 + 3.0 * shear**2), rel=EXACT)
+    assert rows[1].value == pytest.approx(shear, rel=INT_005)
+    assert rows[2].value == pytest.approx(math.sqrt(sigma**2 + 3.0 * shear**2), rel=INT_005)
     assert rows[1].margin is not None
-    assert rows[1].margin.typ == pytest.approx(25e6 / shear, rel=EXACT)
+    assert rows[1].margin.typ == pytest.approx(25e6 / shear, rel=INT_005)
 
 
 # ===== Deflection from node poses (INT-006, ruling 28) ===================
@@ -512,9 +508,9 @@ def _peak_moment(
     report(f"{name} (tier 2)", continuum, tier2)
     report(f"{name} (tier 1)", continuum, tier1)
     assert abs(tier2 / continuum - 1.0) <= tolerance
-    assert tier1 == pytest.approx(tier2, rel=EXACT)
+    assert tier1 == pytest.approx(tier2, rel=INT_005)
     moments, _ = node_moments(member_inputs, bodies)
-    assert tier1_moments == pytest.approx(list(moments[0]), rel=EXACT, abs=EXACT * abs(continuum))
+    assert tier1_moments == pytest.approx(list(moments[0]), rel=INT_005, abs=INT_005 * abs(continuum))
     return [float(value) for value in moments[0]]
 
 
@@ -738,7 +734,7 @@ def _tiers_agree(member_inputs: MemberInputs, bodies: BodyPoses) -> None:
     s, force, couple = carried_at(member_inputs, bodies)
     items = [(float(s[-1, j]), float(force[-1, j]), float(couple[-1, j])) for j in range(s.shape[1])]
     stress, _ = _tier1(member_inputs, bodies, items)
-    assert stress == pytest.approx(tier2, rel=EXACT)
+    assert stress == pytest.approx(tier2, rel=INT_005)
     if len(member_inputs.carried) == 0:
         return
     assert member_inputs.nodes is not None
@@ -776,8 +772,8 @@ def test_strength_carried_force_and_couple_read_both_sides_of_the_load_exactly(f
     report(f"pinned carried load at {fraction} L, M(a-)", load * a * b / length - step * a / length, left)
     report(f"pinned carried load at {fraction} L, M(a+)", load * a * b / length + step * b / length, right)
     scale = load * a * b / length
-    assert left == pytest.approx(load * a * b / length - step * a / length, abs=EXACT * scale)
-    assert right == pytest.approx(load * a * b / length + step * b / length, abs=EXACT * scale)
+    assert left == pytest.approx(load * a * b / length - step * a / length, abs=INT_005 * scale)
+    assert right == pytest.approx(load * a * b / length + step * b / length, abs=INT_005 * scale)
     _tiers_agree(*carried[:2])
 
 
@@ -833,9 +829,9 @@ def test_strength_clamped_carried_force_and_couple_step_by_the_couple_exactly() 
         left,
     )
     scale = max(abs(before), abs(after))
-    assert left == pytest.approx(before, abs=EXACT * scale)
-    assert right == pytest.approx(after, abs=EXACT * scale)
-    assert right - left == pytest.approx(step, rel=EXACT)
+    assert left == pytest.approx(before, abs=INT_005 * scale)
+    assert right == pytest.approx(after, abs=INT_005 * scale)
+    assert right - left == pytest.approx(step, rel=INT_005)
     _tiers_agree(*carried[:2])
 
 
@@ -898,7 +894,7 @@ def test_strength_own_weight_and_a_carried_load_on_a_clamped_member_never_read_b
     closing = float(loads.end_moment[-1, 2])
     scale = max(abs(start), abs(closing))
     report(f"clamped own weight and carriage at {fraction} L, closure M(L)", closing, exact(section.length, True))
-    assert exact(section.length, True) == pytest.approx(closing, abs=EXACT * scale)
+    assert exact(section.length, True) == pytest.approx(closing, abs=INT_005 * scale)
     points = [exact(0.0, False), exact(section.length, True), exact(at, False), exact(at, True)]
     points = points + [exact(centre, centre > at) for centre in centres]
     peak_exact = max(abs(value) for value in points)
@@ -912,8 +908,8 @@ def test_strength_own_weight_and_a_carried_load_on_a_clamped_member_never_read_b
         stub = stub + abs(carried_force) * segment / 8.0 + abs(carried_couple)
         assert int(reads.found[-1].sum()) == 1
     assert float(reads.bound[-1]) == pytest.approx(stub, rel=1e-12, abs=0.0)
-    assert read >= peak_exact * (1.0 - EXACT)
-    assert read - peak_exact <= 3.0 * w * segment**2 + stub + EXACT * peak_exact
+    assert read >= peak_exact * (1.0 - INT_005)
+    assert read - peak_exact <= 3.0 * w * segment**2 + stub + INT_005 * peak_exact
 
 
 @pytest.mark.req("INT-005", "INT-023")
@@ -987,8 +983,21 @@ def test_buckling_pinned_pinned_column_margin_is_euler_over_load() -> None:
     (row,) = Buckling().evaluate(run, BucklingParameters(), 1).rows
     assert row.margin is not None
     report("pinned-pinned buckling margin", critical / load, row.margin.typ)
-    assert row.value == pytest.approx(load, rel=EXACT)
-    assert row.margin.typ == pytest.approx(critical / load, rel=EXACT)
+    assert row.value == pytest.approx(load, rel=INT_007)
+    assert row.margin.typ == pytest.approx(critical / load, rel=INT_007)
+
+
+def _clamped_pinned_factor() -> float:
+    # A clamped-pinned column buckles at the first positive root x of tan(x) = x, and K = pi / x. On (pi, 3 pi / 2)
+    # sin(x) - x cos(x) has the slope x sin(x) < 0 and falls from pi to -1, so bisection finds the one root.
+    low, high = math.pi, 1.5 * math.pi
+    for _ in range(80):
+        middle = 0.5 * (low + high)
+        if math.sin(middle) - middle * math.cos(middle) > 0.0:
+            low = middle
+        else:
+            high = middle
+    return math.pi / low
 
 
 @pytest.mark.req("INT-007")
@@ -997,14 +1006,14 @@ def test_buckling_pinned_pinned_column_margin_is_euler_over_load() -> None:
     [
         (((0.0, "clamped"),), 2.0),
         (((0.0, "clamped"), (LENGTH, "clamped")), 0.5),
-        (((0.0, "clamped"), (LENGTH, "pinned")), 0.6992),
+        (((0.0, "clamped"), (LENGTH, "pinned")), _clamped_pinned_factor()),
     ],
 )
 def test_buckling_effective_length_factor_follows_the_end_conditions(supports, factor) -> None:  # type: ignore[no-untyped-def]
     load = 10.0
     loads = constant(2, start_force=(load, 0.0, 0.0), end_force=(-load, 0.0, 0.0))
     (row,) = Buckling().evaluate(inputs([member(loads, supports)], 2), BucklingParameters(), 1).rows
-    assert dict(row.detail)["effective_length_factor"] == pytest.approx(factor, abs=1e-4)
+    assert dict(row.detail)["effective_length_factor"] == pytest.approx(factor, rel=INT_007)
 
 
 @pytest.mark.req("INT-004", "INT-008", "INT-037")
@@ -1024,7 +1033,7 @@ def test_fatigue_sinusoidal_bending_damage_is_cycles_over_life(amplitude: float,
     result = Fatigue().evaluate(inputs([member(loads)], rows), FatigueParameters(), 1)
     (row,) = result.rows
     report("fatigue damage", periods / life, row.value)
-    assert row.value == pytest.approx(periods / life, rel=EXACT)
+    assert row.value == pytest.approx(periods / life, rel=INT_008)
     assert dict(row.detail)["cycles"] == periods
     assert result.cycle_counts == (("rail", float(periods)),)
 
@@ -1038,8 +1047,8 @@ def test_fastener_static_load_margin_is_rating_over_load() -> None:
     (row,) = Fastener().evaluate(inputs([], rows, joints=(joint,)), parameters, 1).rows
     assert row.margin is not None
     report("fastener margin", 4.0, row.margin.typ)
-    assert row.value == pytest.approx(500.0, rel=EXACT)
-    assert row.margin.typ == pytest.approx(4.0, rel=EXACT)
+    assert row.value == pytest.approx(500.0, rel=INT_010)
+    assert row.margin.typ == pytest.approx(4.0, rel=INT_010)
     assert row.flags == ()
 
 
@@ -1054,10 +1063,10 @@ def test_impact_step_load_peak_is_factor_times_static_stress() -> None:
     (row,) = Impact().evaluate(inputs([member(loads)], rows), parameters, 1).rows
     target = factor * load * LENGTH * C_Y / I_Z
     report("impact stress", target, row.value)
-    assert row.value == pytest.approx(target, rel=EXACT)
+    assert row.value == pytest.approx(target, rel=INT_011)
     assert dict(row.detail)["event_time"] == pytest.approx(step * 1e-3)
     assert row.margin is not None
-    assert row.margin.min == pytest.approx(45e6 / target, rel=EXACT)
+    assert row.margin.min == pytest.approx(45e6 / target, rel=INT_011)
 
 
 # ===== Fatigue and impact along the member (INT-008, INT-011, ruling 72) =====
@@ -1111,7 +1120,7 @@ def test_fatigue_of_a_pinned_member_reads_the_centre_bending_amplitude_and_count
     (row,) = result.rows
     report("pinned centre fatigue damage", periods / 1e3, row.value)
     report("pinned centre fatigue cycles", float(periods), dict(row.detail)["cycles"])
-    assert row.value == pytest.approx(periods / 1e3, rel=EXACT)
+    assert row.value == pytest.approx(periods / 1e3, rel=INT_008)
     assert dict(row.detail)["cycles"] == periods
     assert result.cycle_counts == (("rail", float(periods)),)
 
@@ -1225,9 +1234,9 @@ def test_fatigue_governs_by_the_section_with_the_largest_damage_not_the_largest_
     report("fatigue damage of the high-cycle section", expected, row.value)
     report("fatigue damage of the peak-stress section (not governing)", elsewhere, elsewhere)
     assert elsewhere < expected
-    assert row.value == pytest.approx(expected, rel=EXACT)
+    assert row.value == pytest.approx(expected, rel=INT_008)
     assert dict(row.detail)["section"] == 2 + 6
-    assert dict(row.detail)["position"] == pytest.approx(6.5 * segment, rel=EXACT)
+    assert dict(row.detail)["position"] == pytest.approx(6.5 * segment, rel=INT_008)
     assert dict(row.detail)["cycles"] == periods
     assert result.notes == ()
 
@@ -1242,7 +1251,7 @@ def test_impact_on_a_pinned_member_reads_the_mid_span_peak() -> None:
     (row,) = Impact().evaluate(inputs([member_inputs], rows, bodies=bodies), parameters, 1).rows
     target = factor * load * LENGTH / 4.0 * C_Y / I_Z
     report("pinned centre impact stress", target, row.value)
-    assert row.value == pytest.approx(target, rel=EXACT)
+    assert row.value == pytest.approx(target, rel=INT_011)
     assert dict(row.detail)["event_time"] == pytest.approx(step * 1e-3)
 
 
@@ -1371,9 +1380,9 @@ def test_strength_carried_couple_reads_exactly_without_a_bound(push: float) -> N
     report(f"carried couple, push {push} N: true peak", true, measured)
     report(f"carried couple, push {push} N: plain read", true, plain)
     assert plain < true
-    assert measured == pytest.approx(true, rel=EXACT)
+    assert measured == pytest.approx(true, rel=INT_005)
     if push > 0.0:
-        assert measured == pytest.approx(8.4, rel=EXACT)
+        assert measured == pytest.approx(8.4, rel=INT_005)
     assert dict(result.rows[0].detail) == {}
     assert not any("conservative" in note for note in result.notes)
     _tiers_agree(member_inputs, bodies)
@@ -1407,11 +1416,11 @@ def test_strength_carried_couple_reads_the_continuum_in_either_half_of_a_segment
     report(f"carried couple at {a} m, M(a+)", scale + step * b / LENGTH, right)
     assert bool(reads.found[-1].all())
     assert float(reads.bound[-1]) == 0.0
-    assert left == pytest.approx(scale - step * a / LENGTH, abs=EXACT * scale)
-    assert right == pytest.approx(scale + step * b / LENGTH, abs=EXACT * scale)
+    assert left == pytest.approx(scale - step * a / LENGTH, abs=INT_005 * scale)
+    assert right == pytest.approx(scale + step * b / LENGTH, abs=INT_005 * scale)
     measured, result = _strength_moment(member_inputs, bodies)
     true = max(abs(scale - step * a / LENGTH), abs(scale + step * b / LENGTH))
-    assert measured == pytest.approx(true, rel=EXACT)
+    assert measured == pytest.approx(true, rel=INT_005)
     assert dict(result.rows[0].detail) == {}
     _tiers_agree(member_inputs, bodies)
 
@@ -1426,7 +1435,7 @@ def test_strength_two_opposite_loads_read_exactly_by_the_chord(first: float, sec
     true = _true_peak(moment_at, [first, second])
     measured, result = _strength_moment(member_inputs, bodies)
     report(f"opposite loads at {first}, {second}: true peak", true, measured)
-    assert measured == pytest.approx(true, rel=EXACT)
+    assert measured == pytest.approx(true, rel=INT_005)
     assert dict(result.rows[0].detail) == {}
 
 
@@ -1457,9 +1466,9 @@ def test_strength_unresolved_clusters_read_conservatively_within_the_bound(
         cause = CROWDED
     measured, result = _strength_moment(member_inputs, bodies)
     report(f"cluster ({kind}): true peak", true, measured)
-    assert measured >= true * (1.0 - EXACT)
-    assert measured <= (true + bound) * (1.0 + EXACT)
-    assert dict(result.rows[0].detail)["unresolved_moment"] == pytest.approx(bound, rel=EXACT)
+    assert measured >= true * (1.0 - INT_005)
+    assert measured <= (true + bound) * (1.0 + INT_005)
+    assert dict(result.rows[0].detail)["unresolved_moment"] == pytest.approx(bound, rel=INT_005)
     assert any("conservative" in note and cause in note for note in result.notes)
     _tiers_agree(member_inputs, bodies)
 
@@ -1524,7 +1533,7 @@ def test_resonance_flags_a_member_tuned_to_the_excitation() -> None:
     supports = ((0.0, "pinned"), (LENGTH, "roller"))
     probe = member(constant(1), supports)
     report("pinned-pinned first frequency", natural, first_frequency(probe))
-    assert first_frequency(probe) == pytest.approx(natural, rel=EXACT)
+    assert first_frequency(probe) == pytest.approx(natural, rel=INT_012)
     band = 0.1
     times = np.arange(4) * 1e-3
     series = {
@@ -1539,7 +1548,7 @@ def test_resonance_flags_a_member_tuned_to_the_excitation() -> None:
     )
     tuned, detuned = Resonance().evaluate(run, parameters, 1).rows
     assert tuned.flags == ("resonance",)
-    assert tuned.value == pytest.approx(natural, rel=EXACT)
+    assert tuned.value == pytest.approx(natural, rel=INT_012)
     assert tuned.time == pytest.approx(2e-3)
     assert detuned.flags == ()
 

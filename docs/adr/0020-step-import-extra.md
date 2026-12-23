@@ -1,7 +1,7 @@
 # ADR 0020: STEP import as the optional extra `mechsim[cad]`
 
 Date: 2026-12-18
-Status: Proposed (for the owner at the milestone 5 gate)
+Status: Accepted (owner 2026-12-22, "go with default for all"; the proposed tolerances DES-018 1e-6, DES-022 5 % and DES-020's rule accepted with it); amendment of 2026-12-22 (round 9, hull hashes) accepted by the owner 2026-12-23 ("Accept defaults")
 Closes rulings: M4-2 (STEP import, ruled by the owner 2026-12-12 after spike T: milestone 5, as an optional extra);
 round 8 rulings 9, 10 and 11 (coordinator, for the owner's confirmation at the milestone 5 gate)
 Supersedes: Architecture doc, Technology recommendation, "Data and files" in part (OCP and CoACD are used only in the
@@ -142,8 +142,8 @@ Python jobs install no extra, and the STEP tests there skip naming `mechsim[cad]
 | DES-022 | 5 percent | One value for the mass, the centre-of-mass offset over the body size and the inertia norm; an error equal to the tolerance passes; a mismatch reported, not an error | Report T's proposal; not measured against real Fusion values; revisit with the first real part |
 | DES-020 flag rule | Hull volume excess over 5 percent, or more than 32 hulls | Per body, both quantities reported | Brief M5-C1; report T's welded L-section gives 2 hulls and +0.009 percent |
 
-The spec rows carry DES-018 and DES-022 as "not set (owed by owner, proposed ...)" and DES-020's rule as proposed for
-the owner; none is changed by this ADR.
+The owner accepted all three with this ADR (2026-12-22); the DES-018 and DES-022 spec cells state them since the milestone
+6 gate.
 
 ## Open items
 - No protocol kind for `import_step`: the facade method and the CLI exist, but the WebSocket protocol (ADR 0015) has an
@@ -157,3 +157,18 @@ the owner; none is changed by this ADR.
 - Installs on Windows and macOS, and macOS x86_64 support for coacd, are open beyond milestone 5.
 - For the owner at the milestone 5 gate: round 8 rulings 9, 10 (both halves: the release-design refusal and the strict
   model check) and 11; the three proposed values above.
+
+## Amendment 2026-12-22: hull files hashed, their unit required (round 9; accepted 2026-12-23)
+Round 8's gate audit found that a hand-edited hull file, or one written in millimetres, builds silently. Brief M6-S1
+closes both. This replaces two statements above.
+
+- Decision, the entry's `hulls`: each item is now `{file, sha256}`, not a bare path. An entry with bare paths is refused;
+  import the STEP file again.
+- Decision, the hull file: its first line is `# mechsim hull, unit: m`. Any other first line is refused, and the build
+  never rescales.
+- Consequences, "The build trusts the entry's hull list and flag": the build now checks each hull file's bytes against
+  its recorded hash before parsing it, and fails naming the file on a mismatch. A hand-edited hull file no longer builds
+  as written.
+
+Still trusted, as design data under review (invariant 3): `needs_mesh_contact`, `seed`, `threshold` and the list itself.
+Removing a hull from the list builds a smaller collision shape with no error. The hash covers file bytes only.

@@ -61,12 +61,12 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 
 | Section | File | Line |
 |---|---|---|
-| Run records | archive.py | 92 |
-| Repository and tool identity | archive.py | 169 |
-| HDF5 helpers | archive.py | 191 |
-| Writer | archive.py | 245 |
-| Value conversions | archive.py | 313 |
-| Reader | archive.py | 341 |
+| Run records | archive.py | 94 |
+| Repository and tool identity | archive.py | 180 |
+| HDF5 helpers | archive.py | 202 |
+| Writer | archive.py | 256 |
+| Value conversions | archive.py | 327 |
+| Reader | archive.py | 355 |
 | Kinematics | reader.py | 44 |
 | Record view | reader.py | 184 |
 | Archive reader | reader.py | 353 |

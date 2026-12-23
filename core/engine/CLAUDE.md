@@ -316,7 +316,7 @@ Planar bending about root z; two-axis bending plus torsion: next tier. Derivatio
 
 Unit: `mechsim_engine_tests`. Reference: `mechsim_engine_reference`, `ctest -L reference`. Contact helpers:
 `tests/contact_helpers.hpp`; energy oracle `tests/energy_helpers.hpp` (`mechanical_energy`); carried rigs and the
-lever-rule chain value `tests/carried_helpers.hpp`.
+lever-rule chain value `tests/carried_helpers.hpp`. Spec tolerances by row: `tests/spec_tolerances.hpp`.
 
 ## Conventions
 
@@ -349,17 +349,17 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
 | Loaded frequency and carried drive | tests/test_carried_validity.cpp | 465 |
 | Flag definition (rulings 74, 77) | tests/test_carried_validity.cpp | 522 |
-| ENG-016 detection | tests/test_contact.cpp | 31 |
-| ENG-017 unsupported geometry | tests/test_contact.cpp | 208 |
-| ENG-020 soft contact | tests/test_contact.cpp | 276 |
-| ENG-035 payload change | tests/test_contact.cpp | 429 |
+| ENG-016 detection | tests/test_contact.cpp | 32 |
+| ENG-017 unsupported geometry | tests/test_contact.cpp | 209 |
+| ENG-020 soft contact | tests/test_contact.cpp | 277 |
+| ENG-035 payload change | tests/test_contact.cpp | 430 |
 | Travel limits | tests/test_joint_limits.cpp | 74 |
 | Joint friction | tests/test_joint_limits.cpp | 508 |
 | Joint drive | tests/test_joint_limits.cpp | 651 |
 | Zero-stretch coupling and starts on a bound | tests/test_joint_limits.cpp | 965 |
-| ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 42 |
-| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 104 |
-| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 194 |
+| ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 43 |
+| Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 105 |
+| ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 195 |
 | Chain construction | tests/test_rope.cpp | 36 |
 | Tension law | tests/test_rope.cpp | 141 |
 | Attachment damping and friction | tests/test_rope.cpp | 190 |

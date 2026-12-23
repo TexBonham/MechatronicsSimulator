@@ -28,6 +28,22 @@ Written in phase 0b by three briefs: S1 the compiled side, S2 the data side, S3 
 | INV | Invariants | `inv.md` | S3 run side |
 | ACC | Acceptance | `acc.md` | S3 run side |
 
+## Changing a tolerance
+
+A confirmed tolerance is a current value, not a frozen one (owner 2026-12-23). Changing one is a reviewed spec edit (T4)
+in one commit, with the reason:
+
+1. Edit the row's Tolerance cell here, with the date and who set it.
+2. Edit the constant of the same name: `tests/reference/spec_tolerances.py`, or for an ENG row
+   `core/engine/tests/spec_tolerances.hpp`. ENG-024's values are the engine's defaults, in `multibody_model.hpp` and in
+   `RunConfig` (`mechsim/physics/neutral.py`).
+3. Run `uv run pytest tests/invariant/test_spec_tolerances.py`, which fails while the cell and the constant differ, then
+   regenerate the traceability matrix.
+
+The two files hold the values the owner set on 2026-12-23, and BLD-017's. Every other row's number is still written in
+its tests, which cite the row's ID. Tests also hold tighter bounds derived from the model (a chain's own closed form, a
+step's dispersion): loosening a tolerance does not loosen those.
+
 ## Traceability
 
 [`tools/traceability.py`](../../tools/traceability.py) reads the `## Requirements` table of every spec here (all

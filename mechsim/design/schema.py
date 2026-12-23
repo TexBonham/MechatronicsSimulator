@@ -379,11 +379,38 @@ class PrimitiveGeometry(_Strict):
     shapes: list[Shape] = Field(min_length=1)
 
 
+class HullFile(_Strict):
+    """One convex hull file of an imported STEP body (DES-019, brief M6-S1): `file`, Wavefront OBJ relative to the
+    design file, and `sha256`, the SHA-256 of its bytes as the import wrote them, which the build checks before
+    reading it (BLD-044)."""
+
+    file: RepoPath
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bare_name(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            raise ValueError(
+                f"hull {value!r} is a bare file name, an entry from before brief M6-S1 with no SHA-256 of the hull: "
+                "import the STEP file again (DES-019)"
+            )
+        return value
+
+    @field_validator("file")
+    @classmethod
+    def _obj_suffix(cls, value: str) -> str:
+        if not value.lower().endswith(".obj"):
+            raise ValueError(f"hull file {value!r} must end in .obj")
+        return value
+
+
 class StepGeometry(_Strict):
     """A STEP file, resolved relative to the design file; the body's declared mass properties are checked against it.
 
     The import's record (DES-019, DES-020, round 8 ruling 9): `hulls`, the convex hull files the build reads as the
-    body's collision geometry (Wavefront OBJ, relative to the design file, BLD-044); the decomposition's `seed` and
+    body's collision geometry (Wavefront OBJ, relative to the design file, each with its SHA-256, BLD-044); the
+    decomposition's `seed` and
     `threshold`, required with hulls; `file_units`, the STEP file's own length unit names; `needs_mesh_contact`, the
     DES-020 flag, which the build refuses (BLD-012); `sha256`, the SHA-256 of `file` the hulls were made from, which
     the build checks (coordinator ruling 11)."""
@@ -391,7 +418,7 @@ class StepGeometry(_Strict):
     kind: Literal["step"]
     file: RepoPath
     mass_check_tolerance: Fraction
-    hulls: list[RepoPath] = Field(default_factory=list)
+    hulls: list[HullFile] = Field(default_factory=list)
     seed: int | None = Field(default=None, ge=0, lt=2**32)
     threshold: float | None = Field(default=None, gt=0.0, le=1.0)
     file_units: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
@@ -407,11 +434,9 @@ class StepGeometry(_Strict):
 
     @field_validator("hulls")
     @classmethod
-    def _hull_files(cls, value: list[str]) -> list[str]:
-        for name in value:
-            if not name.lower().endswith(".obj"):
-                raise ValueError(f"hull file {name!r} must end in .obj")
-        if len(set(value)) != len(value):
+    def _hull_files(cls, value: list[HullFile]) -> list[HullFile]:
+        names = [hull.file for hull in value]
+        if len(set(names)) != len(names):
             raise ValueError("hull files must not repeat")
         return value
 

@@ -21,6 +21,7 @@ from mechsim.integrity.checks.bearing import (
     STATIC_NOT_EVALUATED,
     Bearing,
     BearingParameters,
+    _pseudo_inverse,
     equivalent_load,
     equivalent_loads,
     shares,
@@ -191,6 +192,89 @@ def test_one_bearing_takes_the_whole_force_and_its_unshared_moment_is_noted() ->
     assert residual[0, 3:] == pytest.approx([0.0, 2.0, 0.0], abs=1e-12)
     result = run(bearings)
     assert any("not shared" in note for note in result.notes)
+
+
+def _reference_shares(bearings: BearingSet) -> tuple[np.ndarray, np.ndarray, int]:
+    """The rule of the check's header solved on its full 6 x 6 plate stiffness with LAPACK's pseudo-inverse: every
+    bearing's force, the unshared load, and the stiffness's rank."""
+    axis = np.array(bearings.axis)
+    centroid = bearings.positions.mean(axis=0)
+    free = np.outer(axis, axis)
+    projection = np.eye(3)
+    force, moment = bearings.force, bearings.moment
+    if bearings.joint_type == "prismatic":
+        projection = np.eye(3) - free
+        force = force @ projection
+    else:
+        moment = moment - moment @ free
+    load = np.hstack((force, moment - np.cross(centroid, force)))
+    maps = [np.hstack((np.eye(3), -np.cross(np.eye(3), point))) for point in bearings.positions - centroid]
+    stiffness = sum(one.T @ projection @ one for one in maps)
+    solution = load @ np.linalg.pinv(stiffness, rcond=1e-12, hermitian=True).T
+    rank = int(np.linalg.matrix_rank(stiffness, tol=1e-9, hermitian=True))
+    return np.array([solution @ (projection @ one).T for one in maps]), load - solution @ stiffness.T, rank
+
+
+X, Y, Z = (np.array(row) for row in np.eye(3))
+LAYOUTS = {
+    "one bearing": ([0.7 * X + 0.2 * Y], 3, 2),
+    "along the axis": ([-0.5 * Z, 0.3 * Z, 0.8 * Z], 5, 4),
+    "on a line across the axis": ([-0.6 * X, 0.4 * X, X], 5, 3),
+    "on a slanted line": ([-0.5 * (X + Z), 0.5 * (X + Z)], 5, 4),
+    "in a plane across the axis": ([X, Y, -X, -0.5 * Y], 6, 3),
+    "in a plane along the axis": ([X, Z, -X, -0.5 * Z], 6, 5),
+    "spread": ([X, Y, Z, -X - Y], 6, 5),
+}
+
+
+@pytest.mark.req("INT-013", "INV-023")
+@pytest.mark.parametrize("joint_type", ["revolute", "prismatic"])
+@pytest.mark.parametrize("name", sorted(LAYOUTS))
+def test_every_layout_shares_its_load_as_the_minimum_norm_plate_solution(name: str, joint_type: str) -> None:
+    """Every rank a layout can have, each in the axis frame and turned off it, against LAPACK's pseudo-inverse of the
+    full plate stiffness, the check's solve before brief M6-D2 (the oracle here; its rounding follows the CPU, so the
+    check does not use it). The ranks counted by hand: the plate's translations (three, two on a prismatic joint) plus
+    the turns that move some bearing in a resisted direction (e_j x p_i off the free axis). The bearings lie 0.3 m to
+    1.5 m apart, so every eigenvalue that carries is above 0.1 and at most n + sum p^2 < 10: a pseudo-inverse
+    solution's relative error is under a few hundred eps, 1e-12 leaves a decade over that, on loads of at most 100."""
+    points, revolute_rank, prismatic_rank = LAYOUTS[name]
+    generator = np.random.default_rng(7)
+    turned = np.linalg.qr(generator.standard_normal((3, 3)))[0]
+    for frame in (np.eye(3), turned):
+        axis = frame @ Z
+        positions = np.array([frame @ point for point in points]) + np.array([0.1, -0.2, 0.3])
+        count = len(points)
+        bearings = BearingSet(
+            joint="j",
+            joint_type=joint_type,  # type: ignore[arg-type]
+            axis=(float(axis[0]), float(axis[1]), float(axis[2])),
+            names=tuple(f"b{index}" for index in range(count)),
+            parts=(PART,) * count,
+            positions=positions,
+            axes=np.tile(axis, (count, 1)),
+            turns=(1.0,) * count,
+            force=generator.uniform(-100.0, 100.0, (5, 3)),
+            moment=generator.uniform(-100.0, 100.0, (5, 3)),
+            coordinate=np.zeros(5),
+        )
+        expected, unshared, rank = _reference_shares(bearings)
+        assert rank == {"revolute": revolute_rank, "prismatic": prismatic_rank}[joint_type]
+        forces, residual = shares(bearings)
+        worst = max(float(np.max(np.abs(np.array(forces) - expected))), float(np.max(np.abs(residual - unshared))))
+        print(f"INT-013 {name}, {joint_type}: rank {rank}, largest difference {worst!r} N or N m, bound 1e-10")
+        assert worst <= 1e-12 * 100.0
+
+
+@pytest.mark.req("INT-013")
+def test_a_layout_with_no_eigenvalues_is_an_error() -> None:
+    with pytest.raises(IntegrityError, match="no eigenvalues"):
+        _pseudo_inverse([[1.0, math.nan, 0.0], [math.nan, 1.0, 0.0], [0.0, 0.0, 1.0]], 1.0)
+
+
+@pytest.mark.req("INT-013")
+def test_the_pseudo_inverse_drops_an_eigenvalue_at_the_rank_tolerance_and_keeps_one_above_it() -> None:
+    kept = _pseudo_inverse([[4.0, 0.0, 0.0], [0.0, 8e-12, 0.0], [0.0, 0.0, 2e-12]], 4.0)
+    assert kept == [[0.25, 0.0, 0.0], [0.0, 1.0 / 8e-12, 0.0], [0.0, 0.0, 0.0]]
 
 
 @pytest.mark.req("INT-013")

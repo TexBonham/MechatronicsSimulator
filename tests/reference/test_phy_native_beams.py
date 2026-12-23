@@ -33,6 +33,7 @@ from mechsim.builder.structure import chain_layout
 from mechsim.physics.native import translate
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel
+from tests.reference.spec_tolerances import BLD_017
 from tests.reference.test_phy_stubs import ORIGIN, base, block
 
 E = 2e11
@@ -42,7 +43,7 @@ AREA = 1e-4
 LENGTH = 1.0
 EI = E * I_Z
 MU = RHO * AREA
-TOLERANCE = 0.02
+TOLERANCE = BLD_017
 
 
 def beam_model(end: str, segments: int, node_damping: float, root: str = "clamped") -> PhysicsModel:

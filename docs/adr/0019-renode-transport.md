@@ -1,7 +1,7 @@
 # ADR 0019: The Renode transport for emulated-controller mode
 
 Date: 2026-12-09
-Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform); amendment of 2026-12-13 (round 7, as built) proposed, for the owner at the milestone 4 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; the part ruled: the STM32 H7 reference platform); amendment of 2026-12-13 (round 7, as built) accepted by the owner 2026-12-22, with round 8's two sentences on the held read
 Closes rulings: C6 (the Renode transport, deferred by ADR 0011); M4-3 (recorded here, ruled by the owner)
 Supersedes: Architecture doc, Technology recommendation, "MCU emulation" paragraph in part (pyrenode3 is not used for
 pin levels or UART bytes; every call goes through the External Control C client); ADR 0011 C6 (closed)
@@ -252,6 +252,7 @@ to FW-039, FW-051, FW-052). Decision 2's window and decision 5's client are amen
 - The STM32 part: closed, the H7 reference platform (owner 2026-12-12, M4-3).
 - Cross-mode tolerance (CTL-015), owner: emulated and native results differ by up to about half a control period of
   latency plus the startup periods; whether G1 to G4 pass with the same firmware under that is the tolerance to set.
+  Ruled 2026-12-22: every recorded pin equal row for row, G2 to G4 sending `home` at 10 ms, past the startup hold.
 - The gate's CI limit: 60 minutes, the job's G1 to G4 measured at 186.6 s on CI (amendment); the owner sets it.
 - Closed in round 7 (amendment): the Renode-side peripherals (compiled, decision 0 passed), virtual time on a reset
   (does not go back), the licences (MIT, read at the pinned release), the exact encoder count, the run seed (`emulation
