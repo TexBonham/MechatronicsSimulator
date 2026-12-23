@@ -82,6 +82,15 @@ mechsim_fw_add_include_check("rejects a mismatched quote delimiter" bad_mismatch
     PASS_REGULAR_EXPRESSION "bad_mismatch_quote.c:1: rejected include form")
 mechsim_fw_add_include_check("rejects trailing text after an include" bad_trailing.c
     PASS_REGULAR_EXPRESSION "bad_trailing.c:1: rejected include form")
+mechsim_fw_add_include_check("rejects an include a comment, splice, digraph or literal hides" bad_hidden.c
+    PASS_REGULAR_EXPRESSION "bad_hidden.c:1: rejected include <stdio\\.h>.*bad_hidden.c:2: rejected include <stdlib\\.h>.*bad_hidden.c:3: rejected include <string\\.h>.*bad_hidden.c:4: rejected include <math\\.h>.*bad_hidden.c:7: rejected include <time\\.h>.*bad_hidden.c:8: rejected include <errno\\.h>.*bad_hidden.c:11: rejected include <signal\\.h>.*bad_hidden.c:13: rejected include <locale\\.h>.*bad_hidden.c:17: rejected include <assert\\.h>")
+mechsim_fw_add_include_check("accepts text that only looks like an include" good_lookalikes.c
+    PASS_REGULAR_EXPRESSION "firmware_include_check: 1 files clean")
+add_test(NAME "fw_include_check: reads a file of any suffix in the app tree"
+    COMMAND ${CMAKE_COMMAND} -DAPP_ROOT=${fixtures}/any_suffix -DBOARD_HEADER=${MECHSIM_BOARD_HEADER}
+    -P ${MECHSIM_FW_INCLUDE_CHECK})
+set_tests_properties("fw_include_check: reads a file of any suffix in the app tree" PROPERTIES
+    LABELS "FW-005;FW-006" PASS_REGULAR_EXPRESSION "table\\.inc:2: rejected include <stdio\\.h>")
 mechsim_fw_add_include_check("rejects a board header shadowed in the app tree" shadow/uses_board.c
     PASS_REGULAR_EXPRESSION "uses_board.c:1: mechsim_board.h resolves to .*shadow/mechsim_board\\.h, not .*board_interface/mechsim_board\\.h")
 mechsim_fw_add_include_check("rejects a file named mechsim_board.h in the app tree" shadow/mechsim_board.h
