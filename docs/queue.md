@@ -6,7 +6,9 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 Round 10 (milestone 7, finish version 1) STARTED 2026-12-23: plan `docs/briefs/round-10/plan.md` signed off by the owner
 ("Start with defaults"), decisions 1 to 6 at their defaults; decision 6 accepts the ten tolerance cells still marked
-"proposed". `round/10-milestone-7` cut from landing 7 of round 9 (7b2509c, its CI running). Wave 1: V1 the coordinator, inline
+"proposed" (nine of them live: PHY-021 is withdrawn). Found while setting them (V1), still owed by the owner, for the gate:
+ACC-034 (swing decay, proposed 2 % of the closed-form envelope over 20 periods), ACC-038 (0.01 N m, open until the electrical
+tier), ENG-053 (drag: 1 % and 5 %), ENG-054 (static start: 1e-9 of scale). `round/10-milestone-7` cut from landing 7 of round 9 (7b2509c, its CI running). Wave 1: V1 the coordinator, inline
 (`wip/10-v1`: Decisions row 55's feature level, and the ten cells with their named constants); V2 (`m7-v2.md`,
 `wip/10-v2`, in `MechatronicsSimulator-09-f1`), V3 (`m7-v3.md`, `wip/10-v3`, in `-09-h1`), L1 (`m7-l1.md`, `wip/10-l1`, in
 `-09-s1`).
