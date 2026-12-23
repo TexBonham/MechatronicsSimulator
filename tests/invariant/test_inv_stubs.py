@@ -1,6 +1,12 @@
-"""Strict-xfail stubs for the INV spec (invariant tier)."""
+"""The workflow tests (INV-019, INV-020) and the strict-xfail stubs left in the INV spec: INV-010 and INV-016, rules
+of the process that a review decides and no run can, and INV-018, of which `test_spec_tolerances.py` holds the rows it
+names (brief M7-V2)."""
 
 import ast
+import copy
+import json
+import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -52,117 +58,11 @@ def pytest_marks(path: Path, name: str) -> list[str]:
     raise AssertionError(f"{path.name}: no test {name}")
 
 
-@pytest.mark.req("INV-001")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_001() -> None:
-    """The controller never sees true state. Everything between physics and controller crosses the signal
-    layer as electrical signals through the pin-binding table. No convenience path from controller code
-    to physics state, in either mode.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-002")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_002() -> None:
-    """Nothing design-specific in code. The gantry exists only under designs/, test_cases/ and firmware/. A
-    requirement that can only be met by special-casing a design is a gap in the library and is flagged,
-    not patched.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-003")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_003() -> None:
-    """Data files are the source of truth. Every YAML file validates against its schema; SI units
-    internally, units explicit in files; the GUI editor, when it exists, writes the same files.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-004")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_004() -> None:
-    """Determinism. The same design, test case, seed and controller mode give an identical recording. Any
-    source of nondeterminism is seeded or removed.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-006")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_006() -> None:
-    """Fidelity tiers are additive. Adding a higher tier to a component never changes the lower tier's
-    results.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-007")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_007() -> None:
-    """Failures are errors. Solver drift, solver failure and emulator faults end the run with a report;
-    they never produce silent numbers.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-008")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_008() -> None:
-    """The board interface is the only coupling to firmware. Firmware application code includes the
-    interface header and nothing else from the simulator or any vendor HAL.
-    """
-    raise NotImplementedError
-
-
 @pytest.mark.req("INV-010")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_inv_010() -> None:
     """Every behavior change shall cite the requirement IDs it implements or changes and carry its spec
     edit in the same commit.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-011")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_011() -> None:
-    """The traceability check shall pass: every non-withdrawn requirement has a citing test, every citation
-    names a defined requirement, and the committed matrix equals the regenerated one.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-012")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_012() -> None:
-    """Every shipped YAML file shall validate against its schema in `schemas/`."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-013")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_013() -> None:
-    """Every schema in `schemas/` shall equal the schema generated from its pydantic model."""
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-014")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_014() -> None:
-    """Running each shipped design and test case twice with the same seed and controller mode shall give
-    identical recordings.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-015")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_015() -> None:
-    """An executable import-boundary check over the whole repository shall fail on any engine or emulator
-    type outside its adapter and on any Qt or display dependency outside viewer code.
     """
     raise NotImplementedError
 
@@ -176,26 +76,12 @@ def test_inv_016() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("INV-017")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_017() -> None:
-    """A stub that passes without being converted shall fail the test run."""
-    raise NotImplementedError
-
-
 @pytest.mark.req("INV-018")
 @pytest.mark.xfail(strict=True, reason="stub")
 def test_inv_018() -> None:
     """Every test tolerance shall be stated in a spec, and a tolerance shall change only by a reviewed spec
     edit.
     """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-019")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_019() -> None:
-    """CI shall run lint, type checks and every test tier headless on Ubuntu."""
     raise NotImplementedError
 
 
@@ -217,6 +103,94 @@ def _workflow(name: str) -> dict[str, Any]:
         (ROOT / ".github" / "workflows" / f"{name}.yml").read_text("utf-8")
     )
     return document
+
+
+# What INV-019 asks of the Ubuntu jobs, as the workflows' command lines: workflow -> the check and its command.
+LINUX_CHECKS = {
+    "python": {
+        "lint": "uv run ruff check .",
+        "format": "uv run ruff format --check .",
+        "type check": "uv run mypy",
+        "the four tiers but their long runs": 'uv run pytest -m "not long_run" -n 4',
+        "the tiers' long runs": "uv run pytest -m long_run -n 4",
+        "the browser tests": "MECHSIM_REQUIRE_BROWSER=1 uv run pytest tests/acceptance/test_web_client_browser.py -q",
+        "the STEP tests": "MECHSIM_REQUIRE_CAD=1 uv run pytest -m cad -n 4 -rsP",
+    },
+    "cpp": {
+        "clang-tidy, warnings as errors and the sanitizers": "cmake --preset debug-sanitize",
+        "the C++ tests": "ctest --preset debug-sanitize --parallel 4",
+        "the C++ tests, release build": "ctest --preset release --parallel 4",
+    },
+    "firmware": {"the firmware host tests": "ctest --preset host --parallel 4"},
+    "emulated": {"the emulated tests": "uv run pytest -m renode -n 2 -rsP --durations=0"},
+}
+TIERS = ("unit", "reference", "acceptance", "invariant")
+
+
+def missing_on_linux(workflows: dict[str, dict[str, Any]]) -> list[str]:
+    """What INV-019 asks for and no Ubuntu job of the workflow is sure to run: a job or step with a condition, or whose
+    failure is let through, does not count; nor does a workflow that no push or pull request starts. A display in any
+    Ubuntu job is reported too."""
+    problems = []
+    for name, checks in LINUX_CHECKS.items():
+        document = workflows[name]
+        if not {"push", "pull_request"} <= set(document["on"]):
+            problems.append(f"{name}: not started by pushes and pull requests")
+        steps: set[str] = set()
+        for job in document["jobs"].values():
+            if not str(job["runs-on"]).startswith("ubuntu-") or "if" in job or "continue-on-error" in job:
+                continue
+            steps |= {
+                str(s["run"]) for s in job["steps"] if "run" in s and "if" not in s and "continue-on-error" not in s
+            }
+            if re.search(r"\bDISPLAY\b|xvfb|headless[=:] *false", str(job), re.IGNORECASE) is not None:
+                problems.append(f"{name}: a display")
+        problems += [f"{name}: {what}" for what, command in checks.items() if command not in steps]
+    return problems
+
+
+@pytest.mark.req("INV-019")
+def test_ubuntu_runs_lint_type_checks_and_every_test_tier_headless() -> None:
+    assert missing_on_linux({name: _workflow(name) for name in LINUX_CHECKS}) == []
+    settings = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["pytest"]["ini_options"]
+    assert settings["testpaths"] == ["tests"]
+    folders = {path.parent.name for path in (ROOT / "tests").glob("*/test_*.py")}
+    assert folders == set(TIERS), "a tier without tests, or tests in a folder that is no tier"
+    presets = {
+        item["name"]: item for item in json.loads((ROOT / "CMakePresets.json").read_text("utf-8"))["configurePresets"]
+    }
+    assert "clang-tidy" in json.dumps(presets["debug-sanitize"])
+
+
+@pytest.mark.req("INV-019")
+def test_a_check_dropped_from_ubuntu_is_reported() -> None:
+    shipped = {name: _workflow(name) for name in LINUX_CHECKS}
+    checks = [(name, what, command) for name, found in LINUX_CHECKS.items() for what, command in found.items()]
+    for name, what, command in checks:
+        for change in ("drop", "condition", "let through"):
+            broken = copy.deepcopy(shipped)
+            jobs = [job for job in broken[name]["jobs"].values() if str(job["runs-on"]).startswith("ubuntu-")]
+            (step,) = [step for job in jobs for step in job["steps"] if step.get("run") == command]
+            if change == "drop":
+                del step["run"]
+            elif change == "condition":
+                step["if"] = "github.event_name == 'push'"
+            else:
+                step["continue-on-error"] = True
+            assert missing_on_linux(broken) == [f"{name}: {what}"], change
+
+
+@pytest.mark.req("INV-019")
+def test_a_job_moved_from_ubuntu_a_lost_trigger_and_a_display_are_reported() -> None:
+    moved = {name: _workflow(name) for name in LINUX_CHECKS}
+    moved["firmware"]["jobs"]["firmware"]["runs-on"] = "windows-2022"
+    del moved["python"]["on"]["pull_request"]
+    moved["emulated"]["jobs"]["renode"]["env"]["DISPLAY"] = ":99"
+    assert missing_on_linux(moved) == [
+        "python: not started by pushes and pull requests",
+        "firmware: the firmware host tests",
+        "emulated: a display",
+    ]
 
 
 @pytest.mark.req("INV-020")
