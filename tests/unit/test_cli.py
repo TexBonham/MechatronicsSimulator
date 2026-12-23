@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -15,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, CliServices, file_kind, main
+from mechsim.facade import service as facade_service
 from mechsim.testing.runner import Services
 from tests.unit.test_runner_fakes import (
     MACHINE_CASE,
@@ -380,6 +382,35 @@ def test_a_run_that_errors_ends_the_same_with_write_baseline(tmp_path: Path) -> 
     written = call([*argv, "--write-baseline", str(baseline)], services)
     assert written == (code, f"{out}baseline: {baseline}\n", err)
     assert "status: error\n" in baseline.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("TST-027", "SCO-012")
+def test_a_file_that_cannot_be_written_is_an_error_beside_the_suites_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    services = cli_services(tmp_path)
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    code, plain, _ = call(argv, services)
+    assert code == EXIT_PASS
+    nowhere = tmp_path / "absent" / "report.md"
+    refused = f"error: --report: {nowhere}: no such folder: {nowhere.parent}\n"
+    assert call([*argv, "--report", str(nowhere)], services) == (EXIT_ERROR, "", refused)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    code, out, err = call([*argv, "--report", str(folder)], services)
+    assert (code, out) == (EXIT_ERROR, plain)
+    assert err.startswith(f"--report: {folder}: ")
+    assert err.count("\n") == 1
+
+    def full(path: Path, baseline: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(facade_service, "write_baseline", full)
+    target = tmp_path / "next.yaml"
+    written = call([*argv, "--write-baseline", str(target)], services)
+    assert written == (EXIT_ERROR, plain, f"--write-baseline: {target}: No space left on device\n")
 
 
 @pytest.mark.req("TST-027", "TST-032")

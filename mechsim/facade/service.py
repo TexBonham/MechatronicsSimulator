@@ -948,6 +948,9 @@ class Facade:
                 baseline_target_note(baseline_path)
             except BaselineError as error:
                 raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
+        if report_path is not None and not report_path.parent.is_dir():
+            message = f"--report: {report_path}: no such folder: {report_path.parent}"
+            raise FacadeError("not_found", message, "SCO-012", "report")
         target = out_dir or self.runs_dir
         run = run_suite(suite, _for_run(self._runner(design), _suite_case_files(suite)), sets, target)
         text = report_text(run.score)
@@ -960,22 +963,27 @@ class Facade:
         write_fresh(report, text)
         markdown = report_markdown(run.score, run.diff)
         markdown_path: str | None = None
-        if report_path is not None:
-            write_fresh(report_path, markdown)
-            markdown_path = str(report_path)
-        written_baseline: str | None = None
         errors = list(run.errors)
+        if report_path is not None:
+            try:
+                write_fresh(report_path, markdown)
+                markdown_path = str(report_path)
+            except OSError as error:
+                errors.append(f"--report: {report_path}: {error.strerror}")
+        written_baseline: str | None = None
         if baseline_path is not None:
             baseline, refused = _next_baseline(run)
             errors += refused
             if baseline is not None:
                 try:
                     write_baseline(baseline_path, baseline)
+                    written_baseline = str(baseline_path)
                 except BaselineError as error:
                     raise FacadeError(
                         "validation_failed", f"--write-baseline: {error}", "TST-027", "baseline"
                     ) from error
-                written_baseline = str(baseline_path)
+                except OSError as error:
+                    errors.append(f"--write-baseline: {baseline_path}: {error.strerror}")
         for case_run in run.runs:
             if case_run.archive is not None:
                 self._scores[case_run.archive.resolve()] = case_run.score.criteria
