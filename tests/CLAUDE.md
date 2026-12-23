@@ -7,7 +7,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Directory | Tier |
 |---|---|
 | `unit/` | Per-module |
-| `reference/` | Analytical reference |
+| `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py` |
 | `acceptance/` | G1-G16 plus pendulum |
 | `invariant/` | Import boundaries, schemas, determinism |
 

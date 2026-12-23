@@ -15,6 +15,7 @@
 
 #include "contact_helpers.hpp"
 #include "energy_helpers.hpp"
+#include "spec_tolerances.hpp"
 #include "mechsim/engine/collision.hpp"
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/engine_error.hpp"
@@ -31,7 +32,7 @@ using namespace mechsim::engine::test;
 
 namespace {
 
-constexpr double exact = 1e-12;  // ENG-019 manifold geometry, closed forms (spec row)
+constexpr double exact = spec_tolerance::eng_019_closed_form;  // ENG-019 manifold geometry (spec row)
 constexpr double stiffness = 1e5;
 constexpr double damping = 1e3;
 constexpr double gravity = 9.81;
@@ -853,7 +854,7 @@ TEST_CASE("per-point friction holds below atan(mu), slides above it and adds no 
     const double measured = (slid.speed_2 - slid.speed_1) / 0.5;
     std::printf("slope slide: target %.6f, measured %.6f m/s^2, yaw %.3e, final rate %.3e rad/s\n", expected, measured,
                 slid.largest_yaw, slid.final_rate);
-    CHECK(std::abs(measured - expected) <= 0.01 * expected);
+    CHECK(std::abs(measured - expected) <= spec_tolerance::eng_021_slide_acceleration * expected);
     CHECK(slid.largest_yaw <= 1e-9);
     // The frozen rate's friction is mu N u / (u + k) (k = mu g cos(a) h), not constant while u grows: the static
     // pitch mu N a / (K_n a^2) follows it, at a rate (mu N a / (K_n a^2)) k a_0 / (u + k)^2, below its value with
@@ -1013,7 +1014,7 @@ TEST_CASE("frozen-rate friction slides at g (sin a - mu cos a) above atan(mu) an
         const double expected = gravity * (std::sin(slope) - (0.5 * std::cos(slope)));
         const double measured = (r.speed_2 - r.speed_1) / 0.5;
         std::printf("slide %s: target %.6f, measured %.6f m/s^2\n", k.name, expected, measured);
-        CHECK(std::abs(measured - expected) <= 0.01 * expected);
+        CHECK(std::abs(measured - expected) <= spec_tolerance::eng_021_slide_acceleration * expected);
     }
     // Speed lag behind Coulomb's a_0 t (contact.hpp (c)): each step over-applies k (u' - u) / u >= k ln(u' / u), so
     // from the creep scale v_s the lag is at least k ln(u / v_s); above it by k sum (x - ln(1 + x)) <= k sum x^2 / 2

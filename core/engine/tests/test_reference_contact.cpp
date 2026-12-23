@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "contact_helpers.hpp"
+#include "spec_tolerances.hpp"
 #include "mechsim/engine/collision.hpp"
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/engine_error.hpp"
@@ -24,11 +25,11 @@ using namespace mechsim::engine::test;
 
 namespace {
 
-// ENG-019 tolerances (docs/spec/eng.md, proposed): depth 1e-9 m, normal 1e-6 rad. The oracle is the closed form
+// ENG-019's tolerances are the spec's (spec_tolerances.hpp). The oracle is the closed form
 // written beside each case; no reference collision library is installed (ENG-018 keeps it out of the runtime and
 // none installs through uv here), so the closed-form set is the differential oracle.
-constexpr double depth_tolerance = 1e-9;
-constexpr double normal_tolerance = 1e-6;
+constexpr double depth_tolerance = spec_tolerance::eng_019_depth;
+constexpr double normal_tolerance = spec_tolerance::eng_019_normal;
 
 void check_contact(const ContactPoint& c, const Eigen::Vector3d& normal, double depth) {
     std::printf("  depth target %.12e measured %.12e; normal angle %.3e rad\n", depth, c.depth,
@@ -252,10 +253,10 @@ TEST_CASE("a sphere dropped on a plane rests at m g / K_n", "[ENG-021][reference
     }
     const double penetration = drop_radius - drop.state.q[2];
     std::printf("sphere drop: target %.6e m, measured %.6e m, residual motion %.3e m\n", target, penetration, high - low);
-    CHECK(std::abs(penetration - target) <= 0.01 * target);
-    CHECK(high - low <= 1e-6);
+    CHECK(std::abs(penetration - target) <= spec_tolerance::eng_021_penetration * target);
+    CHECK(high - low <= spec_tolerance::eng_021_rest_motion);
     REQUIRE(drop.provider.outputs().contacts.size() == 1);
-    CHECK(std::abs(drop.provider.outputs().contacts[0].force.z() + 1.0 * g) <= 0.01 * g);
+    CHECK(std::abs(drop.provider.outputs().contacts[0].force.z() + 1.0 * g) <= spec_tolerance::eng_021_penetration * g);
 }
 
 TEST_CASE("the sphere drop is bitwise identical on a second run", "[ENG-021][ENG-023][reference]") {
@@ -300,7 +301,7 @@ TEST_CASE("a body driven into a hard stop stops at F / K_n", "[ENG-021][referenc
     const double target = force / contact_stiffness;
     const double penetration = state.q[0] + drop_radius - 0.5;
     std::printf("hard stop: target %.6e m, measured %.6e m\n", target, penetration);
-    CHECK(std::abs(penetration - target) <= 0.01 * target);
+    CHECK(std::abs(penetration - target) <= spec_tolerance::eng_021_penetration * target);
     CHECK(std::abs(state.v[0]) <= 1e-6);
 }
 
@@ -373,7 +374,7 @@ TEST_CASE("a box on a 10 degree incline holds at mu 0.5 and slides at mu 0.1", "
     const auto [first, second] = box_on_incline(0.1, 0.3, 0.6);
     const double measured = (second.speed - first.speed) / 0.3;
     std::printf("incline mu 0.1: target %.6f m/s^2, measured %.6f m/s^2\n", expected, measured);
-    CHECK(std::abs(measured - expected) <= 0.01 * expected);
+    CHECK(std::abs(measured - expected) <= spec_tolerance::eng_021_slide_acceleration * expected);
 }
 
 // ===== Effective mass for the contact activation line (PHY-039 (6), brief M5-E17) =====

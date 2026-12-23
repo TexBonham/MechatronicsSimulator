@@ -7,7 +7,6 @@ import pytest
 from mechsim.builder import structure
 from tests.reference.lumped_beam_support import (
     CANTILEVER_ROOT,
-    TOLERANCE,
     beam_design,
     built_member,
     flexural_rigidity,
@@ -15,6 +14,7 @@ from tests.reference.lumped_beam_support import (
     settled_deflection,
     simulated_frequency,
 )
+from tests.reference.spec_tolerances import LIB_032
 
 
 @pytest.mark.req("LIB-022")
@@ -35,7 +35,7 @@ def test_flexible_beam_part_reproduces_the_closed_forms(supports: tuple[str, str
     The steel_bar_10mm_1m part, lumped at N = 8 through the builder and stepped on the engine binding. Chain errors
     at N = 8 (derivations in tests/reference/lumped_beam_support.py): tip deflection -1/(4 N^2) = -0.39 %, midspan
     deflection -1/N^2 = -1.56 %, first modes from the chain eigenproblem +0.36 % and -0.002 %, step dispersion
-    -(omega h)^2 / 3 (0.09 % and 0.69 % at h = 1 ms): all inside the proposed 2 % (docs/spec/lib.md, T4)."""
+    -(omega h)^2 / 3 (0.09 % and 0.69 % at h = 1 ms): all inside the spec's 2 % (docs/spec/lib.md, T4)."""
     _result, member = built_member(beam_design(supports))
     length = member.section.length
     rigidity = flexural_rigidity(member)
@@ -54,5 +54,5 @@ def test_flexible_beam_part_reproduces_the_closed_forms(supports: tuple[str, str
     frequency = simulated_frequency(member, chain_omega)
     print(f"LIB-032 {supports}: deflection closed form {deflection:.9e} m, measured {-final:.9e} m")
     print(f"LIB-032 {supports}: frequency closed form {omega:.6f} rad/s, measured {frequency:.6f} rad/s")
-    assert abs(-final / deflection - 1.0) <= TOLERANCE
-    assert abs(frequency / omega - 1.0) <= TOLERANCE
+    assert abs(-final / deflection - 1.0) <= LIB_032
+    assert abs(frequency / omega - 1.0) <= LIB_032

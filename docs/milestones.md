@@ -57,7 +57,7 @@ below.
 | True stick friction | Round 5 ruling 38 | Assigned past milestone 4 by M4-6 |
 | INT-005 plate theory | M4-6; INT-005 | Assigned past milestone 4 by M4-6 |
 | Two-axis bending with the torsion lock | Round 5 rulings 65, 33; M4-6 | In milestone 4 only if a milestone 4 case needs it (M4-6); none does (plan assumption 9) |
-| Identical recordings on an x86-64 CPU without FMA or AVX2 (glibc picks its `sin`, `cos`, `exp`, `atan2`, `pow` variants by CPU; the arm's A3 moves), or Decisions row 55 narrowed to one feature level with a warning below it | Round 9, brief M6-D1; INV-023; milestone 6 gate | The owner's ruling: (A) one fixed math library, every digest and the baselines move once; (B) row 55 narrowed (planned default) |
+| A run records its x86-64 feature level and warns below FMA and AVX2, where no stored digest is compared (glibc picks its `sin`, `cos`, `exp`, `atan2`, `pow` variants by CPU; the arm's A3 moves) | Round 9, brief M6-D1; INV-023; owner 2026-12-23: Decisions row 55 narrowed to one feature level (option B) | The next round's first brief, about 0.15M |
 | The MSVC runtime's math functions across CPUs, and the engine's own Eigen solves from 32 allowed angles against cache-size blocking | Round 9 gate review; INV-023 | Unmeasured; Windows digests equal on two CPU types, shipped members have at most 17 hinges |
 | The H7's shape left in C++: 16-bit encoder limits and mid-scale start, the HX711 protocol, one I2C bus, one frame channel, an error text naming the `stm32h7` preset | Round 9, H1 review F4 | Needed before a chip unlike the H7 |
 | CTL-024 emulated (SPI) | Round 9 plan, out of scope | No design binds SPI |
