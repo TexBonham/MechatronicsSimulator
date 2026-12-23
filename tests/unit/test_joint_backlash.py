@@ -87,6 +87,51 @@ def test_an_adapter_drive_holds_its_joint_through_the_backlash(integrator: str, 
 
 @pytest.mark.req("ENG-015")
 @pytest.mark.req("PHY-040")
+@pytest.mark.parametrize("substeps", [1, 4])
+@pytest.mark.parametrize("integrator", ["backward_euler", "generalized_alpha"])
+def test_the_published_drive_force_is_the_one_the_body_received(integrator: str, substeps: int) -> None:
+    """One free cart, its drive (damping ratio 3) with the rest 5 mm past the flank it starts on: every tick the
+    published force is m dv / H, dv the published velocity's change over the tick H, substeps included, and never
+    pulls. The tick that lets go, the flight and the tick that meets the far flank are all among them. The cart slides
+    along one axis, so its speed is the sum of its velocity's components. Round-off: 1e-9 of the first push, K 5 mm."""
+    model = _driven_slider(0.002)
+    mass = float(model.bodies[0].mass)
+    stiffness = 4000.0 * mass
+    prepared = prepare_model(model, {}, STEP, substeps=substeps, integrator=integrator)
+    adapter = core.make_physics_adapter("native")
+    adapter.load(core.PreparedModel(prepared.model_json, "", prepared.version), core.Rate(1000))
+    rest = 0.006
+    before = 0.0
+    position = 0.0
+    pushed = {1.0: 0, 0.0: 0, -1.0: 0}
+    for _ in range(400):
+        inputs = core.PhysicsInputs()
+        drive = core.JointDrive()
+        drive.joint = 0
+        drive.rest = rest
+        drive.stiffness = stiffness
+        drive.damping = 6.0 * math.sqrt(stiffness * mass)
+        drive.enabled = True
+        inputs.joint_drives = [drive]
+        adapter.set_inputs(inputs)
+        adapter.step()
+        out = adapter.outputs()
+        speed = sum(out.bodies[0].linear_velocity)
+        force = out.joint_drive_torques[0].torque
+        assert force == pytest.approx(mass * (speed - before) / STEP, abs=1e-9 * stiffness * 0.005)
+        assert force * (rest - position) >= -1e-12 * stiffness * 0.005**2
+        side = 0.0
+        if force != 0.0:
+            side = math.copysign(1.0, force)
+        pushed[side] += 1
+        before = speed
+        position = out.joint_positions[0]
+    print(f"ENG-015 published force ({integrator}, {substeps} substeps): ticks pushing up, free, down {pushed}")
+    assert all(count > 0 for count in pushed.values())
+
+
+@pytest.mark.req("ENG-015")
+@pytest.mark.req("PHY-040")
 def test_the_document_states_a_backlash_only_where_there_is_one() -> None:
     """Invariant 6: a model without joint backlash writes the document it wrote before the field existed."""
     plain = json.loads(translate(_driven_slider(0.0), step=STEP).text)
@@ -198,6 +243,32 @@ def test_the_neutral_model_refuses_a_backlash_with_two_holders() -> None:
     PhysicsModel.model_validate(data)
 
 
+@pytest.mark.req("ENG-015")
+@pytest.mark.req("PHY-040")
+def test_the_neutral_model_refuses_a_backlash_between_two_stages() -> None:
+    """The gear's output joint is the next stage's shaft: that shaft's drive would be the second holder, and the engine
+    would refuse it at the first tick that drives it. The model refuses it at load, and takes it without a backlash."""
+    model = model_of(_with_play(geared_design(0.5, 0.2, False), "swing", f"{PLAY} rad"))
+    data = json.loads(model.model_dump_json())
+    load = json.loads(json.dumps(data["bodies"][1]))
+    load["name"] = "load"
+    load["parent"] = data["bodies"][1]["parent"]
+    load["joint"]["name"] = "load_spin"
+    load["joint"]["angular"][0]["backlash"] = "0 rad"
+    data["bodies"].append(load)
+    data["transmissions"].append(
+        {**data["transmissions"][0], "name": "gear_two", "shaft_joint": "swing", "driven_joint": "load_spin"}
+    )
+    with pytest.raises(ValidationError) as caught:
+        PhysicsModel.model_validate(data)
+    assert (
+        "joint 'swing': a backlash with two holders, transmission 'gear' and the drive of transmission 'gear_two', "
+        "whose shaft it is"
+    ) in str(caught.value)
+    data["bodies"][1]["joint"]["angular"][0]["backlash"] = "0 rad"
+    PhysicsModel.model_validate(data)
+
+
 @pytest.mark.req("BLD-046")
 def test_the_builder_refuses_a_brake_on_a_joint_with_backlash() -> None:
     data = _with_play(geared_design(0.5, 0.2, False, components=[brake(0.05)]), "shaft_spin", f"{PLAY} rad")
@@ -242,17 +313,8 @@ def _rest_angle(band: float) -> float:
     return theta
 
 
-@pytest.mark.req("ENG-015")
-@pytest.mark.req("BLD-046")
-@pytest.mark.req("TST-035")
-@pytest.mark.parametrize("play", [PLAY, 0.0])
-def test_a_design_file_with_joint_backlash_runs_through_the_cli(tmp_path: Path, play: float) -> None:
-    """A link on a joint with backlash b, geared (dead band b_t, k 200 N m/rad) to a shaft resting on its stop:
-    `mechsim run` of the design file passes a criterion on the closed-form rest angle, the free plays in series. The
-    limit 1e-6 rad is what the settling leaves: the gear's damping ratio 0.5 on omega = sqrt(k / I) = 95 1/s decays as
-    e^(-47 t), below 1e-9 rad well before 1 s. With b forced to 0 the angle is b / 2 = 5e-3 rad away."""
-    target = _rest_angle(OWN_BAND + play)
-    assert abs(_rest_angle(OWN_BAND) - _rest_angle(OWN_BAND + PLAY)) > 4.9e-3
+def _run_geared_link(tmp_path: Path, play: float, target: float, physics: dict[str, str] | None) -> tuple[int, str]:
+    """`mechsim run` of the geared link from its design and case files: the exit code and everything printed."""
     gear = {"backlash": f"{OWN_BAND} rad", "stiffness": f"{STIFFNESS} N*m/rad", "damping_ratio": "0.5"}
     data = geared_design(MASS, ARM, False, gear=gear, shaft_limits=(0.0, 1.0))
     data["components"] = [item for item in data["components"] if item["type"] == "gear_pair"]
@@ -262,7 +324,7 @@ def test_a_design_file_with_joint_backlash_runs_through_the_cli(tmp_path: Path, 
     yaml = YAML()
     with (folder / "design.yaml").open("w", encoding="utf-8", newline="\n") as stream:
         yaml.dump(_with_play(data, "swing", f"{play!r} rad"), stream)
-    case = {
+    case: dict[str, Any] = {
         "id": "B1",
         "title": "A link resting on its gear through the free plays in series",
         "design": {"name": "geared_link", "version": "1.0.0"},
@@ -281,6 +343,8 @@ def test_a_design_file_with_joint_backlash_runs_through_the_cli(tmp_path: Path, 
             }
         ],
     }
+    if physics is not None:
+        case["physics"] = physics
     path = tmp_path / "B1.yaml"
     with path.open("w", encoding="utf-8", newline="\n") as stream:
         yaml.dump(case, stream)
@@ -289,5 +353,33 @@ def test_a_design_file_with_joint_backlash_runs_through_the_cli(tmp_path: Path, 
     argv = ["run", str(path), "--design", str(folder / "design.yaml"), "--out", str(tmp_path / "runs")]
     code = main(argv, default_services(), out, err)
     print(out.getvalue(), err.getvalue())
+    return code, out.getvalue() + err.getvalue()
+
+
+@pytest.mark.req("ENG-015")
+@pytest.mark.req("BLD-046")
+@pytest.mark.req("TST-035")
+@pytest.mark.parametrize("play", [PLAY, 0.0])
+def test_a_design_file_with_joint_backlash_runs_through_the_cli(tmp_path: Path, play: float) -> None:
+    """A link on a joint with backlash b, geared (dead band b_t, k 200 N m/rad) to a shaft resting on its stop:
+    `mechsim run` of the design file passes a criterion on the closed-form rest angle, the free plays in series. The
+    limit 1e-6 rad is what the settling leaves: the gear's damping ratio 0.5 on omega = sqrt(k / I) = 95 1/s decays as
+    e^(-47 t), below 1e-9 rad well before 1 s. With b forced to 0 the angle is b / 2 = 5e-3 rad away."""
+    target = _rest_angle(OWN_BAND + play)
+    assert abs(_rest_angle(OWN_BAND) - _rest_angle(OWN_BAND + PLAY)) > 4.9e-3
+    code, printed = _run_geared_link(tmp_path, play, target, None)
     assert code == EXIT_PASS
-    assert "Case B1: PASS" in out.getvalue()
+    assert "Case B1: PASS" in printed
+
+
+@pytest.mark.req("ENG-055")
+@pytest.mark.req("PHY-040")
+@pytest.mark.req("TST-051")
+def test_a_case_on_the_second_order_tier_refuses_a_transmission_with_backlash(tmp_path: Path) -> None:
+    """The same link without a joint backlash: the gear's own dead band ends the run at load, naming the transmission
+    and the integrator to use, and nothing is recorded as passed."""
+    code, printed = _run_geared_link(tmp_path, 0.0, 0.0, {"integrator": "generalized_alpha"})
+    assert code != EXIT_PASS
+    assert "backlash of transmission 0 (shaft body 0: " in printed
+    assert "run this model with backward_euler" in printed
+    assert "PASS" not in printed

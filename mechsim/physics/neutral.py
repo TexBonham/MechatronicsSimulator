@@ -921,10 +921,15 @@ def _backlash_problems(
     transmissions: Sequence[BeltPulley | LeadScrew | GearPair], drive_joints: Sequence[str], joints: dict[str, Joint]
 ) -> list[str]:
     """A joint with a backlash takes one holder: two would meet at the massless part behind the free play, whose
-    coordinate is then an unknown the engine does not solve (ENG-015)."""
+    coordinate is then an unknown the engine does not solve (ENG-015). A joint between two stages counts the drive of
+    the second one's shaft, which no field names: it would otherwise be refused at the first drive of the run."""
     holders: dict[str, list[str]] = {}
+    shafts = {transmission.shaft_joint: transmission.name for transmission in transmissions}
     for transmission in transmissions:
         holders.setdefault(transmission.driven_joint, []).append(f"transmission '{transmission.name}'")
+    for name, named in holders.items():
+        if name in shafts:
+            named.append(f"the drive of transmission '{shafts[name]}', whose shaft it is")
     for name in dict.fromkeys(drive_joints):
         holders.setdefault(name, []).append("a joint drive (signals.drive_joints)")
     problems: list[str] = []

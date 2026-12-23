@@ -16,7 +16,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `multibody_model.hpp` | `JointType`, `Joint`, `Body`, `LoopConstraint` (Point 3, Hinge 5 rows), `MultibodyModel`, `MultibodyConfig` (test seams `refuse_unstable_carried`, `carried_added_mass`, `carried_momentum`) |
 | `multibody_provider.hpp` | `MultibodyProvider`, output structs |
 | `transmission.hpp` | `Transmission` (belt, screw, gear), `TransmissionOutput`, `PowerFlow`, `couple` (derivation) |
-| `joint_backlash.hpp` | `DriveForce { force, in_contact }`, `drive_force(lead, rate, K, D, backlash)`; what a joint's backlash acts on, its dead band and energy (ENG-015, derivation) |
+| `joint_backlash.hpp` | `DriveFlank { side, depth }` from `drive_flank(lead, backlash)`, `flank_force` (spring-damper before the max), `drive_force(lead, rate, K, D, backlash)` = s max(0, K d - D s q'); what a joint's backlash acts on, its dead band, where the max is read and energy (ENG-015, derivation) |
 | `collision.hpp` | `ShapeKind`, `shape_kind(name)` (unknown throws, ENG-017), `Shape`, `Pose`, `ContactPoint{point, normal a->b, depth, weight}`, `CollisionLimits` (+ seam `face_manifold`), `PolytopeFace`, `polytope_faces`, `Aabb`, `bounds`, `broad_phase`, `collide(a, pa, b, pb, limits)`, `support` (face-manifold derivation in the header) |
 | `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4, face_manifold seam}`, `contact_force` (weighted K_n, C_n; Stability derivation), `WeldAttachment`, `PayloadOutput` (derivations in the header) |
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
@@ -138,9 +138,11 @@ Drive (ENG-051, ruling 42): `set_joint_drive(joint, dof, rest, stiffness, dampin
 on top of the model spring by `add_joint_drives` (rest = end-of-step rest), persistent, no event;
 `clear_joint_drive(joint, dof)`. Backlash (ENG-015): `Joint.backlash` per DOF (Revolute, Prismatic, Planar; empty none),
 `joint_backlash(joint, dof)`; `prepare_backlash` sums it into `couplings_` (the transmissions `coupling` reads), and
-`add_joint_drives` takes `backlash_drive` where it is above 0 (0: the old expression, bit for bit); on the tier a drive's
-flanks are rows (`push_drive_rows`, key 5 << 40), behind a transmission it is refused (`unilateral_elements`); two
-holders refused (construction, `set_joint_drive`). `JointOutput.scheme_decay` only on joints with a drive (ruling 44,
+`add_joint_drives` takes `flank_force` where it is above 0 (0: the old expression, bit for bit), left out while
+`drive_cut_` opens the flank: `step()` solves around `settle()` until `change_drive_cut` agrees (no flank pulls); on the
+tier a drive's flanks are rows (`push_drive_rows`, key 5 << 40), and a dead band behind a transmission is refused
+(`unilateral_elements`); two holders refused (construction, `set_joint_drive`). `joint_drive_force(joint, dof)`: impulse
+/ h of the drive through a backlash in the last step (0 on a DOF without one). `JointOutput.scheme_decay` only on joints with a drive (ruling 44,
 `drive_omega_squared`: single DOF or a transmission pair's lower root); no mass-matrix work on undriven models.
 Constraints: block Gauss-Seidel (per-constraint pseudo-inverse of J A^-1 J^T) until `max|J v| <= velocity_tolerance`,
 cap `iteration_cap` (50) else `SolverNonConvergenceError`; then `projection_iterations` (3) Gauss-Newton
@@ -338,18 +340,18 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 45 |
-| Construction | src/multibody_provider.cpp | 328 |
-| Kinematics | src/multibody_provider.cpp | 436 |
-| Dynamics | src/multibody_provider.cpp | 566 |
-| Transmissions | src/multibody_provider.cpp | 909 |
-| Constraints | src/multibody_provider.cpp | 1106 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1382 |
+| Helpers | src/multibody_provider.cpp | 46 |
+| Construction | src/multibody_provider.cpp | 329 |
+| Kinematics | src/multibody_provider.cpp | 438 |
+| Dynamics | src/multibody_provider.cpp | 568 |
+| Transmissions | src/multibody_provider.cpp | 911 |
+| Constraints | src/multibody_provider.cpp | 1113 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1389 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3017 |
-| Inputs and outputs | src/multibody_provider.cpp | 3116 |
-| Joint backlash | src/multibody_provider.cpp | 3195 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3680 |
+| Air drag | src/multibody_provider.cpp | 3024 |
+| Inputs and outputs | src/multibody_provider.cpp | 3123 |
+| Joint backlash | src/multibody_provider.cpp | 3202 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3780 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -374,14 +376,15 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Snap evaluation start | tests/test_rope.cpp | 346 |
 | Snap evaluation start by step count | tests/test_rope.cpp | 459 |
 | Release and payload mass | tests/test_rope.cpp | 502 |
-| Rest on a flank | tests/test_joint_backlash.cpp | 97 |
-| Crossing the gap | tests/test_joint_backlash.cpp | 152 |
-| In series with a transmission | tests/test_joint_backlash.cpp | 294 |
-| Energy | tests/test_joint_backlash.cpp | 373 |
-| Static start | tests/test_joint_backlash.cpp | 477 |
-| What reads the drive | tests/test_joint_backlash.cpp | 527 |
-| No backlash | tests/test_joint_backlash.cpp | 593 |
-| Refusals | tests/test_joint_backlash.cpp | 616 |
+| Rest on a flank | tests/test_joint_backlash.cpp | 98 |
+| Crossing the gap | tests/test_joint_backlash.cpp | 153 |
+| The flank pushes and cannot pull | tests/test_joint_backlash.cpp | 295 |
+| In series with a transmission | tests/test_joint_backlash.cpp | 551 |
+| Energy | tests/test_joint_backlash.cpp | 652 |
+| Static start | tests/test_joint_backlash.cpp | 764 |
+| What reads the drive | tests/test_joint_backlash.cpp | 818 |
+| No backlash | tests/test_joint_backlash.cpp | 957 |
+| Refusals | tests/test_joint_backlash.cpp | 984 |
 | Settling and tolerances | tests/test_transmission_locking.cpp | 32 |
 | Belt efficiency | tests/test_transmission_locking.cpp | 117 |
 | Static sag and creep | tests/test_transmission_locking.cpp | 166 |

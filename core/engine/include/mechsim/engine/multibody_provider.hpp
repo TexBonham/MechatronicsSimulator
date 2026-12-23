@@ -12,7 +12,6 @@
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/integrator.hpp"
-#include "mechsim/engine/joint_backlash.hpp"
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/spatial.hpp"
 #include "mechsim/engine/state.hpp"
@@ -99,7 +98,8 @@ struct MultibodyOutputs {
     std::vector<ModelChangeEvent> events;  // changes applied in this step and snaps detected at its end
     double time = 0.0;  // end of the step, s
     // Solves the step took until every rope segment's taut state matched its end-of-step length (rope.hpp, Taut set):
-    // 1 when the start set held (always without ropes).
+    // 1 when the start set held (always without ropes, a transmission's efficiency re-solve and a joint drive's
+    // opened or closed flank, joint_backlash.hpp, aside).
     int rope_passes = 0;
 };
 
@@ -188,6 +188,10 @@ public:
     void set_joint_drive(Eigen::Index joint, Eigen::Index dof, double rest, double stiffness, double damping);
     void clear_joint_drive(Eigen::Index joint, Eigen::Index dof);  // removes the drive; the model spring stays
     [[nodiscard]] double joint_backlash(Eigen::Index joint, Eigen::Index dof) const;  // m or rad; 0 without one
+    // Force of the DOF's drive on the body over the last step (its impulse / h), N or N m; kept for a DOF with a
+    // backlash only, else 0. The law at the end state is another number on the step that meets a flank, where the
+    // default tier passes nothing yet, and on the one that leaves it (joint_backlash.hpp).
+    [[nodiscard]] double joint_drive_force(Eigen::Index joint, Eigen::Index dof) const;
     // Motor shaft torque on a transmission's input shaft for the next step, N m (ENG-048); adds to the shaft DOF.
     void set_shaft_torque(Eigen::Index transmission, double torque);
     // Persistent until changed; takes effect at the next step (ENG-046). Range [0, 1].
@@ -399,8 +403,10 @@ private:
     void add_joint_friction(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void prepare_backlash();
-    [[nodiscard]] DriveForce backlash_drive(Eigen::Index dof, double q, double v) const;
-    [[nodiscard]] Eigen::VectorXd acting_stiffness(const Eigen::VectorXd& q) const;
+    [[nodiscard]] double backlash_force(Eigen::Index dof, double q, double v) const;
+    [[nodiscard]] Eigen::VectorXd acting_stiffness(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    void start_drive_cut(const State& before);
+    bool change_drive_cut(const State& before, const State& after, double h);
     void push_drive_rows(const State& start, double h, UnilateralRows& rows) const;
     [[nodiscard]] Eigen::Index drive_index(Eigen::Index joint, Eigen::Index dof) const;
     [[nodiscard]] double drive_omega_squared(Eigen::Index body, Eigen::Index dof, const State& after,
@@ -457,6 +463,10 @@ private:
     std::vector<Eigen::Index> backlash_dofs_;  // velocity DOFs with a backlash above 0
     std::vector<Eigen::Index> dof_position_;   // position index per velocity DOF of a joint stating one, else -1
     std::vector<Transmission> couplings_;      // model transmissions, dead band in series with the output joint's
+    // Per velocity DOF: flanks opened in the step in progress, read by add_joint_drives while drive_cut_active_.
+    std::vector<std::uint8_t> drive_cut_;
+    bool drive_cut_active_ = false;
+    mutable Eigen::VectorXd drive_applied_;  // per velocity DOF, joint_drive_force (record_unilateral on the tier)
     Eigen::VectorXd friction_;          // Coulomb magnitude per velocity DOF (ENG-014)
     std::vector<LimitRow> limits_;      // in joint order, lower before upper (ENG-013)
     Eigen::Index nq_ = 0;

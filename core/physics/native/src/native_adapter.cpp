@@ -1485,6 +1485,8 @@ void NativeAdapter::step() {
     int iterations = 0;
     bool converged = true;
     const bool held = e.static_start->requested && e.steps == 0;
+    // Per drive: joint_drive_force summed over the substeps (PHY-040).
+    std::vector<double> through_backlash(e.drives.size(), 0.0);
     for (int sub = 0; sub < e.substeps; ++sub) {
         try {
             if (sub > 0) {
@@ -1510,6 +1512,11 @@ void NativeAdapter::step() {
             throw AdapterError(e.steps, "engine: " + error.cause());
         } catch (const std::exception& error) {
             throw AdapterError(e.steps, std::string("engine: ") + error.what());
+        }
+        for (std::size_t i = 0; i < through_backlash.size(); ++i) {
+            if (e.drives[i].enabled) {
+                through_backlash[i] += provider.joint_drive_force(index_of(e.drives[i].joint), 0);
+            }
         }
         drift = std::max(drift, e.last_health.max_constraint_drift);
         iterations = std::max(iterations, e.last_health.iterations);
@@ -1651,17 +1658,15 @@ void NativeAdapter::step() {
         o.transmissions.push_back(s);
     }
     o.joint_drive_torques.clear();
-    for (const kernel::JointDrive& drive : e.drives) {
+    for (std::size_t i = 0; i < e.drives.size(); ++i) {
+        const kernel::JointDrive& drive = e.drives[i];
         kernel::JointDriveTorque torque;
         torque.joint = drive.joint;
         if (drive.enabled) {
             const Eigen::Index q = provider.position_offset(index_of(drive.joint));
             const Eigen::Index v = provider.velocity_offset(index_of(drive.joint));
-            const double backlash = provider.joint_backlash(index_of(drive.joint), 0);
-            if (backlash > 0.0) {
-                torque.torque =
-                    eng::drive_force(drive.rest - e.state.q[q], e.state.v[v], drive.stiffness, drive.damping, backlash)
-                        .force;
+            if (provider.joint_backlash(index_of(drive.joint), 0) > 0.0) {
+                torque.torque = through_backlash[i] / static_cast<double>(e.substeps);
             } else {
                 torque.torque = drive.stiffness * (drive.rest - e.state.q[q]) - drive.damping * e.state.v[v];
             }

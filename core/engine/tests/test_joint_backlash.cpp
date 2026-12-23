@@ -8,6 +8,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -291,6 +292,262 @@ TEST_CASE("joint_backlash: after a load reversal the body leaves one flank and m
     }
 }
 
+// ===== The flank pushes and cannot pull ==================================
+
+namespace {
+
+// The oracle of rule 2: the massless part with a coordinate p of its own, |p - q| <= b / 2, the spring-damper K (r - p)
+// - D p' on it. Held to a flank it moves with the body and passes F = K (r - p) - D q' while F presses; else it follows
+// p' = K (r - p) / D alone until the body's flank meets it. Symplectic Euler with a step of its own; it shares nothing
+// with the engine's law, which has no p.
+struct MasslessPart {
+    double q = 0.0;
+    double v = 0.0;
+    double p = 0.0;
+
+    // Returns the force it passed to the body of mass m.
+    double step(double rest, double stiffness, double damping, double backlash, double m, double dt) {
+        const double half = 0.5 * backlash;
+        double force = 0.0;
+        double side = 0.0;
+        for (const double s : {1.0, -1.0}) {
+            const double flank = q + (s * half);
+            const double pressed = (stiffness * (rest - flank)) - (damping * v);
+            if (s * (p - flank) >= -1e-15 && s * pressed > 0.0) {
+                force = pressed;
+                side = s;
+            }
+        }
+        v += dt * force / m;
+        q += dt * v;
+        if (side != 0.0) {
+            p = q + (side * half);
+        } else {
+            p = std::clamp(rest + ((p - rest) * std::exp(-dt * stiffness / damping)), q - half, q + half);
+        }
+        return force;
+    }
+};
+
+}  // namespace
+
+// A body at rest on its flank, K d = 0, and the rest steps 5 mm away: the drive accelerates it until K d = D q', the
+// flank lets go there at the largest speed, and the body coasts at that speed to the far flank, q = r + b / 2. The
+// reference is the massless part above at h / 500 of the smallest step, for the separation; the law takes the part as
+// settled at r from there on, so its crossing is t_s + (r + b / 2 - q_s) / v_s. The part itself meets the far flank
+// sooner, at the root of v t = b + d_s (1 - e^(-K t / D)), d_s its depth at the separation (the law's stated
+// approximation, ENG-015); printed, and held to that root so the reference itself is checked.
+// Bound. On the flank both tiers are backward Euler on z' = A z, whose solution is the flow of A + (h / 2) A^2 + ...,
+// so dz(t) = (h / 2) t z'' to first order. At the separation v' = 0: q'' = 0 and v'' = -omega^2 v, so v is low by the
+// fraction g = (h / 2) omega^2 t_s, q unchanged, and the coast longer by the fraction g. The next terms are smaller by
+// h |lambda|, lambda the faster pole of the spring-damper, coefficients of order one: 2 h |lambda| allowed.
+// Energy m v^2 / 2 + K d^2 / 2 (the rest is still after its step): every step ends at or below its start but the
+// default tier's meeting step, which may record x^2 of the kinetic energy as spring energy; none above the start's.
+// The two tiers run the same backward Euler step up to the far flank: equal to round-off.
+TEST_CASE("joint_backlash: a body the drive lets go coasts across the gap at the speed the massless part gives it",
+          "[ENG-015][ENG-055]") {
+    const double ratio = GENERATE(0.3, 1.0, 3.0);
+    const double mass = 1.0;
+    const double stiffness = 4000.0;
+    const double backlash = 2e-3;
+    const double jump = 5e-3;
+    const double omega = std::sqrt(stiffness / mass);
+    const double damping = 2.0 * ratio * std::sqrt(stiffness * mass);
+    const double rest = (0.5 * backlash) + jump;
+    double pole = omega;
+    if (ratio > 1.0) {
+        pole = omega * (ratio + std::sqrt((ratio * ratio) - 1.0));
+    }
+
+    MasslessPart part;
+    part.p = 0.5 * backlash;
+    const double dt = 2.5e-4 / 500.0;
+    double released = 0.0;
+    double q_released = 0.0;
+    double meets = 0.0;
+    for (int n = 1; meets == 0.0; ++n) {
+        REQUIRE(n < 1000000);
+        const double q = part.q;
+        const double force = part.step(rest, stiffness, damping, backlash, mass, dt);
+        if (released == 0.0 && force <= 0.0) {
+            released = (n - 1) * dt;
+            q_released = q;
+        }
+        if (force < 0.0) {
+            meets = (n - 1) * dt;
+        }
+    }
+    MasslessPart again;
+    again.p = 0.5 * backlash;
+    for (int n = 1; n * dt <= released; ++n) {
+        again.step(rest, stiffness, damping, backlash, mass, dt);
+    }
+    const double speed = again.v;
+    const double depth_released = rest - q_released - (0.5 * backlash);
+    const double crossing = released + ((rest + (0.5 * backlash) - q_released) / speed);
+    double low = 0.0;
+    double high = crossing;
+    for (int n = 0; n < 100; ++n) {
+        const double t = 0.5 * (low + high);
+        if (speed * t < backlash + (depth_released * (1.0 - std::exp(-stiffness * t / damping)))) {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    std::printf(
+        "ENG-015 let go (zeta %.1f): part leaves at %.6g s, %.6g m/s; far flank at %.6g s; the part itself met "
+        "there at %.6g s (closed form %.6g s)\n",
+        ratio, released, speed, crossing, meets, released + low);
+    REQUIRE(std::abs(meets - released - low) <= 1e-3 * low);
+
+    for (const double h : {1e-3, 5e-4, 2.5e-4}) {
+        std::vector<State> ends;
+        for (const IntegratorScheme kind : {IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha}) {
+            Rig rig(one_body(sliding("slide", mass, backlash), 0.0), scheme(kind, h));
+            rig.provider.set_joint_drive(0, 0, rest, stiffness, damping);
+            const double x = omega * h;
+            const auto energy = [&](const State& s) {
+                const double d = std::max(std::abs(rest - s.q[0]) - (0.5 * backlash), 0.0);
+                return (0.5 * mass * s.v[0] * s.v[0]) + (0.5 * stiffness * d * d);
+            };
+            const double start = energy(rig.state);
+            double peak = 0.0;
+            double reached = 0.0;
+            bool let_go = false;
+            int met = 0;
+            for (int n = 0; n < static_cast<int>(std::lround(0.4 / h)); ++n) {
+                const State before = rig.state;
+                rig.step();
+                const double force = rig.provider.joint_drive_force(0, 0);
+                const double received = mass * (rig.state.v[0] - before.v[0]) / h;
+                REQUIRE(std::abs(force - received) <= 1e-12 * stiffness * jump);
+                REQUIRE(std::abs(rig.provider.outputs().joints[0].generalized_force[0] - received) <=
+                        1e-12 * stiffness * jump);
+                const double lead = rest - before.q[0];
+                REQUIRE(lead * force >= -1e-12 * stiffness * jump * jump);
+                double allowed = energy(before);
+                if (std::abs(lead) < 0.5 * backlash) {
+                    if (kind == IntegratorScheme::BackwardEuler) {
+                        REQUIRE(force == 0.0);
+                        allowed *= 1.0 + (x * x);
+                    }
+                    if (std::abs(rest - rig.state.q[0]) > 0.5 * backlash) {
+                        ++met;
+                    }
+                }
+                REQUIRE(energy(rig.state) <= allowed + (1e-12 * start));
+                REQUIRE(energy(rig.state) <= start * (1.0 + 1e-12));
+                if (reached == 0.0) {
+                    peak = std::max(peak, rig.state.v[0]);
+                    if (let_go && lead > -0.5 * backlash) {
+                        REQUIRE((force == 0.0 || rig.state.q[0] > rest + (0.5 * backlash)));
+                    }
+                    if (n > 0 && force == 0.0) {
+                        let_go = true;
+                    }
+                    if (rig.state.q[0] >= rest + (0.5 * backlash)) {
+                        const double beyond = rest + (0.5 * backlash) - before.q[0];
+                        reached = before.t + (h * beyond / (rig.state.q[0] - before.q[0]));
+                        ends.push_back(before);
+                    }
+                }
+            }
+            const double low_by = 0.5 * h * omega * omega * released;
+            const double slow = (1.0 - (peak / speed)) / low_by;
+            const double late = ((reached - crossing) / (crossing - released)) / low_by;
+            std::printf(
+                "ENG-015 let go (%s, zeta %.1f, h %.3g s): peak %.6g m/s, far flank %.6g s; error over the "
+                "scheme's first-order term %.4f and %.4f, 1 within %.4f; %d flanks met\n",
+                label(kind).c_str(), ratio, h, peak, reached, slow, late, 2.0 * h * pole, met);
+            REQUIRE(let_go);
+            REQUIRE(met > 0);
+            CHECK(std::abs(slow - 1.0) <= 2.0 * h * pole);
+            CHECK(std::abs(late - 1.0) <= 2.0 * h * pole);
+        }
+        REQUIRE(ends.size() == 2);
+        CHECK(ends[0].t == ends[1].t);
+        CHECK(std::abs(ends[0].q[0] - ends[1].q[0]) <= 1e-12 * rest);
+        CHECK(std::abs(ends[0].v[0] - ends[1].v[0]) <= 1e-12 * speed);
+    }
+}
+
+// Two bodies on one line, the second carried by the first, each driven through a backlash with a damper, from random
+// states: whichever flanks the step opens or keeps, each drive's force is the law's at the step's end, s max(0, K d - D
+// s q'), on the flank the step starts on. A flank it does not start on passes nothing on the default tier and K d of
+// the end state on the tier, where a step can leave one flank, cross the gap and reach the other. The forces come from
+// the bodies' momentum, not from the engine's record: F_2 = m_2 (dv_1 + dv_2) / h, F_1 = ((m_1 + m_2) dv_1 + m_2 dv_2)
+// / h. Round-off 1e-9 of the terms the law is the difference of.
+TEST_CASE("joint_backlash: two coupled drives settle on the flanks their end states press", "[ENG-015][ENG-055]") {
+    const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
+    const double h = 1e-3;
+    std::mt19937 generator(20261223);
+    std::uniform_real_distribution<double> uniform(0.0, 1.0);
+    const auto between = [&](double low, double high) { return low + ((high - low) * uniform(generator)); };
+    int pressed = 0;
+    int opened = 0;
+    int changed = 0;
+    for (int trial = 0; trial < 400; ++trial) {
+        const Eigen::Vector2d mass(between(0.2, 3.0), between(0.2, 3.0));
+        const Eigen::Vector2d backlash(between(1e-4, 4e-3), between(1e-4, 4e-3));
+        MultibodyModel model = one_body(sliding("carrier", mass[0], backlash[0]), 0.0);
+        Body second = sliding("carried", mass[1], backlash[1]);
+        second.parent = 0;
+        model.bodies.push_back(second);
+        Rig rig(model, scheme(kind, h));
+        Eigen::Vector2d rest;
+        Eigen::Vector2d stiffness;
+        Eigen::Vector2d damping;
+        for (Eigen::Index i = 0; i < 2; ++i) {
+            rest[i] = between(-5e-3, 5e-3);
+            stiffness[i] = std::pow(10.0, between(2.0, 6.0));
+            damping[i] = 2.0 * between(0.0, 4.0) * std::sqrt(stiffness[i] * mass[i]);
+            rig.state.q[i] = between(-5e-3, 5e-3);
+            rig.state.v[i] = between(-0.5, 0.5);
+            rig.provider.set_joint_drive(i, 0, rest[i], stiffness[i], damping[i]);
+        }
+        const State before = rig.state;
+        rig.step();
+        const Eigen::Vector2d dv = (rig.state.v - before.v) / h;
+        const Eigen::Vector2d received(((mass[0] + mass[1]) * dv[0]) + (mass[1] * dv[1]), mass[1] * (dv[0] + dv[1]));
+        for (Eigen::Index i = 0; i < 2; ++i) {
+            const double lead = rest[i] - before.q[i];
+            const double end = lead - (h * rig.state.v[i]);
+            double law = 0.0;
+            for (const double side : {1.0, -1.0}) {
+                const double at_start = (side * lead) - (0.5 * backlash[i]);
+                const double spring = stiffness[i] * ((side * end) - (0.5 * backlash[i]));
+                if (at_start >= 0.0) {
+                    const double push = std::max(0.0, spring - (damping[i] * side * rig.state.v[i]));
+                    law += side * push;
+                    if (push > 0.0) {
+                        ++pressed;
+                    } else {
+                        ++opened;
+                    }
+                    const bool pushed = (stiffness[i] * at_start) - (damping[i] * side * before.v[i]) > 0.0;
+                    if (pushed != (push > 0.0)) {
+                        ++changed;
+                    }
+                } else if (kind == IntegratorScheme::GeneralizedAlpha) {
+                    law += side * std::max(0.0, spring);
+                }
+            }
+            const double scale =
+                (stiffness[i] * std::abs(lead)) + (((h * stiffness[i]) + damping[i] + (mass.sum() / h)) *
+                                                   (before.v.cwiseAbs().sum() + rig.state.v.cwiseAbs().sum()));
+            INFO("trial " << trial << " drive " << i << " law " << law << " received " << received[i]);
+            REQUIRE(std::abs(received[i] - law) <= 1e-9 * scale);
+            REQUIRE(std::abs(rig.provider.joint_drive_force(i, 0) - law) <= 1e-9 * scale);
+        }
+    }
+    std::printf("ENG-015 two drives (%s): flanks pressed %d, opened %d, changed within the step %d\n",
+                label(kind).c_str(), pressed, opened, changed);
+    REQUIRE(pressed > 50);
+    REQUIRE(opened > 50);
+    REQUIRE(changed > 20);
+}
+
 // ===== In series with a transmission =====================================
 
 namespace {
@@ -370,23 +627,49 @@ TEST_CASE("joint_backlash: the second-order tier refuses a backlash behind a tra
     REQUIRE_NOTHROW(make_integrator(config, carried));
 }
 
+// The same dead band stated on the transmission: its force is the tier's smooth one too, whatever the type.
+TEST_CASE("joint_backlash: the second-order tier refuses a transmission's own backlash", "[ENG-043][ENG-055]") {
+    const TransmissionType type =
+        GENERATE(TransmissionType::BeltPulley, TransmissionType::LeadScrew, TransmissionType::GearPair);
+    const StepConfig tier = scheme(IntegratorScheme::GeneralizedAlpha, 1e-3);
+    MultibodyModel model = belt_rig(3e-4, 0.0);
+    model.transmissions[0].type = type;
+    if (type == TransmissionType::GearPair) {
+        model.bodies[1].joint.type = JointType::Revolute;
+    }
+    const MultibodyProvider refused(model);
+    REQUIRE_THROWS_WITH(make_integrator(tier, refused),
+                        ContainsSubstring("generalized_alpha does not carry this element") &&
+                            ContainsSubstring("backlash of transmission 0 (shaft body 0: shaft, output body 1: "
+                                              "carriage") &&
+                            ContainsSubstring("run this model with backward_euler"));
+    REQUIRE_NOTHROW(make_integrator(scheme(IntegratorScheme::BackwardEuler, 1e-3), refused));
+    model.transmissions[0].backlash = 0.0;
+    const MultibodyProvider carried(model);
+    REQUIRE_NOTHROW(make_integrator(tier, carried));
+}
+
 // ===== Energy ============================================================
 
 // Oracle 4, no load: a body bouncing between a drive's flanks (D = 0). In the gap nothing acts and its speed is
 // constant, exactly. Default tier (joint_backlash.hpp, Energy): a step that starts on a flank scales m v^2 / 2 + K d^2
 // / 2 by 1 / (1 + x^2) with the linear spring, and the true spring is empty where d < 0, so the energy never exceeds
-// that; the step that crosses into the flank may record at most x^2 of the kinetic energy as spring energy not yet
-// paid. Tier: the flank's force is the end state's, so no step gains. Round-off 1e-12.
+// that; a step that opens the flank keeps the speed and drops the spring's rest, so it only never gains; the step that
+// crosses into the flank may record at most x^2 of the kinetic energy as spring energy not yet paid. With D > 0 the
+// linear spring-damper's step never gains either. Tier: the flank's force is the end state's, so no step gains.
+// Whatever the damper, a flight carries no more than the one before it: the flank returns at most what it took.
+// Round-off 1e-12.
 TEST_CASE("joint_backlash: a body bouncing between the flanks never gains energy", "[ENG-015]") {
     const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
     const double x = GENERATE(0.05, 0.5, 5.0, 50.0);
+    const double ratio = GENERATE(0.0, 0.05, 0.3, 3.0);
     const double h = 1e-3;
     const double mass = 2.0;
     const double backlash = 1e-3;
     const double stiffness = mass * (x / h) * (x / h);
     const double half = 0.5 * backlash;
     Rig rig(one_body(sliding("slide", mass, backlash), 0.0), scheme(kind, h));
-    rig.provider.set_joint_drive(0, 0, 0.0, stiffness, 0.0);
+    rig.provider.set_joint_drive(0, 0, 0.0, stiffness, 2.0 * ratio * std::sqrt(stiffness * mass));
     rig.state.v[0] = 0.0713;
     const auto depth = [half](double q) { return std::max(std::abs(q) - half, 0.0); };
     double energy = 0.5 * mass * rig.state.v[0] * rig.state.v[0];
@@ -408,8 +691,10 @@ TEST_CASE("joint_backlash: a body bouncing between the flanks never gains energy
         if (kind == IntegratorScheme::BackwardEuler) {
             if (inside) {
                 REQUIRE(after <= energy * (1.0 + (x * x)) * (1.0 + 1e-12));
-            } else {
+            } else if (ratio == 0.0 && rig.provider.joint_drive_force(0, 0) != 0.0) {
                 REQUIRE(after <= (energy / (1.0 + (x * x))) * (1.0 + 1e-12));
+            } else {
+                REQUIRE(after <= energy * (1.0 + 1e-12));
             }
         } else {
             REQUIRE(after <= energy * (1.0 + 1e-12));
@@ -421,8 +706,10 @@ TEST_CASE("joint_backlash: a body bouncing between the flanks never gains energy
         largest = std::max(largest, after);
         energy = after;
     }
-    std::printf("ENG-015 bounce (%s, omega h %.3g): %d meetings, energy %.6g J of 5.08369e-3 J, largest %.6g J\n",
-                label(kind).c_str(), x, met, flying, largest);
+    std::printf(
+        "ENG-015 bounce (%s, omega h %.3g, zeta %.3g): %d meetings, energy %.6g J of 5.08369e-3 J, largest "
+        "%.6g J\n",
+        label(kind).c_str(), x, ratio, met, flying, largest);
     REQUIRE(met > 0);
 }
 
@@ -495,10 +782,14 @@ TEST_CASE("joint_backlash: a static start rests on the loaded flank", "[ENG-015]
     std::printf("ENG-015 static start (g %+.2f from %+.4g m): %.15g m, target %.15g m, %d solves\n", down, from,
                 rig.state.q[0], target, result.iterations);
     REQUIRE(std::abs(rig.state.q[0] / target - 1.0) <= 1e-9);
+    State held = rig.state;
+    static_cast<void>(rig.provider.hold(held, 1e-3));
+    REQUIRE(std::abs(rig.provider.joint_drive_force(0, 0) / (mass * down) - 1.0) <= 1e-9);
     for (int n = 0; n < 200; ++n) {
         rig.step();
     }
     REQUIRE(std::abs(rig.state.q[0] / target - 1.0) <= 1e-9);
+    REQUIRE(std::abs(rig.provider.joint_drive_force(0, 0) / (mass * down) - 1.0) <= 1e-9);
 }
 
 TEST_CASE("joint_backlash: a static start leaves an unloaded body in the gap where it is", "[ENG-015][ENG-054]") {
@@ -574,7 +865,75 @@ TEST_CASE("joint_backlash: a self-locking screw holds while its shaft's drive is
     }
 }
 
-// A drive with a damper and no spring still acts only beyond the gap: at the flank v' = v / (1 + h D / m), inside it v.
+// The same screw carried through the gap both ways by an overdamped drive (D / K = 0.2 s against I / D = 5 ms), so the
+// shaft comes to its end from one side and leaves the row no overshoot to hold. Rest above: the drive lifts the load on
+// its flank, theta = r - b / 2 - n m g / K, n = lead / (2 pi). Rest below: the shaft waits on the row until the drive
+// has crossed the gap, turns while it pushes, the load passing no torque (ENG-044), and ends on the flank, theta = r +
+// b /
+// 2. Fifty time constants leave 1e-22 of the way when lifting; lowering, the row holds the shaft in part of the steps
+// and the approach is slower, still thirty of its own in 10 s.
+TEST_CASE("joint_backlash: a self-locking screw's shaft follows its drive a half backlash behind",
+          "[ENG-015][ENG-044]") {
+    const double rest = GENERATE(1.0, -1.0);
+    const double backlash = 0.2;
+    const double hold = 0.1;
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    model.bodies.push_back(turning("shaft", 1e-4, backlash));
+    model.bodies.push_back(sliding("carriage", 1.0, 0.0));
+    Transmission screw;
+    screw.type = TransmissionType::LeadScrew;
+    screw.input_body = 0;
+    screw.output_body = 1;
+    screw.ratio = 5e-3;
+    screw.stiffness = 1e6;
+    screw.damping = 100.0;
+    screw.self_locking = true;
+    model.transmissions.push_back(screw);
+    Rig rig(model, scheme(IntegratorScheme::BackwardEuler, 1e-3));
+    rig.state.q[1] = -gravity / 1e6;
+    rig.provider.set_joint_drive(0, 0, rest, hold, 0.02);
+    for (int n = 0; n < 10000; ++n) {
+        rig.step();
+    }
+    double target = rest + (0.5 * backlash);
+    if (rest > 0.0) {
+        target = rest - (0.5 * backlash) - (output_per_input(screw) * gravity / hold);
+    }
+    std::printf("ENG-015 screw (rest %+.1f rad): shaft %.12g rad, target %.12g rad\n", rest, rig.state.q[0], target);
+    REQUIRE(std::abs(rig.state.q[0] - target) <= 1e-9);
+}
+
+// A planar joint takes a backlash per DOF: x rests a half backlash and the sag behind its drive's flank, y, driven
+// without one, only its sag, and neither changes the other.
+TEST_CASE("joint_backlash: a planar joint's drive goes through the backlash of its own DOF", "[ENG-015][ENG-051]") {
+    const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
+    const double stiffness = 4000.0;
+    const double backlash = 2e-3;
+    const double force = 6.0;
+    Body body = sliding("plate", 1.0, 0.0);
+    body.joint.type = JointType::Planar;
+    body.joint.backlash = Eigen::Vector3d(backlash, 0.0, 0.0);
+    Rig rig(one_body(body, 0.0), scheme(kind, 1e-3));
+    for (const Eigen::Index dof : {0, 1}) {
+        rig.provider.set_joint_drive(0, dof, 0.0, stiffness, 2.0 * std::sqrt(stiffness));
+    }
+    for (int n = 0; n < 1000; ++n) {
+        rig.provider.set_generalized_forces(Eigen::Vector3d(force, -force, 0.0));
+        rig.step();
+    }
+    const double sag = force / stiffness;
+    std::printf("ENG-015 planar (%s): x %.15g m, target %.15g; y %.15g m, target %.15g\n", label(kind).c_str(),
+                rig.state.q[0], (0.5 * backlash) + sag, rig.state.q[1], -sag);
+    REQUIRE(std::abs(rig.state.q[0] / ((0.5 * backlash) + sag) - 1.0) <= 1e-9);
+    REQUIRE(std::abs(rig.state.q[1] / -sag - 1.0) <= 1e-9);
+    REQUIRE(std::abs(rig.state.q[2]) <= 1e-15);
+    REQUIRE(std::abs(rig.provider.joint_drive_force(0, 0) / -force - 1.0) <= 1e-9);
+    REQUIRE(rig.provider.joint_drive_force(0, 1) == 0.0);
+}
+
+// A drive with a damper and no spring still acts only beyond the gap, and only on a body that runs into it: at the
+// flank v' = v / (1 + h D / m), inside the gap and on the way off the flank v.
 TEST_CASE("joint_backlash: a drive's damper alone acts on a flank and not in the gap", "[ENG-015]") {
     const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
     const double h = 1e-3;
@@ -588,6 +947,11 @@ TEST_CASE("joint_backlash: a drive's damper alone acts on a flank and not in the
     rig.state.q[0] = 1.5e-3;
     rig.step();
     REQUIRE(std::abs(rig.state.v[0] / (0.1 / (1.0 + (h * damping / mass))) - 1.0) <= 1e-12);
+    rig.state.q[0] = 1.5e-3;
+    rig.state.v[0] = -0.1;
+    rig.step();
+    REQUIRE(rig.state.v[0] == -0.1);
+    REQUIRE(rig.provider.joint_drive_force(0, 0) == 0.0);
 }
 
 // ===== No backlash =======================================================
@@ -595,7 +959,11 @@ TEST_CASE("joint_backlash: a drive's damper alone acts on a flank and not in the
 // Invariant 6: a joint stating a backlash of zero steps the numbers of a joint stating none.
 TEST_CASE("joint_backlash: a backlash of zero is bit-identical to none", "[ENG-015]") {
     const IntegratorScheme kind = GENERATE(IntegratorScheme::BackwardEuler, IntegratorScheme::GeneralizedAlpha);
-    const MultibodyModel zero = belt_rig(3e-4, 0.0);
+    double band = 3e-4;
+    if (kind == IntegratorScheme::GeneralizedAlpha) {
+        band = 0.0;
+    }
+    const MultibodyModel zero = belt_rig(band, 0.0);
     MultibodyModel none = zero;
     for (Body& body : none.bodies) {
         body.joint.backlash.resize(0);
@@ -655,4 +1023,24 @@ TEST_CASE("joint_backlash: a joint with a backlash takes one holder", "[ENG-015]
     model.bodies[1].joint.backlash.resize(0);
     MultibodyProvider plain(model);
     REQUIRE_NOTHROW(plain.set_joint_drive(1, 0, 0.0, 1e3, 0.0));
+}
+
+// A joint between two stages, the output of one and the shaft of the next: the shaft's drive and the first stage would
+// both hold the part. Refused when the model is built, not at the first drive; without the backlash it stands.
+TEST_CASE("joint_backlash: a joint between two transmissions takes none", "[ENG-015]") {
+    MultibodyModel model = belt_rig(0.0, 1e-3);
+    model.bodies[1] = turning("middle", 1e-4, 1e-3);
+    model.bodies.push_back(sliding("carriage", 1.0, 0.0));
+    model.transmissions[0].type = TransmissionType::GearPair;
+    model.transmissions[0].ratio = 0.5;
+    Transmission second = belt_rig(0.0, 0.0).transmissions[0];
+    second.input_body = 1;
+    second.output_body = 2;
+    model.transmissions.push_back(second);
+    REQUIRE_THROWS_WITH(MultibodyProvider(model),
+                        ContainsSubstring("body 1: middle") &&
+                            ContainsSubstring("the output of transmission 0 and the shaft of transmission 1"));
+    model.bodies[1].joint.backlash.resize(0);
+    MultibodyProvider plain(model);
+    REQUIRE_NOTHROW(plain.set_joint_drive(1, 0, 0.0, 1.0, 0.0));
 }
