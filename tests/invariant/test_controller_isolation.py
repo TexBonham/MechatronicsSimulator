@@ -1,20 +1,24 @@
 """INV-001: the controller never sees true state. What a static check and a short run can show: no source of the
-controller library, the emulated runtime included, names a type of physical state or, one helper's header aside, reaches
-a header with one; the controller party consumes
-only the signal layer's pin inputs and rails; every signal bound to a pin is an electrical pin of a signal-layer
-component; the board interface hands the firmware pins and nothing else (INV-008 keeps the firmware to that header).
-CTL-014 checks the runtime interface's signatures. What stays review: that a sensor model puts on its pin what the
-part would measure and not the true value it was given."""
+controller library, the emulated runtime included, names a type of physical state (the kernel's, the engine's or
+another physics library's) or, one helper's header aside, reaches a header with one, however the include is spelled;
+the controller party consumes only the signal layer's pin inputs and rails; every signal bound to a pin is an
+electrical pin of a signal-layer component; the board interface hands the firmware pins and nothing else (INV-008 keeps
+the firmware to that header). CTL-014 checks the runtime interface's signatures. What stays review: that a sensor model
+puts on its pin what the part would measure and not the true value it was given, and a function declared by hand
+(`extern`) in place of an include."""
 
 from __future__ import annotations
 
 import re
+import shutil
 from collections.abc import Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 
+from check_imports import INCLUDE_DIRECTIVE
 from mechsim.builder.result import BuildResult
 from mechsim.library.plugin import SIGNAL_CATEGORIES
 from mechsim.library.registry import default_registry
@@ -25,12 +29,12 @@ from mechsim.testing.runner import Services, prepare, run_case
 from mechsim.testing.schema import ROOT
 from tests.invariant.test_ctl_stubs import PHYSICAL_STATE_HEADERS
 from tests.invariant.test_design_names import braced_code
+from tests.invariant.test_import_boundaries_cpp import included_files
 
 CONTROLLER = ROOT / "core" / "controller"
 BOARD_HEADER = ROOT / "board_interface" / "mechsim_board.h"
-INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 # The libraries that hold or compute true state; the kernel's own headers with it are PHYSICAL_STATE_HEADERS.
-PHYSICS_FOLDERS = ("mechsim/engine/", "mechsim/integrity/", "mechsim/physics/", "mechsim/structure/")
+PHYSICS_LIBRARIES = ("engine", "integrity", "physics", "structure")
 # The party is the runtime's kernel side: it reads the coupling table by the names it declares, checked on a run below.
 PARTY = ("controller_party.hpp", "controller_party.cpp")
 # Source -> the headers with physical state it reaches all the same, and why. Such a source still names none of their
@@ -46,41 +50,41 @@ TICKS = 5
 # ===== The controller library's includes ====================================
 
 
-def include_directories(core: Path) -> list[Path]:
-    return sorted(path for path in core.rglob("include") if path.is_dir() and "third_party" not in path.parts)
-
-
-def reached_headers(source: Path, directories: Sequence[Path]) -> set[str]:
-    """Every quoted include reached from `source`, directly or through the repository's headers."""
-    reached: set[str] = set()
+def physical_state(source: Path, core: Path) -> list[str]:
+    """The headers with physical state reached from `source`, directly or through the headers of `core`, by the name
+    the kernel or the library gives them: the files are compared, so a relative or an angled include is the same
+    header. An include of a header that is not there is compared by its spelled name."""
+    libraries = [(core / name).resolve() for name in PHYSICS_LIBRARIES]
+    kernel = {(core / "kernel" / "include" / name).resolve(): name for name in PHYSICAL_STATE_HEADERS}
+    found: set[str] = set()
     seen: set[Path] = set()
-    pending = [source]
+    pending = [source.resolve()]
     while pending:
         current = pending.pop()
         if current in seen:
             continue
         seen.add(current)
-        for name in INCLUDE.findall(current.read_text(encoding="utf-8")):
-            reached.add(name)
-            pending += [
-                found for found in (folder / name for folder in (current.parent, *directories)) if found.is_file()
-            ]
-    return reached
+        if current in kernel:
+            found.add(kernel[current])
+        elif any(current.is_relative_to(library) for library in libraries):
+            found.add(current.as_posix().rpartition("/include/")[2])
+        for spelled in INCLUDE_DIRECTIVE.findall(current.read_text(encoding="utf-8")):
+            files = included_files(spelled.strip(), current, core)
+            pending += files
+            if len(files) == 0 and spelled.startswith(tuple(f"mechsim/{name}/" for name in PHYSICS_LIBRARIES)):
+                found.add(spelled.strip())
+    return sorted(found)
 
 
-def physical_state(source: Path, directories: Sequence[Path]) -> list[str]:
-    return sorted(
-        name
-        for name in reached_headers(source, directories)
-        if name in PHYSICAL_STATE_HEADERS or name.startswith(PHYSICS_FOLDERS)
-    )
-
-
-def state_types() -> set[str]:
-    """The structures and classes the kernel's headers with physical state declare."""
-    kernel = ROOT / "core" / "kernel" / "include"
-    texts = [(kernel / name).read_text(encoding="utf-8") for name in PHYSICAL_STATE_HEADERS]
-    return {name for text in texts for name in re.findall(r"^(?:struct|class) (\w+)", text, re.MULTILINE)}
+@cache
+def state_types() -> frozenset[str]:
+    """The structures and classes declared by the kernel's headers with physical state and by every header of the
+    engine and the other libraries that hold or compute it."""
+    core = ROOT / "core"
+    headers = [core / "kernel" / "include" / name for name in PHYSICAL_STATE_HEADERS]
+    headers += [path for name in PHYSICS_LIBRARIES for path in (core / name).rglob("include/**/*.hpp")]
+    texts = [path.read_text(encoding="utf-8") for path in headers]
+    return frozenset(name for text in texts for name in re.findall(r"^(?:struct|class) (\w+)", text, re.MULTILINE))
 
 
 def named_types(source: Path) -> list[str]:
@@ -98,30 +102,47 @@ def test_no_controller_source_reaches_a_header_with_physical_state() -> None:
     sources = controller_sources()
     names = {path.name for path in sources}
     assert names >= {"controller_runtime.hpp", "native_controller_runtime.cpp", "renode_controller_runtime.cpp"}
-    directories = include_directories(ROOT / "core")
-    assert ROOT / "core" / "kernel" / "include" in directories
-    found = {path.name: physical_state(path, directories) for path in sources}
+    found = {path.name: physical_state(path, ROOT / "core") for path in sources}
     assert {name: headers for name, headers in found.items() if len(headers) > 0} == REACHED
-    assert {"BodyState", "CouplingReader", "PhysicsOutputs", "TickRecord"} <= state_types()
+    assert {"BodyState", "CouplingReader", "MultibodyModel", "PhysicsOutputs", "TickRecord"} <= state_types()
     assert {path.name: named_types(path) for path in sources if len(named_types(path)) > 0} == {}
-    assert "mechsim/pins/pins.hpp" in reached_headers(CONTROLLER / "src/native_controller_runtime.cpp", directories)
+    # The one source left out does reach them, through its own header.
+    party = physical_state(CONTROLLER / "src" / "controller_party.cpp", ROOT / "core")
+    assert "mechsim/kernel/coupling.hpp" in party
 
 
 @pytest.mark.req("INV-001")
 @pytest.mark.parametrize(
-    "header",
-    ["mechsim/kernel/physics_types.hpp", "mechsim/kernel/tick_record.hpp", "mechsim/engine/multibody_model.hpp"],
+    ("spelled", "header"),
+    [
+        ('"mechsim/kernel/physics_types.hpp"', "mechsim/kernel/physics_types.hpp"),
+        ('"mechsim/kernel/tick_record.hpp"', "mechsim/kernel/tick_record.hpp"),
+        ('"mechsim/engine/multibody_model.hpp"', "mechsim/engine/multibody_model.hpp"),
+        ("<mechsim/kernel/physics_types.hpp>", "mechsim/kernel/physics_types.hpp"),
+        ("<mechsim/engine/multibody_model.hpp>", "mechsim/engine/multibody_model.hpp"),
+        ('"../../kernel/include/mechsim/kernel/physics_types.hpp"', "mechsim/kernel/physics_types.hpp"),
+        ('"../../engine/include/mechsim/engine/multibody_model.hpp"', "mechsim/engine/multibody_model.hpp"),
+        ('"mechsim/engine/not_there.hpp"', "mechsim/engine/not_there.hpp"),
+    ],
 )
 @pytest.mark.parametrize("through", [False, True])
-def test_a_physics_include_in_a_runtime_is_found(header: str, through: bool, tmp_path: Path) -> None:
-    source = tmp_path / "native_controller_runtime.cpp"
-    text = (CONTROLLER / "src/native_controller_runtime.cpp").read_text(encoding="utf-8")
-    directive = f'#include "{header}"\n'
+def test_a_physics_include_in_a_runtime_is_found(spelled: str, header: str, through: bool, tmp_path: Path) -> None:
+    core = tmp_path / "core"
+    for name in ("controller", "engine", "kernel", "signals"):
+        for path in (ROOT / "core" / name).rglob("*.[ch]pp"):
+            place = core / path.relative_to(ROOT / "core")
+            if not {"tests", "third_party"} & set(place.parts):
+                place.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, place)
+    source = core / "controller" / "src" / "native_controller_runtime.cpp"
+    assert physical_state(source, core) == []
+    text = source.read_text(encoding="utf-8")
+    directive = f"#include {spelled}\n"
     if through:
-        (tmp_path / "shortcut.hpp").write_text(directive, encoding="utf-8")
-        directive = '#include "shortcut.hpp"\n'
+        (core / "controller" / "include" / "shortcut.hpp").write_text(directive, encoding="utf-8")
+        directive = "#  include <shortcut.hpp>\n"
     source.write_text(directive + text, encoding="utf-8")
-    assert header in physical_state(source, include_directories(ROOT / "core"))
+    assert header in physical_state(source, core)
 
 
 @pytest.mark.req("INV-001")
@@ -132,6 +153,8 @@ def test_a_physics_type_named_in_a_runtime_is_found_and_one_in_a_comment_is_not(
     assert named_types(source) == []
     source.write_text(text + "kernel::BodyState seen;\n", encoding="utf-8")
     assert named_types(source) == ["BodyState"]
+    source.write_text(text + "static mechsim::engine::MultibodyModel* peek;\n", encoding="utf-8")
+    assert named_types(source) == ["MultibodyModel"]
 
 
 # ===== The coupling the controller party takes part in ======================
