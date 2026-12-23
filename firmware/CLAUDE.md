@@ -133,4 +133,5 @@ Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarni
 
 Include rule (FW-005, FW-006): `cmake/include_check.cmake`, at configure and as target `firmware_include_check`. Allowed:
 `mechsim_board.h` resolving to `board_interface/` (a same-named file under `app/` fails), the C11 freestanding headers,
-or a quoted header inside `app/` without `..`. Loose `.c`/`.h` directly in `board/` fail (C5).
+or a quoted header inside `app/` without `..`. Every file under `app/` is read, whatever its
+suffix, after splices and comments are removed. Loose `.c`/`.h` directly in `board/` fail (C5).
