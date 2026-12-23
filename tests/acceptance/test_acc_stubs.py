@@ -2148,7 +2148,7 @@ def test_acc_034(tmp_path: Path) -> None:
             f"ACC-034 peak {count} at {times[index]:.4f} s: closed-form envelope {closed:.6e} rad, measured "
             f"{values[index]:.6e} rad ({values[index] / closed - 1.0:+.3e})"
         )
-        assert times[index] == pytest.approx(count * period_d, rel=1e-3)
+        assert times[index] == pytest.approx(count * period_d, rel=1e-3)  # ACC-033's 0.1 %
         assert values[index] == pytest.approx(closed, rel=tolerance.ACC_034, abs=0.0)
     assert all(values[later] < values[earlier] for earlier, later in itertools.pairwise(peaks))
 

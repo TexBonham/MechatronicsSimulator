@@ -714,10 +714,12 @@ B1, none of them in the plan.
 | 10 | LIB-021 asks a test of the types a run reads | lib.md, `test_lib_stubs.py` |
 
 Joint backlash (ADR 0003 and ADR 0017 amendments, row 59), ADR 0021 (row 58), the contracts and C1 to C6 accepted. C1 is
-asserted now (ACC-034: at most 0.17 % against 2 %, `ACC_034`). C2, ACC-038, stays an expected failure. As in the milestone 6
+asserted now (ACC-034: at most 0.15 % against 2 %, `ACC_034`). C2, ACC-038, stays an expected failure. As in the milestone 6
 gate, a tolerance is a current value, changeable by a reviewed spec edit (`docs/spec/README.md`, "Changing a tolerance").
 
-The simple beam's case (0.25 ms step) held the floor before the ruling and is now reported only, by the ruling's words.
+The simple beam's case (0.25 ms step) held the floor before the ruling and is now reported only, by the ruling's words; the
+decision list did not name it, the owner was told on 2026-12-23. The items listed there "for information" carry the owner's
+date as well. Stage review of the landing (Fable, 026c5f1): accept with wording fixes, applied.
 
 ## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
 

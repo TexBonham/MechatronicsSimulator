@@ -81,7 +81,7 @@ milestone 6's by round 10, but for the rows below.
 | Damped contact on the second-order tier rebounds too fast (ENG-055) | Round 10, second review of B1 | No shipped case has one; the drive rows' cure, with friction reviewed |
 | A transmission's backlash on the second-order tier (refused), and its damper's pull on the default tier (ENG-043) | Round 10, B1 | A brief when a design needs both; the pull is small |
 | A coordinate for the part behind a joint's free play (ENG-015) | Round 10, B1 | No shipped design has a joint with backlash |
-| A check of a hook's rating; reference tests of `hook`, `end_effector`, `payload` (LIB-021) | Round 10, V6 | Decision 6: the check in round 11, the hook from the gantry team; LIB-021 no longer asks the three tests (decision 10) |
+| A check of a hook's rating; reference tests of `hook`, `end_effector`, `payload` (LIB-021) | Round 10, V6 | Decision 6: the check in round 11 (its type is then read by a run, so it leaves `READ_BY_NO_RUN` in `test_lib_stubs.py` and gets its reference test), the hook from the gantry team; LIB-021 no longer asks the three tests (decision 10) |
 | ACC-038, a stepper at its curve's last speed | Milestone 6 gate review; round 10, P1 | Needs a motor model with electrical detail |
 | Two case files of one id in a folder suite share an archive name | Round 10, S1 review | Refused only when a baseline is in play |
 
