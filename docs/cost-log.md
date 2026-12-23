@@ -36,3 +36,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-S1 test runner carry | module-writer | 353K | 61 calls; 9881d6b |
 | 2026-12-23 | Review fixes, two baseline crashes, landing 5 | inline | ~110K | 0a3b5f4, 6c2afde; `lib-008-user-types.md` |
 | 2026-12-23 | Invariant audit of S1, P1 and the review fixes | invariant-auditor | 96K | 19 calls; 3 minor, applied |
+| 2026-12-23 | Stage review of S1, P1 and the last review's fixes | general-purpose (Fable) | 241K | 42 calls; brake accepted; G9 not to be judged; 3 medium, 7 low |
+| 2026-12-23 | Fixes of that review, unwritable files, landing 5 pushed | inline | ~90K | `wip/10-land5` |
