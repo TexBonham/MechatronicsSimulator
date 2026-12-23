@@ -281,7 +281,8 @@ def test_suite_with_no_cases_is_an_error(tmp_path: Path) -> None:
 
 
 SUITE_FILE = "name: demo\ndesign:\n  name: machine\n  version: 0.1.0\ncases: [M1.yaml]\nbaseline: baseline.yaml\n"
-# (files of the suite folder, the suite argument under it, the message of stderr with {path} that argument)
+# (files of the suite folder, the suite argument under it, the message of stderr: {path} is that argument, {quoted}
+# the same as Python quotes it)
 BROKEN_SUITES: dict[str, tuple[dict[str, str], str, str]] = {
     "invalid_suite_file": (
         {"suite.yaml": "name: demo\ndesign:\n  name: machine\n  version: 0.1.0\ncases: [M1.yaml]\n"},
@@ -291,12 +292,12 @@ BROKEN_SUITES: dict[str, tuple[dict[str, str], str, str]] = {
     "missing_suite_file": (
         {},
         "suite.yaml",
-        "{path}: YAML parse error: [Errno 2] No such file or directory: '{path}'\n",
+        "{path}: YAML parse error: [Errno 2] No such file or directory: {quoted}\n",
     ),
     "missing_suite_folder": (
         {},
         "nowhere",
-        "{path}: YAML parse error: [Errno 2] No such file or directory: '{path}'\n",
+        "{path}: YAML parse error: [Errno 2] No such file or directory: {quoted}\n",
     ),
     "missing_case_file": (
         {"suite.yaml": SUITE_FILE, "baseline.yaml": unrun_baseline("demo", ["M1"])},
@@ -321,7 +322,7 @@ def test_a_suite_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: 
     path = suite / argument
     argv = ["suite", str(path), "--out", str(tmp_path / "runs")]
     plain = call(argv, services)
-    assert (plain[0], plain[2]) == (EXIT_ERROR, message.format(path=path))
+    assert (plain[0], plain[2]) == (EXIT_ERROR, message.format(path=path, quoted=repr(str(path))))
     assert call([*argv, "--write-baseline", str(baseline)], services) == plain
     assert not baseline.exists()
 

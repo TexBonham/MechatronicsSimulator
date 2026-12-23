@@ -14,8 +14,8 @@ from mechsim.testing.schema import ROOT
 
 SCANNED = ("mechsim", "tools")
 
-# Reviewed calls the scan flags that are no text writes, by repository path and the line's text: reads through an object's
-# own `open(path)` (not `Path.open(mode)`).
+# Reviewed calls the scan flags that are no text writes, by repository path and the line's text: reads through an
+# object's own `open(path)` (not `Path.open(mode)`).
 ALLOWED: frozenset[tuple[str, str]] = frozenset(
     {("mechsim/facade/service.py", "metadata, view = reader.open(archive)")}
 )
