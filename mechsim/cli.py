@@ -48,13 +48,15 @@ class CliError(RuntimeError):
 # ===== validate ========================================================
 
 
-def _validate(paths: Sequence[Path], facade: Facade, out: TextIO, err: TextIO) -> int:
+def _validate(paths: Sequence[Path], design: Path | None, facade: Facade, out: TextIO, err: TextIO) -> int:
     status = EXIT_PASS
     results = []
     for path in paths:
         try:
-            results.append(facade.validate(path))
+            results.append(facade.validate(path, design))
         except FacadeError as error:
+            if error.field == "design":
+                raise
             err.write(f"{error.message}\n")
             status = EXIT_ERROR
     for result in results:
@@ -222,6 +224,9 @@ def build_parser() -> argparse.ArgumentParser:
         "validate", help="validate design, case, catalog, chip, baseline, material and physics model files"
     )
     validate.add_argument("paths", type=Path, nargs="+")
+    validate.add_argument(
+        "--design", type=Path, default=None, help="the design file of the cases, <designs>/<name>/design.yaml"
+    )
     run = commands.add_parser("run", help="run one test case and write its archive")
     run.add_argument("case", type=Path)
     run.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help=SET_HELP)
@@ -291,7 +296,7 @@ def main(
     else:
         facade = Facade(services or default_services())
     handlers: dict[str, Callable[[], int]] = {
-        "validate": lambda: _validate(arguments.paths, facade, stdout, stderr),
+        "validate": lambda: _validate(arguments.paths, arguments.design, facade, stdout, stderr),
         "run": lambda: _run(arguments, facade, stdout),
         "suite": lambda: _suite(arguments, facade, stdout, stderr),
         "replay": lambda: _replay(arguments, facade, stdout),
