@@ -45,7 +45,7 @@ proposed <value>)".
 | REC-009 | The recorder shall record every operator command and status message with its simulated time, using the message labels verbatim. | Architecture doc, Modules: outputs, Recorder row; ADR 0012 (D2) | M1 | unit | n/a |
 | REC-010 | The recorder shall record every in-loop integrity event with its simulated time. | ADR 0010, Consequences | M3 | unit | n/a |
 | REC-011 | The recorder shall stamp every recorded sample and event with the simulated time. | Architecture doc, Modules: outputs, Recorder row | M1 | unit | n/a |
-| REC-012 | The recorder shall write one HDF5 archive per run through h5py. | ADR 0012 (L8) | M1 | unit | n/a |
+| REC-012 | The recorder shall write one HDF5 archive per run through h5py. A runs folder (`--out`) that cannot be made because a file stands on its path is refused naming that file, before any case runs (the second sentence, round 10, the review of brief M7-B1; owner 2026-12-23). | ADR 0012 (L8) | M1 | unit | n/a |
 | REC-013 | The run archive shall carry the design file, the test case, the seed, the controller mode and the git hashes as attributes. | ADR 0012 (L8) | M1 | unit | n/a |
 | REC-014 | The run archive shall carry the design version as the semver string plus the design file's git blob hash. | ADR 0012 (D3) | M1 | unit | n/a |
 | REC-015 | The recorder shall export any recorded series as CSV. | Architecture doc, Modules: outputs, Recorder and Exports rows; Requirements doc, Outputs and acceptance criteria, Outputs per run | M1 | unit | n/a |
@@ -62,6 +62,7 @@ proposed <value>)".
 | REC-026 | The recorder shall record every rope's maximum segment tension and load-end tension on every physics tick. | Architecture doc, Modules: core, Physics engine row, Interface out; ADR 0016 | M3 | unit | n/a |
 | REC-027 | The recorder shall record the actuator torques and forces the signal layer applies to physics on every tick, with the joint positions and joint drive torques and the payload attachment states physics reports, each column named and with its unit when the neutral model supplies them. | Architecture doc, Modules: core, Signal layer row, Interface out; Requirements doc, Outputs and acceptance criteria, Outputs per run | M1 | unit | n/a |
 | REC-028 | The recorder shall record every coupling variable at each row's sync point, a scalar by value and a typed payload by the SHA-256 digest of its canonical content, so that run-twice comparison covers the co-simulation traffic. | Architecture doc, Repository starting point, invariant 4; KER-022 | M1 | unit | n/a |
+| REC-029 | The run archive shall record which of FMA, FMA4 and AVX2 the C library's math functions may use on the machine that ran it, as the C library reports them (glibc's active feature bits, which follow its tunables; the UCRT's FMA3 switch, with Windows' AVX2 flag), and a run on x86-64 without both FMA and AVX2, or where they cannot be read, shall carry a report note saying that its recording may differ in last digits from one made with both. No stored digest is compared with such a run (INV-022). The record itself is not part of the recording that INV-004 and INV-023 compare: two machines at the level may differ in it (FMA4). | Decisions row 55 (owner 2026-12-23); Architecture doc, Repository starting point, invariant 4 | M7 | unit | n/a |
 
 ## Open parameters
 

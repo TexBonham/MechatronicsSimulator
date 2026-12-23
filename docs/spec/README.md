@@ -37,11 +37,12 @@ in one commit, with the reason:
 2. Edit the constant of the same name: `tests/reference/spec_tolerances.py`, or for an ENG row
    `core/engine/tests/spec_tolerances.hpp`. ENG-024's values are the engine's defaults, in `multibody_model.hpp` and in
    `RunConfig` (`mechsim/physics/neutral.py`).
+   For ACC-037 and ACC-039 to ACC-043, also the limits in the case file (`test_cases/`), which the same test compares.
 3. Run `uv run pytest tests/invariant/test_spec_tolerances.py`, which fails while the cell and the constant differ, then
    regenerate the traceability matrix.
 
-The two files hold the values the owner set on 2026-12-23, and BLD-017's. Every other row's number is still written in
-its tests, which cite the row's ID. Tests also hold tighter bounds derived from the model (a chain's own closed form, a
+The two files hold the values the owner set on 2026-12-23, and BLD-017's, but for ENG-020's and PHY-024's: those, and every
+other row's numbers, are written in the tests that cite the row's ID. Tests also hold tighter bounds derived from the model (a chain's own closed form, a
 step's dispersion): loosening a tolerance does not loosen those.
 
 ## Traceability

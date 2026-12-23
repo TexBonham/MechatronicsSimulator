@@ -21,6 +21,7 @@ import h5py  # type: ignore[import-untyped]
 import numpy as np
 from numpy.typing import NDArray
 
+from mechsim.record.cpu import FEATURES
 from mechsim.record.layout import (
     BODY_SERIES,
     COLUMN_SERIES,
@@ -115,6 +116,7 @@ class RunIdentity:
     signals_slow_path: tuple[str, ...] = ()
     physics_integrator: str = "backward_euler"
     physics_rho_inf: float | None = None
+    cpu_math_features: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         for what, text in (("design name", self.design_name), ("test case id", self.test_case_id)):
@@ -144,6 +146,10 @@ class RunIdentity:
                 f"physics rho_inf {self.physics_rho_inf!r}: set exactly on the second-order tier (TST-051), "
                 f"integrator {self.physics_integrator!r}"
             )
+        if self.cpu_math_features is not None:
+            unknown = [name for name in self.cpu_math_features if name not in FEATURES]
+            if len(unknown) > 0:
+                raise RecordError(f"cpu math features {unknown} are not among {FEATURES}")
         check_rate(self.physics_rate, "physics rate")
         check_rate(self.control_rate, "control rate")
         check_text(self.tool_version, "tool version")
@@ -289,6 +295,8 @@ def write_archive(
         if identity.physics_rho_inf is not None:
             attrs["physics_integrator"] = identity.physics_integrator
             attrs["physics_rho_inf"] = np.float64(identity.physics_rho_inf)
+        if identity.cpu_math_features is not None:
+            attrs["cpu_math_features"] = ",".join(identity.cpu_math_features)
         attrs["base_rate"] = _rate(recording.base_rate)
         attrs["physics_rate"] = _rate(identity.physics_rate)
         attrs["control_rate"] = _rate(identity.control_rate)
@@ -388,6 +396,7 @@ class RunArchive:
             signals_slow_path=_slow_path(attrs.get("signals_slow_path", "")),
             physics_integrator=_text(attrs.get("physics_integrator", "backward_euler")),
             physics_rho_inf=_rho_inf(attrs.get("physics_rho_inf")),
+            cpu_math_features=_cpu_math_features(attrs.get("cpu_math_features")),
         )
         self.end = RunEnd(_text(attrs["end_outcome"]), int(attrs["end_time"]), int(attrs["end_ticks"]), fault)
         self.base_rate = _fraction(attrs["base_rate"])
@@ -622,6 +631,13 @@ def _rho_inf(value: object) -> float | None:
     if value is None:
         return None
     return float(np.asarray(value))
+
+
+def _cpu_math_features(value: object) -> tuple[str, ...] | None:
+    """The `cpu_math_features` root attribute (REC-029): absent on older archives and where the library does not say."""
+    if value is None:
+        return None
+    return _slow_path(value)
 
 
 def _slow_path(value: object) -> tuple[str, ...]:

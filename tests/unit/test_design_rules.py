@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, default_services, main
 from mechsim.facade.files import design_rule_errors, validate_file
@@ -236,6 +237,14 @@ def test_misalignment_reads_the_built_angle_and_the_run_out() -> None:
     )
     (only,) = Misalignment().evaluate(_inputs(bodies=_guides()), tight)
     assert only.flagged
+
+
+@pytest.mark.req("INV-003", "INT-017")
+@pytest.mark.parametrize("written", ["0.002", "0.2 percent", "2 mm"])
+def test_a_misalignment_limit_states_its_angle_unit(written: str) -> None:
+    pairs = [{"first": "left_guide", "second": "right_guide"}]
+    with pytest.raises(ValidationError, match="expected an angle \\(rad, deg or turn\\)"):
+        MisalignmentParameters.model_validate({"max_misalignment": written, "pairs": pairs})
 
 
 @pytest.mark.req("INT-017")

@@ -166,7 +166,7 @@ def test_the_swing_reads_world_origins_not_displacements() -> None:
 @pytest.mark.parametrize("reference", ["swing:hook.payload", "swing:hook.payload.x", "swing:a.b.z"])
 def test_the_case_schema_accepts_swing_references(reference: str) -> None:
     assert TypeAdapter(QuantityRef).validate_python(reference) == reference
-    assert reference_dimension(reference) == "dimensionless"
+    assert reference_dimension(reference) == "[angle]"
 
 
 @pytest.mark.req("SCO-030")

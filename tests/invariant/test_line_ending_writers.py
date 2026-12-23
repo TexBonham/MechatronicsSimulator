@@ -14,9 +14,11 @@ from mechsim.testing.schema import ROOT
 
 SCANNED = ("mechsim", "tools")
 
-# Reviewed calls the scan flags that are no text writes, by repository path and line: reads through an object's
-# own `open(path)` (not `Path.open(mode)`).
-ALLOWED: frozenset[tuple[str, int]] = frozenset({("mechsim/facade/service.py", 995)})
+# Reviewed calls the scan flags that are no text writes, by repository path and the line's text: reads through an
+# object's own `open(path)` (not `Path.open(mode)`).
+ALLOWED: frozenset[tuple[str, str]] = frozenset(
+    {("mechsim/facade/service.py", "metadata, view = reader.open(archive)")}
+)
 
 TEMPORARY = frozenset({"NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"})
 BUFFERS = frozenset({"StringIO"})
@@ -182,7 +184,8 @@ def test_no_text_write_without_a_newline_in_mechsim_or_tools() -> None:
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.py")):
             relative = path.relative_to(ROOT).as_posix()
+            text = path.read_text(encoding="utf-8").splitlines()
             for line in scan_file(path):
-                if (relative, line) not in ALLOWED:
+                if (relative, text[line - 1].strip()) not in ALLOWED:
                     found.append(f"{relative}:{line}")
     assert found == [], "text writes without newline (use mechsim.textfiles): " + ", ".join(found)

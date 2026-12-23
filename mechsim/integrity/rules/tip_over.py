@@ -52,10 +52,10 @@ from mechsim.integrity.rules.sampling import (
 )
 from mechsim.physics.neutral import Body, Joint
 from mechsim.schema_base import StrictModel
-from mechsim.units import UnitError, parse_quantity
+from mechsim.units import ANGLE, UnitError, parse_quantity
 
 PLANE_TOLERANCE = 1e-9
-SAMPLED_TYPES = {"prismatic": "[length]", "revolute": "dimensionless"}
+SAMPLED_TYPES = {"prismatic": "[length]", "revolute": ANGLE}
 Point2 = tuple[float, float]
 
 

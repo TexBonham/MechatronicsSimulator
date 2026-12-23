@@ -1,9 +1,9 @@
-"""Run-twice determinism of the recorder (REC-022, REC-023; feeds INV-014).
+"""Run-twice determinism of the recorder (REC-022, REC-023).
 
-Synthetic scope: two runs are stood in for by two passes of one seeded synthetic tick generator through the Python
-recorder and archive writer. This verifies the recorder side only: identical rows give byte-identical archives and
-a single changed value is found and named. Integration rewires the rows to the real kernel run twice per shipped
-design and test case, which is what INV-014 itself asks; until then the INV-014 stub stays.
+The first two tests feed one seeded synthetic tick generator through the Python recorder and archive writer twice: the
+recorder side only, identical rows give byte-identical archives and a single changed value is found and named. The last
+two run P1 and G3 twice through the real stack, INV-014's evidence for those cases; the other shipped cases are in
+`test_run_twice_shipped_cases.py`.
 """
 
 from __future__ import annotations
@@ -63,6 +63,7 @@ def test_rec_022_one_changed_value_is_detected(tmp_path: Path) -> None:
 
 @pytest.mark.req("REC-022")
 @pytest.mark.req("REC-023")
+@pytest.mark.req("INV-014")
 def test_rec_022_real_run_twice_gives_identical_archives(tmp_path: Path) -> None:
     """The real stack (P1 case file, builder, native adapter, co-simulation kernel, recorder, archive) run twice with
     the same design, case and seed gives byte-identical archives, coupling series included (invariant 4). The gantry
@@ -82,6 +83,7 @@ def test_rec_022_real_run_twice_gives_identical_archives(tmp_path: Path) -> None
 
 @pytest.mark.req("REC-022")
 @pytest.mark.req("REC-023")
+@pytest.mark.req("INV-014")
 def test_rec_022_gantry_g3_run_twice_gives_identical_archives(tmp_path: Path) -> None:
     """G3 through the whole stack (gantry design, builder, native adapter, kernel, signal layer, operator link, native
     gantry firmware, recorder, archive) run twice gives byte-identical archives (invariant 4)."""

@@ -1,12 +1,18 @@
 """ENG stubs, unit tier (T3); Catch2 tests replace them with the C++ code."""
 
 import math
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import realtime_factor
 from mechsim import _core as core
+from mechsim.design.schema import load_design
 from mechsim.physics.native import _engine as eng
+from mechsim.testing.runner import DEFAULT_PHYSICS_STEP
+from mechsim.testing.schema import load_test_case
 
 
 def _slider(axis: tuple[float, float, float], mass: float) -> Any:
@@ -64,10 +70,22 @@ def test_eng_014() -> None:
 
 
 @pytest.mark.req("ENG-015")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_eng_015() -> None:
     """The engine shall apply joint backlash from a per-joint parameter."""
-    raise NotImplementedError
+    # 2 kg on a vertical prismatic joint held by a drive (rest 0, K = 1e4 N/m, critical damping) through b = 2 mm: the
+    # drive carries m g on one flank, q = -(b / 2 + m g / K), an exact fixed point of the step; after 1 s the transient
+    # is below (1 + omega t) e^(-omega t) = 1e-29, omega = 70.7 1/s, so 1e-9 relative leaves round-off.
+    stiffness = 1e4
+    for backlash in (2e-3, 0.0):
+        body = _slider((0.0, 0.0, 1.0), 2.0)
+        body.joint.backlash = [backlash]
+        provider = _single(body)
+        provider.set_joint_drive(0, 0, 0.0, stiffness, 2.0 * math.sqrt(2.0 * stiffness))
+        state = eng.State([0.0], [0.0])
+        integrator = eng.SemiImplicitEuler()
+        for _ in range(1000):
+            provider.step(integrator, state)
+        assert state.q[0] == pytest.approx(-(0.5 * backlash + 2.0 * 9.81 / stiffness), rel=1e-9)
 
 
 def _sphere(radius: float, position: tuple[float, float, float], body: int = -1) -> Any:
@@ -146,11 +164,98 @@ def test_eng_020() -> None:
     assert sliding[0].force[0] == pytest.approx(500.0, abs=1e-6)
 
 
+# ===== ENG-029: real-time factor ===========================================
+
+# Simulated time over the time inside the engine's steps: the owner's floor (2026-12-23), on the CI machine, for a case
+# at the 1 ms step whose payload does not hang on a rope. The others are timed and printed.
+REAL_TIME_FACTOR = 1.0
+FLOOR_STEP = 1e-3
+REPEATS = 3
+ROOT = Path(__file__).resolve().parents[2]
+TEST_CASES = ROOT / "test_cases"
+# Per shipped design its reference case and the case that costs the engine most per simulated second; of the gantry also
+# G9, the shortest of its 1 ms cases with a payload on the rope, which cost about three times the others.
+TIMED_CASES = {
+    "arm": ("A1", "A8"),
+    "cantilever_beam": ("B1_cantilever",),
+    "four_bar": ("F1_release", "F2_start_pose"),
+    "gantry": ("G1", "G9", "G15"),
+    "pendulum": ("P1_period", "P2_damping_sweep"),
+    "rope_pendulum": ("R1_period",),
+    "rope_spring": ("S1_settle",),
+    "simple_beam": ("B2_simply_supported",),
+}
+REPORTED = {
+    ("gantry", "G9"): "a payload on a rope",
+    ("gantry", "G15"): "an engine step of 0.1 ms",
+    ("rope_spring", "S1_settle"): "an engine step of 0.001 ms",
+    ("simple_beam", "B2_simply_supported"): "an engine step of 0.25 ms",
+}
+# Slower than real time by about ten, G15 minutes long: one reading is enough.
+ONE_READING = {("gantry", "G15"), ("rope_spring", "S1_settle")}
+TIMED = [(design, name) for design, names in TIMED_CASES.items() for name in names]
+
+
+def why_no_floor(design: str, name: str) -> str:
+    """What takes a case out of ENG-029's floor, read from its files; empty for a case held to it."""
+    case = load_test_case(TEST_CASES / design / f"{name}.yaml")
+    step = DEFAULT_PHYSICS_STEP
+    if case.rates is not None and case.rates.physics_step is not None:
+        assert isinstance(case.rates.physics_step, float)
+        step = case.rates.physics_step
+    step /= case.physics.substeps
+    if step < FLOOR_STEP * (1.0 - 1e-9):
+        return f"an engine step of {step * 1e3:g} ms"
+    ropes = load_design(ROOT / "designs" / design / "design.yaml").ropes
+    payload = case.initial_state.payload
+    if payload is not None and payload.attached and any(rope.to_end.payload is not None for rope in ropes):
+        return "a payload on a rope"
+    return ""
+
+
+def needs_the_machine_to_itself() -> None:
+    """A wall time taken beside other work says nothing and G15 takes minutes, so only the workflow's own step times:
+    it sets MECHSIM_REQUIRE_REALTIME=1, and there a parallel run is a failure."""
+    if os.environ.get("MECHSIM_REQUIRE_REALTIME") != "1":
+        pytest.skip("ENG-029 is timed alone (python.yml, step Real-time factor), with MECHSIM_REQUIRE_REALTIME=1")
+    if "PYTEST_XDIST_WORKER" in os.environ:
+        pytest.fail("ENG-029 is timed alone, not beside other tests under -n")
+
+
 @pytest.mark.req("ENG-029")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_eng_029() -> None:
-    """The engine shall run faster than real time for batch runs."""
-    raise NotImplementedError
+@pytest.mark.parametrize(("design", "case"), [case for case in TIMED if case not in REPORTED])
+def test_eng_029_the_engine_runs_a_shipped_case_faster_than_real_time(design: str, case: str) -> None:
+    """The engine shall run faster than real time for batch runs, at the 1 ms step and without a payload on a rope:
+    `mechsim run` with nobody watching, the engine alone (`tools/realtime_factor.py`; the whole run's factor is printed
+    beside it, not judged)."""
+    needs_the_machine_to_itself()
+    timing = realtime_factor.measure(TEST_CASES / design / f"{case}.yaml", REPEATS)
+    print(f"{timing.line()}\n{timing.split()}")
+    assert timing.engine_factor >= REAL_TIME_FACTOR
+
+
+@pytest.mark.req("ENG-029")
+@pytest.mark.parametrize(("design", "case"), sorted(REPORTED))
+def test_eng_029_reports_the_factor_of_a_case_without_a_floor(design: str, case: str) -> None:
+    needs_the_machine_to_itself()
+    path = TEST_CASES / design / f"{case}.yaml"
+    if (design, case) in ONE_READING:
+        timing = realtime_factor.measure(path, 1, plain=False)
+    else:
+        timing = realtime_factor.measure(path, REPEATS)
+    print(f"{timing.line()}\n{timing.split()}\nENG-029 {design} {case}: no floor, {REPORTED[(design, case)]}")
+    assert timing.engine_factor > 0.0
+
+
+@pytest.mark.req("ENG-029")
+def test_eng_029_only_a_finer_step_or_a_payload_on_a_rope_takes_a_case_off_the_floor() -> None:
+    assert {case: why_no_floor(*case) for case in TIMED if why_no_floor(*case) != ""} == REPORTED
+
+
+@pytest.mark.req("ENG-029")
+def test_eng_029_times_a_case_of_every_shipped_design() -> None:
+    designs = {path.parent.name for path in (TEST_CASES.parent / "designs").glob("*/design.yaml")}
+    assert set(TIMED_CASES) == designs
 
 
 @pytest.mark.req("ENG-035")

@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from mechsim.physics.driven import driven_inertia, driven_mass
+from mechsim.physics.driven import driven_inertia, driven_mass, multiply, reference_poses
 from mechsim.physics.neutral import (
     WORLD,
     BeltPulley,
@@ -32,6 +32,7 @@ from mechsim.physics.neutral import (
     GearPair,
     HingeConstraint,
     LeadScrew,
+    LinearDof,
     LumpedMember,
     PhysicsModel,
     Plane,
@@ -346,7 +347,7 @@ def _joint(body: Body) -> dict[str, Any]:
             )
         if not any(value != 0.0 for value in damping):
             damping = []
-    return {
+    entry: dict[str, Any] = {
         "type": joint.type,
         "position": _floats(joint.position),
         "orientation": _floats(joint.orientation),
@@ -358,6 +359,9 @@ def _joint(body: Body) -> dict[str, Any]:
         "lower": lower,
         "upper": upper,
     }
+    if any(dof.backlash != 0.0 for dof in dofs):
+        entry["backlash"] = _floats([dof.backlash for dof in dofs])
+    return entry
 
 
 def _body(body: Body, parent: int) -> dict[str, Any]:
@@ -520,6 +524,14 @@ def _contact(
         if pair not in exclusions and [pair[1], pair[0]] not in exclusions:
             exclusions.append(pair)
             joined.append(f"{body.parent}-{body.name}")
+    closed: list[str] = []
+    for constraint in model.constraints:
+        pair = [index.get(constraint.body_a, -1), index.get(constraint.body_b, -1)]
+        if pair not in exclusions and [pair[1], pair[0]] not in exclusions:
+            exclusions.append(pair)
+            closed.append(f"{constraint.body_a}-{constraint.body_b}")
+    if len(closed) > 0:
+        report.append("contact: pairs on bodies joined by a loop closure are excluded: " + ", ".join(closed))
     if len(joined) > 0:
         report.append(
             "contact: pairs on bodies joined by a non-free joint are excluded, as on the bridge: " + ", ".join(joined)
@@ -539,6 +551,12 @@ def _contact(
             "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
             "stands for them)"
         )
+        if any(float(pair.damping) > 0.0 for pair in (contacts.default, *contacts.pairs)):
+            report.append(
+                "contact damping on the second-order tier: a point's damper acts only while it pushes at the step's "
+                "start, so a damped rebound leaves too fast, by up to about sqrt(1 + 4 zeta^2), at any step (ENG-055, "
+                "known limit); backward_euler has the damped rebound"
+            )
     return {
         "default": {
             "stiffness": float(contacts.default.stiffness),
@@ -855,11 +873,75 @@ def driven_mode_lines(
         found = model.bodies[joint].joint
         if found is not None:
             name = found.name
+        own = scheme
+        if name in _joints_with_backlash(model):
+            own = Scheme()
         lines.append(
             f"driven joint '{name}': drive mode at run time, largest over the run "
-            f"{scheme.mode(float(decay) / math.pi)} ({_scheme_label(scheme)}, {_driven_source(scheme)})"
+            f"{own.mode(float(decay) / math.pi)} ({_scheme_label(own)}, {_driven_source(own)})"
         )
     return tuple(lines)
+
+
+def _joints_with_backlash(model: PhysicsModel) -> frozenset[str]:
+    return frozenset(
+        body.joint.name
+        for body in model.bodies
+        if body.joint is not None and any(dof.backlash != 0.0 for dof in _dofs(body))
+    )
+
+
+def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> list[str]:
+    """One line per joint DOF with a backlash (ENG-015, PHY-040): what it acts in series with, or that nothing drives or
+    holds the joint and it has no effect. A joint drive acts on a joint's first DOF only."""
+    driven = {transmission.driven_joint: transmission for transmission in model.transmissions}
+    shafts = {transmission.shaft_joint for transmission in model.transmissions}
+    lines: list[str] = []
+    for body in model.bodies:
+        joint = body.joint
+        if joint is None:
+            continue
+        for index, dof in enumerate(_dofs(body)):
+            if dof.backlash == 0.0:
+                continue
+            unit = "rad"
+            if isinstance(dof, LinearDof):
+                unit = "m"
+            play = float(dof.backlash)
+            label = f"joint '{joint.name}' DOF {index}: backlash {play:.6g} {unit}"
+            transmission = driven.get(joint.name)
+            if transmission is not None:
+                band = float(transmission.backlash)
+                lines.append(
+                    f"{label} in series with transmission '{transmission.name}' (its own dead band {band:.6g} {unit}): "
+                    f"one dead band of {band + play:.6g} {unit} at the joint, the part between them without mass "
+                    "(ENG-015)"
+                )
+            elif joint.name in drivable and index == 0:
+                flanks = "contact read at the step's start, the push at its end (backward Euler)"
+                if scheme.tier:
+                    flanks = "each flank a unilateral row of the second-order tier, first order in contact"
+                where = ""
+                if joint.name in shafts:
+                    where = (
+                        "; a transmission's reaction acts on the shaft body itself, so a play between the shaft and "
+                        "its load belongs on the transmission or the driven joint"
+                    )
+                lines.append(
+                    f"{label} between the joint's drive and its body: no force while the body is within "
+                    f"{0.5 * play:.6g} {unit} of the drive's rest, beyond it the drive's spring and damper from the "
+                    "flank while they push the body, 0 where they would pull it; the driving part without mass and, "
+                    f"once the flank lets go, taken as settled at the rest, {flanks}. Exact while a flank pushes; "
+                    "after it lets go at a speed v the body runs ahead of the real one by up to about D |v| / K, "
+                    f"which matters when that is not small against {play:.6g} {unit} "
+                    f"(ENG-015){where}"
+                )
+            else:
+                lines.append(
+                    f"{label} has no effect: nothing drives or holds the joint, and its own spring, damping, friction "
+                    "and limits act on the body directly (ENG-015)"
+                )
+    return lines
 
 
 def _driven_source(scheme: Scheme) -> str:
@@ -1035,6 +1117,101 @@ def _shaft_starts(model: PhysicsModel, starts: dict[str, float]) -> dict[str, fl
     return starts
 
 
+# ===== Loop closures ====================================================
+
+
+@dataclass(frozen=True)
+class ClosureGap:
+    """How far a loop constraint is open: the distance of its two points, m, and on a hinge the angle between its two
+    axes, rad (zero on a point), both as the engine measures drift (ENG-024)."""
+
+    name: str
+    body_a: str
+    body_b: str
+    distance: float
+    angle: float
+
+
+def _started(body: Body, starts: Mapping[str, float]) -> Body:
+    """`body` with its joint's placement moved to the joint's start coordinate."""
+    joint = body.joint
+    if joint is None or joint.name not in starts:
+        return body
+    value = float(starts[joint.name])
+    axis = [float(component) for component in joint.axis]
+    norm = math.sqrt(sum(component * component for component in axis))
+    unit = [component / norm for component in axis]
+    if joint.type == "prismatic":
+        step = _rotate(joint.orientation, [value * component for component in unit])
+        position = tuple(float(joint.position[k]) + step[k] for k in range(3))
+        return body.model_copy(update={"joint": joint.model_copy(update={"position": position})})
+    half = 0.5 * value
+    turn = (math.cos(half), *(math.sin(half) * component for component in unit))
+    moved = joint.model_copy(update={"orientation": multiply(joint.orientation, turn)})
+    return body.model_copy(update={"joint": moved})
+
+
+def closure_gaps(model: PhysicsModel, starts: Mapping[str, float]) -> tuple[ClosureGap, ...]:
+    """Each loop constraint's gap at the start pose: single-DOF joints at `starts`, every other joint at zero."""
+    placed = model.model_copy(update={"bodies": tuple(_started(body, starts) for body in model.bodies)})
+    poses = reference_poses(placed)
+    poses[WORLD] = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+    gaps: list[ClosureGap] = []
+    for constraint in model.constraints:
+        position_a, turn_a = poses[constraint.body_a]
+        position_b, turn_b = poses[constraint.body_b]
+        point_a = _rotate(turn_a, _floats(constraint.anchor_a))
+        point_b = _rotate(turn_b, _floats(constraint.anchor_b))
+        apart = [position_a[k] + point_a[k] - position_b[k] - point_b[k] for k in range(3)]
+        angle = 0.0
+        if isinstance(constraint, HingeConstraint):
+            a = _rotate(turn_a, _floats(constraint.axis_a))
+            b = _rotate(turn_b, _floats(constraint.axis_b))
+            cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            angle = math.atan2(math.hypot(*cross), a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+        gaps.append(ClosureGap(constraint.name, constraint.body_a, constraint.body_b, math.hypot(*apart), angle))
+    return tuple(gaps)
+
+
+def _check_closed(model: PhysicsModel, starts: Mapping[str, float]) -> None:
+    """A start pose that leaves a loop open is refused (invariant 7): the engine's position projection would close it
+    in the first step by moving every body of the loop, with no word of it. The limit is the run's drift threshold."""
+    distance_limit = float(model.run.drift_threshold_linear)
+    angle_limit = float(model.run.drift_threshold_angular)
+    problems: list[str] = []
+    for gap in closure_gaps(model, starts):
+        found: list[str] = []
+        if gap.distance > distance_limit:
+            found.append(f"its points are {gap.distance:.6g} m apart (at most {distance_limit:g} m)")
+        if gap.angle > angle_limit:
+            found.append(f"its axes are {gap.angle:.6g} rad apart (at most {angle_limit:g} rad)")
+        if len(found) > 0:
+            problems.append(f"closure '{gap.name}' between '{gap.body_a}' and '{gap.body_b}': {' and '.join(found)}")
+    if len(problems) > 0:
+        raise StartStateError(
+            "the start pose leaves a loop open: "
+            + "; ".join(problems)
+            + "; start every joint of the loop at a coordinate that closes it (BLD-004, DES-056)"
+        )
+
+
+def _closure_line(constraint: Any, model: PhysicsModel) -> str:
+    held = "two axis rows"
+    if not isinstance(constraint, HingeConstraint):
+        held = "no axis row"
+    return (
+        f"closure '{constraint.name}' ({constraint.type}) between '{constraint.body_a}' and '{constraint.body_b}': "
+        f"three point rows and {held} per step, then {int(model.run.projection_iterations)} position projections "
+        f"(ENG-012, drift at most {float(model.run.drift_threshold_linear):g} m, ENG-024); a direction the tree's "
+        "joints already hold carries no force here, so an overconstrained loop's load in that direction is read at the "
+        "tree's joints alone; its force is recorded (physics/constraints/force) and enters every joint reaction, and "
+        "no integrity check reads or rates the closure itself; the load case export has no entry for it, so the load "
+        "set of a body it holds lacks its force (INT-032); the tip_over and clearance rules sample each joint over its "
+        "own range, poses the loop cannot reach included (INT-016, INT-018); driven-mass and damping-ratio figures and "
+        "a brake's inverse inertia count the tree only, not the bodies coupled through the loop (BLD-004)"
+    )
+
+
 # ===== Model ============================================================
 
 
@@ -1102,6 +1279,7 @@ def translate(
             entry["axis_a"] = _floats(constraint.axis_a)
             entry["axis_b"] = _floats(constraint.axis_b)
         constraints.append(entry)
+        report.append(_closure_line(constraint, model))
     for body in model.bodies:
         joint = body.joint
         if joint is None:
@@ -1120,7 +1298,17 @@ def translate(
                 "crossing step lands on the bound, zero restitution, no penetration"
             )
     drivable = [transmission.shaft_joint for transmission in model.transmissions] + list(model.signals.drive_joints)
+    free_play = _joints_with_backlash(model)
     for name in dict.fromkeys(drivable):
+        if scheme.tier and name in free_play:
+            report.append(
+                f"joint drive on '{name}': the engine's additive spring-damper through the joint's backlash, its "
+                "flanks unilateral rows on the second-order tier (ENG-015, ENG-055), first order and L-stable as on "
+                "backward Euler; x = omega h from the engine's per-step scheme decay pi x on a flank (ruling 44): "
+                "amplitude kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above "
+                f"x = 0.2 (h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
+            )
+            continue
         if scheme.tier:
             report.append(
                 f"joint drive on '{name}': the engine's additive implicit spring-damper, a smooth force on the "
@@ -1137,6 +1325,7 @@ def translate(
             "kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2 "
             f"(h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
         )
+    report += _backlash_lines(model, set(drivable), scheme)
     members = [_member(member, index, h, report, scheme) for member in model.lumped_members]
     ropes = [_rope(rope, index, model, h, report, scheme) for rope in model.ropes]
     transmissions = [_transmission(item, model, joints, h, report, scheme) for item in model.transmissions]
@@ -1179,6 +1368,8 @@ def translate(
                 kind = body.joint.type
             raise StartStateError(f"joint '{name}': a {kind} joint takes no single start coordinate")
         start_entries.append({"body": joints[name], "value": float(chosen[name])})
+    if len(model.constraints) > 0:
+        _check_closed(model, chosen)
     run = model.run
     document: dict[str, Any] = {
         "format": FORMAT,

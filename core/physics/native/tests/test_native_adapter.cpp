@@ -1033,6 +1033,53 @@ TEST_CASE("native adapter: a belt's backlash is a dead band equal to the lash on
     CHECK_THAT(band, WithinAbs(b, 1e-9));
 }
 
+TEST_CASE("native adapter: a joint's backlash is in series with its belt's", "[PHY-040][ENG-015]") {
+    // The case above with the free play split between the belt (0.0005) and the carriage's joint (0.0015): one dead
+    // band of their sum (joint_backlash.hpp, 1). The joint's field is optional in the document; a negative, a wrongly
+    // sized and a non-numeric one are load errors.
+    const auto split = [](const std::string& joint) {
+        Doc doc = belt("0.0", "1.0");
+        doc.gravity = "[0, 0, 0]";
+        doc.transmissions.replace(doc.transmissions.find(R"("backlash": 0.0)"), 15, R"("backlash": 0.0005)");
+        std::string& carriage = doc.bodies.at(1);
+        const std::size_t upper = carriage.find(R"("upper": [)");
+        REQUIRE(upper != std::string::npos);
+        carriage.insert(carriage.find(']', upper) + 1, R"(, "backlash": )" + joint);
+        return doc;
+    };
+    const double b = 0.002;
+    const double p = 1.0;
+    const double k = 1e5;
+    NativeAdapter adapter;
+    load(adapter, split("[0.0015]"));
+    for (const double side : {-1.0, 1.0}) {
+        for (int i = 0; i < 2000; ++i) {
+            PhysicsInputs inputs;
+            inputs.generalized_forces = {0.0, side * p};
+            inputs.joint_drives.push_back(JointDrive{0, 0.0, 50.0, 0.5, true});
+            adapter.set_inputs(inputs);
+            adapter.step();
+        }
+        const double stretch = (0.01 * adapter.outputs().joint_positions[0]) - adapter.outputs().joint_positions[1];
+        std::printf("  joint and belt backlash, stretch %.15g m, target %.15g m\n", stretch,
+                    -side * ((b / 2.0) + (p / k)));
+        CHECK_THAT(stretch, WithinAbs(-side * ((b / 2.0) + (p / k)), 1e-9));
+    }
+    for (const char* bad : {"[-0.001]", "[0.001, 0.001]", R"(["wide"])"}) {
+        NativeAdapter refused;
+        INFO(bad);
+        CHECK_THROWS_AS(load(refused, split(bad)), AdapterError);
+    }
+    // Two holders: a drive on the belt's output, refused where the drive is set.
+    PhysicsInputs inputs;
+    inputs.joint_drives.push_back(JointDrive{1, 0.0, 50.0, 0.5, true});
+    const auto drive_the_output = [&adapter, &inputs] {
+        adapter.set_inputs(inputs);
+        adapter.step();
+    };
+    CHECK_THROWS_AS(drive_the_output(), AdapterError);
+}
+
 TEST_CASE("native adapter: a gear pair turns the output at the ratio and loses the efficiency when driving",
           "[PHY-018][PHY-034]") {
     // n = 1 / 4, eta = 0.9, output load torque tau_L = -0.5 N m. Static hold: the gear carries F = 0.5 at gain n, so

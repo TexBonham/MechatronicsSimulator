@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
@@ -10,8 +11,9 @@ from mechsim.builder.result import BuildError, BuildResult
 from mechsim.builder.wiring import build_wiring
 from mechsim.design.cad import StepImporter
 from mechsim.design.chip import Chip, shipped_chips
-from mechsim.design.schema import Design, StepGeometry
-from mechsim.library.registry import Registry
+from mechsim.design.schema import Design, StepGeometry, open_name
+from mechsim.library.plugin import SIGNAL_CATEGORIES
+from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
 from mechsim.physics.neutral import Rope
 
@@ -38,6 +40,57 @@ def module_order(design: Design, registry: Registry) -> tuple[str, ...]:
     order += [component.name for component in components if component.name not in placed]
     order.append("recorder")
     return tuple(order)
+
+
+def unused_value_lines(design: Design, registry: Registry) -> list[str]:
+    """One line per catalog part of the design that gives values above its tier, naming them (LIB-006): the build and
+    the integrity checks read the part's tier's values and the lower tiers' only, so these change nothing. A
+    signal-layer part gets none, as sig.md has it: its line is for a selected tier that is not evaluated (SIG-031)."""
+    names = [str(component.part) for component in design.components]
+    names += [str(rope.part) for rope in design.ropes]
+    names += [str(bearing.part) for joint in design.joints for bearing in joint.bearings]
+    names += [str(body.catalog_part.part) for body in design.bodies if body.catalog_part is not None]
+    lines: list[str] = []
+    for name in dict.fromkeys(names):
+        if not registry.has_part(name) or len(registry.part(name).unused) == 0:
+            continue
+        part = registry.part(name)
+        kind = registry.component_type(part.type)
+        if kind.category in SIGNAL_CATEGORIES:
+            continue
+        values = ", ".join(f"{value} (tier '{kind.parameter_tier(value)}')" for value in part.unused)
+        lines.append(f"part '{name}' is at tier '{part.tier}'; its values above that tier are not used: {values}")
+    return lines
+
+
+def component_mass_lines(design: Design, registry: Registry) -> list[str]:
+    """One line naming the components whose parts state a mass, with their sum (BLD-047): the builder adds none of them
+    to a body, so a design whose bodies leave them out runs too light."""
+    masses: dict[str, float] = {}
+    open_masses: list[str] = []
+    for component in design.components:
+        if not registry.has_part(str(component.part)):
+            continue
+        if open_name(component.overrides.get("mass")) is not None:
+            open_masses.append(component.name)
+            continue
+        overrides = {name: value for name, value in component.overrides.items() if open_name(value) is None}
+        try:
+            mass = registry.resolve_part(str(component.part), overrides).values.get("mass")
+        except RegistryError:
+            continue
+        if isinstance(mass, float) and mass > 0.0:
+            masses[component.name] = mass
+    if len(masses) + len(open_masses) == 0:
+        return []
+    named = ", ".join(
+        [f"{name} {mass:.6g} kg" for name, mass in masses.items()]
+        + [f"{name} an open value, not in the sum" for name in open_masses]
+    )
+    return [
+        f"component masses are in no body's mass, which states all it carries: {math.fsum(masses.values()):.6g} kg in "
+        f"{len(masses)} components (BLD-047): {named}"
+    ]
 
 
 def _unbacked_step_bodies(design: Design, importer: StepImporter | None, base: Path | None) -> list[str]:
@@ -103,6 +156,8 @@ def build(
     wiring, chip = build_wiring(design, registry, chips, collector)
     if design.status == "release":
         collector.failures.extend(_unbacked_step_bodies(design, step_importer, base))
+    collector.notes.extend(unused_value_lines(design, registry))
+    collector.notes.extend(component_mass_lines(design, registry))
     if len(collector.failures) > 0:
         raise BuildError(collector.failures)
     if len(collector.pending) > 0 and design.status == "release":

@@ -133,8 +133,10 @@ def test_the_two_modes_are_the_roots_of_the_linearised_eigenproblem(ratio: float
 
 
 @pytest.mark.req("BLD-045")
+@pytest.mark.req("LIB-021")
 @pytest.mark.parametrize("ratio", [20.0, -20.0])
 def test_a_horizontal_link_sags_m_g_c_over_k_from_a_shaft_at_its_limit(ratio: float) -> None:
+    """LIB-021: `gear_pair`."""
     # The link's weight m g c (cos theta_o) turns it negative; the gear's output spring holds it, k (theta_s / N -
     # theta_o) = m g c cos theta_o, and pushes the shaft by -(1 / N) of that: negative for N > 0 (held at its
     # lower limit 0), positive for N < 0 (its upper limit 0). With theta_s = 0, delta = -theta_o = m g c / k to
@@ -315,11 +317,13 @@ def backward_euler_crossing(theta0: float, theta1: float, omega2: float, h: floa
 @pytest.mark.req("DES-043")
 @pytest.mark.req("BLD-035")
 @pytest.mark.req("LIB-041")
+@pytest.mark.req("LIB-021")
 @pytest.mark.parametrize("twist", [0.0, 0.5])
 @pytest.mark.parametrize("slow_path", [(), ("rotary_limit_switch",)])
 def test_a_rotary_switch_changes_level_when_the_swing_crosses_its_angle(
     slow_path: tuple[str, ...], twist: float
 ) -> None:
+    """LIB-021: `rotary_limit_switch`."""
     # A pendulum (I_o theta'' = -m g c sin theta, omega^2 = m g c / I_o) released at rest from -1.7 rad swings up
     # through -1.5 rad at t* (the energy integral). The switch at -1.5 rad with actuate_above false is actuated
     # (closed, level 1) below it and opens at the crossing. Gear pair oracles row: the level changes within

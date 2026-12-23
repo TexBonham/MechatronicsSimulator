@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import platform
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -28,6 +29,7 @@ import numpy as np
 from mechsim import _core as core
 from mechsim.builder import BuildError, build
 from mechsim.builder.breakable import breakable_fastenings, weld_gains
+from mechsim.builder.build import component_mass_lines, unused_value_lines
 from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
@@ -68,6 +70,7 @@ from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
 from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
 from mechsim.record.archive import write_archive as write_record_archive
+from mechsim.record.cpu import cpu_math_features, level_line
 from mechsim.record.layout import (
     CONTACT_ROW,
     COUPLING_DIGEST,
@@ -113,7 +116,6 @@ from mechsim.testing.core_wiring import (
     RunnerParty,
     RunnerState,
     WiringError,
-    brake_payload_lines,
     controller_party,
     emulated_refusals,
     event_axes,
@@ -702,6 +704,13 @@ class CoreDriver:
         )
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
+        if self._build is not None:
+            registry = self._registry or default_registry()
+            self.approximations = (
+                *self.approximations,
+                *unused_value_lines(self._build.design, registry),
+                *component_mass_lines(self._build.design, registry),
+            )
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:
@@ -770,9 +779,10 @@ class CoreDriver:
                 kernel.set_end_triggers(core.EndTriggers(None, "", PARTY))
         self.labels = {}
         if signals:
-            self._register_signals(kernel, config, model, sorted(payloads))
+            mass_changes: list[tuple[int, float]] = []
             if fixed_changes:
-                self.approximations = (*self.approximations, *self._brake_lines(model, config))
+                mass_changes = self._mass_changes()
+            self._register_signals(kernel, config, model, sorted(payloads), mass_changes)
         stop = end.max_tick
         if end.at_tick is not None:
             stop = min(stop, end.at_tick)
@@ -844,6 +854,9 @@ class CoreDriver:
         if report.end_reason == core.EndReason.party_state:
             reason = "integrity_halt"
             notes = (*notes, self._halt_line(int(report.ticks), config.base_rate))
+        level = level_line(cpu_math_features(), platform.machine())
+        if level is not None:
+            notes = (*notes, level)
         error: str | None = None
         if report.outcome == core.RunOutcome.run_error:
             reason = "run_error"
@@ -999,16 +1012,13 @@ class CoreDriver:
     def _payload_changes(self) -> bool:
         return any(fault.kind == "payload_change" for fault in self._physics_faults)
 
-    def _brake_lines(self, model: PhysicsModel, config: RunConfig) -> tuple[str, ...]:
-        """The brakes whose build-time inverse inertia misses the fixed payload's mass changes (TST-052)."""
-        if self._build is None or self._payload is None:
-            return ()
-        changes = [
-            (float(Fraction(fault.start_tick) / config.base_rate), float(dict(fault.parameters)["mass"]))
+    def _mass_changes(self) -> list[tuple[int, float]]:
+        """(base tick, mass kg) of each payload change, as `_schedule_physics` gives them to the engine (TST-052)."""
+        return [
+            (fault.start_tick, float(dict(fault.parameters)["mass"]))
             for fault in self._physics_faults
             if fault.kind == "payload_change"
         ]
-        return brake_payload_lines(self._build.wiring.instances, model, self._payload[0], changes)
 
     def _schedule_physics(self, physics: Any, model: PhysicsModel) -> None:
         """Slip on the transmission named by its instance, payload changes on the payload carried by the target body
@@ -1040,7 +1050,15 @@ class CoreDriver:
         if self._payload is not None and not self._payload[3]:
             physics.schedule_payload_change(body, core.SimTime(0), carrier=-1)
 
-    def _register_signals(self, kernel: Any, config: RunConfig, model: PhysicsModel, payloads: Sequence[str]) -> None:
+    def _register_signals(
+        self,
+        kernel: Any,
+        config: RunConfig,
+        model: PhysicsModel,
+        payloads: Sequence[str],
+        mass_changes: Sequence[tuple[int, float]],
+    ) -> None:
+        """`mass_changes` are the fixed case payload's, which its brakes follow (TST-052)."""
         build = self._build
         if build is None:
             raise DriverError("run before load")
@@ -1059,6 +1077,7 @@ class CoreDriver:
                 self._registry,
                 config.signals_slow_path,
                 config.controller_mode == "emulated",
+                mass_changes,
             )
             self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)
@@ -1080,7 +1099,7 @@ class CoreDriver:
                     state.presses.append((str(fault.target), fault.start_tick, fault.end_tick))
             self.labels = labels
             self._runner = state
-            kernel.register_party(RunnerParty(state, _rate(config.physics_rate)))
+            kernel.register_party(RunnerParty(state, kernel.config))
             kernel.register_party(layer)
             if build.design.firmware is not None:
                 if config.control_rate is None:
@@ -1259,6 +1278,7 @@ class RecordArchiver:
             signals_slow_path=metadata.signals_slow_path,
             physics_integrator=metadata.physics_integrator,
             physics_rho_inf=metadata.physics_rho_inf,
+            cpu_math_features=cpu_math_features(),
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"

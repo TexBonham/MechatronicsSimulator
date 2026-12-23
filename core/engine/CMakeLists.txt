@@ -24,6 +24,7 @@ add_library(mechsim_engine
     src/generalized_alpha.cpp
     src/semi_implicit_euler.cpp
     src/static_start.cpp
+    src/joint_backlash.cpp
     src/transmission.cpp
 )
 add_library(mechsim::engine ALIAS mechsim_engine)
@@ -42,6 +43,7 @@ add_executable(mechsim_engine_tests
     tests/test_energy.cpp
     tests/test_errors.cpp
     tests/test_free_joint.cpp
+    tests/test_joint_backlash.cpp
     tests/test_joint_limits.cpp
     tests/test_joint_springs.cpp
     tests/test_joints.cpp

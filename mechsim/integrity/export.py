@@ -62,9 +62,14 @@ JOINT_FRAME = (
 NO_JOINTS_NOTE = (
     "joints and mounts not exported: the recording carries no model kinematics to place the joint reactions"
 )
+CLOSURES_NOTE = (
+    "loop closures not exported: this file lists the joints of the tree, so the load set of a body a closure holds "
+    "lacks the closure's force (recorded in physics/constraints/force, on the closure's parent body)"
+)
 ALL_JOINTS_NOTE = (
     "joints: every recorded joint, run-time payload joints included (no design file named the design's joints)"
 )
+CONSTRAINT_FORCE = "physics/constraints/force"
 UNITS = {"force": "N", "torque": "N m", "location": "m", "time": "s"}
 MOUNT = "fixed"
 
@@ -223,6 +228,15 @@ class LoadCase:
                         )
                     )
         return buffer.getvalue()
+
+
+@dataclass(frozen=True)
+class DesignJoints:
+    """What the archived design file says of the joints: the names of its joints and of its loop closures (DES-056),
+    each in file order."""
+
+    names: tuple[str, ...]
+    closures: tuple[str, ...] = ()
 
 
 def _first_row(times: FloatArray, start: float | None) -> int:
@@ -394,11 +408,12 @@ def load_case(
     *,
     design_blob: str | None = None,
     evaluate_from: float | None = None,
-    joints: Sequence[str] | None = None,
+    joints: DesignJoints | Sequence[str] | None = None,
 ) -> LoadCase:
     """The run's load case: every member end of `members`, and each joint named in `joints` (the design file's
     joints, in its order; None: every joint of the recording's kinematics, the model's joints in reaction order, run-
-    time payload joints included). An empty recording, a missing series, a joint
+    time payload joints included). Loop closures have no entry: a note names each one `joints` brings from the design
+    file, or counts the recorded ones when it brings none. An empty recording, a missing series, a joint
     without a reaction or a non-finite value is an `IntegrityError` naming it (invariant 7)."""
     raw = getattr(recording, "recording", None)
     if raw is None:
@@ -406,6 +421,10 @@ def load_case(
     times = np.asarray(recording.times(), dtype=np.float64)
     first = _first_row(times, evaluate_from)
     entries = _member_entries(raw, times, first, members)
+    closures: tuple[str, ...] = ()
+    if isinstance(joints, DesignJoints):
+        closures = joints.closures
+        joints = joints.names
     found = _joint_entries(recording, raw, times, first, members, joints)
     notes: tuple[str, ...] = ()
     kinematics = getattr(recording, "kinematics", None)
@@ -413,11 +432,26 @@ def load_case(
         notes = (NO_JOINTS_NOTE,)
     elif joints is None:
         notes = (ALL_JOINTS_NOTE,)
+    notes += _closure_notes(raw, closures)
     return LoadCase(design_name, design_version, run_id, entries, found, design_blob, evaluate_from, notes)
 
 
-def design_joints(archive: Path) -> tuple[str, ...] | None:
-    """The joint names of the design file the archive records (D3), in file order; None when there is no archive, it
+def _closure_notes(raw: Any, closures: tuple[str, ...]) -> tuple[str, ...]:
+    """The note on the loop closures' forces (DES-056), which the file does not hold: by name, or by their number when
+    no design file names them."""
+    named = ", ".join(f"'{name}'" for name in closures)
+    if len(closures) == 0:
+        count = 0
+        if CONSTRAINT_FORCE in raw.series:
+            count = len(getattr(raw.series[CONSTRAINT_FORCE], "counts", ()))
+        if count == 0:
+            return ()
+        named = f"{count}, not named (no design file names them)"
+    return (f"{CLOSURES_NOTE}: {named}",)
+
+
+def design_joints(archive: Path) -> DesignJoints | None:
+    """The joints and loop closures of the design file the archive records (D3); None when there is no archive, it
     is not an HDF5 file (the `Archiver` protocol does not fix the format: another archiver's file records no design for
     the export to read), or it records no design file. An HDF5 file that is not a readable run archive is an error."""
     if not archive.is_file() or not h5py.is_hdf5(archive):
@@ -430,7 +464,10 @@ def design_joints(archive: Path) -> tuple[str, ...] | None:
     if len(text) == 0:
         return None
     data = YAML(typ="safe", pure=True).load(text.decode("utf-8"))
-    return tuple(str(joint["name"]) for joint in data.get("joints", ()))
+    return DesignJoints(
+        tuple(str(joint["name"]) for joint in data.get("joints", ())),
+        tuple(str(closure["name"]) for closure in data.get("closures", ())),
+    )
 
 
 def beside(archive: Path, suffix: str) -> Path:
@@ -458,7 +495,7 @@ def write_beside(archive: Path, results: IntegrityResults, recording: RecordView
     kinematics = getattr(recording, "kinematics", None)
     has_joints = kinematics is not None and len(kinematics.joints) > 0
     if joints is not None:
-        has_joints = len(joints) > 0
+        has_joints = len(joints.names) > 0
     if members or has_joints:
         case = load_case(
             recording,

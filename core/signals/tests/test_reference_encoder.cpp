@@ -44,7 +44,8 @@ Totals rotate(bool reversed, double start, double turn, int ticks) {
 
 }  // namespace
 
-TEST_CASE("Encoder counts for one turn equal the floor(angle / resolution) difference exactly", "[SIG-011][SIG-001]") {
+TEST_CASE("Encoder counts for one turn equal the floor(angle / resolution) difference exactly",
+          "[SIG-011][SIG-001][LIB-021]") {
     // Closed form: n = floor(angle / r). Starting half a count past zero keeps every sample off a count boundary:
     // n0 = floor(0.5) = 0, n1 = floor(2400.5) = 2400, so one turn gains exactly 2400 counts (SIG-011 proposed
     // tolerance: exact). Transitions k -> k + 1 for k = 0 .. 2399: the 1200 even k are A edges, the 1200 odd k B

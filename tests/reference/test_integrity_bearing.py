@@ -272,8 +272,9 @@ def part_values() -> tuple[float, float]:
     return capacity, diameter
 
 
-@pytest.mark.req("INT-013")
+@pytest.mark.req("INT-013", "LIB-021")
 def test_a_carriage_on_one_wheel_bearing_down_a_frictionless_slide_has_the_closed_form_life(tmp_path: Path) -> None:
+    """LIB-021: `bearing`."""
     # The case has no start velocity input, so gravity gets a component g_x along the frictionless slide (x): the
     # carriage accelerates at g_x from rest, and normal to the slide the only force is the weight's -g_z part, so the
     # slide's reaction normal to x is F = m g_z up (parent on child; along x it is zero), its com at the child origin

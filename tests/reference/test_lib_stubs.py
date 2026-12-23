@@ -1,4 +1,4 @@
-"""Reference tier tests and stubs for the component library spec (LIB); stubs are strict xfail until converted."""
+"""Reference tier tests for the component library spec (LIB); LIB-022 is in test_stepper_pull_out.py."""
 
 import math
 
@@ -17,20 +17,11 @@ from tests.reference.lumped_beam_support import (
 from tests.reference.spec_tolerances import LIB_032
 
 
-@pytest.mark.req("LIB-022")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_022() -> None:
-    """The behavioral stepper type shall reproduce the pull-out torque of its catalog part against the published
-    torque-speed curve.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("LIB-032")
+@pytest.mark.req("LIB-032", "LIB-021")
 @pytest.mark.parametrize("supports", [("clamped", "free"), ("pinned", "roller")])
 def test_flexible_beam_part_reproduces_the_closed_forms(supports: tuple[str, str]) -> None:
     """The flexible beam type shall reproduce cantilever and simply supported beam deflection and first natural
-    frequency against their closed-form results.
+    frequency against their closed-form results. LIB-021: `flexible_beam`.
 
     The steel_bar_10mm_1m part, lumped at N = 8 through the builder and stepped on the engine binding. Chain errors
     at N = 8 (derivations in tests/reference/lumped_beam_support.py): tip deflection -1/(4 N^2) = -0.39 %, midspan

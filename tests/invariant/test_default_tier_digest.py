@@ -2,7 +2,8 @@
 
 G1 and P1 run end to end on the default tier (backward Euler) and the SHA-256 of their archives' numeric datasets is
 compared with the value stored here for the platform and the compiler that built the extension (invariant 4 holds per
-platform and build, Decisions row 55). A change to the default tier's arithmetic moves a digest and fails the test.
+platform, build and x86-64 feature level, Decisions row 55: on a CPU without FMA and AVX2, REC-029, nothing is
+compared). A change to the default tier's arithmetic moves a digest and fails the test.
 A job with `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST=1` (`python`, Linux-gcc, and `python-windows`, Windows-msvc) fails on a
 configuration with no stored value; elsewhere a missing value skips, and the digest is printed and raised as a warning
 so a CI log's warnings summary carries it. A test ties the variable on `python-windows` to the stored Windows-msvc
@@ -23,6 +24,7 @@ import numpy as np
 import pytest
 
 from mechsim import _core as core
+from mechsim.record.cpu import at_level, cpu_math_features
 from mechsim.testing.core_driver import core_services
 from mechsim.testing.runner import run_case
 from mechsim.testing.schema import ROOT
@@ -50,14 +52,17 @@ CASES = {
 # same commit gave 44a70510... again. Both predate the pin, so OpenBLAS's kernel choice, as on Linux, may explain them
 # as well as the MSVC runtime's math functions. Stored once the job had printed the same values after M6-D1 on two CPU
 # types: Intel64 family 6 model 207 and AMD64 family 25 model 17 (16c7adc). G1 equals the Linux-gcc value; P1 does not
-# (two compilers and two math runtimes: a platform and build of its own, Decisions row 55).
+# (two compilers and two math runtimes: a platform and build of its own, Decisions row 55). G1 moved a second time with
+# brief M7-V5 (round 10), on both platforms alike, from
+#   3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4:
+# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
-        "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
+        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
         "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
     },
     "Windows-msvc": {
-        "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
+        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
         "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
     },
 }
@@ -80,7 +85,8 @@ def dataset_names(archive: h5py.File) -> list[str]:
 
 def numeric_digest(path: Path) -> str:
     """SHA-256 over every numeric dataset (integer, unsigned, float, boolean) in name order: its name, little-endian
-    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out."""
+    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out. The archive holds the
+    design and case files as bytes, so an edit of either file's text moves the digest too."""
     digest = hashlib.sha256()
     with h5py.File(path, "r") as archive:
         for name in dataset_names(archive):
@@ -96,6 +102,15 @@ def numeric_digest(path: Path) -> str:
 @pytest.mark.req("INV-022")
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_inv_022_default_tier_digest_is_stored(case: str, tmp_path: Path) -> None:
+    features = cpu_math_features()
+    if not at_level(features):
+        message = (
+            f"the stored digests hold where the C library's math functions use FMA and AVX2; here they use {features} "
+            "(REC-029, Decisions row 55)"
+        )
+        if os.environ.get(REQUIRE) == "1":
+            pytest.fail(message)
+        pytest.skip(message)
     result = run_case(CASES[case], core_services(), None, tmp_path / case)
     assert result.archive is not None
     digest = numeric_digest(result.archive)

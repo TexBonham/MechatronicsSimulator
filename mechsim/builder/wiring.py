@@ -35,7 +35,8 @@ from mechsim.design.schema import (
     open_name,
 )
 from mechsim.library.registry import Registry, RegistryError
-from mechsim.library.schema import QuantityParameter, dimensions_equal
+from mechsim.library.schema import QuantityParameter
+from mechsim.units import dimensions_equal
 
 OPERATOR_LINK_TYPE = "uart_link"
 HEARTBEAT_PORT = "heartbeat"

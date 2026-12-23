@@ -12,13 +12,14 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 | `archive.py` | `RunIdentity` (controller_mode native, emulated, none; physics_adapter mujoco (archives of the retired bridge still read), native), `RunEnd`, `RunFault`, `write_archive(path, identity, end, recording, extra, columns)` (`extra` -> root attrs `meta_<key>`, read back as `RunArchive.extra`), `RunArchive(path)` reader, `coupling()`, `records()` replay, `repository_commit`, `tool_version` |
 | `export.py` | `export_csv`, `export_json`, `export_mat(archive, path, names)`; index-column series exported with per-column names and units (`series[name] [unit]`, JSON `names`/`units`, MAT `series_columns`/`series_column_units`) |
 | `reader.py` | Engine-free read side (ruling 17; nothing from `mechsim._core`): `Kinematics`/`JointKinematics` (`of(model)`, `to_json`, `from_json`), `RecordingView` (+ `validity`, `first_springs`; the `RecordView` scoring and replay read: `pose:`, `joint:`, `actuator:`, `signal:` refs, events by the label table), `RecordArchiveReader.open(path) -> (RunMetadata, RecordingView)` (metadata `members`, `material_overrides`, `variation`, `integrity` from the extras), `DriverError`; re-exported by `testing/core_driver.py` |
+| `cpu.py` | `cpu_math_features() -> tuple \| None` (of `FEATURES` avx2, fma, fma4: what the C library's math functions use, glibc's active bits or the UCRT's switch; None off x86-64 or unreadable), `at_level(features)` (both avx2 and fma), `level_line(features, machine)` (the report note below it) (REC-029); never numpy's flags, which follow its own variable |
 | `validity.py` | `CarriedValidity(member, flagged, since, ratio, work)` (`reason()`, `covers(t)`: flagged and t > since), `flagged(records)`, `validity_json`/`validity_from_json`, `VALIDITY_KEY` = `carried_validity`, `NOT_VALID_KIND` = `integrity_not_valid`, `NOT_VALID_FLAG` = `not_valid` (rulings 69, 72) |
 | `compare.py` | `archives_identical(a, b) -> Report(identical, content_identical, first_difference)` |
 
 ## Archive layout (format version 2; reader accepts 1 and 2)
 
 - Root attrs: format, format_version, design_name/version/source_hash, test_case_id/hash, seed (uint64),
-  controller_mode, physics_adapter (`mujoco`, `native`; absent reads `mujoco`, TST-040; new runs write `native` only), signals_slow_path (tuple of type names, root attr comma-joined only when not empty, LIB-009), physics_static_start (bool, written only when true; absent reads false; PHY-038, TST-048), base/physics/control_rate (int64 [num, den]), repository_commit, tool_version, end_outcome,
+  controller_mode, physics_adapter (`mujoco`, `native`; absent reads `mujoco`, TST-040; new runs write `native` only), signals_slow_path (tuple of type names, root attr comma-joined only when not empty, LIB-009), cpu_math_features (comma-joined, empty for none, absent when not known, REC-029), physics_static_start (bool, written only when true; absent reads false; PHY-038, TST-048), base/physics/control_rate (int64 [num, den]), repository_commit, tool_version, end_outcome,
   end_time, end_ticks, fault_party/time/cause on run_error, `series` (canonical names).
 - `time/tick`, `time/seconds`, `physics/...`, `signals/{pins,rails,actuator_efforts}/<name>` (group attr `names`),
   `controller/state` (index into `controller/state_names`), `events` (row, tick, seconds, source, kind, detail),
@@ -61,12 +62,12 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 
 | Section | File | Line |
 |---|---|---|
-| Run records | archive.py | 94 |
-| Repository and tool identity | archive.py | 180 |
-| HDF5 helpers | archive.py | 202 |
-| Writer | archive.py | 256 |
-| Value conversions | archive.py | 327 |
-| Reader | archive.py | 355 |
+| Run records | archive.py | 95 |
+| Repository and tool identity | archive.py | 186 |
+| HDF5 helpers | archive.py | 208 |
+| Writer | archive.py | 262 |
+| Value conversions | archive.py | 335 |
+| Reader | archive.py | 363 |
 | Kinematics | reader.py | 44 |
 | Record view | reader.py | 184 |
 | Archive reader | reader.py | 353 |

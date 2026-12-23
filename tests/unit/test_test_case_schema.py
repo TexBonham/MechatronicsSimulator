@@ -91,7 +91,7 @@ def fault(kind: str, **fields: Any) -> dict[str, Any]:
 
 VALID_FAULTS = {
     "sensor_stuck": fault("sensor_stuck", target="x_min_switch"),
-    "sensor_noisy": fault("sensor_noisy", target="x_encoder", standard_deviation="0.1"),
+    "sensor_noisy": fault("sensor_noisy", target="x_encoder", standard_deviation="0.1 mm"),
     "sensor_dropped": fault("sensor_dropped", target="x_encoder"),
     "sensor_forced": fault("sensor_forced", target="x_min_switch", level="high"),
     "slip": fault("slip", target="x_belt", fraction="20 percent"),
@@ -309,7 +309,7 @@ def test_rates_override_parsed_to_si(field: str, value: str) -> None:
         ({"physics_step": "-1 ms"}, "must be positive"),
         ({"control_rate": "0 Hz"}, "must be positive"),
         ({"physics_step": "1 Hz"}, "expected [time]"),
-        ({"control_rate": "1 ms"}, "expected 1 / [time]"),
+        ({"control_rate": "1 ms"}, "expected a frequency (Hz)"),
         ({"physics_step": "1"}, "rates.physics_step"),
         ({"physics_step": 0.001}, "must be a string with a unit"),
     ],
@@ -427,7 +427,10 @@ def test_joint_state_units(position: str, velocity: str, motion: str) -> None:
     ("position", "velocity", "fragment"),
     [
         ("1 s", "0 rad/s", "must be a length or an angle"),
-        ("0.05 rad", "0 m/s", "expected dimensionless / [time]"),
+        ("0.05 rad", "2 Hz", "velocity '2 Hz' is a frequency; expected an angular speed (rad/s, deg/s or rpm)"),
+        ("0.05 rad", "2", "velocity '2' has no unit; expected an angular speed"),
+        ("0.05", "0 rad/s", "position '0.05' must be a length or an angle"),
+        ("0.05 rad", "0 m/s", "expected an angular speed (rad/s, deg/s or rpm)"),
         ("1 m", "0 rad/s", "expected [length] / [time]"),
         ("rad", "0 rad/s", "must start with a number"),
         (0.05, "0 rad/s", "must be a string with a unit"),
@@ -454,7 +457,7 @@ def test_joint_state_checked_against_design_joints() -> None:
     cross_rejected(data, "unknown joint 'hinge'")
     data = pendulum_case()
     data["initial_state"]["joints"][0].update(position="1 cm", velocity="0 m/s")
-    cross_rejected(data, "a revolute joint takes dimensionless values")
+    cross_rejected(data, "a revolute joint takes [angle] values")
     data = gantry_case()
     data["initial_state"]["joints"][0].update(position="0.1 rad", velocity="0 rad/s")
     cross_rejected(data, "a prismatic joint takes [length] values")
@@ -693,12 +696,14 @@ def test_fault_starting_at_or_after_max_duration_rejected() -> None:
         ("slip", "fraction", "0", "above 0 and at most 1"),
         ("slip", "fraction", "1.01", "above 0 and at most 1"),
         ("slip", "fraction", "-10 percent", "above 0 and at most 1"),
-        ("slip", "fraction", "1 m", "expected dimensionless"),
+        ("slip", "fraction", "1 m", "expected a ratio"),
         ("motor_stall", "available_torque", "1", "at least 0 and below 1"),
         ("motor_stall", "available_torque", "-0.1", "at least 0 and below 1"),
         ("sensor_noisy", "standard_deviation", "0 m", "must be positive"),
         ("sensor_noisy", "standard_deviation", "-1 m", "must be positive"),
         ("sensor_noisy", "standard_deviation", 1.0, "must be a string with a unit"),
+        ("sensor_noisy", "standard_deviation", "0.1", "standard_deviation 0.1 has no unit; expected the sensor's"),
+        ("slip", "fraction", "0.1 rad", "'0.1 rad' is an angle; expected a ratio"),
         ("sensor_forced", "level", "medium", "level"),
         ("sensor_forced", "level", True, "level"),
         ("payload_change", "mass", "-1 kg", "must not be negative"),
@@ -896,11 +901,11 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
         ({"limit": "1 s"}, "expected [length]"),
         ({"limit": "1"}, "expected [length]"),
         ({"comparison": "within", "target": "1 kg", "limit": "1 cm"}, "target '1 kg' has dimension [mass]"),
-        ({"quantity": "pose:hook.roll", "limit": "1 m"}, "expected dimensionless"),
+        ({"quantity": "pose:hook.roll", "limit": "1 m"}, "expected an angle"),
         ({"statistic": "period", "limit": "1 m"}, "expected [time]"),
         ({"quantity": "state:ready", "statistic": "period", "limit": "1 s"}, "statistic 'period' needs a series"),
         ({"quantity": "fault:overload", "statistic": "period", "limit": "1 s"}, "statistic 'period' needs a series"),
-        ({"quantity": "fault:overload", "limit": "1 m"}, "expected dimensionless"),
+        ({"quantity": "fault:overload", "limit": "1 m"}, "expected a ratio"),
         ({"quantity": "fault:Overload"}, "quantity"),
         (
             {"quantity": "signal:x_encoder.channel_a", "comparison": "within", "target": "1 V", "limit": "1 A"},
@@ -913,7 +918,7 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
         ({"quantity": "hook.x"}, "quantity"),
         ({"quantity": "joint:x_axis.force"}, "quantity"),
         ({"quantity": "rail:motor_power.on"}, "quantity"),
-        ({"quantity": "rail:motor_power", "limit": "1 V"}, "expected dimensionless"),
+        ({"quantity": "rail:motor_power", "limit": "1 V"}, "expected a ratio"),
         ({"quantity": "rail:motor_power.voltage", "limit": "1 m"}, "expected [mass] * [length] ** 2"),
         ({"limit": 1.0}, "must be a string with a unit"),
         ({"limit": "m"}, "must start with a number"),
@@ -948,7 +953,7 @@ def test_pendulum_criterion_joint_dimension_checked() -> None:
     data = pendulum_case()
     data["criteria"].append(value_criterion(quantity="joint:pivot.position", limit="1 m"))
     data["criteria"][-1]["quantity"] = "joint:pivot.position"
-    cross_rejected(data, "expected dimensionless")
+    cross_rejected(data, "limit '1 m' has dimension [length], expected an angle (rad, deg or turn)")
 
 
 @pytest.mark.req("TST-005")
@@ -1026,6 +1031,8 @@ def test_other_criterion_checks_accepted(item: dict[str, Any]) -> None:
         ({"check": "no_motion", "actuators": ["x_motor", "x_motor"], "threshold": "1 mm"}, "duplicate actuator"),
         ({"check": "no_motion", "actuators": ["x_motor"], "threshold": "0 mm"}, "threshold must be positive"),
         ({"check": "no_motion", "actuators": ["x_motor"]}, "threshold"),
+        ({"check": "no_motion", "actuators": ["x_motor"], "threshold": "0.01"}, "threshold 0.01 is neither an angle"),
+        ({"check": "no_motion", "actuators": ["x_motor"], "threshold": "1 rpm"}, "threshold 1 rpm is neither an angle"),
         ({"check": "no_overlap", "actuators": ["x_motor"]}, "actuator"),
         (
             {"check": "no_overlap", "actuator": "x_motor", "start_event": "event:go", "end_event": "event:go"},

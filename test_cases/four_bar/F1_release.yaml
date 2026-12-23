@@ -1,0 +1,36 @@
+# The crank-rocker released from rest at its reference pose, crank at 180 deg, gravity in the plane, no friction
+# (DES-057). Closed forms, from the crank angle q alone (tests/reference/four_bar_support.py):
+# Turning point: energy is kept, so the crank falls through its lowest point and stops where V(q) = V(180 deg), at
+# q = 326.300320 deg, a crank coordinate of q - pi = 2.55342230 rad. The limit is 1 percent (proposed, DES-057).
+# Rocker's extreme: where crank and coupler lie on one line, folded, |OB| = b - a = 0.15 m, cos(angle DOB) =
+# (d^2 + |OB|^2 - c^2) / (2 d |OB|) = 0.555556, q = 180 + 56.251 = 236.251 deg, inside the swing; the rocker stands
+# 0.12118629 rad past its reference there, whatever the speed: a geometric value. Its rate is zero there, so the nearest
+# sample, half a step away at most, misses it by (d2 t4 / dq2) (w h / 2)^2 / 2, with 0.2405 1/rad there and the crank at
+# w = 18.7 rad/s: 1.1e-5 rad at 1 ms (3.0e-5 rad at F2's 31.6 rad/s); a loop open by the drift threshold adds 5.5e-6 rad
+# (DES-057). The limit is 4e-5 rad.
+id: F1
+title: Crank-rocker released from rest, crank horizontal
+design:
+  name: four_bar
+  version: 0.1.0
+seed: 0
+initial_state:
+  joints: []
+end:
+  at: 1 s
+  max_duration: 2 s
+criteria:
+  - name: crank_turning_point
+    check: value
+    quantity: joint:crank_pivot.position
+    statistic: maximum
+    comparison: within
+    target: 2.5534222986443647 rad
+    relative_limit: 1 percent
+  - name: rocker_folded_extreme
+    check: value
+    quantity: joint:rocker_pivot.position
+    statistic: maximum
+    comparison: within
+    target: 0.12118628698723555 rad
+    limit: 4e-5 rad

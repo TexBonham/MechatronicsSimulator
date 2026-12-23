@@ -6,3 +6,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-23 | Round 10 close merged, PR #12, landing 7 (the owner's rulings recorded), round 11 plan | inline | ~150K | `docs/briefs/round-11/plan.md` |
+| 2026-12-23 | Stage review of landing 7 | Fable (general-purpose) | 124K | 16 calls; accept with wording fixes |

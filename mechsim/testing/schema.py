@@ -10,14 +10,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
-import re
 import sys
 from collections.abc import Collection, Iterable
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-import pint
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -55,9 +52,19 @@ from mechsim.design.schema import (
     open_name,
     yaml_loader,
 )
-from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
+from mechsim.units import (
+    ANGLE,
+    ANGULAR_SPEED,
+    FREQUENCY,
+    RATIO,
+    dimension_fits,
+    dimension_problem,
+    dimensions_equal,
+    read_quantity,
+    si_value,
+)
 from mechsim.units import Time as UnitTime
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -68,9 +75,7 @@ DESIGNS_ROOT = ROOT / "designs"
 
 ANY = "any"
 LENGTH = "[length]"
-ANGLE = "dimensionless"
 TIME = "[time]"
-FREQUENCY = "1 / [time]"
 # Statistics of an oscillating series (SCO-020, SCO-027, SCO-028): meaningless on a step or count quantity.
 SERIES_STATISTICS = ("period", "mean", "amplitude", "period_about_mean", "frequency_about_mean")
 
@@ -88,8 +93,6 @@ INSTANCE_PREFIX = "instance:"
 INSTANCE_PATH_PATTERN = rf"^instance:{_N}\.{_N}$"
 PARAMETER_PATH_PATTERN = rf"^(\$\{{{_N}\}}|(bodies|joints|components)\.{_N}(\.{_N})+|instance:{_N}\.{_N})$"
 
-_UNITS = pint.UnitRegistry()
-_LEADING_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?(\s|$)")
 _QUANTITY_OR_OPEN_SCHEMA = {
     "anyOf": [{"type": "string", "pattern": QUANTITY_PATTERN}, {"type": "string", "pattern": OPEN_PATTERN}]
 }
@@ -155,32 +158,20 @@ class Quantity:
 
 
 def parse_any_quantity(text: Any) -> Quantity:
-    """Parse a quantity string of any dimension; a bare number is dimensionless (a count or a fraction)."""
+    """Parse a quantity string of any dimension; a bare number is a ratio or a count (INV-003)."""
     if isinstance(text, Quantity):
         return text
-    if isinstance(text, bool) or not isinstance(text, str):
-        raise ValueError(f"quantity must be a string with a unit, got {text!r}")
-    stripped = text.strip()
-    if _LEADING_NUMBER.match(stripped) is None:
-        raise ValueError(f"quantity {text!r} must start with a number followed by its unit")
-    try:
-        parsed = _UNITS.Quantity(stripped)
-    except Exception as error:
-        raise ValueError(f"cannot parse quantity {text!r}: {error}") from error
-    base = parsed.to_base_units()
-    value = float(base.magnitude)
-    if not math.isfinite(value):
-        raise ValueError(f"quantity {text!r} is not finite")
-    dimension = str(base.dimensionality)
-    if base.dimensionless:
-        dimension = ANGLE
-    return Quantity(text, value, dimension)
+    parsed = read_quantity(text)
+    return Quantity(text, si_value(parsed), str(parsed.dimensionality))
 
 
 def si_unit(text: str) -> str:
     """The SI base unit of a quantity's text, abbreviated as pint writes it ("kg * m ** 2 / s"); empty when the
-    quantity is a plain number."""
-    return format(_UNITS.Quantity(text.strip()).to_base_units().units, "~")
+    quantity is a plain number. A frequency's is Hz: pint's 1/s is no frequency in a file (INV-003)."""
+    quantity = read_quantity(text)
+    if dimension_problem(quantity, FREQUENCY) is None:
+        return "Hz"
+    return format(quantity.to_base_units().units, "~")
 
 
 def _amount(value: Any) -> Any:
@@ -205,9 +196,10 @@ def _magnitude(value: Any) -> float | None:
 def _dimension_error(value: Any, expected: str | None, what: str) -> str | None:
     if expected is None or not isinstance(value, Quantity):
         return None
-    if dimensions_equal(value.dimension, expected):
+    problem = dimension_problem(read_quantity(value.text), expected)
+    if problem is None:
         return None
-    return f"{what} {value.text!r} has dimension {value.dimension}, expected {expected}"
+    return f"{what} {value.text!r} {problem}"
 
 
 def _raise_if(errors: list[str]) -> None:
@@ -409,7 +401,7 @@ class JointState(StrictModel):
             _raise_if([error] if error is not None else [])
         elif isinstance(self.velocity, Quantity):
             linear = dimensions_equal(self.velocity.dimension, "[length] / [time]")
-            angular = dimensions_equal(self.velocity.dimension, "1 / [time]")
+            angular = dimensions_equal(self.velocity.dimension, ANGULAR_SPEED)
             if not linear and not angular:
                 raise ValueError(f"velocity {self.velocity.text!r} must be a speed or an angular rate")
         return self
@@ -522,6 +514,8 @@ class SensorNoisy(_Windowed):
         magnitude = _magnitude(self.standard_deviation)
         if magnitude is not None and magnitude <= 0.0:
             raise ValueError(f"standard_deviation must be positive, got {self.standard_deviation}")
+        if isinstance(self.standard_deviation, Quantity) and self.standard_deviation.dimension == RATIO:
+            raise ValueError(f"standard_deviation {self.standard_deviation} has no unit; expected the sensor's")
         return self
 
 
@@ -703,8 +697,10 @@ def reference_dimension(reference: str) -> str | None:
         if component in ("x", "y", "z"):
             return LENGTH
         return ANGLE
-    if kind in ("state", "fault", "count", "safety_factor", "swing", "missed_steps"):
+    if kind == "swing":
         return ANGLE
+    if kind in ("state", "fault", "count", "safety_factor", "missed_steps"):
+        return RATIO
     if kind == "torque_margin":
         return "[mass] * [length] ** 2 / [time] ** 2"
     if kind == "deflection":
@@ -712,7 +708,7 @@ def reference_dimension(reference: str) -> str | None:
     if kind == "rail":
         if rest.endswith(".voltage"):
             return "[mass] * [length] ** 2 / [time] ** 3 / [current]"
-        return ANGLE
+        return RATIO
     return None
 
 
@@ -846,6 +842,8 @@ class NoMotionCriterion(_Actuators):
         magnitude = _magnitude(self.threshold)
         if magnitude is not None and magnitude <= 0.0:
             raise ValueError(f"threshold must be positive, got {self.threshold}")
+        if isinstance(self.threshold, Quantity) and self.threshold.dimension not in (LENGTH, ANGLE):
+            raise ValueError(f"threshold {self.threshold} is neither an angle (rad, deg) nor a length")
         return self
 
     def limit_text(self) -> str:
@@ -1187,7 +1185,7 @@ def _check_open_dimension(
         if dimension != expected:
             errors.append(f"{path}: open parameter {value.name!r} has dimension {dimension}, expected {expected}")
         return
-    if not dimensions_equal(dimension, expected):
+    if not dimension_fits(dimension, expected):
         errors.append(f"{path}: open parameter {value.name!r} has dimension {dimension}, expected {expected}")
 
 

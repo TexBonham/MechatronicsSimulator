@@ -96,10 +96,10 @@ integrity:
   evaluate_from: 2 ms
 open_parameters:
   - name: swing_settle_band
-    dimension: dimensionless
+    dimension: "[angle]"
     owed_by: gantry team
     note: Swing angle band (rad) the swing must settle into; PLACEHOLDER a tenth of the 0.1 rad swing limit.
-    default: "0.01"
+    default: 0.01 rad
   - name: payload_mass
     dimension: "[mass]"
     owed_by: gantry team
@@ -170,7 +170,7 @@ criteria:
     check: settle_time
     quantity: swing:hook.payload.x
     band: ${swing_settle_band}
-    target: "0"
+    target: 0 rad
     comparison: at_most
     limit: ${swing_settle_time}
     window:
@@ -180,7 +180,7 @@ criteria:
     check: settle_time
     quantity: swing:hook.payload.y
     band: ${swing_settle_band}
-    target: "0"
+    target: 0 rad
     comparison: at_most
     limit: ${swing_settle_time}
     window:
@@ -199,7 +199,7 @@ criteria:
     check: settle_time
     quantity: swing:hook.payload.x
     band: ${swing_settle_band}
-    target: "0"
+    target: 0 rad
     comparison: at_most
     limit: ${swing_settle_time}
     window:

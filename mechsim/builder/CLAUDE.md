@@ -31,7 +31,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 
 ## Files
 
-`build.py` (`build`, `module_order`); `breakable.py` (3 x 3 products and dots elementwise, `_dot`, `_apply`, `_product`, never numpy's `@`, INV-023; `breakable_fastenings(model, names) -> (model, {held body: parent})`, INT-030: each named fastening's held body free under world at its zero-joint world pose, joint name kept, held pair added to the contact exclusions; the run welds it as a payload (ENG-035) and the tier 2 party releases the weld; not fixed, held on the world, a rope end or unknown: `BuildError`; `held_composite(model, held, welds, masses=None, fastening=None) -> (M, I, names)`: everything the weld holds at the reference configuration, below it through any joint, welded to it, lumped members rooted in it (as the engine builds them), ropes hung from it with their far body, recursively (a constraint or rope reaching outside: `BuildError`), I about the held body's com in its frame, `masses` overriding a body's mass (inertia scaled); `weld_gains(model, held, welds, masses=None)`: the native document's weld entry {frequency `WELD_FREQUENCY` 1000 Hz, mass, stiffness M w^2, damping 2 M w, rotational_stiffness I w^2, rotational_damping 2 I w}, written by `CoreDriver` with the case payload at its heaviest scheduled mass); `payload.py` (`with_payload(model, name, carrier, mass, fixed=False, rope=None, starts=None, fitting_mass=None, drag=True)` (`drag` False: the case's `drag: none`, no box drag) (a rope payload needs `fitting_mass`, the rope part's `end_fitting_mass`, LIB-020), BLD-036: box body below the carrier, a fixed child `<name>_fixed` of it when `fixed` (attached at t = 0, never released, ruling 24), else free under world and welded by the adapter; with `rope` (BLD-032) a shackle `<name>_shackle` (`SHACKLE_MASS` 1 g, no shapes) on `<name>_fixed` at the rope's from point, the payload free on `<name>_free` with its top face centre the rest length plus `static_stretch(rope, mass, g)` = (m + mu L / 2) g L / EA below it at the `starts` pose, so every segment starts taut at its static load, the rope from the shackle to that point, never welded); `drag.py` (BLD-042: `body_drag` from the body's one primitive (sphere, box, cylinder; explicit `drag_coefficient`/`reference_area` win; else a failure naming the shape), `rope_drag` (part `diameter`, default C_d `ROPE_COEFFICIENT` 1.2), `environment_entries`, `missing_density` (DES-048 failures, a wind without air density included), `payload_drag(edge)`, `payload_note(name, edge)` (the run's line: coefficient, area rule, com, 1.5 to 150 m/s range at 0.1 m), `speed_range(kind, size)`; a note per default coefficient: Re range `REYNOLDS_RANGES` times nu 1.5e-5 / size); `with_payload` gives the case payload its box drag when the model has `air_density`; `physics.py` (`build_physics`, `primitive_mass`, `lumped_record`,
+`build.py` (`build`, `module_order`, `unused_value_lines`); `breakable.py` (3 x 3 products and dots elementwise, `_dot`, `_apply`, `_product`, never numpy's `@`, INV-023; `breakable_fastenings(model, names) -> (model, {held body: parent})`, INT-030: each named fastening's held body free under world at its zero-joint world pose, joint name kept, held pair added to the contact exclusions; the run welds it as a payload (ENG-035) and the tier 2 party releases the weld; not fixed, held on the world, a rope end or unknown: `BuildError`; `held_composite(model, held, welds, masses=None, fastening=None) -> (M, I, names)`: everything the weld holds at the reference configuration, below it through any joint, welded to it, lumped members rooted in it (as the engine builds them), ropes hung from it with their far body, recursively (a constraint or rope reaching outside: `BuildError`), I about the held body's com in its frame, `masses` overriding a body's mass (inertia scaled); `weld_gains(model, held, welds, masses=None)`: the native document's weld entry {frequency `WELD_FREQUENCY` 1000 Hz, mass, stiffness M w^2, damping 2 M w, rotational_stiffness I w^2, rotational_damping 2 I w}, written by `CoreDriver` with the case payload at its heaviest scheduled mass); `payload.py` (`with_payload(model, name, carrier, mass, fixed=False, rope=None, starts=None, fitting_mass=None, drag=True)` (`drag` False: the case's `drag: none`, no box drag) (a rope payload needs `fitting_mass`, the rope part's `end_fitting_mass`, LIB-020), BLD-036: box body below the carrier, a fixed child `<name>_fixed` of it when `fixed` (attached at t = 0, never released, ruling 24), else free under world and welded by the adapter; with `rope` (BLD-032) a shackle `<name>_shackle` (`SHACKLE_MASS` 1 g, no shapes) on `<name>_fixed` at the rope's from point, the payload free on `<name>_free` with its top face centre the rest length plus `static_stretch(rope, mass, g)` = (m + mu L / 2) g L / EA below it at the `starts` pose, so every segment starts taut at its static load, the rope from the shackle to that point, never welded); `drag.py` (BLD-042: `body_drag` from the body's one primitive (sphere, box, cylinder; explicit `drag_coefficient`/`reference_area` win; else a failure naming the shape), `rope_drag` (part `diameter`, default C_d `ROPE_COEFFICIENT` 1.2), `environment_entries`, `missing_density` (DES-048 failures, a wind without air density included), `payload_drag(edge)`, `payload_note(name, edge)` (the run's line: coefficient, area rule, com, 1.5 to 150 m/s range at 0.1 m), `speed_range(kind, size)`; a note per default coefficient: Re range `REYNOLDS_RANGES` times nu 1.5e-5 / size); `with_payload` gives the case payload its box drag when the model has `air_density`; `physics.py` (`build_physics`, `primitive_mass`, `lumped_record`,
 `element_kinds`, `member_constants`); `mass.py` (closed forms, frames, `z_to`); `structure.py` (`chain_layout`,
 `chain_deflection`, `chain_first_frequency`, `loaded_first_frequency`, `node_damping`, `lowest_carried_frequency`, `calibrate` -> `CalibrationScales`, `load_point`, `fastenings`,
 `member_mounts`, `rope_element`, `lumped_section`; the linearized engine chain in hinge angles, assembled elementwise
@@ -57,14 +57,20 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   omega_1, 1 / (zeta omega_1); a carrying member adds `structure.lowest_carried_frequency` over the span and the realised
   zeta omega_c / omega_1); no ratio or 0: an undamped note. `LumpedRecord` carries `first_frequency`, `damping_ratio`,
   `node_damping`.
+- Loop closures (BLD-004): `physics._closures` writes each design closure as a neutral hinge or point constraint, body_a the parent, the child's anchor and axis from the reference configuration; the pair counts as joined in `_check_overlap`. `translate` excludes its contact, refuses a start pose that leaves it open (`closure_gaps`, `StartStateError`, the run's drift threshold) and writes its report line; `constraints` only when the design has closures.
 - Transmission damping (BLD-041): `physics.transmission_damping(zeta, k, m)` = 2 zeta sqrt(k m), m the driven body's
   subtree mass at build time; written as the neutral transmission's `damping` when the part's `damping_ratio` is above 0.
   A gear pair passes I = `driven.driven_inertia` (the subtree's inertia about the driven joint's axis, every joint at
   zero) in place of m: D = 2 zeta sqrt(k I) in N m s/rad; `run_damping`'s gear line prints D / (2 sqrt(k I)).
+- Joint backlash (BLD-046, ENG-015): `physics._dof` passes the design's value to the neutral DOF; `_check_backlash`
+  refuses one on a joint type nothing drives and on a joint a component's `acts_on` holds (a brake).
 - Transmissions (BLD-005, BLD-045): `TRANSMISSION_TYPES` = belt_pulley, lead_screw, gear_pair. `_transmission` writes
   a gear's `ratio` signed, `stiffness` N m/rad, `backlash` rad; a `self_locking: true` gear part or override fails the
   build naming the instance; a gear on a non-revolute driven joint fails in the neutral model's check (transmission,
-  joint, both types). Belt and lead screw entries unchanged.
+  joint, both types). Belt and lead screw entries unchanged. A part at a tier without `stiffness` (`rigid`) is refused
+  naming the tier to choose (`_no_stiffness`).
+- Part values: a resolved part holds its tier's and the lower tiers' values only (LIB-006); `build.unused_value_lines(design,
+  registry)` = one line per part outside the signal layer that gives more, in `notes` and in the run's report.
 - Carried joints (BLD-037, ENG-052): `flexible.carries` joints become `LumpedMember.carries` (their child bodies);
   `_check_carried_travel` (not rigid) fails a joint whose origin over its travel leaves [0, L] along the member frame x
   (prismatic between limits, an open limit unbounded; fixed, revolute, spherical at the placement; planar, free never),
@@ -79,25 +85,26 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   a note, not an element, and is listed in `payload_ropes`; the native run hangs the case payload on it
   (`with_payload(..., rope=, starts=)`).
 - Reference tests: `tests/reference/lumped_beam_support.py` steps the built lumped member on `_engine` (tests only).
-- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull(base / file, file, sha256)`, no OCP) as neutral convex hulls, vertices exact; a hull whose bytes miss the entry's `sha256`, or whose first line is not `# mechsim hull, unit: m`: failure naming it (brief M6-S1); missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`: failure (BLD-012); declared mass used (the import's check, DES-022); `sha256` checked against the STEP file's bytes (mismatch or missing file: failure; absent with hulls: note; ruling 11); files named relative to the design folder; no hulls and no importer on a release design: failure (`build._unbacked_step_bodies`, ruling 10). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer on a draft: no shapes, a note.
+- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull(base / file, file, sha256)`, no OCP) as neutral convex hulls, vertices exact; a hull whose bytes miss the entry's `sha256`, or whose first line is not `# mechsim hull, unit: m`: failure naming it (brief M6-S1); missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`, or more than `HULL_COUNT_LIMIT` hull files without the flag (DES-020): failure (BLD-012); declared mass used (the import's check, DES-022); `sha256` checked against the STEP file's bytes (mismatch or missing file: failure; absent with hulls: note; ruling 11); files named relative to the design folder; no hulls and no importer on a release design: failure (`build._unbacked_step_bodies`, ruling 10). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer on a draft: no shapes, a note.
 
 ## Later
 
-Loops as constraints (BLD-004), clamped-clamped calibration layout.
+Clamped-clamped calibration layout; loops through flexible bodies, and limits, friction or a motor on a closing joint (ADR 0021).
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Checks | physics.py | 110 |
-| Bodies and joints | physics.py | 315 |
-| Overlap | physics.py | 506 |
-| Lumped members | physics.py | 562 |
-| Transmissions and signals | physics.py | 847 |
-| Physics model | physics.py | 1051 |
+| Checks | physics.py | 112 |
+| Bodies and joints | physics.py | 339 |
+| Loop closures | physics.py | 540 |
+| Overlap | physics.py | 587 |
+| Lumped members | physics.py | 645 |
+| Transmissions and signals | physics.py | 930 |
+| Physics model | physics.py | 1143 |
 | Structural damping | structure.py | 162 |
-| Instances | wiring.py | 45 |
-| Pin bindings | wiring.py | 147 |
-| Rails | wiring.py | 194 |
-| Operator link and chip | wiring.py | 272 |
-| Wiring table | wiring.py | 406 |
+| Instances | wiring.py | 46 |
+| Pin bindings | wiring.py | 148 |
+| Rails | wiring.py | 195 |
+| Operator link and chip | wiring.py | 273 |
+| Wiring table | wiring.py | 407 |

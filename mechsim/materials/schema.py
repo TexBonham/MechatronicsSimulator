@@ -28,7 +28,7 @@ from ruamel.yaml import YAML
 
 from mechsim.schema_base import StrictModel
 from mechsim.textfiles import write_fresh
-from mechsim.units import UnitError, parse_quantity
+from mechsim.units import RATIO, UnitError, parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "material.json"
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -51,7 +51,7 @@ SIText = Annotated[float, WithJsonSchema(_QUANTITY_SCHEMA)]
 TemperatureText = Annotated[float, BeforeValidator(_parser(TEMPERATURE)), WithJsonSchema(_QUANTITY_SCHEMA)]
 PressureText = Annotated[float, BeforeValidator(_parser(PRESSURE)), WithJsonSchema(_QUANTITY_SCHEMA)]
 LengthText = Annotated[float, BeforeValidator(_parser("[length]")), WithJsonSchema(_QUANTITY_SCHEMA)]
-FractionText = Annotated[float, BeforeValidator(_parser("dimensionless")), WithJsonSchema(_QUANTITY_SCHEMA)]
+FractionText = Annotated[float, BeforeValidator(_parser(RATIO)), WithJsonSchema(_QUANTITY_SCHEMA)]
 
 
 class MaterialError(ValueError):
@@ -75,7 +75,7 @@ class TemperaturePoint(StrictModel):
 class Spread(StrictModel):
     """min <= typ <= max, each a unit string of the subclass's dimension."""
 
-    dimension: ClassVar[str] = "dimensionless"
+    dimension: ClassVar[str] = RATIO
 
     min: SIText
     typ: SIText
@@ -114,7 +114,7 @@ class PressureSpread(Spread):
 
 
 class RatioSpread(Spread):
-    dimension: ClassVar[str] = "dimensionless"
+    dimension: ClassVar[str] = RATIO
 
 
 class ConductivitySpread(Spread):

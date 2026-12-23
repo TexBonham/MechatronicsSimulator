@@ -100,6 +100,9 @@ def export_json(archive: RunArchive, path: Path, names: Sequence[str]) -> None:
     fault: dict[str, Any] | None = None
     if end.fault is not None:
         fault = {"party": end.fault.party, "time": end.fault.time, "cause": end.fault.cause}
+    features: list[str] | None = None
+    if identity.cpu_math_features is not None:
+        features = list(identity.cpu_math_features)
     document = {
         "identity": {
             "design_name": identity.design_name,
@@ -114,6 +117,7 @@ def export_json(archive: RunArchive, path: Path, names: Sequence[str]) -> None:
             "control_rate_hz": [identity.control_rate.numerator, identity.control_rate.denominator],
             "repository_commit": identity.repository_commit,
             "tool_version": identity.tool_version,
+            "cpu_math_features": features,
         },
         "end": {"outcome": end.outcome, "end_time": end.end_time, "ticks": end.ticks, "fault": fault},
         "events": [

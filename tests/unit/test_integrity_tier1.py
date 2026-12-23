@@ -7,6 +7,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import platform
 import re
 from fractions import Fraction
 from pathlib import Path
@@ -42,6 +43,7 @@ from mechsim.integrity.tier1 import (
 from mechsim.materials.database import MaterialSet
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel, from_yaml
+from mechsim.record.cpu import cpu_math_features, level_line
 from mechsim.record.layout import MEMBER_SERIES
 from mechsim.record.reader import RecordArchiveReader
 from mechsim.record.stream import Recorder
@@ -581,6 +583,15 @@ HALT_LINE = re.compile(
 )
 
 
+def level_notes() -> tuple[str, ...]:
+    """The one note every run on this machine ends its notes with, where the C library's math runs without FMA and AVX2
+    (REC-029); none on a machine at the level."""
+    line = level_line(cpu_math_features(), platform.machine())
+    if line is None:
+        return ()
+    return (line,)
+
+
 @pytest.mark.req("INT-026", "TST-041", "KER-017", "SCO-015")
 @pytest.mark.parametrize(
     ("extra", "halts"),
@@ -603,22 +614,23 @@ def test_only_the_case_field_true_halts_at_the_crossing(tmp_path: Path, extra: s
         assert result.report.end_tick == 1
         assert result.report.reason == "integrity_halt"
         assert result.score.end_reason == "integrity_halt"
-        (line,) = result.report.notes
+        line = result.report.notes[0]
+        assert result.report.notes == (line, *level_notes())
         match = HALT_LINE.match(line)
         assert match is not None, line
         crossing = driver.integrity_trace.crossings[0]
         assert float(match.group(1)) == pytest.approx(crossing.value, rel=1e-11)
         assert float(match.group(2)) == pytest.approx(1e-9 / 1.5, rel=1e-11)
         # The halt line reaches the score and the printed report as a note, never an approximation (invariant 7).
-        assert result.score.notes == (line,)
+        assert result.score.notes == (line, *level_notes())
         text = report_text(SuiteScore("s", result.score.design, (result.score,)))
         assert f"  note: {line}" in text.splitlines()
         assert f"  approximation: {line}" not in text.splitlines()
     else:
         assert result.report.end_tick == TICKS
         assert result.report.reason == "end_time"
-        assert result.report.notes == ()
-        assert result.score.notes == ()
+        assert result.report.notes == level_notes()
+        assert result.score.notes == level_notes()
 
 
 @pytest.mark.req("TST-044", "INT-024", "INT-025", "SCO-015")
@@ -687,7 +699,7 @@ def test_the_halt_end_reason_reaches_the_archive_and_the_facade(tmp_path: Path) 
     assert summary.archive is not None
     metadata, _ = RecordArchiveReader().open(Path(summary.archive))
     assert metadata.report.reason == "integrity_halt"
-    assert len(metadata.report.notes) == 1
+    assert metadata.report.notes[1:] == level_notes()
     assert HALT_LINE.match(metadata.report.notes[0]) is not None
     assert summary.notes == list(metadata.report.notes)
     assert f"  note: {metadata.report.notes[0]}" in summary.report_text.splitlines()

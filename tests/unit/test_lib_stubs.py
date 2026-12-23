@@ -1,6 +1,9 @@
-"""Unit tier stubs for the component library spec (LIB), strict xfail until converted. Converted here: LIB-019 and
-LIB-027, each shipped milestone 2 part building its C++ built-in from its own catalog values."""
+"""Component library spec (LIB), unit tier: the types LIB-018 names, the rigid body's data (LIB-029), the joints'
+parameters (LIB-023), LIB-019 and LIB-027, each shipped milestone 2 part building its C++ built-in from its own catalog
+values. A row still owed keeps its strict-xfail stub."""
 
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -8,12 +11,17 @@ import pytest
 from pydantic import ValidationError
 
 from mechsim import _core as core
-from mechsim.design.schema import DesignError, load_design
+from mechsim.builder.build import build
+from mechsim.design.schema import AngularDof, Design, DesignError, Joint, LinearDof, load_design, shipped_materials
 from mechsim.design.step.document import import_step
-from mechsim.library.registry import default_registry
+from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR, CatalogFile, load_catalog_file, yaml_loader
+from mechsim.physics.native.translate import UnmappableElementError, translate
+from mechsim.physics.neutral import Body, Cylinder
 from mechsim.testing.schema import ROOT
 from tests.unit.step_support import ExactImporter
+from tests.unit.test_native_translation import model_of, slider
+from tests.unit.test_native_translation import pendulum_data as neutral_pendulum_data
 
 # Catalog parameter -> make_signal_component parameter, per built-in; parameters absent here (mass, supply and coil
 # ratings) describe the part, not the signal model.
@@ -88,41 +96,153 @@ def test_lib_027_safety_parts_carry_their_parameters_into_the_built_in(part: str
     assert built_in(part).inputs() == inputs
 
 
-@pytest.mark.req("LIB-007")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_007() -> None:
-    """A user shall be able to add a new component type through the plugin interface without changing any file outside
-    the plugin and its catalog entry.
-    """
-    raise NotImplementedError
+# ===== LIB-018: the shipped types ===========================================
+
+# The row's catalog types, each by the name the library gives it, and its body and joint types, which are kinds of a
+# design file's bodies and joints and not catalog entries (lib.md, "Body and joint types").
+ROW_TYPES: dict[str, tuple[str, str]] = {
+    "stepper (behavioral)": ("stepper_behavioral", "actuator"),
+    "stepper driver": ("step_dir_driver", "driver"),
+    "belt and pulley": ("belt_pulley", "transmission"),
+    "lead screw": ("lead_screw", "transmission"),
+    "limit switch": ("limit_switch", "sensor"),
+    "encoder": ("incremental_encoder", "sensor"),
+    "power supply": ("power_supply", "power"),
+    "E-stop relay": ("estop_relay", "safety"),
+}
+ROW_JOINTS: dict[str, tuple[int, int]] = {
+    "revolute": (0, 1),
+    "prismatic": (1, 0),
+    "fixed": (0, 0),
+    "planar": (2, 1),
+    "spherical": (0, 3),
+}
+LINEAR_DOF = {"friction": "0 N", "damping": "0 N*s/m", "backlash": "0 m"}
+ANGULAR_DOF = {"friction": "0 N*m", "damping": "0 N*m*s/rad", "backlash": "0 rad"}
 
 
-@pytest.mark.req("LIB-008")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_008() -> None:
-    """A built-in component type and a user-added component type shall implement the same plugin interface and shall be
-    checked by the same reference tests.
-    """
-    raise NotImplementedError
+def missing_types(registry: Registry) -> list[str]:
+    """The row's catalog types the registry does not provide: no type of that name and category, or no part of it."""
+    parts = {registry.part(name).type for name in registry.part_names()}
+    missing: list[str] = []
+    for words, (name, category) in ROW_TYPES.items():
+        if not registry.has_type(name) or registry.component_type(name).category != category or name not in parts:
+            missing.append(words)
+    return missing
+
+
+def pendulum_data() -> dict[str, Any]:
+    text = (ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8")
+    data: dict[str, Any] = yaml_loader().load(text)
+    return data
+
+
+def built_body(data: dict[str, Any]) -> Body:
+    """The neutral model's body of a one-body design file, through the schema and the builder."""
+    model = build(Design.model_validate(data), default_registry(), shipped_materials()).physics
+    assert model is not None
+    (body,) = model.bodies
+    return body
 
 
 @pytest.mark.req("LIB-018")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_018() -> None:
-    """The shipped catalog shall provide the types rigid body, revolute, prismatic, fixed, planar and spherical joints,
-    stepper (behavioral), stepper driver, belt and pulley, lead screw, limit switch, encoder, power supply and
-    E-stop relay.
-    """
-    raise NotImplementedError
+def test_lib_018_catalog_types() -> None:
+    """The shipped catalog shall provide the types [...] stepper (behavioral), stepper driver, belt and pulley, lead
+    screw, limit switch, encoder, power supply and E-stop relay."""
+    assert missing_types(default_registry()) == []
+
+
+@pytest.mark.req("LIB-018")
+@pytest.mark.parametrize("words", sorted(ROW_TYPES))
+def test_a_catalog_without_one_of_the_rows_types_is_found(tmp_path: Path, words: str) -> None:
+    catalog = tmp_path / "catalog"
+    shutil.copytree(CATALOG_DIR, catalog)
+    (catalog / f"{ROW_TYPES[words][0]}.yaml").unlink()
+    assert missing_types(load_registry(catalog)) == [words]
+
+
+@pytest.mark.req("LIB-018")
+@pytest.mark.parametrize("joint_type", sorted(ROW_JOINTS))
+def test_lib_018_a_rigid_body_on_each_joint_type_builds(joint_type: str) -> None:
+    """The row's rigid body and its joints, revolute, prismatic, fixed, planar and spherical."""
+    data = pendulum_data()
+    (joint,) = data["joints"]
+    linear, angular = ROW_JOINTS[joint_type]
+    joint.update(type=joint_type, linear=[dict(LINEAR_DOF)] * linear, angular=[dict(ANGULAR_DOF)] * angular)
+    if joint_type in ("fixed", "spherical"):
+        del joint["axis"]
+    body = built_body(data)
+    assert body.joint is not None
+    assert body.joint.type == joint_type
+
+
+def _design_joint(kind: str, linear: list[dict[str, Any]], angular: list[dict[str, Any]]) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "name": "joint",
+        "type": kind,
+        "parent": "world",
+        "child": "link",
+        "placement": {"position": ["0 m", "0 m", "0 m"]},
+        "linear": linear,
+        "angular": angular,
+    }
+    if kind in ("revolute", "prismatic", "planar"):
+        data["axis"] = [0.0, 0.0, 1.0]
+    return data
 
 
 @pytest.mark.req("LIB-023")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_lib_023() -> None:
-    """Joint types shall carry range, friction, damping and backlash parameters, and revolute, prismatic, fixed, planar
-    and spherical joints shall support travel limits.
-    """
-    raise NotImplementedError
+    """Every joint type shall carry range, friction, damping and backlash parameters per degree of freedom, and
+    revolute and prismatic joints shall support travel limits (a planar range refused at load by name, none on a
+    spherical, free or fixed joint)."""
+    linear = {"friction": "1.5 N", "damping": "0.25 N*s/m", "backlash": "2 mm"}
+    angular = {"friction": "1.5 N*m", "damping": "0.25 N*m*s/rad", "backlash": "0.002 rad"}
+    travel = {
+        "linear": {**linear, "limits": {"lower": "-1 m", "upper": "2 m"}},
+        "angular": {**angular, "limits": {"lower": "-1 rad", "upper": "2 rad"}},
+    }
+    for kind, (slides, turns) in {
+        "revolute": (0, 1),
+        "prismatic": (1, 0),
+        "fixed": (0, 0),
+        "planar": (2, 1),
+        "spherical": (0, 3),
+        "free": (3, 3),
+    }.items():
+        joint = Joint.model_validate(_design_joint(kind, [linear] * slides, [angular] * turns))
+        dofs: list[LinearDof | AngularDof] = [*joint.linear, *joint.angular]
+        assert len(dofs) == slides + turns
+        for dof in dofs:
+            assert (dof.friction, dof.damping, dof.backlash) == (1.5, 0.25, pytest.approx(2e-3, rel=1e-15))
+            assert dof.limits is None
+        limited = _design_joint(kind, [travel["linear"]] * slides, [travel["angular"]] * turns)
+        if kind in ("spherical", "free"):
+            with pytest.raises(ValidationError, match="takes no limits"):
+                Joint.model_validate(limited)
+        else:
+            ranged = Joint.model_validate(limited)
+            limits = [dof.limits for dof in (*ranged.linear, *ranged.angular)]
+            assert all(limit is not None and (limit.lower, limit.upper) == (-1.0, 2.0) for limit in limits)
+    with pytest.raises(ValidationError, match="needs 0 linear and 0 angular"):
+        Joint.model_validate(_design_joint("fixed", [], [angular]))
+    data = neutral_pendulum_data()
+    data["bodies"] = [slider("cart")]
+    data["signals"] = {}
+    cart = data["bodies"][0]["joint"]
+    for kind, key in (("prismatic", "linear"), ("revolute", "angular")):
+        unit = {"linear": "m", "angular": "rad"}[key]
+        data["bodies"][0]["joint"] = {**cart, "type": kind, key: [{"lower": f"-1 {unit}", "upper": f"2 {unit}"}]}
+        written = translate(model_of(data)).document["bodies"][0]["joint"]
+        assert (written["lower"], written["upper"]) == ([-1.0], [2.0])
+    data["bodies"][0]["joint"] = {
+        **cart,
+        "type": "planar",
+        "linear": [{"lower": "-1 m", "upper": "2 m"}, {}],
+        "angular": [{}],
+    }
+    with pytest.raises(UnmappableElementError, match="cart_joint"):
+        translate(model_of(data))
 
 
 @pytest.mark.req("LIB-028")
@@ -169,11 +289,76 @@ def test_lib_028_catalog_part_referenced_from_an_imported_step_body(tmp_path: Pa
         load_design(folder / "design.yaml")
 
 
+# ===== LIB-029: the rigid body's data =======================================
+
+
+def _shape(body: Body) -> tuple[float, float, tuple[float, float, float]]:
+    (shape,) = body.shapes
+    assert isinstance(shape, Cylinder)
+    return shape.radius, shape.length, shape.position
+
+
+def _inertia(body: Body) -> tuple[float, ...]:
+    held = body.inertia
+    return held.ixx, held.iyy, held.izz, held.ixy, held.ixz, held.iyz
+
+
+RIGID_BODY: dict[str, Callable[[Body], Any]] = {
+    "mass": lambda body: body.mass,
+    "center of mass": lambda body: body.com,
+    "inertia": _inertia,
+    "geometry": _shape,
+    "material": lambda body: body.material,
+}
+
+
+def _edit(data: dict[str, Any], kind: str) -> Any:
+    """Changes one of the five kinds of data in the design's body; returns the value the neutral model must carry."""
+    (body,) = data["bodies"]
+    declared = body["mass_properties"]
+    if kind == "mass":
+        declared["mass"] = "2.5 kg"
+        return 2.5
+    if kind == "center of mass":
+        declared["com"] = ["0.125 m", "0.5 m", "-0.25 m"]
+        return (0.125, 0.5, -0.25)
+    if kind == "inertia":
+        names = ("ixx", "iyy", "izz", "ixy", "ixz", "iyz")
+        values = (0.5, 0.75, 1.0, 0.0625, 0.03125, -0.0625)
+        declared["inertia"] = {name: f"{value} kg*m**2" for name, value in zip(names, values, strict=True)}
+        return values
+    if kind == "geometry":
+        (shape,) = body["geometry"]["shapes"]
+        shape.update(radius="0.0625 m", length="0.75 m", position=["0.375 m", "0 m", "0.5 m"])
+        return (0.0625, 0.75, (0.375, 0.0, 0.5))
+    body.update(material="bearing_steel_52100", process={"kind": "machined"})
+    return "bearing_steel_52100"
+
+
 @pytest.mark.req("LIB-029")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_029() -> None:
-    """The rigid body type shall carry mass, center of mass, inertia, geometry and material parameters."""
-    raise NotImplementedError
+@pytest.mark.parametrize("kind", sorted(RIGID_BODY))
+def test_lib_029(kind: str) -> None:
+    """The rigid body type shall carry mass, center of mass, inertia, geometry and material parameters: each one given
+    in the design reaches the neutral model's body as given (binary fractions, so exactly), and moves no other."""
+    before = built_body(pendulum_data())
+    data = pendulum_data()
+    expected = _edit(data, kind)
+    after = built_body(data)
+    for name, read in RIGID_BODY.items():
+        if name == kind:
+            assert read(after) == expected
+            assert read(before) != expected
+        else:
+            assert read(after) == read(before), name
+
+
+@pytest.mark.req("LIB-029")
+@pytest.mark.parametrize("field", ["material", "geometry"])
+def test_a_rigid_body_without_its_material_or_geometry_does_not_load(field: str) -> None:
+    data = pendulum_data()
+    del data["bodies"][0][field]
+    with pytest.raises(ValidationError, match=field):
+        Design.model_validate(data)
 
 
 def _shipped(name: str) -> dict[str, Any]:

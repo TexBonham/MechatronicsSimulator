@@ -3,7 +3,7 @@
 Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 `uv run python -m mechsim.design.schema --write-schema`, never hand-edit. Chip definitions: `schemas/chip.json` from
 `Chip`; regenerate with `uv run python -m mechsim.design.chip --write-schema`. Examples: `designs/pendulum/design.yaml`
-(release), `designs/gantry/design.yaml` (draft).
+(release), `designs/gantry/design.yaml` (draft), `designs/four_bar/design.yaml` (draft, a loop closure, DES-057).
 
 | File | Holds |
 |---|---|
@@ -21,6 +21,7 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 | `open_parameters` | name, dimension (pint or `choice`), owed_by, note, optional `default` (quantity string, choice value, or a mapping for a structured choice; DES-044); release: none |
 | `bodies` | material, process, geometry (primitives or step; step: `file`, `mass_check_tolerance`, the import record `hulls` (`HullFile` mappings: `file`, an OBJ path relative to the design file, unique, and `sha256`, the file's 64 lower-case hex; a bare name refused; brief M6-S1), `seed` (0 to 2**32 - 1) and `threshold` ((0, 1]) required with hulls, `file_units`, `needs_mesh_contact` (DES-020 flag, refused at build), `sha256` (the STEP file's, 64 lower-case hex, checked at build); round 8 rulings 9, 11), mass_properties, catalog_part, flexible (section: `shape` rectangle/circle/tube/rectangular_tube, or `area`+`second_moment` (optional `fibre_y`+`fibre_z`), or `area`+`second_moment_y`+`second_moment_z`+`fibre_y`+`fibre_z` (ruling 25), plus `length`, omitted when the catalog part carries `SECTION_PARAMETERS` (`section_part_values`); optional calibration (load at a free tip, else midspan); supports root/end; segments default 8, ruling 17; optional `damping_ratio` (dimensionless in [0, 1), the first bending mode's modal ratio, absent: undamped; DES-047, ruling 78); `carries`: joints whose parent is this body, each carried once, `_check_carries`, ENG-052), fasteners; `Section.area_and_moment()` gives SI A and I_z; `Section.bending_axes()` (I_y, I_z, c_y, c_z) or None (shorthand without fibres); `Section.properties()` / `shape_properties(shape)` give `SectionProperties` (A, I_y, I_z, c_y, c_z, torsion constant, shear areas; None for the area-and-moment form; ruling 25); optional `drag` (`drag_coefficient`, `reference_area`, DES-049; the shape is the one primitive, BLD-042) |
 | `joints` | six types, DOF lists per `DOF_COUNTS`; each body child of exactly one joint, no cycles; `bearings` (DES-054, revolute or prismatic only: `BearingDeclaration` name (unique in the design), catalog bearing `part`, `position` and `axis` in the child frame (default the joint's on a revolute joint and for a guide rated in distance; required for a rolling bearing on a prismatic joint), `turns_per_joint_turn` revolute only; `_check_bearings`) |
+| `closures` | DES-056, ADR 0021: `LoopClosure` name, `type` hinge or point (`CLOSURE_TYPES`), `parent` (body or `world`), `child` (body), `position` and on a hinge `axis`, both in the parent's frame; the child's place is the builder's (BLD-004), never the file's. Its `_supported` (before validator) refuses other types and fields by name; `_check_closures`: name free among bodies, joints, components, ropes; bodies known; not rigidly fixed (`_rigid_groups`) or joined by a joint other than free, at most one closure per pair of rigid groups; no flexible body on `_loop_bodies` (the tree path between the ends); `_joint_references` naming a closure refused. Left out of dumps when empty (`exclude_if`); the body tree is unchanged |
 | `components` | type, part, overrides, mechanical (shaft mounts to joints), signals `instance.pin`; `senses` (DES-043): required on sensor types, forbidden elsewhere; `joint` (OpenName), limit_switch and rotary_limit_switch `position` + `actuate_above` (required), incremental_encoder `reversed` (`SENSES_FIELDS`, `SENSES_REQUIRED`); `position` is `LengthOrAngle`: a float in metres, or an `AngleValue` (float subclass, radians) when written with an angle unit (rad, deg, mrad, turn, ...); no unit or another dimension refused; `_check_switch_dimension` against `SWITCH_JOINT_DIMENSIONS` (prismatic a length, revolute an angle): a position or a type `resolution` of the other dimension, or a switch on any other joint type, is an error naming the component and the joint; an open position takes either dimension until resolved; load_cell may name `payload` (case payload name, weld force) or `joint_reaction` (a design joint, else a case payload read at its fixed joint `<payload>_fixed`, ruling 24) and serial_imu `body` instead of `joint`, exactly one target (`SENSES_TARGETS`); `acts_on: {joint}` required on brake types, forbidden elsewhere (`ACTS_ON_TYPES`) |
 | `wiring` | `Wire{source, destination}` as `instance.port`; ports are the type's electrical pins; connectivity only in v1 (DES-041) |
 | `pin_bindings` | every signal bound once, MCU pins unique, mode suits direction (a bus mode is refused here); pin and mode in the chip's pin map (DES-029) |
@@ -81,11 +82,12 @@ Physical wire properties (a later component type). Error or report for a mass mi
 |---|---|---|
 | Mass cross-check | cad.py | 148 |
 | Design document | urdf.py | 462 |
-| Open values | schema.py | 122 |
-| Bodies | schema.py | 275 |
-| Joints | schema.py | 844 |
-| Components | schema.py | 969 |
-| Power, environment, firmware, messages | schema.py | 1187 |
-| Design | schema.py | 1449 |
-| Cross-reference checks | schema.py | 1509 |
-| Files and schema | schema.py | 2315 |
+| Open values | schema.py | 132 |
+| Bodies | schema.py | 285 |
+| Joints | schema.py | 854 |
+| Loop closures | schema.py | 979 |
+| Components | schema.py | 1038 |
+| Power, environment, firmware, messages | schema.py | 1253 |
+| Design | schema.py | 1515 |
+| Cross-reference checks | schema.py | 1576 |
+| Files and schema | schema.py | 2503 |
