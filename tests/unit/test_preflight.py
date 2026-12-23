@@ -1137,6 +1137,60 @@ TREES: dict[str, tuple[dict[str, str], bool]] = {
     ),
     "a name from a variable": ({"CMakeLists.txt": "mechsim_fw_add_app(mechsim_fw_${DESIGN} a.c)\n"}, True),
     "an include it cannot resolve": ({"CMakeLists.txt": "include(${ELSEWHERE}/apps.cmake)\n"}, True),
+    "a path changed after it is set": (
+        {"CMakeLists.txt": "set(A apps)\nstring(APPEND A .cmake)\ninclude(cmake/${A})\n", "cmake/apps.cmake": CALL},
+        True,
+    ),
+    "a path changed after it is set, where the first one is a file too": (
+        {
+            "CMakeLists.txt": "set(A apps)\ncmake_path(APPEND A mine)\nadd_subdirectory(${A})\n",
+            "apps/CMakeLists.txt": "\n",
+            "apps/mine/CMakeLists.txt": CALL,
+        },
+        True,
+    ),
+    "a loop over a name set before": (
+        {
+            "CMakeLists.txt": "set(d none)\nforeach(d arm robot)\n    include(app/${d}.cmake)\nendforeach()\n",
+            "app/none.cmake": "\n",
+            "app/robot.cmake": CALL,
+        },
+        True,
+    ),
+    "a variable the cache may hold": (
+        {"CMakeLists.txt": 'set(A none CACHE STRING "")\ninclude(${A}/apps.cmake)\n', "none/apps.cmake": "\n"},
+        True,
+    ),
+    "a setting whose presets name the folder": (
+        {
+            "CMakeLists.txt": 'set(A "" CACHE STRING "")\nif(A)\n    include(on/${A}/a.cmake)\nendif()\n',
+            "CMakePresets.json": '{"configurePresets": [{"name": "x", "cacheVariables": {"A": "robot"}}]}',
+            "on/robot/a.cmake": CALL,
+        },
+        True,
+    ),
+    "the same without the application": (
+        {
+            "CMakeLists.txt": 'set(A "" CACHE STRING "")\nif(A)\n    include(on/${A}/a.cmake)\nendif()\n',
+            "CMakePresets.json": '{"configurePresets": [{"name": "x", "cacheVariables": {"A": {"value": "arm"}}}]}',
+            "on/arm/a.cmake": "\n",
+        },
+        False,
+    ),
+    "a setting whose presets are kept elsewhere": (
+        {
+            "CMakeLists.txt": 'set(A none CACHE STRING "")\ninclude(${A}/apps.cmake)\n',
+            "CMakePresets.json": '{"include": ["more.json"]}',
+            "none/apps.cmake": "\n",
+        },
+        True,
+    ),
+    "a file it does not find": ({"CMakeLists.txt": "include(made/by/the/build.cmake)\n"}, True),
+    "a folder it does not find": ({"CMakeLists.txt": "add_subdirectory(made)\n"}, True),
+    "a variable set once and only read": (
+        {"CMakeLists.txt": "set(A cmake)\nmessage(${A})\ninclude(${A}/apps.cmake)\n", "cmake/apps.cmake": "\n"},
+        False,
+    ),
     "a variable set twice": ({"CMakeLists.txt": "set(A x)\nset(A y)\ninclude(${A}/apps.cmake)\n"}, True),
     "code CMake writes": ({"CMakeLists.txt": "cmake_language(EVAL CODE ${LINES})\n"}, True),
     "a module folder": ({"CMakeLists.txt": "set(CMAKE_MODULE_PATH cmake)\ninclude(Apps)\n"}, True),

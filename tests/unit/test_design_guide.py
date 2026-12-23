@@ -160,7 +160,10 @@ def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_r
     folder = tmp_path / "lever"
     folder.mkdir()
     unwritten = tmp_path / "root"
-    copy_tree(unwritten)
+    # The copy leaves out the tests' folder, which the tree's CMakeLists.txt reads: a folder not found is no answer.
+    tests = copy_tree(unwritten) / "tests"
+    tests.mkdir()
+    (tests / "CMakeLists.txt").write_text("", encoding="utf-8")
     for row in rows:
         root, edit = machine, next((edit for opening, edit in MISTAKES.items() if row.startswith(opening)), None)
         if edit is None:
@@ -220,6 +223,11 @@ def _the_shipped_function_changed(tree: Path, text: str) -> str:
     return text[:start] + body + text[end:].replace("mechsim_fw_add_app(mechsim_fw_", "mechsim_fw_add_app(")
 
 
+def _a_path_changed_after_it_is_set(tree: Path, text: str) -> str:
+    (tree / "app" / "apps.cmake").write_text(ADD, encoding="utf-8")
+    return text.replace(ADD, "set(APPS ${MECHSIM_FW_APP_ROOT}/apps)\nstring(APPEND APPS .cmake)\ninclude(${APPS})\n")
+
+
 def _every_folder(tree: Path, text: str) -> str:
     return text.replace(
         ADD,
@@ -252,6 +260,7 @@ def _after_a_hash_in_a_bracket(tree: Path, text: str) -> str:
     [
         _a_function_of_its_own,
         _the_shipped_function_changed,
+        _a_path_changed_after_it_is_set,
         pytest.param(_every_folder, marks=pytest.mark.long_run),
         pytest.param(_a_module_the_preset_finds, marks=pytest.mark.long_run),
         pytest.param(_after_a_hash_in_a_bracket, marks=pytest.mark.long_run),
@@ -310,4 +319,29 @@ def test_firmware_that_does_not_compile_leaves_the_baseline_as_it_is(
     assert err.startswith(f"--write-baseline: nothing written: L1 did not run: its design does not build: {said}: "), (
         out
     )
+    assert not baseline.exists()
+
+
+@pytest.mark.req("TST-027")
+def test_a_state_the_design_does_not_name_leaves_the_baseline_as_it_is(machine: Path, tmp_path: Path) -> None:
+    """The run alone finds it: the firmware reports 1, and the design names other numbers."""
+    named = re.search(r"state_codes: *\{([^}]*)\}", FILES[DESIGN])
+    assert named is not None
+    assert "1:" in named.group(1)
+    design = tmp_path / "designs" / "lever" / "design.yaml"
+    design.parent.mkdir(parents=True)
+    design.write_text(FILES[DESIGN].replace(named.group(1), named.group(1).replace("1:", "7:")), encoding="utf-8")
+    suite = tmp_path / "test_cases" / "lever"
+    suite.mkdir(parents=True)
+    (suite / "L1.yaml").write_text(FILES[CASE], encoding="utf-8")
+    baseline = tmp_path / "next.yaml"
+    code, out, err = _call(["validate", str(design)], tmp_path)
+    assert (code, err) == (EXIT_PASS, ""), out
+    argv = ["suite", str(suite), "--out", str(tmp_path / "runs"), "--write-baseline", str(baseline)]
+    code, out, err = _call([*argv, "--design", str(design)], tmp_path)
+    assert code == EXIT_ERROR
+    assert err.startswith(
+        "--write-baseline: nothing written: L1 did not run: its design does not fit its firmware or chip: "
+        "firmware state code 1 has no name in firmware.state_codes"
+    ), out
     assert not baseline.exists()

@@ -7,6 +7,7 @@ be built; `tests/unit/test_preflight.py` compares it with the core's own compone
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -293,6 +294,7 @@ _DEFINITION = re.compile(
 )
 _READ_ON = re.compile(r"\b(include|add_subdirectory)\s*\(\s*(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
 _SET = re.compile(r"\bset\s*\(\s*(\w+)\s+(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
+_CONDITION = re.compile(r"\b(?:if|elseif|while)\s*\((?:[^()]|\([^()]*\))*\)", re.IGNORECASE)
 _VARIABLE = re.compile(r"\$\{(\w+)\}")
 # The commands that make a target of their first argument; a tree's own functions that call one join them.
 _MAKES_TARGET = ("add_library", "add_executable", "add_custom_target", "mechsim_fw_add_app")
@@ -346,11 +348,14 @@ def builds_application(tree: Path, target: str) -> bool:
     """Whether the firmware tree builds `target`, read from its CMakeLists.txt and the files that one includes, nothing
     configured. True as well when the reading cannot tell, since a design that runs is never refused: a target named
     from a variable, but for a function that names it after its own first argument, as the shipped `mechsim_fw_add_app`
-    does; a file included by a path it cannot resolve, or a module that is not CMake's own; code CMake writes itself
+    does; a file or folder read by a path it cannot resolve or where it finds none, or a module that is not CMake's own;
+    code CMake writes itself
     (`cmake_language`); a module folder or a package of the tree's own. A name found only in a comment does not
     count; a condition around the call is not evaluated."""
     named = re.compile(rf"(?<!\w){re.escape(target)}(?:_native)?(?!\w)")
+    presets = _preset_values(tree)
     variables: dict[str, str | None] = {}
+    settings: dict[str, list[str]] = {}
     queue = [(tree / "CMakeLists.txt", tree)]
     read: dict[Path, str] = {}
     while len(queue) > 0:
@@ -369,6 +374,15 @@ def builds_application(tree: Path, target: str) -> bool:
             value = match.group(2).strip('"')
             if variables.setdefault(match.group(1), value) != value:
                 variables[match.group(1)] = None
+        for name in variables:
+            changed, cached = _changes(text, name)
+            if changed or cached is not None:
+                variables[name] = None
+            if changed:
+                settings[name] = []
+            elif cached is not None and presets is not None:
+                values = {cached, *presets.get(name, ())} - {""}
+                settings.setdefault(name, sorted(values))
         known = {
             **variables,
             "CMAKE_CURRENT_SOURCE_DIR": str(folder),
@@ -377,16 +391,62 @@ def builds_application(tree: Path, target: str) -> bool:
             "PROJECT_SOURCE_DIR": str(tree),
         }
         for match in _READ_ON.finditer(text):
-            named_path = _expanded(match.group(2).strip('"'), known)
-            if named_path is None:
-                return True
-            if match.group(1).lower() == "add_subdirectory":
-                queue.append((folder / named_path / "CMakeLists.txt", folder / named_path))
-            elif "/" in named_path or "." in named_path:
-                queue.append((folder / named_path, folder))
-            elif named_path not in _KNOWN_MODULES:
-                return True
+            for named_path in _paths(match.group(2).strip('"'), known, settings):
+                if named_path is None:
+                    return True
+                found = (folder / named_path, folder)
+                if match.group(1).lower() == "add_subdirectory":
+                    found = (folder / named_path / "CMakeLists.txt", folder / named_path)
+                elif "/" not in named_path and "." not in named_path:
+                    if named_path not in _KNOWN_MODULES:
+                        return True
+                    continue
+                if not found[0].is_file():
+                    return True
+                queue.append(found)
     return _names_from_variables(list(read.values()), target)
+
+
+def _changes(text: str, name: str) -> tuple[bool, str | None]:
+    """Whether `text` names the variable in another way than by one `set` and in conditions (`string(APPEND`,
+    `foreach(`, `cmake_path(`, a `set` of several values), so that it may hold something else, and its default when
+    that `set` makes it a setting of the build (`CACHE`)."""
+    alone = rf"\bset\s*\(\s*{re.escape(name)}\s+(\"[^\"]*\"|[^\s)]+)\s*(\)|CACHE\b)"
+    sets = list(re.finditer(alone, text, re.IGNORECASE))
+    named = re.findall(rf"(?<![\w{{]){re.escape(name)}(?!\w)", _CONDITION.sub(" ", text))
+    cached = [match.group(1).strip('"') for match in sets if match.group(2) != ")"]
+    if len(named) > len(sets) or len(set(cached)) > 1:
+        return True, None
+    return False, next(iter(cached), None)
+
+
+def _preset_values(tree: Path) -> dict[str, set[str]] | None:
+    """What the tree's `CMakePresets.json` gives each setting of the build, or None when it cannot be read whole."""
+    try:
+        held = json.loads((tree / "CMakePresets.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(held, dict) or "include" in held:
+        return None
+    values: dict[str, set[str]] = {}
+    for preset in held.get("configurePresets", []):
+        for name, value in preset.get("cacheVariables", {}).items():
+            if isinstance(value, dict):
+                value = value.get("value")
+            values.setdefault(name, set()).add(str(value))
+    return values
+
+
+def _paths(text: str, variables: Mapping[str, str | None], settings: Mapping[str, Sequence[str]]) -> list[str | None]:
+    """Each path `text` may be, by the values its settings of the build may have; None for one that is not known."""
+    for name in _VARIABLE.findall(text):
+        if variables.get(name) is None and len(settings.get(name, ())) > 0:
+            return [
+                path
+                for value in settings[name]
+                for path in _paths(text.replace(f"${{{name}}}", value), variables, settings)
+            ]
+    return [_expanded(text, variables)]
 
 
 def _names_from_variables(texts: Sequence[str], target: str) -> bool:

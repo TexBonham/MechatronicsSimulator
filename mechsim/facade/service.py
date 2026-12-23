@@ -603,6 +603,8 @@ FIRMWARE_FAILURES = (
     "target firmware build failed",
     "target firmware build made no image",
 )
+# How it opens when the design's own data is what the running firmware or the chip's emulation cannot be matched with.
+DESIGN_MISMATCHES = ("firmware state code ", "emulated mode: the design", "emulated mode: pin ")
 # What `mechsim.scoring.score.run_failed` puts before the error of a run that failed once started, where the emulated
 # target is built.
 RUN_FAILED = "run error: "
@@ -630,6 +632,8 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
             return "its design does not build: " + "; ".join(failure.removeprefix("build failed:").strip().splitlines())
     if said.startswith(FIRMWARE_FAILURES):
         return f"its design does not build: {said}"
+    if said.startswith(DESIGN_MISMATCHES):
+        return f"its design does not fit its firmware or chip: {said}"
     problems = design_problems(design, registry)
     if len(problems) > 0:
         return f"no case can run its design: {problems[0]}"
