@@ -31,18 +31,28 @@ from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, IntegrityError
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
-from mechsim.schema_base import StrictModel
+from mechsim.schema_base import StrictModel, format_errors
 from mechsim.scoring.score import (
     CriterionResult,
+    ScoringError,
     SuiteScore,
     diff_sections,
     report_markdown,
     report_text,
     suite_baseline,
 )
-from mechsim.testing.baseline import BaselineDiff, BaselineError, baseline_target_note, write_baseline
+from mechsim.testing.baseline import Baseline, BaselineDiff, BaselineError, baseline_target_note, write_baseline
 from mechsim.testing.driver import Archiver, ArchiveReader, RecordView, RunMetadata
-from mechsim.testing.runner import RunnerError, RunResult, Services, run_case, run_id, run_suite, suite_cases
+from mechsim.testing.runner import (
+    RunnerError,
+    RunResult,
+    Services,
+    SuiteRun,
+    run_case,
+    run_id,
+    run_suite,
+    suite_cases,
+)
 from mechsim.testing.schema import (
     ADAPTER_SETTING,
     DESIGNS_ROOT,
@@ -564,6 +574,19 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _next_baseline(run: SuiteRun) -> tuple[Baseline | None, list[str]]:
+    """The suite's summary as a baseline (`suite --write-baseline`, TST-027), or None and why it makes none. A suite
+    that did not load or whose runs errored has said why already and adds no line, so it ends as without the flag."""
+    try:
+        return suite_baseline(run.score), []
+    except ValidationError as error:
+        return None, [f"--write-baseline: suite {run.score.name}: {message}" for message in format_errors(error)]
+    except ScoringError as error:
+        if len(run.errors) > 0 or run.score.status == "error":
+            return None, []
+        return None, [f"--write-baseline: {error}"]
+
+
 def _plain(value: Any) -> JsonValue:
     if isinstance(value, dict):
         return {str(key): _plain(item) for key, item in value.items()}
@@ -919,7 +942,7 @@ class Facade:
         baseline_path: Path | None = None,
     ) -> SuiteResultSummary:
         """Every case of the suite, the regression diff, `<out>/<name>_report.txt`, and on request the shareable
-        Markdown report (SCO-012) and the summary as a baseline file."""
+        Markdown report (SCO-012) and the summary as a baseline file, unless it makes none (`_next_baseline`)."""
         if baseline_path is not None:
             try:
                 baseline_target_note(baseline_path)
@@ -941,12 +964,18 @@ class Facade:
             write_fresh(report_path, markdown)
             markdown_path = str(report_path)
         written_baseline: str | None = None
+        errors = list(run.errors)
         if baseline_path is not None:
-            try:
-                write_baseline(baseline_path, suite_baseline(run.score))
-            except BaselineError as error:
-                raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
-            written_baseline = str(baseline_path)
+            baseline, refused = _next_baseline(run)
+            errors += refused
+            if baseline is not None:
+                try:
+                    write_baseline(baseline_path, baseline)
+                except BaselineError as error:
+                    raise FacadeError(
+                        "validation_failed", f"--write-baseline: {error}", "TST-027", "baseline"
+                    ) from error
+                written_baseline = str(baseline_path)
         for case_run in run.runs:
             if case_run.archive is not None:
                 self._scores[case_run.archive.resolve()] = case_run.score.criteria
@@ -961,7 +990,7 @@ class Facade:
             report_path=str(report),
             markdown_path=markdown_path,
             baseline_path=written_baseline,
-            errors=list(run.errors),
+            errors=errors,
             runs=[_summary(case_run, case_run.score.case_id) for case_run in run.runs],
         )
         self._suites[suite_id] = (summary, markdown)

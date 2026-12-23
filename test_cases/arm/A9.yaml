@@ -1,8 +1,7 @@
 # A9 (ACC-054; the arm, ACC-044): overload by stall detection (round 8 ruling 4, option (b), no weight sensor): with
 # ${overload_mass} on the wrist from the start, a lift of the shoulder through horizontal ends in encoder_mismatch
-# (FW-069). The payload is attached at power on: a payload attached at t = 0 is a fixed child of the wrist (ruling 24)
-# and the native adapter refuses a mass change on it (`set_payload_mass`: not a payload the document names; brief
-# M5-A2, reported), so the case cannot load it after homing. Torques carry the payload's offset (ACC-048): its centre
+# (FW-069). The payload is attached at power on, a fixed child of the wrist (ruling 24): the case dates from brief M5-A2,
+# before a run could change such a payload's mass (TST-052). Torques carry the payload's offset (ACC-048): its centre
 # hangs d = 0.0773 m from the wrist, perpendicular to link 2, adding m_p g d sin(theta_1 + theta_2) to both joints.
 # The elbow starts at -2.3 rad, 0.1 rad above its switch, so homing does not lift the overload through the elbow's
 # peak (from the hanging start it would ask the NEMA 17 for g sqrt((m_2 c_2 + (m_w + m_p) l_2)^2 + (m_p d)^2) / (n eta)
