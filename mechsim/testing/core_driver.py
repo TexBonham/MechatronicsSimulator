@@ -1085,7 +1085,7 @@ class CoreDriver:
                     state.presses.append((str(fault.target), fault.start_tick, fault.end_tick))
             self.labels = labels
             self._runner = state
-            kernel.register_party(RunnerParty(state, _rate(config.physics_rate)))
+            kernel.register_party(RunnerParty(state, kernel.config))
             kernel.register_party(layer)
             if build.design.firmware is not None:
                 if config.control_rate is None:

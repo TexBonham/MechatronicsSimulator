@@ -9,6 +9,7 @@ variations, which are runs of the same code with other numbers (a variation reru
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -59,14 +60,16 @@ def cases_run_here() -> list[object]:
 
 
 def cites(path: Path, function: str, requirement: str, case: str) -> bool:
-    """Whether `function` in the test file carries `requirement` in a decorator and names `case` in its source."""
+    """Whether `function` in the test file carries `requirement` in a decorator and names `case` in its source, as a
+    whole name: `G12` does not name G1, `P1_period` names P1."""
+    named = re.compile(rf"(?<![A-Za-z0-9]){re.escape(case)}(?![A-Za-z0-9])")
     text = path.read_text(encoding="utf-8")
     for node in ast.parse(text).body:
         if isinstance(node, ast.FunctionDef) and node.name == function:
             constants = [item.value for mark in node.decorator_list for item in ast.walk(mark) if _is_text(item)]
             start = min(mark.lineno for mark in node.decorator_list)
             source = "\n".join(text.splitlines()[start - 1 : node.end_lineno])
-            return requirement in constants and case in source
+            return requirement in constants and named.search(source) is not None
     return False
 
 
@@ -91,13 +94,18 @@ def test_a_named_test_that_does_not_cite_the_row_or_run_the_case_is_not_taken(tm
     path = tmp_path / "test_x.py"
     path.write_text(
         '@pytest.mark.req("INV-014")\ndef test_one():\n    run("G7")\n\n\n'
-        '@pytest.mark.req("ACC-045")\ndef test_two():\n    run("G7")\n',
+        '@pytest.mark.req("ACC-045")\ndef test_two():\n    run("G7")\n\n\n'
+        '@pytest.mark.req("INV-014")\ndef test_four():\n    run("G12")\n    run("P1_period")\n',
         encoding="utf-8",
     )
     assert cites(path, "test_one", "INV-014", "G7")
     assert not cites(path, "test_one", "INV-014", "G8")
     assert not cites(path, "test_two", "INV-014", "G7")
     assert not cites(path, "test_three", "INV-014", "G7")
+    assert not cites(path, "test_four", "INV-014", "G1")
+    assert not cites(path, "test_four", "INV-014", "G2")
+    assert cites(path, "test_four", "INV-014", "G12")
+    assert cites(path, "test_four", "INV-014", "P1")
 
 
 @pytest.mark.req("INV-014", "INV-004")

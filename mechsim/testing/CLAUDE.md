@@ -77,14 +77,14 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Services | core_driver.py | 1338 |
 | Errors and runner state | core_wiring.py | 141 |
 | Runner party | core_wiring.py | 195 |
-| Joint places and inertia | core_wiring.py | 300 |
-| Component parameters | core_wiring.py | 399 |
-| Fault injection and ticks | core_wiring.py | 672 |
-| Buses and frame devices | core_wiring.py | 699 |
-| Assembly | core_wiring.py | 828 |
-| Controller build | core_wiring.py | 851 |
-| Signal layer | core_wiring.py | 1357 |
-| Event and operator wiring | core_wiring.py | 1567 |
+| Joint places and inertia | core_wiring.py | 296 |
+| Component parameters | core_wiring.py | 395 |
+| Fault injection and ticks | core_wiring.py | 668 |
+| Buses and frame devices | core_wiring.py | 695 |
+| Assembly | core_wiring.py | 824 |
+| Controller build | core_wiring.py | 847 |
+| Signal layer | core_wiring.py | 1353 |
+| Event and operator wiring | core_wiring.py | 1563 |
 | Structural results | driver.py | 243 |
 | Timing | runner.py | 122 |
 | Loading and resolution | runner.py | 150 |

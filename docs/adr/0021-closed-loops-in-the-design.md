@@ -53,7 +53,8 @@ sensor, brake or carried load on the closure. "The same two bodies" counts bodie
 A closure beside a joint (a second bearing on a shaft) can leave a freedom; it is refused as not supported in version 1, not as
 impossible. So is every second closure on a pair: two points apart in a hinge's plane make the pair rigid and the run ends at its
 first step with a solver error naming nothing, a hinge written twice runs with the second at zero force, and the one legitimate
-case, two points on one axis, is one hinge.
+case, two points on one axis, is one hinge. The motion is the same;
+what the one hinge does not record is how the pair's moment splits between the two places.
 
 Not detected: bodies made rigid by closures over several pairs. Measured on the four-bar: with the coupler also pinned to the
 world, or with two or three braces across the linkage, the run stands still, the forces of a redundant structure being one split

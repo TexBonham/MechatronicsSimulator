@@ -32,8 +32,6 @@ def include_check(app: Path) -> subprocess.CompletedProcess[str]:
 def test_application_code_includes_the_board_interface_and_nothing_else_from_outside() -> None:
     files = [path for path in (FIRMWARE / "app").rglob("*") if path.is_file()]
     assert {path.parent.name for path in files} >= {"arm", "gantry"}
-    # The check reads *.c and *.h: a source of another suffix would pass unread.
-    assert {path.suffix for path in files} == {".c", ".h"}
     texts = [path.read_text(encoding="utf-8") for path in files]
     assert any('#include "mechsim_board.h"' in text for text in texts)
     result = include_check(FIRMWARE / "app")
@@ -68,3 +66,17 @@ def test_an_include_of_the_simulator_or_a_vendor_library_is_rejected(directive: 
     result = include_check(app)
     assert result.returncode != 0
     assert source.name in result.stderr
+
+
+@pytest.mark.req("INV-008")
+@pytest.mark.parametrize("name", ["gantry/table.inc", "gantry/late.hpp", "arm/deep/notes", "table.C"])
+def test_a_file_of_any_suffix_under_the_application_is_read(name: str, tmp_path: Path) -> None:
+    app = tmp_path / "app"
+    shutil.copytree(FIRMWARE / "app", app)
+    (app / name).parent.mkdir(parents=True, exist_ok=True)
+    (app / name).write_text('#include "mechsim_board.h"\n', encoding="utf-8")
+    assert include_check(app).returncode == 0
+    (app / name).write_text('#include "stm32h7xx_hal.h"\n', encoding="utf-8")
+    result = include_check(app)
+    assert result.returncode != 0
+    assert Path(name).name in result.stderr

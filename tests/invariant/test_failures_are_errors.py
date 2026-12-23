@@ -19,7 +19,7 @@ import pytest
 
 from mechsim.builder.result import BuildResult
 from mechsim.design.schema import Design
-from mechsim.physics.neutral import PhysicsModel, PointConstraint
+from mechsim.physics.neutral import PhysicsModel
 from mechsim.record import RunArchive
 from mechsim.scoring.score import SuiteScore, report_text
 from mechsim.testing import core_driver, core_wiring
@@ -67,25 +67,17 @@ def assert_ended_with_a_report(result: RunResult, party: str, cause: str) -> int
 
 @pytest.mark.req("INV-007")
 def test_constraint_drift_beyond_the_limit_ends_the_run_with_a_report(tmp_path: Path) -> None:
-    """P1's link with its centre of mass, 0.25 m from the pivot, also held at a world point 0.249 m from it: no angle
-    closes the loop, so the residual is at least the 1 mm the two radii differ by, 1000 times the default threshold of
-    1e-6 m, and the first step ends the run."""
+    """The four-bar with its position projection switched off: the constraint is then held at velocity level only, each
+    step leaves an error of second order in it, and they add up until the loop is open by more than the default
+    threshold of 1e-6 m. Steps that ran come first, so the run ends in its middle."""
 
-    def loop(model: PhysicsModel) -> PhysicsModel:
-        held = PointConstraint.model_validate(
-            {
-                "type": "point",
-                "name": "loop",
-                "body_a": "link",
-                "body_b": "world",
-                "anchor_a": ("0.25 m", "0 m", "0 m"),
-                "anchor_b": ("0 m", "-0.249 m", "0 m"),
-            }
-        )
-        return model.model_copy(update={"constraints": (held,)})
+    def unprojected(model: PhysicsModel) -> PhysicsModel:
+        return model.model_copy(update={"run": model.run.model_copy(update={"projection_iterations": 0})})
 
-    result = _run("pendulum/P1_period", loop, tmp_path)
-    assert assert_ended_with_a_report(result, "physics", "drift exceeds the threshold") == 0
+    result = _run("four_bar/F1_release", unprojected, tmp_path)
+    end = assert_ended_with_a_report(result, "physics", "drift exceeds the threshold")
+    print(f"F1 without position projection ended at tick {end}")
+    assert end > 0
 
 
 @pytest.mark.req("INV-007")
