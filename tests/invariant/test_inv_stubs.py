@@ -1,6 +1,4 @@
-"""The workflow tests (INV-019, INV-020) and the strict-xfail stubs left in the INV spec: INV-010 and INV-016, rules
-of the process that a review decides and no run can, and INV-018, of which `test_spec_tolerances.py` holds the rows it
-names (brief M7-V2)."""
+"""The workflow tests of the INV spec (INV-019, INV-020)."""
 
 import ast
 import copy
@@ -56,33 +54,6 @@ def pytest_marks(path: Path, name: str) -> list[str]:
                     marks.append(target.attr)
             return marks
     raise AssertionError(f"{path.name}: no test {name}")
-
-
-@pytest.mark.req("INV-010")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_010() -> None:
-    """Every behavior change shall cite the requirement IDs it implements or changes and carry its spec
-    edit in the same commit.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-016")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_016() -> None:
-    """Every requirement shall have a test stub committed as a strict expected failure before any code is
-    written for it.
-    """
-    raise NotImplementedError
-
-
-@pytest.mark.req("INV-018")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_inv_018() -> None:
-    """Every test tolerance shall be stated in a spec, and a tolerance shall change only by a reviewed spec
-    edit.
-    """
-    raise NotImplementedError
 
 
 def _workflow_jobs(name: str) -> dict[str, Any]:

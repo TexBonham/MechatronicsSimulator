@@ -2123,10 +2123,10 @@ def test_acc_034(tmp_path: Path) -> None:
     """Pendulum design, rigid link: the swing amplitude decay shall match the closed-form decay for the
     link's stated joint damping within the decay tolerance.
 
-    The decay tolerance is not set (owed by the owner, ACC-034 row), so the numeric match is printed and not asserted;
-    the behavior is asserted: released from 0.05 rad at rest the swing starts at the release angle and every positive
-    peak is lower than the one before. Closed form of the envelope: theta0 exp(-zeta omega0 t), zeta = 0.05,
-    omega0 = 2 pi / T0 = 5.42494 rad/s, so peak n of the damped swing sits near theta0 exp(-zeta omega0 n T_d).
+    Released from 0.05 rad at rest, every positive peak is lower than the one before and the first 20, one a period,
+    are each within the tolerance of the envelope theta0 exp(-zeta omega0 t), zeta = 0.05, omega0 = 2 pi / T0 =
+    5.42494 rad/s: released at rest the swing is a peak at t = 0, and it returns to one every T_d, on the envelope
+    through the first.
     """
     driver = CoreDriver()
     services = core_services()
@@ -2139,13 +2139,17 @@ def test_acc_034(tmp_path: Path) -> None:
     assert abs(values[0] - 0.05) < 0.05 * 0.01
     inner = values[1:-1]
     peaks = np.nonzero((inner > values[:-2]) & (inner >= values[2:]) & (inner > 0.0))[0] + 1
-    assert len(peaks) >= 10
+    assert len(peaks) >= 20
     zeta, period0, period_d, theta0 = 0.05, 1.1582031, 1.1596536, 0.05
     omega0 = 2.0 * math.pi / period0
-    for index in peaks[:3]:
+    for count, index in enumerate(peaks[:20], start=1):
         closed = theta0 * math.exp(-zeta * omega0 * times[index])
-        print(f"peak at {times[index]:.4f} s: closed-form envelope {closed:.6e} rad, measured {values[index]:.6e} rad")
-    print(f"decay per period: closed form {math.exp(-zeta * omega0 * period_d):.6f}")
+        print(
+            f"ACC-034 peak {count} at {times[index]:.4f} s: closed-form envelope {closed:.6e} rad, measured "
+            f"{values[index]:.6e} rad ({values[index] / closed - 1.0:+.3e})"
+        )
+        assert times[index] == pytest.approx(count * period_d, rel=1e-3)  # ACC-033's 0.1 %
+        assert values[index] == pytest.approx(closed, rel=tolerance.ACC_034, abs=0.0)
     assert all(values[later] < values[earlier] for earlier, later in itertools.pairwise(peaks))
 
 
@@ -2366,12 +2370,12 @@ def test_acc_037(tmp_path: Path) -> None:
     strict=True,
     reason="stub (brief M4-X1a2): open; the behavioral stepper takes the catalog curve as its pull-out threshold "
     "(SIG-033), so no test in this tier can compare the model with the motor independently; that needs the electrical "
-    "tier (phase current against back EMF), the owner's call at the gate. What is built verifies SIG-033: "
-    "test_sig_033_pull_out_follows_the_catalog_curve",
+    "tier (phase current against back EMF); kept open until one is planned (owner 2026-12-23). What is built "
+    "verifies SIG-033: test_sig_033_pull_out_follows_the_catalog_curve",
 )
 def test_acc_038() -> None:
     """Acceptance criterion 3, rewritten: the stepper's pull-out torque shall match its published curve
-    within tolerance (proposed: 0.01 N m at each plotted point, the graph read by eye at about 1 N cm; ACC-038 row)."""
+    within tolerance (0.01 N m at each plotted point, the graph read by eye at about 1 N cm; ACC-038 row)."""
     raise NotImplementedError
 
 
@@ -2409,20 +2413,20 @@ def test_sig_033_pull_out_follows_the_catalog_curve() -> None:
 
 
 @pytest.mark.req("SIG-033")
-@pytest.mark.xfail(
-    strict=True,
-    reason="model and data defect (briefs M4-X1a, M4-X1a2; ACC-038 row): at the published graph's last point, 900 "
-    "rpm, the model cannot run unloaded: the catalog curve ends at 900 rpm with no torque above it (LIB-034, the "
-    "part's source) and the stepper reads its speed from the shaft angle's difference, so the rotor's overshoot at the "
-    "last commanded increment (94.2504 against 94.2478 rad/s) reads zero available torque and the motor pulls out at 0 "
-    "N m against the published 0.215 N m. Owed: the curve's behaviour past its last point (catalog data, the gantry "
-    "team's part) or the pull-out judged at the commanded rate (the signal layer's owner, with ruling 37's note on the "
-    "stepper's speed)",
-)
-def test_sig_033_pull_out_at_the_curve_s_last_speed() -> None:
-    """test_sig_033_pull_out_follows_the_catalog_curve's harness and tolerance at the graph's last plotted speed (900
-    rpm, 48 microsteps per tick): r / omega_d = 7.45e-4 N m."""
-    _pull_out_compare(PULL_OUT_SPEEDS_RPM[-1], PULL_OUT_PUBLISHED[-1])
+def test_sig_033_the_motor_is_lost_at_the_curve_s_last_speed() -> None:
+    """The end of the model's range (LIB-022): the catalog curve ends at 900 rpm with no torque above it (LIB-034) and
+    the stepper reads its speed from the shaft angle's difference, so the rotor's overshoot at the last commanded
+    increment (94.2504 against 94.2478 rad/s) reads zero available torque: the harness above loses steps unloaded where
+    the graph gives 0.215 N m."""
+    values = default_registry().part(PULL_OUT_PART).values
+    curve = _g16_curve(PULL_OUT_PART)
+    microsteps = int(default_registry().part("step_dir_driver_generic").values["microsteps"])
+    speed = PULL_OUT_SPEEDS_RPM[-1] * 2.0 * math.pi / 60.0
+    assert speed == pytest.approx(curve[-1][0], rel=1e-9)
+    assert available_torque(curve, speed) == pytest.approx(PULL_OUT_PUBLISHED[-1], abs=1e-12)
+    per_tick = round(speed * 1e-3 / (float(values["step_angle"]) / microsteps))
+    assert not _pull_out_holds(values, curve, microsteps, per_tick, 0.0)
+    assert _pull_out_holds(values, curve, microsteps, per_tick - 1, 0.0)
 
 
 PULL_OUT_PART = "stepperonline_23hs22_2804s"

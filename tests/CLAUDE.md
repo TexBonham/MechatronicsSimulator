@@ -203,9 +203,9 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | G16, motor sizing (ACC-031, ACC-032, LIB-017) | acceptance/test_acc_stubs.py | 1469 |
 | In motion, evaluation start 0 (ACC-032, rulings 93, 95) | acceptance/test_acc_stubs.py | 1904 |
 | ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2099 |
-| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2152 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2752 |
-| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2755 |
+| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2156 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2756 |
+| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2759 |
 
 Filled gantry: `test_builder_support.py`.
 

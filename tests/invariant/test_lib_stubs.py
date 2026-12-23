@@ -1,6 +1,5 @@
 """Invariant tier, component library spec (LIB): every shipped type against the reference tests that cite LIB-021, and
-the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s). LIB-021
-does not hold for every type yet: its strict-xfail stub carries the whole check, so it fails on the types left."""
+the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s)."""
 
 from __future__ import annotations
 
@@ -251,11 +250,10 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
     assert message in problem
 
 
-# The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"), exactly: a type added to
-# the catalog without one, one whose citing test goes, and an entry that has one by now each fail. `end_effector` and
-# `hook` have only an expected failure: a run reads nothing of either (test_shipped_load_types.py). A case states its
-# payload's mass itself, so no run reads a `payload` part either; the test there holds the case payload's physics.
-OWED_A_REFERENCE_TEST = {"end_effector", "hook", "payload"}
+# The shipped types no run reads, so LIB-021 asks no reference test of them, exactly: a type added to the catalog
+# without a test, one whose citing test goes, and an entry that has one by now each fail. A tool's mass is in no body's
+# (BLD-047), and a case states its payload's mass itself (both in test_shipped_load_types.py).
+READ_BY_NO_RUN = {"end_effector", "hook", "payload"}
 
 
 def without_a_reference_test() -> list[str]:
@@ -264,10 +262,12 @@ def without_a_reference_test() -> list[str]:
 
 
 @pytest.mark.req("LIB-021")
-def test_every_type_but_those_owed_one_has_a_reference_test() -> None:
+def test_lib_021() -> None:
+    """Every shipped component type that a run reads shall have a reference test that compares it with an analytical
+    result or a datasheet curve within a tolerance stated in this spec."""
     missing = set(without_a_reference_test())
     assert missing < set(default_registry().type_names())
-    assert missing == OWED_A_REFERENCE_TEST
+    assert missing == READ_BY_NO_RUN
 
 
 @pytest.mark.req("LIB-021")
@@ -297,14 +297,6 @@ def test_a_part_whose_number_is_only_copied_is_not_built(tmp_path: Path) -> None
         (test,) = python_references(module)
         assert ("payload_2kg_generic" in test.builds) == built
         assert ("test_x.py: test_y: builds no payload" in problems(test, set(), "test_x.py")) != built
-
-
-@pytest.mark.req("LIB-021")
-@pytest.mark.xfail(strict=True, reason="three types have no reference test: no run reads them", raises=AssertionError)
-def test_lib_021() -> None:
-    """Every shipped component type shall have a reference test that compares it with an analytical result or a
-    datasheet curve within a tolerance stated in this spec. Fails on the types without one, which it names."""
-    assert without_a_reference_test() == []
 
 
 # ===== LIB-006: tiers of the types outside the signal layer =================

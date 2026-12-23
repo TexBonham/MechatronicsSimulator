@@ -1,7 +1,7 @@
 # ADR 0021: Closed loops in the design file
 
 Date: 2026-12-23
-Status: Proposed
+Status: Accepted (owner 2026-12-23, milestone 7 gate)
 Closes rulings: round 10 plan, decision 2 A (closed loops in a design file, milestone 7); BLD-004
 Supersedes: none (ADR 0003's constraints element gains its design-file source; DES-002's open row "Closed-loop mates")
 
