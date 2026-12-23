@@ -58,10 +58,10 @@ CASES = {
 # (two compilers and two math runtimes: a platform and build of its own, Decisions row 55). G1 moved a second time with
 # brief M7-V5 (round 10), on both platforms alike, from
 #   3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4:
-# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed. Every value moved
-# with brief M8-S1 (round 11), which takes the two input files' texts out of the digest; the arithmetic is the same, the
-# values before it (Linux-gcc G1 24a5e538...0cf7, P1 cc4562d1...44d5; Windows-msvc G1 the same, P1 854b0047...242c) held
-# on the build the new ones were read from.
+# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed.
+# Every value moved with brief M8-S1 (round 11), which takes the two input files' texts out of the digest. The
+# arithmetic is the same: the values before it (Linux-gcc G1 24a5e538...0cf7, P1 cc4562d1...44d5; Windows-msvc G1 the same, P1
+# 854b0047...242c) held on the build the new ones were read from.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
         "G1": "497f12aac1aef5181565e54aa432fdeeddab721754bd6982a423e7326e80e780",
