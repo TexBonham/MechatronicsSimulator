@@ -20,12 +20,12 @@ gate, or a decision that changes what gets built. The close waits for the owner'
 - Landing 2 (V1, V2, V3, L1, V4 and their fix rounds) merged into the round branch as f3fe885: reviews accepted, green.
 - Landing 5 (V5 units and part tiers, V6 a reference test per type, V4's second fix round, P1 engine speed and stepper
   torque, S1 brake and baselines, both reviews' fixes) merged into the round branch as 420a950: bce26e1 green on all four.
-- Landing 6 (`wip/10-land6`, on landing 5): B1, joint backlash, BLD-047 (a component's mass in no body's mass, with a report
-  line) and the suite command's refusals. Audit done, its findings fixed. Fable review done: the drive's damper at the free
-  play wrong on both tiers, a transmission's own backlash on the second-order tier gains energy, four low findings in the
-  suite command (fixed by the coordinator). The author's fix round runs on `wip/10-fix4` (`m7-b1-fix.md`), then a narrow
-  fresh re-review of the engine part, one push, CI. The full local run at 29584c1: 7076 passed, one test to follow the new
-  note line (fixed, db7cef6); 82f4d0e's CI shows that one failure too.
+- Landing 6 (`wip/10-land6`, 304790c, on landing 5): B1, joint backlash, with its fix round (one law on both tiers; a
+  transmission's backlash refused on the second-order tier), BLD-047 (a component's mass in no body's mass, with a report
+  line) and the suite command's refusals. Audit and two Fable reviews done, all findings applied; accepted. CI running; at
+  b08ef1a (the same engine code) python on both systems, browser, cad, renode and firmware were green.
+- The gate audit (Opus) and gate review (Fable) run on a trial merge of landing 6 (`-10-v1`, detached) while CI runs; the
+  reference-validator waits for CI's logs.
 - Then the gate (briefs written: `gate-reference-validator.md`, `gate-invariant-audit.md`, `review-round10-gate.md`), the close
   sweep, the close commit for the owner.
 
