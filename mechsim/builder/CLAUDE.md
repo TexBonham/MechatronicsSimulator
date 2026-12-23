@@ -57,6 +57,7 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   omega_1, 1 / (zeta omega_1); a carrying member adds `structure.lowest_carried_frequency` over the span and the realised
   zeta omega_c / omega_1); no ratio or 0: an undamped note. `LumpedRecord` carries `first_frequency`, `damping_ratio`,
   `node_damping`.
+- Loop closures (BLD-004): `physics._closures` writes each design closure as a neutral hinge or point constraint, body_a the parent, the child's anchor and axis from the reference configuration; the pair counts as joined in `_check_overlap`. `translate` excludes its contact, refuses a start pose that leaves it open (`closure_gaps`, `StartStateError`, the run's drift threshold) and writes its report line; `constraints` only when the design has closures.
 - Transmission damping (BLD-041): `physics.transmission_damping(zeta, k, m)` = 2 zeta sqrt(k m), m the driven body's
   subtree mass at build time; written as the neutral transmission's `damping` when the part's `damping_ratio` is above 0.
   A gear pair passes I = `driven.driven_inertia` (the subtree's inertia about the driven joint's axis, every joint at
@@ -79,22 +80,23 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   a note, not an element, and is listed in `payload_ropes`; the native run hangs the case payload on it
   (`with_payload(..., rope=, starts=)`).
 - Reference tests: `tests/reference/lumped_beam_support.py` steps the built lumped member on `_engine` (tests only).
-- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull(base / file, file, sha256)`, no OCP) as neutral convex hulls, vertices exact; a hull whose bytes miss the entry's `sha256`, or whose first line is not `# mechsim hull, unit: m`: failure naming it (brief M6-S1); missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`: failure (BLD-012); declared mass used (the import's check, DES-022); `sha256` checked against the STEP file's bytes (mismatch or missing file: failure; absent with hulls: note; ruling 11); files named relative to the design folder; no hulls and no importer on a release design: failure (`build._unbacked_step_bodies`, ruling 10). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer on a draft: no shapes, a note.
+- STEP bodies (BLD-044, round 8 ruling 9): `physics._step_body` reads the geometry's `hulls` (`design.step.obj.read_hull(base / file, file, sha256)`, no OCP) as neutral convex hulls, vertices exact; a hull whose bytes miss the entry's `sha256`, or whose first line is not `# mechsim hull, unit: m`: failure naming it (brief M6-S1); missing or malformed file, or hulls with no folder: failure naming it; `needs_mesh_contact`, or more than `HULL_COUNT_LIMIT` hull files without the flag (DES-020): failure (BLD-012); declared mass used (the import's check, DES-022); `sha256` checked against the STEP file's bytes (mismatch or missing file: failure; absent with hulls: note; ruling 11); files named relative to the design folder; no hulls and no importer on a release design: failure (`build._unbacked_step_bodies`, ruling 10). With `step_importer` and a base: re-import, cross-check at `result.body_size` (a mismatch fails, BLD-011), the files still win; no hulls and no importer on a draft: no shapes, a note.
 
 ## Later
 
-Loops as constraints (BLD-004), clamped-clamped calibration layout.
+Clamped-clamped calibration layout; loops through flexible bodies, and limits, friction or a motor on a closing joint (ADR 0021).
 
 ## Section index
 
 | Section | File | Line |
 |---|---|---|
-| Checks | physics.py | 110 |
-| Bodies and joints | physics.py | 315 |
-| Overlap | physics.py | 506 |
-| Lumped members | physics.py | 562 |
-| Transmissions and signals | physics.py | 847 |
-| Physics model | physics.py | 1051 |
+| Checks | physics.py | 111 |
+| Bodies and joints | physics.py | 318 |
+| Loop closures | physics.py | 515 |
+| Overlap | physics.py | 562 |
+| Lumped members | physics.py | 620 |
+| Transmissions and signals | physics.py | 905 |
+| Physics model | physics.py | 1109 |
 | Structural damping | structure.py | 162 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 147 |

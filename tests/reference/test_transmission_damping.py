@@ -225,7 +225,7 @@ def chain_mass() -> float:
     return density * ARM_SIDE**2 * (ARM_LENGTH - ARM_LENGTH / ARM_SEGMENTS / 2.0)
 
 
-@pytest.mark.req("BLD-041", "PHY-037")
+@pytest.mark.req("BLD-041", "PHY-037", "LIB-021")
 def test_belt_mode_decrement_with_a_member_on_the_carriage_is_the_stated_ratio() -> None:
     """The driven mass is the carriage, the arm's body and the arm's chain: m = 2 + 0.1 + rho A (L - l / 2) = 3.11 kg
     (aluminium 2700 kg/m^3, 40 mm square, L = 0.25 m, N = 8), omega = sqrt(k / m) = 179 rad/s. The arm is stiff: its
@@ -233,7 +233,7 @@ def test_belt_mode_decrement_with_a_member_on_the_carriage_is_the_stated_ratio()
     it rides as a rigid mass to (omega / omega_1)^2 times its modal mass, under 0.1 percent of m (a 0.03 percent shift
     in zeta, inside the 0.2 percent scheme-corrected tolerance). D from the build counts m whole, so the measured
     decrement is the stated 0.01's; an anchor without the chain (2.1 kg) would realise 0.01 sqrt(2.1 / 3.11) = 0.0082,
-    18 percent low."""
+    18 percent low. LIB-021: `belt_pulley`."""
     zeta = 0.01
     result = member_belt_build(True)
     assert result.physics is not None

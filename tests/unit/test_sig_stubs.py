@@ -2,12 +2,25 @@
 through the binding (SIG-002, SIG-003, SIG-004), the milestone 2 built-ins (SIG-014, SIG-020), the linear encoder key
 (SIG-011) and the rail through the kernel (SIG-018, SIG-019, SIG-022)."""
 
+import json
 import math
+import shutil
+from pathlib import Path
 from typing import Any
 
+import h5py
+import numpy as np
 import pytest
+from ruamel.yaml import YAML
 
 from mechsim import _core as core
+from mechsim.design.schema import load_design
+from mechsim.library.registry import default_registry, load_registry
+from mechsim.library.schema import CATALOG_DIR
+from mechsim.record.archive import RunArchive
+from mechsim.testing.core_driver import core_services
+from mechsim.testing.runner import run_case
+from mechsim.testing.schema import ROOT
 
 FULL_SCALE = 2e-3 * 5.0  # V at capacity, load_cell_5kg_generic
 CAPACITY = 49.05
@@ -272,10 +285,65 @@ def test_watchdog_opens_the_motor_rail_after_the_heartbeat_timeout_without_the_c
     assert {published["logic"] for published in rails} == {3.3}
 
 
+# ===== SIG-035: the stepper's reserved tier ================================
+
+PHASE_TIER = "electrical"
+PHASE_VALUES = {"phase_resistance": "1.5 ohm", "phase_inductance": "2.8 mH", "detent_torque": "0.02 N*m"}
+HOMING = ROOT / "test_cases" / "gantry" / "G2.yaml"
+
+
+def stepper_run(folder: Path, tier: str) -> tuple[Path, tuple[str, ...]]:
+    """The gantry's homing case cut at 0.5 s with every stepper part of the catalog at `tier`, the phase-current
+    tier's values listed by the parts either way: the archive and the report's approximation lines."""
+    catalog = folder / "catalog"
+    shutil.copytree(CATALOG_DIR, catalog)
+    source = catalog / "stepper_behavioral.yaml"
+    data = YAML(typ="safe").load(source.read_text(encoding="utf-8"))
+    for part in data["parts"]:
+        part["tier"] = tier
+        part["values"].update(PHASE_VALUES)
+    source.write_text(json.dumps(data), encoding="utf-8")
+    result = run_case(HOMING, core_services(registry=load_registry(catalog)), {"homing_time": "0.5 s"}, folder)
+    assert result.report is not None, result.score
+    assert not result.report.errored, result.report.error
+    assert result.archive is not None
+    return result.archive, result.report.approximations
+
+
+def recorded(path: Path) -> dict[str, bytes | str]:
+    """Every dataset of an archive bit for bit, and every root attribute but the report's own approximation lines."""
+    held: dict[str, bytes | str] = {}
+
+    def keep(name: str, item: Any) -> None:
+        if isinstance(item, h5py.Dataset):
+            held[name] = np.asarray(item[()]).tobytes()
+
+    with h5py.File(path, "r") as archive:
+        archive.visititems(keep)
+        held.update({f"@{name}": repr(value) for name, value in archive.attrs.items() if name != "meta_approximations"})
+    return held
+
+
 @pytest.mark.req("SIG-035")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_sig_035() -> None:
+def test_sig_035(tmp_path: Path) -> None:
     """The stepper component shall reserve a phase-current fidelity tier slot, which v1 accepts in data and does not
-    evaluate.
-    """
-    raise NotImplementedError
+    evaluate; an instance at it gets one approximation line in the run's report."""
+    kind = default_registry().component_type("stepper_behavioral")
+    evaluated, reserved = kind.tiers
+    assert (reserved.name, set(reserved.parameters)) == (PHASE_TIER, set(PHASE_VALUES))
+    design = load_design(ROOT / "designs" / "gantry" / "design.yaml")
+    steppers = sorted(item.name for item in design.components if item.type == kind.name)
+    assert len(steppers) > 0
+    lower, silent = stepper_run(tmp_path / "lower", evaluated.name)
+    higher, reported = stepper_run(tmp_path / "higher", PHASE_TIER)
+    lines = [
+        f"{name}: tier {PHASE_TIER} of {kind.name} is not evaluated; results are tier {evaluated.name}'s"
+        for name in steppers
+    ]
+    assert sorted(line for line in reported if "is not evaluated" in line) == lines
+    assert [line for line in reported if line not in lines] == list(silent)
+    assert recorded(higher) == recorded(lower)
+    with RunArchive(higher) as archive:
+        steps = [name for name in archive.series_names() if name.endswith("_driver.step")]
+        assert len(steps) == len(steppers)
+        assert all(np.any(archive.series(name).values != 0) for name in steps)

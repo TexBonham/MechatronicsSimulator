@@ -217,7 +217,7 @@ def _run(folder: Path, registry: Any, config: RunConfig = CONFIG) -> CoreDriver:
     return driver
 
 
-@pytest.mark.req("LIB-009")
+@pytest.mark.req("LIB-007", "LIB-009")
 def test_a_python_only_type_runs_through_core_driver_with_closed_form_switching(user_package: Path) -> None:
     # The ramp is x_k = r t_k with t_k = k h (h = 1 ms, r = 1 m/s) up to the peak at 0.5 s, then r (1 s - t_k).
     # The switch rises when x > T + h_s / 2 = 0.3505 m and falls when x < T - h_s / 2 = 0.2505 m. Both thresholds lie

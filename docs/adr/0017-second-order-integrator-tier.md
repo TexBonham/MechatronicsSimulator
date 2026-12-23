@@ -244,3 +244,4 @@ belong to those kernels.
   and the core and the Python build both call them. Without FMA and AVX2 some results differ in the last bit. The arm's
   A3 recording moves; G1's and P1's do not, but only because they meet no differing input. The MSVC runtime is
   unmeasured. The owner ruled on 2026-12-23: invariant 4 (Decisions row 55) is promised within one x86-64 feature level.
+  Each run records it (REC-029).

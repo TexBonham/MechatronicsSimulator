@@ -71,20 +71,20 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 |---|---|---|
 | Diff | baseline.py | 131 |
 | Files and schema | baseline.py | 183 |
-| Rows | core_driver.py | 162 |
-| Driver | core_driver.py | 469 |
-| Archives | core_driver.py | 1187 |
-| Services | core_driver.py | 1332 |
+| Rows | core_driver.py | 164 |
+| Driver | core_driver.py | 471 |
+| Archives | core_driver.py | 1192 |
+| Services | core_driver.py | 1338 |
 | Errors and runner state | core_wiring.py | 141 |
 | Runner party | core_wiring.py | 195 |
-| Joint places and inertia | core_wiring.py | 285 |
-| Component parameters | core_wiring.py | 384 |
-| Fault injection and ticks | core_wiring.py | 657 |
-| Buses and frame devices | core_wiring.py | 684 |
-| Assembly | core_wiring.py | 813 |
-| Controller build | core_wiring.py | 836 |
-| Signal layer | core_wiring.py | 1342 |
-| Event and operator wiring | core_wiring.py | 1552 |
+| Joint places and inertia | core_wiring.py | 296 |
+| Component parameters | core_wiring.py | 395 |
+| Fault injection and ticks | core_wiring.py | 668 |
+| Buses and frame devices | core_wiring.py | 695 |
+| Assembly | core_wiring.py | 824 |
+| Controller build | core_wiring.py | 847 |
+| Signal layer | core_wiring.py | 1353 |
+| Event and operator wiring | core_wiring.py | 1563 |
 | Structural results | driver.py | 243 |
 | Timing | runner.py | 122 |
 | Loading and resolution | runner.py | 150 |

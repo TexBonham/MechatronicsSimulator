@@ -29,6 +29,7 @@ from mechsim.design.schema import (
     FlexibleMember,
     Joint,
     LinearDof,
+    LoopClosure,
     MassProperties,
     OpenValue,
     PrimitiveGeometry,
@@ -37,7 +38,7 @@ from mechsim.design.schema import (
     open_name,
     section_part_values,
 )
-from mechsim.design.step import StepError
+from mechsim.design.step import HULL_COUNT_LIMIT, StepError
 from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
@@ -128,6 +129,8 @@ def _scan_pending(design: Design, registry: Registry, rigid_members: bool, colle
         sections.append((f"bodies[{index}]", body))
     for index, joint in enumerate(design.joints):
         sections.append((f"joints[{index}]", joint))
+    for index, closure in enumerate(design.closures):
+        sections.append((f"closures[{index}]", closure))
     for index, component in enumerate(design.components):
         if not registry.has_type(component.type):
             continue
@@ -393,6 +396,12 @@ def _step_body(
             "(BLD-012)"
         )
         return []
+    if len(geometry.hulls) > HULL_COUNT_LIMIT:
+        collector.failures.append(
+            f"body '{body.name}': lists {len(geometry.hulls)} hull files, over DES-020's limit of {HULL_COUNT_LIMIT}: "
+            "its collision geometry needs mesh contact, outside the v1 contact scope (BLD-012)"
+        )
+        return []
     hulls: list[dict[str, Any]] = []
     if base is not None and geometry.sha256 is not None:
         step = base / geometry.file
@@ -503,6 +512,53 @@ def _joint(joint: Joint) -> dict[str, Any]:
     return entry
 
 
+# ===== Loop closures ====================================================
+
+
+def _closures(design: Design, ordered: list[tuple[Body, Joint]]) -> list[dict[str, Any]]:
+    """The neutral constraint of each loop closure (BLD-004, ENG-012), body_a the parent: the design's point and axis
+    as given in the parent's frame, and the same point and axis taken to the child's frame at the reference
+    configuration (every joint at zero), where the loop is closed by construction."""
+    if len(design.closures) == 0:
+        return []
+    poses: dict[str, tuple[mass.Vector, mass.Quaternion]] = {WORLD: (mass.ORIGIN, mass.IDENTITY)}
+    for body, joint in ordered:
+        placement = joint.placement
+        if isinstance(placement, OpenValue):
+            raise TypeError("open placement reached the loop closures")
+        poses[body.name] = mass.compose(poses[joint.parent], _floats(placement.position), placement.orientation)
+    out: list[dict[str, Any]] = []
+    for closure in design.closures:
+        parent = poses[closure.parent]
+        child = poses[closure.child]
+        to_child = _transposed(mass.rotation(child[1]))
+        anchor = _floats(closure.position)
+        point = mass.apply(mass.rotation(parent[1]), anchor)
+        apart = [parent[0][k] + point[k] - child[0][k] for k in range(3)]
+        entry: dict[str, Any] = {
+            "type": closure.type,
+            "name": closure.name,
+            "body_a": closure.parent,
+            "body_b": closure.child,
+            "anchor_a": _v(anchor, "m"),
+            "anchor_b": _v(mass.apply(to_child, apart), "m"),
+        }
+        if isinstance(closure.axis, list):
+            axis = [float(value) for value in closure.axis]
+            entry["axis_a"] = axis
+            entry["axis_b"] = list(mass.apply(to_child, mass.apply(mass.rotation(parent[1]), axis)))
+        out.append(entry)
+    return out
+
+
+def _transposed(matrix: mass.Matrix) -> mass.Matrix:
+    return (
+        (matrix[0][0], matrix[1][0], matrix[2][0]),
+        (matrix[0][1], matrix[1][1], matrix[2][1]),
+        (matrix[0][2], matrix[1][2], matrix[2][2]),
+    )
+
+
 # ===== Overlap ==========================================================
 
 
@@ -529,14 +585,16 @@ def _check_overlap(
     ordered: list[tuple[Body, Joint]],
     shapes: dict[str, list[dict[str, Any]]],
     exclusions: set[tuple[str, str]],
+    closures: Sequence[LoopClosure],
     collector: Collector,
 ) -> None:
-    """Bodies not joined to each other and not excluded may not overlap at the reference configuration (BLD-022).
+    """Bodies not joined to each other and not excluded may not overlap at the reference configuration (BLD-022); a
+    loop closure joins its two bodies as a joint does (BLD-004).
 
     Test geometry: world axis-aligned bounds of each primitive or hull, all joint coordinates zero; touching passes.
     """
     poses: dict[str, tuple[mass.Vector, mass.Quaternion]] = {WORLD: (mass.ORIGIN, mass.IDENTITY)}
-    joined: set[tuple[str, str]] = set()
+    joined = {(min(closure.parent, closure.child), max(closure.parent, closure.child)) for closure in closures}
     boxes: list[tuple[str, tuple[mass.Vector, mass.Vector]]] = []
     for body, joint in ordered:
         placement = joint.placement
@@ -1170,6 +1228,8 @@ def build_physics(
         "fastenings": structure.fastenings(design),
         **drag.environment_entries(design),
     }
+    if len(design.closures) > 0:
+        data["constraints"] = _closures(design, ordered)
     if contact is not None:
         exclusions = {(min(pair), max(pair)) for pair in contact.exclusions}
 
@@ -1208,7 +1268,7 @@ def build_physics(
             if transmission is not None:
                 data["transmissions"].append(transmission[0])
                 stated.append(transmission[1:])
-    _check_overlap(ordered, shapes, exclusions, collector)
+    _check_overlap(ordered, shapes, exclusions, design.closures, collector)
     if len(collector.failures) > 0:
         return empty
     try:

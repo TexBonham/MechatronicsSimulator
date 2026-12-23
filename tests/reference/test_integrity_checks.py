@@ -36,7 +36,16 @@ from mechsim.integrity.plugin import (
     Wrenches,
 )
 from mechsim.materials.database import MaterialSet
-from tests.reference.spec_tolerances import INT_005, INT_007, INT_008, INT_010, INT_011, INT_012
+from tests.reference.spec_tolerances import (
+    INT_005,
+    INT_006_CHAIN,
+    INT_006_CONTINUUM,
+    INT_007,
+    INT_008,
+    INT_010,
+    INT_011,
+    INT_012,
+)
 
 LENGTH = 0.5
 WIDTH = 0.02
@@ -319,8 +328,8 @@ def _node_deflection(member_inputs: MemberInputs, bodies: BodyPoses) -> float:
 def _assert_chain(name: str, continuum: float, chain: float, measured: float) -> None:
     report(f"{name} (continuum)", continuum, measured)
     report(f"{name} (chain)", chain, measured)
-    assert abs(measured / continuum - 1.0) <= CHAIN
-    assert measured == pytest.approx(chain, rel=SETTLED)
+    assert abs(measured / continuum - 1.0) <= INT_006_CONTINUUM
+    assert measured == pytest.approx(chain, rel=INT_006_CHAIN)
 
 
 @pytest.mark.req("INT-004", "INT-006")

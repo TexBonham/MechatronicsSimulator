@@ -2,7 +2,8 @@
 
 G1 and P1 run end to end on the default tier (backward Euler) and the SHA-256 of their archives' numeric datasets is
 compared with the value stored here for the platform and the compiler that built the extension (invariant 4 holds per
-platform and build, Decisions row 55). A change to the default tier's arithmetic moves a digest and fails the test.
+platform, build and x86-64 feature level, Decisions row 55: on a CPU without FMA and AVX2, REC-029, nothing is
+compared). A change to the default tier's arithmetic moves a digest and fails the test.
 A job with `MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST=1` (`python`, Linux-gcc, and `python-windows`, Windows-msvc) fails on a
 configuration with no stored value; elsewhere a missing value skips, and the digest is printed and raised as a warning
 so a CI log's warnings summary carries it. A test ties the variable on `python-windows` to the stored Windows-msvc
@@ -23,6 +24,7 @@ import numpy as np
 import pytest
 
 from mechsim import _core as core
+from mechsim.record.cpu import at_level, cpu_math_features
 from mechsim.testing.core_driver import core_services
 from mechsim.testing.runner import run_case
 from mechsim.testing.schema import ROOT
@@ -96,6 +98,15 @@ def numeric_digest(path: Path) -> str:
 @pytest.mark.req("INV-022")
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_inv_022_default_tier_digest_is_stored(case: str, tmp_path: Path) -> None:
+    features = cpu_math_features()
+    if not at_level(features):
+        message = (
+            f"the stored digests hold where the C library's math functions use FMA and AVX2; here they use {features} "
+            "(REC-029, Decisions row 55)"
+        )
+        if os.environ.get(REQUIRE) == "1":
+            pytest.fail(message)
+        pytest.skip(message)
     result = run_case(CASES[case], core_services(), None, tmp_path / case)
     assert result.archive is not None
     digest = numeric_digest(result.archive)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import platform
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from fractions import Fraction
@@ -68,6 +69,7 @@ from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
 from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
 from mechsim.record.archive import write_archive as write_record_archive
+from mechsim.record.cpu import cpu_math_features, level_line
 from mechsim.record.layout import (
     CONTACT_ROW,
     COUPLING_DIGEST,
@@ -844,6 +846,9 @@ class CoreDriver:
         if report.end_reason == core.EndReason.party_state:
             reason = "integrity_halt"
             notes = (*notes, self._halt_line(int(report.ticks), config.base_rate))
+        level = level_line(cpu_math_features(), platform.machine())
+        if level is not None:
+            notes = (*notes, level)
         error: str | None = None
         if report.outcome == core.RunOutcome.run_error:
             reason = "run_error"
@@ -1080,7 +1085,7 @@ class CoreDriver:
                     state.presses.append((str(fault.target), fault.start_tick, fault.end_tick))
             self.labels = labels
             self._runner = state
-            kernel.register_party(RunnerParty(state, _rate(config.physics_rate)))
+            kernel.register_party(RunnerParty(state, kernel.config))
             kernel.register_party(layer)
             if build.design.firmware is not None:
                 if config.control_rate is None:
@@ -1259,6 +1264,7 @@ class RecordArchiver:
             signals_slow_path=metadata.signals_slow_path,
             physics_integrator=metadata.physics_integrator,
             physics_rho_inf=metadata.physics_rho_inf,
+            cpu_math_features=cpu_math_features(),
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"

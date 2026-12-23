@@ -46,6 +46,8 @@ def test_reference_cases_ship() -> None:
         "test_cases/arm/A8.yaml",
         "test_cases/arm/A9.yaml",
         "test_cases/cantilever_beam/B1_cantilever.yaml",
+        "test_cases/four_bar/F1_release.yaml",
+        "test_cases/four_bar/F2_start_pose.yaml",
         "test_cases/gantry/G1.yaml",
         "test_cases/gantry/G10.yaml",
         "test_cases/gantry/G11.yaml",

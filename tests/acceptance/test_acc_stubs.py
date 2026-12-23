@@ -30,6 +30,7 @@ from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.runner import RunResult, Services, Variant, prepare, run_case, stepper_drives, sweep_runs
 from mechsim.testing.schema import ROOT, ValueCriterion, load_suite_file
 from tests.conftest import CaseRuns
+from tests.reference import spec_tolerances as tolerance
 
 PENDULUM_CASE = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
 GANTRY_CASES = ROOT / "test_cases" / "gantry"
@@ -2304,7 +2305,7 @@ def test_acc_037(tmp_path: Path) -> None:
     length L = L0 + g L0 (M + m_r / 2) / EA, I_N = M L^2 + m_r L^2 (1/3 + 1 / (6 N^2)), S = M L + m_r L / 2. The rope
     damps only axially, so the undamped swing keeps its release amplitude L sin(0.02) but for the scheme's loss: the
     case runs on the second-order tier at 1 ms (brief M4-E12c, ADR 0017), x = omega h = 3.13e-3, loss (pi / 27) x^3 =
-    3.6e-9 per period and period error x^2 / 8 = 1.2e-6 (PHY-039). Tolerances (ACC-037 row, proposed): period 0.1
+    3.6e-9 per period and period error x^2 / 8 = 1.2e-6 (PHY-039). Tolerances (ACC-037 row): period 0.1
     percent, amplitude after 20 periods 2 percent; ADR 0017's reference oracle 5 asks both within 0.1 percent on the
     tier (the ACC-037 tolerances row), asserted here as well. The case's own criteria carry the row's; a rope 5
     percent longer (placed at its own loaded length) lengthens the period by sqrt(1.05) - 1 = 2.5 percent and must
@@ -2325,8 +2326,8 @@ def test_acc_037(tmp_path: Path) -> None:
     amplitude = _criterion(result, "amplitude_after_20_periods")
     print(f"ACC-037 period: closed form T_N {period_n!r} s, measured {period.measured!r} s")
     print(f"ACC-037 amplitude after 20 periods: release {release!r} m, measured {amplitude.measured!r} m")
-    assert abs(float(period.measured) / period_n - 1.0) <= 1e-3
-    assert abs(float(amplitude.measured) / release - 1.0) <= 0.02
+    assert abs(float(period.measured) / period_n - 1.0) <= tolerance.ACC_037_PERIOD
+    assert abs(float(amplitude.measured) / release - 1.0) <= tolerance.ACC_037_AMPLITUDE
     assert abs(float(amplitude.measured) / release - 1.0) <= 1e-3
     assert result.score.status == "pass", result.score
     assert result.metadata is not None
@@ -2542,7 +2543,7 @@ def test_acc_039(tmp_path: Path) -> None:
     run's step h = 1 us makes backward Euler's decay sigma_h = ln|1 - h s| / h faster by k h / c = 1 percent (ruling
     45), inside the tolerance; that corrected value is printed beside it. The last exit from the band lies at a peak
     under the envelope, at most half a damped period pi / omega_d before the envelope reaches the band. Tolerance
-    (ACC-039 row, proposed): t_s (1 - 0.02) - pi / omega_d <= measured <= t_s (1 + 0.02), both bounds in the case. A
+    (ACC-039 row): t_s (1 - 0.02) - pi / omega_d <= measured <= t_s (1 + 0.02), both bounds in the case. A
     perturbation must fail on the settle time, not on the band (round 5 ruling 62): a viscous damper of c_j = 5 N s/m
     (0.1 c) on the bob's vertical coordinate, in an edited copy of the release design, leaves x_s unchanged (a damper
     carries nothing at rest) and shortens the settle time to t_s / 1.1 = 0.144745 s, the scheme only shortening it
@@ -2563,8 +2564,10 @@ def test_acc_039(tmp_path: Path) -> None:
         f"ACC-039 settle time: closed form {continuous!r} s, scheme-corrected {corrected!r} s (x = omega_n h = "
         f"{omega * h!r}), measured {measured!r} s"
     )
-    assert abs(corrected / continuous - 1.0) <= 0.02
-    assert continuous * 0.98 - math.pi / damped <= measured <= continuous * 1.02
+    lower = continuous * (1.0 - tolerance.ACC_039) - math.pi / damped
+    upper = continuous * (1.0 + tolerance.ACC_039)
+    assert abs(corrected / continuous - 1.0) <= tolerance.ACC_039
+    assert lower <= measured <= upper
     assert _criterion(result, "settle_not_early").measured == late.measured
     assert result.score.status == "pass", result.score
     free_joint = (
@@ -2592,7 +2595,7 @@ def test_acc_039(tmp_path: Path) -> None:
     assert perturbed.score.status == "fail"
 
 
-def _beam(case: Path, static: float, frequency: float, folder: Path) -> None:
+def _beam(case: Path, static: float, frequency: float, limits: tuple[float, float], folder: Path) -> None:
     """Settled deflection and first frequency of the case against the closed forms within the lumped chain's 2
     percent (rulings 31, 32). An edited copy of the release design (round 5 ruling 62) with a second moment 10 percent
     larger lowers the static deflection to 1 / 1.1 = 0.909 and raises the first frequency by sqrt(1.1) = 1.0488:
@@ -2603,8 +2606,8 @@ def _beam(case: Path, static: float, frequency: float, folder: Path) -> None:
     first = _criterion(result, "first_frequency")
     print(f"{case.stem}: static closed form {static!r} m, settled {settled.measured!r} m")
     print(f"{case.stem}: first frequency closed form {frequency!r} Hz, measured {first.measured!r} Hz")
-    assert abs(float(settled.measured) / static - 1.0) <= 0.02
-    assert abs(float(first.measured) / frequency - 1.0) <= 0.02
+    assert abs(float(settled.measured) / static - 1.0) <= limits[0]
+    assert abs(float(first.measured) / frequency - 1.0) <= limits[1]
     assert result.score.status == "pass", result.score
     stiffer = _perturbed_run(
         case,
@@ -2632,7 +2635,8 @@ def test_acc_040(tmp_path: Path) -> None:
     final second (SCO-028). Closed form w L^4 / (8 E I); tolerance the lumped chain's 2 percent at N = 8 (rulings 31,
     32; the chain's own value under the distributed load is 0.78 percent low).
     """
-    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), tmp_path)
+    limits = (tolerance.ACC_040, tolerance.ACC_041_FREQUENCY)
+    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), limits, tmp_path)
 
 
 @pytest.mark.req("ACC-041")
@@ -2646,8 +2650,9 @@ def test_acc_041(tmp_path: Path) -> None:
     percent at N = 8 (rulings 31, 32).
     """
     x = 2.0 * math.pi * _cantilever_frequency() * 1e-3
-    assert 1.0 - math.atan(x) / x <= 1e-3
-    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), tmp_path)
+    assert 1.0 - math.atan(x) / x <= tolerance.ACC_041_STEP
+    limits = (tolerance.ACC_040, tolerance.ACC_041_FREQUENCY)
+    _beam(CANTILEVER_CASE, BEAM_W * BEAM_LENGTH**4 / (8.0 * BEAM_EI), _cantilever_frequency(), limits, tmp_path)
 
 
 @pytest.mark.req("ACC-042")
@@ -2660,7 +2665,8 @@ def test_acc_042(tmp_path: Path) -> None:
     the far end) over the final half second (SCO-028). Closed form 5 w L^4 / (384 E I); tolerance the lumped chain's 2
     percent at N = 8 (rulings 31, 32; the chain's own value under the distributed load is 0.625 percent low).
     """
-    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), tmp_path)
+    limits = (tolerance.ACC_042, tolerance.ACC_043_FREQUENCY)
+    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), limits, tmp_path)
 
 
 @pytest.mark.req("ACC-043")
@@ -2674,8 +2680,9 @@ def test_acc_043(tmp_path: Path) -> None:
     at N = 8 (rulings 31, 32).
     """
     x = 2.0 * math.pi * _simple_frequency() * 2.5e-4
-    assert 1.0 - math.atan(x) / x <= 1e-3
-    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), tmp_path)
+    assert 1.0 - math.atan(x) / x <= tolerance.ACC_043_STEP
+    limits = (tolerance.ACC_042, tolerance.ACC_043_FREQUENCY)
+    _beam(SIMPLE_BEAM_CASE, 5.0 * BEAM_W * BEAM_LENGTH**4 / (384.0 * BEAM_EI), _simple_frequency(), limits, tmp_path)
 
 
 def _cantilever_frequency() -> float:
@@ -2713,6 +2720,7 @@ def _acc_045_values(driver: CoreDriver) -> dict[str, bytes]:
 
 
 @pytest.mark.req("ACC-045")
+@pytest.mark.req("INV-014")
 def test_acc_045(tmp_path: Path) -> None:
     """Acceptance criterion 6: rerunning any case with the same seed shall give identical results.
 

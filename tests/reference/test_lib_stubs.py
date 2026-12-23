@@ -26,11 +26,11 @@ def test_lib_022() -> None:
     raise NotImplementedError
 
 
-@pytest.mark.req("LIB-032")
+@pytest.mark.req("LIB-032", "LIB-021")
 @pytest.mark.parametrize("supports", [("clamped", "free"), ("pinned", "roller")])
 def test_flexible_beam_part_reproduces_the_closed_forms(supports: tuple[str, str]) -> None:
     """The flexible beam type shall reproduce cantilever and simply supported beam deflection and first natural
-    frequency against their closed-form results.
+    frequency against their closed-form results. LIB-021: `flexible_beam`.
 
     The steel_bar_10mm_1m part, lumped at N = 8 through the builder and stepped on the engine binding. Chain errors
     at N = 8 (derivations in tests/reference/lumped_beam_support.py): tip deflection -1/(4 N^2) = -0.39 %, midspan
