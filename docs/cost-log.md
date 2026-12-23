@@ -46,3 +46,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-B1 fix round (one law on both tiers, refusals) | module-writer | 340K | 59 calls on resume; d83d933; corrects the review's reference |
 | 2026-12-23 | Second review: joint backlash fix round, suite command | general-purpose (Fable) | 262K | 27 calls; accept with fixes, wording and two edges |
 | 2026-12-23 | Its fixes, landing 6 pushed, gate briefs | inline | ~90K | 304790c |
+| 2026-12-23 | Round 10 gate review: pass with owner confirmations | general-purpose (Fable) | 193K | 39 calls; hand trial of a new design; `gate-decisions.md` reworked |
+| 2026-12-23 | Round 10 contract sweep | docs-indexer (Haiku) | 211K | 21 calls; index lines only, its source markers not taken |
