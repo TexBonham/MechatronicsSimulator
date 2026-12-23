@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
@@ -10,9 +11,9 @@ from mechsim.builder.result import BuildError, BuildResult
 from mechsim.builder.wiring import build_wiring
 from mechsim.design.cad import StepImporter
 from mechsim.design.chip import Chip, shipped_chips
-from mechsim.design.schema import Design, StepGeometry
+from mechsim.design.schema import Design, StepGeometry, open_name
 from mechsim.library.plugin import SIGNAL_CATEGORIES
-from mechsim.library.registry import Registry
+from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
 from mechsim.physics.neutral import Rope
 
@@ -60,6 +61,29 @@ def unused_value_lines(design: Design, registry: Registry) -> list[str]:
         values = ", ".join(f"{value} (tier '{kind.parameter_tier(value)}')" for value in part.unused)
         lines.append(f"part '{name}' is at tier '{part.tier}'; its values above that tier are not used: {values}")
     return lines
+
+
+def component_mass_lines(design: Design, registry: Registry) -> list[str]:
+    """One line naming the components whose parts state a mass, with their sum (BLD-047): the builder adds none of them
+    to a body, so a design whose bodies leave them out runs too light."""
+    masses: dict[str, float] = {}
+    for component in design.components:
+        if not registry.has_part(str(component.part)):
+            continue
+        overrides = {name: value for name, value in component.overrides.items() if open_name(value) is None}
+        try:
+            mass = registry.resolve_part(str(component.part), overrides).values.get("mass")
+        except RegistryError:
+            continue
+        if isinstance(mass, float) and mass > 0.0:
+            masses[component.name] = mass
+    if len(masses) == 0:
+        return []
+    named = ", ".join(f"{name} {mass:.6g} kg" for name, mass in masses.items())
+    return [
+        f"component masses are in no body's mass, which states all it carries: {math.fsum(masses.values()):.6g} kg in "
+        f"{len(masses)} components (BLD-047): {named}"
+    ]
 
 
 def _unbacked_step_bodies(design: Design, importer: StepImporter | None, base: Path | None) -> list[str]:
@@ -126,6 +150,7 @@ def build(
     if design.status == "release":
         collector.failures.extend(_unbacked_step_bodies(design, step_importer, base))
     collector.notes.extend(unused_value_lines(design, registry))
+    collector.notes.extend(component_mass_lines(design, registry))
     if len(collector.failures) > 0:
         raise BuildError(collector.failures)
     if len(collector.pending) > 0 and design.status == "release":

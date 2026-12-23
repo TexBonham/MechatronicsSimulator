@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from mechsim.builder import BuildError, BuildResult, build
+from mechsim.builder.build import component_mass_lines
 from mechsim.builder.mass import apply, rotation
 from mechsim.builder.physics import element_kinds
 from mechsim.design.cad import ConvexHull as HullResult
@@ -513,7 +514,7 @@ def test_step_body_cross_checks_and_takes_the_hulls() -> None:
         for note in result.notes
         if "is an approximation" not in note and plane not in note and damping not in note and drag not in note
     ]
-    assert others == [rope_note]
+    assert others == [rope_note, *component_mass_lines(result.design, default_registry())]
     assert [note.split("'")[1] for note in result.notes if drag in note] == ["payload_rope"]
     assert [note.split("'")[1] for note in result.notes if damping in note] == ["rail_x", "rail_y"]
     approximations = [note for note in result.notes if "is an approximation" in note]
@@ -981,3 +982,46 @@ def test_failed_build_lists_every_failure_and_returns_nothing() -> None:
     with pytest.raises(BuildError) as raised:
         _build(design)
     assert str(raised.value).startswith("build failed:")
+
+
+@pytest.mark.req("BLD-047")
+def test_bld_047_a_components_mass_is_in_no_body_and_the_build_says_so() -> None:
+    """Every body keeps its own mass whatever its components' parts weigh, and one line names them with their sum."""
+    data = gantry_data()
+    design = filled_gantry(data)
+    registry = default_registry()
+    result = build(design, registry, shipped_materials())
+    assert result.physics is not None
+    first = next(item for item in design.components if registry.part(str(item.part)).values.get("mass", 0.0) != 0.0)
+    heavier = first.model_copy(update={"overrides": {**first.overrides, "mass": "2.5 kg"}})
+    others = [item for item in design.components if item.name != first.name]
+    loaded = build(design.model_copy(update={"components": [heavier, *others]}), registry, shipped_materials())
+    assert loaded.physics is not None
+    bodies = {body.name: (body.mass, body.com, body.inertia) for body in result.physics.bodies}
+    held = {body.name: (body.mass, body.com, body.inertia) for body in loaded.physics.bodies}
+    assert held == bodies
+    assert loaded.notes != result.notes
+    masses = {
+        item.name: registry.part(str(item.part)).values["mass"]
+        for item in design.components
+        if registry.part(str(item.part)).values.get("mass", 0.0) != 0.0
+    }
+    (line,) = component_mass_lines(design, registry)
+    assert line in result.notes
+    assert line.startswith("component masses are in no body's mass, which states all it carries: ")
+    assert f"{sum(masses.values()):.6g} kg in {len(masses)} components (BLD-047): " in line
+    named = line.partition("(BLD-047): ")[2].split(", ")
+    assert named == [f"{name} {mass:.6g} kg" for name, mass in masses.items()]
+
+
+@pytest.mark.req("BLD-047")
+def test_bld_047_an_overridden_mass_counts_and_a_massless_design_has_no_line() -> None:
+    design = filled_gantry(gantry_data())
+    registry = default_registry()
+    first = next(item for item in design.components if registry.part(str(item.part)).values.get("mass", 0.0) != 0.0)
+    heavier = first.model_copy(update={"overrides": {**first.overrides, "mass": "2.5 kg"}})
+    (line,) = component_mass_lines(design.model_copy(update={"components": [heavier]}), registry)
+    assert line.endswith(f"2.5 kg in 1 components (BLD-047): {first.name} 2.5 kg")
+    weightless = first.model_copy(update={"overrides": {**first.overrides, "mass": "0 kg"}})
+    assert component_mass_lines(design.model_copy(update={"components": [weightless]}), registry) == []
+    assert component_mass_lines(design.model_copy(update={"components": []}), registry) == []

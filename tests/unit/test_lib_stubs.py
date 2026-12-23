@@ -16,11 +16,12 @@ from mechsim.design.schema import AngularDof, Design, DesignError, Joint, Linear
 from mechsim.design.step.document import import_step
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR, CatalogFile, load_catalog_file, yaml_loader
-from mechsim.physics.neutral import Body, Cylinder
 from mechsim.physics.native.translate import UnmappableElementError, translate
+from mechsim.physics.neutral import Body, Cylinder
 from mechsim.testing.schema import ROOT
 from tests.unit.step_support import ExactImporter
-from tests.unit.test_native_translation import model_of, pendulum_data, slider
+from tests.unit.test_native_translation import model_of, slider
+from tests.unit.test_native_translation import pendulum_data as neutral_pendulum_data
 
 # Catalog parameter -> make_signal_component parameter, per built-in; parameters absent here (mass, supply and coil
 # ratings) describe the part, not the signal model.
@@ -225,7 +226,7 @@ def test_lib_023() -> None:
             assert all(limit is not None and (limit.lower, limit.upper) == (-1.0, 2.0) for limit in limits)
     with pytest.raises(ValidationError, match="needs 0 linear and 0 angular"):
         Joint.model_validate(_design_joint("fixed", [], [angular]))
-    data = pendulum_data()
+    data = neutral_pendulum_data()
     data["bodies"] = [slider("cart")]
     data["signals"] = {}
     cart = data["bodies"][0]["joint"]
