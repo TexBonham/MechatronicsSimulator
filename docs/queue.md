@@ -23,11 +23,20 @@ pushed until landing 1's review is in). Found by the new tests and given briefs 
 come: S1 (`m7-s1.md`), P1, a review of V4 to V6 together, the gate. The owner's models question 2026-12-23: agents name
 families only and run on the newest versions; nothing to change.
 
+Landing 1's Fable review (250K): accept with fixes; H1, four includes pass the firmware check, before landing. Fix rounds
+running: V3's author on `wip/10-fix1` (in `-09-h1`), V2's on `wip/10-fix2` (in `-09-s1`). Landings 1 and 2 go in together
+as landing 2 once both are merged into it. P1's brief is written (`m7-p1.md`), dispatched with S1 when two writers have
+finished. The owner 2026-12-23, after hearing that V5 and V6 were added: "continue through until next stopping point":
+no report per agent; the next stop is the gate, or a decision that changes what gets built. Merging PR 11 and the close
+still wait for the owner's word.
+
 For the gate's decision list: ADR 0021 and the `closures` format, DES-057's and BLD-004's tolerances, joint backlash (ADR
 0003 amendment), REC-029, the four owed tolerances above, wordings FW-008, KER-023, LIB-006, LIB-018, LIB-021, LIB-023,
 LIB-029, INV-014, INV-018, INV-010 and INV-016 (withdraw, keep as process rules), and LIB-008: fourteen shipped types are
 wired by name, so a user's copy of one is refused (choices: say "the same interface check" and keep it, or let a type
-declare what it is and drop the name lists; recommendation to be written with its cost).
+declare what it is and drop the name lists; recommendation to be written with its cost). The two
+placeholder steppers cannot reach their own torque curves at speed (computed, P1 measures): placeholder data left as it
+is, or the motor's drag taken against the commanded speed, which changes every gantry and arm recording.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
