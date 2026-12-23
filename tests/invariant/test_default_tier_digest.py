@@ -52,7 +52,10 @@ CASES = {
 # same commit gave 44a70510... again. Both predate the pin, so OpenBLAS's kernel choice, as on Linux, may explain them
 # as well as the MSVC runtime's math functions. Stored once the job had printed the same values after M6-D1 on two CPU
 # types: Intel64 family 6 model 207 and AMD64 family 25 model 17 (16c7adc). G1 equals the Linux-gcc value; P1 does not
-# (two compilers and two math runtimes: a platform and build of its own, Decisions row 55).
+# (two compilers and two math runtimes: a platform and build of its own, Decisions row 55). G1 moved a second time with
+# brief M7-V5 (round 10), on both platforms alike, from
+#   3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4:
+# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
         "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
@@ -82,7 +85,8 @@ def dataset_names(archive: h5py.File) -> list[str]:
 
 def numeric_digest(path: Path) -> str:
     """SHA-256 over every numeric dataset (integer, unsigned, float, boolean) in name order: its name, little-endian
-    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out."""
+    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out. The archive holds the
+    design and case files as bytes, so an edit of either file's text moves the digest too."""
     digest = hashlib.sha256()
     with h5py.File(path, "r") as archive:
         for name in dataset_names(archive):

@@ -375,7 +375,7 @@ def test_a_users_copy_is_refused_for_exactly_the_types_known_by_name(tmp_path: P
 
 
 @pytest.mark.req("LIB-008")
-@pytest.mark.xfail(strict=True, reason="stub", raises=AssertionError)
+@pytest.mark.xfail(strict=True, reason="a user's copy of the types of REFUSED does not run", raises=AssertionError)
 def test_lib_008(tmp_path: Path) -> None:
     """A built-in component type and a user-added component type shall implement the same plugin interface and shall be
     checked by the same reference tests. With one interface a user's copy of a shipped type, the same plugin and values

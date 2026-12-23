@@ -87,7 +87,7 @@ Physical wire properties (a later component type). Error or report for a mass mi
 | Joints | schema.py | 854 |
 | Loop closures | schema.py | 979 |
 | Components | schema.py | 1038 |
-| Power, environment, firmware, messages | schema.py | 1252 |
-| Design | schema.py | 1514 |
-| Cross-reference checks | schema.py | 1575 |
-| Files and schema | schema.py | 2502 |
+| Power, environment, firmware, messages | schema.py | 1253 |
+| Design | schema.py | 1515 |
+| Cross-reference checks | schema.py | 1576 |
+| Files and schema | schema.py | 2503 |

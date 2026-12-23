@@ -52,7 +52,7 @@ mechsim/         Python package, one subpackage per module
 board_interface/ C header firmware writes against
 chips/           chip definitions (platform description, SVD, pin map)
 schemas/         JSON Schema, generated from pydantic models
-designs/         gantry/ (reference), pendulum/, arm/ (the second design, criterion 5)
+designs/         gantry/ (reference), arm/ (second), four_bar/ (closed loop), pendulum/, reference beams and ropes; designs/README.md
 test_cases/      test suites; gantry/ holds G1-G16, arm/ holds A1-A9
 firmware/        controller sources; vendor HAL only under board/<chip>/
 web/             browser client
@@ -122,6 +122,11 @@ Round 9 (31 rows, 3.8M; rows in the archive): writer brief median 247K (177K-307
 resume median 54K; Fable stage review median 181K (176K-192K); a resumed narrow re-check 23K-24K; Sonnet invariant audit
 median 43K; gate: Sonnet reference 86K, Opus audit 199K (it found the round's one unplanned brief), Fable gate review
 185K; Haiku close sweep 142K.
+Round 10 (rows in the archive; a resumed run's row there is its whole transcript, not the increment): writer brief median
+217K (180K-354K, 9 runs), fix round on resume about 100K (35K-163K); Fable stage review median 252K (201K-285K), a resumed
+re-check 24K; Sonnet invariant audit median 96K (81K-144K, twice round 9's: landings bundled two or three briefs); gate:
+Opus audit 187K, Fable gate review 193K with a hand trial; Haiku close sweep 211K. The one brief whose rule was wrong
+(joint backlash, the damper's sign) cost a fix round and a second review, about 300K.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -150,11 +155,11 @@ Detail: `docs/milestones.md`.
 | M4 | Gate passed 2026-12-13, confirmed by the owner 2026-12-22; merged to main (PR #9): round 6 physics, CAD, FEA, integrity (merged, PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
 | M5 | Gate passed 2026-12-18, confirmed by the owner 2026-12-22; merged to main (PR #10): round 8, the two-joint arm built from the library and data (the generic `gear_pair` and `rotary_limit_switch` added, ruling 1), nine cases native, one emulated on the H7; STEP import as `mechsim[cad]` (ADR 0020); milestone 4's carry; plan `docs/briefs/round-08/plan.md` |
 | M6 | Gate passed 2026-12-22, confirmed by the owner 2026-12-23; merged to main (PR #11): round 9, hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
-| M7 | Round 10 (`round/10-milestone-7`), running: finish version 1: closed loops (ADR 0021), joint backlash, the last stubs; plan `docs/briefs/round-10/plan.md` |
+| M7 | Gate 2026-12-23: pass with owner confirmations owed (`docs/briefs/round-10/gate-decisions.md`): round 10 (`round/10-milestone-7`), version 1 finished: closed loops (ADR 0021), joint backlash (ADR 0003 amendment), the last stubs, unit kinds and part tiers, engine speed measured; plan `docs/briefs/round-10/plan.md` |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-57 at the round 9 close, 58 in round 10); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-59 at the round 10 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 

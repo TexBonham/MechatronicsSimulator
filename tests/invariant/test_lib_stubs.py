@@ -300,7 +300,7 @@ def test_a_part_whose_number_is_only_copied_is_not_built(tmp_path: Path) -> None
 
 
 @pytest.mark.req("LIB-021")
-@pytest.mark.xfail(strict=True, reason="stub", raises=AssertionError)
+@pytest.mark.xfail(strict=True, reason="three types have no reference test: no run reads them", raises=AssertionError)
 def test_lib_021() -> None:
     """Every shipped component type shall have a reference test that compares it with an analytical result or a
     datasheet curve within a tolerance stated in this spec. Fails on the types without one, which it names."""

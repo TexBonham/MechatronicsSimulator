@@ -227,7 +227,6 @@ def test_eng_029_the_engine_runs_a_shipped_case_faster_than_real_time(design: st
     assert timing.engine_factor >= REAL_TIME_FACTOR
 
 
-@pytest.mark.req("ENG-029")
 @pytest.mark.parametrize(("design", "case"), sorted(NEAR_THE_FLOOR), ids=lambda value: value)
 def test_eng_029_reports_a_case_too_near_the_floor_to_judge(design: str, case: str) -> None:
     """Prints both factors for the owner's ruling and holds no floor: a pass here says nothing about ENG-029."""
