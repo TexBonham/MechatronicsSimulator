@@ -295,6 +295,10 @@ _DEFINITION = re.compile(
 _READ_ON = re.compile(r"\b(include|add_subdirectory)\s*\(\s*(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
 _SET = re.compile(r"\bset\s*\(\s*(\w+)\s+(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
 _CONDITION = re.compile(r"\b(?:if|elseif|while)\s*\((?:[^()]|\([^()]*\))*\)", re.IGNORECASE)
+# The settings by which CMake reads a file or a folder of modules that no CMakeLists.txt names, and those the run gives
+# itself (`mechsim/testing/core_wiring.py`), whatever their default and the presets say.
+_READS_BY_ITSELF = re.compile(r"CMAKE_PROJECT_\w*INCLUDE\w*|CMAKE_MODULE_PATH")
+_RUN_SETTINGS = ("MECHSIM_APP_TICK_HZ", "MECHSIM_FW_BUILD_TESTS")
 _VARIABLE = re.compile(r"\$\{(\w+)\}")
 # The commands that make a target of their first argument; a tree's own functions that call one join them.
 _MAKES_TARGET = ("add_library", "add_executable", "add_custom_target", "mechsim_fw_add_app")
@@ -349,11 +353,13 @@ def builds_application(tree: Path, target: str) -> bool:
     configured. True as well when the reading cannot tell, since a design that runs is never refused: a target named
     from a variable, but for a function that names it after its own first argument, as the shipped `mechsim_fw_add_app`
     does; a file or folder read by a path it cannot resolve or where it finds none, or a module that is not CMake's own;
-    code CMake writes itself
-    (`cmake_language`); a module folder or a package of the tree's own. A name found only in a comment does not
-    count; a condition around the call is not evaluated."""
+    code CMake writes itself (`cmake_language`); a module folder or a package of the tree's own; presets it cannot read
+    or that have CMake read a file by itself. A name found only in a comment does not count; a condition around the
+    call is not evaluated."""
     named = re.compile(rf"(?<!\w){re.escape(target)}(?:_native)?(?!\w)")
     presets = _preset_values(tree)
+    if presets is None or any(_READS_BY_ITSELF.fullmatch(name) for name in presets):
+        return True
     variables: dict[str, str | None] = {}
     settings: dict[str, list[str]] = {}
     queue = [(tree / "CMakeLists.txt", tree)]
@@ -378,9 +384,9 @@ def builds_application(tree: Path, target: str) -> bool:
             changed, cached = _changes(text, name)
             if changed or cached is not None:
                 variables[name] = None
-            if changed:
+            if changed or name in _RUN_SETTINGS:
                 settings[name] = []
-            elif cached is not None and presets is not None:
+            elif cached is not None:
                 values = {cached, *presets.get(name, ())} - {""}
                 settings.setdefault(name, sorted(values))
         known = {
@@ -421,19 +427,35 @@ def _changes(text: str, name: str) -> tuple[bool, str | None]:
 
 
 def _preset_values(tree: Path) -> dict[str, set[str]] | None:
-    """What the tree's `CMakePresets.json` gives each setting of the build, or None when it cannot be read whole."""
+    """What the tree's `CMakePresets.json` gives each setting of the build, none without that file; None when the file
+    is not as CMake reads it, or keeps presets in another one."""
+    path = tree / "CMakePresets.json"
+    if not path.is_file():
+        return {}
     try:
-        held = json.loads((tree / "CMakePresets.json").read_text(encoding="utf-8"))
+        held = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(held, dict) or "include" in held:
         return None
+    presets = held.get("configurePresets", [])
+    if not isinstance(presets, list) or not all(isinstance(preset, dict) for preset in presets):
+        return None
     values: dict[str, set[str]] = {}
-    for preset in held.get("configurePresets", []):
-        for name, value in preset.get("cacheVariables", {}).items():
+    for preset in presets:
+        given = preset.get("cacheVariables", {})
+        if not isinstance(given, dict):
+            return None
+        for name, value in given.items():
             if isinstance(value, dict):
                 value = value.get("value")
-            values.setdefault(name, set()).add(str(value))
+            if isinstance(value, bool):
+                value = str(value).upper()
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                return None
+            values.setdefault(name, set()).add(value)
     return values
 
 

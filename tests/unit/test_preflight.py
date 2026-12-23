@@ -1115,6 +1115,8 @@ SCAFFOLD = (
     "    add_library(${name}_native SHARED ${sources})\nendfunction()\n"
 )
 ADDS_START = "function(mechsim_fw_add_design design)\n    mechsim_fw_add_app(mechsim_fw_${design} a.c)\nendfunction()\n"
+PRESET = '{"configurePresets": [{"name": "host", "cacheVariables": %s}]}'
+BY_SETTING = 'set(A arm CACHE STRING "")\ninclude(on/${A}.cmake)\n'
 TREES: dict[str, tuple[dict[str, str], bool]] = {
     "the call": ({"CMakeLists.txt": CALL}, True),
     "over lines and quoted": ({"CMakeLists.txt": 'mechsim_fw_add_app(\n    "mechsim_fw_robot"\n    a.c)\n'}, True),
@@ -1157,9 +1159,9 @@ TREES: dict[str, tuple[dict[str, str], bool]] = {
         },
         True,
     ),
-    "a variable the cache may hold": (
+    "a setting no preset gives": (
         {"CMakeLists.txt": 'set(A none CACHE STRING "")\ninclude(${A}/apps.cmake)\n', "none/apps.cmake": "\n"},
-        True,
+        False,
     ),
     "a setting whose presets name the folder": (
         {
@@ -1185,6 +1187,56 @@ TREES: dict[str, tuple[dict[str, str], bool]] = {
         },
         True,
     ),
+    "a setting a preset leaves as it is": (
+        {"CMakeLists.txt": BY_SETTING, "CMakePresets.json": PRESET % '{"A": null}', "on/arm.cmake": "\n"},
+        False,
+    ),
+    "a setting a preset switches on": (
+        {
+            "CMakeLists.txt": BY_SETTING,
+            "CMakePresets.json": PRESET % '{"A": true}',
+            "on/arm.cmake": "\n",
+            "on/TRUE.cmake": CALL,
+        },
+        True,
+    ),
+    "a setting the run gives": (
+        {
+            "CMakeLists.txt": BY_SETTING.replace("A arm", "MECHSIM_APP_TICK_HZ 100").replace(
+                "{A}", "{MECHSIM_APP_TICK_HZ}"
+            ),
+            "on/100.cmake": "\n",
+            "on/1000.cmake": CALL,
+        },
+        True,
+    ),
+    **{
+        f"a file CMake reads by the preset's {name}": (
+            {"CMakeLists.txt": "\n", "CMakePresets.json": PRESET % f'{{"{name}": "${{sourceDir}}/own.cmake"}}'},
+            True,
+        )
+        for name in (
+            "CMAKE_PROJECT_INCLUDE",
+            "CMAKE_PROJECT_INCLUDE_BEFORE",
+            "CMAKE_PROJECT_mechsim_firmware_INCLUDE",
+            "CMAKE_PROJECT_TOP_LEVEL_INCLUDES",
+            "CMAKE_MODULE_PATH",
+        )
+    },
+    **{
+        f"presets that are not as CMake reads them: {text}": ({"CMakeLists.txt": "\n", "CMakePresets.json": text}, True)
+        for text in (
+            "[1, 2]",
+            "no json",
+            '{"configurePresets": ["host", 3]}',
+            '{"configurePresets": null}',
+            '{"configurePresets": {"host": {}}}',
+            PRESET % "null",
+            PRESET % '["A=1"]',
+            PRESET % '{"A": 1}',
+            PRESET % '{"A": {"value": ["b"]}}',
+        )
+    },
     "a file it does not find": ({"CMakeLists.txt": "include(made/by/the/build.cmake)\n"}, True),
     "a folder it does not find": ({"CMakeLists.txt": "add_subdirectory(made)\n"}, True),
     "a variable set once and only read": (
