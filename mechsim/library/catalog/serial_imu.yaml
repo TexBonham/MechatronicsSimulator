@@ -15,7 +15,7 @@ types:
         minimum: "0 m/s^2"
         description: Accelerometer least significant bit at the power-up full scale.
       - name: gyro_resolution
-        dimension: "1 / [time]"
+        dimension: "[angle] / [time]"
         minimum: "0 rad/s"
         description: Gyroscope least significant bit at the power-up full scale.
       - name: noise
@@ -24,20 +24,20 @@ types:
         minimum: "0 m/s^2 / Hz ** 0.5"
         description: Accelerometer noise density.
       - name: gyro_noise
-        dimension: "1 / [time] ** 0.5"
+        dimension: "[angle] / [time] ** 0.5"
         default: "0 rad/s / Hz ** 0.5"
         minimum: "0 rad/s / Hz ** 0.5"
         description: Gyroscope rate noise density.
       - name: gyro_offset_x
-        dimension: "1 / [time]"
+        dimension: "[angle] / [time]"
         default: "0 rad/s"
         description: Gyroscope zero-rate offset on its x axis, added before quantisation (SIG-045).
       - name: gyro_offset_y
-        dimension: "1 / [time]"
+        dimension: "[angle] / [time]"
         default: "0 rad/s"
         description: Gyroscope zero-rate offset on its y axis, added before quantisation (SIG-045).
       - name: gyro_offset_z
-        dimension: "1 / [time]"
+        dimension: "[angle] / [time]"
         default: "0 rad/s"
         description: Gyroscope zero-rate offset on its z axis, added before quantisation (SIG-045).
       - name: delay
@@ -115,11 +115,11 @@ types:
         - name: accel_z
           dimension: "[length] / [time] ** 2"
         - name: gyro_x
-          dimension: "1 / [time]"
+          dimension: "[angle] / [time]"
         - name: gyro_y
-          dimension: "1 / [time]"
+          dimension: "[angle] / [time]"
         - name: gyro_z
-          dimension: "1 / [time]"
+          dimension: "[angle] / [time]"
     plugin:
       cpp: serial_imu
 parts:

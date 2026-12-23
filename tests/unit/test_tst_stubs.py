@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+import mechsim.testing.runner as runner
 from mechsim.testing.runner import Services, draw_variation, module_seeds, variation_runs
 from mechsim.testing.schema import ROOT, Variations
 from tests.unit.test_runner import BIND, VARIATIONS, FreshDrivers, machine
@@ -58,25 +59,134 @@ def _within(path: str, module: str) -> bool:
     return path == module or path.startswith(f"{module}.")
 
 
-def _run_seeded(call: ast.Call, names: dict[str, str]) -> bool:
-    """The seed is given and is a value of the run: it reads a variable, and nothing an import binds (a clock)."""
-    given = [*call.args[:1], *(item.value for item in call.keywords if item.arg in ("seed", "entropy"))]
-    if len(given) != 1:
-        return False
-    read = [node.id for node in ast.walk(given[0]) if isinstance(node, ast.Name)]
-    return len(read) > 0 and not any(name in names for name in read)
+Function = ast.FunctionDef | ast.AsyncFunctionDef
+Scope = Function | ast.Module
+# Calls that turn the run's seed into another, by function and why the result is still the run's.
+SEED_FUNCTIONS = {"variation_seed": "a variation's own seed, a SeedSequence child of the case's (TST-026)"}
 
 
-def _uses(node: ast.AST, names: dict[str, str], seeded: list[str]) -> Iterator[str]:
+def _is_seed(name: str) -> bool:
+    return name == "seed" or name.endswith("_seed")
+
+
+def _parameters(scope: Scope) -> list[str]:
+    if isinstance(scope, ast.Module):
+        return []
+    listed = scope.args
+    return [item.arg for item in (*listed.posonlyargs, *listed.args, *listed.kwonlyargs)]
+
+
+def _scopes(tree: ast.Module) -> dict[ast.AST, Scope]:
+    """The function, or the module, each node of `tree` stands in; a parameter's default stands outside its own."""
+    found: dict[ast.AST, Scope] = {}
+
+    def walk(node: ast.AST, scope: Scope) -> None:
+        body: list[ast.stmt] = []
+        if isinstance(node, Function):
+            body = node.body
+        for child in ast.iter_child_nodes(node):
+            inside = scope
+            if isinstance(node, Function) and child in body:
+                inside = node
+            found[child] = inside
+            walk(child, inside)
+
+    walk(tree, tree)
+    return found
+
+
+class Seeds:
+    """Where each generator's seed in one module comes from. It is the run's when it is, by plain assignments alone,
+    a parameter or a field named `seed` or `*_seed`, or a call of `SEED_FUNCTIONS`; every caller in the module must
+    then pass the run's seed for that parameter, by the same rule."""
+
+    def __init__(self, tree: ast.Module, names: dict[str, str]) -> None:
+        self._names = names
+        self._scopes = _scopes(tree)
+        self._calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+        self.seeded: list[str] = []
+        self.refused: list[str] = []
+        asked: set[tuple[str, str]] = set()
+        waiting: list[tuple[ast.Call, str, list[ast.expr]]] = []
+        for call in self._calls:
+            target = _dotted(call.func, names)
+            if target in SEEDED:
+                self.seeded.append(target)
+                waiting.append((call, target, self._first(call)))
+                others = [
+                    *call.args[1:],
+                    *(item.value for item in call.keywords if item.arg not in ("seed", "entropy")),
+                ]
+                if any(isinstance(node, ast.Call) for other in others for node in ast.walk(other)):
+                    self.refused.append(f"{call.lineno}: {target} takes a call beside its seed")
+        while len(waiting) > 0:
+            call, target, given = waiting.pop()
+            scope = self._scopes[call]
+            reached: set[str] = set()
+            if len(given) != 1 or not self._traced(given[0], scope, reached):
+                shown = ", ".join(ast.unparse(item) for item in given) or "nothing"
+                self.refused.append(f"{call.lineno}: {target} seeded by {shown}, not by the run's seed")
+                continue
+            if isinstance(scope, ast.Module):
+                continue
+            for parameter in sorted(reached):
+                if (scope.name, parameter) not in asked:
+                    asked.add((scope.name, parameter))
+                    waiting += self._callers(scope, parameter)
+
+    def _first(self, call: ast.Call) -> list[ast.expr]:
+        return [*call.args[:1], *(item.value for item in call.keywords if item.arg in ("seed", "entropy"))]
+
+    def _callers(self, function: Function, parameter: str) -> list[tuple[ast.Call, str, list[ast.expr]]]:
+        listed = _parameters(function)
+        place = listed.index(parameter)
+        found: list[tuple[ast.Call, str, list[ast.expr]]] = []
+        for call in self._calls:
+            at = place
+            if isinstance(call.func, ast.Attribute) and call.func.attr == function.name:
+                at -= len({"self", "cls"} & set(listed[:1]))
+            elif not (isinstance(call.func, ast.Name) and call.func.id == function.name):
+                continue
+            given = [*call.args[at : at + 1], *(item.value for item in call.keywords if item.arg == parameter)]
+            found.append((call, f"{function.name}({parameter})", given))
+        return found
+
+    def _traced(self, value: ast.expr, scope: Scope, reached: set[str], within: tuple[str, ...] = ()) -> bool:
+        if isinstance(value, ast.Attribute):
+            base = value.value
+            while isinstance(base, ast.Attribute):
+                base = base.value
+            return _is_seed(value.attr) and isinstance(base, ast.Name) and base.id not in self._names
+        if isinstance(value, ast.Call):
+            known = isinstance(value.func, ast.Name) and value.func.id in SEED_FUNCTIONS
+            return known and len(value.args) > 0 and self._traced(value.args[0], scope, reached, within)
+        if not isinstance(value, ast.Name) or value.id in within:
+            return False
+        bound = [node for node, own in self._scopes.items() if own is scope and self._binds(node, value.id)]
+        assigned = [node for node in bound if isinstance(node, ast.Assign)]
+        parameter = value.id in _parameters(scope)
+        if len(bound) != 2 * len(assigned) or not (parameter or len(assigned) > 0):
+            return False
+        if parameter:
+            if not _is_seed(value.id):
+                return False
+            reached.add(value.id)
+        return all(self._traced(node.value, scope, reached, (*within, value.id)) for node in assigned)
+
+    def _binds(self, node: ast.AST, name: str) -> bool:
+        """A plain assignment to the name, or the name as any target: two nodes for the first, one for another."""
+        if isinstance(node, ast.Assign):
+            target = node.targets[0]
+            return len(node.targets) == 1 and isinstance(target, ast.Name) and target.id == name
+        return isinstance(node, ast.Name) and node.id == name and isinstance(node.ctx, ast.Store)
+
+
+def _uses(node: ast.AST, names: dict[str, str]) -> Iterator[str]:
     if isinstance(node, ast.Call):
         target = _dotted(node.func, names)
         if target in SEEDED:
-            if _run_seeded(node, names):
-                seeded.append(target)
-            else:
-                yield f"{node.lineno}: {target} without the run's seed"
             for argument in [*node.args, *(item.value for item in node.keywords)]:
-                yield from _uses(argument, names, seeded)
+                yield from _uses(argument, names)
             return
         for argument in node.args:
             if isinstance(argument, ast.Constant) and argument.value in (*ENTROPY_MODULES, "numpy.random"):
@@ -97,14 +207,15 @@ def _uses(node: ast.AST, names: dict[str, str], seeded: list[str]) -> Iterator[s
             yield f"{getattr(node, 'lineno', 0)}: {path}"
         return
     for child in ast.iter_child_nodes(node):
-        yield from _uses(child, names, seeded)
+        yield from _uses(child, names)
 
 
 def random_sources(source: str) -> tuple[list[str], list[str]]:
     """The uses of a random source in `source` that are not a generator seeded from the run, and the seeded ones."""
     tree = ast.parse(source)
-    seeded: list[str] = []
-    return list(_uses(tree, _imported(tree), seeded)), seeded
+    names = _imported(tree)
+    seeds = Seeds(tree, names)
+    return [*_uses(tree, names), *seeds.refused], seeds.seeded
 
 
 @pytest.mark.req("TST-029")
@@ -119,6 +230,7 @@ def test_the_runner_reads_no_random_source_but_generators_seeded_from_its_run() 
         seeded.extend(own)
     assert found == []
     assert set(seeded) == set(SEEDED)
+    assert set(SEED_FUNCTIONS) <= {name for name, value in vars(runner).items() if callable(value)}
 
 
 @pytest.mark.req("TST-029")
@@ -148,6 +260,24 @@ def test_the_runner_reads_no_random_source_but_generators_seeded_from_its_run() 
         "import numpy as np\ndef f(seed):\n    return np.random.Generator(np.random.PCG64(seed))\n",
         "import importlib\nimportlib.import_module('random')\n",
         "__import__('numpy.random')\n",
+        "import numpy as np\ndef f(name):\n    return np.random.default_rng(hash(name))\n",
+        "import numpy as np\ndef f():\n    return np.random.default_rng(id(f))\n",
+        "import numpy as np\nSEED = 7\nrng = np.random.default_rng(SEED)\n",
+        "import numpy as np\nseed = 7\nrng = np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f():\n    return np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f(name):\n    return np.random.default_rng(name)\n",
+        "import time\nimport numpy as np\ndef f():\n    seed = time.time_ns()\n    np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f(seed, name):\n    seed = hash(name)\n    return np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f(seed):\n    seed += 1\n    return np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f(seed):\n    for seed in range(3):\n        np.random.default_rng(seed)\n",
+        "import numpy as np\ndef f(name):\n    a = b\n    b = a\n    return np.random.default_rng(a)\n",
+        "import settings\nimport numpy as np\nrng = np.random.default_rng(settings.seed)\n",
+        "import numpy as np\ndef f(seed, name):\n    np.random.SeedSequence(seed, spawn_key=(hash(name),))\n",
+        "import numpy as np\ndef f(seed):\n    np.random.default_rng(seed)\ndef g(name):\n    f(hash(name))\n",
+        "import numpy as np\nclass A:\n    def f(self, seed):\n        np.random.default_rng(seed)\n"
+        "    def g(self, name):\n        self.f(hash(name))\n",
+        "import numpy as np\ndef f(seed=7):\n    np.random.default_rng(seed)\ndef g():\n    f()\n",
+        "import numpy as np\ndef f(x, seed):\n    np.random.default_rng(seed)\ndef g(seed):\n    f(1, seed)\ng(3)\n",
     ],
 )
 def test_the_scan_finds_a_random_source_outside_the_runs_seed(source: str) -> None:
@@ -163,6 +293,9 @@ def test_the_scan_finds_a_random_source_outside_the_runs_seed(source: str) -> No
         "import numpy as np\ndef f(seed, k):\n    return np.random.SeedSequence(seed, spawn_key=(k,))\n",
         "from numpy.random import default_rng as make\ndef f(seed):\n    return make(seed=seed)\n",
         "import numpy as np\ndef f(generator: np.random.Generator):\n    return generator.normal()\n",
+        "import numpy as np\ndef f(case):\n    own = case.seed\n    return np.random.default_rng(own)\n",
+        "import numpy as np\ndef f(seed):\n    np.random.default_rng(seed)\n"
+        "def g(case):\n    f(variation_seed(case.seed, 1))\n",
     ],
 )
 def test_the_scan_accepts_a_generator_seeded_from_the_run(source: str) -> None:

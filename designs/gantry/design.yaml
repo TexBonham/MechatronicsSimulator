@@ -106,10 +106,10 @@ open_parameters:
     note: Minimum structural safety factor (ADR 0009); 1.5, living in the design, gantry team 2026-11-11.
     default: "1.5"
   - name: swing_limit_angle
-    dimension: dimensionless
+    dimension: "[angle]"
     owed_by: gantry team
     note: Limit for load swing angle.
-    default: "0.1"
+    default: 0.1 rad
   - name: swing_settle_time
     dimension: "[time]"
     owed_by: gantry team
@@ -191,30 +191,30 @@ open_parameters:
     note: Friction torque of each motor shaft bearing.
     default: "0 N*m"
   - name: shaft_damping
-    dimension: "[mass] * [length] ** 2 / [time]"
+    dimension: "[mass] * [length] ** 2 / [time] / [angle]"
     owed_by: gantry team
     note: Viscous damping of each motor shaft bearing.
     default: "0 N*m*s"
   - name: shaft_backlash
-    dimension: dimensionless
+    dimension: "[angle]"
     owed_by: gantry team
     note: Angular backlash of each motor shaft.
-    default: "0"
+    default: 0 rad
   - name: hook_friction
     dimension: "[mass] * [length] ** 2 / [time] ** 2"
     owed_by: gantry team
     note: Friction torque of the hook suspension.
     default: "0 N*m"
   - name: hook_damping
-    dimension: "[mass] * [length] ** 2 / [time]"
+    dimension: "[mass] * [length] ** 2 / [time] / [angle]"
     owed_by: gantry team
     note: Viscous damping of the hook suspension.
     default: "0 N*m*s"
   - name: hook_backlash
-    dimension: dimensionless
+    dimension: "[angle]"
     owed_by: gantry team
     note: Angular backlash of the hook suspension.
-    default: "0"
+    default: 0 rad
 environment:
   gravity: [0 m/s**2, 0 m/s**2, -9.81 m/s**2]
   # Air density for drag (DES-048, ENG-053): dry air at 20 degrees C and 101.325 kPa, 1.2041 kg/m^3 (Wikipedia, "Density

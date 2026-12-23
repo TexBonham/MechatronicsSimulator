@@ -19,10 +19,10 @@ box's drag the same way (`payload_drag`, its note `payload_note`) unless the cas
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from typing import Any
 
 from mechsim.design.schema import Body, Box, Cylinder, Design, OpenValue, PrimitiveGeometry, Rope, Sphere
+from mechsim.library.schema import CatalogPart
 
 AIR_KINEMATIC_VISCOSITY = 1.5e-5  # m^2/s
 DEFAULT_COEFFICIENTS: dict[str, float] = {"sphere": 0.47, "box": 1.05, "cylinder": 1.2}
@@ -140,11 +140,17 @@ def body_drag(body: Body, notes: list[str], failures: list[str]) -> dict[str, An
     return entry
 
 
-def rope_drag(rope: Rope, values: Mapping[str, Any], notes: list[str], failures: list[str]) -> dict[str, str | float]:
+def rope_drag(rope: Rope, part: CatalogPart, notes: list[str], failures: list[str]) -> dict[str, str | float]:
     """The neutral rope's drag fields (`drag_coefficient`, `diameter`), empty without drag data."""
     if rope.drag is None:
         return {}
-    diameter = values.get("diameter")
+    diameter = part.values.get("diameter")
+    if not isinstance(diameter, float) and "diameter" in part.unused:
+        failures.append(
+            f"rope '{rope.name}': drag needs the part's diameter (LIB-020), which part '{rope.part}' at tier "
+            f"'{part.tier}' states above its tier; choose a part at the diameter's tier (LIB-006)"
+        )
+        return {}
     if not isinstance(diameter, float):
         failures.append(
             f"rope '{rope.name}': drag needs the part's diameter (LIB-020) and part '{rope.part}' states none"

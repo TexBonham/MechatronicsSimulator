@@ -1,12 +1,12 @@
 """Invariant tier, component library spec (LIB): every shipped type against the reference tests that cite LIB-021, and
-the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s). The two
-rows do not hold for every type yet: their strict-xfail stubs carry the whole check, so each fails on the types left."""
+the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s). LIB-021
+does not hold for every type yet: its strict-xfail stub carries the whole check, so it fails on the types left."""
 
 from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -40,12 +40,14 @@ M2_BUILT_INS = {
 @dataclass
 class ReferenceTest:
     """A reference-tier test citing LIB-021: the rows it cites, the types it says it is the reference of, and what it
-    builds (the strings its code and helpers hold, or the C++ built-in classes it constructs)."""
+    builds (the strings its code and helpers hold, or the C++ built-in classes it constructs). One marked xfail as a
+    whole records a type that misses its reference: the type is still owed one that passes."""
 
     name: str
     rows: set[str]
     types: set[str] = field(default_factory=set)
     builds: set[str] = field(default_factory=set)
+    expected_failure: bool = False
 
 
 def reference_test_cases() -> list[str]:
@@ -97,9 +99,19 @@ def _bindings(tree: ast.Module) -> dict[str, ast.AST]:
     return names
 
 
+def _outside_value_reads(node: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of `node` but for the arguments of `value(<part>, <parameter>)`: a test that copies a part's number
+    into what it runs has not built the part."""
+    yield node
+    if isinstance(node, ast.Call) and ast.unparse(node.func) == "value":
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _outside_value_reads(child)
+
+
 def strings_used(path: Path, name: str, seen: set[tuple[Path, str]]) -> set[str]:
     """Every string the module-level `name` of `path` holds, itself or through the module-level names it uses, across
-    the test support modules it imports."""
+    the test support modules it imports; none that only a read of a part's value takes."""
     if (path, name) in seen or not path.is_file():
         return set()
     seen.add((path, name))
@@ -111,7 +123,7 @@ def strings_used(path: Path, name: str, seen: set[tuple[Path, str]]) -> set[str]
     if bound is None:
         return set()
     used: set[str] = set()
-    for node in ast.walk(bound):
+    for node in _outside_value_reads(bound):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             used.add(node.value)
         if isinstance(node, ast.Name):
@@ -126,16 +138,20 @@ def python_references(path: Path) -> list[ReferenceTest]:
         if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
             continue
         rows: set[str] = set()
+        expected_failure = False
         for decorator in node.decorator_list:
             if isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "pytest.mark.req":
                 rows |= set(marker_ids(decorator, path.name, []) or [])
+            if ast.unparse(decorator).startswith("pytest.mark.xfail"):
+                expected_failure = True
         if ROW not in rows:
             continue
         listed = re.search(rf"{ROW}: ((?:`\w+`(?:,\s+)?)+)", ast.get_docstring(node) or "")
         types: set[str] = set()
         if listed is not None:
             types = set(re.findall(r"`(\w+)`", listed.group(1)))
-        found.append(ReferenceTest(f"{path.name}: {node.name}", rows, types, strings_used(path, node.name, set())))
+        builds = strings_used(path, node.name, set())
+        found.append(ReferenceTest(f"{path.name}: {node.name}", rows, types, builds, expected_failure))
     return found
 
 
@@ -235,28 +251,15 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
     assert message in problem
 
 
-# The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"): a type added to the
-# catalog, or one whose citing test goes, is not here and fails.
-OWED_A_REFERENCE_TEST = {
-    "end_effector",
-    "estop_relay",
-    "fastener_grade",
-    "hook",
-    "lead_screw",
-    "limit_switch",
-    "linear_encoder",
-    "payload",
-    "power_supply",
-    "rope",
-    "step_dir_driver",
-    "stepper_behavioral",
-    "uart_link",
-    "watchdog",
-}
+# The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"), exactly: a type added to
+# the catalog without one, one whose citing test goes, and an entry that has one by now each fail. `end_effector` and
+# `hook` have only an expected failure: a run reads nothing of either (test_shipped_load_types.py). A case states its
+# payload's mass itself, so no run reads a `payload` part either; the test there holds the case payload's physics.
+OWED_A_REFERENCE_TEST = {"end_effector", "hook", "payload"}
 
 
 def without_a_reference_test() -> list[str]:
-    covered = {kind for test in reference_tests() for kind in test.types}
+    covered = {kind for test in reference_tests() for kind in test.types if not test.expected_failure}
     return [name for name in default_registry().type_names() if name not in covered]
 
 
@@ -264,7 +267,36 @@ def without_a_reference_test() -> list[str]:
 def test_every_type_but_those_owed_one_has_a_reference_test() -> None:
     missing = set(without_a_reference_test())
     assert missing < set(default_registry().type_names())
-    assert sorted(missing - OWED_A_REFERENCE_TEST) == []
+    assert missing == OWED_A_REFERENCE_TEST
+
+
+@pytest.mark.req("LIB-021")
+@pytest.mark.parametrize(
+    ("mark", "expected"),
+    [
+        ("", False),
+        ('@pytest.mark.xfail(strict=True, reason="missing mass")\n', True),
+        ("@pytest.mark.xfail\n", True),
+        ('@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.xfail), 2])\n', False),
+    ],
+)
+def test_an_expected_failure_is_not_a_types_reference_test(tmp_path: Path, mark: str, expected: bool) -> None:
+    module = tmp_path / "test_x.py"
+    citing = '@pytest.mark.req("LIB-021")\ndef test_y() -> None:\n    """LIB-021: `hook`."""\n    build("hook")\n'
+    module.write_text(mark + citing, encoding="utf-8")
+    (test,) = python_references(module)
+    assert (test.types, test.expected_failure) == ({"hook"}, expected)
+
+
+@pytest.mark.req("LIB-021")
+def test_a_part_whose_number_is_only_copied_is_not_built(tmp_path: Path) -> None:
+    module = tmp_path / "test_x.py"
+    citing = '@pytest.mark.req("LIB-021")\ndef test_y() -> None:\n    """LIB-021: `payload`."""\n    '
+    for body, built in (('run(value(PART, "mass"))', False), ('run(f"{value(PART, 1)}", PART)', True)):
+        module.write_text(f'PART = "payload_2kg_generic"\n{citing}{body}\n', encoding="utf-8")
+        (test,) = python_references(module)
+        assert ("payload_2kg_generic" in test.builds) == built
+        assert ("test_x.py: test_y: builds no payload" in problems(test, set(), "test_x.py")) != built
 
 
 @pytest.mark.req("LIB-021")
@@ -297,7 +329,7 @@ def _drive(kind: ComponentType, entry: PartEntry) -> Any:
     registry = Registry({kind.name: kind}, {entry.name: entry}, {})
     made = _transmission(instance, registry, {joint.child: joint for joint in GANTRY.joints}, collector)
     if made is None:
-        return collector.failures
+        return [failure.split("; choose a part at tier")[0] for failure in collector.failures]
     return made
 
 
@@ -351,16 +383,6 @@ def without_higher_tiers(kind: ComponentType, tier: int) -> ComponentType:
     )
 
 
-# The parts whose result at a lower tier changes with the higher tier's values they list, each "<part> at <tier>".
-TAKES_A_HIGHER_TIERS_VALUES = {
-    "gates_gt2_2mr_6mm_20t at rigid",
-    "gear_pair_generic_20to1 at rigid",
-    "gt2_20t_6mm_generic at rigid",
-    "ooznest_vslot_wheel_625_2rs at rated",
-    "rope_1_16in_7x19_304 at ideal",
-    "rope_3mm_steel_generic at ideal",
-    "tr8x8_generic at rigid",
-}
 # A drive's builder needs `stiffness`, a compliant tier's value, so its rigid tier alone builds nothing to compare.
 NO_RIGID_TIER = {"belt_pulley", "gear_pair", "lead_screw"}
 
@@ -394,20 +416,13 @@ def test_a_type_without_its_higher_tiers_gives_a_lower_tier_part_the_same_result
             assert result == product(without_higher_tiers(kind, tier), part), (part.name, part.tier)
             if not isinstance(result, list):
                 compared.add(kind.name)
-    assert {kind.name for kind, _ in tiered_parts()} - compared <= NO_RIGID_TIER
+    assert {kind.name for kind, _ in tiered_parts()} - compared == NO_RIGID_TIER
     assert len(compared) > 0
 
 
 @pytest.mark.req("LIB-006")
-def test_no_other_part_takes_a_value_of_a_tier_above_its_own() -> None:
-    assert sorted(set(changed_by_a_higher_tier()) - TAKES_A_HIGHER_TIERS_VALUES) == []
-
-
-@pytest.mark.req("LIB-006")
-@pytest.mark.xfail(strict=True, reason="stub", raises=AssertionError)
 def test_lib_006() -> None:
     """Adding a higher fidelity tier to a component type shall leave the results of every lower tier of that type
-    unchanged. Outside the signal layer a part at a lower tier that lists a higher tier's values must run as the lower
-    tier, as sig.md's "Tiers accepted, not evaluated" states for the signal types. The builder and the bearing check
-    read whatever a part lists, so it does not hold for the parts this names."""
+    unchanged: outside the signal layer a part at a lower tier that lists a higher tier's values runs as the lower
+    tier, as sig.md has it for the signal types."""
     assert changed_by_a_higher_tier() == []

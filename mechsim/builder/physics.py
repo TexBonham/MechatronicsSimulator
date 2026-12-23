@@ -41,6 +41,7 @@ from mechsim.design.schema import (
 from mechsim.design.step import HULL_COUNT_LIMIT, StepError
 from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
+from mechsim.library.schema import ComponentType
 from mechsim.materials.schema import Material
 from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import LumpedMember, PhysicsModel, Rope, StructuralMember
@@ -933,6 +934,15 @@ def transmission_values(component: ComponentInstance, registry: Registry) -> Map
     return registry.resolve_part(component.part, concrete).values
 
 
+def _no_stiffness(part: str, kind: ComponentType, registry: Registry) -> str:
+    """A transmission below the tier that gives it a stiffness has no engine form (BLD-005)."""
+    reason = f"part '{part}' at tier '{registry.resolve_part(part).tier}' sets no stiffness, which the engine needs"
+    for tier in kind.tiers:
+        if "stiffness" in tier.parameters:
+            return f"{reason}; choose a part at tier '{tier.name}' (BLD-005)"
+    return reason
+
+
 def _transmission(
     component: ComponentInstance,
     registry: Registry,
@@ -964,7 +974,7 @@ def _transmission(
         collector.failures.append(f"{label}: {error} (BLD-027)")
         return None
     if "stiffness" not in values:
-        collector.failures.append(f"{label}: part '{component.part}' sets no stiffness")
+        collector.failures.append(f"{label}: {_no_stiffness(component.part, kind, registry)}")
         return None
     ratio = float(values["ratio"])
     entry: dict[str, Any] = {
@@ -1302,10 +1312,10 @@ def _ropes(design: Design, registry: Registry, collector: Collector) -> list[dic
     noted and left to the case (the payload is placed at run time)."""
     out: list[dict[str, Any]] = []
     for rope in design.ropes:
-        values = registry.part(rope.part).values
-        element = structure.rope_element(rope, values)
+        part = registry.part(rope.part)
+        element = structure.rope_element(rope, part.values)
         if element is not None:
-            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
+            element.update(drag.rope_drag(rope, part, collector.notes, collector.failures))
         if element is None:
             collector.notes.append(
                 f"rope '{rope.name}': its to end is case payload '{rope.to_end.payload}'; not emitted until the case "
@@ -1321,10 +1331,10 @@ def payload_ropes(design: Design, registry: Registry, collector: Collector) -> t
     its drag failures and notes go to `collector` (BLD-042)."""
     out: list[Rope] = []
     for rope in design.ropes:
-        values = registry.part(rope.part).values
-        element = structure.payload_rope_element(rope, values)
+        part = registry.part(rope.part)
+        element = structure.payload_rope_element(rope, part.values)
         if element is not None:
-            element.update(drag.rope_drag(rope, values, collector.notes, collector.failures))
+            element.update(drag.rope_drag(rope, part, collector.notes, collector.failures))
             out.append(Rope.model_validate(element))
     return tuple(out)
 

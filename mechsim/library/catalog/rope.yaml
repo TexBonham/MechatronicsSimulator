@@ -69,7 +69,7 @@ types:
 parts:
   - name: rope_3mm_steel_generic
     type: rope
-    tier: breaking
+    tier: drag
     description: 3 mm galvanized steel wire rope, 0.3 m.
     source: placeholder values, no datasheet assigned
     values:
@@ -84,7 +84,7 @@ parts:
     placeholders: [axial_stiffness, damping, mass_per_length, breaking_tension, rest_length, end_fitting_mass, diameter]
   - name: rope_1_16in_7x19_304
     type: rope
-    tier: breaking
+    tier: drag
     description: 1/16 in (1.59 mm) 7x19 AISI 302/304 stainless steel wire rope, 0.3 m.
     source: >-
       REPLACEABLE sourced part (brief M3-GV; URLs in docs/gantry-team-inputs.md). 7x19 stainless steel cable table,

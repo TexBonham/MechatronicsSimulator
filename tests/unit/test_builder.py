@@ -741,7 +741,9 @@ def test_step_reimport_without_a_body_size_fails(size: float) -> None:
 
 def test_open_transmission_override_keeps_physics_pending() -> None:
     data = gantry_data()
-    data["components"][2]["overrides"] = {"ratio": "${workspace_x}"}
+    travel = {"name": "belt_travel", "dimension": "[length] / [angle]", "owed_by": "test", "note": "n"}
+    data["open_parameters"].append(travel)
+    data["components"][2]["overrides"] = {"ratio": "${belt_travel}"}
     result = _build(filled_gantry(data))
     assert result.physics is None
     assert "components[2].overrides.ratio" in result.pending

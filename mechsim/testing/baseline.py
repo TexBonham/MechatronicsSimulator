@@ -228,8 +228,10 @@ def load_baseline(path: Path) -> Baseline:
 
 def baseline_target_note(path: Path) -> str | None:
     """The note a baseline written to `path` keeps (TST-027): the existing file's note text, None when the file is
-    absent or has none. A file that exists but is not a valid baseline is a `BaselineError` naming it (invariant 7);
-    the suite checks its target with this before it runs any case."""
+    absent or has none. A file that exists but is not a valid baseline, or a folder that does not exist, is a
+    `BaselineError` naming it (invariant 7); the suite checks its target with this before it runs any case."""
+    if not path.parent.is_dir():
+        raise BaselineError(f"{path}: no such folder: {path.parent}")
     if not path.exists():
         return None
     return load_baseline(path).note

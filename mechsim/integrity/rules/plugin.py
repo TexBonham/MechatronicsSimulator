@@ -21,7 +21,7 @@ from mechsim.builder import mass
 from mechsim.integrity.plugin import QUANTITY_PATTERN, IntegrityError, NoParameters
 from mechsim.physics.neutral import Body, StructuralMember
 from mechsim.schema_base import StrictModel
-from mechsim.units import UnitError, parse_quantity
+from mechsim.units import ANGLE, UnitError, parse_quantity
 
 if TYPE_CHECKING:
     from mechsim.builder.result import BuildResult
@@ -44,7 +44,7 @@ def _parser(dimension: str) -> BeforeValidator:
 
 _QUANTITY_SCHEMA = WithJsonSchema({"type": "string", "pattern": QUANTITY_PATTERN})
 LengthQuantity = Annotated[float, _parser("[length]"), _QUANTITY_SCHEMA]
-AngleQuantity = Annotated[float, _parser("dimensionless"), _QUANTITY_SCHEMA]
+AngleQuantity = Annotated[float, _parser(ANGLE), _QUANTITY_SCHEMA]
 LengthVector = Annotated[list[LengthQuantity], Field(min_length=3, max_length=3)]
 
 

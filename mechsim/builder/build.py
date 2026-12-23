@@ -11,6 +11,7 @@ from mechsim.builder.wiring import build_wiring
 from mechsim.design.cad import StepImporter
 from mechsim.design.chip import Chip, shipped_chips
 from mechsim.design.schema import Design, StepGeometry
+from mechsim.library.plugin import SIGNAL_CATEGORIES
 from mechsim.library.registry import Registry
 from mechsim.materials.schema import Material
 from mechsim.physics.neutral import Rope
@@ -38,6 +39,27 @@ def module_order(design: Design, registry: Registry) -> tuple[str, ...]:
     order += [component.name for component in components if component.name not in placed]
     order.append("recorder")
     return tuple(order)
+
+
+def unused_value_lines(design: Design, registry: Registry) -> list[str]:
+    """One line per catalog part of the design that gives values above its tier, naming them (LIB-006): the build and
+    the integrity checks read the part's tier's values and the lower tiers' only, so these change nothing. A
+    signal-layer part gets none, as sig.md has it: its line is for a selected tier that is not evaluated (SIG-031)."""
+    names = [str(component.part) for component in design.components]
+    names += [str(rope.part) for rope in design.ropes]
+    names += [str(bearing.part) for joint in design.joints for bearing in joint.bearings]
+    names += [str(body.catalog_part.part) for body in design.bodies if body.catalog_part is not None]
+    lines: list[str] = []
+    for name in dict.fromkeys(names):
+        if not registry.has_part(name) or len(registry.part(name).unused) == 0:
+            continue
+        part = registry.part(name)
+        kind = registry.component_type(part.type)
+        if kind.category in SIGNAL_CATEGORIES:
+            continue
+        values = ", ".join(f"{value} (tier '{kind.parameter_tier(value)}')" for value in part.unused)
+        lines.append(f"part '{name}' is at tier '{part.tier}'; its values above that tier are not used: {values}")
+    return lines
 
 
 def _unbacked_step_bodies(design: Design, importer: StepImporter | None, base: Path | None) -> list[str]:
@@ -103,6 +125,7 @@ def build(
     wiring, chip = build_wiring(design, registry, chips, collector)
     if design.status == "release":
         collector.failures.extend(_unbacked_step_bodies(design, step_importer, base))
+    collector.notes.extend(unused_value_lines(design, registry))
     if len(collector.failures) > 0:
         raise BuildError(collector.failures)
     if len(collector.pending) > 0 and design.status == "release":

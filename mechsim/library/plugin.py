@@ -113,11 +113,9 @@ def check_slow_path(names: Collection[str], registry: Registry, instances: Itera
 
 
 def override_tier_problem(kind: ComponentType, part: str, tier: str, parameter: str) -> str | None:
-    """Why an instance override of `parameter` is refused (LIB-016): on a signal-layer type, a parameter of a tier
-    above the instance's selected `tier` (its part's) is not passed to the component, so the override would be
-    recorded and not evaluated. None when the override is allowed."""
-    if kind.category not in SIGNAL_CATEGORIES:
-        return None
+    """Why an instance override of `parameter` is refused (LIB-016): a parameter of a tier above the instance's
+    selected `tier` (its part's) is not read (LIB-006), so the override would be recorded and not evaluated. None when
+    the override is allowed."""
     if parameter in kind.tier_parameters(tier):
         return None
     for candidate in kind.tiers:

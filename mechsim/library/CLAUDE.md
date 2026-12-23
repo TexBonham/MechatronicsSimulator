@@ -9,7 +9,7 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 |---|---|
 | `schema.py` | pydantic models, `load_catalog_file`, `--write-schema` |
 | `catalog/*.yaml` | One file per type: `types:` plus `parts:`; hook validates against `component.json` |
-| `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, signal categories `SIGNAL_CATEGORIES`); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
+| `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, every type); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
 | `slow_path/` | `SlowPathComponent` (Python base: names, faults, clock, `SignalRng` from the clock seed, notes) and the counterparts `LimitSwitch`, `IncrementalEncoder` (also `linear_encoder`), `LoadCell` (`cls(instance, params)` with `make_signal_component`'s keys; operation order in `sig.md`, SIG-030); needs the built extension |
 | `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>`, unknown raises) |
 
@@ -19,15 +19,15 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 |---|---|
 | `CatalogFile` | `types` (min 1), `parts` (may be empty); parts resolve against types in the same file |
 | `ComponentType` | name, semver version, category (adds `front_end`, LIB-026), parameters, tiers, mechanical, electrical, ratings, thermal, failure_modes, optional `serial` (`SerialFacet.outputs`: name, pint dimension; LIB-036), plugin |
-| `QuantityParameter` | `dimension` (pint string), optional default/minimum/maximum as unit strings, stored SI; `minimum_exclusive` (default false) makes the minimum strict; `sweepable` default true |
+| `QuantityParameter` | `dimension` (pint string, plus `[angle]`: `[angle]`, `[angle] / [time]`, `[length] / [angle]`; `dimensionless` is a ratio only, INV-003), optional default/minimum/maximum as unit strings, stored SI; `minimum_exclusive` (default false) makes the minimum strict; `sweepable` default true |
 | `FlagParameter` | `kind: flag`, bool default |
-| `Tier` | ordered lowest first; each parameter in exactly one tier; `tier_parameters(t)` is the additive union |
+| `Tier` | ordered lowest first; each parameter in exactly one tier; `tier_parameters(t)` is the additive union, `tier_values(t, values)` the values of it (LIB-006), `parameter_tier(name)` |
 | Facets | name parameters by reference (mass, pin voltage/current ratings, absolute maximums, holding torque) |
 | `Pin` | name, direction (input, output, bidirectional, power_in, power_out, ground), signal_kind; the pins are the ports design wiring connects (DES-041) |
 | `PartEntry` | a part as written: `values` unit strings or bools (file schema); optional `serial_device`, `frame_device` |
 | `SerialDevice` | LIB-036, ADR 0018: `interfaces` (i2c, spi), `write_policy` (acknowledge default, nack), `spi` (`SpiAccess` read_bit 0..7, read_level 0/1; required with the spi interface, refused without it, ruling 8), `registers` (discriminator `kind`: `constant` value, `control` reset + `fields` {name, low_bit, bits}, `status` reset + `ready_bits` {bit, rate}, `data` reset + output + rate + scale; each name, address 0..255, width 1..4, byte_order little default, signed false default), `rates` (`RateTable` field `register.field`, power_down, codes to rate), `scales` (`ScaleTable` field, codes to `lsb` quantity string), `placeholders` (register to reason); `register(name)`. Required on every part of a type with `serial`, refused on others; lsb parsed with the outputs' dimension into `CatalogPart.serial_scales` (table to code to SI LSB) |
 | `FrameDevice` | LIB-037: word_bits 1..32, signed, data_rates (Hz), selections {pulses > word_bits, channel A-Z, gain}, power_up_selection (a selection's pulses), settling_conversions, power_down_time, placeholders (field to reason); front_end parts only |
-| `CatalogPart` | resolved part, SI floats; only via `CatalogPart.resolve(entry, type, overrides=None)`; carries `serial_device`, `serial_scales`, `frame_device` |
+| `CatalogPart` | resolved part, SI floats; only via `CatalogPart.resolve(entry, type, overrides=None)`; `values` hold its tier's and the lower tiers' parameters only, `unused` the names given above it (LIB-006); carries `serial_device`, `serial_scales`, `frame_device` |
 | `CatalogFile.resolved_parts()` | every part resolved at file validation; `component_type(name)` lookup |
 
 ## Rules
@@ -71,8 +71,8 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 
 | Section | File | Line |
 |---|---|---|
-| Parameters | schema.py | 131 |
-| Facets | schema.py | 225 |
-| ComponentType | schema.py | 326 |
-| CatalogPart | schema.py | 435 |
-| CatalogFile | schema.py | 962 |
+| Parameters | schema.py | 120 |
+| Facets | schema.py | 214 |
+| ComponentType | schema.py | 315 |
+| CatalogPart | schema.py | 436 |
+| CatalogFile | schema.py | 968 |

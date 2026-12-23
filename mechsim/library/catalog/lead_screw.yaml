@@ -9,7 +9,7 @@ types:
         dimension: "[mass]"
         minimum: "0 kg"
       - name: ratio
-        dimension: "[length]"
+        dimension: "[length] / [angle]"
         minimum: "0.1 mm/turn"
         maximum: "100 mm/turn"
       - name: efficiency
@@ -73,7 +73,7 @@ types:
 parts:
   - name: tr8x8_generic
     type: lead_screw
-    tier: rigid
+    tier: compliant
     description: Trapezoidal 8 mm diameter, 8 mm lead.
     source: placeholder values, no datasheet assigned
     values:

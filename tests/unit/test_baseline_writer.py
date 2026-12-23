@@ -146,6 +146,12 @@ def test_the_suite_refuses_an_invalid_baseline_target_before_any_case_runs(tmp_p
     assert err.getvalue().startswith(f"error: --write-baseline: {target}")
     assert "Traceback" not in err.getvalue()
     assert target.read_text(encoding="utf-8") == "- not a baseline\n"
+    nowhere = tmp_path / "absent" / "next.yaml"
+    err = io.StringIO()
+    assert main([*argv, "--write-baseline", str(nowhere)], services, out, err) == EXIT_ERROR
+    assert started == []
+    assert err.getvalue() == f"error: --write-baseline: {nowhere}: no such folder: {nowhere.parent}\n"
+    assert not nowhere.parent.exists()
     assert main([*argv, "--write-baseline", str(tmp_path / "fresh.yaml")], services, out, err) == 0
     assert len(started) > 0
 

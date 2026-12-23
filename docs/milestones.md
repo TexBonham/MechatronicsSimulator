@@ -61,9 +61,9 @@ below.
 | The MSVC runtime's math functions across CPUs, and the engine's own Eigen solves from 32 allowed angles against cache-size blocking | Round 9 gate review; INV-023 | Unmeasured; Windows digests equal on two CPU types, shipped members have at most 17 hinges |
 | The H7's shape left in C++: 16-bit encoder limits and mid-scale start, the HX711 protocol, one I2C bus, one frame channel, an error text naming the `stm32h7` preset | Round 9, H1 review F4 | Needed before a chip unlike the H7 |
 | CTL-024 emulated (SPI) | Round 9 plan, out of scope | No design binds SPI |
-| A brake's `inverse_inertia` after a fixed payload's mass change | Round 9 gate audit; TST-052 | Kept at the start mass; the run names each brake and both values |
+| A brake's `inverse_inertia` after a fixed payload's mass change | Round 9 gate audit; TST-052 | Done in round 10 (S1): the brake follows the mass from the row it first moves |
 | DES-020's 32-hull limit rechecked at build | Round 9, S1 review; ADR 0020 | Checked at import only; the hulls are hashed |
-| `mechsim suite --write-baseline` on an invalid suite file ends in a traceback, not the file's error | Round 9, the coordinator | A message, no wrong result |
+| `mechsim suite --write-baseline` on an invalid suite file ends in a traceback, not the file's error | Round 9, the coordinator | Done in round 10 (S1): the file's own error, exit code and output as without the flag; the same for a missing suite, folder or case file |
 | FW-035 and FW-070 in real H7 time | Round 9, brief M6-F1 | Renode counts instructions (0.64 cycles each); needs the board |
 | Stubs without a tolerance or a harness: LIB-022, ENG-029, ACC-038 | Milestone 6 gate review | Owner or gantry team |
 

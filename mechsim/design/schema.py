@@ -48,13 +48,23 @@ from mechsim.library.schema import (
     CatalogPart,
     ComponentType,
     QuantityParameter,
-    dimensions_equal,
 )
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import DATA_DIR, Material, MaterialError, load_material_file
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
-from mechsim.units import parse_quantity
+from mechsim.units import (
+    ANGLE,
+    FREQUENCY,
+    RATIO,
+    ROTATIONAL_DAMPING,
+    dimension_fits,
+    dimension_problem,
+    dimensions_equal,
+    parse_quantity,
+    read_quantity,
+    si_value,
+)
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "design.json"
 
@@ -185,15 +195,15 @@ _QS = WithJsonSchema(_QUANTITY_OR_OPEN_SCHEMA)
 Length = Annotated[float | OpenValue, BeforeValidator(_quantity("[length]")), _QS]
 Mass = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass]")), _QS]
 Time = Annotated[float | OpenValue, BeforeValidator(_quantity("[time]")), _QS]
-Angle = Annotated[float | OpenValue, BeforeValidator(_quantity("dimensionless")), _QS]
-Fraction = Annotated[float | OpenValue, BeforeValidator(_quantity("dimensionless")), _QS]
+Angle = Annotated[float | OpenValue, BeforeValidator(_quantity(ANGLE)), _QS]
+Fraction = Annotated[float | OpenValue, BeforeValidator(_quantity(RATIO)), _QS]
 Force = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] * [length] / [time] ** 2")), _QS]
 Torque = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] * [length] ** 2 / [time] ** 2")), _QS]
 LinearDamping = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] / [time]")), _QS]
 Stiffness = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] / [time] ** 2")), _QS]
-AngularDamping = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] * [length] ** 2 / [time]")), _QS]
+AngularDamping = Annotated[float | OpenValue, BeforeValidator(_quantity(ROTATIONAL_DAMPING)), _QS]
 Acceleration = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] / [time] ** 2")), _QS]
-Frequency = Annotated[float | OpenValue, BeforeValidator(_quantity("1 / [time]")), _QS]
+Frequency = Annotated[float | OpenValue, BeforeValidator(_quantity(FREQUENCY)), _QS]
 Inertia = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] * [length] ** 2")), _QS]
 Area = Annotated[float | OpenValue, BeforeValidator(_quantity("[length] ** 2")), _QS]
 Density = Annotated[float | OpenValue, BeforeValidator(_quantity("[mass] / [length] ** 3")), _QS]
@@ -1049,10 +1059,6 @@ class SignalDeclaration(_Strict):
 
 
 LENGTH_OR_ANGLE = "[length] or angle"
-_ANGLE_UNIT = re.compile(
-    r"^(rad|radians?|mrad|milliradians?|urad|microradians?|deg|degrees?|arcmin|arcminutes?|arcsec|arcseconds?|turns?|"
-    r"rev|revolutions?)$"
-)
 
 
 class AngleValue(float):
@@ -1067,17 +1073,18 @@ class AngleValue(float):
 
 
 def _length_or_angle(value: Any) -> Any:
-    """A length (a float in metres) or an angle (an `AngleValue` in radians, its unit one of `_ANGLE_UNIT`); a value
-    with no unit or of any other dimension is refused (invariant 3)."""
+    """A length (a float in metres) or an angle (an `AngleValue` in radians); a value with no unit or of any
+    other dimension is refused (INV-003)."""
     name = open_name(value)
     if name is not None:
         return OpenValue(name, LENGTH_OR_ANGLE)
     if isinstance(value, str):
-        parts = value.strip().split(maxsplit=1)
-        if len(parts) == 2 and _ANGLE_UNIT.match(parts[1].strip()) is not None:
-            return AngleValue(parse_quantity(value, "dimensionless"))
-        if len(parts) < 2:
-            raise ValueError(f"quantity {value!r} has no unit; expected a length or an angle (rad, deg)")
+        quantity = read_quantity(value)
+        problem = dimension_problem(quantity, ANGLE)
+        if problem is None:
+            return AngleValue(si_value(quantity))
+        if quantity.unitless:
+            raise ValueError(f"quantity {value!r} {problem.split(';')[0]}; expected a length or an angle (rad, deg)")
     try:
         return parse_quantity(value, "[length]")
     except ValueError as error:
@@ -1119,7 +1126,7 @@ SENSES_REQUIRED: dict[str, tuple[str, ...]] = {
     "rotary_limit_switch": ("position", "actuate_above"),
 }
 # The joint type a switch position's dimension belongs to (DES-043, round 8 ruling 1).
-SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": "dimensionless"}
+SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": ANGLE}
 SENSES_TARGETS: dict[str, tuple[str, ...]] = {
     "load_cell": ("joint", "payload", "joint_reaction"),
     "serial_imu": ("body",),
@@ -1647,7 +1654,7 @@ def _check_reference(
         if not any(dimensions_equal(dimension, item) for item in SWITCH_JOINT_DIMENSIONS.values()):
             errors.append(f"{path}: open parameter {name!r} has dimension {dimension}, expected {expected}")
         return
-    if not dimensions_equal(dimension, expected):
+    if not dimension_fits(dimension, expected):
         errors.append(f"{path}: open parameter {name!r} has dimension {dimension}, expected {expected}")
 
 
@@ -2091,12 +2098,12 @@ def _check_switch_dimension(
     if expected is None:
         errors.append(f"{path}.senses.joint: {label}: a switch reads a prismatic or revolute joint only")
         return
-    words = {"[length]": "a length", "dimensionless": "an angle"}
+    words = {"[length]": "a length", ANGLE: "an angle"}
     position = component.senses.position if component.senses is not None else None
     if isinstance(position, float):
         given = "[length]"
         if isinstance(position, AngleValue):
-            given = "dimensionless"
+            given = ANGLE
         if given != expected:
             errors.append(
                 f"{path}.senses.position: {label} takes {words[expected]} as its position, got {words[given]}"
@@ -2106,11 +2113,12 @@ def _check_switch_dimension(
     except KeyError:
         return
     if isinstance(resolution, QuantityParameter) and not dimensions_equal(resolution.dimension, expected):
-        given = "dimensionless"
-        if dimensions_equal(resolution.dimension, "[length]"):
-            given = "[length]"
+        given = resolution.dimension
+        for dimension, word in words.items():
+            if dimensions_equal(resolution.dimension, dimension):
+                given = word
         errors.append(
-            f"{path}.type: {label}: type {kind.name!r} reads {words[given]} (its resolution), the joint "
+            f"{path}.type: {label}: type {kind.name!r} reads {given} (its resolution), the joint "
             f"{words[expected]}; use a switch type of the joint's dimension (limit_switch on a prismatic joint, "
             "rotary_limit_switch on a revolute one, LIB-041)"
         )

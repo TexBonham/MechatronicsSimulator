@@ -4,6 +4,7 @@ unevaluable errors (SCO-029)."""
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import pytest
@@ -106,14 +107,14 @@ def test_oscillation_criteria_on_a_recorded_series_report_their_units() -> None:
             {**value("mean", "at_most", "1 m", quantity="pose:bob.x"), "window": {"end": "1 s"}},
             "needs a window with a start",
         ),
-        (value("frequency_about_mean", "at_most", "1 s", quantity="pose:bob.x"), "expected 1 / [time]"),
+        (value("frequency_about_mean", "at_most", "1 s", quantity="pose:bob.x"), "expected a frequency (Hz)"),
         (value("period_about_mean", "at_most", "1 Hz", quantity="pose:bob.x"), "expected [time]"),
         (value("amplitude", "at_most", "1", quantity="count:message.go"), "needs a series"),
         (value("mean", "at_most", "1", quantity="state:idle"), "needs a series"),
     ],
 )
 def test_the_case_rejects_an_oscillation_statistic_it_cannot_score(criterion: dict[str, Any], message: str) -> None:
-    with pytest.raises(ValueError, match=message.replace("[", r"\[").replace("]", r"\]")):
+    with pytest.raises(ValueError, match=re.escape(message)):
         case_with(criterion)
 
 
