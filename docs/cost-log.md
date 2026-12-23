@@ -29,3 +29,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-V5 units and part tiers | module-writer | 195K | 96 calls; 766443a; 42 neutral models identical, G1's digest re-recorded (design bytes) |
 | 2026-12-23 | Landings 2 and 3 assembled, INV-007 drift case, proof loads | inline | ~70K | `wip/10-land3` |
 | 2026-12-23 | M7-P1 engine speed and stepper pull-out torque | module-writer | 335K | 49 calls; 6bab9e1; CI numbers pending; both rows back to the owner in part |
+| 2026-12-23 | M7-V4 fix round (every type copied, LIB-008 extent) | module-writer | 360K | 31 calls on resume; 10ccae8; 20 of 24 types refused as a user's copy |
