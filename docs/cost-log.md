@@ -19,3 +19,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | M7-L1 fix round (review and audit) | module-writer | 279K | 103 calls in all; dfeb361 |
 | 2026-12-23 | M7-V4 library and data rows | module-writer | 197K | 77 calls; 7d892ed; LIB-006, LIB-008, LIB-021 do not hold in full |
 | 2026-12-23 | Landing 2 (L1, V4) assembled, V6 and S1 briefs | inline | ~35K | `wip/10-land2` 6dd42d9 |
+| 2026-12-23 | M7-L1 re-check of the fix round | general-purpose (Fable) | 24K | 12 calls; resumed (225K in all); accept |
