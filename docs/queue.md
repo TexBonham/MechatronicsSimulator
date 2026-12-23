@@ -23,8 +23,10 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
   declaration with one table of what each reads (`BUILT_INS`); 14 of 24 types run under a user's name, the other 10 are U2's.
   Its five `test_joint_backlash.py` failures came from the worktree's stale extension (built 06:38, engine d83d933 08:35;
   the coordinator's miss), 22 passed on a current one. Audit (Sonnet, 96K): invariants held; a stale row in
-  `sig.md`, and `validate` passes files of one folder that do not load together (reproduced). Review (Fable,
-  `review-m8-u1.md`) running; one fix round after it (`m8-u1-fix.md`). Left for the
+  `sig.md`, and `validate` passes files of one folder that do not load together (reproduced). Review (Fable, 218K,
+  35 calls): accept with fixes, no silent wrong result found; the guard test misses the table form the code uses. Fix
+  round (`m8-u1-fix.md`) running. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
+  catalog file no longer validates (its names are taken). Left for the
   landing or C1: `validate` of an integrity file and of design rules reads the shipped catalog (`tier1.run_config(path,
   registry)`), `run_config` repeats `load_config`.
 

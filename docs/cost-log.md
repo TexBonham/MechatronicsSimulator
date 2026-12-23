@@ -14,3 +14,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Stage review of M8-V1 | Fable (general-purpose) | 231K | 29 calls; accept with fixes |
 | 2026-12-23 | M8-U1: a user's parts, types by built-in | module-writer | 252K | 86 calls; `wip/11-u1` |
 | 2026-12-23 | Invariant audit of M8-U1 | invariant-auditor (Sonnet) | 96K | 12 calls; one stale spec row, two minor |
+| 2026-12-23 | Stage review of M8-U1 | Fable (general-purpose) | 218K | 35 calls; accept with fixes |
