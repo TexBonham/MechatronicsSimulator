@@ -1,10 +1,13 @@
 """ENG stubs, unit tier (T3); Catch2 tests replace them with the C++ code."""
 
 import math
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+import realtime_factor
 from mechsim import _core as core
 from mechsim.physics.native import _engine as eng
 
@@ -146,11 +149,73 @@ def test_eng_020() -> None:
     assert sliding[0].force[0] == pytest.approx(500.0, abs=1e-6)
 
 
+# ===== ENG-029: real-time factor ===========================================
+
+# Simulated time over the time inside the engine's steps: the owner's floor (2026-12-23), on the CI machine.
+REAL_TIME_FACTOR = 1.0
+REPEATS = 3
+TEST_CASES = Path(__file__).resolve().parents[2] / "test_cases"
+SLOWER = (
+    "ENG-029 is not met where a case steps finer than 1 ms: the engine took about ten times the simulated time of G15 "
+    "(100 us, substeps 10) and of S1_settle (1 us). The owner's call with the numbers (eng.md, Open parameters)"
+)
+# Per shipped design its reference case and the case that costs the engine most per simulated second; of the gantry also
+# G9, the shortest of its 1 ms cases with a payload on the rope, which cost about three times the others.
+TIMED_CASES = {
+    "arm": ("A1", "A8"),
+    "cantilever_beam": ("B1_cantilever",),
+    "four_bar": ("F1_release", "F2_start_pose"),
+    "gantry": ("G1", "G9", "G15"),
+    "pendulum": ("P1_period", "P2_damping_sweep"),
+    "rope_pendulum": ("R1_period",),
+    "rope_spring": ("S1_settle",),
+    "simple_beam": ("B2_simply_supported",),
+}
+# Cases whose engine is too slow by far more than a neighbour could cost: one reading, for G15 minutes long, is enough.
+TOO_SLOW = {("gantry", "G15"), ("rope_spring", "S1_settle")}
+
+
+def timed_cases() -> list[Any]:
+    cases = []
+    for design, names in TIMED_CASES.items():
+        for name in names:
+            marks = []
+            if (design, name) in TOO_SLOW:
+                marks.append(pytest.mark.xfail(strict=True, raises=AssertionError, reason=SLOWER))
+            cases.append(pytest.param(design, name, marks=marks, id=name))
+    return cases
+
+
+def needs_the_machine_to_itself() -> None:
+    """A wall time taken beside other tests says nothing, so a parallel worker leaves this to the workflow's own step,
+    which sets MECHSIM_REQUIRE_REALTIME=1: there a parallel run is a failure."""
+    if "PYTEST_XDIST_WORKER" not in os.environ:
+        return
+    text = "ENG-029 is timed alone (python.yml, step Real-time factor), not beside other tests under -n"
+    if os.environ.get("MECHSIM_REQUIRE_REALTIME") == "1":
+        pytest.fail(text)
+    pytest.skip(text)
+
+
 @pytest.mark.req("ENG-029")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_eng_029() -> None:
-    """The engine shall run faster than real time for batch runs."""
-    raise NotImplementedError
+@pytest.mark.parametrize(("design", "case"), timed_cases())
+def test_eng_029_the_engine_runs_a_shipped_case_faster_than_real_time(design: str, case: str) -> None:
+    """The engine shall run faster than real time for batch runs: `mechsim run` with nobody watching, the engine alone
+    (`tools/realtime_factor.py`; the whole run's factor is printed beside it, not judged)."""
+    needs_the_machine_to_itself()
+    path = TEST_CASES / design / f"{case}.yaml"
+    if (design, case) in TOO_SLOW:
+        timing = realtime_factor.measure(path, 1, plain=False)
+    else:
+        timing = realtime_factor.measure(path, REPEATS)
+    print(f"{timing.line()}\n{timing.split()}")
+    assert timing.engine_factor >= REAL_TIME_FACTOR
+
+
+@pytest.mark.req("ENG-029")
+def test_eng_029_times_a_case_of_every_shipped_design() -> None:
+    designs = {path.parent.name for path in (TEST_CASES.parent / "designs").glob("*/design.yaml")}
+    assert set(TIMED_CASES) == designs
 
 
 @pytest.mark.req("ENG-035")

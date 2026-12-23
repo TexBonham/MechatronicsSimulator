@@ -1,4 +1,4 @@
-"""Reference tier tests and stubs for the component library spec (LIB); stubs are strict xfail until converted."""
+"""Reference tier tests for the component library spec (LIB); LIB-022 is in test_stepper_pull_out.py."""
 
 import math
 
@@ -15,15 +15,6 @@ from tests.reference.lumped_beam_support import (
     simulated_frequency,
 )
 from tests.reference.spec_tolerances import LIB_032
-
-
-@pytest.mark.req("LIB-022")
-@pytest.mark.xfail(strict=True, reason="stub")
-def test_lib_022() -> None:
-    """The behavioral stepper type shall reproduce the pull-out torque of its catalog part against the published
-    torque-speed curve.
-    """
-    raise NotImplementedError
 
 
 @pytest.mark.req("LIB-032", "LIB-021")

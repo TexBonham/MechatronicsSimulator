@@ -244,7 +244,7 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
 # The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"): a type added to the
 # catalog, or one whose citing test goes, is not here and fails. `end_effector` and `hook` have only an expected
 # failure: a run reads nothing of either (test_shipped_load_types.py).
-OWED_A_REFERENCE_TEST = {"end_effector", "hook", "stepper_behavioral"}
+OWED_A_REFERENCE_TEST = {"end_effector", "hook"}
 
 
 def without_a_reference_test() -> list[str]:
