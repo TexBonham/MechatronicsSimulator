@@ -331,9 +331,13 @@ def test_inv_020_python_steps_match_across_runners() -> None:
     windows = _run_steps(jobs["python-windows"])
     assert str(jobs["python"]["runs-on"]) == "ubuntu-24.04"
     assert str(jobs["python-windows"]["runs-on"]) == "windows-2022"
-    # The Linux job adds one last step, the reference tier's prints (-rP, brief M5-E17b); every other step is the same.
-    assert linux[-1] == REFERENCE_PRINTS
-    assert windows == linux[:-1]
+    # The Linux job adds two last steps, the reference tier's prints (-rP, brief M5-E17b) and ENG-029's timing, alone on
+    # the machine (brief M7-P1); every other step is the same.
+    assert linux[-2:] == [
+        REFERENCE_PRINTS,
+        "MECHSIM_REQUIRE_REALTIME=1 uv run pytest tests/unit/test_eng_stubs.py -k eng_029 -s -v",
+    ]
+    assert windows == linux[:-2]
     assert 'uv run pytest -m "not long_run" -n 4' in windows
     # The long-run tier is one Linux job; together with the two jobs above every test runs.
     assert _run_steps(jobs["python-long"]) == ["uv sync --locked", "uv run pytest -m long_run -n 4"]

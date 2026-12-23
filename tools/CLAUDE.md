@@ -1,6 +1,6 @@
 # tools/: contract
 
-Stdlib Python checkers (3.12 floor), run by the tests and `tools/hooks/`.
+Stdlib Python checkers (3.12 floor), run by the tests and `tools/hooks/`, and one benchmark, which imports `mechsim`.
 
 ## check_imports.py
 
@@ -20,6 +20,17 @@ Rules (`RULES`):
 - `--write`: regenerate the matrix instead of comparing
 - `--root PATH`: repository root (default: parent of `tools/`)
 - Exit 0: clean. Exit 1: violations, or a stale matrix without `--write`. Exit 2: usage error.
+
+## realtime_factor.py
+
+`uv run python tools/realtime_factor.py [case.yaml ...] [--repeats N]` (ENG-029): each case (default all of `test_cases/`)
+run as `mechsim run` runs it, one line of factors and one of seconds per phase; needs a machine with nothing else on it.
+
+- `measure(case, repeats)` -> `Timing`: `engine_factor` (simulated time over the time inside the physics party's steps,
+  the smallest of `repeats` runs with every party wrapped in `TimedParty`), `run_factor` (over first tick to closed
+  archive, one plain run), `line()`, `split()`; a case that errors is a `MeasurementError`
+- Used by `tests/unit/test_eng_stubs.py` (`-k eng_029`), which skips under `-n`: a failure with
+  `MECHSIM_REQUIRE_REALTIME=1`
 
 ## Section index
 
