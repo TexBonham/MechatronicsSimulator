@@ -1867,8 +1867,9 @@ def _loop_bodies(design: Design, closure: LoopClosure) -> list[str]:
 
 
 def _check_closures(design: Design, errors: list[str]) -> None:
-    """Loop closures (DES-056): names free in the neutral model's one name space, known bodies, a pair of bodies with
-    freedom between them, no flexible body in the loop, and nothing mounted on, sensing or acting on a closure."""
+    """Loop closures (DES-056): names free in the neutral model's one name space, known bodies, one closure at most
+    between two bodies that nothing else joins, no flexible body in the loop, and nothing mounted on, sensing or acting
+    on a closure."""
     if len(design.closures) == 0:
         return
     bodies = {body.name: body for body in design.bodies}
@@ -1878,6 +1879,7 @@ def _check_closures(design: Design, errors: list[str]) -> None:
     taken.update({rope.name: "rope" for rope in design.ropes})
     _duplicates([closure.name for closure in design.closures], "closure name", errors)
     group = _rigid_groups(design)
+    closed: dict[frozenset[str], str] = {}
     for index, closure in enumerate(design.closures):
         path = f"closures[{index}]"
         if closure.name == WORLD:
@@ -1894,7 +1896,7 @@ def _check_closures(design: Design, errors: list[str]) -> None:
             errors.append(f"{path}.child: unknown body {closure.child!r}")
             continue
         label = f"{path}: closure {closure.name!r} between {closure.parent!r} and {closure.child!r}"
-        ends = {group[closure.parent], group[closure.child]}
+        ends = frozenset((group[closure.parent], group[closure.child]))
         if len(ends) == 1:
             errors.append(f"{label}: the two are rigidly fixed to each other, so there is no freedom left to close")
             continue
@@ -1905,10 +1907,17 @@ def _check_closures(design: Design, errors: list[str]) -> None:
         ]
         if len(between) > 0:
             errors.append(
-                f"{label}: joint {between[0]!r} already joins the two (or bodies fixed to them), so there is no "
-                "freedom left to close"
+                f"{label}: joint {between[0]!r} already joins the two (or bodies fixed to them); a closure beside a "
+                "joint is not supported in version 1 (DES-056)"
             )
             continue
+        if ends in closed:
+            errors.append(
+                f"{label}: closure {closed[ends]!r} already joins the two (or bodies fixed to them); a second closure "
+                "between them is not supported in version 1: write two points on one axis as one hinge (DES-056)"
+            )
+            continue
+        closed[ends] = closure.name
         for name in _loop_bodies(design, closure):
             if name in bodies and bodies[name].flexible is not None:
                 errors.append(

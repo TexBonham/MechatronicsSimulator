@@ -16,8 +16,17 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.design.schema import blob_hash, load_design
+from mechsim.facade.service import Facade, FacadeServices
 from mechsim.integrity import fea_import
-from mechsim.integrity.export import ALL_JOINTS_NOTE, NO_JOINTS_NOTE, design_joints, load_case, write_beside
+from mechsim.integrity.export import (
+    ALL_JOINTS_NOTE,
+    CLOSURES_NOTE,
+    NO_JOINTS_NOTE,
+    DesignJoints,
+    design_joints,
+    load_case,
+    write_beside,
+)
 from mechsim.integrity.fea_import import FeaImportError, import_results, main
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.table import IntegrityReport
@@ -210,6 +219,7 @@ class _Series:
     def __init__(self, values: Any, names: tuple[str, ...] = ()) -> None:
         self.values = np.asarray(values, dtype=np.float64)
         self.names = names
+        self.counts: tuple[int, ...] = ()
 
 
 class _View:
@@ -709,6 +719,54 @@ def test_a_view_without_kinematics_says_its_joints_were_not_exported() -> None:
     assert every.notes == (ALL_JOINTS_NOTE,)
     named = load_case(_view(), (), "d", "1.0.0", "r", joints=("slide",))
     assert ([joint.joint for joint in named.joints], named.notes) == (["slide"], ())
+
+
+# ===== Loop closures, which have no entry =================================
+
+
+@pytest.mark.req("INT-032", "DES-056")
+def test_the_files_of_a_looped_design_name_the_closure_they_lack(tmp_path: Path) -> None:
+    """The shipped four-bar, run and archived: the joints of the tree are listed, the closing pin is not, and both files
+    say so by name; the facade's text is the files' (FAC-013), from the same archived design file."""
+    services = core_services()
+    result: Any = run_case(ROOT / "test_cases" / "four_bar" / "F1_release.yaml", services, None, tmp_path)
+    assert result.score.status == "pass", result.score
+    archive = tmp_path / "F1-seed0.h5"
+    assert design_joints(archive) == DesignJoints(("crank_pivot", "crank_pin", "rocker_pivot"), ("rocker_pin",))
+    metadata, stored = RecordArchiveReader().open(archive)
+    written = write_beside(archive, IntegrityReport(members=(), times=(0.001,)), stored, metadata)
+    text = written[1].read_text(encoding="utf-8")
+    data = json.loads(text)
+    note = f"{CLOSURES_NOTE}: 'rocker_pin'"
+    assert [joint["joint"] for joint in data["joints"]] == ["crank_pivot", "crank_pin", "rocker_pivot"]
+    assert data["notes"] == [note]
+    table = written[2].read_text(encoding="utf-8")
+    assert f"note: {note}; " in table.splitlines()[0]
+    facade = Facade(FacadeServices(reader=RecordArchiveReader()))
+    facade.replay_open(archive)
+    assert facade.load_case("F1-seed0", "json").text == text
+    assert facade.load_case("F1-seed0", "csv").text == table
+
+
+@pytest.mark.req("INT-032", "DES-056")
+def test_every_closure_is_named_or_counted_and_a_design_without_one_gets_no_note() -> None:
+    names = ("post_mount", "slide")
+    plain = load_case(_view(), (), "d", "1.0.0", "r", joints=DesignJoints(names))
+    assert plain.notes == ()
+    assert plain == load_case(_view(), (), "d", "1.0.0", "r", joints=names)
+    two = load_case(_view(), (), "d", "1.0.0", "r", joints=DesignJoints(names, ("left_pin", "right_pin")))
+    assert two.notes == (f"{CLOSURES_NOTE}: 'left_pin', 'right_pin'",)
+    assert two.joints == plain.joints
+    view = _view()
+    series = _Series([[0.0] * 8] * 3)
+    series.counts = (5, 3)
+    view.recording.series["physics/constraints/force"] = series
+    unnamed = f"{CLOSURES_NOTE}: 2, not named (no design file names them)"
+    assert load_case(view, (), "d", "1.0.0", "r").notes == (ALL_JOINTS_NOTE, unnamed)
+    empty = _Series([[]] * 3)
+    empty.counts = ()
+    view.recording.series["physics/constraints/force"] = empty
+    assert load_case(view, (), "d", "1.0.0", "r").notes == (ALL_JOINTS_NOTE,)
 
 
 @pytest.mark.req("INT-032")

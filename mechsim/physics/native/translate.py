@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from mechsim.physics.driven import _multiply, driven_inertia, driven_mass, reference_poses
+from mechsim.physics.driven import driven_inertia, driven_mass, multiply, reference_poses
 from mechsim.physics.neutral import (
     WORLD,
     BeltPulley,
@@ -1073,7 +1073,7 @@ def _started(body: Body, starts: Mapping[str, float]) -> Body:
         return body.model_copy(update={"joint": joint.model_copy(update={"position": position})})
     half = 0.5 * value
     turn = (math.cos(half), *(math.sin(half) * component for component in unit))
-    moved = joint.model_copy(update={"orientation": _multiply(joint.orientation, turn)})
+    moved = joint.model_copy(update={"orientation": multiply(joint.orientation, turn)})
     return body.model_copy(update={"joint": moved})
 
 
@@ -1131,8 +1131,10 @@ def _closure_line(constraint: Any, model: PhysicsModel) -> str:
         f"(ENG-012, drift at most {float(model.run.drift_threshold_linear):g} m, ENG-024); a direction the tree's "
         "joints already hold carries no force here, so an overconstrained loop's load in that direction is read at the "
         "tree's joints alone; its force is recorded (physics/constraints/force) and enters every joint reaction, and "
-        "no integrity check reads or rates the closure itself; driven-mass and damping-ratio figures count the tree "
-        "only, not the bodies coupled through the loop (BLD-004)"
+        "no integrity check reads or rates the closure itself; the load case export has no entry for it, so the load "
+        "set of a body it holds lacks its force (INT-032); the tip_over and clearance rules sample each joint over its "
+        "own range, poses the loop cannot reach included (INT-016, INT-018); driven-mass and damping-ratio figures and "
+        "a brake's inverse inertia count the tree only, not the bodies coupled through the loop (BLD-004)"
     )
 
 

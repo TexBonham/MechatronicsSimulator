@@ -131,12 +131,21 @@ def test_two_closures_and_a_component_share_the_name_space(four_bar: dict[str, A
     belt["mechanical"] = [{"mount": "pulley_bore", "joint": "crank_pivot"}, {"mount": "belt_clamp", "body": "rocker"}]
     four_bar["components"] = [belt]
     assert "closures[0].name: 'rocker_pin' is already a component name" in _refused(four_bar)
+    del four_bar["components"]
+    ends: dict[str, Any] = {"from": {"body": "world"}, "to": {"body": "crank"}}
+    for end in ends.values():
+        end["point"] = ["0 m", "0 m", "0 m"]
+    four_bar["ropes"] = [
+        {"name": "rocker_pin", "part": "rope_3mm_steel_generic", **ends, "segments": 8, "rest_length": "1 m"}
+    ]
+    assert "closures[0].name: 'rocker_pin' is already a rope name" in _refused(four_bar)
 
 
 @pytest.mark.req("DES-056")
 @pytest.mark.parametrize("kind", ["revolute", "prismatic", "spherical"])
 def test_no_closure_between_bodies_a_joint_joins(four_bar: dict[str, Any], kind: str) -> None:
-    """Joined directly (coupler and crank), and joined through a body fixed to one of them (a plate on the coupler)."""
+    """Joined directly (coupler and crank), and joined through a body fixed to one of them (a plate on the coupler). The
+    pair may keep a freedom (a second bearing on a shaft), so the reason is the version's scope."""
     four_bar["joints"][1] = {**_joint("crank_pin", kind, "crank", "coupler", ["0.10 m", "0 m", "0 m"])}
     direct = copy.deepcopy(four_bar)
     direct["closures"][0]["child"] = "crank"
@@ -147,7 +156,57 @@ def test_no_closure_between_bodies_a_joint_joins(four_bar: dict[str, Any], kind:
     four_bar["bodies"].append(_bar("plate"))
     four_bar["joints"].append(_joint("plate_mount", "fixed", "coupler", "plate", ["0 m", "0.02 m", "0 m"]))
     four_bar["closures"][0].update({"parent": "plate", "child": "crank"})
-    assert "joint 'crank_pin' already joins the two (or bodies fixed to them)" in _refused(four_bar)
+    through = _refused(four_bar)
+    assert (
+        "joint 'crank_pin' already joins the two (or bodies fixed to them); a closure beside a joint is not supported "
+        "in version 1 (DES-056)" in through
+    )
+    assert "no freedom" not in through
+
+
+@pytest.mark.req("DES-056")
+@pytest.mark.parametrize(
+    ("kinds", "second"),
+    [
+        (("point", "point"), {"position": ["0.15 m", "0 m", "0 m"]}),
+        (("point", "point"), {"position": ["0.25 m", "0 m", "0.05 m"]}),
+        (("hinge", "hinge"), {}),
+        (("hinge", "hinge"), {"parent": "rocker", "child": "coupler"}),
+        (("hinge", "point"), {"parent": "coupler", "child": "plate"}),
+        (("hinge", "point"), {"parent": "plate", "child": "coupler"}),
+    ],
+    ids=["two points", "two points on one axis", "hinge twice", "swapped", "through a fixed joint", "through, swapped"],
+)
+def test_no_second_closure_between_the_same_bodies(
+    four_bar: dict[str, Any], kinds: tuple[str, str], second: dict[str, Any]
+) -> None:
+    """Two points apart in the plane make the pair rigid; a hinge written twice shares one load between two records;
+    two points on one axis are one hinge: refused alike, naming both. A plate fixed to the rocker is the rocker."""
+    four_bar["bodies"].append(_bar("plate"))
+    four_bar["joints"].append(_joint("plate_mount", "fixed", "rocker", "plate", ["0 m", "0 m", "0.1 m"]))
+    first = four_bar["closures"][0]
+    for entry, kind in ((first, kinds[0]), ({**first, "name": "second", **second}, kinds[1])):
+        entry["type"] = kind
+        if kind == "point":
+            entry.pop("axis", None)
+        if entry is not first:
+            four_bar["closures"].append(entry)
+    parent = four_bar["closures"][1]["parent"]
+    child = four_bar["closures"][1]["child"]
+    assert (
+        f"closures[1]: closure 'second' between {parent!r} and {child!r}: closure 'rocker_pin' already joins the two "
+        "(or bodies fixed to them); a second closure between them is not supported in version 1: write two points on "
+        "one axis as one hinge (DES-056)" in _refused(four_bar)
+    )
+
+
+@pytest.mark.req("DES-056")
+def test_closures_on_different_pairs_are_accepted(four_bar: dict[str, Any]) -> None:
+    """The coupler closed to the rocker and to the world: two pairs, whatever the mobility left (not judged at load)."""
+    four_bar["closures"].append(
+        {"name": "post", "type": "point", "parent": "world", "child": "coupler", "position": ["0 m", "0.075 m", "0 m"]}
+    )
+    assert [item.name for item in _model(four_bar).constraints] == ["rocker_pin", "post"]
 
 
 @pytest.mark.req("DES-056")
@@ -310,6 +369,180 @@ def test_closed_bodies_may_touch_at_the_pin(four_bar: dict[str, Any]) -> None:
     del four_bar["closures"]
     with pytest.raises(BuildError, match="overlapping bodies 'coupler' and 'rocker'"):
         _build(four_bar)
+
+
+# ===== Spatial loops, against kinematics written here ===================
+
+
+def _turned(q: list[float]) -> Any:
+    """The rotation matrix of a unit quaternion (w, x, y, z)."""
+    w, x, y, z = q
+    return np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+
+
+def _about(axis: list[float], angle: float) -> Any:
+    """Rodrigues: I + sin K + (1 - cos) K^2, K the cross-product matrix of the unit axis."""
+    x, y, z = axis
+    k = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    return np.eye(3) + math.sin(angle) * k + (1.0 - math.cos(angle)) * k @ k
+
+
+def _metres(position: list[str]) -> Any:
+    return np.array([float(value.removesuffix(" m")) for value in position])
+
+
+def _placed(data: dict[str, Any], starts: dict[str, float]) -> dict[str, tuple[Any, Any]]:
+    """World pose of every body: parent pose, then the placement, then the motion about or along the axis, which is
+    given in the placed frame."""
+    poses: dict[str, tuple[Any, Any]] = {"world": (np.zeros(3), np.eye(3))}
+    for joint in data["joints"]:
+        origin, turn = poses[joint["parent"]]
+        place = joint["placement"]
+        origin = origin + turn @ _metres(place["position"])
+        turn = turn @ _turned(place["orientation"])
+        value = starts.get(joint["name"], 0.0)
+        if joint["type"] == "revolute":
+            turn = turn @ _about(joint["axis"], value)
+        else:
+            origin = origin + turn @ (value * np.array(joint["axis"]))
+        poses[joint["child"]] = (origin, turn)
+    return poses
+
+
+def _unit(values: list[float]) -> list[float]:
+    size = math.sqrt(sum(value * value for value in values))
+    return [value / size for value in values]
+
+
+def _link(data: dict[str, Any], kind: str, parent: str, child: str, position: Any, q: list[float], axis: Any) -> None:
+    data["bodies"].append(_bar(child))
+    place = [f"{float(value)!r} m" for value in position]
+    entry = _joint(f"{child}_joint", kind, parent, child, place, orientation=_unit(q))
+    entry["axis"] = _unit([float(value) for value in axis])
+    data["joints"].append(entry)
+
+
+def _empty(data: dict[str, Any]) -> dict[str, Any]:
+    return {**data, "bodies": [], "joints": [], "closures": []}
+
+
+@pytest.mark.req("BLD-004")
+@pytest.mark.parametrize("kind", ["hinge", "point"])
+def test_a_spatial_loop_matches_independent_kinematics(four_bar: dict[str, Any], kind: str) -> None:
+    """Two chains from the world, each a revolute on a turned placement, one then a prismatic on a turned placement
+    along a skew axis, the other a second revolute; their ends closed at a point and about an axis skew to every frame.
+
+    Expected from `_placed`: the child's anchor R_b^T (p_a + R_a s - p_b) and axis R_b^T R_a n at the reference pose,
+    and at a start pose the points' distance and the axes' angle. Bound: under a hundred operations on numbers of size
+    1 m, each to 2.2e-16 relative, so 1e-13 with a margin of four; the gaps themselves are centimetres."""
+    data = _empty(four_bar)
+    _link(data, "revolute", "world", "a1", (0.3, -0.2, 0.5), [0.9, 0.2, -0.3, 0.1], (1.0, 2.0, -1.0))
+    _link(data, "prismatic", "a1", "a2", (0.4, 0.3, 0.1), [0.5, -0.4, 0.6, 0.2], (2.0, -1.0, 0.5))
+    _link(data, "revolute", "world", "b1", (-0.6, 0.5, 0.1), [0.7, 0.1, 0.4, -0.5], (0.2, -0.3, 1.0))
+    _link(data, "revolute", "b1", "b2", (0.2, 0.5, -0.4), [0.3, 0.8, -0.2, 0.4], (-1.0, 0.4, 0.3))
+    closure = {"name": "end", "type": kind, "parent": "a2", "child": "b2", "position": ["0.11 m", "-0.07 m", "0.05 m"]}
+    normal = _unit([1.0, -2.0, 3.0])
+    if kind == "hinge":
+        closure["axis"] = normal
+    data["closures"].append(closure)
+    model = _model(data)
+    (built,) = model.constraints
+    rest = _placed(data, {})
+    point = _metres(closure["position"])
+    anchor = rest["b2"][1].T @ (rest["a2"][0] + rest["a2"][1] @ point - rest["b2"][0])
+    held = rest["b2"][1].T @ rest["a2"][1] @ np.array(normal)
+    assert built.anchor_a == pytest.approx(tuple(point), abs=0.0)
+    assert built.anchor_b == pytest.approx(tuple(anchor), abs=1e-13)
+    if kind == "hinge":
+        assert isinstance(built, HingeConstraint)
+        assert built.axis_b == pytest.approx(tuple(held), abs=1e-13)
+    (still,) = closure_gaps(model, {})
+    assert (still.distance, still.angle) == pytest.approx((0.0, 0.0), abs=1e-13)
+    starts = {"a1_joint": 0.07, "a2_joint": -0.03, "b1_joint": -0.05, "b2_joint": 0.11}
+    moved = _placed(data, starts)
+    apart = moved["a2"][0] + moved["a2"][1] @ point - moved["b2"][0] - moved["b2"][1] @ anchor
+    a, b = moved["a2"][1] @ np.array(normal), moved["b2"][1] @ held
+    angle = 0.0
+    if kind == "hinge":
+        angle = math.atan2(float(np.linalg.norm(np.cross(a, b))), float(a @ b))
+        assert angle > 0.01
+    (gap,) = closure_gaps(model, starts)
+    assert gap.distance > 0.01
+    assert gap.distance == pytest.approx(float(np.linalg.norm(apart)), abs=1e-13)
+    assert gap.angle == pytest.approx(angle, abs=1e-13)
+    with pytest.raises(StartStateError, match="closure 'end' between 'a2' and 'b2'"):
+        translate(model, starts=starts)
+
+
+@pytest.mark.req("BLD-004", "DES-056")
+def test_a_closed_spatial_start_pose_runs_from_where_it_is(tmp_path: Path, four_bar: dict[str, Any]) -> None:
+    """A loop closed away from its reference pose without solving for it: a turn t about a skew line, a slide s along a
+    skew direction, the slide back and the turn back, each joint on its own turned placement, bring the last body home.
+    It is closed to the world by a skew hinge, so the pose (t, s, -s, -t) is closed and any one coordinate alone is not.
+
+    The engine agrees on every frame: with no gravity nothing moves. Its rows hold rates within 1e-9 (m/s, rad/s), over
+    0.01 s 1e-11; 1e-9 leaves a factor of 100 for the loop's levers. A frame read differently would open the loop by
+    centimetres, which the first projection would close by moving the joints as much."""
+    data = _empty(four_bar)
+    data["environment"]["gravity"] = ["0 m/s**2", "0 m/s**2", "0 m/s**2"]
+    _link(data, "revolute", "world", "c1", (0.3, -0.2, 0.5), [0.9, 0.2, -0.3, 0.1], (1.0, 2.0, -1.0))
+    _link(data, "prismatic", "c1", "c2", (0.4, 0.3, 0.1), [0.5, -0.4, 0.6, 0.2], (2.0, -1.0, 0.5))
+    rest = _placed(data, {})
+    line = rest["c1"][1] @ np.array(data["joints"][0]["axis"])
+    slide = rest["c2"][1] @ np.array(data["joints"][1]["axis"])
+    back = _unit([0.3, 0.8, -0.2, 0.4])
+    turn = rest["c2"][1] @ _turned(back)
+    _link(data, "prismatic", "c2", "c3", (-0.5, 0.2, 0.3), back, turn.T @ slide)
+    rest = _placed(data, {})
+    home = _unit([0.7, 0.1, 0.4, -0.5])
+    turn = rest["c3"][1] @ _turned(home)
+    on_line = rest["c1"][0] + 1.5 * line
+    _link(data, "revolute", "c3", "c4", rest["c3"][1].T @ (on_line - rest["c3"][0]), home, turn.T @ line)
+    data["closures"].append(
+        {
+            "name": "home",
+            "type": "hinge",
+            "parent": "world",
+            "child": "c4",
+            "position": ["0.2 m", "1.1 m", "-0.6 m"],
+            "axis": _unit([1.0, -2.0, 3.0]),
+        }
+    )
+    starts = {"c1_joint": 0.4, "c2_joint": 0.05, "c3_joint": -0.05, "c4_joint": -0.4}
+    model = _model(data)
+    (gap,) = closure_gaps(model, starts)
+    assert (gap.distance, gap.angle) == pytest.approx((0.0, 0.0), abs=1e-13)
+    for name, value in starts.items():
+        assert closure_gaps(model, {name: value})[0].distance > 0.01
+    units = {"c1_joint": "rad", "c2_joint": "m", "c3_joint": "m", "c4_joint": "rad"}
+    joints = [
+        {"joint": name, "position": f"{value!r} {units[name]}", "velocity": f"0 {units[name]}/s"}
+        for name, value in starts.items()
+    ]
+    case = _yaml(CASES / "F1_release.yaml")
+    case["initial_state"] = {"joints": joints}
+    case["end"] = {"at": "0.01 s", "max_duration": "1 s"}
+    case["criteria"] = [
+        {
+            "name": "still",
+            "check": "value",
+            "quantity": "joint:c1_joint.position",
+            "statistic": "maximum",
+            "comparison": "within",
+            "target": "0.4 rad",
+            "limit": "1e-9 rad",
+        }
+    ]
+    result, driver = _run(tmp_path, data, case)
+    assert result.score.status == "pass", result.score
+    positions = np.asarray(driver.recording().recording.series["physics/joint_positions"].values)
+    assert positions == pytest.approx(np.tile(list(starts.values()), (len(positions), 1)), abs=1e-9)
 
 
 # ===== The start pose ===================================================
@@ -506,7 +739,13 @@ def test_the_report_names_each_closure(four_bar: dict[str, Any]) -> None:
     lines = [line for line in translate(_model(four_bar)).report if "closure 'rocker_pin' (hinge)" in line]
     assert len(lines) == 1
     assert "no integrity check reads or rates the closure itself" in lines[0]
-    assert "physics/constraints/force" in lines[0]
+    for said in (
+        "physics/constraints/force",
+        "the load case export has no entry for it",
+        "tip_over and clearance rules sample each joint over its own range, poses the loop cannot reach included",
+        "a brake's inverse inertia count the tree only",
+    ):
+        assert said in lines[0]
 
 
 # ===== The example ======================================================

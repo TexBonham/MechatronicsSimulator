@@ -73,7 +73,7 @@ Vector = tuple[float, float, float]
 Turn = tuple[float, float, float, float]
 
 
-def _multiply(a: Sequence[float], b: Sequence[float]) -> Turn:
+def multiply(a: Sequence[float], b: Sequence[float]) -> Turn:
     aw, ax, ay, az = (float(value) for value in a)
     bw, bx, by, bz = (float(value) for value in b)
     return (
@@ -120,7 +120,7 @@ def reference_poses(model: PhysicsModel) -> dict[str, tuple[Vector, Turn]]:
         joint = body.joint
         if joint is not None:
             position = _add(position, _rotate(orientation, [float(value) for value in joint.position]))
-            orientation = _multiply(orientation, joint.orientation)
+            orientation = multiply(orientation, joint.orientation)
         poses[body.name] = (position, orientation)
     return poses
 
@@ -172,7 +172,7 @@ def driven_inertia(model: PhysicsModel, root: str) -> float:
             start = 0.5 * step
         rho = float(section.density)
         position, orientation = poses[member.parent]
-        frame = _multiply(orientation, member.orientation)
+        frame = multiply(orientation, member.orientation)
         base = _add(position, _rotate(orientation, [float(value) for value in member.position]))
         direction = _rotate(frame, (1.0, 0.0, 0.0))
         near = _off_axis(_add(base, tuple(start * value for value in direction)), origin, axis)
