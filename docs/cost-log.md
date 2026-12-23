@@ -38,3 +38,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Invariant audit of S1, P1 and the review fixes | invariant-auditor | 96K | 19 calls; 3 minor, applied |
 | 2026-12-23 | Stage review of S1, P1 and the last review's fixes | general-purpose (Fable) | 241K | 42 calls; brake accepted; G9 not to be judged; 3 medium, 7 low |
 | 2026-12-23 | Fixes of that review, unwritable files, landing 5 pushed | inline | ~90K | `wip/10-land5` |
+| 2026-12-23 | M7-B1 joint backlash in the engine | module-writer | 305K | 109 calls; 2e911df, 2f78b8f; found a transmission's backlash gaining energy on the second-order tier |
+| 2026-12-23 | Landing 6 assembled, BLD-047 (component masses) | inline | ~60K | `wip/10-land6`, 29584c1 |
