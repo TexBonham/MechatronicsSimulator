@@ -1,7 +1,7 @@
 # ADR 0017: Second-order integrator tier
 
 Date: 2026-12-08
-Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) and amendment of 2026-12-18 (round 8) accepted by the owner 2026-12-22 ("go with default for all"); amendment of 2026-12-22 (round 9, no kernel pin) proposed, for the owner at the milestone 6 gate
+Status: Accepted (owner 2026-12-12, at the round 6 gate; round 6 plan ruling 5); amended 2026-12-12 (round 6 ruling 35); amendment of 2026-12-13 (round 7) and amendment of 2026-12-18 (round 8) accepted by the owner 2026-12-22 ("go with default for all"); amendment of 2026-12-22 (round 9, no kernel pin) accepted by the owner 2026-12-23 ("Accept defaults")
 Closes rulings: round 5 ruling 21 (the scoped milestone 4 item), M4-6 (second-order tier); opens ADR 0013's reserved
 "Later tier"
 Supersedes: none (adds a tier beside ADR 0013 option A, which stays the default; invariant 6)
@@ -222,7 +222,7 @@ Decision table is amended in place where marked; the rest is recorded here.
 - Event location for contact onset and taut-set changes (second order through events): not planned.
 - Whether the gantry's remaining cases move to the tier: X1 and the owner, case by case.
 
-## Amendment 2026-12-22: the recording no longer follows numpy's kernels (round 9; proposed, the owner confirms at the milestone 6 gate)
+## Amendment 2026-12-22: the recording no longer follows numpy's kernels (round 9; accepted 2026-12-23)
 This replaces the round 8 amendment's statement that CI pins `OPENBLAS_CORETYPE=Haswell` and that the stored digests
 belong to those kernels.
 
@@ -243,4 +243,4 @@ belong to those kernels.
 - Not covered: glibc picks variants of its math functions (`sin`, `cos`, `atan2`, `exp`, `log`, `pow` and others) by CPU,
   and the core and the Python build both call them. Without FMA and AVX2 some results differ in the last bit. The arm's
   A3 recording moves; G1's and P1's do not, but only because they meet no differing input. The MSVC runtime is
-  unmeasured. Until this is closed or ruled on, invariant 4 (Decisions row 55) holds on Linux among CPUs with both.
+  unmeasured. The owner ruled on 2026-12-23: invariant 4 (Decisions row 55) is promised within one x86-64 feature level.

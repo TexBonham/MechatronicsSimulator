@@ -19,7 +19,7 @@ Cost log: `docs/cost-log.md`, archive `docs/cost-log-archive.md`; never in a `CL
 | 1 | Controller never sees true state; physics-controller traffic crosses the signal layer via the pin-binding table | Review |
 | 2 | Nothing design-specific in code; gantry only under `designs/`, `test_cases/`, `firmware/` | Review |
 | 3 | Data files are the source of truth; every YAML validates; SI inside, units explicit in files | Schema hook; CI invariant tier |
-| 4 | Determinism: same design, test case, seed, mode give an identical recording on one platform and build; across platforms within tolerance (Decisions row 55; shown among x86-64 CPUs with FMA and AVX2, the rest owed a ruling) | CI invariant tier: run-twice determinism, INV-022, INV-023 |
+| 4 | Determinism: same design, test case, seed, mode give an identical recording on one platform, build and x86-64 feature level (shown with FMA and AVX2); across them within tolerance (Decisions row 55) | CI invariant tier: run-twice determinism, INV-022, INV-023 |
 | 5 | Engines and emulators stay behind `mechsim/physics/`, `core/physics/` and `core/controller/`; only the neutral model crosses | Import-boundary hook; CI invariant tier |
 | 6 | Fidelity tiers are additive | Review |
 | 7 | Failures are errors: drift, solver failure, emulator fault end the run with a report | Review |
@@ -74,7 +74,7 @@ docs/            adr/ spec/ rulings/ queue.md cost-log.md
 | Test stub | `tests/<tier>/` test with requirement marker, strict xfail | Reported xfail; traceability passes |
 | ADR | copy `docs/adr/0000-template.md`, `docs/adr/README.md` row, Decisions log row | Owner reviewed |
 | Agent | `.claude/agents/<name>.md`, Agents table below | First run logged, reference size recorded |
-| Tolerance | `docs/spec/<module>.md` only (T4) | Reviewed spec edit; never edit the test alone |
+| Tolerance | `docs/spec/<module>.md`, then its named constant (`docs/spec/README.md`, "Changing a tolerance") | Reviewed spec edit (T4); never edit the test alone |
 | Run the suite | `uv run pytest` | All tiers green, stubs xfail |
 | Run the C++ build | Iterate: `cmake --preset debug`, `cmake --build --preset debug`, `ctest --preset debug`; before a landing: `debug-sanitize` with `-LE reference` (the reference label runs at the gate and in CI, W-08); shared builds through `tools/locked_build.sh` (`-L reference` = reference tier; `run` takes the lock for the extension sync only); in a cloud session build and run filtered tests only, the full verification is the three workflows green on the pushed head (W-09) | Clean, green |
 
@@ -149,7 +149,7 @@ Detail: `docs/milestones.md`.
 | M1-M3 | Done: rounds 3 to 5 merged to main (PR #3, #6, #7); milestone 3 gate passed 2026-11-15, MuJoCo retired |
 | M4 | Gate passed 2026-12-13, confirmed by the owner 2026-12-22; merged to main (PR #9): round 6 physics, CAD, FEA, integrity (merged, PR #8); round 7 (`round/07-milestone-4`) serial buses, anti-sway, emulated mode on the STM32 H7; plan `docs/briefs/round-06/plan.md` |
 | M5 | Gate passed 2026-12-18, confirmed by the owner 2026-12-22; merged to main (PR #10): round 8, the two-joint arm built from the library and data (the generic `gear_pair` and `rotary_limit_switch` added, ruling 1), nine cases native, one emulated on the H7; STEP import as `mechsim[cad]` (ADR 0020); milestone 4's carry; plan `docs/briefs/round-08/plan.md` |
-| M6 | Gate passed 2026-12-22 with owner confirmations owed (round 9, `round/09-milestone-6`), hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
+| M6 | Gate passed 2026-12-22, confirmed by the owner 2026-12-23 (round 9, `round/09-milestone-6`), hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
 
 ## Decisions
 

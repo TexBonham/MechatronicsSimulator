@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "contact_helpers.hpp"
+#include "spec_tolerances.hpp"
 #include "mechsim/engine/collision.hpp"
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
@@ -23,7 +24,7 @@ using Catch::Matchers::ContainsSubstring;
 
 namespace {
 
-constexpr double tol = 1e-9;  // m, ENG-019's proposed depth tolerance, reused for exact closed forms here
+constexpr double tol = spec_tolerance::eng_019_depth;  // m, reused for the exact closed forms here
 constexpr double g = 9.81;
 
 }  // namespace

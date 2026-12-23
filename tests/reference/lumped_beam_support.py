@@ -25,8 +25,6 @@ from mechsim.physics.neutral import LumpedMember
 PART = "steel_bar_10mm_1m"
 CANTILEVER_ROOT = 1.8751040687119611
 STEP = 1e-3
-# Proposed LIB-032 and BLD-015 to BLD-019 tolerance at N = 8 (docs/spec/lib.md, bld.md; T4).
-TOLERANCE = 0.02
 SEGMENTS = 8
 
 

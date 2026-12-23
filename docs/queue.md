@@ -7,9 +7,9 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
 firmware workflows; the emulated one does not run on that branch) approved by the owner 2026-12-23 ("Merge close and PR")
-and merged into `round/09-milestone-6` as c4d8b6e; the PR of the round branch to main opened on the same word. **Still
-owed by the owner:** the five confirmations under "Owner confirmations for the milestone 6 gate"; the owner asked to see
-them on 2026-12-23, none is recorded as ruled, and the planned defaults apply until then.
+and merged into `round/09-milestone-6` as c4d8b6e; the PR of the round branch to main opened on the same word. The
+owner confirmed the five items of the gate at their defaults 2026-12-23 ("Accept defaults, but make sure tolerances are
+changeable if needed"; record under "Owner answers (2026-12-23)"), applied on landing 7 (`wip/09-land7`).
 
 Round 9 (milestone 6) STARTED 2026-12-22. The owner answered the milestone 5 report and the round 9 plan on
 2026-12-22 ("go with default for all, then continue"): every confirmation owed at the milestone 5 and milestone 4
@@ -682,7 +682,7 @@ firmware's lows and FW-070, the reference evidence). Carry: `docs/milestones.md`
 Cost: about 3.8M over 31 rows, the close included (one fix round's tokens not known), against the plan's 2.8M to 6M,
 central 3.6M: 1.1 times the central. Unplanned: M6-D2 with its review (411K), from the gate audit.
 
-### Owner confirmations for the milestone 6 gate (planned defaults apply until ruled)
+### Owner confirmations for the milestone 6 gate (all confirmed at the default 2026-12-23)
 
 1. Identical recordings on older CPUs (Decisions row 55): (A) one fixed math library linked into the core and used by the
    Python build, 0.6M to 0.9M tokens, every digest and the baselines move once, the only option that makes row 55 true on
@@ -714,6 +714,22 @@ central 3.6M: 1.1 times the central. Unplanned: M6-D2 with its review (411K), fr
 5. Process: the gantry baseline regenerated whole (no status moved); four of G1's bearing peak times, tied, read 1 ms
    later (coordinator's ruling); the CTL-015 change reviewed at the gate, not at a stage review; landings 1 and 3 superseded;
    the `wip/09-*` branches left on GitHub (this environment cannot delete remote branches).
+
+### Owner answers (2026-12-23)
+
+"Accept defaults, but make sure tolerances are changeable if needed." Items 1 to 5 confirmed at their defaults: 1 option B
+(row 55 narrowed; the warning is the next round's), 2 both amendments accepted, 3 the contracts, 4 every value of the table,
+5 the process items.
+
+The condition on item 4: the values are current, not frozen. Each accepted number is now one named constant, by row
+(`tests/reference/spec_tolerances.py`, `core/engine/tests/spec_tolerances.hpp`), `tests/invariant/test_spec_tolerances.py`
+fails while a constant and its spec cell differ, and `docs/spec/README.md`, "Changing a tolerance", gives the steps. No
+value moved but one: INT-007's effective length factor was compared with a rounded 0.6992 within 1e-4, and is now compared
+with the root of tan(x) = x within the row's 1e-9. The test of ENG-042 now also asserts the row's 5 %.
+
+Not in the table given to the owner, found while recording it: the cells of INT-006, ENG-020, ACC-037, ACC-039 to ACC-043,
+PHY-021 and PHY-024 still read "proposed". They stay so until the owner rules on them. Every other row's number is still
+written in its own tests, not in the two files.
 
 ## Milestone 5 gate report (round 8, coordinator, 2026-12-18)
 
@@ -1349,8 +1365,8 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 
 ## Next
 
-1. The owner's five rulings for the milestone 6 gate, then their record: ADR 0017 and 0020 statuses, the tolerance cells,
-   Decisions row 55. Under default 1B the row 55 warning (about 0.15M) is the next round's first brief.
+1. The next round's first brief: a run records its x86-64 feature level and warns below FMA and AVX2, where no stored
+   digest is compared (Decisions row 55, owner 2026-12-23, option B; about 0.15M).
 2. The PR of `round/09-milestone-6` to main, merged with a merge commit on the owner's go. The next round's plan on request.
 3. Delete the `wip/09-*` and the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 

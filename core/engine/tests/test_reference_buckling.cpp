@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "beam_helpers.hpp"
+#include "spec_tolerances.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/lumped_beam.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
@@ -35,7 +36,7 @@ using mechsim::engine::test::steel_bar;
 // with A the second-difference matrix whose corner entries are -3 (the ghosts). Both forms share A's eigenvectors
 // y_j = sin(m pi x_j / L), eigenvalue mu_m = -4 sin^2(m pi / (2 N)), so k mu^2 / l^2 = P (-mu) / l gives
 //   P_N = (2 N / L)^2 E I sin^2(pi / (2 N)) = P_Euler [sin(pi / 2N) / (pi / 2N)]^2,
-// N = 8: P_N = 0.987213 P_Euler (-1.28 %), inside the brief's 2 % (spec ENG-042 tolerance not set, proposed 5 %).
+// N = 8: P_N = 0.987213 P_Euler (-1.28 %), inside the brief's 2 % (the spec's ENG-042 tolerance is 5 %).
 //
 // Engine check. With the end load P along world -x on the last segment's end point (the roller carries no force in
 // the straight state, so no constraint curvature term enters), the tangent stiffness is K_t = -dQ/dq, Q the
@@ -132,6 +133,7 @@ TEST_CASE("lumped pinned-pinned column buckles at the discrete Euler load", "[EN
     const double engine_critical = solver.eigenvalues()[0];
     std::printf("ENG-042: engine tangent-stiffness critical load %.10g N\n", engine_critical);
     REQUIRE(std::abs(engine_critical / discrete - 1.0) <= 1e-6);
+    REQUIRE(std::abs(engine_critical / euler - 1.0) <= mechsim::engine::test::spec_tolerance::eng_042_critical_load);
 
     const double below = smallest_eigenvalue(z, tangent_stiffness(provider, end, 0.98 * discrete));
     const double above = smallest_eigenvalue(z, tangent_stiffness(provider, end, 1.02 * discrete));
