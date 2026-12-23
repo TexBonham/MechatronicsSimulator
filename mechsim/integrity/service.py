@@ -7,11 +7,11 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mechsim.integrity.config import FILE_NAME, IntegrityConfig
+from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
 from mechsim.integrity.inputs import run_inputs
 from mechsim.integrity.plugin import MaterialView
 from mechsim.integrity.table import CARRIED_NOTE, IntegrityReport, evaluate, window_note
-from mechsim.integrity.tier1 import design_folder, run_config
+from mechsim.integrity.tier1 import design_folder
 from mechsim.library.registry import Registry
 from mechsim.materials.database import MaterialSet
 from mechsim.testing.driver import RecordView
@@ -51,7 +51,7 @@ class IntegrityService:
             path = folder / FILE_NAME
             if not path.is_file():
                 return None
-            config = run_config(path, self.registry)
+            config = load_config(path, self.registry)
         overrides: Path | None = None
         if design.materials is not None and design.materials.overrides is not None:
             overrides = folder / design.materials.overrides

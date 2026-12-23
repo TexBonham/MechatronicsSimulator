@@ -12,6 +12,7 @@ import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -306,6 +307,10 @@ class Registry:
             raise RegistryError(f"no fastener grade {grade!r} in size {size!r} in the catalog (part {name!r}, LIB-039)")
         return self._parts[name]
 
+    def files(self) -> frozenset[Path]:
+        """The files this registry was read from, as far as they are known."""
+        return frozenset(file.resolve() for file in self._files.values())
+
     def without(self, path: Path) -> Registry:
         """This registry less what it read from `path`."""
         gone = {key for key, file in self._files.items() if file.resolve() == path.resolve()}
@@ -316,10 +321,17 @@ class Registry:
             {key: file for key, file in self._files.items() if key not in gone},
         )
 
-    def joined(self, files: Sequence[Path], elsewhere: Mapping[str, ComponentType] | None = None) -> Registry:
+    def joined(
+        self,
+        files: Sequence[Path],
+        elsewhere: Mapping[str, ComponentType] | None = None,
+        taken: Mapping[tuple[str, str], Path] | None = None,
+    ) -> Registry:
         """This registry with every type and part of `files`. The types of all the files are read before any part, so
-        a part may be of a type of any of them, of this registry or of `elsewhere`, in any order of files. An error
+        a part may be of a type of any of them, of this registry or of `elsewhere`, in any order of files. A name this
+        registry holds, or a file outside `files` states (`taken`, by ("type" or "part", name)), is refused. An error
         names the file, and the type or part."""
+        others = dict(taken or {})
         types = dict(self._types)
         entries = dict(self._entries)
         parts = dict(self._parts)
@@ -327,9 +339,10 @@ class Registry:
         read = [(path, read_catalog(path)) for path in files]
         for path, data in read:
             for kind in stated_types(path, data):
-                if kind.name in types:
+                key = ("type", kind.name)
+                if kind.name in types or key in others:
                     raise RegistryError(
-                        f"duplicate component type {kind.name!r} in {sources[('type', kind.name)]} and {path}"
+                        _duplicate("component type", kind.name, sources.get(key, others.get(key)), path)
                     )
                 problem = built_in_problem(kind)
                 if problem is not None:
@@ -340,10 +353,9 @@ class Registry:
         for path, data in read:
             catalog = catalog_file(path, data, known)
             for entry, resolved in zip(catalog.parts, catalog.resolved_parts(), strict=True):
-                if entry.name in entries:
-                    raise RegistryError(
-                        f"duplicate catalog part {entry.name!r} in {sources[('part', entry.name)]} and {path}"
-                    )
+                key = ("part", entry.name)
+                if entry.name in entries or key in others:
+                    raise RegistryError(_duplicate("catalog part", entry.name, sources.get(key, others.get(key)), path))
                 problem = tier_problem(known[entry.type], resolved)
                 if problem is not None:
                     raise RegistryError(f"{path}: {problem}")
@@ -351,6 +363,13 @@ class Registry:
                 parts[entry.name] = resolved
                 sources[("part", entry.name)] = path
         return Registry(types, entries, parts, sources)
+
+
+def _duplicate(what: str, name: str, first: Path | None, path: Path) -> str:
+    where = str(first)
+    if first is None:
+        where = "the catalog (the file it came from is not known)"
+    return f"duplicate {what} {name!r} in {where} and {path}"
 
 
 def fastener_grade_name(grade: str, size: str) -> str:
@@ -371,18 +390,46 @@ def load_registry(directory: Path = CATALOG_DIR, *extra: Path) -> Registry:
     return Registry({}, {}, {}).joined(files)
 
 
+def _texts(data: Any, section: str, key: str) -> list[str]:
+    """The text under `key` of each entry of a catalog file's `section`, whatever else is wrong with the file."""
+    if not isinstance(data, Mapping) or not isinstance(data.get(section), list):
+        return []
+    entries = [entry for entry in data[section] if isinstance(entry, Mapping)]
+    return [str(entry[key]) for entry in entries if isinstance(entry.get(key), str)]
+
+
 def check_catalog_file(path: Path, registry: Registry) -> None:
-    """Raise unless the catalog file `path` loads beside `registry`. A part may be of a type of the registry or of
-    another catalog file of its folder, where `load_registry` would find it."""
+    """Raise unless the catalog file `path` loads beside `registry` and the other files of its folder, as it would by
+    `load_registry` on the folder: a part may be of a type another file states, and a name another file states is taken.
+    So a folder loads when each of its files passes. What is wrong with another file is that file's error, but one that
+    cannot be read is named when it may state a type that is missing here."""
     elsewhere: dict[str, ComponentType] = {}
-    for other in sorted(path.resolve().parent.glob("*.yaml")):
-        if other == path.resolve():
+    taken: dict[tuple[str, str], Path] = {}
+    unread: list[str] = []
+    held = registry.files()
+    for other in sorted(path.parent.glob("*.yaml")):
+        if other.name == path.name or other.resolve() in held:
             continue
         try:
-            elsewhere.update({kind.name: kind for kind in stated_types(other, read_catalog(other))})
-        except CatalogError:
+            data = read_catalog(other)
+            kinds = stated_types(other, data)
+        except CatalogError as error:
+            unread.append(str(error))
             continue
-    registry.without(path).joined([path], elsewhere)
+        for kind in kinds:
+            elsewhere[kind.name] = kind
+            taken[("type", kind.name)] = other
+        for name in _texts(data, "parts", "name"):
+            taken[("part", name)] = other
+    try:
+        registry.without(path).joined([path], elsewhere, taken)
+    except CatalogError as error:
+        data = read_catalog(path)
+        stated = {*registry.type_names(), *elsewhere, *_texts(data, "types", "name")}
+        if len(unread) == 0 or stated.issuperset(_texts(data, "parts", "type")):
+            raise
+        lines = [str(error), "a file beside it could not be read, whose types are not known:", *unread]
+        raise CatalogError("\n".join(lines)) from error
 
 
 @functools.cache

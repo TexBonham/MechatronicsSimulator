@@ -10,9 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mechsim.integrity.config import FILE_NAME, IntegrityConfig
+from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
 from mechsim.integrity.rules.plugin import NOT_JUDGED, RuleRow, rule_inputs
-from mechsim.integrity.tier1 import run_config
 from mechsim.library.registry import Registry
 
 if TYPE_CHECKING:
@@ -106,4 +105,4 @@ def rules_for_build(build: BuildResult, designs_root: Path, registry: Registry |
     path = designs_root / build.design.name / FILE_NAME
     if not path.is_file():
         return None
-    return evaluate_rules(run_config(path, registry), build)
+    return evaluate_rules(load_config(path, registry), build)

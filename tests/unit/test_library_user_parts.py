@@ -19,7 +19,7 @@ import pytest
 from mechsim import _core as core
 from mechsim.cli import main
 from mechsim.facade.files import validate_file
-from mechsim.integrity.config import BreakingRating
+from mechsim.integrity.config import BreakingRating, load_config
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import rules_for_build
 from mechsim.integrity.tier1 import Tier1Service, breaking_load
@@ -33,7 +33,7 @@ from mechsim.library.registry import (
     default_registry,
     load_registry,
 )
-from mechsim.library.schema import CATALOG_DIR, CatalogError, ComponentType
+from mechsim.library.schema import CATALOG_DIR, CatalogError, CatalogPart, ComponentType, PartEntry
 from mechsim.testing.core_driver import core_builder, core_services
 from mechsim.testing.core_wiring import (
     DRIVER_TO_MOTOR,
@@ -162,6 +162,120 @@ def test_a_file_that_states_nothing_or_a_type_already_taken_is_refused(tmp_path:
     assert "duplicate component type 'rope'" in message
 
 
+MINE = user_part("nema17_class_generic")
+
+
+def wire_type() -> dict[str, Any]:
+    return {**catalog_of("rope")["types"][0], "name": "wire"}
+
+
+def wire_part(name: str) -> dict[str, Any]:
+    return {**user_part("rope_3mm_steel_generic"), "type": "wire", "name": name}
+
+
+@pytest.mark.req("LIB-007")
+@pytest.mark.parametrize(
+    ("contents", "said"),
+    [
+        (([], [MINE]), f"duplicate catalog part '{MINE['name']}' in "),
+        (([wire_type()], []), "duplicate component type 'wire' in "),
+    ],
+    ids=["part", "type"],
+)
+def test_a_name_two_files_of_a_folder_state_is_refused_for_each_of_them_as_the_folder_is(
+    tmp_path: Path, contents: tuple[list[Any], list[Any]], said: str
+) -> None:
+    first = write(tmp_path / "a.yaml", *contents)
+    second = write(tmp_path / "b.yaml", *contents)
+    with pytest.raises(RegistryError) as raised:
+        load_registry(CATALOG_DIR, tmp_path)
+    assert str(raised.value) == f"{said}{first} and {second}"
+    assert validate_file(first, DESIGNS) == ("catalog", [f"{said}{second} and {first}"])
+    assert validate_file(second, DESIGNS) == ("catalog", [f"{said}{first} and {second}"])
+
+
+@pytest.mark.req("LIB-007")
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [("types: [", "YAML parse error"), (json.dumps({"types": [{"name": "wire"}], "parts": []}), "types.0.version")],
+    ids=["no YAML", "no whole type"],
+)
+def test_a_file_beside_it_that_cannot_be_read_is_named_when_a_type_is_missing(
+    tmp_path: Path, text: str, said: str
+) -> None:
+    """The file that states the type is at fault, not the one asked about, whose error alone would say that no file
+    states it. A part whose type is known, and one that is wrong otherwise, say nothing of the file beside it."""
+    beside = tmp_path / "types.yaml"
+    beside.write_text(text, encoding="utf-8")
+    path = write(tmp_path / "mine.yaml", [], [wire_part("my_wire")])
+    ((message,), _) = reversed(validate_file(path, DESIGNS))
+    assert "part 'my_wire' references unknown component type 'wire'" in message
+    assert str(beside) in message
+    assert said in message
+    write(path, [], [MINE])
+    assert validate_file(path, DESIGNS) == ("catalog", [])
+    write(path, [], [user_part("nema17_class_generic", mass="1 m")])
+    ((message,), _) = reversed(validate_file(path, DESIGNS))
+    assert "mass" in message
+    assert str(beside) not in message
+    write(beside, [wire_type()], [])
+    write(path, [], [wire_part("my_wire")])
+    assert validate_file(path, DESIGNS) == ("catalog", [])
+
+
+FOLDERS: dict[str, tuple[bool, dict[str, tuple[list[Any], list[Any]]]]] = {
+    "one file": (True, {"a": ([wire_type()], [wire_part("w1"), MINE])}),
+    "a type in the later file": (True, {"a": ([], [wire_part("w1")]), "b": ([wire_type()], [])}),
+    "two that need each other": (
+        True,
+        {
+            "a": ([wire_type()], [{**wire_part("s1"), "type": "strand"}]),
+            "b": ([{**wire_type(), "name": "strand"}], [wire_part("w1")]),
+        },
+    ),
+    "a part twice": (False, {"a": ([], [MINE]), "b": ([wire_type()], [wire_part("w1"), MINE])}),
+    "a type twice": (False, {"a": ([wire_type()], [wire_part("w1")]), "b": ([wire_type()], [])}),
+    "a shipped type again": (False, {"a": (catalog_of("rope")["types"], []), "b": ([], [MINE])}),
+    "a type nowhere": (False, {"a": ([], [MINE]), "b": ([], [wire_part("w1")])}),
+    "a broken type": (False, {"a": ([{"name": "wire"}], []), "b": ([], [wire_part("w1")])}),
+    "nothing": (False, {"a": ([], []), "b": ([], [MINE])}),
+}
+
+
+@pytest.mark.req("LIB-007")
+@pytest.mark.parametrize("name", sorted(FOLDERS))
+def test_a_folder_loads_when_and_only_when_each_of_its_files_validates(tmp_path: Path, name: str) -> None:
+    loads, files = FOLDERS[name]
+    paths = [write(tmp_path / f"{file}.yaml", *contents) for file, contents in files.items()]
+    errors = [error for path in paths for error in validate_file(path, DESIGNS)[1]]
+    assert (len(errors) == 0) == loads, errors
+    if loads:
+        load_registry(CATALOG_DIR, tmp_path)
+    else:
+        with pytest.raises((RegistryError, CatalogError)):
+            load_registry(CATALOG_DIR, tmp_path)
+
+
+@pytest.mark.req("LIB-007")
+def test_a_name_taken_in_a_registry_that_knows_no_files_is_an_error_that_says_so(tmp_path: Path) -> None:
+    shipped = default_registry()
+    kinds = {name: shipped.component_type(name) for name in shipped.type_names()}
+    entries = {MINE["name"]: PartEntry.model_validate(MINE)}
+    bare = Registry(kinds, entries, {MINE["name"]: CatalogPart.resolve(entries[MINE["name"]], kinds[MINE["type"]])})
+    services = core_services(DESIGNS, bare)
+    where = "in the catalog (the file it came from is not known) and"
+    part = write(tmp_path / "part" / "mine.yaml", [], [MINE])
+    kind = write(tmp_path / "type" / "mine.yaml", catalog_of("rope")["types"], [])
+    for path, said in (
+        (part, f"duplicate catalog part '{MINE['name']}' {where} {part}"),
+        (kind, f"duplicate component type 'rope' {where} {kind}"),
+    ):
+        with pytest.raises(RegistryError) as raised:
+            bare.joined([path])
+        assert str(raised.value) == said
+        assert validate_file(path, DESIGNS, services) == ("catalog", [said])
+
+
 @pytest.mark.req("LIB-007")
 def test_validate_takes_a_file_of_parts_and_every_shipped_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -181,9 +295,6 @@ def test_validate_takes_a_file_of_parts_and_every_shipped_file(
     again = write(tmp_path / "again.yaml", [], [MINE])
     ((message,), _) = reversed(validate_file(again, DESIGNS, user))
     assert "duplicate catalog part" in message
-
-
-MINE = user_part("nema17_class_generic")
 
 
 # ===== Runs =================================================================
@@ -308,6 +419,9 @@ def test_the_breaking_load_the_rules_and_the_tier_1_party_read_the_runs_catalog(
     grades = {"mount": {"grade": "9.9", "size": "M5"}}
     checks = [{"check": "fastener", "parameters": {"grades": grades}}]
     (folder / "integrity.yaml").write_text(json.dumps({"schema_version": 1, "checks": checks}), encoding="utf-8")
+    assert load_config(folder / "integrity.yaml", registry).checks[0].parameters.ratings == {"mount": 8230.0}
+    with pytest.raises(IntegrityError, match=r"integrity\.yaml: .*grades\.mount: no fastener grade '9\.9'"):
+        load_config(folder / "integrity.yaml")
     built = core_builder(prepare(A3).design)
     # The arm's own folder has no integrity file; this one is asked for by the designs root.
     assert rules_for_build(built, tmp_path / "designs", registry) is None

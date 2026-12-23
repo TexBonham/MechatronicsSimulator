@@ -4,7 +4,7 @@ margin = rating / peak. The rating is the configuration's explicit `ratings` ent
 round 5 ruling 27); an explicit rating wins, an unknown class or size is an error. Which fastenings are rated is
 `rating`, the one rule the tier 1 limits table uses too: every fastener set (a rating required) and every mount given
 one. The configuration folds each graded fastening's proof load into `ratings` when it is read, from the run's catalog
-(the validation context's `registry`, `tier1.run_config`; the shipped one without it), so the check and the limits
+(the validation context's `registry`, `config.load_config`; the shipped one without it), so the check and the limits
 table, which read `ratings`, rate the same fastenings with the same values."""
 
 from __future__ import annotations
@@ -57,15 +57,11 @@ def grade_rating(grade: FastenerGrade, registry: Registry | None = None) -> floa
     return grade_load(grade.grade, grade.size, "proof_load", registry)
 
 
-def rating(
-    name: str, kind: str, ratings: Mapping[str, float], grades: Mapping[str, FastenerGrade] | None = None
-) -> float | None:
-    """The load rating a fastening is judged against (INT-010, INT-023), None when it is not rated: the explicit
-    rating, else the proof load of its grade and size (LIB-039); a fastener set must have a positive rating, a mount
-    is rated when the configuration gives it one; a rating at or below zero is an error either way."""
+def rating(name: str, kind: str, ratings: Mapping[str, float]) -> float | None:
+    """The load rating a fastening is judged against (INT-010, INT-023), None when it is not rated: its entry in the
+    configuration's `ratings`, graded fastenings' among them; a fastener set must have a positive rating, a mount is
+    rated when the configuration gives it one; a rating at or below zero is an error either way."""
     value = ratings.get(name)
-    if value is None and grades is not None and name in grades:
-        value = grade_rating(grades[name])
     if value is None and kind != "fastener":
         return None
     if value is None or value <= 0.0:

@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from pydantic import ValidationError
 
 from mechsim.integrity.beam import effective_length_factor, hogging_intervals, own_weight_bound
 from mechsim.integrity.checks.fastener import grade_load, rating
@@ -34,8 +33,6 @@ from mechsim.integrity.plugin import (
 )
 from mechsim.library.registry import Registry
 from mechsim.materials.database import MaterialSet
-from mechsim.materials.schema import yaml_loader
-from mechsim.schema_base import format_errors
 from mechsim.testing.schema import DESIGNS_ROOT
 
 FORMAT = "mechsim-integrity-limits-1"
@@ -72,20 +69,6 @@ FASTENER_BREAK_LINE = (
     "{wh:.3g} at 1 ms: the scheme damps it, its static deflection is the only resolved effect). Released when its "
     "weld force exceeds the breaking load, after which the pair stays out of contact"
 )
-
-
-def run_config(path: Path, registry: Registry | None) -> IntegrityConfig:
-    """`load_config(path)` against the run's catalog, where a class and size of `grades` may be a user's part."""
-    if registry is None:
-        return load_config(path)
-    try:
-        data = yaml_loader().load(path.read_text(encoding="utf-8"))
-    except Exception as error:
-        raise IntegrityError(f"{path}: cannot read integrity configuration: {error}") from error
-    try:
-        return IntegrityConfig.model_validate(data, context={"registry": registry})
-    except ValidationError as error:
-        raise IntegrityError("\n".join(f"{path}: {line}" for line in format_errors(error))) from error
 
 
 def breaking_load(name: str, entry: BreakingRating, registry: Registry | None = None) -> float:
@@ -525,7 +508,7 @@ class Tier1Service:
         path = self._folder(build.design) / FILE_NAME
         if not path.is_file():
             return None
-        return run_config(path, self.registry)
+        return load_config(path, self.registry)
 
     def __call__(self, build: Any, model: Any, native: Mapping[str, Any]) -> Tier1Setup | None:
         design = build.design
