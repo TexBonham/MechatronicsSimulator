@@ -28,3 +28,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Landing 1 fixes re-checked, V4 stage review | general-purpose (Fable) | 376K | 26 calls on resume; fixes accepted; V4 accept with fixes (3 medium, 4 low) |
 | 2026-12-23 | M7-V5 units and part tiers | module-writer | 195K | 96 calls; 766443a; 42 neutral models identical, G1's digest re-recorded (design bytes) |
 | 2026-12-23 | Landings 2 and 3 assembled, INV-007 drift case, proof loads | inline | ~70K | `wip/10-land3` |
+| 2026-12-23 | M7-P1 engine speed and stepper pull-out torque | module-writer | 335K | 49 calls; 6bab9e1; CI numbers pending; both rows back to the owner in part |
