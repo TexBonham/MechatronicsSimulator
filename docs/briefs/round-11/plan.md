@@ -91,3 +91,47 @@ limit returns.
 7. The gantry's baseline gains the rows of INT-039; no other status moves.
 8. ENG-029's rope speed, ACC-038, the fidelity items, a second chip and the gantry team's placeholders stay carried
    (`docs/milestones.md`, "After milestone 7") unless decision 1 says otherwise.
+
+## Amendment 1: a machine wholly outside the repository (2026-12-23)
+
+Scope approved by the owner 2026-12-23 ("Add both pieces"); the plan below is posted for the go-ahead before either brief is
+dispatched. The goal says "no shipped file edited", and two things stand in its way: `firmware.path` is relative to the
+repository and an application needs a line in `firmware/CMakeLists.txt`; no command takes a user's catalog, and the archive
+does not record one.
+
+| Brief | Agent, model | Owns | What it adds | Cap | Filtered command while iterating | Estimate all in |
+|---|---|---|---|---|---|---|
+| F1 firmware beside the design | module-writer, Opus | `firmware/CMakeLists.txt`, `firmware/cmake/`, `core/controller/src/host_build.cpp`, its header and binding, the `Firmware` class of `mechsim/design/schema.py`, the firmware build half of `core_wiring.py`, the firmware check of `preflight.py`, `mechsim/cli.py`, `designs/GUIDE.md`, `docs/spec/des.md`, `fw.md`, `ctl.md`, `fac.md` | An optional field `firmware.application`: a folder beside `design.yaml` with the C sources. The shipped tree builds it for the host and the chip, under the same rules (C11, warnings, includes: invariant 8). Absent, a design builds as today. A command that writes the design's `channels.h`, which today takes a Python script | 110 | `uv run --no-sync pytest tests/unit/test_firmware_presets.py tests/unit/test_preflight.py tests/unit/test_design_guide.py -n 2` | 0.65M |
+| C1 the user's parts at the command line, and in the archive | module-writer, Opus | the design loader in `mechsim/design/schema.py`, `mechsim/testing/runner.py`, `core_driver.py`, `mechsim/facade/service.py`, `files.py`, `mechsim/record/archive.py`, `designs/GUIDE.md` (its parts section), `docs/spec/des.md`, `rec.md`, `lib.md` | An optional field `catalog`: a folder beside `design.yaml` with parts files. `validate`, `run`, `suite` and replay read it with no option to give. The archive keeps the text of those files, and of the firmware sources when they lie beside the design, so a run can be repeated from its archive | 110 | `uv run --no-sync pytest tests/unit/test_runner.py tests/unit/test_record.py tests/unit/test_facade_service.py -n 2` | 0.65M |
+
+Each ends with the fast tier once, then a Fable stage review, the Sonnet audit and four green workflows, as the others.
+
+| Wave | Briefs | Why |
+|---|---|---|
+| 1 | S1, V1, U1 | running |
+| 2 | U2, R1, F1 | F1 needs V1; in `design/schema.py` F1 owns the `Firmware` class alone, U2 the rest |
+| 3 | C1 | needs U1 and U2 (what a parts file may hold) and F1 (the sources it archives) |
+| 4 | P1, a fix brief, the gate | P1 now runs with no file of the repository changed, and `git status` proves it |
+
+Oracles: the arm copied outside the repository with its firmware and a parts file beside it records the same as the shipped arm,
+bit for bit, native and emulated; a source that includes anything but the board interface is refused there too; two designs of
+one name in two folders do not share a build; an archive's own files, written to a new folder, give the same recording; a parts
+file edited after the run does not change what a replay shows. The shipped designs' archives do not change by a byte's worth of
+data (INV-022, INV-023).
+
+Cost: 1.3M for the two at round 10's measured rates (the 1.1M first given was too low). The round's central figure goes from
+3.4M to 4.7M, low 3.6M, high 8.0M (1.7 times the central, as rounds 8 to 10 ran at worst).
+
+### Assumptions of the amendment
+
+1. Both fields are optional and stated in the design file, not found by a folder's name: the design says what it uses, and every
+   design of today loads and records as before.
+2. The folders lie beside `design.yaml` or below it; no path leads out of the design's folder.
+3. A name in the user's catalog that the shipped one has is an error, never a replacement.
+4. `core/` is touched after all: one field of the host build's request. No arithmetic, no digest moves; F1 rebuilds the extension in
+   its own worktree and CI runs the sanitizer build.
+5. The archive gains entries only for a design that uses either field; its format number goes up only if an older reader would fail
+   on them.
+6. A chip of the user's own, a user's Python plugin packaged beside the design, and saving firmware or catalog files through the
+   browser are not in it.
+7. The new design fields and archive entries are contracts: they come to the owner at the gate.

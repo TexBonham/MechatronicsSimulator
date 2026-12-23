@@ -11,3 +11,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Round 11 start: PR #12 merged, S1 (INV-022's digest), briefs V1 and U1, review brief | inline | ~140K | `docs/briefs/round-11/` |
 | 2026-12-23 | M8-V1: validate's checks, the guide | module-writer | 286K | 82 calls; `wip/11-v1` |
 | 2026-12-23 | Invariant audit of M8-V1 | invariant-auditor (Sonnet) | 100K | 18 calls; two findings |
+| 2026-12-23 | Stage review of M8-V1 | Fable (general-purpose) | 231K | 29 calls; accept with fixes |

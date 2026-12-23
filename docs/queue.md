@@ -13,14 +13,19 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
   is the same, the old values held on the build the new were read from. Windows P1 read from CI on b5948aa.
 - V1 (`m8-v1.md`, `wip/11-v1`, 09a3bc0; 286K, 82 calls): DES-058 new, FAC-010's `--design`, TST-027, the guide. Audit
   (Sonnet, 100K): invariants held, two findings reproduced by the coordinator: an open shaft joint on a gear makes `validate`
-  refuse its motor; a target firmware build failing inside the run does not stop `--write-baseline`. Fable review running
-  (`review-m8-v1.md`); one fix round after it. `test_library_user_copies.py`'s `PLACES` map gets `builder/preflight.py`.
+  refuse its motor; a target firmware build failing inside the run does not stop `--write-baseline`. Review (Fable, 231K, 29
+  calls; 62 designs of its own): accept with fixes, the first a design that runs refused (an application added by a function
+  named `mechsim_fw_...`). Fix round (`m8-v1-fix.md`) running. `test_library_user_copies.py`'s `PLACES` map gets
+  `builder/preflight.py` at the landing. For the owner at the gate: a baseline entry `pass` or `fail` replaced by `not_run`
+  when a case no longer fits its edited design (proposed: never); the rules `preflight.py` restates moved into a module the
+  run shares (proposed: its own small brief).
 - U1 (`m8-u1.md`, `wip/11-u1`): running.
 
-Before the owner (asked 2026-12-23, no answer yet): two pieces the plan missed, without which the goal's "no shipped file
-edited" cannot hold. (1) `firmware.path` is relative to the repository and an application needs a line in
-`firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Proposed: both,
-in the design's own folder, about 1.1M more (central 4.5M). Without them P1 puts its firmware and parts in the repository.
+Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
+pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and posted; neither is dispatched
+before the go-ahead on the amendment. (1) `firmware.path` is relative to the repository and an application needs a line in
+`firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Both go in the design's
+own folder, named by optional fields of the design file.
 
 Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmations, report below, "Milestone 7 gate report".
 The close (55157b9, green on the cpp, python and firmware workflows) approved by the owner 2026-12-23 ("Defaults, close and
