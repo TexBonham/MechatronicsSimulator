@@ -1,6 +1,7 @@
 """The recording is what integrity, scoring, the viewer and the exports read (REC-001): the import graph of
-`mechsim/`, read as syntax trees, gives none of them a way to the run itself (the core, the engine adapters, the driver
-and its wiring, the facade's live run), and the runner hands them the driver's recording and never the driver. The
+`mechsim/`, read as syntax trees, gives a way to the run itself (the core, the engine adapters, the driver and its
+wiring, the facade's live run) to the modules of `RUNS` alone, so to none of them nor to an export of any name, and the
+runner hands them the driver's recording and never the driver. The
 exception, the tier 1 party, is C++ (`core/integrity/`, INT-023): the driver makes it, and `mechsim/integrity/tier1.py`
 only states its limits."""
 
@@ -15,6 +16,7 @@ from typing import Any
 
 import pytest
 
+import mechsim._core as core
 import mechsim.testing.runner as runner
 from mechsim.scoring import score as scoring
 from mechsim.testing.driver import BuildResult, RecordView
@@ -24,11 +26,24 @@ from tests.unit.test_runner_fakes import FakeArchiver, FakeBuilder, FakeRecordin
 
 READERS = ("mechsim.integrity", "mechsim.scoring", "mechsim.viewer")
 CORE = "mechsim._core"
-RUN_STATE = (CORE, "mechsim.testing.core_driver", "mechsim.testing.core_wiring", "mechsim.facade.live")
+# The compiled core itself, which `mechsim._core` loads: no source file, so no node of its own in the graph.
+EXTENSION = "mechsim._core_ext"
+RUN_STATE = (CORE, EXTENSION, "mechsim.testing.core_driver", "mechsim.testing.core_wiring", "mechsim.facade.live")
 # The builder solves a flexible member's chain from design data with two functions of the core (BLD-015), which hold
 # no run; the design rules (INT-038) import the builder.
 CHAIN = "mechsim.builder.structure"
 CHAIN_SOLVES = {"constrained_deflection", "constrained_lowest_eigenvalue"}
+# The modules that may reach the run, exactly, and why; every other one reads a recording or nothing of a run.
+RUNS = {
+    "mechsim.cli": "starts runs through the facade",
+    "mechsim.facade.core_wiring": "makes the facade's core services",
+    "mechsim.facade.files": "names the core to tell its absence from a broken import",
+    "mechsim.facade.server": "serves the facade, live runs with it",
+    "mechsim.facade.service": "the facade: starts runs and streams the live ones",
+    "mechsim.library.slow_path": "the Python components, which are part of the signal layer",
+    "mechsim.library.slow_path.base": "the same",
+    "mechsim.library.slow_path.sensors": "the same",
+}
 
 
 # ===== Import graph =========================================================
@@ -73,7 +88,7 @@ def imports(module: str, files: dict[str, Path]) -> set[str]:
         for name in _named(node, module, path.name == "__init__.py"):
             parts = name.split(".")
             found.update(".".join(parts[:count]) for count in range(1, len(parts) + 1))
-    return (found & set(files)) - {module}
+    return (found & {*files, EXTENSION}) - {module}
 
 
 def readers(files: dict[str, Path]) -> list[str]:
@@ -85,16 +100,17 @@ def readers(files: dict[str, Path]) -> list[str]:
 def run_state(files: dict[str, Path]) -> set[str]:
     """The modules that hold a run: those of `RUN_STATE` and every engine adapter, a package of `mechsim.physics`."""
     adapters = [name for name, path in files.items() if name.startswith("mechsim.physics.") and path.stem == "__init__"]
-    return {name for name in files if name in RUN_STATE or any(name == a or name.startswith(f"{a}.") for a in adapters)}
+    held = {name for name in files if name in RUN_STATE or any(name == a or name.startswith(f"{a}.") for a in adapters)}
+    return {*held, EXTENSION}
 
 
-def ways_to_the_run(root: Path) -> list[str]:
-    """Each reader's import chain to a module that holds a run, but the builder's chain solve in the core."""
+def ways_to_the_run(root: Path) -> dict[str, list[str]]:
+    """The import chains from each module to one that holds a run, but the builder's chain solve in the core."""
     files = module_files(root)
     held = run_state(files)
     graph = {name: sorted(imports(name, files)) for name in files}
-    found: list[str] = []
-    for start in readers(files):
+    found: dict[str, list[str]] = {}
+    for start in sorted(set(files) - held):
         before: dict[str, str] = {start: ""}
         queue = [start]
         while len(queue) > 0:
@@ -107,7 +123,7 @@ def ways_to_the_run(root: Path) -> list[str]:
                     chain = [name]
                     while before[chain[-1]] != "":
                         chain.append(before[chain[-1]])
-                    found.append(" <- ".join(chain))
+                    found.setdefault(start, []).append(" <- ".join(chain))
                     continue
                 queue.append(name)
     return found
@@ -116,12 +132,16 @@ def ways_to_the_run(root: Path) -> list[str]:
 @pytest.mark.req("REC-001")
 def test_no_reader_of_a_run_imports_what_holds_it() -> None:
     files = module_files(ROOT)
-    assert set(RUN_STATE) <= set(files)
+    assert core.EXTENSION == EXTENSION
+    assert set(RUN_STATE) - {EXTENSION} <= set(files)
     assert {"mechsim.physics.native", "mechsim.physics.native.adapter"} <= run_state(files)
     found = readers(files)
     assert set(READERS) <= set(found)
     assert {"mechsim.integrity.export", "mechsim.record.export"} <= set(found)
-    assert ways_to_the_run(ROOT) == []
+    assert set(found) & set(RUNS) == set()
+    ways = ways_to_the_run(ROOT)
+    assert {name: chains for name, chains in ways.items() if name not in RUNS} == {}
+    assert set(ways) == set(RUNS)
 
 
 @pytest.mark.req("REC-001")
@@ -141,7 +161,7 @@ def test_the_builder_takes_only_the_chain_solves_from_the_core() -> None:
 def test_the_readers_load_without_the_run() -> None:
     files = module_files(ROOT)
     names = readers(files)
-    held = sorted({*run_state(files), "mechsim._core_ext"})
+    held = sorted(run_state(files))
     code = "\n".join(
         [
             "import importlib, sys",
@@ -166,14 +186,19 @@ def test_the_readers_load_without_the_run() -> None:
         ("integrity/checks/strength.py", "from ...physics import native\n"),
         ("viewer/replay.py", "from mechsim.facade.live import Live\n"),
         ("viewer/replay.py", "import importlib\nimportlib.import_module('mechsim.testing.core_wiring')\n"),
-        ("record/export.py", "from mechsim.record.shared import state\n"),
+        ("scoring/score.py", "def score():\n    import mechsim._core_ext as core\n"),
+        ("scoring/score.py", "from mechsim import _core_ext\n"),
+        ("builder/structure.py", "from mechsim import _core_ext\n"),
+        ("record/export.py", "from mechsim.library.slow_path.base import state\n"),
         ("facade/export_report.py", "from mechsim._core import Kernel\n"),
+        ("facade/report_export.py", "from mechsim._core import Kernel\n"),
+        ("record/csv_writer.py", "from mechsim._core import Kernel\n"),
     ],
 )
 def test_a_reader_with_a_way_to_the_run_is_found(tmp_path: Path, place: str, source: str) -> None:
     held = ("_core", "testing/core_driver", "testing/core_wiring", "facade/live", "physics/native/adapter")
     modules = {f"{name}.py": "" for name in held}
-    modules["record/shared.py"] = "from mechsim.testing.core_driver import state\n"
+    modules["library/slow_path/base.py"] = "from mechsim.testing.core_driver import state\n"
     modules["builder/structure.py"] = "import importlib\nimportlib.import_module('mechsim._core')\n"
     modules["scoring/statistics.py"] = "from mechsim.builder.structure import deflection\n"
     for name, text in modules.items():
@@ -182,12 +207,14 @@ def test_a_reader_with_a_way_to_the_run_is_found(tmp_path: Path, place: str, sou
         path.write_text(text, encoding="utf-8")
     changed = tmp_path / "mechsim" / place
     changed.parent.mkdir(parents=True, exist_ok=True)
-    changed.write_text("", encoding="utf-8")
+    if not changed.exists():
+        changed.write_text("", encoding="utf-8")
     for folder in {path.parent for path in (tmp_path / "mechsim").rglob("*.py")}:
         (folder / "__init__.py").write_text("", encoding="utf-8")
-    assert ways_to_the_run(tmp_path) == []
+    assert set(ways_to_the_run(tmp_path)) <= set(RUNS)
     changed.write_text(source, encoding="utf-8")
-    assert len(ways_to_the_run(tmp_path)) > 0
+    name = ".".join(["mechsim", *Path(place).with_suffix("").parts])
+    assert name in set(ways_to_the_run(tmp_path)) - set(RUNS)
 
 
 # ===== What the runner hands the readers ====================================

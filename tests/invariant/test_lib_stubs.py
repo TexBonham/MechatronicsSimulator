@@ -241,9 +241,9 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
     assert message in problem
 
 
-# The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"): a type added to the
-# catalog, or one whose citing test goes, is not here and fails. `end_effector` and `hook` have only an expected
-# failure: a run reads nothing of either (test_shipped_load_types.py).
+# The shipped types still owed a reference test (lib.md, "Milestone 2 reference tolerances"), exactly: a type added to
+# the catalog without one, one whose citing test goes, and an entry that has one by now each fail. `end_effector` and
+# `hook` have only an expected failure: a run reads nothing of either (test_shipped_load_types.py).
 OWED_A_REFERENCE_TEST = {"end_effector", "hook", "stepper_behavioral"}
 
 
@@ -256,7 +256,7 @@ def without_a_reference_test() -> list[str]:
 def test_every_type_but_those_owed_one_has_a_reference_test() -> None:
     missing = set(without_a_reference_test())
     assert missing < set(default_registry().type_names())
-    assert sorted(missing - OWED_A_REFERENCE_TEST) == []
+    assert missing == OWED_A_REFERENCE_TEST
 
 
 @pytest.mark.req("LIB-021")
@@ -394,7 +394,7 @@ def test_a_type_without_its_higher_tiers_gives_a_lower_tier_part_the_same_result
             assert result == product(without_higher_tiers(kind, tier), part), (part.name, part.tier)
             if not isinstance(result, list):
                 compared.add(kind.name)
-    assert {kind.name for kind, _ in tiered_parts()} - compared <= NO_RIGID_TIER
+    assert {kind.name for kind, _ in tiered_parts()} - compared == NO_RIGID_TIER
     assert len(compared) > 0
 
 
