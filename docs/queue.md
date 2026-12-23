@@ -22,9 +22,11 @@ holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1
 - U1 (`m8-u1.md`, `wip/11-u1`, e7279dd; 252K, 86 calls): a parts-only catalog file, the run's catalog everywhere, built-ins by
   declaration with one table of what each reads (`BUILT_INS`); 14 of 24 types run under a user's name, the other 10 are U2's.
   Its five `test_joint_backlash.py` failures came from the worktree's stale extension (built 06:38, engine d83d933 08:35;
-  the coordinator's miss), 22 passed on a current one. Review (Fable, `review-m8-u1.md`) and audit running. Left for the
+  the coordinator's miss), 22 passed on a current one. Audit (Sonnet, 96K): invariants held; a stale row in
+  `sig.md`, and `validate` passes files of one folder that do not load together (reproduced). Review (Fable,
+  `review-m8-u1.md`) running; one fix round after it (`m8-u1-fix.md`). Left for the
   landing or C1: `validate` of an integrity file and of design rules reads the shipped catalog (`tier1.run_config(path,
-  registry)`), `sig.md` line 97 names the removed `UNEVALUATED_TIERS`, `run_config` repeats `load_config`.
+  registry)`), `run_config` repeats `load_config`.
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and posted; neither is dispatched
