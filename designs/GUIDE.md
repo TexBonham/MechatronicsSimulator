@@ -225,7 +225,8 @@ design and its cases may lie elsewhere as `<folder>/<name>/design.yaml`; `valida
 
 ## Sensors and other inputs
 
-The lever reads nothing. `designs/arm/design.yaml` and `firmware/app/arm/arm.c` have a sensor of each kind below at work.
+The lever reads nothing. `designs/arm/design.yaml` has an encoder, a switch and a brake for each of its two joints, and
+`firmware/app/arm/arm.c` reads them; `designs/gantry/design.yaml` has the ones for joints that slide.
 
 - **What it reads.** A sensor names its joint under `senses`: `incremental_encoder` and `rotary_limit_switch` for a joint that turns,
   `linear_encoder` and `limit_switch` for one that slides. A switch adds the `position` where it changes and `actuate_above`, the side

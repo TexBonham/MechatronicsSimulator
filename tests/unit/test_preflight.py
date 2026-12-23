@@ -745,9 +745,15 @@ def test_a_reference_left_open_gives_no_line(tmp_path: Path) -> None:
 @pytest.mark.long_run
 @pytest.mark.parametrize("name", list(BASES))
 def test_no_field_left_open_gives_a_line(tmp_path: Path, name: str) -> None:
-    """Every field of the design the schema lets a case close, one at a time."""
+    """Every field of the arm the schema lets a case close, one at a time; of the gantry, twice as large, the
+    first of each kind."""
     base = BASES[name]
     paths = [path for path in _nodes(base) if path[0] != "open_parameters"]
+    if name == "gantry":
+        kinds: dict[str, Steps] = {}
+        for path in paths:
+            kinds.setdefault(re.sub(r"\d+", "*", ".".join(map(str, path))), path)
+        paths = list(kinds.values())
     held, told = _lines_of_open_fields(base, tmp_path, paths)
     assert told == {}
     assert held >= {*OPENABLE, "components.overrides.output_voltage", "bodies.mass_properties.mass"}
