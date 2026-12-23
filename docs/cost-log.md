@@ -25,3 +25,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | P1 brief, PR 11 merged to main | inline | ~40K | `m7-p1.md`; main b5f3993 |
 | 2026-12-23 | M7-V2 fix round (scans, notes below the CPU level) | module-writer | 314K | 20 calls on resume; 578fec1 |
 | 2026-12-23 | M7-V6 reference test per shipped type (LIB-021) | module-writer | 217K | 58 calls; 894ef8d; hook and end effector left, two proof loads wrong |
+| 2026-12-23 | Landing 1 fixes re-checked, V4 stage review | general-purpose (Fable) | 376K | 26 calls on resume; fixes accepted; V4 accept with fixes (3 medium, 4 low) |
+| 2026-12-23 | M7-V5 units and part tiers | module-writer | 195K | 96 calls; 766443a; 42 neutral models identical, G1's digest re-recorded (design bytes) |
+| 2026-12-23 | Landings 2 and 3 assembled, INV-007 drift case, proof loads | inline | ~70K | `wip/10-land3` |
