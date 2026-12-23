@@ -1,6 +1,6 @@
 # Round 11 plan: milestone 8 (for the owner's sign-off)
 
-Status: proposed 2026-12-23. No agent is dispatched before the owner signs it off.
+Status: signed off by the owner 2026-12-23 with decisions 1 to 5 at their defaults ("Merge PR 12, start round").
 
 ## Goal
 

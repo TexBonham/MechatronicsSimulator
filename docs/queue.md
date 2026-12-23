@@ -4,16 +4,30 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 11 (milestone 8, "bring your own machine") STARTED 2026-12-23. The owner approved the merge of PR #12 and the plan
+(`docs/briefs/round-11/plan.md`) with decisions 1 to 5 at their defaults ("Merge PR 12, start round"). PR #12 merged as
+16cb607 after every job of 3702f13 passed; `round/11-milestone-8` cut from it with the briefs. The writers' base, 3d9aacd,
+holds the same tree as that main plus the briefs. Landing 1 will carry S1 and V1, landing 2 U1.
+
+- S1 (inline, `wip/11-s1`, b13d31b): the input files' texts out of INV-022's digest. Four new stored values; the arithmetic
+  is the same, the old values held on the build the new were read from. Windows P1 read from CI on b5948aa.
+- V1 (`m8-v1.md`, `wip/11-v1`, 09a3bc0; 286K, 82 calls): DES-058 new, FAC-010's `--design`, TST-027, the guide. Audit
+  (Sonnet, 100K): invariants held, two findings reproduced by the coordinator: an open shaft joint on a gear makes `validate`
+  refuse its motor; a target firmware build failing inside the run does not stop `--write-baseline`. Fable review running
+  (`review-m8-v1.md`); one fix round after it. `test_library_user_copies.py`'s `PLACES` map gets `builder/preflight.py`.
+- U1 (`m8-u1.md`, `wip/11-u1`): running.
+
+Before the owner (asked 2026-12-23, no answer yet): two pieces the plan missed, without which the goal's "no shipped file
+edited" cannot hold. (1) `firmware.path` is relative to the repository and an application needs a line in
+`firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Proposed: both,
+in the design's own folder, about 1.1M more (central 4.5M). Without them P1 puts its firmware and parts in the repository.
+
 Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmations, report below, "Milestone 7 gate report".
 The close (55157b9, green on the cpp, python and firmware workflows) approved by the owner 2026-12-23 ("Defaults, close and
 PR") and merged into `round/10-milestone-7` as 98d53c4; PR #12 of the round branch to main opened on the same word. Every
 decision of `docs/briefs/round-10/gate-decisions.md` is ruled at its recommendation (record under "Owner answers,
 milestone 7 gate (2026-12-23)"), applied on landing 7 (`wip/10-land7`, 6ae4215, four workflows green, reviewed) and merged.
-Owed by the owner: the word to merge PR #12.
-
-Next: round 11, asked for by the owner 2026-12-23 ("then start next round"): the plan `docs/briefs/round-11/plan.md` for the
-owner's sign-off; no agent is dispatched before it. When round 11's branch is cut, `HEADS` in
-`tests/invariant/test_inv_stubs.py` names it.
+Merged to main as 16cb607 (PR #12) on the owner's word, 2026-12-23.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
