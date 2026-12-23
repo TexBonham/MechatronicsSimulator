@@ -1375,8 +1375,8 @@ parameters (M3 housekeeping). `docs/gantry-team-inputs.md` contradicts itself on
 ## Next
 
 1. Round 10, wave 1 (above), then wave 2 (B1 after L1, V4), wave 3 (P1, S1), then the milestone 7 gate.
-2. The PR of `round/09-milestone-6` to main (#11): landing 7 merged into the branch once its CI is green; the PR merged with
-   a merge commit on the owner's go.
+2. The PR of `round/09-milestone-6` to main (#11): landing 7 merged into the branch as 783c2e4 (its four
+   workflows green); the PR merged with a merge commit on the owner's go.
 3. Delete the `wip/09-*` and the three `wip/08-bisect-*` branches on GitHub if wanted (not possible from this environment).
 
 ## Milestone 1 rulings (owner, 2026-11-04)
