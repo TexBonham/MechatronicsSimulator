@@ -26,12 +26,14 @@ holds the same tree as that main plus the briefs.
   35 calls): accept with fixes, no silent wrong result found; the guard test misses the table form the code uses. Fix
   round (`m8-u1-fix.md`) done at 9a3f673. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
   catalog file no longer validates (its names are taken).
-- Landing 1 (`wip/11-land1`, d8e687a: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
+- Landing 1 (`wip/11-land1`, 6a13871: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
   the run id and the seed and mode check read the run's catalog, so a case whose design names a user's part validates as it
   runs; the guard against a type's name learnt V1's `built_in(name)`. U1's re-check (Fable): closed, a user's part in each of the 12
   categories validated and ran alike. V1's: two items open, fixed there: a firmware tree that builds was refused when a
-  path was changed by anything but `set`; a design whose state codes the firmware does not fit lost its baseline. Still by message
-  text: the wider rule is the owner's (above). `PORTS` beside `BUILT_INS` goes to U2.
+  path was changed by anything but `set`; a design whose state codes the firmware does not fit lost its baseline. Checked again:
+  both closed, and two in the fix itself, a malformed `CMakePresets.json` a traceback and a file CMake reads by a preset, fixed
+  at 6a13871 with the reviewer's cases as tests; that last commit is read by F1's stage review. The baseline rule goes by message
+  text still: the wider rule is the owner's (above). `PORTS` beside `BUILT_INS` goes to U2.
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in
