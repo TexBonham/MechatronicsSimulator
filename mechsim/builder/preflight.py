@@ -17,7 +17,15 @@ from mechsim.builder.physics import Collector
 from mechsim.builder.result import BuildError
 from mechsim.builder.wiring import build_wiring
 from mechsim.design.chip import shipped_chips
-from mechsim.design.schema import ComponentInstance, Design, DesignError, OpenValue, design_materials, open_name
+from mechsim.design.schema import (
+    ComponentInstance,
+    Design,
+    DesignError,
+    OpenValue,
+    design_materials,
+    iter_open_values,
+    open_name,
+)
 from mechsim.library.plugin import SIGNAL_CATEGORIES
 from mechsim.library.registry import Registry
 from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter
@@ -899,7 +907,11 @@ def _unfed(view: _View, name: str, port: str) -> str:
 
 
 def _check_builder(view: _View, found: _Found) -> None:
-    """What the model builder refuses (BLD-025), but for what a line above already says."""
+    """What the model builder refuses (BLD-025), but for what a line above already says. Nothing for a design with an
+    open coordinate in a rope's end: the builder takes every other open value, and ends on that one."""
+    points = [end.point for rope in view.design.ropes for end in (rope.from_end, rope.to_end)]
+    if any(True for _ in iter_open_values(points, "ropes")):
+        return
     try:
         build(view.design, view.registry, design_materials(view.design), rigid_members=True)
     except BuildError as error:

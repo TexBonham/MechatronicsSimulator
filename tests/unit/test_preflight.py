@@ -742,6 +742,13 @@ def test_a_reference_left_open_gives_no_line(tmp_path: Path) -> None:
 
 
 @pytest.mark.req("DES-058")
+@pytest.mark.parametrize("end", ["from", "to"])
+def test_an_open_coordinate_of_a_ropes_end_gives_no_line(tmp_path: Path, end: str) -> None:
+    held, told = _lines_of_open_fields(_data("rope_pendulum"), tmp_path, [("ropes", 0, end, "point", 0)])
+    assert (held, told) == ({f"ropes.{end}.point"}, {})
+
+
+@pytest.mark.req("DES-058")
 @pytest.mark.long_run
 @pytest.mark.parametrize("name", list(BASES))
 def test_no_field_left_open_gives_a_line(tmp_path: Path, name: str) -> None:
