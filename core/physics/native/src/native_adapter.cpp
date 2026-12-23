@@ -615,6 +615,9 @@ void parse_bodies(const json::Value& doc, eng::MultibodyModel& model) {
                 body.joint.upper = Eigen::VectorXd::Constant(1, upper[k].number("joint upper"));
             }
         }
+        if (j.has("backlash")) {
+            body.joint.backlash = vecx(j.at("backlash"), "joint backlash");
+        }
         if (b.has("drag")) {
             body.drag = parse_drag(b.at("drag"), body.name);
         }
@@ -1654,7 +1657,14 @@ void NativeAdapter::step() {
         if (drive.enabled) {
             const Eigen::Index q = provider.position_offset(index_of(drive.joint));
             const Eigen::Index v = provider.velocity_offset(index_of(drive.joint));
-            torque.torque = drive.stiffness * (drive.rest - e.state.q[q]) - drive.damping * e.state.v[v];
+            const double backlash = provider.joint_backlash(index_of(drive.joint), 0);
+            if (backlash > 0.0) {
+                torque.torque =
+                    eng::drive_force(drive.rest - e.state.q[q], e.state.v[v], drive.stiffness, drive.damping, backlash)
+                        .force;
+            } else {
+                torque.torque = drive.stiffness * (drive.rest - e.state.q[q]) - drive.damping * e.state.v[v];
+            }
         }
         o.joint_drive_torques.push_back(torque);
     }

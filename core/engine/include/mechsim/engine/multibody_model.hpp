@@ -45,6 +45,9 @@ struct Joint {
     // an implicit damping friction / max(|v_start|, friction_slip_threshold) frozen at the step's start rate, so a
     // load L below it creeps at friction_slip_threshold L / friction.
     Eigen::VectorXd friction;   // finite, >= 0; N or N m
+    // Backlash per velocity DOF (ENG-015), Revolute, Prismatic, Planar; empty is none: the total free play, in the
+    // DOF's own coordinate, between the side that drives or holds the joint and the body (joint_backlash.hpp).
+    Eigen::VectorXd backlash;  // finite, >= 0; m or rad
 };
 
 struct Body {

@@ -67,10 +67,22 @@ def test_eng_014() -> None:
 
 
 @pytest.mark.req("ENG-015")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_eng_015() -> None:
     """The engine shall apply joint backlash from a per-joint parameter."""
-    raise NotImplementedError
+    # 2 kg on a vertical prismatic joint held by a drive (rest 0, K = 1e4 N/m, critical damping) through b = 2 mm: the
+    # drive carries m g on one flank, q = -(b / 2 + m g / K), an exact fixed point of the step; after 1 s the transient
+    # is below (1 + omega t) e^(-omega t) = 1e-29, omega = 70.7 1/s, so 1e-9 relative leaves round-off.
+    stiffness = 1e4
+    for backlash in (2e-3, 0.0):
+        body = _slider((0.0, 0.0, 1.0), 2.0)
+        body.joint.backlash = [backlash]
+        provider = _single(body)
+        provider.set_joint_drive(0, 0, 0.0, stiffness, 2.0 * math.sqrt(2.0 * stiffness))
+        state = eng.State([0.0], [0.0])
+        integrator = eng.SemiImplicitEuler()
+        for _ in range(1000):
+            provider.step(integrator, state)
+        assert state.q[0] == pytest.approx(-(0.5 * backlash + 2.0 * 9.81 / stiffness), rel=1e-9)
 
 
 def _sphere(radius: float, position: tuple[float, float, float], body: int = -1) -> Any:
