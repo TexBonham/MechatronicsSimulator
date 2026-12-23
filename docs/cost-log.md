@@ -43,3 +43,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-23 | Joint backlash and coordinator commits: invariant audit | invariant-auditor (Sonnet) | 109K | 15 calls; 7 findings, all marks, tests and wording |
 | 2026-12-23 | Review: joint backlash and coordinator commits | general-purpose (Fable) | 254K | 51 calls; damper wrong on both tiers, transmission backlash on the tier confirmed; `m7-b1-fix.md` |
 | 2026-12-23 | Audit and review fixes on landing 6 (marks, BLD-047, suite command) | inline | ~70K | 82f4d0e, db7cef6 and the commit after it |
+| 2026-12-23 | M7-B1 fix round (one law on both tiers, refusals) | module-writer | 340K | 59 calls on resume; d83d933; corrects the review's reference |
