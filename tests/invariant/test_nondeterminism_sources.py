@@ -60,8 +60,9 @@ CPP = re.compile(
 ALLOWED = {
     ("mechsim/cli.py", "secrets.token_urlsafe"): "the served process's access token",
     ("mechsim/facade/server.py", "uuid.uuid4"): "a protocol message's id",
-    ("mechsim/facade/server.py", "asyncio.to_thread"): "a whole run or request on one worker thread beside the socket "
-    "loop, one at a time under the server's lock; nothing inside a run is threaded",
+    ("mechsim/facade/server.py", "asyncio.to_thread"): "a run on a worker thread beside the socket loop, one run at a "
+    "time (`_run_lock`); a request, one at a time too (`_facade_lock`), may be answered beside it, and no other thread "
+    "is started by the code scanned here",
     ("mechsim/testing/core_wiring.py", "time.monotonic"): "how long to wait for the firmware build's lock",
     ("core/controller/renode/src/renode_controller_runtime.cpp", "steady_clock"): "time limits on Renode's replies, "
     "whose expiry ends the run as an error; virtual time comes from the kernel",
