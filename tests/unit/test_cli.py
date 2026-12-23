@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -275,6 +276,134 @@ def test_suite_with_no_cases_is_an_error(tmp_path: Path) -> None:
     (tmp_path / "empty").mkdir()
     code, _, err = call(["suite", str(tmp_path / "empty"), "--out", str(tmp_path / "runs")], cli_services(tmp_path))
     assert (code, err) == (EXIT_ERROR, "suite empty: no test case files\n")
+
+
+SUITE_FILE = "name: demo\ndesign:\n  name: machine\n  version: 0.1.0\ncases: [M1.yaml]\nbaseline: baseline.yaml\n"
+# (files of the suite folder, the suite argument under it, the message of stderr with {path} that argument)
+BROKEN_SUITES: dict[str, tuple[dict[str, str], str, str]] = {
+    "invalid_suite_file": (
+        {"suite.yaml": "name: demo\ndesign:\n  name: machine\n  version: 0.1.0\ncases: [M1.yaml]\n"},
+        "suite.yaml",
+        "{path}: baseline: Field required\n",
+    ),
+    "missing_suite_file": (
+        {},
+        "suite.yaml",
+        "{path}: YAML parse error: [Errno 2] No such file or directory: '{path}'\n",
+    ),
+    "missing_suite_folder": (
+        {},
+        "nowhere",
+        "{path}: YAML parse error: [Errno 2] No such file or directory: '{path}'\n",
+    ),
+    "missing_case_file": (
+        {"suite.yaml": SUITE_FILE, "baseline.yaml": unrun_baseline("demo", ["M1"])},
+        "suite.yaml",
+        "{path}: cases[0]: missing test case file 'M1.yaml'\n",
+    ),
+    "no_case_files": ({"notes.yaml": "a: 1\n"}, "", "suite demo: no test case files\n"),
+}
+
+
+@pytest.mark.req("TST-027", "TST-032")
+@pytest.mark.parametrize("name", list(BROKEN_SUITES))
+def test_a_suite_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: Path, name: str) -> None:
+    """The file's own error on stderr, exit code 2 and the same output with the flag as without it, and no baseline."""
+    files, argument, message = BROKEN_SUITES[name]
+    suite = tmp_path / "demo"
+    suite.mkdir()
+    for file, text in files.items():
+        (suite / file).write_text(text, encoding="utf-8")
+    services = cli_services(tmp_path)
+    baseline = tmp_path / "next.yaml"
+    path = suite / argument
+    argv = ["suite", str(path), "--out", str(tmp_path / "runs")]
+    plain = call(argv, services)
+    assert (plain[0], plain[2]) == (EXIT_ERROR, message.format(path=path))
+    assert call([*argv, "--write-baseline", str(baseline)], services) == plain
+    assert not baseline.exists()
+
+
+@pytest.mark.req("TST-027", "TST-032")
+def test_a_case_that_does_not_load_ends_the_same_with_write_baseline(tmp_path: Path) -> None:
+    """A folder whose only case has no criterion to list: the case's error stands in the report, exit code 2, with the
+    flag as without it, and no baseline is written."""
+    suite = tmp_path / "demo"
+    case = write_case(suite, "id: M1\ncriteria: 3\n")
+    argv = ["suite", str(suite), "--out", str(tmp_path / "runs")]
+    baseline = tmp_path / "next.yaml"
+    services = cli_services(tmp_path)
+    plain = call(argv, services)
+    assert (plain[0], plain[2]) == (EXIT_ERROR, "")
+    assert f"{case}: criteria: Input should be a valid list\n" in plain[1]
+    assert call([*argv, "--write-baseline", str(baseline)], services) == plain
+    assert not baseline.exists()
+
+
+@pytest.mark.req("TST-027", "TST-032", "SCO-011")
+@pytest.mark.parametrize("broken", ["invalid", "missing", "other_version"])
+def test_an_invalid_design_is_the_cases_error_and_a_baseline_of_cases_not_run(tmp_path: Path, broken: str) -> None:
+    """A design that does not load leaves its cases not run (TST-023): the design's error in the report, exit code 2,
+    and with the flag the same output plus the baseline's line; the baseline lists each criterion as `not_run`."""
+    services = cli_services(tmp_path)
+    assert services.runner is not None
+    design = services.designs_root / "machine" / "design.yaml"
+    message = f"design.name: no design file {design}"
+    if broken == "invalid":
+        design.write_text("name: machine\nbogus: 1\n", encoding="utf-8")
+        message = f"design: the design does not load: {design}: "
+    elif broken == "missing":
+        design.unlink()
+    else:
+        design.write_text(design.read_text(encoding="utf-8").replace("version: 0.1.0", "version: 0.2.0"), "utf-8")
+        message = "design.version: case was written against 0.1.0, design is 0.2.0"
+    suite = tmp_path / "demo"
+    case = write_case(suite, MACHINE_CASE)
+    baseline = tmp_path / "next.yaml"
+    argv = ["suite", str(suite), "--out", str(tmp_path / "runs")]
+    code, out, err = call(argv, services)
+    assert (code, err) == (EXIT_ERROR, "")
+    assert f"{case}: {message}" in out
+    assert call([*argv, "--write-baseline", str(baseline)], services) == (code, f"{out}baseline: {baseline}\n", err)
+    assert "status: not_run\n" in baseline.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("TST-027", "TST-032")
+def test_a_run_that_errors_ends_the_same_with_write_baseline(tmp_path: Path) -> None:
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    baseline = tmp_path / "next.yaml"
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    services = cli_services(tmp_path, error_tick=3)
+    code, out, err = call(argv, services)
+    assert (code, err) == (EXIT_ERROR, "")
+    written = call([*argv, "--write-baseline", str(baseline)], services)
+    assert written == (code, f"{out}baseline: {baseline}\n", err)
+    assert "status: error\n" in baseline.read_text(encoding="utf-8")
+
+
+@pytest.mark.req("TST-027", "TST-032")
+def test_a_summary_that_makes_no_baseline_says_so(tmp_path: Path) -> None:
+    """Two case files of one id pass on their own and cannot share a baseline (its entries are per case id): the
+    suite's report stands, the reason is on stderr with exit code 2 and no baseline is written. So for a run without
+    an archive, which has no identity for a baseline."""
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    write_case(suite, MACHINE_CASE, "M1_again.yaml")
+    baseline = tmp_path / "next.yaml"
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    services = cli_services(tmp_path)
+    code, out, err = call(argv, services)
+    assert (code, err) == (EXIT_PASS, "")
+    argv += ["--write-baseline", str(baseline)]
+    refused = "--write-baseline: suite demo: entries[1]: duplicate entry M1/final_angle\n"
+    assert call(argv, services) == (EXIT_ERROR, out, refused)
+    (suite / "M1_again.yaml").unlink()
+    assert services.runner is not None
+    unarchived = replace(services, runner=replace(services.runner, archiver=None))
+    code, _, err = call(argv, unarchived)
+    assert (code, err) == (EXIT_ERROR, "--write-baseline: M1: a baseline needs the run's archive identity\n")
+    assert not baseline.exists()
 
 
 # ===== replay ==========================================================

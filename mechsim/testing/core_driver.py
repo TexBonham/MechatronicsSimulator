@@ -115,7 +115,6 @@ from mechsim.testing.core_wiring import (
     RunnerParty,
     RunnerState,
     WiringError,
-    brake_payload_lines,
     controller_party,
     emulated_refusals,
     event_axes,
@@ -772,9 +771,10 @@ class CoreDriver:
                 kernel.set_end_triggers(core.EndTriggers(None, "", PARTY))
         self.labels = {}
         if signals:
-            self._register_signals(kernel, config, model, sorted(payloads))
+            mass_changes: list[tuple[int, float]] = []
             if fixed_changes:
-                self.approximations = (*self.approximations, *self._brake_lines(model, config))
+                mass_changes = self._mass_changes()
+            self._register_signals(kernel, config, model, sorted(payloads), mass_changes)
         stop = end.max_tick
         if end.at_tick is not None:
             stop = min(stop, end.at_tick)
@@ -1004,16 +1004,13 @@ class CoreDriver:
     def _payload_changes(self) -> bool:
         return any(fault.kind == "payload_change" for fault in self._physics_faults)
 
-    def _brake_lines(self, model: PhysicsModel, config: RunConfig) -> tuple[str, ...]:
-        """The brakes whose build-time inverse inertia misses the fixed payload's mass changes (TST-052)."""
-        if self._build is None or self._payload is None:
-            return ()
-        changes = [
-            (float(Fraction(fault.start_tick) / config.base_rate), float(dict(fault.parameters)["mass"]))
+    def _mass_changes(self) -> list[tuple[int, float]]:
+        """(base tick, mass kg) of each payload change, as `_schedule_physics` gives them to the engine (TST-052)."""
+        return [
+            (fault.start_tick, float(dict(fault.parameters)["mass"]))
             for fault in self._physics_faults
             if fault.kind == "payload_change"
         ]
-        return brake_payload_lines(self._build.wiring.instances, model, self._payload[0], changes)
 
     def _schedule_physics(self, physics: Any, model: PhysicsModel) -> None:
         """Slip on the transmission named by its instance, payload changes on the payload carried by the target body
@@ -1045,7 +1042,15 @@ class CoreDriver:
         if self._payload is not None and not self._payload[3]:
             physics.schedule_payload_change(body, core.SimTime(0), carrier=-1)
 
-    def _register_signals(self, kernel: Any, config: RunConfig, model: PhysicsModel, payloads: Sequence[str]) -> None:
+    def _register_signals(
+        self,
+        kernel: Any,
+        config: RunConfig,
+        model: PhysicsModel,
+        payloads: Sequence[str],
+        mass_changes: Sequence[tuple[int, float]],
+    ) -> None:
+        """`mass_changes` are the fixed case payload's, which its brakes follow (TST-052)."""
         build = self._build
         if build is None:
             raise DriverError("run before load")
@@ -1064,6 +1069,7 @@ class CoreDriver:
                 self._registry,
                 config.signals_slow_path,
                 config.controller_mode == "emulated",
+                mass_changes,
             )
             self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
             state = RunnerState(externals=externals)

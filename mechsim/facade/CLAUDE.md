@@ -22,7 +22,7 @@ runner, recorder, scoring and viewer.
 | `validate(path)` | `ValidationResult` per YAML file of a folder or the file; missing path `not_found` |
 | `run_case(case, design, sets, out_dir, dry, seed, mode, listener, subscriptions)` | Runs and suites archive the files they ran: an archiver with `for_run(designs_root, case_files)` (`RunFilesArchiver`, e.g. `RecordArchiver`) is bound to the run's designs root and the case file (a suite: its case files), FAC-013; `RunResultSummary`: run id, case id, status, archive, end reason/time, `report_text`, `error: RunErrorReport(party, t, cause, requirement_id=INV-007)`, `dry`, `notes` (the run report's notes, e.g. the integrity halt line, INT-026); never raises for a run error (FAC-014); seed/mode must equal the case's |
 | `run_id_of(case, design, sets)` | `<case id>-seed<seed>`, `-<adapter>` appended off the default adapter (case's own or `physics.adapter` in `sets`; unknown value `validation_failed` naming the field) (TST-040) |
-| `run_suite(suite, design, sets, out_dir, report_path, baseline_path)` | `SuiteResultSummary` (suite_id, text, diff entries and text, written paths, errors, runs); writes `<out>/<name>_report.txt`; `baseline_path` through `testing.baseline.write_baseline` (target checked by `baseline_target_note` before any case runs, an invalid one `validation_failed`, TST-027) |
+| `run_suite(suite, design, sets, out_dir, report_path, baseline_path)` | `SuiteResultSummary` (suite_id, text, diff entries and text, written paths, errors, runs); writes `<out>/<name>_report.txt`; `baseline_path` through `testing.baseline.write_baseline` (target checked by `baseline_target_note` before any case runs, an invalid one `validation_failed`, TST-027), none written when the suite makes none (`_next_baseline`: no line when its own errors say why, else `--write-baseline: <reason>` in `errors`) |
 | `report(suite_id)`, `diff(suite_id)` | text + Markdown; diff entries in report order (FAC-012) |
 | `replay_open(archive)` | `ReplayHandle` keyed by run id; archive reader only (FAC-008) |
 | `events`, `timeline`, `probe(run_id, kind, name)`, `geometry` | viewer results (VIE-002 to VIE-006, VIE-015) |
@@ -126,6 +126,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 143 |
-| Helpers | service.py | 463 |
-| Facade | service.py | 577 |
+| Result models | service.py | 153 |
+| Helpers | service.py | 473 |
+| Facade | service.py | 600 |

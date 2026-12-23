@@ -16,7 +16,8 @@ force); the amplifier converts with the design chip's ADC (`Chip.adc`); a
 brake registers at the actuator stage by type and acts on its `acts_on` joint. On a motor shaft joint (a revolute
 joint some transmission is driven from, ruling 23) the brake torque applies as given and its drive's inverse inertia is
 A0 = 1 / (J + m c^2), J the shaft body's axial inertia (the rotor inertia, BLD-034), m the mass of the driven joint's
-child body and every body below it (a payload fixed to the carrier included, ruling 24), c the transmission's driven
+child body and every body below it (a payload fixed to the carrier included, ruling 24, at the mass in force when a
+fault changes it, `RemassedBrake`, TST-052), c the transmission's driven
 travel per shaft radian (lead / 2 pi for a lead screw, the pulley radius for a belt): the shaft's inverse inertia at
 the reference configuration with the driven mass reflected rigidly onto it. Through a gear pair (a revolute output,
 round 8 ruling 1) A0 = 1 / (J + I / N^2), I the driven subtree's inertia about the driven joint's axis at the
@@ -38,6 +39,7 @@ the `fault:<name>` criterion ref reads them).
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import errno
 import hashlib
@@ -68,7 +70,7 @@ from mechsim.library.schema import (
     DataRegister,
     StatusRegister,
 )
-from mechsim.physics.driven import driven_inertia, driven_subtree
+from mechsim.physics.driven import driven_inertia
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
@@ -480,38 +482,90 @@ def _with_mass(model: PhysicsModel, name: str, mass: float) -> PhysicsModel:
     return model.model_copy(update={"bodies": tuple(bodies)})
 
 
-def brake_payload_lines(
-    instances: Sequence[InstanceWiring], model: PhysicsModel, payload: str, changes: Sequence[tuple[float, float]]
-) -> tuple[str, ...]:
-    """One line per brake whose inverse inertia, set at wiring, counts the fixed case payload `payload` that the
-    `changes` (time s, mass kg) bring to another mass: the brake keeps the start's value (TST-052, invariant 7). Every
-    change in time order is listed, a return to the start's mass included; one to the mass it already has is none."""
-    start = next(float(body.mass) for body in model.bodies if body.name == payload)
-    changed: list[tuple[float, float]] = []
-    held = start
-    for at, mass in sorted(changes, key=lambda change: change[0]):
-        if mass != held:
-            changed.append((at, mass))
-        held = mass
-    places, _ = joint_places(model)
-    lines: list[str] = []
-    for instance in instances:
-        if instance.type != "brake" or len(changed) == 0:
-            continue
-        kept = brake_parameters(instance, places, model).get("inverse_inertia")
-        driven = [item.driven_joint for item in model.transmissions if item.shaft_joint == instance.acts_on]
-        if kept is None or payload not in driven_subtree(model, _child_of(model, driven[0]).name).bodies:
-            continue
-        steps = []
-        for at, mass in changed:
-            now = brake_parameters(instance, places, _with_mass(model, payload, mass))["inverse_inertia"]
-            steps.append(f"{mass:.6g} kg from {at:.6g} s ({now:.6g} 1/(kg m^2))")
-        lines.append(
-            f"brake '{instance.name}': its shaft's inverse inertia stays at {kept:.6g} 1/(kg m^2), counting the fixed "
-            f"payload '{payload}' at its start mass {start:.6g} kg, while the payload changes to {', '.join(steps)}; "
-            f"the brake's holding stiffness stays sized for {start:.6g} kg (TST-052)"
-        )
-    return tuple(lines)
+def brake_mass_changes(
+    instance: InstanceWiring,
+    places: Mapping[str, JointPlace],
+    model: PhysicsModel,
+    payload: str | None,
+    changes: Sequence[tuple[int, float]],
+) -> list[tuple[int, PhysicsModel]]:
+    """(base tick, the model from there on) of each of `changes` (base tick, mass kg) to the fixed case payload's mass
+    that changes the brake's inverse inertia A0 (TST-052), in time order: none for another component, a brake without
+    an A0, a payload outside what its shaft drives, or a change to the mass the payload already has."""
+    if instance.type != "brake" or payload is None or len(changes) == 0:
+        return []
+    held = brake_parameters(instance, places, model).get("inverse_inertia")
+    if held is None:
+        return []
+    found: list[tuple[int, PhysicsModel]] = []
+    for tick, mass in sorted(changes):
+        changed = _with_mass(model, payload, mass)
+        value = brake_parameters(instance, places, changed)["inverse_inertia"]
+        if value != held:
+            found.append((tick, changed))
+        held = value
+    return found
+
+
+class RemassedBrake(core.SignalComponent):  # type: ignore[misc]
+    """A brake whose joint's inverse inertia changes with the fixed case payload's mass (TST-052): the brake wired at
+    the start mass and one brake per change. The engine takes a change in its first step at or after the change's tick,
+    and that step applies the drive the layer published one period earlier, so the new brake publishes from the layer
+    step whose next one is at or after the tick. Every brake gets every call: a brake engages, slips, sticks and rests
+    by the coil, the joint's motion and its read-back torque, never by its stiffness (SIG-020), so all hold one state
+    and a change moves the published stiffness alone."""
+
+    def __init__(self, first: Any, later: Sequence[tuple[int, Any]]) -> None:
+        super().__init__()
+        self._brakes = [first, *(brake for _, brake in later)]
+        self._ticks = [tick for tick, _ in later]
+        self._period = 0
+        self._now = first
+
+    def instance_name(self) -> str:
+        return str(self._now.instance_name())
+
+    def inputs(self) -> list[str]:
+        return list(self._now.inputs())
+
+    def outputs(self) -> list[str]:
+        return list(self._now.outputs())
+
+    def start(self, clock: Any) -> None:
+        self._period = clock.period.count()
+        for brake in self._brakes:
+            brake.start(clock)
+
+    def begin_tick(self, t: Any) -> None:
+        self._now = self._brakes[bisect.bisect_right(self._ticks, t.count() + self._period)]
+        for brake in self._brakes:
+            brake.begin_tick(t)
+
+    def set_inputs(self, values: Sequence[float]) -> None:
+        for brake in self._brakes:
+            brake.set_inputs(values)
+
+    def sample(self, state: Any) -> None:
+        for brake in self._brakes:
+            brake.sample(state)
+
+    def latch_outputs(self) -> None:
+        for brake in self._brakes:
+            brake.latch_outputs()
+
+    def output_values(self) -> list[float]:
+        return list(self._now.output_values())
+
+    def inject(self, injection: Any) -> None:
+        for brake in self._brakes:
+            brake.inject(injection)
+
+    def joint_drives(self) -> list[Any]:
+        return list(self._now.joint_drives())
+
+    def take_notes(self) -> list[str]:
+        taken = [(brake is self._now, brake.take_notes()) for brake in self._brakes]
+        return [note for now, notes in taken if now for note in notes]
 
 
 def component_parameters(
@@ -1364,13 +1418,16 @@ def signal_layer(
     registry: Registry | None = None,
     slow_path: Sequence[str] = (),
     emulated: bool = False,
+    mass_changes: Sequence[tuple[int, float]] = (),
 ) -> tuple[Any, dict[str, float], dict[str, str], int, list[tuple[str, str, int]]]:
     """Each instance runs as its type's plugin (LIB-009): the C++ built-in `plugin.cpp` names, or the Python class
     of `plugin.python` when the type has no built-in or the run's `slow_path` names it; the Python class is called
     as `cls(instance, params)` with the parameters the built-in would get, or the part's SI values for a type with no
     built-in. The fifth value lists (instance, type, calls into Python per layer step) of every slow-path
     instance. `registry` is the run's catalog
-    (default the shipped one). A brake that cannot be carried (on a transmission's driven joint, whose one drive is
+    (default the shipped one). `mass_changes` (base tick, mass kg) are the fixed case payload's: a brake whose shaft
+    drives it follows them as a `RemassedBrake` (TST-052), a Python component and so in the fifth value; without one
+    it is the built-in alone. A brake that cannot be carried (on a transmission's driven joint, whose one drive is
     the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
     ruling 29)."""
     if registry is None:
@@ -1469,18 +1526,23 @@ def signal_layer(
             by_instance.setdefault(str(target), []).append(fault)
     specs, labels = _message_specs(build)
     slow: list[tuple[str, str, int]] = []
+
+    def parameters(of: PhysicsModel) -> Callable[[InstanceWiring], dict[str, Any]]:
+        return lambda item: component_parameters(item, places, of, payloads, chip, case_payload, registry)
+
     for instance in wiring.instances:
         if instance.type == OPERATOR_LINK_TYPE:
             layer.add_operator_link(core.make_operator_link(instance.name, specs, int(instance.parameters["baud"])))
             continue
         if instance.category not in STAGES:
             continue
-        component = _component(
-            instance,
-            registry,
-            slow_path,
-            lambda item: component_parameters(item, places, model, payloads, chip, case_payload, registry),
-        )
+        component = _component(instance, registry, slow_path, parameters(model))
+        later = [
+            (tick, _component(instance, registry, slow_path, parameters(changed)))
+            for tick, changed in brake_mass_changes(instance, places, model, case_payload, mass_changes)
+        ]
+        if len(later) > 0:
+            component = SlowPathMark(RemassedBrake(_unmarked(component), [(at, _unmarked(item)) for at, item in later]))
         if isinstance(component, SlowPathMark):
             slow.append((instance.name, instance.type, python_calls(type(component.component), core.SignalComponent)))
             component = component.component
@@ -1527,6 +1589,12 @@ class SlowPathMark:
     """A component built from its Python class (the slow path)."""
 
     component: Any
+
+
+def _unmarked(component: Any) -> Any:
+    if isinstance(component, SlowPathMark):
+        return component.component
+    return component
 
 
 def _component(
