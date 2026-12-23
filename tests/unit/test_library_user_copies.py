@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, get_args
@@ -16,7 +16,7 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.design.schema import ACTS_ON_TYPES, SENSES_FIELDS, SENSES_REQUIRED, SENSES_TARGETS, Design
-from mechsim.library.registry import Registry, default_registry, load_registry
+from mechsim.library.registry import BUILT_INS, Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR, Category
 from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.driver import BuildResult, RecordView
@@ -266,11 +266,15 @@ def trials() -> list[tuple[Scene, tuple[str, ...]]]:
     return found
 
 
-def copies(folder: Path) -> Iterator[tuple[str, str]]:
-    """Each trial's copies as (type, "" or why the copy did not run as the type it copies)."""
+def copies(folder: Path, only: Collection[str] | None = None) -> Iterator[tuple[str, str]]:
+    """Each trial's copies as (type, "" or why the copy did not run as the type it copies), of the types `only` where
+    given."""
     for number, (scene, kinds) in enumerate(trials()):
+        tried = [kind for kind in kinds if only is None or kind in only]
+        if len(tried) == 0:
+            continue
         shipped = outcome(scene, default_registry(), folder / str(number) / "shipped")
-        for kind in kinds:
+        for kind in tried:
             place = folder / str(number) / kind
             registry, changed = copied(kind, scene, place / "catalog")
             why = ""
@@ -289,19 +293,9 @@ def copies(folder: Path) -> Iterator[tuple[str, str]]:
 #   encoders only when an instance sets `reversed`.
 # - "transmission": `mechsim/builder/physics.py` (`TRANSMISSION_TYPES`) and the neutral model's three transmission
 #   types (`mechsim/physics/neutral.py`).
-# - "signal layer": `component_parameters` in `mechsim/testing/core_wiring.py` makes a C++ built-in's parameters by the
-#   type's name.
-# - "parameters": the same function takes a load cell of another name for an encoder.
-# - "catalog": the type is known by its category, but its parts are read from the shipped catalog and not the run's:
-#   bearings in `mechsim/integrity/inputs.py`, the rope's end fitting in `mechsim/testing/core_driver.py`
-#   (`_fitting`), fastener grades in `mechsim/integrity/checks/fastener.py` and `tier1.py`, those also by the type's
-#   name (`FASTENER_GRADE_TYPE`, `mechsim/library/registry.py`).
 REASONS = {
     "design": "the design does not load",
     "transmission": "has no neutral transmission model",
-    "signal layer": "has no signal-layer model",
-    "parameters": "component type 'load_cell' has no parameter 'coordinate'",
-    "catalog": " in the catalog",
 }
 REFUSED: dict[str, set[str]] = {
     "design": {
@@ -314,17 +308,25 @@ REFUSED: dict[str, set[str]] = {
         "serial_imu",
     },
     "transmission": {"belt_pulley", "gear_pair", "lead_screw"},
-    "signal layer": {
-        "estop_relay",
-        "load_cell_amplifier",
-        "power_supply",
-        "step_dir_driver",
-        "stepper_behavioral",
-        "uart_link",
-        "watchdog",
-    },
-    "parameters": {"load_cell"},
-    "catalog": {"bearing", "fastener_grade", "rope"},
+}
+RAN = {
+    "bearing",
+    "end_effector",
+    "estop_relay",
+    "fastener_grade",
+    "flexible_beam",
+    "hook",
+    "incremental_encoder",
+    "linear_encoder",
+    "load_cell",
+    "load_cell_amplifier",
+    "payload",
+    "power_supply",
+    "rope",
+    "step_dir_driver",
+    "stepper_behavioral",
+    "uart_link",
+    "watchdog",
 }
 
 
@@ -361,8 +363,8 @@ def test_every_shipped_type_and_every_field_tied_to_a_types_name_is_tried() -> N
 
 @pytest.mark.req("LIB-008")
 def test_a_users_copy_is_refused_for_exactly_the_types_known_by_name(tmp_path: Path) -> None:
-    """The others run as the type they copy: `flexible_beam`, the two encoders unless `reversed` is set, and
-    `end_effector`, `hook` and `payload`, of which a run reads nothing."""
+    """The others run as the type they copy, the two encoders unless `reversed` is set and the load cell where it senses
+    a joint; of `end_effector`, `hook` and `payload` a run reads nothing."""
     refused: dict[str, set[str]] = {name: set() for name in REASONS}
     ran: set[str] = set()
     for kind, why in copies(tmp_path):
@@ -371,7 +373,24 @@ def test_a_users_copy_is_refused_for_exactly_the_types_known_by_name(tmp_path: P
         else:
             refused.setdefault(reason(why), set()).add(kind)
     assert refused == REFUSED
-    assert ran == {"end_effector", "flexible_beam", "hook", "incremental_encoder", "linear_encoder", "payload"}
+    assert ran == RAN
+
+
+@pytest.mark.req("LIB-008")
+def test_a_copy_the_designs_tables_know_runs_in_the_signal_layer_as_the_type_it_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What stops the copies refused by "design" is the design's own tables alone: told the user's name there, each
+    runs, its model found by the C++ built-in it declares."""
+    for table in (SENSES_TARGETS, SENSES_FIELDS, SENSES_REQUIRED):
+        for kind in REFUSED["design"] & set(table):
+            monkeypatch.setitem(table, f"{USER}{kind}", table[kind])  # type: ignore[arg-type]
+    monkeypatch.setattr(
+        "mechsim.design.schema.ACTS_ON_TYPES", (*ACTS_ON_TYPES, *(f"{USER}{kind}" for kind in ACTS_ON_TYPES))
+    )
+    tried = list(copies(tmp_path, REFUSED["design"]))
+    assert {kind for kind, _ in tried} == REFUSED["design"]
+    assert [(kind, why) for kind, why in tried if why != ""] == []
 
 
 @pytest.mark.req("LIB-008")
@@ -388,24 +407,16 @@ def test_lib_008(tmp_path: Path) -> None:
 # ===== Where the code names a type ==========================================
 
 # Every module of `mechsim/` that names a shipped type in a string, and the types it names. A name that is also a
-# category (`bearing`, `end_effector`, `payload`, `rope`) is left out: the code means the category. The slow path's
-# three names label its own error messages.
+# category (`bearing`, `end_effector`, `payload`, `rope`) is left out: the code means the category. The registry names
+# the C++ built-ins, whose names are those of the shipped types on them; the slow path's three names label its own error
+# messages. What compares a type with one is `tests/invariant/test_known_by_built_in.py`.
 PLACES: dict[str, set[str]] = {
     "builder/physics.py": REFUSED["transmission"],
-    "builder/wiring.py": {"uart_link"},
     "design/schema.py": REFUSED["design"],
-    "library/registry.py": {"fastener_grade"},
+    "library/registry.py": set(BUILT_INS),
     "library/slow_path/sensors.py": {"incremental_encoder", "limit_switch", "load_cell"},
     "physics/neutral.py": REFUSED["transmission"],
-    "testing/core_wiring.py": {
-        *REFUSED["transmission"],
-        *REFUSED["signal layer"],
-        "brake",
-        "limit_switch",
-        "load_cell",
-        "serial_imu",
-    },
-    "testing/runner.py": {"step_dir_driver", "stepper_behavioral"},
+    "testing/core_wiring.py": REFUSED["transmission"],
 }
 
 

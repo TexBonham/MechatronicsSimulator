@@ -7,17 +7,17 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 
 | File | Holds |
 |---|---|
-| `schema.py` | pydantic models, `load_catalog_file`, `--write-schema` |
+| `schema.py` | pydantic models, `load_catalog_file(path, types=None)` (`types`: those other files state, LIB-007; its steps `read_catalog`, `stated_types`, `catalog_file`), `--write-schema` |
 | `catalog/*.yaml` | One file per type: `types:` plus `parts:`; hook validates against `component.json` |
 | `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, every type); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
 | `slow_path/` | `SlowPathComponent` (Python base: names, faults, clock, `SignalRng` from the clock seed, notes) and the counterparts `LimitSwitch`, `IncrementalEncoder` (also `linear_encoder`), `LoadCell` (`cls(instance, params)` with `make_signal_component`'s keys; operation order in `sig.md`, SIG-030); needs the built extension |
-| `registry.py` | `Registry` (types and parts merged from every catalog file), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `default_registry()`; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>`, unknown raises) |
+| `registry.py` | `Registry` (types and parts merged from every catalog file; `joined(files)` reads all types before any part, `without(path)`), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `check_catalog_file(path, registry)` (`validate`), `default_registry()` (only the default of an entry point given no registry: pass the run's); `BUILT_INS`: per C++ signal-layer built-in the category, parameters (`needs`, `takes`, `optional`, with dimensions) and pins it reads of a type (LIB-008), checked at load by `built_in_problem(kind)` and `tier_problem(kind, part)`; the built-ins' names (`STEPPER`, `BRAKE`, ...) are its constants; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>` of a type of category `fastener`, unknown raises) |
 
 ## Model
 
 | Class | Key points |
 |---|---|
-| `CatalogFile` | `types` (min 1), `parts` (may be empty); parts resolve against types in the same file |
+| `CatalogFile` | `types`, `parts` (either may be empty, not both); parts resolve against the file's types and the validation context's `types` (LIB-007) |
 | `ComponentType` | name, semver version, category (adds `front_end`, LIB-026), parameters, tiers, mechanical, electrical, ratings, thermal, failure_modes, optional `serial` (`SerialFacet.outputs`: name, pint dimension; LIB-036), plugin |
 | `QuantityParameter` | `dimension` (pint string, plus `[angle]`: `[angle]`, `[angle] / [time]`, `[length] / [angle]`; `dimensionless` is a ratio only, INV-003), optional default/minimum/maximum as unit strings, stored SI; `minimum_exclusive` (default false) makes the minimum strict; `sweepable` default true |
 | `FlagParameter` | `kind: flag`, bool default |

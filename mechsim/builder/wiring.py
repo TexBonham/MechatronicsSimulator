@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from mechsim.builder.physics import Collector
@@ -34,16 +34,24 @@ from mechsim.design.schema import (
     Rail,
     open_name,
 )
-from mechsim.library.registry import Registry, RegistryError
+from mechsim.library.registry import UART_LINK, Registry, RegistryError
 from mechsim.library.schema import QuantityParameter
 from mechsim.units import dimensions_equal
 
-OPERATOR_LINK_TYPE = "uart_link"
 HEARTBEAT_PORT = "heartbeat"
 GATE_CATEGORY = "safety"
 
 
 # ===== Instances ========================================================
+
+
+def core_type(instance: InstanceWiring) -> str:
+    """Which C++ built-in an instance is (LIB-008): its type's `plugin.cpp`. The one place the wiring, the driver and
+    the runner ask it; a type's own name is the user's and is compared with nothing. The name answers only for a type
+    with no built-in, and for an instance made without a catalog."""
+    if instance.core_type is not None:
+        return instance.core_type
+    return instance.type
 
 
 def _instance(
@@ -274,27 +282,22 @@ def _rail(
 
 
 def _operator_links(
-    design: Design, registry: Registry, assignments: list[PinAssignment], collector: Collector
+    instances: Sequence[InstanceWiring], assignments: list[PinAssignment], collector: Collector
 ) -> list[OperatorLink]:
     by_port = {(assignment.instance, assignment.port): assignment for assignment in assignments}
     links: list[OperatorLink] = []
-    for component in design.components:
-        if component.type != OPERATOR_LINK_TYPE:
+    for instance in instances:
+        if core_type(instance) != UART_LINK:
             continue
-        tx = by_port.get((component.name, "uart_tx"))
-        rx = by_port.get((component.name, "uart_rx"))
+        tx = by_port.get((instance.name, "uart_tx"))
+        rx = by_port.get((instance.name, "uart_rx"))
         if tx is None or rx is None:
-            collector.failures.append(f"operator link '{component.name}': needs both uart_tx and uart_rx bound")
-            continue
-        try:
-            baud = registry.resolve_part(component.part).values["baud"]
-        except RegistryError as error:
-            collector.failures.append(f"operator link '{component.name}': {error}")
+            collector.failures.append(f"operator link '{instance.name}': needs both uart_tx and uart_rx bound")
             continue
         links.append(
             OperatorLink(
-                instance=component.name,
-                baud=float(baud),
+                instance=instance.name,
+                baud=float(instance.parameters["baud"]),
                 tx_signal=tx.signal,
                 tx_pin=tx.pin,
                 rx_signal=rx.signal,
@@ -432,7 +435,7 @@ def build_wiring(
     assignments = _bindings(design, collector)
     if len(assignments) > 0 and design.firmware is None:
         collector.failures.append("pin bindings need a firmware section naming the chip")
-    links = _operator_links(design, registry, assignments, collector)
+    links = _operator_links(instances, assignments, collector)
     chip = _chip(design, chips, assignments, collector)
     table = WiringTable(
         instances=tuple(instances),

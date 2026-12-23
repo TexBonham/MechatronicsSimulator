@@ -37,7 +37,7 @@ from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
-from mechsim.integrity.rules.service import rules_for_build
+from mechsim.integrity.rules.service import RulesReport, rules_for_build
 from mechsim.integrity.service import IntegrityService
 from mechsim.integrity.table import window_note
 from mechsim.integrity.tier1 import (
@@ -49,7 +49,7 @@ from mechsim.integrity.tier1 import (
     first_springs,
     trace_notes,
 )
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import UART_LINK, Registry, default_registry
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.native.prepare import prepare_model as prepare_native_model
 from mechsim.physics.native.translate import (
@@ -111,12 +111,12 @@ from mechsim.record.tick import (
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
 from mechsim.testing.core_wiring import (
-    OPERATOR_LINK_TYPE,
     WIRED_FAULTS,
     RunnerParty,
     RunnerState,
     WiringError,
     controller_party,
+    core_type,
     emulated_refusals,
     event_axes,
     operator_message,
@@ -509,11 +509,14 @@ class CoreDriver:
         the run configuration's `physics.adapter`, set by `configure`. The design's `integrity.yaml` (tier 1 party,
         INT-023; tier 2 rope snap, INT-031) is read beside the design file the run loaded, wherever it lives
         (`integrity.tier1.design_folder`); `designs_root` serves only a design not loaded from a file; `tier1` replaces
-        that lookup (a `Tier1Service` with its own configuration)."""
+        that lookup (a `Tier1Service` with its own configuration). `registry` is the run's catalog, default the shipped
+        one."""
         self._subscribers = tuple(subscribers)
-        self._registry = registry
+        if registry is None:
+            registry = default_registry()
+        self._registry: Registry = registry
         self.slow_path: list[tuple[str, str, int]] = []
-        self._tier1: Tier1Service = Tier1Service(designs_root)
+        self._tier1: Tier1Service = Tier1Service(designs_root, registry=registry)
         if tier1 is not None:
             self._tier1 = tier1
         self._case: Case | None = None
@@ -613,7 +616,7 @@ class CoreDriver:
 
     def schedule_command(self, command: ScheduledCommand) -> None:
         build = self._build
-        if build is None or not any(i.type == OPERATOR_LINK_TYPE for i in build.wiring.instances):
+        if build is None or not any(core_type(i) == UART_LINK for i in build.wiring.instances):
             raise DriverError(f"command '{command.message}': this build has no operator link")
         self._commands.append(command)
 
@@ -705,11 +708,10 @@ class CoreDriver:
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
         if self._build is not None:
-            registry = self._registry or default_registry()
             self.approximations = (
                 *self.approximations,
-                *unused_value_lines(self._build.design, registry),
-                *component_mass_lines(self._build.design, registry),
+                *unused_value_lines(self._build.design, self._registry),
+                *component_mass_lines(self._build.design, self._registry),
             )
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
@@ -826,7 +828,7 @@ class CoreDriver:
             recorder.write_block(block)
         self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
-            stated = stated_ratios(self._build, default_registry())
+            stated = stated_ratios(self._build, self._registry)
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
             self.approximations = (*self.approximations, *lines)
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
@@ -977,7 +979,7 @@ class CoreDriver:
         for entry in self._build.design.ropes:
             if entry.name == rope:
                 part = str(entry.part)
-                value = default_registry().part(part).values["end_fitting_mass"]
+                value = self._registry.part(part).values.get("end_fitting_mass")
                 if not isinstance(value, float):
                     raise DriverError(f"rope '{rope}': part '{part}' states no end_fitting_mass")
                 line = (
@@ -1381,18 +1383,20 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
     """The runner's real services: a fresh `CoreDriver` per run, the builder, the record archiver, and integrity
     over the recording when the design has an `integrity.yaml` beside its design file (INT-022), and its build-time
     design rules before the run (INT-038). `registry` (default the shipped catalog) is the run's: overrides are checked
-    and the design is built against it (LIB-016). The driver, integrity and the rules read the run's own design folder;
-    `designs_root` is where the runner finds a case's design by name, and the archiver's root until a run names its
-    files (`RecordArchiver.for_run`, FAC-013)."""
+    and the design is built against it (LIB-016), and the integrity checks and rules look their parts up in it. The
+    driver, integrity and the rules read the run's own design folder; `designs_root` is where the runner finds a case's
+    design by name, and the archiver's root until a run names its files (`RecordArchiver.for_run`, FAC-013)."""
     builder: Builder = core_builder
+    rules: Callable[[Any, Path], RulesReport | None] = rules_for_build
     if registry is not None:
         builder = partial(core_builder, registry=registry)
+        rules = partial(rules_for_build, registry=registry)
     return Services(
         driver=partial(CoreDriver, designs_root=designs_root, registry=registry),
         builder=builder,
         registry=registry,
         archiver=RecordArchiver(designs_root),
         designs_root=designs_root,
-        integrity=IntegrityService(designs_root),
-        rules=rules_for_build,
+        integrity=IntegrityService(designs_root, registry=registry),
+        rules=rules,
     )

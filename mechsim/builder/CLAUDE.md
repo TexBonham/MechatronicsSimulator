@@ -12,7 +12,7 @@ to source_hash, zeros when unset; `rigid_members` builds flexible bodies rigid, 
 |---|---|
 | `design`, `module_instances` | the Design; instances in KER-009 tick order (`build.module_order`, D1 seeding) |
 | `physics` | neutral `PhysicsModel`; None for a draft with open physics (run step stays the 1 ms default) |
-| `wiring` | instances (parameters, emits, consumes, mounts, rails, `senses` `Sensing(joint, payload, joint_reaction, body, position, actuate_above, reversed)`, `acts_on` joint, `torque_speed` ((rad/s, N m), ...) from the part curve; BLD-035), `core_type` (the type's `plugin.cpp`), `length_parameters` (quantity parameters of dimension [length]), bindings (pin, mode, channel), rails, gating, operator_links, `buses` (`BusWiring` name, kind, index, peripheral, clock Hz, pins (pin, bus mode; SPI chip selects as `spi_cs`), devices (component, address or chip-select index)) and `frame_devices` (`FrameWiring` component, channel, clock_pin, data_pin, data_rate Hz), from the design's `buses` and `frame_devices` (SIG-040) |
+| `wiring` | instances (parameters, emits, consumes, mounts, rails, `senses` `Sensing(joint, payload, joint_reaction, body, position, actuate_above, reversed)`, `acts_on` joint, `torque_speed` ((rad/s, N m), ...) from the part curve; BLD-035), `core_type` (the type's `plugin.cpp`; ask it by `wiring.core_type(instance)`, never compare `type` with a name: LIB-008, `tests/invariant/test_known_by_built_in.py`), `length_parameters` (quantity parameters of dimension [length]), bindings (pin, mode, channel), rails, gating, operator_links, `buses` (`BusWiring` name, kind, index, peripheral, clock Hz, pins (pin, bus mode; SPI chip selects as `spi_cs`), devices (component, address or chip-select index)) and `frame_devices` (`FrameWiring` component, channel, clock_pin, data_pin, data_rate Hz), from the design's `buses` and `frame_devices` (SIG-040) |
 | `chip` | name, placeholder, bindings, `channels_header` (`channels.h`: `MECHSIM_CH_<SIGNAL>` per binding, then `wiring.serial_macros` per bus device `MECHSIM_CH_<COMPONENT>_BUS` and `_ADDRESS` (I2C, hex) or `_CHIP_SELECT` (SPI), per frame device `_FRAME`; a macro two bindings share fails the build, BLD-043) |
 | `members`, `lumped` | structural members (BLD-008: the field brief R records; each with `mounts`, the fixed joints on it); `LumpedRecord` (spans, masses, E I / l of the calibrated section, `calibrated`, recorded calibration, `stiffness_scale`, `mass_scale`) |
 | `pending`, `notes` | open-value paths (sorted); non-fatal notes |
@@ -103,8 +103,8 @@ Clamped-clamped calibration layout; loops through flexible bodies, and limits, f
 | Transmissions and signals | physics.py | 930 |
 | Physics model | physics.py | 1143 |
 | Structural damping | structure.py | 162 |
-| Instances | wiring.py | 46 |
-| Pin bindings | wiring.py | 148 |
-| Rails | wiring.py | 195 |
-| Operator link and chip | wiring.py | 273 |
-| Wiring table | wiring.py | 407 |
+| Instances | wiring.py | 45 |
+| Pin bindings | wiring.py | 156 |
+| Rails | wiring.py | 203 |
+| Operator link and chip | wiring.py | 281 |
+| Wiring table | wiring.py | 410 |

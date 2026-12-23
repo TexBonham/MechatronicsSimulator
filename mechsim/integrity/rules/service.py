@@ -10,8 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mechsim.integrity.config import FILE_NAME, IntegrityConfig, load_config
+from mechsim.integrity.config import FILE_NAME, IntegrityConfig
 from mechsim.integrity.rules.plugin import NOT_JUDGED, RuleRow, rule_inputs
+from mechsim.integrity.tier1 import run_config
+from mechsim.library.registry import Registry
 
 if TYPE_CHECKING:
     from mechsim.builder.result import BuildResult
@@ -97,10 +99,11 @@ def evaluate_rules(config: IntegrityConfig, build: BuildResult) -> RulesReport |
     return RulesReport(tuple(results))
 
 
-def rules_for_build(build: BuildResult, designs_root: Path) -> RulesReport | None:
+def rules_for_build(build: BuildResult, designs_root: Path, registry: Registry | None = None) -> RulesReport | None:
     """The runner's hook (`Services.rules`): the rules of `<designs_root>/<design name>/integrity.yaml` over the build;
-    None without the file or without `rules:`. The designs root is the run's (`--design` moves it)."""
+    None without the file or without `rules:`. The designs root is the run's (`--design` moves it), as is `registry`,
+    the catalog the file's fastener grades are looked up in (default the shipped one)."""
     path = designs_root / build.design.name / FILE_NAME
     if not path.is_file():
         return None
-    return evaluate_rules(load_config(path), build)
+    return evaluate_rules(run_config(path, registry), build)

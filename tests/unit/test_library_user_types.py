@@ -71,7 +71,8 @@ def test_a_new_type_of_each_signal_layer_category_runs(user_package: Path, categ
     """The kinds of new type the row holds for: a signal-layer type, of any of the six categories, whose Python plugin
     works on its part's values and its input ports. It does not hold for one that needs more than those: a sensor is
     not told which joint it senses and may not take a switch position, `reversed`, a body or a payload; nothing of
-    another name than `brake` may act on a joint; an actuator's torque reaches a joint only from `stepper_behavioral`.
+    another name than `brake` may act on a joint; an actuator's torque reaches a joint only through the C++ built-in
+    `stepper_behavioral`.
     Outside the signal layer it holds for a structural part (`flexible_beam`'s copy) and for a tool or payload, of
     which a run reads nothing, and not for a transmission, a bearing, a rope or a fastener grade
     (`test_library_user_copies.py`)."""

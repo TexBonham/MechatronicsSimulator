@@ -16,8 +16,8 @@ from mechsim.integrity.config import load_config
 from mechsim.integrity.fea_import import FeaImportError, load_result
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport, rules_for_build
-from mechsim.library.registry import default_registry
-from mechsim.library.schema import CatalogError, load_catalog_file
+from mechsim.library.registry import RegistryError, check_catalog_file, default_registry
+from mechsim.library.schema import CatalogError
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
@@ -186,9 +186,12 @@ def validate_file(path: Path, designs_root: Path, runner: Services | None = None
             return kind, [str(error)]
         return kind, []
     if kind == "catalog":
+        registry = None
+        if runner is not None:
+            registry = runner.registry
         try:
-            load_catalog_file(path)
-        except CatalogError as error:
+            check_catalog_file(path, registry or default_registry())
+        except (CatalogError, RegistryError) as error:
             return kind, [str(error)]
         return kind, []
     return None, [

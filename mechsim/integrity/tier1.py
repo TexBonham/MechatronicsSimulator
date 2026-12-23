@@ -16,9 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from pydantic import ValidationError
 
 from mechsim.integrity.beam import effective_length_factor, hogging_intervals, own_weight_bound
-from mechsim.integrity.checks.fastener import rating
+from mechsim.integrity.checks.fastener import grade_load, rating
 from mechsim.integrity.checks.strength import hogging_note
 from mechsim.integrity.config import FILE_NAME, BreakingRating, IntegrityConfig, load_config
 from mechsim.integrity.inputs import SPRINGS_PER_JOINT, member_axes, node_chains, section_properties
@@ -31,8 +32,10 @@ from mechsim.integrity.plugin import (
     Wrenches,
     magnitude,
 )
-from mechsim.library.registry import RegistryError, default_registry
+from mechsim.library.registry import Registry
 from mechsim.materials.database import MaterialSet
+from mechsim.materials.schema import yaml_loader
+from mechsim.schema_base import format_errors
 from mechsim.testing.schema import DESIGNS_ROOT
 
 FORMAT = "mechsim-integrity-limits-1"
@@ -71,21 +74,33 @@ FASTENER_BREAK_LINE = (
 )
 
 
-def breaking_load(name: str, entry: BreakingRating) -> float:
+def run_config(path: Path, registry: Registry | None) -> IntegrityConfig:
+    """`load_config(path)` against the run's catalog, where a class and size of `grades` may be a user's part."""
+    if registry is None:
+        return load_config(path)
+    try:
+        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+    except Exception as error:
+        raise IntegrityError(f"{path}: cannot read integrity configuration: {error}") from error
+    try:
+        return IntegrityConfig.model_validate(data, context={"registry": registry})
+    except ValidationError as error:
+        raise IntegrityError("\n".join(f"{path}: {line}" for line in format_errors(error))) from error
+
+
+def breaking_load(name: str, entry: BreakingRating, registry: Registry | None = None) -> float:
     """A breakable fastening's breaking load (N): as given, else the catalog ultimate load of its class and size times
-    the fastener count (LIB-039); an unknown class or size is an error."""
+    the fastener count (LIB-039; `registry` the run's catalog, default the shipped one); an unknown class or size is an
+    error."""
     if entry.breaking_load is not None:
         return float(entry.breaking_load)
     assert entry.grade is not None
     assert entry.size is not None
     assert entry.count is not None
     try:
-        part = default_registry().fastener_grade(entry.grade, entry.size)
-    except RegistryError as error:
+        return grade_load(entry.grade, entry.size, "ultimate_load", registry) * entry.count
+    except IntegrityError as error:
         raise IntegrityError(f"fastener break {name!r}: {error}") from error
-    value = part.values["ultimate_load"]
-    assert isinstance(value, float)
-    return value * entry.count
 
 
 @dataclass(frozen=True)
@@ -236,6 +251,7 @@ def limits_table(
     config: IntegrityConfig,
     materials: Mapping[str, MaterialView],
     native: Mapping[str, Any],
+    registry: Registry | None = None,
 ) -> dict[str, Any]:
     """The limits table: one record per lumped member the build lists as a structural member (index in
     `PhysicsOutputs.members` = its place in `model.lumped_members`), one per rated fastening. `native` is the prepared
@@ -311,7 +327,7 @@ def limits_table(
                 ),
             }
         )
-    fastenings = _fastenings(build, model, config, native, members, minimum, flags["fastener"])
+    fastenings = _fastenings(build, model, config, native, members, minimum, flags["fastener"], registry)
     return {
         "format": FORMAT,
         "minimum_safety_factor": minimum,
@@ -359,6 +375,7 @@ def _fastenings(
     members: list[dict[str, Any]],
     minimum: float,
     rated: bool,
+    registry: Registry | None,
 ) -> list[dict[str, Any]]:
     """One record per rated fastening (with `fastener` listed) and per breakable one (`fastener_break`). A fastening
     whose held body is welded to its carrier in the native document reads the weld (`weld`, INT-030); a breakable one
@@ -413,7 +430,7 @@ def _fastenings(
                     f"fastener break: fastening {name!r} is not built breakable: its held body "
                     f"{fastening.body_b!r} is not welded to {fastening.body_a!r} in the run's model"
                 )
-            record["breaking_load"] = breaking_load(name, breakable[name])
+            record["breaking_load"] = breaking_load(name, breakable[name], registry)
         out.append(record)
     return out
 
@@ -482,17 +499,20 @@ def design_load(design: Any) -> float | None:
 class Tier1Service:
     """`configuration(build)`: the design's `integrity.yaml` (None without the file, ruling 27); `(build, model,
     native) -> Tier1Setup | None`: None without the file or when it turns no tier 1 quantity on. `config` replaces the
-    file; `design_dir` maps a design to its folder (default `design_folder`: the run's design file's folder)."""
+    file; `design_dir` maps a design to its folder (default `design_folder`: the run's design file's folder);
+    `registry` is the run's catalog, default the shipped one."""
 
     def __init__(
         self,
         designs_root: Path = DESIGNS_ROOT,
         config: IntegrityConfig | None = None,
         design_dir: Callable[[Any], Path] | None = None,
+        registry: Registry | None = None,
     ) -> None:
         self.designs_root = designs_root
         self.config = config
         self.design_dir = design_dir
+        self.registry = registry
 
     def _folder(self, design: Any) -> Path:
         if self.design_dir is not None:
@@ -505,7 +525,7 @@ class Tier1Service:
         path = self._folder(build.design) / FILE_NAME
         if not path.is_file():
             return None
-        return load_config(path)
+        return run_config(path, self.registry)
 
     def __call__(self, build: Any, model: Any, native: Mapping[str, Any]) -> Tier1Setup | None:
         design = build.design
@@ -520,7 +540,7 @@ class Tier1Service:
         views: dict[str, MaterialView] = {}
         for member in build.members:
             views[str(member.material)] = materials.integrity_view(str(member.material))
-        table = limits_table(build, model, config, views, native)
+        table = limits_table(build, model, config, views, native, self.registry)
         approximations: tuple[str, ...] = ()
         if table["checks"]["yield_offset"]:
             approximations = (YIELD_RULE,)

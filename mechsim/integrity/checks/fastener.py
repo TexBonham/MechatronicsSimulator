@@ -3,15 +3,16 @@ margin = rating / peak. The rating is the configuration's explicit `ratings` ent
 898-1 property class and size its `grades` entry names, read from the catalog's fastener grade table (LIB-039,
 round 5 ruling 27); an explicit rating wins, an unknown class or size is an error. Which fastenings are rated is
 `rating`, the one rule the tier 1 limits table uses too: every fastener set (a rating required) and every mount given
-one. The configuration folds each graded fastening's proof load into `ratings` when it is read, so the limits table,
-which reads `ratings`, rates the same fastenings with the same values."""
+one. The configuration folds each graded fastening's proof load into `ratings` when it is read, from the run's catalog
+(the validation context's `registry`, `tier1.run_config`; the shipped one without it), so the check and the limits
+table, which read `ratings`, rate the same fastenings with the same values."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
 import numpy as np
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationInfo, model_validator
 
 from mechsim.integrity.beam import peak
 from mechsim.integrity.plugin import (
@@ -23,7 +24,7 @@ from mechsim.integrity.plugin import (
     RunInputs,
     Spread,
 )
-from mechsim.library.registry import RegistryError, default_registry
+from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.schema_base import StrictModel
 
 FLAG = "fastener_margin_below_minimum"
@@ -36,15 +37,24 @@ class FastenerGrade(StrictModel):
     size: str = Field(pattern=r"^M\d+(\.\d+)?$", description="Metric coarse thread size, for example 'M5'.")
 
 
-def grade_rating(grade: FastenerGrade) -> float:
-    """The proof load (N) of the class and size from the catalog's fastener grade table; unknown is an error."""
+def grade_load(grade: str, size: str, load: str, registry: Registry | None = None) -> float:
+    """The value `load` (N) of the class and size from the catalog's fastener grade table (`registry`, default the
+    shipped catalog); an unknown one, or a part that does not give the load at its tier, is an error."""
+    if registry is None:
+        registry = default_registry()
     try:
-        part = default_registry().fastener_grade(grade.grade, grade.size)
+        part = registry.fastener_grade(grade, size)
     except RegistryError as error:
         raise IntegrityError(str(error)) from error
-    value = part.values["proof_load"]
-    assert isinstance(value, float)
+    value = part.values.get(load)
+    if not isinstance(value, float):
+        raise IntegrityError(f"fastener grade part {part.name!r} gives no {load} at its tier {part.tier!r}")
     return value
+
+
+def grade_rating(grade: FastenerGrade, registry: Registry | None = None) -> float:
+    """The proof load (N) of the class and size (LIB-039)."""
+    return grade_load(grade.grade, grade.size, "proof_load", registry)
 
 
 def rating(
@@ -72,10 +82,13 @@ class FastenerParameters(StrictModel):
     )
 
     @model_validator(mode="after")
-    def _graded(self) -> FastenerParameters:
+    def _graded(self, info: ValidationInfo) -> FastenerParameters:
+        registry: Registry | None = None
+        if isinstance(info.context, Mapping):
+            registry = info.context.get("registry")
         for name, grade in self.grades.items():
             try:
-                value = grade_rating(grade)
+                value = grade_rating(grade, registry)
             except IntegrityError as error:
                 raise ValueError(f"grades.{name}: {error}") from error
             if name not in self.ratings:
@@ -92,7 +105,7 @@ class Fastener(IntegrityCheck):
         assert isinstance(parameters, FastenerParameters)
         rows: list[CheckRow] = []
         for joint in inputs.joints:
-            limit = rating(joint.name, joint.kind, parameters.ratings, parameters.grades)
+            limit = rating(joint.name, joint.kind, parameters.ratings)
             if limit is None:
                 continue
             value, time = peak(np.linalg.norm(joint.force * inputs.load_factor, axis=1), inputs.times)
