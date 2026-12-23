@@ -350,7 +350,7 @@ def run(
         state.presses = [("estop", *press)]
     kernel = core.make_kernel(core.RunConfig())
     kernel.register_party(core.PhysicsParty(adapter, party))
-    kernel.register_party(core_wiring.RunnerParty(state, core.Rate(RATE)))
+    kernel.register_party(core_wiring.RunnerParty(state, kernel.config))
     kernel.register_party(layer)
     kernel.register_party(PinScript(result, script))
     sink = core.InMemoryRecorderSink()
