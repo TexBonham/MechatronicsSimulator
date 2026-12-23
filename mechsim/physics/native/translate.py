@@ -19,7 +19,7 @@ from typing import Any
 
 import numpy as np
 
-from mechsim.physics.driven import driven_inertia, driven_mass
+from mechsim.physics.driven import _multiply, driven_inertia, driven_mass, reference_poses
 from mechsim.physics.neutral import (
     WORLD,
     BeltPulley,
@@ -520,6 +520,14 @@ def _contact(
         if pair not in exclusions and [pair[1], pair[0]] not in exclusions:
             exclusions.append(pair)
             joined.append(f"{body.parent}-{body.name}")
+    closed: list[str] = []
+    for constraint in model.constraints:
+        pair = [index.get(constraint.body_a, -1), index.get(constraint.body_b, -1)]
+        if pair not in exclusions and [pair[1], pair[0]] not in exclusions:
+            exclusions.append(pair)
+            closed.append(f"{constraint.body_a}-{constraint.body_b}")
+    if len(closed) > 0:
+        report.append("contact: pairs on bodies joined by a loop closure are excluded: " + ", ".join(closed))
     if len(joined) > 0:
         report.append(
             "contact: pairs on bodies joined by a non-free joint are excluded, as on the bridge: " + ", ".join(joined)
@@ -1035,6 +1043,99 @@ def _shaft_starts(model: PhysicsModel, starts: dict[str, float]) -> dict[str, fl
     return starts
 
 
+# ===== Loop closures ====================================================
+
+
+@dataclass(frozen=True)
+class ClosureGap:
+    """How far a loop constraint is open: the distance of its two points, m, and on a hinge the angle between its two
+    axes, rad (zero on a point), both as the engine measures drift (ENG-024)."""
+
+    name: str
+    body_a: str
+    body_b: str
+    distance: float
+    angle: float
+
+
+def _started(body: Body, starts: Mapping[str, float]) -> Body:
+    """`body` with its joint's placement moved to the joint's start coordinate."""
+    joint = body.joint
+    if joint is None or joint.name not in starts:
+        return body
+    value = float(starts[joint.name])
+    axis = [float(component) for component in joint.axis]
+    norm = math.sqrt(sum(component * component for component in axis))
+    unit = [component / norm for component in axis]
+    if joint.type == "prismatic":
+        step = _rotate(joint.orientation, [value * component for component in unit])
+        position = tuple(float(joint.position[k]) + step[k] for k in range(3))
+        return body.model_copy(update={"joint": joint.model_copy(update={"position": position})})
+    half = 0.5 * value
+    turn = (math.cos(half), *(math.sin(half) * component for component in unit))
+    moved = joint.model_copy(update={"orientation": _multiply(joint.orientation, turn)})
+    return body.model_copy(update={"joint": moved})
+
+
+def closure_gaps(model: PhysicsModel, starts: Mapping[str, float]) -> tuple[ClosureGap, ...]:
+    """Each loop constraint's gap at the start pose: single-DOF joints at `starts`, every other joint at zero."""
+    placed = model.model_copy(update={"bodies": tuple(_started(body, starts) for body in model.bodies)})
+    poses = reference_poses(placed)
+    poses[WORLD] = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0))
+    gaps: list[ClosureGap] = []
+    for constraint in model.constraints:
+        position_a, turn_a = poses[constraint.body_a]
+        position_b, turn_b = poses[constraint.body_b]
+        point_a = _rotate(turn_a, _floats(constraint.anchor_a))
+        point_b = _rotate(turn_b, _floats(constraint.anchor_b))
+        apart = [position_a[k] + point_a[k] - position_b[k] - point_b[k] for k in range(3)]
+        angle = 0.0
+        if isinstance(constraint, HingeConstraint):
+            a = _rotate(turn_a, _floats(constraint.axis_a))
+            b = _rotate(turn_b, _floats(constraint.axis_b))
+            cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            angle = math.atan2(math.hypot(*cross), a[0] * b[0] + a[1] * b[1] + a[2] * b[2])
+        gaps.append(ClosureGap(constraint.name, constraint.body_a, constraint.body_b, math.hypot(*apart), angle))
+    return tuple(gaps)
+
+
+def _check_closed(model: PhysicsModel, starts: Mapping[str, float]) -> None:
+    """A start pose that leaves a loop open is refused (invariant 7): the engine's position projection would close it
+    in the first step by moving every body of the loop, with no word of it. The limit is the run's drift threshold."""
+    distance_limit = float(model.run.drift_threshold_linear)
+    angle_limit = float(model.run.drift_threshold_angular)
+    problems: list[str] = []
+    for gap in closure_gaps(model, starts):
+        found: list[str] = []
+        if gap.distance > distance_limit:
+            found.append(f"its points are {gap.distance:.6g} m apart (at most {distance_limit:g} m)")
+        if gap.angle > angle_limit:
+            found.append(f"its axes are {gap.angle:.6g} rad apart (at most {angle_limit:g} rad)")
+        if len(found) > 0:
+            problems.append(f"closure '{gap.name}' between '{gap.body_a}' and '{gap.body_b}': {' and '.join(found)}")
+    if len(problems) > 0:
+        raise StartStateError(
+            "the start pose leaves a loop open: "
+            + "; ".join(problems)
+            + "; start every joint of the loop at a coordinate that closes it (BLD-004, DES-056)"
+        )
+
+
+def _closure_line(constraint: Any, model: PhysicsModel) -> str:
+    held = "two axis rows"
+    if not isinstance(constraint, HingeConstraint):
+        held = "no axis row"
+    return (
+        f"closure '{constraint.name}' ({constraint.type}) between '{constraint.body_a}' and '{constraint.body_b}': "
+        f"three point rows and {held} per step, then {int(model.run.projection_iterations)} position projections "
+        f"(ENG-012, drift at most {float(model.run.drift_threshold_linear):g} m, ENG-024); a direction the tree's "
+        "joints already hold carries no force here, so an overconstrained loop's load in that direction is read at the "
+        "tree's joints alone; its force is recorded (physics/constraints/force) and enters every joint reaction, and "
+        "no integrity check reads or rates the closure itself; driven-mass and damping-ratio figures count the tree "
+        "only, not the bodies coupled through the loop (BLD-004)"
+    )
+
+
 # ===== Model ============================================================
 
 
@@ -1102,6 +1203,7 @@ def translate(
             entry["axis_a"] = _floats(constraint.axis_a)
             entry["axis_b"] = _floats(constraint.axis_b)
         constraints.append(entry)
+        report.append(_closure_line(constraint, model))
     for body in model.bodies:
         joint = body.joint
         if joint is None:
@@ -1179,6 +1281,8 @@ def translate(
                 kind = body.joint.type
             raise StartStateError(f"joint '{name}': a {kind} joint takes no single start coordinate")
         start_entries.append({"body": joints[name], "value": float(chosen[name])})
+    if len(model.constraints) > 0:
+        _check_closed(model, chosen)
     run = model.run
     document: dict[str, Any] = {
         "format": FORMAT,

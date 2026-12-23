@@ -1818,6 +1818,83 @@
       "title": "LinearLimits",
       "type": "object"
     },
+    "LoopClosure": {
+      "additionalProperties": false,
+      "description": "The joint that closes a kinematic loop between two bodies the joint tree already places (DES-056, ADR 0021).\n\n`hinge` is a revolute closure (the point and the axis held), `point` a spherical one (the point held). `position`\nand, on a hinge, `axis` are given once, in the parent's frame (the world frame when the parent is `world`); the\nbuilder finds the same point and axis in the child from the design's reference configuration, every joint at zero\n(BLD-004), so the loop is closed there and the two ends cannot disagree.",
+      "properties": {
+        "axis": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Axis"
+        },
+        "child": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Child",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "parent": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Parent",
+          "type": "string"
+        },
+        "position": {
+          "items": {
+            "anyOf": [
+              {
+                "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s+\\S.*)?$",
+                "type": "string"
+              },
+              {
+                "pattern": "^\\$\\{[a-z][a-z0-9_]*\\}$",
+                "type": "string"
+              }
+            ]
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "title": "Position",
+          "type": "array"
+        },
+        "type": {
+          "enum": [
+            "hinge",
+            "point"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "parent",
+        "child",
+        "position"
+      ],
+      "title": "LoopClosure",
+      "type": "object"
+    },
     "MachinedProcess": {
       "additionalProperties": false,
       "properties": {
@@ -3353,6 +3430,13 @@
         ]
       },
       "title": "Buses",
+      "type": "array"
+    },
+    "closures": {
+      "items": {
+        "$ref": "#/$defs/LoopClosure"
+      },
+      "title": "Closures",
       "type": "array"
     },
     "components": {
