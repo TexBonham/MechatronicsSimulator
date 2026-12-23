@@ -153,7 +153,7 @@ Detail: `docs/milestones.md`.
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-57 at the round 9 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-57 at the round 9 close, 58 in round 10); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 
