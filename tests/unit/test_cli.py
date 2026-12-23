@@ -456,6 +456,81 @@ def test_a_file_that_cannot_be_written_is_an_error_beside_the_suites_report(
     assert written == (EXIT_ERROR, plain, f"--write-baseline: {target}: No space left on device\n")
 
 
+@pytest.mark.req("REC-012", "SCO-012")
+def test_a_runs_folder_that_cannot_be_made_is_refused_before_any_case_runs(tmp_path: Path) -> None:
+    """A file on the folder's path, at its end or above it: one error line naming the file, exit code 2, no run."""
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    blocked = tmp_path / "taken"
+    blocked.write_text("", encoding="utf-8")
+    services = cli_services(tmp_path)
+    targets = [(blocked, blocked), (blocked / "runs", blocked), (blocked / "a" / "b", blocked)]
+    nowhere = tmp_path / "nowhere"
+    if os.name != "nt":  # Windows makes a symbolic link only with a privilege.
+        nowhere.symlink_to(tmp_path / "absent")
+        targets += [(nowhere, nowhere), (nowhere / "runs", nowhere)]
+    for target, on_path in targets:
+        refused = (EXIT_ERROR, "", f"error: --out: {target}: {on_path} is not a folder\n")
+        assert call(["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(target)], services) == refused
+        case = ["run", str(suite / "M1.yaml"), "--set", "link_mass=1 kg", "--out", str(target)]
+        assert call(case, services) == refused
+    fresh = tmp_path / "new" / "deeper"
+    assert call(["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(fresh)], services)[0] == EXIT_PASS
+    assert (fresh / "demo_report.txt").is_file()
+
+
+@pytest.mark.req("SCO-012")
+def test_a_suite_report_that_cannot_be_written_is_an_error_line_and_its_text_is_printed(tmp_path: Path) -> None:
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    services = cli_services(tmp_path)
+    runs = tmp_path / "runs"
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(runs)]
+    code, plain, _ = call(argv, services)
+    assert code == EXIT_PASS
+    report = runs / "demo_report.txt"
+    report.unlink()
+    report.mkdir()
+    code, out, err = call(argv, services)
+    assert (code, out) == (EXIT_ERROR, plain.replace(f"report: {report}\n", ""))
+    assert err.startswith(f"--out: {report}: ")
+    assert err.count("\n") == 1
+
+
+@pytest.mark.req("TST-027")
+def test_a_suite_folder_no_baseline_can_name_is_refused_before_any_case_runs(tmp_path: Path) -> None:
+    suite = tmp_path / "Demo-1"
+    write_case(suite, MACHINE_CASE)
+    services = cli_services(tmp_path)
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    code, out, err = call([*argv, "--write-baseline", str(tmp_path / "next.yaml")], services)
+    assert (code, out) == (EXIT_ERROR, "")
+    assert err.startswith("error: --write-baseline: suite folder 'Demo-1': ")
+    assert err.endswith("rename it or give it a suite.yaml\n")
+    assert not (tmp_path / "runs").exists()
+    assert call(argv, services)[0] == EXIT_PASS
+
+
+@pytest.mark.req("TST-027")
+def test_a_broken_case_file_is_not_a_second_design(tmp_path: Path) -> None:
+    """The suite's design is the one its other cases name; the broken case's own error is what is reported."""
+    suite = tmp_path / "demo"
+    write_case(suite, MACHINE_CASE)
+    write_case(suite, "id: M2\n  criteria: [\n", "M2.yaml")
+    services = cli_services(tmp_path)
+    argv = ["suite", str(suite), "--set", "link_mass=1 kg", "--out", str(tmp_path / "runs")]
+    code, out, err = call(argv, services)
+    assert code == EXIT_ERROR
+    assert "more than one design" not in out + err
+    assert "M2.yaml: " in out + err
+    (suite / "suite.yaml").write_text(SUITE_FILE.replace("[M1.yaml]", "[M1.yaml, M2.yaml]"), encoding="utf-8")
+    (suite / "baseline.yaml").write_text(unrun_baseline("demo", ["M1", "M2"]), encoding="utf-8")
+    code, out, err = call(argv, services)
+    assert code == EXIT_ERROR
+    assert "is written against" not in out + err
+    assert "M2.yaml: " in out + err
+
+
 @pytest.mark.req("TST-027", "TST-032")
 def test_a_summary_that_makes_no_baseline_says_so(tmp_path: Path) -> None:
     """Two case files of one id pass on their own and cannot share a baseline (its entries are per case id): the

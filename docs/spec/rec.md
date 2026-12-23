@@ -45,7 +45,7 @@ proposed <value>)".
 | REC-009 | The recorder shall record every operator command and status message with its simulated time, using the message labels verbatim. | Architecture doc, Modules: outputs, Recorder row; ADR 0012 (D2) | M1 | unit | n/a |
 | REC-010 | The recorder shall record every in-loop integrity event with its simulated time. | ADR 0010, Consequences | M3 | unit | n/a |
 | REC-011 | The recorder shall stamp every recorded sample and event with the simulated time. | Architecture doc, Modules: outputs, Recorder row | M1 | unit | n/a |
-| REC-012 | The recorder shall write one HDF5 archive per run through h5py. | ADR 0012 (L8) | M1 | unit | n/a |
+| REC-012 | The recorder shall write one HDF5 archive per run through h5py. A runs folder (`--out`) that cannot be made because a file stands on its path is refused naming that file, before any case runs (round 10, the review of brief M7-B1). | ADR 0012 (L8) | M1 | unit | n/a |
 | REC-013 | The run archive shall carry the design file, the test case, the seed, the controller mode and the git hashes as attributes. | ADR 0012 (L8) | M1 | unit | n/a |
 | REC-014 | The run archive shall carry the design version as the semver string plus the design file's git blob hash. | ADR 0012 (D3) | M1 | unit | n/a |
 | REC-015 | The recorder shall export any recorded series as CSV. | Architecture doc, Modules: outputs, Recorder and Exports rows; Requirements doc, Outputs and acceptance criteria, Outputs per run | M1 | unit | n/a |

@@ -53,7 +53,8 @@ void bind_model(py::module_& m) {
         .value("Translation", engine::JointType::Translation);
 
     py::class_<Joint>(m, "Joint",
-                      "Joint frame in the parent frame; springs (ENG-051), limits (ENG-013), friction (ENG-014).")
+                      "Joint frame in the parent frame; springs (ENG-051), limits (ENG-013), friction (ENG-014), "
+                      "backlash (ENG-015).")
         .def(py::init<>())
         .def_readwrite("type", &Joint::type)
         .def_readwrite("position", &Joint::position)
@@ -66,7 +67,8 @@ void bind_model(py::module_& m) {
         .def_readwrite("rest", &Joint::rest)
         .def_readwrite("lower", &Joint::lower)
         .def_readwrite("upper", &Joint::upper)
-        .def_readwrite("friction", &Joint::friction);
+        .def_readwrite("friction", &Joint::friction)
+        .def_readwrite("backlash", &Joint::backlash);
 
     py::class_<Body>(m, "Body")
         .def(py::init<>())

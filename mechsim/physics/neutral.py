@@ -222,6 +222,8 @@ DOF_COUNTS: dict[str, tuple[int, int]] = {
     "free": (3, 3),
 }
 SPRINGLESS_JOINT_TYPES = frozenset({"spherical", "free"})
+# The joints a drive or a transmission reaches (ENG-051, ENG-043 to ENG-045), so the ones a backlash can act on.
+BACKLASH_JOINT_TYPES = frozenset({"revolute", "prismatic", "planar"})
 
 
 def _check_limits(lower: float | None, upper: float | None) -> None:
@@ -230,7 +232,8 @@ def _check_limits(lower: float | None, upper: float | None) -> None:
 
 
 class LinearDof(_Model):
-    """One translational degree of freedom: limits (None = unlimited), friction, damping, spring and rest."""
+    """One translational degree of freedom: limits (None = unlimited), friction, damping, spring and rest; `backlash`
+    is the total free play between what drives or holds the joint and the body (ENG-015)."""
 
     lower: Length | None = None
     upper: Length | None = None
@@ -238,6 +241,7 @@ class LinearDof(_Model):
     damping: NonNegativeLinearDamping = 0.0
     stiffness: NonNegativeStiffness = 0.0
     rest: Length = 0.0
+    backlash: NonNegativeLength = 0.0
 
     @model_validator(mode="after")
     def _limits(self) -> LinearDof:
@@ -246,7 +250,8 @@ class LinearDof(_Model):
 
 
 class AngularDof(_Model):
-    """One rotational degree of freedom: limits (None = unlimited), friction, damping, spring and rest."""
+    """One rotational degree of freedom: limits (None = unlimited), friction, damping, spring and rest; `backlash`
+    is the total free play between what drives or holds the joint and the body (ENG-015)."""
 
     lower: Angle | None = None
     upper: Angle | None = None
@@ -254,6 +259,7 @@ class AngularDof(_Model):
     damping: NonNegativeRotationalDamping = 0.0
     stiffness: NonNegativeRotationalStiffness = 0.0
     rest: Angle = 0.0
+    backlash: NonNegativeAngle = 0.0
 
     @model_validator(mode="after")
     def _limits(self) -> AngularDof:
@@ -287,8 +293,12 @@ class Joint(_Model):
             raise ValueError(
                 f"joint '{self.name}' ({self.type}) takes {angular_count} angular DOFs, got {len(self.angular)}"
             )
+        dofs: tuple[LinearDof | AngularDof, ...] = (*self.linear, *self.angular)
+        if self.type not in BACKLASH_JOINT_TYPES and any(dof.backlash != 0.0 for dof in dofs):
+            raise ValueError(
+                f"joint '{self.name}' ({self.type}) takes no backlash: no drive and no transmission moves it (ENG-015)"
+            )
         if self.type in SPRINGLESS_JOINT_TYPES:
-            dofs: tuple[LinearDof | AngularDof, ...] = (*self.linear, *self.angular)
             for dof in dofs:
                 if dof.stiffness != 0.0 or dof.rest != 0.0:
                     raise ValueError(f"joint '{self.name}' ({self.type}) takes no stiffness or rest position (ENG-051)")
@@ -826,6 +836,7 @@ class PhysicsModel(_Model):
                     )
         for transmission in self.transmissions:
             problems += _transmission_problems(transmission, joints)
+        problems += _backlash_problems(self.transmissions, self.signals.drive_joints, joints)
         for rope in self.ropes:
             for body_name in (rope.from_body, rope.to_body):
                 if body_name not in bodies:
@@ -903,6 +914,36 @@ def _transmission_problems(transmission: BeltPulley | LeadScrew | GearPair, join
         problems.append(f"{label}: driven joint '{driven.name}' must be {expected}, is {driven.type}")
     if transmission.shaft_joint == transmission.driven_joint:
         problems.append(f"{label}: shaft and driven joint are the same joint")
+    return problems
+
+
+def _backlash_problems(
+    transmissions: Sequence[BeltPulley | LeadScrew | GearPair], drive_joints: Sequence[str], joints: dict[str, Joint]
+) -> list[str]:
+    """A joint with a backlash takes one holder: two would meet at the massless part behind the free play, whose
+    coordinate is then an unknown the engine does not solve (ENG-015). A joint between two stages counts the drive of
+    the second one's shaft, which no field names: it would otherwise be refused at the first drive of the run."""
+    holders: dict[str, list[str]] = {}
+    shafts = {transmission.shaft_joint: transmission.name for transmission in transmissions}
+    for transmission in transmissions:
+        holders.setdefault(transmission.driven_joint, []).append(f"transmission '{transmission.name}'")
+    for name, named in holders.items():
+        if name in shafts:
+            named.append(f"the drive of transmission '{shafts[name]}', whose shaft it is")
+    for name in dict.fromkeys(drive_joints):
+        holders.setdefault(name, []).append("a joint drive (signals.drive_joints)")
+    problems: list[str] = []
+    for name, named in holders.items():
+        joint = joints.get(name)
+        if joint is None or len(named) < 2:
+            continue
+        dofs: tuple[LinearDof | AngularDof, ...] = (*joint.linear, *joint.angular)
+        if any(dof.backlash != 0.0 for dof in dofs):
+            problems.append(
+                f"joint '{name}': a backlash with two holders, {' and '.join(named)}: both would hold "
+                "the one massless part behind the free play (ENG-015); state the free play as the backlash of a "
+                "transmission that drives the joint"
+            )
     return problems
 
 

@@ -62,6 +62,8 @@ Neutral quantities are written `repr(value) unit` in SI, validated once. Element
   subtree mass at build time; written as the neutral transmission's `damping` when the part's `damping_ratio` is above 0.
   A gear pair passes I = `driven.driven_inertia` (the subtree's inertia about the driven joint's axis, every joint at
   zero) in place of m: D = 2 zeta sqrt(k I) in N m s/rad; `run_damping`'s gear line prints D / (2 sqrt(k I)).
+- Joint backlash (BLD-046, ENG-015): `physics._dof` passes the design's value to the neutral DOF; `_check_backlash`
+  refuses one on a joint type nothing drives and on a joint a component's `acts_on` holds (a brake).
 - Transmissions (BLD-005, BLD-045): `TRANSMISSION_TYPES` = belt_pulley, lead_screw, gear_pair. `_transmission` writes
   a gear's `ratio` signed, `stiffness` N m/rad, `backlash` rad; a `self_locking: true` gear part or override fails the
   build naming the instance; a gear on a non-revolute driven joint fails in the neutral model's check (transmission,
@@ -94,12 +96,12 @@ Clamped-clamped calibration layout; loops through flexible bodies, and limits, f
 | Section | File | Line |
 |---|---|---|
 | Checks | physics.py | 112 |
-| Bodies and joints | physics.py | 319 |
-| Loop closures | physics.py | 516 |
-| Overlap | physics.py | 563 |
-| Lumped members | physics.py | 621 |
-| Transmissions and signals | physics.py | 906 |
-| Physics model | physics.py | 1119 |
+| Bodies and joints | physics.py | 339 |
+| Loop closures | physics.py | 540 |
+| Overlap | physics.py | 587 |
+| Lumped members | physics.py | 645 |
+| Transmissions and signals | physics.py | 930 |
+| Physics model | physics.py | 1143 |
 | Structural damping | structure.py | 162 |
 | Instances | wiring.py | 46 |
 | Pin bindings | wiring.py | 148 |

@@ -2,8 +2,15 @@
   "$defs": {
     "AngularDof": {
       "additionalProperties": false,
-      "description": "One rotational degree of freedom: limits (None = unlimited), friction, damping, spring and rest.",
+      "description": "One rotational degree of freedom: limits (None = unlimited), friction, damping, spring and rest; `backlash`\nis the total free play between what drives or holds the joint and the body (ENG-015).",
       "properties": {
+        "backlash": {
+          "default": "0.0 rad",
+          "description": "Quantity with an explicit unit of dimension angle; SI unit rad",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "title": "Backlash",
+          "type": "string"
+        },
         "damping": {
           "default": "0.0 N*m*s/rad",
           "description": "Quantity with an explicit unit of dimension torque*time/angle; SI unit N*m*s/rad",
@@ -1381,8 +1388,15 @@
     },
     "LinearDof": {
       "additionalProperties": false,
-      "description": "One translational degree of freedom: limits (None = unlimited), friction, damping, spring and rest.",
+      "description": "One translational degree of freedom: limits (None = unlimited), friction, damping, spring and rest; `backlash`\nis the total free play between what drives or holds the joint and the body (ENG-015).",
       "properties": {
+        "backlash": {
+          "default": "0.0 m",
+          "description": "Quantity with an explicit unit of dimension [length]; SI unit m",
+          "pattern": "^\\s*[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?(\\s|$)",
+          "title": "Backlash",
+          "type": "string"
+        },
         "damping": {
           "default": "0.0 N*s/m",
           "description": "Quantity with an explicit unit of dimension [mass]/[time]; SI unit N*s/m",

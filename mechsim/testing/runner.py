@@ -1245,12 +1245,13 @@ def run_suite(
         runs.extend(sweep_runs(case_path, services, bindings, out_dir, suite_sweeps))
         runs.extend(variation_runs(case_path, services, bindings, out_dir, suite_variations))
     errors: list[str] = []
-    designs = sorted({(run.score.design.name, run.score.design.version) for run in runs})
+    read = [run.score.design for run in runs if run.score.design != UNKNOWN_DESIGN]
+    designs = sorted({(design.name, design.version) for design in read})
     design = UNKNOWN_DESIGN
     if suite is not None:
         design = suite.design
         for case in runs:
-            if case.score.design != suite.design:
+            if case.score.design not in (suite.design, UNKNOWN_DESIGN):
                 errors.append(
                     f"suite {name}: case {case.score.case_id} is written against "
                     f"{case.score.design.name} {case.score.design.version}, the suite file names "
@@ -1260,7 +1261,7 @@ def run_suite(
         design = DesignRef(name=designs[0][0], version=designs[0][1])
     elif len(designs) > 1:
         errors.append(f"suite {name}: cases name more than one design: {designs}")
-    else:
+    elif len(runs) == 0:
         errors.append(f"suite {name}: no test case files")
     score = SuiteScore(name, design, tuple(run.score for run in runs))
     named = _named_baselines(paths)

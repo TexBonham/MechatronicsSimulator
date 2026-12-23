@@ -712,6 +712,21 @@ def test_the_contact_lines_follow_the_tier() -> None:
     assert len([line for line in tier_report if "unilateral elements, first order" in line]) == 1
 
 
+@pytest.mark.req("ENG-055")
+@pytest.mark.parametrize(("default", "pair", "lines"), [(0.0, 0.0, 0), (5.0, 0.0, 1), (0.0, 5.0, 1)])
+def test_a_damped_contact_on_the_tier_is_stated_as_a_known_limit(default: float, pair: float, lines: int) -> None:
+    """A contact's damper on the tier acts only while the point pushes at the step's start (ENG-055, open row): one
+    line when any pair is damped, none without damping and none on backward Euler."""
+    data = _lined_model(True).model_dump(mode="json")
+    data["contacts"]["default"]["damping"] = f"{default} N*s/m"
+    other = {"materials": ["steel", "timber"], "stiffness": "1e5 N/m", "damping": f"{pair} N*s/m", "friction": 0.1}
+    data["contacts"]["pairs"] = [other]
+    model = model_of(data)
+    said = "contact damping on the second-order tier"
+    assert len([line for line in translate(model, step=1e-3, integrator=TIER).report if said in line]) == lines
+    assert not any(said in line for line in translate(model, step=1e-3).report)
+
+
 def _contact_pendulum(tmp_path: Path) -> Path:
     designs = tmp_path / "designs"
     folder = designs / "pendulum"

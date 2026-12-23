@@ -32,6 +32,7 @@ from mechsim.physics.neutral import (
     GearPair,
     HingeConstraint,
     LeadScrew,
+    LinearDof,
     LumpedMember,
     PhysicsModel,
     Plane,
@@ -346,7 +347,7 @@ def _joint(body: Body) -> dict[str, Any]:
             )
         if not any(value != 0.0 for value in damping):
             damping = []
-    return {
+    entry: dict[str, Any] = {
         "type": joint.type,
         "position": _floats(joint.position),
         "orientation": _floats(joint.orientation),
@@ -358,6 +359,9 @@ def _joint(body: Body) -> dict[str, Any]:
         "lower": lower,
         "upper": upper,
     }
+    if any(dof.backlash != 0.0 for dof in dofs):
+        entry["backlash"] = _floats([dof.backlash for dof in dofs])
+    return entry
 
 
 def _body(body: Body, parent: int) -> dict[str, Any]:
@@ -547,6 +551,12 @@ def _contact(
             "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
             "stands for them)"
         )
+        if any(float(pair.damping) > 0.0 for pair in (contacts.default, *contacts.pairs)):
+            report.append(
+                "contact damping on the second-order tier: a point's damper acts only while it pushes at the step's "
+                "start, so a damped rebound leaves too fast, by up to about sqrt(1 + 4 zeta^2), at any step (ENG-055, "
+                "known limit); backward_euler has the damped rebound"
+            )
     return {
         "default": {
             "stiffness": float(contacts.default.stiffness),
@@ -863,11 +873,75 @@ def driven_mode_lines(
         found = model.bodies[joint].joint
         if found is not None:
             name = found.name
+        own = scheme
+        if name in _joints_with_backlash(model):
+            own = Scheme()
         lines.append(
             f"driven joint '{name}': drive mode at run time, largest over the run "
-            f"{scheme.mode(float(decay) / math.pi)} ({_scheme_label(scheme)}, {_driven_source(scheme)})"
+            f"{own.mode(float(decay) / math.pi)} ({_scheme_label(own)}, {_driven_source(own)})"
         )
     return tuple(lines)
+
+
+def _joints_with_backlash(model: PhysicsModel) -> frozenset[str]:
+    return frozenset(
+        body.joint.name
+        for body in model.bodies
+        if body.joint is not None and any(dof.backlash != 0.0 for dof in _dofs(body))
+    )
+
+
+def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> list[str]:
+    """One line per joint DOF with a backlash (ENG-015, PHY-040): what it acts in series with, or that nothing drives or
+    holds the joint and it has no effect. A joint drive acts on a joint's first DOF only."""
+    driven = {transmission.driven_joint: transmission for transmission in model.transmissions}
+    shafts = {transmission.shaft_joint for transmission in model.transmissions}
+    lines: list[str] = []
+    for body in model.bodies:
+        joint = body.joint
+        if joint is None:
+            continue
+        for index, dof in enumerate(_dofs(body)):
+            if dof.backlash == 0.0:
+                continue
+            unit = "rad"
+            if isinstance(dof, LinearDof):
+                unit = "m"
+            play = float(dof.backlash)
+            label = f"joint '{joint.name}' DOF {index}: backlash {play:.6g} {unit}"
+            transmission = driven.get(joint.name)
+            if transmission is not None:
+                band = float(transmission.backlash)
+                lines.append(
+                    f"{label} in series with transmission '{transmission.name}' (its own dead band {band:.6g} {unit}): "
+                    f"one dead band of {band + play:.6g} {unit} at the joint, the part between them without mass "
+                    "(ENG-015)"
+                )
+            elif joint.name in drivable and index == 0:
+                flanks = "contact read at the step's start, the push at its end (backward Euler)"
+                if scheme.tier:
+                    flanks = "each flank a unilateral row of the second-order tier, first order in contact"
+                where = ""
+                if joint.name in shafts:
+                    where = (
+                        "; a transmission's reaction acts on the shaft body itself, so a play between the shaft and "
+                        "its load belongs on the transmission or the driven joint"
+                    )
+                lines.append(
+                    f"{label} between the joint's drive and its body: no force while the body is within "
+                    f"{0.5 * play:.6g} {unit} of the drive's rest, beyond it the drive's spring and damper from the "
+                    "flank while they push the body, 0 where they would pull it; the driving part without mass and, "
+                    f"once the flank lets go, taken as settled at the rest, {flanks}. Exact while a flank pushes; "
+                    "after it lets go at a speed v the body runs ahead of the real one by up to about D |v| / K, "
+                    f"which matters when that is not small against {play:.6g} {unit} "
+                    f"(ENG-015){where}"
+                )
+            else:
+                lines.append(
+                    f"{label} has no effect: nothing drives or holds the joint, and its own spring, damping, friction "
+                    "and limits act on the body directly (ENG-015)"
+                )
+    return lines
 
 
 def _driven_source(scheme: Scheme) -> str:
@@ -1224,7 +1298,17 @@ def translate(
                 "crossing step lands on the bound, zero restitution, no penetration"
             )
     drivable = [transmission.shaft_joint for transmission in model.transmissions] + list(model.signals.drive_joints)
+    free_play = _joints_with_backlash(model)
     for name in dict.fromkeys(drivable):
+        if scheme.tier and name in free_play:
+            report.append(
+                f"joint drive on '{name}': the engine's additive spring-damper through the joint's backlash, its "
+                "flanks unilateral rows on the second-order tier (ENG-015, ENG-055), first order and L-stable as on "
+                "backward Euler; x = omega h from the engine's per-step scheme decay pi x on a flank (ruling 44): "
+                "amplitude kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above "
+                f"x = 0.2 (h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
+            )
+            continue
         if scheme.tier:
             report.append(
                 f"joint drive on '{name}': the engine's additive implicit spring-damper, a smooth force on the "
@@ -1241,6 +1325,7 @@ def translate(
             "kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2 "
             f"(h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
         )
+    report += _backlash_lines(model, set(drivable), scheme)
     members = [_member(member, index, h, report, scheme) for member in model.lumped_members]
     ropes = [_rope(rope, index, model, h, report, scheme) for rope in model.ropes]
     transmissions = [_transmission(item, model, joints, h, report, scheme) for item in model.transmissions]

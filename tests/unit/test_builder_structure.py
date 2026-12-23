@@ -376,7 +376,8 @@ def test_rope_to_a_case_payload_is_noted_and_not_emitted() -> None:
         "(BLD-032)"
     )
     # The design's rope declares drag since brief M4-X1a: its default coefficient's note follows (BLD-042).
-    assert len(result.notes) == 2
+    assert len(result.notes) == 3
+    assert result.notes[2].startswith("component masses are in no body's mass")  # BLD-047
     assert result.notes[1].startswith("rope 'payload_rope': drag coefficient 1.2 (rope, BLD-042")
 
 
