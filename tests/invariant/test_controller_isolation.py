@@ -71,8 +71,9 @@ def physical_state(source: Path, core: Path) -> list[str]:
         for spelled in INCLUDE_DIRECTIVE.findall(current.read_text(encoding="utf-8")):
             files = included_files(spelled.strip(), current, core)
             pending += files
-            if len(files) == 0 and spelled.startswith(tuple(f"mechsim/{name}/" for name in PHYSICS_LIBRARIES)):
-                found.add(spelled.strip())
+            named = re.search(rf"(?:^|/)(mechsim/(?:{'|'.join(PHYSICS_LIBRARIES)})/.+)", spelled.strip())
+            if len(files) == 0 and named is not None:
+                found.add(named.group(1))
     return sorted(found)
 
 
@@ -123,6 +124,7 @@ def test_no_controller_source_reaches_a_header_with_physical_state() -> None:
         ('"../../kernel/include/mechsim/kernel/physics_types.hpp"', "mechsim/kernel/physics_types.hpp"),
         ('"../../engine/include/mechsim/engine/multibody_model.hpp"', "mechsim/engine/multibody_model.hpp"),
         ('"mechsim/engine/not_there.hpp"', "mechsim/engine/not_there.hpp"),
+        ('"../elsewhere/mechsim/engine/not_there.hpp"', "mechsim/engine/not_there.hpp"),
     ],
 )
 @pytest.mark.parametrize("through", [False, True])

@@ -18,14 +18,19 @@ from check_imports import C_SUFFIXES, INCLUDE_DIRECTIVE, default_root, iter_file
 ENGINE_USERS = ("core/engine/", "core/physics/native/", "core/bindings/")
 VIEWER = ("core/viewer_debug/",)
 ENGINE_RULE = "the engine stays behind its adapter"
+ENGINE_HEADER = r"(?:.*/)?mechsim/engine/.+"
 # Header pattern -> where an include of it may stand, and the rule. The engine's headers are found by file as well.
 HEADERS: dict[str, tuple[tuple[str, ...], str]] = {
-    r"mechsim/engine/.+": (ENGINE_USERS, ENGINE_RULE),
+    ENGINE_HEADER: (ENGINE_USERS, ENGINE_RULE),
     r"(?:mujoco|chrono|bullet|dart)/.+|mujoco\.h|btBullet\w*\.h": ((), "no other engine is linked (ADR 0004)"),
     # Qt: a class or module header (`QWidget`, `QtCore`, `QtGui/QWindow`), with or without its `qt6/` folder, and the
     # lower-case ones. `Eigen/QR` is no Qt header, so no other folder may stand before the name.
-    r"(?:[Qq]t\d*/)?Q(?:t\w*|[A-Z]\w*)(?:/.+|\.h)?|[Qq]t\d*/.+|q(?:t\w+|global|object|widget|window|string|\w*application)\.h"
-    r"|(?:GLFW|GL|GLES\d*|glad|X11|SDL\d*|imgui|vtk)\b.*|vtk\w+\.h": (VIEWER, "the core is headless"),
+    r"(?:[Qq]t\d*/)?Q(?:t\w*|[A-Z]\w*)(?:/.+|\.h)?|[Qq]t\d*/.+"
+    r"|q(?:t\w+|global|object|widget|window|string|\w*application)\.h"
+    r"|(?:GLFW|GL|GLES\d*|EGL|glad|X11|SDL\d*|imgui|vtk|vulkan|gtk|wayland)\b.*|vtk\w+\.h": (
+        VIEWER,
+        "the core is headless",
+    ),
 }
 PACKAGE = re.compile(
     r"(?:find_package|pkg_check_modules|FetchContent_Declare|find_library)\s*\(\s*"
@@ -64,8 +69,8 @@ def include_violations(text: str, location: str, root: Path) -> list[str]:
         rules = [rule for pattern, rule in HEADERS.items() if re.fullmatch(pattern, header) is not None]
         engine = (root / "core" / "engine").resolve()
         files = included_files(header, root / location, root / "core")
-        if any(path.is_relative_to(engine) for path in files) and HEADERS[r"mechsim/engine/.+"] not in rules:
-            rules.append(HEADERS[r"mechsim/engine/.+"])
+        if any(path.is_relative_to(engine) for path in files) and HEADERS[ENGINE_HEADER] not in rules:
+            rules.append(HEADERS[ENGINE_HEADER])
         found += [f"{location}: {header}: {why}" for allowed, why in rules if not location_matches(location, allowed)]
     return found
 
@@ -136,6 +141,12 @@ def test_no_build_file_or_requirement_names_a_display_library_or_another_engine(
         ("qt/QtCore", "core/kernel/src/kernel.cpp", 1),
         ("qglobal.h", "core/kernel/src/kernel.cpp", 1),
         ("QtCore", "core/viewer_debug/src/window.cpp", 0),
+        ("EGL/egl.h", "core/kernel/src/kernel.cpp", 1),
+        ("vulkan/vulkan.h", "core/kernel/src/kernel.cpp", 1),
+        ("wayland-client.h", "core/kernel/src/kernel.cpp", 1),
+        ("gtk/gtk.h", "core/kernel/src/kernel.cpp", 1),
+        # No such header today: the spelled path decides where no file does.
+        ("../../engine/include/mechsim/engine/world.hpp", "core/kernel/src/kernel.cpp", 1),
         ("Eigen/QR", "core/kernel/src/kernel.cpp", 0),
         ("chrono", "core/kernel/src/kernel.cpp", 0),
         ("../../engine/include/mechsim/engine/multibody_model.hpp", "core/kernel/src/kernel.cpp", 1),
