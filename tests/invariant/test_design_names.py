@@ -171,6 +171,15 @@ def test_every_common_word_is_a_name_of_a_shipped_design() -> None:
 
 
 @pytest.mark.req("INV-002")
+def test_the_spec_row_lists_the_common_words_that_are_not_searched() -> None:
+    text = (ROOT / "docs" / "spec" / "inv.md").read_text(encoding="utf-8")
+    (row,) = [line for line in text.splitlines() if line.startswith("| INV-002 |")]
+    listed = re.search(r"its `COMMON` list: ([^)]*)\)", row)
+    assert listed is not None
+    assert listed.group(1).split(", ") == [f"`{word}`" for word in COMMON]
+
+
+@pytest.mark.req("INV-002")
 @pytest.mark.parametrize(
     ("name", "text", "expected"),
     [

@@ -1,6 +1,11 @@
 """INV-003, INV-012, INV-013: every YAML file of the repository validates against its schema in `schemas/`, a quantity
 without its unit is refused, and every schema there equals its generated text. The files are walked, never listed: a
-file in a new place or of a kind without a schema fails here until it has one."""
+file in a new place or of a kind without a schema fails here until it has one.
+
+A unit left off is checked two ways: as a bare number in every quantity field of every file, and as text (`"0.5"`),
+which only a loader can refuse, in one shipped file of each kind that states quantities: design, case, catalog, chip,
+integrity, material, material overrides and physics model. Suites state none. Baselines are left out of the second: a
+baseline's `measured` value is accepted as text without its unit."""
 
 from __future__ import annotations
 
@@ -20,16 +25,16 @@ from mechsim.design import chip
 from mechsim.design import schema as design
 from mechsim.design.schema import load_design, shipped_materials, validate_design_file, yaml_loader
 from mechsim.facade import protocol
-from mechsim.facade.files import file_kind
+from mechsim.facade.files import file_kind, validate_file
 from mechsim.integrity import config, fea_import
 from mechsim.library import schema as component
 from mechsim.library.registry import default_registry
-from mechsim.materials import overrides
+from mechsim.materials import MaterialError, load_material_file, overrides
 from mechsim.materials import schema as material
 from mechsim.physics import neutral
 from mechsim.testing import baseline
 from mechsim.testing import schema as case
-from mechsim.testing.schema import ROOT, validate_test_case_file
+from mechsim.testing.schema import DESIGNS_ROOT, ROOT, validate_test_case_file
 
 SCHEMAS = ROOT / "schemas"
 # `file_kind`'s word where the schema file has another name.
@@ -180,12 +185,29 @@ def test_every_quantity_of_the_shipped_files_is_refused_as_a_bare_number() -> No
     assert accepted == []
 
 
+def validate_data_file(path: Path) -> list[str]:
+    """The loader's errors, by the file's kind; a shipped material is known by its folder, which a copy has left."""
+    if path.parent.parts[-2:] == ("materials", "data"):
+        try:
+            load_material_file(path)
+        except MaterialError as error:
+            return [str(error)]
+        return []
+    return validate_file(path, DESIGNS_ROOT)[1]
+
+
 @pytest.mark.req("INV-003")
 @pytest.mark.parametrize(
     ("source", "validate"),
     [
         ("designs/pendulum/design.yaml", validate_design_file),
         ("test_cases/pendulum/P1_period.yaml", validate_test_case_file),
+        ("mechsim/library/catalog/belt_pulley.yaml", validate_data_file),
+        ("chips/stm32_placeholder/chip.yaml", validate_data_file),
+        ("designs/gantry/integrity.yaml", validate_data_file),
+        ("mechsim/materials/data/pla_printed.yaml", validate_data_file),
+        ("schemas/examples/material_overrides.example.yaml", validate_data_file),
+        ("schemas/examples/physics_model.pendulum.yaml", validate_data_file),
     ],
 )
 def test_a_quantity_written_as_text_without_its_unit_is_refused(

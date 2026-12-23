@@ -127,24 +127,80 @@ LINUX_CHECKS = {
 TIERS = ("unit", "reference", "acceptance", "invariant")
 
 
+# The one path filter allowed: the coordinator's bookkeeping, a push of which alone starts no run (W-09).
+BOOKKEEPING = {"docs/briefs/**", "docs/queue.md", "docs/cost-log.md", "docs/cost-log-archive.md"}
+# Integration heads whose every push must be tested.
+HEADS = ("main", "round/10-milestone-7")
+
+
+def admits(patterns: list[str], branch: str) -> bool:
+    """Whether a workflow's `branches` list lets the branch through: `*` stops at a slash, `**` does not, and of the
+    patterns that match, the last decides, a leading `!` taking the branch out."""
+    admitted = False
+    for pattern in patterns:
+        plain = pattern.removeprefix("!")
+        parts = [re.escape(part).replace(r"\*", "[^/]*") for part in plain.split("**")]
+        if re.fullmatch(".*".join(parts), branch) is not None:
+            admitted = not pattern.startswith("!")
+    return admitted
+
+
+def trigger_problems(triggers: Any) -> list[str]:
+    """What keeps pushes to HEADS, or pull requests, from starting a workflow with these `on` triggers."""
+    problems = []
+    for event in ("push", "pull_request"):
+        if event not in triggers:
+            problems.append(f"not started by {event}")
+            continue
+        filters: dict[str, Any] = {}
+        if isinstance(triggers, dict):
+            filters = triggers[event] or {}
+        kept_out = [head for head in HEADS if not admits(filters.get("branches", ["**"]), head)]
+        kept_out += [head for head in HEADS if admits(filters.get("branches-ignore", []), head)]
+        if {"tags", "tags-ignore"} & set(filters) and not {"branches", "branches-ignore"} & set(filters):
+            kept_out += HEADS
+        problems += [f"{event} to {head} filtered out" for head in dict.fromkeys(kept_out)]
+        if "paths" in filters or not set(filters.get("paths-ignore", [])) <= BOOKKEEPING:
+            problems.append(f"{event} filtered by path")
+        if "types" in filters and not {"opened", "synchronize"} <= set(filters["types"]):
+            problems.append(f"{event} filtered by type")
+    return problems
+
+
+def runs(name: str, jobs: dict[str, Any], waiting: tuple[str, ...] = ()) -> bool:
+    """Whether a job is sure to start: no condition, and every job it needs is there and sure to start too."""
+    if name not in jobs or name in waiting or "if" in jobs[name]:
+        return False
+    needs = jobs[name].get("needs", [])
+    if isinstance(needs, str):
+        needs = [needs]
+    return all(runs(needed, jobs, (*waiting, name)) for needed in needs)
+
+
 def missing_on_linux(workflows: dict[str, dict[str, Any]]) -> list[str]:
     """What INV-019 asks for and no Ubuntu job of the workflow is sure to run: a job or step with a condition, or whose
-    failure is let through, does not count; nor does a workflow that no push or pull request starts. A display in any
-    Ubuntu job is reported too."""
+    failure is let through, does not count, nor does a job that needs one that may not start. A trigger that keeps
+    pushes to an integration head or pull requests out is reported too, and so are a display and pytest options from
+    the environment, set for an Ubuntu job or for the whole workflow."""
     problems = []
     for name, checks in LINUX_CHECKS.items():
         document = workflows[name]
-        if not {"push", "pull_request"} <= set(document["on"]):
-            problems.append(f"{name}: not started by pushes and pull requests")
+        problems += [f"{name}: {problem}" for problem in trigger_problems(document["on"])]
         steps: set[str] = set()
-        for job in document["jobs"].values():
-            if not str(job["runs-on"]).startswith("ubuntu-") or "if" in job or "continue-on-error" in job:
+        settings = str(document.get("env", ""))
+        for title, job in document["jobs"].items():
+            if not str(job["runs-on"]).startswith("ubuntu-"):
+                continue
+            settings += str(job)
+            if "continue-on-error" in job or not runs(title, document["jobs"]):
                 continue
             steps |= {
                 str(s["run"]) for s in job["steps"] if "run" in s and "if" not in s and "continue-on-error" not in s
             }
-            if re.search(r"\bDISPLAY\b|xvfb|headless[=:] *false", str(job), re.IGNORECASE) is not None:
-                problems.append(f"{name}: a display")
+        if re.search(r"\bDISPLAY\b|xvfb|headless[=:] *false", settings, re.IGNORECASE) is not None:
+            problems.append(f"{name}: a display")
+        if "PYTEST_ADDOPTS" in settings:
+            problems.append(f"{name}: PYTEST_ADDOPTS")
         problems += [f"{name}: {what}" for what, command in checks.items() if command not in steps]
     return problems
 
@@ -187,10 +243,71 @@ def test_a_job_moved_from_ubuntu_a_lost_trigger_and_a_display_are_reported() -> 
     del moved["python"]["on"]["pull_request"]
     moved["emulated"]["jobs"]["renode"]["env"]["DISPLAY"] = ":99"
     assert missing_on_linux(moved) == [
-        "python: not started by pushes and pull requests",
+        "python: not started by pull_request",
         "firmware: the firmware host tests",
         "emulated: a display",
     ]
+
+
+@pytest.mark.req("INV-019")
+@pytest.mark.parametrize(
+    ("event", "filters", "expected"),
+    [
+        ("push", {"paths": ["docs/**"]}, ["push filtered by path"]),
+        ("push", {"paths-ignore": ["docs/queue.md", "core/**"]}, ["push filtered by path"]),
+        ("push", {"paths-ignore": ["docs/queue.md"]}, []),
+        ("push", {"branches": ["main"]}, ["push to round/10-milestone-7 filtered out"]),
+        ("push", {"branches": ["main", "round/*"]}, []),
+        ("push", {"branches": ["**", "!main"]}, ["push to main filtered out"]),
+        ("push", {"branches-ignore": ["round/**"]}, ["push to round/10-milestone-7 filtered out"]),
+        ("push", {"branches-ignore": ["wip/**"]}, []),
+        ("push", {"tags": ["v*"]}, ["push to main filtered out", "push to round/10-milestone-7 filtered out"]),
+        (
+            "pull_request",
+            {"branches": ["never"]},
+            ["pull_request to main filtered out", "pull_request to round/10-milestone-7 filtered out"],
+        ),
+        ("pull_request", {"types": ["labeled"]}, ["pull_request filtered by type"]),
+        ("push", None, []),
+    ],
+)
+def test_a_trigger_that_keeps_an_integration_head_out_is_reported(
+    event: str, filters: dict[str, Any] | None, expected: list[str]
+) -> None:
+    workflows = {name: _workflow(name) for name in LINUX_CHECKS}
+    workflows["python"]["on"][event] = filters
+    assert missing_on_linux(workflows) == [f"python: {problem}" for problem in expected]
+    assert trigger_problems(["push", "pull_request"]) == []
+    assert trigger_problems(["push"]) == ["not started by pull_request"]
+
+
+@pytest.mark.req("INV-019")
+def test_a_job_that_needs_one_that_never_starts_is_reported() -> None:
+    every = [f"firmware: {what}" for what in LINUX_CHECKS["firmware"]]
+    idle = {"runs-on": "ubuntu-24.04", "steps": []}
+    for needs, others, expected in (
+        ("never", {}, every),
+        ("gate", {"gate": idle | {"if": "false"}}, every),
+        (["gate"], {"gate": idle | {"needs": "first"}, "first": idle | {"if": "false"}}, every),
+        ("gate", {"gate": idle | {"needs": "firmware"}}, every),
+        (["gate", "first"], {"gate": idle | {"needs": "first"}, "first": idle}, []),
+    ):
+        workflows = {name: _workflow(name) for name in LINUX_CHECKS}
+        workflows["firmware"]["jobs"]["firmware"]["needs"] = needs
+        workflows["firmware"]["jobs"] |= others
+        assert missing_on_linux(workflows) == expected, needs
+
+
+@pytest.mark.req("INV-019")
+@pytest.mark.parametrize(("name", "value"), [("DISPLAY", ":0"), ("PYTEST_ADDOPTS", "--collect-only")])
+def test_a_display_or_pytest_options_from_the_environment_are_reported(name: str, value: str) -> None:
+    expected = {"DISPLAY": "python: a display", "PYTEST_ADDOPTS": "python: PYTEST_ADDOPTS"}[name]
+    for place in ("workflow", "job", "step"):
+        workflows = {title: _workflow(title) for title in LINUX_CHECKS}
+        python = workflows["python"]
+        holder = {"workflow": python, "job": python["jobs"]["python"], "step": python["jobs"]["python"]["steps"][-1]}
+        holder[place]["env"] = {name: value}
+        assert missing_on_linux(workflows) == [expected], place
 
 
 @pytest.mark.req("INV-020")
