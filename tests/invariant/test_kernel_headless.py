@@ -17,9 +17,9 @@ CORE = ROOT / "core"
 VIEWER = "viewer_debug"
 SOURCES = frozenset({".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl"})
 INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', re.MULTILINE)
-# Qt's headers (<QWidget>, <QtGui/...>, qobject.h) and the display and window libraries' own.
+# Qt's headers (<QWidget>, <QtCore>, <QtGui/...>, <qt6/QtGui/...>, qobject.h) and the display and window libraries' own.
 DISPLAY_HEADER = re.compile(
-    r"^(?:Qt\w*/.*|Q[A-Z]\w*|q(?:object|widget|window|application|global)\.h|"
+    r"^(?:(?:.*/)?(?:Qt\w*|qt-?\d*)(?:/.*)?|Q[A-Z]\w*|q(?:object|widget|window|application|global)\.h|"
     r"(?:GL|GLES\d?|EGL|GLFW|SDL\d?|X11|xcb|wayland\w*|vulkan|imgui|gtk|gdk|Cocoa|OpenGL|OpenGLES|AppKit|MetalKit)/.*|"
     r"(?:glad|glew|glfw\d?|glut|freeglut|SDL\d?|imgui\w*|raylib|raygui|vulkan|wingdi|gdiplus|d3d\w+|dxgi\w*|"
     r"xcb|wayland-client)\.h)$"
@@ -102,13 +102,37 @@ def test_ker_026_the_built_extension_names_no_display_library() -> None:
 @pytest.mark.req("KER-026")
 @pytest.mark.parametrize(
     "header",
-    ["QObject", "QtWidgets/QWidget", "qwidget.h", "GL/gl.h", "GLFW/glfw3.h", "X11/Xlib.h", "SDL.h", "imgui.h"],
+    [
+        "QObject",
+        "QtCore",
+        "QtGlobal",
+        "QtWidgets",
+        "QtWidgets/QWidget",
+        "qt6/QtCore/QObject",
+        "qt6/QtGlobal",
+        "qt5/QtGui/qpainter.h",
+        "x86_64-linux-gnu/qt6/QtCore/QObject",
+        "qwidget.h",
+        "GL/gl.h",
+        "GLFW/glfw3.h",
+        "X11/Xlib.h",
+        "SDL.h",
+        "imgui.h",
+    ],
 )
 def test_ker_026_a_display_header_is_found_outside_the_debug_viewer_only(header: str, tmp_path: Path) -> None:
     for directory in ("kernel", VIEWER):
         (tmp_path / directory).mkdir()
         (tmp_path / directory / "window.cpp").write_text(f"#include <vector>\n#include <{header}>\n", encoding="utf-8")
     assert display_includes(tmp_path) == [f"kernel/window.cpp: {header}"]
+
+
+@pytest.mark.req("KER-026")
+@pytest.mark.parametrize("header", ["Eigen/QR", "Eigen/src/QR/HouseholderQR.h", "queue", "mechsim/kernel/qty.hpp"])
+def test_ker_026_a_header_that_only_looks_like_qts_is_not_found(header: str, tmp_path: Path) -> None:
+    (tmp_path / "kernel").mkdir()
+    (tmp_path / "kernel" / "solve.cpp").write_text(f"#include <{header}>\n", encoding="utf-8")
+    assert display_includes(tmp_path) == []
 
 
 @pytest.mark.req("KER-026")

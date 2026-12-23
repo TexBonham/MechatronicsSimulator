@@ -196,13 +196,14 @@ class RunnerState:
 class RunnerParty(core.Party):  # type: ignore[misc]
     """Publishes `signals.operator_commands` and `signals.external_inputs` (KER-008): a command or E-stop press reaches
     the signal layer at this party's first step at or after its tick; a press window holding none of its steps is
-    refused at `start` (KER-023)."""
+    refused at `start` (KER-023). `config` is the run configuration of the kernel that takes the party: its nominal rate
+    is the physics rate, and the kernel steps it at `party_rates["runner"]` where that is set."""
 
-    def __init__(self, state: RunnerState, rate: Any) -> None:
+    def __init__(self, state: RunnerState, config: Any) -> None:
         super().__init__()
         self._state = state
-        self._rate = rate
-        self._period = 0
+        self._rate = config.physics_rate
+        self._stepped_rate = config.party_rates.get(self.name(), config.physics_rate)
 
     def name(self) -> str:
         return "runner"
@@ -226,13 +227,13 @@ class RunnerParty(core.Party):  # type: ignore[misc]
         self._state.events = []
         self._state.fault_code = None
         self._state.reported_fault = None
-        self._period = core.period_in_ticks(self._rate, base_rate).count()
+        period = core.period_in_ticks(self._stepped_rate, base_rate).count()
         for instance, start, end in self._state.presses:
-            first = math.ceil(Fraction(start, self._period)) * self._period
+            first = math.ceil(Fraction(start, period)) * period
             if first >= end:
                 raise core.KernelConfigError(
                     f"E-stop press window [{start}, {end}) on '{instance}' holds none of the runner party's steps, one "
-                    f"every {self._period} ticks (KER-023)"
+                    f"every {period} ticks (KER-023)"
                 )
 
     def read_inputs(self, inputs: Any) -> None:
@@ -252,11 +253,6 @@ class RunnerParty(core.Party):  # type: ignore[misc]
         """Controller outputs are read once per controller step (t a multiple of its period, before the controller
         steps at t), so each tick's event log is recorded once, stamped with the controller step that wrote it."""
         state = self._state
-        if len(state.presses) > 0 and dt.count() != self._period:
-            raise core.KernelConfigError(
-                f"the runner party steps every {dt.count()} ticks, but its E-stop press windows were checked at its "
-                f"nominal rate ({self._period} ticks)"
-            )
         state.tick = int(t.count())
         if state.tick == 0 or state.tick % state.control_period != 0:
             return
