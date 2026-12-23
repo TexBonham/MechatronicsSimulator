@@ -47,7 +47,9 @@ Oracle tests in each brief:
   mutated design that `validate` passes must also start a run.
 - U1 and U2: `test_library_user_copies.py` already tries every shipped type renamed; LIB-008's stub must turn green with
   its `REFUSED` table empty, and a renamed copy's recording must equal the shipped type's bit for bit.
-- R1: the load at the hook against m (g + a) by hand; the stepper line on a half-step design and none on the shipped ones.
+- R1: the load at the hook against m (g + a) by hand; the stepper line on a half-step design, on a motor within 1 % of its
+  curve's last speed (where it is already lost), and none on the shipped ones. A run then reads the hook's or end
+  effector's rating, so the type leaves `READ_BY_NO_RUN` (`tests/invariant/test_lib_stubs.py`) and gets its LIB-021 test.
 
 Then a Fable review from the spec and the diff per brief (U1 and U2 together once both are written, if U2's review would
 otherwise repeat U1's), the invariant auditor beside it (Sonnet; Opus at the gate), then the commit candidate. Back to the
