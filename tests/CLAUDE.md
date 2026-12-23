@@ -91,13 +91,13 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 |---|---|---|
 | Worked examples | `tests/unit/test_component_schema.py` | 97 |
 | Facets | `tests/unit/test_component_schema.py` | 153 |
-| Tiers | `tests/unit/test_component_schema.py` | 355 |
-| Parameters | `tests/unit/test_component_schema.py` | 410 |
-| Part resolution | `tests/unit/test_component_schema.py` | 485 |
-| Parts | `tests/unit/test_component_schema.py` | 662 |
-| Category rules | `tests/unit/test_component_schema.py` | 735 |
-| Plugin reference | `tests/unit/test_component_schema.py` | 837 |
-| Structure | `tests/unit/test_component_schema.py` | 860 |
+| Tiers | `tests/unit/test_component_schema.py` | 366 |
+| Parameters | `tests/unit/test_component_schema.py` | 421 |
+| Part resolution | `tests/unit/test_component_schema.py` | 496 |
+| Parts | `tests/unit/test_component_schema.py` | 673 |
+| Category rules | `tests/unit/test_component_schema.py` | 746 |
+| Plugin reference | `tests/unit/test_component_schema.py` | 848 |
+| Structure | `tests/unit/test_component_schema.py` | 871 |
 
 ## Section index, `unit/test_neutral_model.py`
 
@@ -119,42 +119,42 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 
 | Section | File | Line |
 |---|---|---|
-| Pendulum and the neutral model | unit/test_builder.py | 70 |
-| Mass properties | unit/test_builder.py | 176 |
-| Shapes and contacts | unit/test_builder.py | 199 |
-| Lumped and structural members | unit/test_builder.py | 271 |
-| Transmissions | unit/test_builder.py | 384 |
-| STEP bodies | unit/test_builder.py | 438 |
-| Shipped gantry, rigid members, module order | unit/test_builder.py | 739 |
-| Loud failures | unit/test_builder.py | 857 |
+| Pendulum and the neutral model | unit/test_builder.py | 71 |
+| Mass properties | unit/test_builder.py | 177 |
+| Shapes and contacts | unit/test_builder.py | 200 |
+| Lumped and structural members | unit/test_builder.py | 272 |
+| Transmissions | unit/test_builder.py | 385 |
+| STEP bodies | unit/test_builder.py | 439 |
+| Shipped gantry, rigid members, module order | unit/test_builder.py | 740 |
+| Loud failures | unit/test_builder.py | 860 |
 | Shipped examples | unit/test_design_schema.py | 102 |
-| Header and version | unit/test_design_schema.py | 193 |
-| Open parameters | unit/test_design_schema.py | 304 |
-| Bodies | unit/test_design_schema.py | 400 |
-| Joints | unit/test_design_schema.py | 835 |
-| Components | unit/test_design_schema.py | 1011 |
-| Signals and pin bindings | unit/test_design_schema.py | 1118 |
-| Power | unit/test_design_schema.py | 1244 |
-| Environment, firmware, structural | unit/test_design_schema.py | 1281 |
-| Wiring and rail consumers | unit/test_design_schema.py | 1382 |
-| Contact environment | unit/test_design_schema.py | 1583 |
-| Chip pin map | unit/test_design_schema.py | 1828 |
-| Operator messages | unit/test_design_schema.py | 1908 |
-| Errors | unit/test_design_schema.py | 1988 |
-| CAD mass cross-check | unit/test_design_schema.py | 2045 |
-| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2127 |
-| Milestone 3 structural data (DES-033, DES-034, BLD-019, BLD-032, LIB-030) | unit/test_design_schema.py | 2264 |
-| Loading, design version, resolution | unit/test_runner.py | 97 |
-| Initial state and controller precondition | unit/test_runner.py | 161 |
-| Command timeline | unit/test_runner.py | 204 |
-| Fault timeline | unit/test_runner.py | 259 |
-| End conditions and run errors | unit/test_runner.py | 392 |
-| Configuration, seeds, mode, dry | unit/test_runner.py | 468 |
-| Suites and sweeps | unit/test_runner.py | 572 |
-| Suite files | unit/test_runner.py | 676 |
-| Fault routing through the driver | unit/test_runner.py | 785 |
-| Overrides and part substitution | unit/test_runner.py | 829 |
-| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1005 |
+| Header and version | unit/test_design_schema.py | 238 |
+| Open parameters | unit/test_design_schema.py | 349 |
+| Bodies | unit/test_design_schema.py | 445 |
+| Joints | unit/test_design_schema.py | 880 |
+| Components | unit/test_design_schema.py | 1056 |
+| Signals and pin bindings | unit/test_design_schema.py | 1163 |
+| Power | unit/test_design_schema.py | 1289 |
+| Environment, firmware, structural | unit/test_design_schema.py | 1326 |
+| Wiring and rail consumers | unit/test_design_schema.py | 1427 |
+| Contact environment | unit/test_design_schema.py | 1628 |
+| Chip pin map | unit/test_design_schema.py | 1873 |
+| Operator messages | unit/test_design_schema.py | 1953 |
+| Errors | unit/test_design_schema.py | 2033 |
+| CAD mass cross-check | unit/test_design_schema.py | 2090 |
+| Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2172 |
+| Milestone 3 structural data (DES-033, DES-034, BLD-019, BLD-032, LIB-030) | unit/test_design_schema.py | 2309 |
+| Loading, design version, resolution | unit/test_runner.py | 99 |
+| Initial state and controller precondition | unit/test_runner.py | 162 |
+| Command timeline | unit/test_runner.py | 205 |
+| Fault timeline | unit/test_runner.py | 260 |
+| End conditions and run errors | unit/test_runner.py | 393 |
+| Configuration, seeds, mode, dry | unit/test_runner.py | 469 |
+| Suites and sweeps | unit/test_runner.py | 573 |
+| Suite files | unit/test_runner.py | 679 |
+| Fault routing through the driver | unit/test_runner.py | 788 |
+| Overrides and part substitution | unit/test_runner.py | 832 |
+| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1008 |
 | Statistics | unit/test_scoring.py | 83 |
 | Criteria | unit/test_scoring.py | 183 |
 | Cases and errored runs | unit/test_scoring.py | 605 |
@@ -164,13 +164,13 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Header | unit/test_test_case_schema.py | 182 |
 | Open parameters | unit/test_test_case_schema.py | 332 |
 | Initial state | unit/test_test_case_schema.py | 393 |
-| Commands | unit/test_test_case_schema.py | 528 |
-| Faults | unit/test_test_case_schema.py | 600 |
-| End condition | unit/test_test_case_schema.py | 764 |
-| Criteria | unit/test_test_case_schema.py | 814 |
-| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1140 |
-| Suite file | unit/test_test_case_schema.py | 1262 |
-| Files | unit/test_test_case_schema.py | 1332 |
+| Commands | unit/test_test_case_schema.py | 531 |
+| Faults | unit/test_test_case_schema.py | 603 |
+| End condition | unit/test_test_case_schema.py | 769 |
+| Criteria | unit/test_test_case_schema.py | 819 |
+| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1147 |
+| Suite file | unit/test_test_case_schema.py | 1269 |
+| Files | unit/test_test_case_schema.py | 1339 |
 | Fixtures and helpers | unit/test_record.py | 57 |
 | Body, joint and contact channels | unit/test_record.py | 83 |
 | Named signal checks | unit/test_record.py | 145 |
@@ -180,10 +180,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Controller state and fault log | unit/test_record.py | 384 |
 | Stepper and estop catalog entries | unit/test_library_catalog.py | 26 |
 | Milestone 2 catalog types (LIB-019, LIB-025, LIB-026, LIB-027) | unit/test_library_catalog.py | 47 |
-| Parametrized case builders | unit/test_library_catalog.py | 182 |
-| Shipped files and placeholders | unit/test_library_catalog.py | 266 |
-| Sensor types | unit/test_library_catalog.py | 329 |
-| Milestone 3 structural types (LIB-020, LIB-030) | unit/test_library_catalog.py | 568 |
+| Parametrized case builders | unit/test_library_catalog.py | 184 |
+| Shipped files and placeholders | unit/test_library_catalog.py | 268 |
+| Sensor types | unit/test_library_catalog.py | 331 |
+| Milestone 3 structural types (LIB-020, LIB-030) | unit/test_library_catalog.py | 571 |
 | Clients reach the simulator only through the facade | unit/test_facade_service.py | 72 |
 | validate, run, suite, replay (FAC-010) | unit/test_facade_service.py | 113 |
 | Run errors (FAC-014) | unit/test_facade_service.py | 281 |
@@ -194,18 +194,18 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Files (FAC-017) | unit/test_facade_service.py | 571 |
 | Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 608 |
 | Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 696 |
-| Fixtures and helpers | acceptance/test_acc_stubs.py | 39 |
-| ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 106 |
-| Refusal helpers | acceptance/test_acc_stubs.py | 237 |
-| ACC-009 to ACC-024 | acceptance/test_acc_stubs.py | 259 |
-| ACC-025 to ACC-028 | acceptance/test_acc_stubs.py | 533 |
-| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1098 |
-| G16, motor sizing (ACC-031, ACC-032, LIB-017) | acceptance/test_acc_stubs.py | 1468 |
-| In motion, evaluation start 0 (ACC-032, rulings 93, 95) | acceptance/test_acc_stubs.py | 1903 |
-| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2098 |
-| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2151 |
-| PHY-016 | acceptance/test_acc_stubs.py | 2744 |
-| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2747 |
+| Fixtures and helpers | acceptance/test_acc_stubs.py | 40 |
+| ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 107 |
+| Refusal helpers | acceptance/test_acc_stubs.py | 238 |
+| ACC-009 to ACC-024 | acceptance/test_acc_stubs.py | 260 |
+| ACC-025 to ACC-028 | acceptance/test_acc_stubs.py | 534 |
+| ACC-029 to ACC-032 | acceptance/test_acc_stubs.py | 1099 |
+| G16, motor sizing (ACC-031, ACC-032, LIB-017) | acceptance/test_acc_stubs.py | 1469 |
+| In motion, evaluation start 0 (ACC-032, rulings 93, 95) | acceptance/test_acc_stubs.py | 1904 |
+| ACC-033 to ACC-034 | acceptance/test_acc_stubs.py | 2099 |
+| ACC-035 to ACC-045 | acceptance/test_acc_stubs.py | 2152 |
+| PHY-016 | acceptance/test_acc_stubs.py | 2752 |
+| Native references (ACC-037, ACC-039 to ACC-043) | acceptance/test_acc_stubs.py | 2755 |
 
 Filled gantry: `test_builder_support.py`.
 

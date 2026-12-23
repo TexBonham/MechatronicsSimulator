@@ -29,8 +29,8 @@ mechsim/              Python package; one subpackage per module
 board_interface/      the C header firmware writes against
 chips/                chip definitions: platform description, SVD, pin-map template
 schemas/              JSON Schema for every YAML file type, generated from the pydantic models
-designs/              design files; designs/gantry/ is the reference design, designs/pendulum/ the second
-test_cases/           test suites; test_cases/gantry/ holds G1 to G16
+designs/              design files; gantry, arm, four_bar, pendulum and the reference beams and ropes (designs/README.md)
+test_cases/           test suites, a folder per design; test_cases/gantry/ holds G1 to G16
 firmware/             controller source trees in this repo; vendor HAL only under firmware/board/<chip>/
 web/                  browser client
 tests/                the simulator's own unit and reference tests
@@ -83,9 +83,9 @@ cd MechatronicsSimulator
 uv sync                                  # .venv from uv.lock, then builds mechsim._core_ext (about 5 min cold)
 cmake --preset debug-sanitize            # Debug, ASan, UBSan, clang-tidy, warnings as errors
 cmake --build --preset debug-sanitize -j2
-ctest --preset debug-sanitize -j2        # 257 cases at the milestone 1 gate
-cd firmware && cmake --preset host && cmake --build --preset host && ctest --preset host && cd ..   # 62 tests
-uv run pytest -q                         # 2909 passed, 282 strict-xfail stubs at the gate
+ctest --preset debug-sanitize -j2        # the C++ tests under the sanitizers
+cd firmware && cmake --preset host && cmake --build --preset host && ctest --preset host && cd ..
+uv run pytest -q                         # every tier; known gaps report as expected failures
 ```
 
 `uv sync` compiles the C++ extension through scikit-build-core, so the toolchain above must exist before it runs;

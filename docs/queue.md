@@ -4,33 +4,14 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
-Round 10 (milestone 7, finish version 1) STARTED 2026-12-23: plan `docs/briefs/round-10/plan.md` signed off by the owner
-("Start with defaults"), decisions 1 to 6 at their defaults; decision 6 accepts the ten tolerance cells still marked
-"proposed" (nine of them live: PHY-021 is withdrawn). Found while setting them (V1), still owed by the owner, for the gate:
-ACC-034 (swing decay, proposed 2 % of the closed-form envelope over 20 periods), ACC-038 (0.01 N m, open until the electrical
-tier), ENG-053 (drag: 1 % and 5 %), ENG-054 (static start: 1e-9 of scale). `round/10-milestone-7` cut from landing 7 of round 9 (7b2509c, its CI running). Wave 1: V1 the coordinator, inline
-(`wip/10-v1`: Decisions row 55's feature level, and the ten cells with their named constants); V2 (`m7-v2.md`,
-`wip/10-v2`, in `MechatronicsSimulator-09-f1`), V3 (`m7-v3.md`, `wip/10-v3`, in `-09-h1`), L1 (`m7-l1.md`, `wip/10-l1`, in
-`-09-s1`).
+Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmations, report below, "Milestone 7 gate report".
+Every landing is merged into `round/10-milestone-7` (c1ad95f, the code of 304790c). The close waits on `wip/10-close` for the
+owner's review; nothing is merged to main and no pull request is open. Owed by the owner: the close, the decisions in
+`docs/briefs/round-10/gate-decisions.md`, and the word for main.
 
-State 2026-12-23, 07:15 UTC. PR 11 merged to main as b5f3993 on the owner's word ("Merge PR 11, keep going until all the
-millstones for the next section are done, then report at the gate"); main green. No report per agent; the next stop is the
-gate, or a decision that changes what gets built. The close waits for the owner's review.
-
-- Landing 2 (V1, V2, V3, L1, V4 and their fix rounds) merged into the round branch as f3fe885: reviews accepted, green.
-- Landing 5 (V5 units and part tiers, V6 a reference test per type, V4's second fix round, P1 engine speed and stepper
-  torque, S1 brake and baselines, both reviews' fixes) merged into the round branch as 420a950: bce26e1 green on all four.
-- Landing 6 (`wip/10-land6`, 304790c, on landing 5): B1, joint backlash, with its fix round (one law on both tiers; a
-  transmission's backlash refused on the second-order tier), BLD-047 (a component's mass in no body's mass, with a report
-  line) and the suite command's refusals. Audit and two Fable reviews done, all findings applied; accepted. CI running; at
-  b08ef1a (the same engine code) python on both systems, browser, cad, renode and firmware were green.
-- The gate audit (Opus) and gate review (Fable) run on a trial merge of landing 6 (`-10-v1`, detached) while CI runs; the
-  reference-validator waits for CI's logs.
-- Then the gate (briefs written: `gate-reference-validator.md`, `gate-invariant-audit.md`, `review-round10-gate.md`), the close
-  sweep, the close commit for the owner.
-
-The gate's decision list is `docs/briefs/round-10/gate-decisions.md`, kept current. Carried, not for the gate: two case
-files of one id in a folder suite pass without a baseline in play, and their archives share a name.
+Next: the round 11 plan, after the owner's answers. Proposed first: `mechsim validate` finding the mistakes that now fail at
+the run, and a guide to writing a design (decision 4), with decisions 7 and 8; then a user's own part types (decision 3). When
+round 11's branch is cut, `HEADS` in `tests/invariant/test_inv_stubs.py` names it.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
@@ -676,6 +657,43 @@ PR #7 merged 2026-11-18 at d619725 (merge commit). The owner's hands-on test run
 that head, with `docs/human-test.md` as the instructions; its findings feed the round 6 plan. Briefs of record
 in `docs/briefs/round-05/`; worktrees `../MechatronicsSimulator-05-<letter>`. Round 4's rulings and gate report
 are below for reference; round 4's cost rows are in `docs/cost-log-archive.md`.
+
+## Milestone 7 gate report (round 10, coordinator, 2026-12-23)
+
+Fable gate review at a723669 (the code of 304790c; `docs/briefs/round-10/review-round10-gate.md`): **pass with owner
+confirmations**, nothing in the code blocks the merge. CI green on every job of the four workflows at 304790c (cpp
+51292310996, python 51292311055, emulated 51292310951, firmware 51292310985). Reference tier (reference-validator, from CI's
+logs and artifacts): no failure; C++ 910 of 910 on g++ and clang under the sanitizers and release, 875 of 875 on Windows;
+Python 7077 passed on Linux and on Windows, long tier 80, reference step 375, `python-cad` 48; Renode 35 C++ and 13 Python,
+CTL-015 26 of 26 pins equal on each of G1 to G4, the worst tick G12 4400 of 5120 cycles. Misses, all recorded and on the
+decision list: ENG-029 on G15 and S1_settle, LIB-022 at each curve's last speed. The four-bar meets its closed form to 1.4e-15 rad;
+the stepper is within 6.6 % and 0.23 % of its two curves at the other speeds. Not printed by CI, so shown only by the tests
+passing: the INV-022 digests, REC-029's level.
+Opus invariant audit of the round (`git diff b5f3993 a723669`): every invariant holds, invariant tier 734 passed; findings: eight
+rows without their "proposed" mark, a report test counted as ENG-029's evidence, three stale texts, all fixed on the close.
+
+What version 1 can do, as shown and no further:
+- A design file describes open chains and closed loops (one closure per loop, ADR 0021), belts, screws, gears, ropes and
+  flexible members, and free play in a revolute, prismatic or planar joint.
+- The gantry (G1 to G16) and the arm (A1 to A9) run as batches with a report; the gantry's G12 settle and swing rows
+  (ACC-025, ACC-026) fail by record until the gantry team sets limits.
+- The same design, case, seed and mode give the same recording on one platform and build among x86-64 CPUs with FMA and AVX2;
+  a run records its CPU level (REC-029).
+- The gate reviewer built a new motorised design by hand outside the repository: it validated, ran and scored. Common mistakes
+  are found late and in words a user cannot act on (decision 4).
+- Acceptance criteria: 1, 2, 5 and 6 met; 4 as rewritten; 3 in part (ACC-038 open).
+
+The gate's rule, "a real test, a ruling, or a named debtor", holds once the owner answers decisions 1, 2, 3, 9, 10 and C2.
+Without a passing test then: ACC-025, ACC-026 (gantry team), PHY-024 (ruling 83), CTL-023, VIE-013, VIE-018, VIE-019
+(roadmap), and what those answers leave open.
+
+Two errors of the coordinator's, both found by review: B1's brief let a joint's damper pull its flank back (up to 5.7 times too
+fast on the second-order tier), and BLD-047's first test broke another test's count. Both fixed before landing 6.
+
+Cost: about 7.2M tokens over 45 rows, the close included, against the plan's 3.2M to 6M, central 4.2M: 1.7 times the central.
+Fresh writers cost what was planned (median 217K against 247K); the overrun is reviews (six fresh Fable reviews, median 252K
+against 181K), fix rounds (about 100K against 54K) and Sonnet audits (96K against 43K), plus V5, V6 and the second review of
+B1, none of them in the plan.
 
 ## Milestone 6 gate report (round 9, coordinator, 2026-12-22)
 
