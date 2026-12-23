@@ -1,6 +1,7 @@
 """Invariant tier: import boundaries hold across the whole repository.
 
-INV-005: engines and emulators stay behind adapters. INV-009: the core is headless.
+INV-005: engines and emulators stay behind adapters. INV-009: the core is headless. INV-015: the check itself, over the
+whole repository; its C++ part is `test_import_boundaries_cpp.py`, its breaks `tests/unit/test_check_imports.py`.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from check_imports import check_paths, check_source, default_root
 
 @pytest.mark.req("INV-005")
 @pytest.mark.req("INV-009")
+@pytest.mark.req("INV-015")
 def test_repository_has_no_import_boundary_violations() -> None:
     root = default_root()
     violations = check_paths([root], root)

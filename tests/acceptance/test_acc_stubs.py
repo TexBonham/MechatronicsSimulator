@@ -2713,6 +2713,7 @@ def _acc_045_values(driver: CoreDriver) -> dict[str, bytes]:
 
 
 @pytest.mark.req("ACC-045")
+@pytest.mark.req("INV-014")
 def test_acc_045(tmp_path: Path) -> None:
     """Acceptance criterion 6: rerunning any case with the same seed shall give identical results.
 

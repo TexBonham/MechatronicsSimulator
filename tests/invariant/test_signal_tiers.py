@@ -201,7 +201,7 @@ def _part(registry: Registry, kind: ComponentType) -> CatalogPart:
 # ===== Tests ===============================================================
 
 
-@pytest.mark.req("SIG-031", "LIB-006")
+@pytest.mark.req("SIG-031", "LIB-006", "INV-006")
 def test_every_higher_tier_of_a_tiered_signal_type_is_either_unevaluated_or_has_its_effect_stated() -> None:
     registry = default_registry()
     tiered = _tiered(registry)
@@ -216,7 +216,7 @@ def test_every_higher_tier_of_a_tiered_signal_type_is_either_unevaluated_or_has_
         assert all(tier in names[1:] for tier in tiers), name
 
 
-@pytest.mark.req("SIG-031", "LIB-006")
+@pytest.mark.req("SIG-031", "LIB-006", "INV-006")
 def test_a_lower_tier_steps_bit_identically_with_higher_tier_values_present_and_a_higher_tier_adds_its_effect() -> None:
     registry = default_registry()
     for kind in _tiered(registry):
