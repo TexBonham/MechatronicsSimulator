@@ -50,6 +50,7 @@ VOLT = "[mass] * [length] ** 2 / [time] ** 3 / [current]"
 FORCE = "[mass] * [length] / [time] ** 2"
 ACCEL = "[length] / [time] ** 2"
 RATE = "1 / [time]"
+TURN_RATE = "[angle] / [time]"
 TORQUE = "[mass] * [length] ** 2 / [time] ** 2"
 
 NEW_TYPES: dict[str, tuple[str, str, str]] = {
@@ -86,12 +87,12 @@ PARAMETERS: dict[str, dict[str, Declared]] = {
     "serial_imu": {
         "mass": ("[mass]", 0.0, False, None, None),
         "resolution": (ACCEL, 0.0, False, None, None),
-        "gyro_resolution": (RATE, 0.0, False, None, None),
+        "gyro_resolution": (TURN_RATE, 0.0, False, None, None),
         "noise": ("[length] / [time] ** 1.5", 0.0, False, None, 0.0),
-        "gyro_noise": ("1 / [time] ** 0.5", 0.0, False, None, 0.0),
-        "gyro_offset_x": (RATE, None, False, None, 0.0),
-        "gyro_offset_y": (RATE, None, False, None, 0.0),
-        "gyro_offset_z": (RATE, None, False, None, 0.0),
+        "gyro_noise": ("[angle] / [time] ** 0.5", 0.0, False, None, 0.0),
+        "gyro_offset_x": (TURN_RATE, None, False, None, 0.0),
+        "gyro_offset_y": (TURN_RATE, None, False, None, 0.0),
+        "gyro_offset_z": (TURN_RATE, None, False, None, 0.0),
         "delay": ("[time]", 0.0, False, None, 0.0),
         "sample_rate": (RATE, 1.0, False, None, None),
         "supply_voltage": (VOLT, 0.0, True, None, None),
@@ -115,11 +116,12 @@ SI_UNIT: dict[str, str] = {
     VOLT: "V",
     "[time]": "s",
     RATE: "Hz",
+    TURN_RATE: "rad/s",
     "[current]": "A",
     ACCEL: "m/s^2",
     TORQUE: "N*m",
     "[length] / [time] ** 1.5": "m/s^2/Hz^0.5",
-    "1 / [time] ** 0.5": "rad/s/Hz^0.5",
+    "[angle] / [time] ** 0.5": "rad/s/Hz^0.5",
 }
 
 EXPECTED_PART_VALUES: dict[str, dict[str, float | bool]] = {
@@ -407,6 +409,7 @@ def test_header_states_the_open_design_seam(type_name: str) -> None:
 def test_parameter_bound_at_inside_and_outside(type_name: str, parameter_name: str, value: str, valid: bool) -> None:
     data = with_value(type_name, parameter_name, value)
     if valid:
+        data["parts"][0]["tier"] = data["types"][0]["tiers"][-1]["name"]
         part = CatalogFile.model_validate(data).resolved_parts()[0]
         assert parameter_name in part.values
     else:

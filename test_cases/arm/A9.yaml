@@ -61,13 +61,13 @@ commands:
   - at: 2 s
     message: joints
     payload:
-      t1: "-1.2"
-      t2: "0"
+      t1: -1.2 rad
+      t2: 0 rad
   - at: 9.5 s
     message: joints
     payload:
-      t1: "0.6"
-      t2: "0"
+      t1: 0.6 rad
+      t2: 0 rad
 end:
   at: 15.5 s
   max_duration: 15.5 s

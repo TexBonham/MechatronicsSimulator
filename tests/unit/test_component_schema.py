@@ -286,6 +286,17 @@ def test_torque_speed_curve_parsed_to_si() -> None:
     assert math.isclose(curve[1].speed, 20.0 * math.pi)
 
 
+@pytest.mark.req("INV-003", "LIB-013")
+@pytest.mark.parametrize(
+    ("speed", "message"),
+    [("5 Hz", "'5 Hz' is a frequency; expected an angular speed"), ("5 1/s", "states neither Hz nor an angle")],
+)
+def test_a_curve_speed_states_an_angle_per_time(speed: str, message: str) -> None:
+    data = curve_data()
+    part(data)["torque_speed_curve"][1]["speed"] = speed
+    rejects(data, message)
+
+
 @pytest.mark.req("LIB-003")
 def test_required_torque_speed_curve_missing() -> None:
     data = curve_data()
@@ -786,7 +797,7 @@ def transmission_data() -> dict[str, Any]:
     item = component(data)
     item["category"] = "transmission"
     for entry in (
-        {"name": "ratio", "dimension": "[length]", "default": "8 mm/turn"},
+        {"name": "ratio", "dimension": "[length] / [angle]", "default": "8 mm/turn"},
         {"name": "efficiency", "dimension": "dimensionless", "default": "0.9", "minimum": "0", "maximum": "1"},
         {"name": "stiffness", "dimension": "[mass] / [time] ** 2", "default": "1 kN/m"},
         {"name": "backlash", "dimension": "[length]", "default": "0 mm"},

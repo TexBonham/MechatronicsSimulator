@@ -39,7 +39,6 @@ from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import Registry, RegistryError, default_registry
-from mechsim.library.schema import dimensions_equal
 from mechsim.schema_base import format_errors
 from mechsim.scoring.score import (
     CaseScore,
@@ -91,7 +90,7 @@ from mechsim.testing.schema import (
     parse_any_quantity,
     si_unit,
 )
-from mechsim.units import UnitError, parse_quantity
+from mechsim.units import UnitError, dimensions_equal, parse_quantity
 
 DEFAULT_PHYSICS_STEP = 0.001
 SIGNIFICANT_DIGITS = 12

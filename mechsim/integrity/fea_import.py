@@ -46,8 +46,8 @@ _NUMBER = re.compile(r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 
 
 def _frequency(value: Any) -> float:
-    """A frequency in Hz or a prefixed Hz only: pint reads `rad/s` as 1 / s and `rpm` as 1 / 60 s, so an angular
-    or per-minute rate would pass the dimension check with a 2 pi or 60 error; any other unit is refused by name."""
+    """A frequency in Hz or a prefixed Hz only, the units the result file's schema lists; any other is refused by name,
+    an angular or per-minute rate among them (INV-003)."""
     if isinstance(value, str) and re.match(HERTZ_PATTERN, value) is None:
         rest = _NUMBER.sub("", value)
         unit = rest.strip()

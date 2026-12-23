@@ -43,8 +43,8 @@ commands:
   - at: 13 s
     message: joints
     payload:
-      t1: "0"
-      t2: "0"
+      t1: 0 rad
+      t2: 0 rad
 end:
   at: 35 s
   max_duration: 35 s

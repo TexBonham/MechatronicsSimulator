@@ -7,17 +7,15 @@ the parameters that carry their values; parts supply those values as unit string
 from __future__ import annotations
 
 import argparse
-import functools
 import itertools
 import json
 import math
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-import pint
 from pydantic import (
     BeforeValidator,
     ConfigDict,
@@ -35,7 +33,7 @@ from ruamel.yaml import YAML
 
 from mechsim.schema_base import StrictModel
 from mechsim.textfiles import write_fresh
-from mechsim.units import UnitError, parse_quantity
+from mechsim.units import ANGULAR_SPEED, FREQUENCY, UnitError, dimensionality, dimensions_equal, parse_quantity
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "component.json"
 CATALOG_DIR = Path(__file__).resolve().parent / "catalog"
@@ -59,7 +57,8 @@ LengthText = Annotated[float, BeforeValidator(_parser("[length]")), WithJsonSche
 TorqueText = Annotated[
     float, BeforeValidator(_parser("[mass] * [length] ** 2 / [time] ** 2")), WithJsonSchema(_QUANTITY_SCHEMA)
 ]
-SpeedText = Annotated[float, BeforeValidator(_parser("1 / [time]")), WithJsonSchema(_QUANTITY_SCHEMA)]
+SpeedText = Annotated[float, BeforeValidator(_parser(ANGULAR_SPEED)), WithJsonSchema(_QUANTITY_SCHEMA)]
+FrequencyText = Annotated[float, BeforeValidator(_parser(FREQUENCY)), WithJsonSchema(_QUANTITY_SCHEMA)]
 TemperatureText = Annotated[float, BeforeValidator(_parser("[temperature]")), WithJsonSchema(_QUANTITY_SCHEMA)]
 TimeText = Annotated[float, BeforeValidator(_parser("[time]")), WithJsonSchema(_QUANTITY_SCHEMA)]
 
@@ -118,16 +117,6 @@ class CatalogError(ValueError):
     """A catalog file failed to load; the message names the file."""
 
 
-@functools.cache
-def _dimension_registry() -> pint.UnitRegistry:
-    return pint.UnitRegistry()
-
-
-def dimensions_equal(left: str, right: str) -> bool:
-    registry = _dimension_registry()
-    return bool(registry.get_dimensionality(left) == registry.get_dimensionality(right))
-
-
 # ===== Parameters ======================================================
 
 
@@ -152,7 +141,7 @@ class QuantityParameter(StrictModel):
         if not isinstance(dimension, str):
             raise ValueError(f"parameter {data.get('name')!r} needs a dimension string, got {dimension!r}")
         try:
-            _dimension_registry().get_dimensionality(dimension)
+            dimensionality(dimension)
         except Exception as error:
             raise ValueError(f"parameter {data.get('name')!r}: unknown dimension {dimension!r}") from error
         return data
@@ -305,7 +294,7 @@ class SerialOutput(StrictModel):
     @classmethod
     def _known_dimension(cls, value: str) -> str:
         try:
-            _dimension_registry().get_dimensionality(value)
+            dimensionality(value)
         except Exception as error:
             raise ValueError(f"dimension {value!r} is not a pint dimension: {error}") from error
         return value
@@ -356,6 +345,18 @@ class ComponentType(StrictModel):
             if candidate.name == tier:
                 return names
         raise KeyError(f"type {self.name!r} has no tier {tier!r}")
+
+    def tier_values(self, tier: str, values: Mapping[str, float | bool]) -> dict[str, float | bool]:
+        """What a part at `tier` is read as: the values of its tier's parameters and every lower tier's. A value above
+        the tier is not one of them, so listing it leaves the part's results as they are (invariant 6, LIB-006)."""
+        active = set(self.tier_parameters(tier))
+        return {name: value for name, value in values.items() if name in active}
+
+    def parameter_tier(self, name: str) -> str:
+        for candidate in self.tiers:
+            if name in candidate.parameters:
+                return candidate.name
+        raise KeyError(f"type {self.name!r} has no parameter {name!r}")
 
     @model_validator(mode="after")
     def _consistent(self) -> ComponentType:
@@ -528,7 +529,7 @@ Register = Annotated[ConstantRegister | ControlRegister | StatusRegister | DataR
 
 class RateCode(StrictModel):
     code: int = Field(ge=0)
-    rate: SpeedText = Field(gt=0.0)
+    rate: FrequencyText = Field(gt=0.0)
 
 
 class RateTable(StrictModel):
@@ -702,7 +703,7 @@ class FrameDevice(StrictModel):
 
     word_bits: int = Field(ge=1, le=32)
     signed: bool
-    data_rates: list[Annotated[SpeedText, Field(gt=0.0)]] = Field(min_length=1)
+    data_rates: list[Annotated[FrequencyText, Field(gt=0.0)]] = Field(min_length=1)
     selections: list[FrameSelection] = Field(min_length=1)
     power_up_selection: int
     settling_conversions: int = Field(ge=0)
@@ -771,7 +772,8 @@ class PartEntry(StrictModel):
 
 
 class CatalogPart(StrictModel):
-    """A part resolved against its component type: every active parameter as an SI float or flag (LIB-033).
+    """A part resolved against its component type: every active parameter as an SI float or flag (LIB-033), those of its
+    tier and the tiers below it; `unused` names the given values above its tier, checked and left out (LIB-006).
 
     Validation needs the type in context; build one with `CatalogPart.resolve(entry, component_type)`.
     """
@@ -782,6 +784,7 @@ class CatalogPart(StrictModel):
     description: str | None
     source: str | None
     values: dict[str, float | bool]
+    unused: list[Name] = Field(default_factory=list)
     placeholders: list[Name]
     torque_speed_curve: list[TorqueSpeedPoint] | None
     load_factor_table: list[LoadFactorPoint] | None = None
@@ -815,13 +818,16 @@ class CatalogPart(StrictModel):
             raw_values.update(overrides)
         if entry.type != component.name:
             raise ValueError(f"part {entry.name!r} is of type {entry.type!r}, resolved against {component.name!r}")
+        given = _resolve_values(entry, component, raw_values)
+        values = component.tier_values(entry.tier, given)
         return {
             "name": entry.name,
             "type": entry.type,
             "tier": entry.tier,
             "description": entry.description,
             "source": entry.source,
-            "values": _resolve_values(entry, component, raw_values),
+            "values": values,
+            "unused": [name for name in given if name not in values],
             "placeholders": list(entry.placeholders),
             "torque_speed_curve": entry.torque_speed_curve,
             "load_factor_table": entry.load_factor_table,

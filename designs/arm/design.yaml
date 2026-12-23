@@ -522,9 +522,9 @@ operator_messages:
     destination: controller
     fields:
       - name: t1
-        dimension: dimensionless
+        dimension: "[angle]"
       - name: t2
-        dimension: dimensionless
+        dimension: "[angle]"
   - name: home
     label: home
     source: operator
@@ -539,9 +539,9 @@ operator_messages:
     destination: operator
     fields:
       - name: t1
-        dimension: dimensionless
+        dimension: "[angle]"
       - name: t2
-        dimension: dimensionless
+        dimension: "[angle]"
   - name: status
     label: ready / fault
     source: controller

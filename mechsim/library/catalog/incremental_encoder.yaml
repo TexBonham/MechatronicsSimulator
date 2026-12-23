@@ -9,11 +9,11 @@ types:
         dimension: "[mass]"
         minimum: "0 kg"
       - name: resolution
-        dimension: dimensionless
+        dimension: "[angle]"
         minimum: "0.001 deg"
         maximum: "90 deg"
       - name: noise
-        dimension: dimensionless
+        dimension: "[angle]"
         default: "0 deg"
         minimum: "0 deg"
       - name: delay
@@ -27,7 +27,7 @@ types:
         dimension: "[mass] * [length] ** 2 / [time] ** 3 / [current]"
         minimum: "0 V"
       - name: max_speed
-        dimension: "1 / [time]"
+        dimension: "[angle] / [time]"
         minimum: "0 rpm"
     tiers:
       - name: ideal

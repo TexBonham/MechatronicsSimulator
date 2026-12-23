@@ -190,6 +190,51 @@ def test_other_units_convert_to_si(value: str) -> None:
     assert properties.mass == pytest.approx(1.0, rel=1e-9)
 
 
+@pytest.mark.req("INV-003", "DES-013")
+@pytest.mark.parametrize(
+    ("place", "value", "fragment"),
+    [
+        (("joints", 0, "angular", 0, "backlash"), "0.05", "'0.05' has no unit; expected an angle"),
+        (("joints", 0, "angular", 0, "backlash"), "5 percent", "'5 percent' is a ratio; expected an angle"),
+        (("joints", 0, "angular", 0, "damping"), "0.01 N*m/Hz", "states Hz and no angle"),
+        (("joints", 0, "angular", 0, "friction"), "1 N*m/deg", "expected [mass] * [length] ** 2 / [time] ** 2"),
+        (("bodies", 0, "process"), {**printed_process(), "infill": "20 deg"}, "'20 deg' is an angle; expected a ratio"),
+    ],
+)
+def test_an_angle_and_a_ratio_are_not_taken_for_each_other(place: tuple[Any, ...], value: Any, fragment: str) -> None:
+    data = pendulum()
+    node: Any = data
+    for step in place[:-1]:
+        node = node[step]
+    node[place[-1]] = value
+    rejected(data, fragment)
+
+
+@pytest.mark.req("INV-003", "DES-013")
+def test_a_tick_rate_in_rpm_is_refused_and_a_damping_without_its_radian_is_not() -> None:
+    data = gantry()
+    data["firmware"]["tick_rate"] = "60000 rpm"
+    rejected(data, "'60000 rpm' is an angular speed; expected a frequency (Hz)")
+    data = pendulum()
+    pivot_dof(data)["damping"] = "0.04 N*m*s"
+    assert accepted(data).joints[0].angular[0].damping == 0.04
+
+
+@pytest.mark.req("INV-003", "DES-038")
+def test_an_open_parameter_of_an_angle_field_is_declared_as_an_angle() -> None:
+    def declared(dimension: str, default: str) -> dict[str, Any]:
+        data = gantry()
+        entry = next(item for item in data["open_parameters"] if item["name"] == "shaft_backlash")
+        entry.update(dimension=dimension, default=default)
+        shaft = next(item["angular"][0] for item in data["joints"] if item.get("angular"))
+        shaft["backlash"] = "${shaft_backlash}"
+        return data
+
+    accepted(declared("[angle]", "0.1 deg"))
+    rejected(declared("dimensionless", "0"), "'shaft_backlash' has dimension dimensionless, expected [angle]")
+    rejected(declared("[angle]", "0"), "default of 'shaft_backlash': quantity '0' has no unit; expected an angle")
+
+
 # ===== Header and version ==============================================
 
 

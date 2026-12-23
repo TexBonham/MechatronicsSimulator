@@ -12,7 +12,7 @@ types:
         dimension: "[mass]"
         minimum: "0 kg"
       - name: step_angle
-        dimension: dimensionless
+        dimension: "[angle]"
         minimum: "0.1 deg"
         maximum: "15 deg"
       - name: holding_torque
@@ -22,7 +22,7 @@ types:
         dimension: "[mass] * [length] ** 2"
         minimum: "0 kg*m**2"
       - name: viscous_damping
-        dimension: "[mass] * [length] ** 2 / [time]"
+        dimension: "[mass] * [length] ** 2 / [time] / [angle]"
         minimum: "0 N*m*s"
       - name: rated_current
         dimension: "[current]"

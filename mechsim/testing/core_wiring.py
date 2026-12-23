@@ -62,7 +62,6 @@ from mechsim.library.plugin import PluginError, check_slow_path, python_calls, r
 from mechsim.library.registry import Registry, default_registry
 from mechsim.library.schema import (
     CatalogPart,
-    ComponentType,
     ConstantRegister,
     ControlRegister,
     DataRegister,
@@ -1492,13 +1491,6 @@ def signal_layer(
     return layer, externals, labels, dofs, slow
 
 
-def tier_parameters(kind: ComponentType, tier: str, values: Mapping[str, float | bool]) -> dict[str, float | bool]:
-    """The values a component at `tier` is built from: its tier's parameters and every lower tier's (invariant 6,
-    SIG-031). A part that also lists a higher tier's values leaves the lower tier's component unchanged."""
-    active = set(kind.tier_parameters(tier))
-    return {name: value for name, value in values.items() if name in active}
-
-
 def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`UNEVALUATED_TIERS`, SIG-031): the results are those of the highest evaluated tier below it."""
@@ -1542,7 +1534,7 @@ def _component(
     kind = registry.component_type(instance.type)
     if registry.has_part(instance.part):
         tier = registry.part(instance.part).tier
-        instance = instance.model_copy(update={"parameters": tier_parameters(kind, tier, instance.parameters)})
+        instance = instance.model_copy(update={"parameters": kind.tier_values(tier, instance.parameters)})
     try:
         plugin = resolve_signal_plugin(kind, slow_path, core.SignalComponent)
     except PluginError as error:

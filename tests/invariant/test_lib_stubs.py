@@ -1,6 +1,6 @@
 """Invariant tier, component library spec (LIB): every shipped type against the reference tests that cite LIB-021, and
-the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s). The two
-rows do not hold for every type yet: their strict-xfail stubs carry the whole check, so each fails on the types left."""
+the tiers of the types outside the signal layer (LIB-006; the signal-layer types are `test_signal_tiers.py`'s). LIB-021
+does not hold for every type yet: its strict-xfail stub carries the whole check, so it fails on the types left."""
 
 from __future__ import annotations
 
@@ -307,7 +307,7 @@ def _drive(kind: ComponentType, entry: PartEntry) -> Any:
     registry = Registry({kind.name: kind}, {entry.name: entry}, {})
     made = _transmission(instance, registry, {joint.child: joint for joint in GANTRY.joints}, collector)
     if made is None:
-        return collector.failures
+        return [failure.split("; choose a part at tier")[0] for failure in collector.failures]
     return made
 
 
@@ -361,16 +361,6 @@ def without_higher_tiers(kind: ComponentType, tier: int) -> ComponentType:
     )
 
 
-# The parts whose result at a lower tier changes with the higher tier's values they list, each "<part> at <tier>".
-TAKES_A_HIGHER_TIERS_VALUES = {
-    "gates_gt2_2mr_6mm_20t at rigid",
-    "gear_pair_generic_20to1 at rigid",
-    "gt2_20t_6mm_generic at rigid",
-    "ooznest_vslot_wheel_625_2rs at rated",
-    "rope_1_16in_7x19_304 at ideal",
-    "rope_3mm_steel_generic at ideal",
-    "tr8x8_generic at rigid",
-}
 # A drive's builder needs `stiffness`, a compliant tier's value, so its rigid tier alone builds nothing to compare.
 NO_RIGID_TIER = {"belt_pulley", "gear_pair", "lead_screw"}
 
@@ -409,15 +399,8 @@ def test_a_type_without_its_higher_tiers_gives_a_lower_tier_part_the_same_result
 
 
 @pytest.mark.req("LIB-006")
-def test_no_other_part_takes_a_value_of_a_tier_above_its_own() -> None:
-    assert sorted(set(changed_by_a_higher_tier()) - TAKES_A_HIGHER_TIERS_VALUES) == []
-
-
-@pytest.mark.req("LIB-006")
-@pytest.mark.xfail(strict=True, reason="stub", raises=AssertionError)
 def test_lib_006() -> None:
     """Adding a higher fidelity tier to a component type shall leave the results of every lower tier of that type
-    unchanged. Outside the signal layer a part at a lower tier that lists a higher tier's values must run as the lower
-    tier, as sig.md's "Tiers accepted, not evaluated" states for the signal types. The builder and the bearing check
-    read whatever a part lists, so it does not hold for the parts this names."""
+    unchanged: outside the signal layer a part at a lower tier that lists a higher tier's values runs as the lower
+    tier, as sig.md has it for the signal types."""
     assert changed_by_a_higher_tier() == []

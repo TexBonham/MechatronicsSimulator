@@ -55,11 +55,11 @@ CASES = {
 # (two compilers and two math runtimes: a platform and build of its own, Decisions row 55).
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
-        "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
+        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
         "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
     },
     "Windows-msvc": {
-        "G1": "3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4",
+        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
         "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
     },
 }
