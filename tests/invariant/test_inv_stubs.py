@@ -101,7 +101,7 @@ TIERS = ("unit", "reference", "acceptance", "invariant")
 # The one path filter allowed: the coordinator's bookkeeping, a push of which alone starts no run (W-09).
 BOOKKEEPING = {"docs/briefs/**", "docs/queue.md", "docs/cost-log.md", "docs/cost-log-archive.md"}
 # Integration heads whose every push must be tested.
-HEADS = ("main", "round/10-milestone-7")
+HEADS = ("main", "round/11-milestone-8")
 
 
 def admits(patterns: list[str], branch: str) -> bool:

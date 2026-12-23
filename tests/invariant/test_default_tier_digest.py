@@ -31,6 +31,9 @@ from mechsim.testing.schema import ROOT
 
 REQUIRE = "MECHSIM_REQUIRE_DEFAULT_TIER_DIGEST"
 CORETYPE = "OPENBLAS_CORETYPE"
+# The archive holds these two files as bytes, so their dataset is numeric by type and text by content (ruled out of the
+# digest by the owner 2026-12-23, milestone 7 gate decision 8): a comment in a design file moves no arithmetic.
+FILE_TEXTS = ("inputs/design_file", "inputs/test_case_file")
 CASES = {
     "G1": ROOT / "test_cases" / "gantry" / "G1.yaml",
     "P1": ROOT / "test_cases" / "pendulum" / "P1_period.yaml",
@@ -55,14 +58,17 @@ CASES = {
 # (two compilers and two math runtimes: a platform and build of its own, Decisions row 55). G1 moved a second time with
 # brief M7-V5 (round 10), on both platforms alike, from
 #   3443ae4636cae31fe65696274b0eff1b97288bc7392b71a9a058df390bb0f7f4:
-# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed.
+# units written into the gantry's design file, whose bytes the archive holds; no other dataset changed. Every value moved
+# with brief M8-S1 (round 11), which takes the two input files' texts out of the digest; the arithmetic is the same, the
+# values before it (Linux-gcc G1 24a5e538...0cf7, P1 cc4562d1...44d5; Windows-msvc G1 the same, P1 854b0047...242c) held
+# on the build the new ones were read from.
 DIGESTS: dict[str, dict[str, str]] = {
     "Linux-gcc": {
-        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
-        "P1": "cc4562d1764e49c1daef008d987ea707b80a3bc808117b5cca30dc4409bc44d5",
+        "G1": "497f12aac1aef5181565e54aa432fdeeddab721754bd6982a423e7326e80e780",
+        "P1": "7be56dcd8b3024bc17721f47b83fa25764e18afe73ac4c4b49b7b5327c3538c5",
     },
     "Windows-msvc": {
-        "G1": "24a5e53802e5383ee591067955b8f8977e157cd6b4574441218e299434b20cf7",
+        "G1": "497f12aac1aef5181565e54aa432fdeeddab721754bd6982a423e7326e80e780",
         "P1": "854b0047bf63810d56c8c5f87bda1794e03e62baa5c8752f433d61b20f17242c",
     },
 }
@@ -85,13 +91,13 @@ def dataset_names(archive: h5py.File) -> list[str]:
 
 def numeric_digest(path: Path) -> str:
     """SHA-256 over every numeric dataset (integer, unsigned, float, boolean) in name order: its name, little-endian
-    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out. The archive holds the
-    design and case files as bytes, so an edit of either file's text moves the digest too."""
+    dtype and shape, then its bytes; text datasets (approximation lines, identities) are left out, and so are the
+    design and case files' texts (`FILE_TEXTS`)."""
     digest = hashlib.sha256()
     with h5py.File(path, "r") as archive:
         for name in dataset_names(archive):
             dataset = archive[name]
-            if dataset.dtype.kind not in "fiub":
+            if dataset.dtype.kind not in "fiub" or name in FILE_TEXTS:
                 continue
             values = np.ascontiguousarray(dataset[()]).astype(dataset.dtype.newbyteorder("<"))
             digest.update(f"{name}|{values.dtype.str}|{values.shape}\n".encode())
@@ -151,6 +157,20 @@ def test_inv_022_one_ulp_in_a_numeric_dataset_moves_the_digest(tmp_path: Path) -
         target[...] = values
         assert np.array(target[()]).reshape(-1)[index] == flat[index]
     assert numeric_digest(result.archive) != before
+
+
+@pytest.mark.req("INV-022")
+@pytest.mark.parametrize("name", FILE_TEXTS)
+def test_inv_022_the_text_of_an_input_file_moves_no_digest(name: str, tmp_path: Path) -> None:
+    result = run_case(CASES["P1"], core_services(), None, tmp_path / "P1")
+    assert result.archive is not None
+    before = numeric_digest(result.archive)
+    with h5py.File(result.archive, "r+") as archive:
+        text = archive[name][()].tobytes()
+        assert len(text) > 0
+        del archive[name]
+        archive.create_dataset(name, data=np.frombuffer(text + b"# a comment\n", dtype=np.uint8))
+    assert numeric_digest(result.archive) == before
 
 
 @pytest.mark.req("INV-022")
