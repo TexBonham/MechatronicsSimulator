@@ -13,8 +13,7 @@ tier), ENG-053 (drag: 1 % and 5 %), ENG-054 (static start: 1e-9 of scale). `roun
 `wip/10-v2`, in `MechatronicsSimulator-09-f1`), V3 (`m7-v3.md`, `wip/10-v3`, in `-09-h1`), L1 (`m7-l1.md`, `wip/10-l1`, in
 `-09-s1`).
 
-State 2026-12-23, 03:40 UTC. Landing 7 of round 9 merged into `round/09-milestone-6` (783c2e4), PR 11 updated; its merge
-to main waits for the owner. V1, V2, V3 done and on landing 1 (`wip/10-land1`, ee499ba): audit clean (two minor wordings to
+State 2026-12-23, 03:40 UTC. Landing 7 of round 9 merged into `round/09-milestone-6` (783c2e4), PR 11 updated. V1, V2, V3 done and on landing 1 (`wip/10-land1`, ee499ba): audit clean (two minor wordings to
 apply: `test_firmware_includes.py:37`'s comment, `fma4` outside REC-029's level), Fable review and CI running. L1 done and
 accepted after one fix round (ADR 0021 proposed); V4 done; both on landing 2 (`wip/10-land2`, stacked on landing 1, not
 pushed until landing 1's review is in). Found by the new tests and given briefs beyond the plan: V5 (`m7-v5.md`,
@@ -27,8 +26,9 @@ Landing 1's Fable review (250K): accept with fixes; H1, four includes pass the f
 running: V3's author on `wip/10-fix1` (in `-09-h1`), V2's on `wip/10-fix2` (in `-09-s1`). Landings 1 and 2 go in together
 as landing 2 once both are merged into it. P1's brief is written (`m7-p1.md`), dispatched with S1 when two writers have
 finished. The owner 2026-12-23, after hearing that V5 and V6 were added: "continue through until next stopping point":
-no report per agent; the next stop is the gate, or a decision that changes what gets built. Merging PR 11 and the close
-still wait for the owner's word.
+no report per agent; the next stop is the gate, or a decision that changes what gets built. PR 11 merged to main as
+b5f3993 on the owner's word 2026-12-23 ("Merge PR 11, keep going until all the millstones for the next section are done, then
+report at the gate"). The close still waits for the owner's review.
 
 For the gate's decision list: ADR 0021 and the `closures` format, DES-057's and BLD-004's tolerances, joint backlash (ADR
 0003 amendment), REC-029, the four owed tolerances above, wordings FW-008, KER-023, LIB-006, LIB-018, LIB-021, LIB-023,
