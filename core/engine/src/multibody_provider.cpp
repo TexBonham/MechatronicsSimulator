@@ -151,6 +151,10 @@ bool is_unit(const Eigen::Quaterniond& r, double tolerance) {
 
 std::string body_label(Eigen::Index i) { return "body " + std::to_string(i) + ": "; }
 
+// Why a joint with a backlash takes one holder only (joint_backlash.hpp).
+constexpr const char* two_holders =
+    "both would hold the one massless part behind the backlash, which this tier does not solve (ENG-015)";
+
 void validate_config(const MultibodyConfig& config) {
     if (config.iteration_cap < 1) {
         throw InvalidConfigError(0.0, "constraint iteration cap must be at least 1");
@@ -258,6 +262,12 @@ void validate_body(const Body& body, Eigen::Index i, double tolerance) {
     if (!uses_axis && body.joint.friction.size() > 0) {
         throw InvalidModelError(0.0, label + "joint friction needs a Revolute, Prismatic or Planar joint");
     }
+    validate_joint_vector(body.joint.backlash, dofs, true, label + "joint backlash");
+    if (!uses_axis && body.joint.backlash.size() > 0) {
+        throw InvalidModelError(0.0, label +
+                                         "joint backlash needs a Revolute, Prismatic or Planar joint: nothing "
+                                         "drives or holds any other (ENG-015)");
+    }
     validate_limits(body.joint, label);
 }
 
@@ -347,6 +357,8 @@ MultibodyProvider::MultibodyProvider(MultibodyModel model, MultibodyConfig confi
     drive_damping_ = Eigen::VectorXd::Zero(nv_);
     drive_rest_ = Eigen::VectorXd::Zero(nv_);
     driven_.assign(static_cast<std::size_t>(nv_), 0);
+    backlash_ = Eigen::VectorXd::Zero(nv_);
+    dof_position_.assign(static_cast<std::size_t>(nv_), -1);
     for (Eigen::Index i = 0; i < n; ++i) {
         const Joint& joint = at(model_.bodies, i).joint;
         const Eigen::Index ov = at(v_offset_, i);
@@ -358,6 +370,15 @@ MultibodyProvider::MultibodyProvider(MultibodyModel model, MultibodyConfig confi
         sprung_.push_back(sprung);
         if (joint.friction.size() > 0) {
             friction_.segment(ov, joint.friction.size()) = joint.friction;
+        }
+        if (joint.backlash.size() > 0) {
+            backlash_.segment(ov, joint.backlash.size()) = joint.backlash;
+        }
+        for (Eigen::Index k = 0; k < joint.backlash.size(); ++k) {
+            dof_position_[static_cast<std::size_t>(ov + k)] = at(q_offset_, i) + k;
+            if (joint.backlash[k] > 0.0) {
+                backlash_dofs_.push_back(ov + k);
+            }
         }
         if (joint.lower.size() == 1 && std::isfinite(joint.lower[0])) {
             limits_.push_back(LimitRow{i, ov, at(q_offset_, i), joint.lower[0], 1.0});
@@ -381,6 +402,7 @@ MultibodyProvider::MultibodyProvider(MultibodyModel model, MultibodyConfig confi
         slip_.push_back(t.slip);
         slip_offset_.push_back(0.0);
     }
+    prepare_backlash();
     setup_members_and_ropes();
     clear_inputs();
 }
@@ -893,7 +915,7 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
 // solve_constraints in transmission order (ruling 48); derivation in transmission.hpp.
 TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, const Eigen::VectorXd& q,
                                                  const Eigen::VectorXd& v) const {
-    const Transmission& t = at(model_.transmissions, transmission);
+    const Transmission& t = at(couplings_, transmission);
     const Eigen::Index in_q = at(q_offset_, t.input_body);
     const Eigen::Index in_v = at(v_offset_, t.input_body);
     const Eigen::Index out_q = at(q_offset_, t.output_body);
@@ -906,7 +928,11 @@ TransmissionCoupling MultibodyProvider::coupling(Eigen::Index transmission, cons
     }
     if (t.self_locking) {
         if (at(driven_, in_v) != 0) {
-            drive += -drive_stiffness_[in_v] * (q[in_q] - drive_rest_[in_v]) - drive_damping_[in_v] * v[in_v];
+            if (backlash_[in_v] > 0.0) {
+                drive += backlash_drive(in_v, q[in_q], v[in_v]).force;
+            } else {
+                drive += -drive_stiffness_[in_v] * (q[in_q] - drive_rest_[in_v]) - drive_damping_[in_v] * v[in_v];
+            }
         }
         drive += joint_spring_forces(q, v)[in_v];
         const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(q, v, false);
@@ -980,7 +1006,9 @@ Eigen::VectorXd MultibodyProvider::joint_spring_forces(const Eigen::VectorXd& q,
 }
 
 // Joint drives (ENG-051, ruling 42), added to the DOF's model spring: f += -K_d (q - rest_d) - D_d v, K += K_d,
-// D += D_d. K acts at the step's end state, so rest_d is the end-of-step rest.
+// D += D_d. K acts at the step's end state, so rest_d is the end-of-step rest. A DOF with a backlash takes the drive
+// through its dead band (ENG-015, joint_backlash.hpp); on the second-order tier its flanks are unilateral rows
+// (push_drive_rows) and stay out of the smooth forces.
 void MultibodyProvider::add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                          DynamicsTerms& terms) const {
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
@@ -993,6 +1021,17 @@ void MultibodyProvider::add_joint_drives(const Eigen::VectorXd& q, const Eigen::
         for (Eigen::Index k = 0; k < joint_velocities(type); ++k) {
             const Eigen::Index d = ov + k;
             if (at(driven_, d) == 0) {
+                continue;
+            }
+            if (backlash_[d] > 0.0) {
+                if (!tier_smooth_) {
+                    const DriveForce drive = backlash_drive(d, q[oq + k], v[d]);
+                    terms.force[d] += drive.force;
+                    if (drive.in_contact) {
+                        terms.stiffness(d, d) += drive_stiffness_[d];
+                        terms.damping(d, d) += drive_damping_[d];
+                    }
+                }
                 continue;
             }
             terms.force[d] += -drive_stiffness_[d] * (q[oq + k] - drive_rest_[d]) - drive_damping_[d] * v[d];
@@ -2747,7 +2786,7 @@ void MultibodyProvider::record_members_and_ropes(const State& before, const Stat
 double MultibodyProvider::drive_omega_squared(Eigen::Index body, Eigen::Index dof, const State& after,
                                               const Eigen::MatrixXd& inertia,
                                               const Eigen::LLT<Eigen::MatrixXd>& mass) const {
-    const Eigen::VectorXd total = stiffness_ + drive_stiffness_;
+    const Eigen::VectorXd total = acting_stiffness(after.q);
     for (Eigen::Index i = 0; i < count(model_.transmissions.size()); ++i) {
         const Transmission& t = at(model_.transmissions, i);
         if (t.input_body != body && t.output_body != body) {
@@ -3123,6 +3162,15 @@ Eigen::Index MultibodyProvider::drive_index(Eigen::Index joint, Eigen::Index dof
 void MultibodyProvider::set_joint_drive(Eigen::Index joint, Eigen::Index dof, double rest, double stiffness,
                                         double damping) {
     const Eigen::Index k = drive_index(joint, dof);
+    if (backlash_[k] > 0.0) {
+        for (Eigen::Index i = 0; i < count(couplings_.size()); ++i) {
+            if (at(couplings_, i).output_body == joint) {
+                throw InvalidModelError(0.0, "joint drive on " + body_label(joint) + at(model_.bodies, joint).name +
+                                                 ": the joint has a backlash and is the output of transmission " +
+                                                 std::to_string(i) + ": " + two_holders);
+            }
+        }
+    }
     if (!std::isfinite(rest)) {
         throw InvalidModelError(0.0, "joint drive on joint " + std::to_string(joint) + ": rest is not finite");
     }
@@ -3142,6 +3190,52 @@ void MultibodyProvider::clear_joint_drive(Eigen::Index joint, Eigen::Index dof) 
     drive_stiffness_[k] = 0.0;
     drive_damping_[k] = 0.0;
     at(driven_, k) = 0;
+}
+
+// ===== Joint backlash ====================================================
+
+double MultibodyProvider::joint_backlash(Eigen::Index joint, Eigen::Index dof) const {
+    return backlash_[drive_index(joint, dof)];
+}
+
+// The transmissions' dead bands with their output joint's backlash in series (joint_backlash.hpp, rule 1).
+void MultibodyProvider::prepare_backlash() {
+    couplings_ = model_.transmissions;
+    if (backlash_dofs_.empty()) {
+        return;
+    }
+    std::vector<Eigen::Index> holder(model_.bodies.size(), -1);
+    for (Eigen::Index i = 0; i < count(couplings_.size()); ++i) {
+        Transmission& t = at(couplings_, i);
+        const double backlash = backlash_[at(v_offset_, t.output_body)];
+        if (!(backlash > 0.0)) {
+            continue;
+        }
+        const Eigen::Index first = at(holder, t.output_body);
+        if (first >= 0) {
+            throw InvalidModelError(0.0, body_label(t.output_body) +
+                                             "joint backlash: the joint is the output of "
+                                             "transmissions " +
+                                             std::to_string(first) + " and " + std::to_string(i) + ": " + two_holders);
+        }
+        at(holder, t.output_body) = i;
+        t.backlash += backlash;
+    }
+}
+
+DriveForce MultibodyProvider::backlash_drive(Eigen::Index dof, double q, double v) const {
+    return drive_force(drive_rest_[dof] - q, v, drive_stiffness_[dof], drive_damping_[dof], backlash_[dof]);
+}
+
+// Model plus drive stiffness per DOF as it acts at q: a drive inside its joint's dead band holds nothing.
+Eigen::VectorXd MultibodyProvider::acting_stiffness(const Eigen::VectorXd& q) const {
+    Eigen::VectorXd total = stiffness_ + drive_stiffness_;
+    for (const Eigen::Index d : backlash_dofs_) {
+        if (at(driven_, d) != 0 && !backlash_drive(d, q[at(dof_position_, d)], 0.0).in_contact) {
+            total[d] = stiffness_[d];
+        }
+    }
+    return total;
 }
 
 void MultibodyProvider::set_shaft_torque(Eigen::Index transmission, double torque) {
@@ -3703,7 +3797,17 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
         }
         out.push_back("carried joint of member " + std::to_string(joint.member) + " (" + body_label(joint.body) +
                       at(model_.bodies, joint.body).name +
-                      "; its member's parent moves: the lagged load is not damped on the tier)");
+                      "; its member's parent moves: the lagged load is not damped on the tier, round 5 ruling 67)");
+    }
+    if (!backlash_dofs_.empty()) {
+        for (Eigen::Index i = 0; i < count(couplings_.size()); ++i) {
+            const Eigen::Index body = at(couplings_, i).output_body;
+            if (backlash_[at(v_offset_, body)] > 0.0) {
+                out.push_back("joint backlash of " + body_label(body) + at(model_.bodies, body).name +
+                              " (in series with transmission " + std::to_string(i) +
+                              ", whose dead band is a smooth force on the tier and gains energy there, ENG-015)");
+            }
+        }
     }
     return out;
 }
@@ -3754,6 +3858,7 @@ constexpr std::int64_t tier_limit_key = std::int64_t{1} << 40;
 constexpr std::int64_t tier_lock_key = std::int64_t{2} << 40;
 constexpr std::int64_t tier_friction_key = std::int64_t{3} << 40;
 constexpr std::int64_t tier_contact_key = std::int64_t{4} << 40;
+constexpr std::int64_t tier_drive_key = std::int64_t{5} << 40;
 constexpr std::int64_t tier_loss_key = std::int64_t{6} << 40;
 
 // Rows are written into storage sized for the step's largest count (reserve_rows) and trimmed once (trim_rows): no
@@ -3825,6 +3930,47 @@ std::pair<Eigen::Vector3d, Eigen::Vector3d> tangents(const Eigen::Vector3d& n) {
 }
 
 }  // namespace
+
+// A drive's two flanks on the second-order tier (ENG-015, ENG-055), as a contact normal's row without the geometry:
+// on side s (row J = s e_d, u = s v) the start depth is d = s (rest - q_n) - b / 2, negative in the gap, and the end
+// depth d - h u, so the force s F = K (d - h u) - D u >= 0 gives y = h s F, c = 1 / (h (h K + D)), target K d / (h K +
+// D); the damper only when the flank carries force at the start, as every one-sided row of the tier.
+void MultibodyProvider::push_drive_rows(const State& start, double h, UnilateralRows& rows) const {
+    for (const Eigen::Index d : backlash_dofs_) {
+        if (at(driven_, d) == 0) {
+            continue;
+        }
+        const double stiffness = drive_stiffness_[d];
+        for (Eigen::Index flank = 0; flank < 2; ++flank) {
+            double side = 1.0;
+            std::string name = "upper";
+            if (flank == 0) {
+                side = -1.0;
+                name = "lower";
+            }
+            const double depth = (side * (drive_rest_[d] - start.q[at(dof_position_, d)])) - (0.5 * backlash_[d]);
+            double damping = 0.0;
+            if (depth >= 0.0 && (stiffness * depth) - (drive_damping_[d] * side * start.v[d]) > 0.0) {
+                damping = drive_damping_[d];
+            }
+            const double gain = (h * stiffness) + damping;
+            if (!(gain > 0.0)) {
+                continue;
+            }
+            const double compliance = 1.0 / (h * gain);
+            const double target = stiffness * depth / gain;
+            double spring_compliance = compliance;
+            double spring_target = target;
+            if (stiffness > 0.0) {
+                spring_compliance = 1.0 / (h * h * stiffness);
+                spring_target = depth / h;
+            }
+            push_row(rows, side * Eigen::RowVectorXd::Unit(nv_, d), compliance, target, spring_compliance,
+                     spring_target, true, tier_drive_key + (2 * d) + flank, -1,
+                     "joint drive (" + name + " flank of the backlash) of velocity index " + std::to_string(d));
+        }
+    }
+}
 
 void MultibodyProvider::evaluate_smooth(double t, const Eigen::VectorXd& q, const Eigen::VectorXd& v,
                                         DynamicsTerms& terms) const {
@@ -4249,7 +4395,8 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
     }
     const auto points = static_cast<Eigen::Index>(tier_start_points_.size() + end_points.size());
     reserve_rows(rows,
-                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows + (3 * points),
+                 count(limits_.size()) + count(lock_rows_.size()) + count(loss_rows_.size()) + friction_rows +
+                     (2 * count(backlash_dofs_.size())) + (3 * points),
                  nv_);
     for (Eigen::Index r = 0; r < count(limits_.size()); ++r) {
         const LimitRow& row = at(limits_, r);
@@ -4301,6 +4448,7 @@ void MultibodyProvider::unilateral_rows(double t, const State& start, const Eige
         push_row(rows, Eigen::RowVectorXd::Unit(nv_, k), 1.0 / (h * c), 0.0, 1.0 / (h * c), 0.0, false,
                  tier_friction_key + k, -1, "joint friction of velocity index " + std::to_string(k));
     }
+    push_drive_rows(start, h, rows);
     std::vector<std::int64_t> started;
     std::vector<std::int64_t> taken;
     bool end_phase = false;
@@ -4384,6 +4532,9 @@ void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eige
             if (y > 0.0) {
                 tier_loss_acted_ = true;
             }
+            continue;
+        }
+        if (key >= tier_drive_key) {
             continue;
         }
         if (key >= tier_contact_key) {

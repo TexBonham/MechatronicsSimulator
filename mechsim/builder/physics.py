@@ -43,7 +43,7 @@ from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
 from mechsim.materials.schema import Material
 from mechsim.physics.driven import driven_inertia, driven_mass
-from mechsim.physics.neutral import LumpedMember, PhysicsModel, Rope, StructuralMember
+from mechsim.physics.neutral import BACKLASH_JOINT_TYPES, LumpedMember, PhysicsModel, Rope, StructuralMember
 from mechsim.schema_base import format_errors
 
 FLOOR_MATERIAL = "floor"
@@ -183,12 +183,32 @@ def _check_bodies(design: Design, materials: dict[str, Material], collector: Col
             collector.failures.append(
                 f"body '{body.name}' has no material: '{body.material}' is not in the materials database (BLD-020)"
             )
+
+
+def _check_backlash(design: Design, collector: Collector) -> None:
+    """Where a joint backlash cannot act (ENG-015, BLD-046): a joint no drive and no transmission moves, and a joint a
+    brake holds. A brake grips the part behind the free play where that part stands, anywhere within b / 2 of the body;
+    its drive is published about the body's coordinate (SIG-020), so each engagement and each stick after a slip would
+    centre the play on the body again and a load would walk it down by b / 2 each time."""
+    holding: dict[str, list[str]] = {}
+    for component in design.components:
+        if component.acts_on is not None and isinstance(component.acts_on.joint, str):
+            holding.setdefault(component.acts_on.joint, []).append(f"{component.type} '{component.name}'")
     for joint in design.joints:
         dofs: list[LinearDof | AngularDof] = [*joint.linear, *joint.angular]
         for index, dof in enumerate(dofs):
-            if isinstance(dof.backlash, float) and dof.backlash != 0.0:
+            if not isinstance(dof.backlash, float) or dof.backlash == 0.0:
+                continue
+            if joint.type not in BACKLASH_JOINT_TYPES:
                 collector.failures.append(
-                    f"joint '{joint.name}' DOF {index}: backlash {dof.backlash!r} has no neutral joint element"
+                    f"joint '{joint.name}' DOF {index}: backlash {dof.backlash!r} on a {joint.type} joint: no drive "
+                    "and no transmission moves it, so there is no free play to state (ENG-015, BLD-046)"
+                )
+            for name in holding.get(joint.name, []):
+                collector.failures.append(
+                    f"joint '{joint.name}' DOF {index}: backlash {dof.backlash!r} on a joint {name} holds: a brake "
+                    "grips the part behind the free play where it stands, a state the model does not carry; brake a "
+                    "joint without backlash (ENG-015, BLD-046)"
                 )
 
 
@@ -488,7 +508,11 @@ def _step_body(
 
 
 def _dof(dof: Any, unit_length: str, unit_force: str, unit_damping: str) -> dict[str, Any]:
-    entry: dict[str, Any] = {"friction": _q(_f(dof.friction), unit_force), "damping": _q(_f(dof.damping), unit_damping)}
+    entry: dict[str, Any] = {
+        "friction": _q(_f(dof.friction), unit_force),
+        "damping": _q(_f(dof.damping), unit_damping),
+        "backlash": _q(_f(dof.backlash), unit_length),
+    }
     if dof.limits is not None:
         entry["lower"] = _q(_f(dof.limits.lower), unit_length)
         entry["upper"] = _q(_f(dof.limits.upper), unit_length)
@@ -1151,6 +1175,7 @@ def build_physics(
     _scan_pending(design, registry, rigid_members, collector)
     ordered = _order(design, collector)
     _check_bodies(design, materials, collector)
+    _check_backlash(design, collector)
     _check_bindings(design, registry, collector)
     if not rigid_members:
         _check_supports(design, collector)

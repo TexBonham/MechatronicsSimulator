@@ -13,7 +13,7 @@ Names `^[a-z][a-z0-9_]*$` (catalog pattern); "world" reserved.
 | `RunConfig` | step 1 ms, iteration_cap 50, projection 3, drift 1e-6 m/rad, symmetry and unit-quaternion 1e-12, velocity tolerance 1e-9 m/s and rad/s (engine takes one) |
 | `Body` | mass > 0, com, PSD `InertiaTensor` about com, material, parent, `Joint`, shapes (no plane), catalog_part, `drag` |
 | `Drag` | ENG-053: shape area/sphere/box/cylinder, coefficient > 0, exactly its shape's fields (`DRAG_SHAPE_FIELDS`: area; radius; face_areas; diameter, length), orientation (drag frame in the body); needs `PhysicsModel.air_density` |
-| `Joint` | six types; position, orientation (w-first), axis; `linear`/`angular` empty or exact per `DOF_COUNTS`; spherical, free: no stiffness, rest, limits |
+| `Joint` | six types; position, orientation (w-first), axis; `linear`/`angular` empty or exact per `DOF_COUNTS`; spherical, free: no stiffness, rest, limits, backlash; `backlash` per DOF (ENG-015, `BACKLASH_JOINT_TYPES`), one holder per joint with one (`_backlash_problems`) |
 | Shapes (`shape`) | sphere, capsule, box, cylinder, convex_hull (spans a volume), plane (world only) |
 | `ContactModel` | default stiffness, damping, friction; material-pair overrides; body-pair exclusions |
 | Constraints (`type`) | point, hinge; extend the `Constraint` union |
@@ -44,12 +44,12 @@ Regenerate after any model change: `uv run python -m mechsim.physics.neutral --w
 | Field types | neutral.py | 33 |
 | Run configuration | neutral.py | 184 |
 | Joints | neutral.py | 214 |
-| Bodies and collision shapes | neutral.py | 302 |
-| Constraints | neutral.py | 470 |
-| Contacts | neutral.py | 500 |
-| Lumped members | neutral.py | 525 |
-| Transmissions | neutral.py | 592 |
-| Ropes and fastenings | neutral.py | 643 |
-| Signals and structural members | neutral.py | 688 |
-| Physics model | neutral.py | 732 |
-| Files and schema | neutral.py | 911 |
+| Bodies and collision shapes | neutral.py | 312 |
+| Constraints | neutral.py | 480 |
+| Contacts | neutral.py | 510 |
+| Lumped members | neutral.py | 535 |
+| Transmissions | neutral.py | 602 |
+| Ropes and fastenings | neutral.py | 653 |
+| Signals and structural members | neutral.py | 698 |
+| Physics model | neutral.py | 742 |
+| Files and schema | neutral.py | 946 |

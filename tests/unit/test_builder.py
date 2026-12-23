@@ -932,11 +932,17 @@ def test_element_the_adapter_cannot_map_fails_naming_element_and_adapter() -> No
     assert any("'hook_swing'" in failure for failure in failures)
 
 
-def test_nonzero_joint_backlash_has_no_neutral_form() -> None:
+@pytest.mark.req("BLD-046")
+@pytest.mark.req("ENG-015")
+def test_joint_backlash_reaches_the_neutral_joint() -> None:
     data = gantry_data()
     data["joints"][2]["linear"][0]["backlash"] = "1 mm"
-    failures = _failures(filled_gantry(data))
-    assert any("joint 'x_axis'" in failure and "backlash" in failure for failure in failures)
+    model = _build(filled_gantry(data)).physics
+    assert model is not None
+    joints = {body.joint.name: body.joint for body in model.bodies if body.joint is not None}
+    assert joints["x_axis"].linear[0].backlash == pytest.approx(1e-3, rel=1e-15)
+    others = [dof for name, joint in joints.items() if name != "x_axis" for dof in (*joint.linear, *joint.angular)]
+    assert all(dof.backlash == 0.0 for dof in others)
 
 
 @pytest.mark.req("BLD-028")

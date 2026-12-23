@@ -1,5 +1,6 @@
-"""Unit tier stubs for the component library spec (LIB), strict xfail until converted. Converted here: LIB-019 and
-LIB-027, each shipped milestone 2 part building its C++ built-in from its own catalog values."""
+"""Unit tier stubs for the component library spec (LIB), strict xfail until converted. Converted here: LIB-023
+(joint parameters), LIB-019 and LIB-027, each shipped milestone 2 part building its C++ built-in from its own catalog
+values."""
 
 from pathlib import Path
 from typing import Any
@@ -8,12 +9,14 @@ import pytest
 from pydantic import ValidationError
 
 from mechsim import _core as core
-from mechsim.design.schema import DesignError, load_design
+from mechsim.design.schema import AngularDof, DesignError, Joint, LinearDof, load_design
 from mechsim.design.step.document import import_step
 from mechsim.library.registry import default_registry
 from mechsim.library.schema import CATALOG_DIR, CatalogFile, load_catalog_file, yaml_loader
+from mechsim.physics.native.translate import UnmappableElementError, translate
 from mechsim.testing.schema import ROOT
 from tests.unit.step_support import ExactImporter
+from tests.unit.test_native_translation import model_of, pendulum_data, slider
 
 # Catalog parameter -> make_signal_component parameter, per built-in; parameters absent here (mass, supply and coil
 # ratings) describe the part, not the signal model.
@@ -116,13 +119,73 @@ def test_lib_018() -> None:
     raise NotImplementedError
 
 
+def _design_joint(kind: str, linear: list[dict[str, Any]], angular: list[dict[str, Any]]) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "name": "joint",
+        "type": kind,
+        "parent": "world",
+        "child": "link",
+        "placement": {"position": ["0 m", "0 m", "0 m"]},
+        "linear": linear,
+        "angular": angular,
+    }
+    if kind in ("revolute", "prismatic", "planar"):
+        data["axis"] = [0.0, 0.0, 1.0]
+    return data
+
+
 @pytest.mark.req("LIB-023")
-@pytest.mark.xfail(strict=True, reason="stub")
 def test_lib_023() -> None:
-    """Joint types shall carry range, friction, damping and backlash parameters, and revolute, prismatic, fixed, planar
-    and spherical joints shall support travel limits.
-    """
-    raise NotImplementedError
+    """Every joint type shall carry range, friction, damping and backlash parameters per degree of freedom, and
+    revolute and prismatic joints shall support travel limits (a planar range refused at load by name, none on a
+    spherical, free or fixed joint)."""
+    linear = {"friction": "1.5 N", "damping": "0.25 N*s/m", "backlash": "2 mm"}
+    angular = {"friction": "1.5 N*m", "damping": "0.25 N*m*s/rad", "backlash": "0.002 rad"}
+    travel = {
+        "linear": {**linear, "limits": {"lower": "-1 m", "upper": "2 m"}},
+        "angular": {**angular, "limits": {"lower": "-1 rad", "upper": "2 rad"}},
+    }
+    for kind, (slides, turns) in {
+        "revolute": (0, 1),
+        "prismatic": (1, 0),
+        "fixed": (0, 0),
+        "planar": (2, 1),
+        "spherical": (0, 3),
+        "free": (3, 3),
+    }.items():
+        joint = Joint.model_validate(_design_joint(kind, [linear] * slides, [angular] * turns))
+        dofs: list[LinearDof | AngularDof] = [*joint.linear, *joint.angular]
+        assert len(dofs) == slides + turns
+        for dof in dofs:
+            assert (dof.friction, dof.damping, dof.backlash) == (1.5, 0.25, pytest.approx(2e-3, rel=1e-15))
+            assert dof.limits is None
+        limited = _design_joint(kind, [travel["linear"]] * slides, [travel["angular"]] * turns)
+        if kind in ("spherical", "free"):
+            with pytest.raises(ValidationError, match="takes no limits"):
+                Joint.model_validate(limited)
+        else:
+            ranged = Joint.model_validate(limited)
+            limits = [dof.limits for dof in (*ranged.linear, *ranged.angular)]
+            assert all(limit is not None and (limit.lower, limit.upper) == (-1.0, 2.0) for limit in limits)
+    with pytest.raises(ValidationError, match="needs 0 linear and 0 angular"):
+        Joint.model_validate(_design_joint("fixed", [], [angular]))
+    data = pendulum_data()
+    data["bodies"] = [slider("cart")]
+    data["signals"] = {}
+    cart = data["bodies"][0]["joint"]
+    for kind, key in (("prismatic", "linear"), ("revolute", "angular")):
+        unit = {"linear": "m", "angular": "rad"}[key]
+        data["bodies"][0]["joint"] = {**cart, "type": kind, key: [{"lower": f"-1 {unit}", "upper": f"2 {unit}"}]}
+        written = translate(model_of(data)).document["bodies"][0]["joint"]
+        assert (written["lower"], written["upper"]) == ([-1.0], [2.0])
+    data["bodies"][0]["joint"] = {
+        **cart,
+        "type": "planar",
+        "linear": [{"lower": "-1 m", "upper": "2 m"}, {}],
+        "angular": [{}],
+    }
+    with pytest.raises(UnmappableElementError, match="cart_joint"):
+        translate(model_of(data))
 
 
 @pytest.mark.req("LIB-028")

@@ -12,6 +12,7 @@
 #include "mechsim/engine/contact.hpp"
 #include "mechsim/engine/dynamics_provider.hpp"
 #include "mechsim/engine/integrator.hpp"
+#include "mechsim/engine/joint_backlash.hpp"
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/spatial.hpp"
 #include "mechsim/engine/state.hpp"
@@ -182,8 +183,11 @@ public:
     // joint to its parent) on top of its model spring and damper, from the next step on, persistent; setting it
     // again replaces the previous drive only. rest is the end-of-step rest (a start-of-step rest lags by h v). An
     // input, not a model change: no event. Revolute, Prismatic, Planar; stiffness, damping finite >= 0, rest finite.
+    // On a DOF with a backlash the drive acts through its dead band (ENG-015, joint_backlash.hpp); refused there when
+    // the joint is also a transmission's output (two holders on one massless part).
     void set_joint_drive(Eigen::Index joint, Eigen::Index dof, double rest, double stiffness, double damping);
     void clear_joint_drive(Eigen::Index joint, Eigen::Index dof);  // removes the drive; the model spring stays
+    [[nodiscard]] double joint_backlash(Eigen::Index joint, Eigen::Index dof) const;  // m or rad; 0 without one
     // Motor shaft torque on a transmission's input shaft for the next step, N m (ENG-048); adds to the shaft DOF.
     void set_shaft_torque(Eigen::Index transmission, double torque);
     // Persistent until changed; takes effect at the next step (ENG-046). Range [0, 1].
@@ -394,6 +398,10 @@ private:
     std::optional<Eigen::LLT<Eigen::MatrixXd>> scheme_llt_;
     void add_joint_friction(const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void add_joint_drives(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
+    void prepare_backlash();
+    [[nodiscard]] DriveForce backlash_drive(Eigen::Index dof, double q, double v) const;
+    [[nodiscard]] Eigen::VectorXd acting_stiffness(const Eigen::VectorXd& q) const;
+    void push_drive_rows(const State& start, double h, UnilateralRows& rows) const;
     [[nodiscard]] Eigen::Index drive_index(Eigen::Index joint, Eigen::Index dof) const;
     [[nodiscard]] double drive_omega_squared(Eigen::Index body, Eigen::Index dof, const State& after,
                                              const Eigen::MatrixXd& inertia,
@@ -445,6 +453,10 @@ private:
     Eigen::VectorXd drive_damping_;
     Eigen::VectorXd drive_rest_;        // end-of-step rest
     std::vector<std::uint8_t> driven_;  // per velocity DOF
+    Eigen::VectorXd backlash_;          // joint backlash per velocity DOF (ENG-015), m or rad
+    std::vector<Eigen::Index> backlash_dofs_;  // velocity DOFs with a backlash above 0
+    std::vector<Eigen::Index> dof_position_;   // position index per velocity DOF of a joint stating one, else -1
+    std::vector<Transmission> couplings_;      // model transmissions, dead band in series with the output joint's
     Eigen::VectorXd friction_;          // Coulomb magnitude per velocity DOF (ENG-014)
     std::vector<LimitRow> limits_;      // in joint order, lower before upper (ENG-013)
     Eigen::Index nq_ = 0;
