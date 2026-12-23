@@ -101,7 +101,7 @@ TIERS = ("unit", "reference", "acceptance", "invariant")
 # The one path filter allowed: the coordinator's bookkeeping, a push of which alone starts no run (W-09).
 BOOKKEEPING = {"docs/briefs/**", "docs/queue.md", "docs/cost-log.md", "docs/cost-log-archive.md"}
 # Integration heads whose every push must be tested.
-HEADS = ("main", "round/10-milestone-7")
+HEADS = ("main", "round/11-milestone-8")
 
 
 def admits(patterns: list[str], branch: str) -> bool:
@@ -227,16 +227,16 @@ def test_a_job_moved_from_ubuntu_a_lost_trigger_and_a_display_are_reported() -> 
         ("push", {"paths": ["docs/**"]}, ["push filtered by path"]),
         ("push", {"paths-ignore": ["docs/queue.md", "core/**"]}, ["push filtered by path"]),
         ("push", {"paths-ignore": ["docs/queue.md"]}, []),
-        ("push", {"branches": ["main"]}, ["push to round/10-milestone-7 filtered out"]),
+        ("push", {"branches": ["main"]}, [f"push to {HEADS[1]} filtered out"]),
         ("push", {"branches": ["main", "round/*"]}, []),
         ("push", {"branches": ["**", "!main"]}, ["push to main filtered out"]),
-        ("push", {"branches-ignore": ["round/**"]}, ["push to round/10-milestone-7 filtered out"]),
+        ("push", {"branches-ignore": ["round/**"]}, [f"push to {HEADS[1]} filtered out"]),
         ("push", {"branches-ignore": ["wip/**"]}, []),
-        ("push", {"tags": ["v*"]}, ["push to main filtered out", "push to round/10-milestone-7 filtered out"]),
+        ("push", {"tags": ["v*"]}, ["push to main filtered out", f"push to {HEADS[1]} filtered out"]),
         (
             "pull_request",
             {"branches": ["never"]},
-            ["pull_request to main filtered out", "pull_request to round/10-milestone-7 filtered out"],
+            ["pull_request to main filtered out", f"pull_request to {HEADS[1]} filtered out"],
         ),
         ("pull_request", {"types": ["labeled"]}, ["pull_request filtered by type"]),
         ("push", None, []),
