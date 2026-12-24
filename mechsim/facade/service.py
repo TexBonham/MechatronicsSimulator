@@ -1026,6 +1026,9 @@ class Facade:
                 raise FacadeError("validation_failed", message, "FAC-024", "path")
         else:
             target = out_path
+            if target.is_symlink():
+                message = f"{target}: is a link, to {target.resolve()}: name the file itself"
+                raise FacadeError("validation_failed", message, "FAC-024", "out")
         made = header.encode("utf-8")
         with self._write_lock:
             try:

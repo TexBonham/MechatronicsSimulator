@@ -23,8 +23,13 @@ import numpy as np
 import pytest
 
 from mechsim import _core as core
-from mechsim.builder import build
-from mechsim.builder.application import application_digest, application_problems, design_channels_header
+from mechsim.builder import application, build
+from mechsim.builder.application import (
+    application_digest,
+    application_files,
+    application_problems,
+    design_channels_header,
+)
 from mechsim.builder.preflight import design_problems
 from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.schema import Design, DesignError, design_materials, load_design, yaml_loader
@@ -303,16 +308,17 @@ def test_an_edit_of_any_file_is_seen_by_the_next_run_of_the_same_process(tmp_pat
     _older(source)
     assert state(path) == "turning"
     # A header of the machine's own.
-    moved = _changed("#define PULSES_PER_QUARTER_TURN 16000u\n", '#include "turn.h"\n')(FILES[SOURCE])
+    moved = _changed("#define STATE_TURNING 1u\n", '#include "first.h"\n')(FILES[SOURCE])
     source.write_text(moved, encoding="utf-8")
-    header = source.with_name("turn.h")
-    header.write_text("#define PULSES_PER_QUARTER_TURN 16000u\n", encoding="utf-8")
+    header = source.with_name("first.h")
+    header.write_text("#define STATE_TURNING 1u\n", encoding="utf-8")
     assert state(path) == "turning"
-    header.write_text("#define PULSES_PER_QUARTER_TURN 0u + 0u\n", encoding="utf-8")
+    header.write_text("#define STATE_TURNING 2u\n", encoding="utf-8")
     _older(header)
-    assert "lever.c" in refusal(path)
-    header.write_text("#define PULSES_PER_QUARTER_TURN 1u\n", encoding="utf-8")
-    assert state(path) == "turning"
+    assert state(path) == "done"
+    header.write_text("#error not written yet\n", encoding="utf-8")
+    _older(header)
+    assert "first.h" in refusal(path)
 
 
 @pytest.mark.req("DES-059", "FW-072")
@@ -362,12 +368,12 @@ def test_the_tree_itself_rebuilds_after_an_edited_or_an_added_file(tmp_path: Pat
         header.write_text(f"{text}#error edited\n", encoding="utf-8")
         done = cmake_build(out, "mechsim_application_native")
         assert done.returncode != 0
-        assert "#error edited" in done.stdout
+        assert re.search(r"channels\.h.*edited", done.stdout) is not None, done.stdout
         header.write_text(text, encoding="utf-8")
         (folder / "more.c").write_text("#error added\n", encoding="utf-8")
         done = cmake_build(out, "mechsim_application_native")
         assert done.returncode != 0
-        assert "#error added" in done.stdout
+        assert re.search(r"more\.c.*added", done.stdout) is not None, done.stdout
     finally:
         shutil.rmtree(out, ignore_errors=True)
 
@@ -421,6 +427,34 @@ def test_sources_that_change_while_they_are_built_are_an_error_and_leave_no_buil
         shared_build(tmp_path / "out", lambda: str(library), lambda: next(content))
     assert not (tmp_path / "out.done").exists()
     assert shared_build(tmp_path / "out", lambda: str(library), lambda: next(content)) == str(library)
+
+
+@pytest.mark.req("DES-059", "FW-072")
+@pytest.mark.parametrize("reading", [2, 3], ids=["before the build", "during the build"])
+def test_a_file_that_goes_while_the_folder_is_read_is_named_and_leaves_no_build(
+    tmp_path: Path, builds: Path, monkeypatch: pytest.MonkeyPatch, reading: int
+) -> None:
+    """The folder is read by the check, then for the digest before the build and after it: the file is listed and gone
+    before it is opened."""
+    path = lever(tmp_path)
+    source = path.parent / "firmware" / "lever.c"
+    reads = []
+
+    def listed(folder: Path) -> list[Path]:
+        found = application_files(folder)
+        reads.append(folder)
+        if len(reads) == reading:
+            source.unlink()
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(application, "application_files", listed)
+        said = refusal(path)
+    folder = source.parent.resolve()
+    assert said.startswith(f"firmware load failed: the C files in {folder}: {folder / 'lever.c'} cannot be read: ")
+    assert list(builds.glob("*.done")) == []
+    source.write_text(FILES[SOURCE], encoding="utf-8")
+    assert state(path) == "turning"
 
 
 @pytest.mark.req("DES-059")
@@ -739,6 +773,31 @@ def test_a_header_from_before_the_designs_last_change_is_refused_until_it_is_wri
     assert (code, err) == (EXIT_PASS, ""), out
 
 
+@pytest.mark.req("DES-058", "DES-059", "FAC-024")
+@pytest.mark.parametrize("name", ["inc/channels.h", "pins.h"])
+def test_a_generated_header_is_compared_wherever_it_lies_in_the_folder(tmp_path: Path, name: str) -> None:
+    path = lever(tmp_path, _changed('#include "channels.h"\n', f'#include "{name}"\n'))
+    folder = path.parent / "firmware"
+    (folder / "channels.h").unlink()
+    assert _call("channels", path, "--out", folder / name)[0] == EXIT_PASS
+    assert problems(path) == []
+    assert state(path) == "turning"
+    path.write_text(_changed("pin: PJ1", "pin: PJ2")(FILES[DESIGN]), encoding="utf-8")
+    held = re.escape(str((folder / name).resolve()))
+    _agree(path, rf"{held} is not what the design makes now.*'mechsim channels .*design\.yaml --out {held}'$")
+    assert _call("channels", path, "--out", folder / name)[0] == EXIT_PASS
+    assert state(path) == "turning"
+
+
+@pytest.mark.req("DES-059")
+def test_a_header_of_the_firmwares_own_is_not_compared(tmp_path: Path) -> None:
+    path = lever(tmp_path)
+    (path.parent / "firmware" / "inc").mkdir()
+    for name in ("pins.h", "inc/channels.h"):
+        (path.parent / "firmware" / name).write_text("/* mine */\n", encoding="utf-8")
+    assert problems(path) == []
+
+
 @pytest.mark.req("DES-058", "DES-059")
 def test_line_endings_and_a_last_newline_are_no_change_and_a_folder_without_the_header_is_taken(tmp_path: Path) -> None:
     path = lever(tmp_path)
@@ -857,6 +916,25 @@ def test_the_command_does_not_write_through_a_link_out_of_the_designs_folder(tmp
     assert code == EXIT_ERROR
     assert f"leads out of the design's folder, to {outside.resolve()}" in err
     assert outside.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.req("FAC-024")
+def test_the_command_refuses_a_link_as_the_file_to_write(tmp_path: Path) -> None:
+    """To no file, to a generated header and to another text: nothing is written behind any of them."""
+    path = lever(tmp_path)
+    header = path.parent / "firmware" / "channels.h"
+    header.write_bytes(header.read_bytes() + b"\n")
+    text = tmp_path / "notes.txt"
+    text.write_text("mine", encoding="utf-8")
+    before = {item: item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()}
+    for number, target in enumerate((tmp_path / "none.h", header, text)):
+        link = tmp_path / f"link{number}.h"
+        _link(link, target)
+        code, out, err = _call("channels", path, "--out", link)
+        assert (code, out) == (EXIT_ERROR, "")
+        assert err.startswith(f"error: {link}: is a link, to {target.resolve()}: ")
+        link.unlink()
+    assert {item: item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()} == before
 
 
 @pytest.mark.req("CTL-007")

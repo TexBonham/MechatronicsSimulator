@@ -75,8 +75,9 @@ def application_folder(design: Design) -> Path | None:
 
 
 def application_problems(design: Design, header: str | None) -> list[str]:
-    """Why the design's own firmware folder cannot be built, or holds a `channels.h` that is not `header`, the one the
-    design makes now (None: not compared). Empty for a design without `firmware.application`."""
+    """Why the design's own firmware folder cannot be built, or holds a pin header that is not `header`, the one the
+    design makes now (None: not compared): its `channels.h`, and any file that opens as a generated one does, since the
+    firmware may include it from anywhere in the folder. Empty for a design without `firmware.application`."""
     firmware, base = design.firmware, design._source_dir
     if firmware is None or firmware.application is None:
         return []
@@ -101,12 +102,18 @@ def application_problems(design: Design, header: str | None) -> list[str]:
         return [*problems, f"{where}: {error.filename} cannot be read: {error.strerror}"]
     if not any(fnmatch.fnmatch(name, "*.c") for name in sources):
         problems.append(f"{where}: no C file (*.c) in {folder}: put the firmware's there")
-    held = sources.get(CHANNELS_HEADER)
-    if header is not None and held is not None and not _same_text(held, header):
-        problems.append(
-            f"{where}: {folder / CHANNELS_HEADER} is not what the design makes now, so the firmware may read or drive "
-            f"another pin: write it again with 'mechsim channels {_quoted(base / 'design.yaml')}'"
-        )
+    if header is not None:
+        for name, held in sources.items():
+            if name != CHANNELS_HEADER and not held.startswith(HEADER_OPENS.encode()):
+                continue
+            if not _same_text(held, header):
+                command = f"mechsim channels {_quoted(base / 'design.yaml')}"
+                if name != CHANNELS_HEADER:
+                    command += f" --out {_quoted(folder / name)}"
+                problems.append(
+                    f"{where}: {folder / name} is not what the design makes now: a pin, or the design's name or "
+                    f"version on its first line, differs: write it again with '{command}'"
+                )
     return problems
 
 

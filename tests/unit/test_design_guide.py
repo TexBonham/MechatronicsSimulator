@@ -1,7 +1,7 @@
 """`designs/GUIDE.md` taken at its word (DES-058, DES-059, FAC-010, TST-027): its files put together from the page's own
 code blocks in a folder outside the repository, its commands run in order, and each line of its table of mistakes
-printed and the design refused by a run. The same machine without a folder of its own then takes the other ways a
-firmware tree may name its application, and firmware that does not build."""
+printed and the design refused by a run. The same machine then takes a firmware tree of another place, and firmware that
+does not build."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mechsim.builder.preflight import builds_application, design_problems
+from mechsim.builder.preflight import design_problems
 from mechsim.cli import EXIT_ERROR, EXIT_PASS, main
 from mechsim.design.chip import load_chip
 from mechsim.design.schema import load_design
@@ -199,102 +199,38 @@ def test_the_pins_the_guide_names_have_the_mode_it_says() -> None:
     assert [name for name, held in modes.items() if "pulse_output" in held] == [f"PK{index}" for index in range(8)]
 
 
-# ===== Other ways a tree names its application ==========================
+# ===== A firmware tree of another place =================================
 
 
 ADD = "mechsim_fw_add_app(mechsim_fw_lever ${MECHSIM_FW_APP_ROOT}/lever/lever.c)\n"
 AFTER = "mechsim_fw_add_app(mechsim_fw_arm ${MECHSIM_FW_APP_ROOT}/arm/arm.c)\n"
 
 
-def _in_the_tree(machine: Path, root: Path) -> tuple[Path, Path]:
-    """The machine without a folder of its own, its controller an application of a copy of the firmware tree, added by a
-    line there (DES-040): the tree and the design file."""
-    tree = copy_tree(root)
-    shutil.copytree(machine / "lever" / "firmware", tree / "app" / "lever")
-    lists = tree / "CMakeLists.txt"
-    text = lists.read_text(encoding="utf-8")
-    assert text.count(AFTER) == 1
-    lists.write_text(text.replace(AFTER, AFTER + ADD), encoding="utf-8")
-    design = root / "lever" / "design.yaml"
-    design.parent.mkdir()
-    design.write_text(_dropped(APPLICATION)(FILES[DESIGN]), encoding="utf-8")
-    return tree, design
-
-
-ADDS_START = (
-    "function(mechsim_fw_add_design design)\n    mechsim_fw_add_app(mechsim_fw_${design} ${ARGN})\nendfunction()\n"
-)
-SHORT = "lever ${MECHSIM_FW_APP_ROOT}/lever/lever.c)\n"
-
-
-def _a_function_of_its_own(tree: Path, text: str) -> str:
-    return text.replace(ADD, f"{ADDS_START}mechsim_fw_add_design({SHORT}")
-
-
-def _the_shipped_function_changed(tree: Path, text: str) -> str:
-    start = text.index("function(mechsim_fw_add_app name)")
-    end = text.index("endfunction()", start)
-    body = text[start:end].replace("${name}", "mechsim_fw_${name}")
-    return text[:start] + body + text[end:].replace("mechsim_fw_add_app(mechsim_fw_", "mechsim_fw_add_app(")
-
-
-def _a_path_changed_after_it_is_set(tree: Path, text: str) -> str:
-    (tree / "app" / "apps.cmake").write_text(ADD, encoding="utf-8")
-    return text.replace(ADD, "set(APPS ${MECHSIM_FW_APP_ROOT}/apps)\nstring(APPEND APPS .cmake)\ninclude(${APPS})\n")
-
-
-def _every_folder(tree: Path, text: str) -> str:
-    return text.replace(
-        ADD,
-        "function(mechsim_fw_add_all)\n    file(GLOB found ${MECHSIM_FW_APP_ROOT}/lev*)\n    foreach(folder ${found})\n"
-        "        get_filename_component(design ${folder} NAME)\n"
-        "        mechsim_fw_add_app(mechsim_fw_${design} ${folder}/${design}.c)\n    endforeach()\nendfunction()\n"
-        "mechsim_fw_add_all()\n",
-    )
-
-
-def _a_module_the_preset_finds(tree: Path, text: str) -> str:
-    presets = tree / "CMakePresets.json"
-    held = presets.read_text(encoding="utf-8")
-    build_type = '"CMAKE_BUILD_TYPE": "Debug"'
-    assert held.count(build_type) == 1
-    folder = '"CMAKE_MODULE_PATH": "${sourceDir}/own"'
-    presets.write_text(held.replace(build_type, f"{build_type}, {folder}"), encoding="utf-8")
-    (tree / "own").mkdir()
-    (tree / "own" / "Apps.cmake").write_text(f"{ADDS_START}mechsim_fw_add_design({SHORT}", encoding="utf-8")
-    return text.replace(ADD, "include(Apps)\n")
-
-
-def _after_a_hash_in_a_bracket(tree: Path, text: str) -> str:
-    return text.replace(ADD, f"message(STATUS [==[ #[[ ]==])\n{ADD}message(STATUS [[ ]])\n")
-
-
 @pytest.mark.req("DES-058", "DES-040")
-@pytest.mark.parametrize(
-    "form",
-    [
-        _a_function_of_its_own,
-        _the_shipped_function_changed,
-        _a_path_changed_after_it_is_set,
-        pytest.param(_every_folder, marks=pytest.mark.long_run),
-        pytest.param(_a_module_the_preset_finds, marks=pytest.mark.long_run),
-        pytest.param(_after_a_hash_in_a_bracket, marks=pytest.mark.long_run),
-    ],
-)
-def test_a_tree_that_builds_the_application_in_its_own_way_passes_and_runs(
-    machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: Callable[[Path, str], str]
+@pytest.mark.parametrize("added", [True, False], ids=["with the application", "without it"])
+def test_another_trees_applications_are_asked_of_its_build(
+    machine: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, added: bool
 ) -> None:
-    tree, path = _in_the_tree(machine, tmp_path)
-    lists = tree / "CMakeLists.txt"
-    before = lists.read_text(encoding="utf-8")
-    after = form(tree, before)
-    assert after != before
-    lists.write_text(after, encoding="utf-8")
-    assert builds_application(tree, "mechsim_fw_lever")
+    """The machine without a folder of its own, its controller in a copy of the firmware tree under another name:
+    `validate` passes both, and the run is the one that tells them apart."""
+    tree = copy_tree(tmp_path).rename(tmp_path / "myfw")
+    shutil.copytree(machine / "lever" / "firmware", tree / "app" / "lever")
+    if added:
+        lists = tree / "CMakeLists.txt"
+        text = lists.read_text(encoding="utf-8")
+        assert text.count(AFTER) == 1
+        lists.write_text(text.replace(AFTER, AFTER + ADD), encoding="utf-8")
+    path = tmp_path / DESIGN
+    path.parent.mkdir()
+    path.write_text(_changed("  path: firmware\n", "  path: myfw\n")(_dropped(APPLICATION)(FILES[DESIGN])), "utf-8")
     assert design_problems(load_design(path, default_registry()), default_registry(), tmp_path) == []
     monkeypatch.setattr(core_wiring, "ROOT", tmp_path)
     code, out, err = _call(["run", f"../{CASE}", "--design", str(path), "--out", str(tmp_path / "runs")])
-    assert (code, err) == (EXIT_PASS, ""), out
+    if added:
+        assert (code, err) == (EXIT_PASS, ""), out
+    else:
+        assert code == EXIT_ERROR
+        assert re.search(r"unknown target '?mechsim_fw_lever_native", out) is not None, out
 
 
 # ===== Firmware that does not build =====================================

@@ -944,7 +944,11 @@ class FirmwareSource:
         """What the design's own folder holds now; empty without one."""
         if self.application is None:
             return ""
-        return application_digest(self.application)
+        try:
+            return application_digest(self.application)
+        except OSError as error:
+            reason = f"{error.filename} cannot be read: {error.strerror}"
+            raise self.failure("firmware load failed", reason) from error
 
     def failure(self, what: str, error: object) -> WiringError:
         """`what` failed: for a design's own folder with its name, and in words when an entry point is missing."""

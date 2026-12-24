@@ -21,13 +21,12 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.builder import build, preflight
-from mechsim.builder.preflight import CHANNELS, PORTS, builds_application, design_problems
+from mechsim.builder.preflight import CHANNELS, PORTS, design_problems, names_target
 from mechsim.design.chip import shipped_chips
 from mechsim.design.schema import Design, DesignError, design_materials, load_design
 from mechsim.facade.service import Facade, default_services
 from mechsim.library.registry import Registry, default_registry
 from mechsim.units import UnitError, read_quantity
-from tests.unit.firmware_support import copy_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGNS = sorted(ROOT.glob("designs/*/design.yaml"))
@@ -1109,286 +1108,61 @@ def test_the_channel_counts_are_the_board_interfaces() -> None:
     } == CHANNELS
 
 
-# ===== Reading the firmware's CMakeLists.txt ============================
+# ===== The shipped tree's applications =================================
 
 
 CALL = "mechsim_fw_add_app(mechsim_fw_robot app/robot/robot.c)\n"
-# The shipped tree's own function (`firmware/CMakeLists.txt`), and one that puts the start of the name before its own.
-SCAFFOLD = (
-    "function(mechsim_fw_add_app name)\n    set(sources ${ARGN})\n    add_library(${name} STATIC ${sources})\n"
-    "    add_library(${name}_native SHARED ${sources})\nendfunction()\n"
-)
-ADDS_START = "function(mechsim_fw_add_design design)\n    mechsim_fw_add_app(mechsim_fw_${design} a.c)\nendfunction()\n"
-PRESET = '{"configurePresets": [{"name": "host", "cacheVariables": %s}]}'
-BY_SETTING = 'set(A arm CACHE STRING "")\ninclude(on/${A}.cmake)\n'
 TREES: dict[str, tuple[dict[str, str], bool]] = {
     "the call": ({"CMakeLists.txt": CALL}, True),
-    "over lines and quoted": ({"CMakeLists.txt": 'mechsim_fw_add_app(\n    "mechsim_fw_robot"\n    a.c)\n'}, True),
-    "its own library": ({"CMakeLists.txt": "add_library(mechsim_fw_robot_native SHARED a.c)\n"}, True),
+    "quoted, on a line of its own": (
+        {"CMakeLists.txt": 'mechsim_fw_add_app(\n    "mechsim_fw_robot"\n    a.c)\n'},
+        True,
+    ),
+    "in another CMake file of the tree": ({"CMakeLists.txt": "\n", "app/apps.cmake": CALL}, True),
+    "after a hash in a string": ({"CMakeLists.txt": f'message("#")\n{CALL}'}, True),
+    "after a hash in a bracket argument": ({"CMakeLists.txt": f"message([[#]]) {CALL}"}, True),
+    "after an escaped quote": ({"CMakeLists.txt": f'message(\\")\n{CALL}message(\\")\n'}, True),
     "another design's": ({"CMakeLists.txt": "mechsim_fw_add_app(mechsim_fw_arm a.c)\n"}, False),
     "a longer name": ({"CMakeLists.txt": "mechsim_fw_add_app(mechsim_fw_robot2 a.c)\n"}, False),
     "commented out": ({"CMakeLists.txt": f"# {CALL}"}, False),
-    "in a block comment": ({"CMakeLists.txt": f"#[[\n{CALL}]]\n"}, False),
-    "after a hash in a string": ({"CMakeLists.txt": f'message("#")\n{CALL}'}, True),
-    "included": ({"CMakeLists.txt": "include(apps.cmake)\n", "apps.cmake": CALL}, True),
-    "included by a known variable": (
-        {"CMakeLists.txt": "set(HERE cmake)\ninclude(${HERE}/apps.cmake)\n", "cmake/apps.cmake": CALL},
-        True,
-    ),
-    "in a folder of the tree": ({"CMakeLists.txt": "add_subdirectory(apps)\n", "apps/CMakeLists.txt": CALL}, True),
-    "a folder without it": ({"CMakeLists.txt": "add_subdirectory(apps)\n", "apps/CMakeLists.txt": "\n"}, False),
-    "files that include each other": (
-        {"CMakeLists.txt": "include(a.cmake)\n", "a.cmake": "include(a.cmake)\ninclude(CMakeLists.txt)\n"},
-        False,
-    ),
-    "a name from a variable": ({"CMakeLists.txt": "mechsim_fw_add_app(mechsim_fw_${DESIGN} a.c)\n"}, True),
-    "an include it cannot resolve": ({"CMakeLists.txt": "include(${ELSEWHERE}/apps.cmake)\n"}, True),
-    "a path changed after it is set": (
-        {"CMakeLists.txt": "set(A apps)\nstring(APPEND A .cmake)\ninclude(cmake/${A})\n", "cmake/apps.cmake": CALL},
-        True,
-    ),
-    "a path changed after it is set, where the first one is a file too": (
-        {
-            "CMakeLists.txt": "set(A apps)\ncmake_path(APPEND A mine)\nadd_subdirectory(${A})\n",
-            "apps/CMakeLists.txt": "\n",
-            "apps/mine/CMakeLists.txt": CALL,
-        },
-        True,
-    ),
-    "a loop over a name set before": (
-        {
-            "CMakeLists.txt": "set(d none)\nforeach(d arm robot)\n    include(app/${d}.cmake)\nendforeach()\n",
-            "app/none.cmake": "\n",
-            "app/robot.cmake": CALL,
-        },
-        True,
-    ),
-    "a setting no preset gives": (
-        {"CMakeLists.txt": 'set(A none CACHE STRING "")\ninclude(${A}/apps.cmake)\n', "none/apps.cmake": "\n"},
-        False,
-    ),
-    "a setting whose presets name the folder": (
-        {
-            "CMakeLists.txt": 'set(A "" CACHE STRING "")\nif(A)\n    include(on/${A}/a.cmake)\nendif()\n',
-            "CMakePresets.json": '{"configurePresets": [{"name": "x", "cacheVariables": {"A": "robot"}}]}',
-            "on/robot/a.cmake": CALL,
-        },
-        True,
-    ),
-    "the same without the application": (
-        {
-            "CMakeLists.txt": 'set(A "" CACHE STRING "")\nif(A)\n    include(on/${A}/a.cmake)\nendif()\n',
-            "CMakePresets.json": '{"configurePresets": [{"name": "x", "cacheVariables": {"A": {"value": "arm"}}}]}',
-            "on/arm/a.cmake": "\n",
-        },
-        False,
-    ),
-    "a setting whose presets are kept elsewhere": (
-        {
-            "CMakeLists.txt": 'set(A none CACHE STRING "")\ninclude(${A}/apps.cmake)\n',
-            "CMakePresets.json": '{"include": ["more.json"]}',
-            "none/apps.cmake": "\n",
-        },
-        True,
-    ),
-    "a setting a preset leaves as it is": (
-        {"CMakeLists.txt": BY_SETTING, "CMakePresets.json": PRESET % '{"A": null}', "on/arm.cmake": "\n"},
-        False,
-    ),
-    "a setting a preset switches on": (
-        {
-            "CMakeLists.txt": BY_SETTING,
-            "CMakePresets.json": PRESET % '{"A": true}',
-            "on/arm.cmake": "\n",
-            "on/TRUE.cmake": CALL,
-        },
-        True,
-    ),
-    "a setting the run gives": (
-        {
-            "CMakeLists.txt": BY_SETTING.replace("A arm", "MECHSIM_APP_TICK_HZ 100").replace(
-                "{A}", "{MECHSIM_APP_TICK_HZ}"
-            ),
-            "on/100.cmake": "\n",
-            "on/1000.cmake": CALL,
-        },
-        True,
-    ),
-    **{
-        f"a file CMake reads by the preset's {name}": (
-            {"CMakeLists.txt": "\n", "CMakePresets.json": PRESET % f'{{"{name}": "${{sourceDir}}/own.cmake"}}'},
-            True,
-        )
-        for name in (
-            "CMAKE_PROJECT_INCLUDE",
-            "CMAKE_PROJECT_INCLUDE_BEFORE",
-            "CMAKE_PROJECT_mechsim_firmware_INCLUDE",
-            "CMAKE_PROJECT_TOP_LEVEL_INCLUDES",
-            "CMAKE_MODULE_PATH",
-        )
-    },
-    **{
-        f"presets that are not as CMake reads them: {text}": ({"CMakeLists.txt": "\n", "CMakePresets.json": text}, True)
-        for text in (
-            "[1, 2]",
-            "no json",
-            '{"configurePresets": ["host", 3]}',
-            '{"configurePresets": null}',
-            '{"configurePresets": {"host": {}}}',
-            PRESET % "null",
-            PRESET % '["A=1"]',
-            PRESET % '{"A": 1}',
-            PRESET % '{"A": {"value": ["b"]}}',
-        )
-    },
-    "a file it does not find": ({"CMakeLists.txt": "include(made/by/the/build.cmake)\n"}, True),
-    "a folder it does not find": ({"CMakeLists.txt": "add_subdirectory(made)\n"}, True),
-    "a variable set once and only read": (
-        {"CMakeLists.txt": "set(A cmake)\nmessage(${A})\ninclude(${A}/apps.cmake)\n", "cmake/apps.cmake": "\n"},
-        False,
-    ),
-    "a variable set twice": ({"CMakeLists.txt": "set(A x)\nset(A y)\ninclude(${A}/apps.cmake)\n"}, True),
-    "code CMake writes": ({"CMakeLists.txt": "cmake_language(EVAL CODE ${LINES})\n"}, True),
-    "a module folder": ({"CMakeLists.txt": "set(CMAKE_MODULE_PATH cmake)\ninclude(Apps)\n"}, True),
-    "a module of a folder given elsewhere": ({"CMakeLists.txt": "include(Apps)\n"}, True),
-    "a module that only sounds like CMake's own": ({"CMakeLists.txt": "include(CMakeApps)\n"}, True),
-    "a package of its own": ({"CMakeLists.txt": "find_package(Apps)\n"}, True),
-    "a module of CMake's own": ({"CMakeLists.txt": "include(FetchContent)\ninclude(CheckCCompilerFlag)\n"}, False),
-    "a function of the tree's own that adds the name's start": (
-        {"CMakeLists.txt": SCAFFOLD + ADDS_START + "mechsim_fw_add_design(robot)\n"},
-        True,
-    ),
-    "the same as a macro": (
-        {"CMakeLists.txt": SCAFFOLD + ADDS_START.replace("function", "macro") + "mechsim_fw_add_design(robot)\n"},
-        True,
-    ),
-    "the same called from a file it includes": (
-        {
-            "CMakeLists.txt": SCAFFOLD + ADDS_START + "include(apps.cmake)\n",
-            "apps.cmake": "mechsim_fw_add_design(robot)\n",
-        },
-        True,
-    ),
-    "the shipped function made to take the short name": (
-        {
-            "CMakeLists.txt": SCAFFOLD.replace("${name}", "mechsim_fw_${name}")
-            + "mechsim_fw_add_app(arm arm.c)\nmechsim_fw_add_app(robot robot.c)\n"
-        },
-        True,
-    ),
-    "the shipped function that sets its own name again": (
-        {
-            "CMakeLists.txt": SCAFFOLD.replace("ARGN})", "ARGN})\n    set(name mechsim_fw_${name})")
-            + "mechsim_fw_add_app(robot robot.c)\n"
-        },
-        True,
-    ),
-    "a function that adds each folder": (
-        {
-            "CMakeLists.txt": SCAFFOLD
-            + "function(mechsim_fw_add_all)\n    file(GLOB found app/*)\n    foreach(folder ${found})\n"
-            "        get_filename_component(design ${folder} NAME)\n"
-            "        mechsim_fw_add_app(mechsim_fw_${design} ${folder}/${design}.c)\n    endforeach()\nendfunction()\n"
-            "mechsim_fw_add_all()\n"
-        },
-        True,
-    ),
-    "a function that adds an ending the target has": (
-        {
-            "CMakeLists.txt": SCAFFOLD
-            + "function(add_kind start)\n    mechsim_fw_add_app(${start}_robot a.c)\nendfunction()\n"
-            + "add_kind(mechsim_fw)\n"
-        },
-        True,
-    ),
-    "a function inside a function": (
-        {"CMakeLists.txt": "function(a)\n" + ADDS_START + "mechsim_fw_add_design(robot)\nendfunction()\na()\n"},
-        True,
-    ),
-    "the shipped function alone, for others": (
-        {"CMakeLists.txt": SCAFFOLD + "mechsim_fw_add_app(mechsim_fw_arm arm.c)\n"},
-        False,
-    ),
-    "the shipped function given a name from a variable": (
-        {
-            "CMakeLists.txt": SCAFFOLD
-            + "foreach(d arm robot)\n    mechsim_fw_add_app(mechsim_fw_${d} a.c)\nendforeach()\n"
-        },
-        True,
-    ),
-    "a function handing its name on": (
-        {
-            "CMakeLists.txt": SCAFFOLD
-            + "function(add_mine design)\n    mechsim_fw_add_app(${design} a.c)\nendfunction()\n"
-            + "add_mine(mechsim_fw_arm)\n"
-        },
-        False,
-    ),
-    "after a hash in a bracket argument": ({"CMakeLists.txt": f"message([[#]]) {CALL}"}, True),
-    "after a comment's opening in a bracket argument": (
-        {"CMakeLists.txt": f"message([==[ #[[ ]==])\n{CALL}message([[ ]])\n"},
-        True,
-    ),
-    "read for the tree's tests alone, and not there": (
-        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\n    add_subdirectory(tests)\nendif()\n"},
-        False,
-    ),
-    "read for the tests within another condition": (
-        {
-            "CMakeLists.txt": "if(A)\n    if ( MECHSIM_FW_BUILD_TESTS )\n        if(B)\n"
-            "            include(none.cmake)\n        endif()\n    endif()\nendif()\n"
-        },
-        False,
-    ),
-    "read without the tests": (
-        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\nelse()\n    include(none.cmake)\nendif()\n"},
-        True,
-    ),
-    "read unless there are tests": (
-        {"CMakeLists.txt": "if(NOT MECHSIM_FW_BUILD_TESTS)\n    include(none.cmake)\nendif()\n"},
-        True,
-    ),
-    "read after the tests' block": (
-        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\nendif()\ninclude(none.cmake)\n"},
-        True,
-    ),
-    "read for the tests, which the tree turns on": (
-        {
-            "CMakeLists.txt": "set(MECHSIM_FW_BUILD_TESTS ON)\nif(MECHSIM_FW_BUILD_TESTS)\n    include(none.cmake)\n"
-            "endif()\n"
-        },
-        True,
-    ),
-    "added for the tests alone": ({"CMakeLists.txt": f"if(MECHSIM_FW_BUILD_TESTS)\n{CALL}endif()\n"}, True),
-    "after an escaped quote": ({"CMakeLists.txt": f'message(\\")\n{CALL}message(\\")\n'}, True),
+    "in a block comment": ({"CMakeLists.txt": f"#[=[\n{CALL}]=]\n"}, False),
+    "in what an earlier build left": ({"CMakeLists.txt": "\n", "build/host/CMakeFiles/clean.cmake": CALL}, False),
 }
 
 
 @pytest.mark.req("DES-058", "DES-040")
 @pytest.mark.parametrize("name", list(TREES))
-def test_the_application_is_read_from_the_tree_and_what_cannot_be_read_passes(tmp_path: Path, name: str) -> None:
+def test_the_shipped_trees_application_is_its_name_in_a_cmake_file(tmp_path: Path, name: str) -> None:
     files, expected = TREES[name]
     for file, text in files.items():
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text(text, encoding="utf-8")
-    assert builds_application(tmp_path, "mechsim_fw_robot") is expected
+    assert names_target(tmp_path, "mechsim_fw_robot") is expected
 
 
 @pytest.mark.req("DES-058", "DES-040")
-def test_the_shipped_tree_builds_the_shipped_designs_and_no_other() -> None:
+def test_the_shipped_tree_names_the_shipped_designs_and_no_other() -> None:
     tree = ROOT / "firmware"
-    found = [name for name in ("arm", "gantry", "robot", "pendulum") if builds_application(tree, f"mechsim_fw_{name}")]
+    found = [name for name in ("arm", "gantry", "robot", "pendulum") if names_target(tree, f"mechsim_fw_{name}")]
     assert found == ["arm", "gantry"]
 
 
 @pytest.mark.req("DES-058", "DES-040")
-def test_a_copy_of_the_shipped_tree_without_its_tests_refuses_a_design_it_has_no_line_for(tmp_path: Path) -> None:
-    """Neither `firmware/tests/` nor the core's `cmake/`, which only those read, is in the copy."""
-    tree = copy_tree(tmp_path)
-    assert not (tree / "tests").exists()
-    assert not (tmp_path / "core").exists()
-    found = [name for name in ("arm", "gantry", "robot", "pendulum") if builds_application(tree, f"mechsim_fw_{name}")]
-    assert found == ["arm", "gantry"]
+def test_only_the_shipped_tree_is_asked_for_its_applications(tmp_path: Path) -> None:
+    """The same files without an application: refused as `firmware`, however the path is written, and not as `myfw`."""
+    data = copy.deepcopy(ARM)
+    for name in ("firmware", "myfw"):
+        (tmp_path / name).mkdir()
+        for file in ("CMakeLists.txt", "CMakePresets.json"):
+            (tmp_path / name / file).write_text("\n", encoding="utf-8")
+    found = {}
+    for path in ("firmware", "./firmware", "myfw"):
+        data["firmware"]["path"] = path
+        found[path] = design_problems(_load(data, tmp_path), default_registry(), tmp_path)
+    assert found["myfw"] == []
+    for path in ("firmware", "./firmware"):
+        (line,) = found[path]
+        assert line.startswith(f"firmware: '{path}/CMakeLists.txt' builds no application for design 'arm': add ")
 
 
 # ===== A design validate passes starts a run ============================
