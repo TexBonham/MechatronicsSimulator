@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
@@ -1357,9 +1358,15 @@ EventCodes = Annotated[dict[str, EventCode], BeforeValidator(_code_keys)]
 
 class Firmware(_Strict):
     """`state_codes` and `fault_codes` name the firmware's reported `state_code` and `fault_code` values (DES-045);
-    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040)."""
+    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040). With `application`, a folder
+    of C sources beside the design file, the tree at `path` builds that folder instead (DES-059, FW-072)."""
 
     path: RepoPath
+    application: RepoPath | None = Field(
+        default=None,
+        description="folder with the firmware's C sources, relative to the design file's folder; absent: the "
+        "application of the firmware tree that has the design's name",
+    )
     chip: OpenName
     tick_rate: Frequency
     state_codes: CodeNames = Field(default_factory=dict, description="state_code value (0..255) to state name")
@@ -1370,6 +1377,15 @@ class Firmware(_Strict):
             "event_log code (0..255) to the event's name and its argument kind (axis, fault, state, number, none)"
         ),
     )
+
+    @field_validator("application")
+    @classmethod
+    def _own_folder(cls, value: str | None) -> str | None:
+        if value is not None and set(value.split("/")) == {"."}:
+            raise ValueError(
+                f"path {value!r} is the design file's own folder: name one in it that holds the firmware alone"
+            )
+        return value
 
     @model_validator(mode="after")
     def _positive(self) -> Firmware:
@@ -1388,6 +1404,19 @@ class Firmware(_Strict):
         if len(errors) > 0:
             raise ValueError("; ".join(errors))
         return self
+
+    def resolved(self, base: Path) -> Path:
+        """`application` in `base`, the design file's folder, with every link followed; for a design that names one."""
+        return Path(os.path.realpath(base / str(self.application)))
+
+    def outside(self, base: Path) -> str | None:
+        """Why `application` is refused in `base`: a link leads out of that folder (DES-059). None when none does."""
+        if self.application is None or self.resolved(base).is_relative_to(os.path.realpath(base)):
+            return None
+        return (
+            f"firmware.application: {self.application!r} leads out of the design's folder, to {self.resolved(base)}: "
+            "put the firmware's files in the folder itself"
+        )
 
     def state_name(self, code: int) -> str | None:
         return self.state_codes.get(str(code))
@@ -2520,11 +2549,16 @@ def blob_hash(path: Path) -> str:
 
 
 def check_files(design: Design, base: Path) -> list[str]:
-    """Every CAD file the design references must exist relative to the design file's folder (DES-027)."""
+    """Every CAD file the design references must exist relative to the design file's folder (DES-027), and the folder of
+    its firmware lie in it (DES-059); what that folder holds is asked by a run and by `validate` (DES-058)."""
     errors: list[str] = []
     for index, body in enumerate(design.bodies):
         if isinstance(body.geometry, StepGeometry) and not (base / body.geometry.file).is_file():
             errors.append(f"bodies[{index}].geometry.file: missing CAD file {body.geometry.file!r}")
+    if design.firmware is not None:
+        outside = design.firmware.outside(base)
+        if outside is not None:
+            errors.append(outside)
     return errors
 
 

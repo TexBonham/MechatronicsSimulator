@@ -353,7 +353,7 @@ void NativeControllerRuntime::load(const FirmwareImage& firmware) {
     std::string log;
     if (fs::is_directory(source)) {
         HostBuildResult built = build_host_firmware(HostBuildRequest{source, config_.work_dir, firmware.tick_hz,
-                                                                     config_.app_target, config_.cmake_command});
+                                                                     config_.app_target, config_.cmake_command, {}});
         library = std::move(built.library);
         log = std::move(built.log);
     } else if (fs::is_regular_file(source)) {

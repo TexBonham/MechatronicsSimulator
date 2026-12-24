@@ -133,6 +133,34 @@ TEST_CASE("A failed host build is a configuration error carrying the tool output
     }
 }
 
+TEST_CASE("The host build passes a folder of its own on as the application's sources", "[CTL-007][FW-072]") {
+    const fs::path root = native_test::work_dir("application-folder");
+    fs::remove_all(root);
+    fs::create_directories(root / "tree");
+    fs::copy_file(fs::path(native_test::firmware_tree) / "CMakePresets.json", root / "tree" / "CMakePresets.json");
+    std::ofstream(root / "tree" / "CMakeLists.txt")
+        << "cmake_minimum_required(VERSION 3.28)\nproject(request LANGUAGES NONE)\n"
+        << "if(DEFINED MECHSIM_FW_APPLICATION)\n    message(FATAL_ERROR \"given <${MECHSIM_FW_APPLICATION}>\")\nendif()\n"
+        << "message(FATAL_ERROR \"given none\")\n";
+    mechsim::controller::HostBuildRequest request;
+    request.firmware_tree = root / "tree";
+    request.work_dir = root / "work";
+    request.tick_hz = 1'000;
+    request.cmake_command = std::string(native_test::cmake_command);
+    const auto failure = [&request]() -> std::string {
+        try {
+            static_cast<void>(mechsim::controller::build_host_firmware(request));
+        } catch (const ControllerConfigError& error) {
+            return error.what();
+        }
+        return {};
+    };
+    CHECK(failure().find("given none") != std::string::npos);
+    CHECK(failure().find("-DMECHSIM_FW_APPLICATION") == std::string::npos);
+    request.application = "/machines/my lever/firmware";
+    CHECK(failure().find("given </machines/my lever/firmware>") != std::string::npos);
+}
+
 TEST_CASE("A design tick rate other than the control rate is rejected before the build", "[CTL-002]") {
     const fs::path work = native_test::work_dir("rate-design");
     fs::remove_all(work);
