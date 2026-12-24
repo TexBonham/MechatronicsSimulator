@@ -40,3 +40,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Stage review of M8-C1 | Fable (general-purpose) | 246K | 34 calls; accept with fixes, no silent wrong catalog |
 | 2026-12-24 | M8-C1 fix round | module-writer (resumed) | 389K | 21 calls (whole transcript); 2a9b1fc, eight items, a run loads its own copy of the firmware |
 | 2026-12-24 | Re-check of M8-C1's fixes | Fable (resumed) | 288K | 9 calls (whole transcript); accept, two low faults fixed on landing 3 |
+| 2026-12-24 | Invariant audit of M8-E1 | invariant-auditor (Sonnet) | 79K | 10 calls; invariants hold, three texts |
