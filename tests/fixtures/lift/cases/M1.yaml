@@ -1,0 +1,69 @@
+id: M1
+title: Home from 20 mm, lift the part to 200 mm, hold
+design: {name: lift, version: 0.1.0}
+controller_mode: native
+seed: 1
+initial_state:
+  joints:
+    - {joint: slide, position: 20 mm, velocity: 0 m/s}
+  controller: {state: homing}
+  payload: {attached: true, body: carriage, mass: 0.5 kg}
+end: {at: 7 s, max_duration: 7 s}
+criteria:
+  - name: ends_at_200_mm
+    check: value
+    quantity: joint:slide.position
+    statistic: final
+    comparison: within
+    target: 200 mm
+    limit: 0.5 mm
+  - name: never_past_205_mm
+    check: value
+    quantity: joint:slide.position
+    statistic: maximum
+    comparison: at_most
+    limit: 205 mm
+  - name: clear_of_the_bottom_stop
+    check: value
+    quantity: joint:slide.position
+    statistic: minimum
+    comparison: at_least
+    limit: -9 mm
+  - name: went_to_the_switch
+    check: value
+    quantity: joint:slide.position
+    statistic: minimum
+    comparison: at_most
+    limit: 0 mm
+  - name: holding_within_6_s
+    check: event
+    event: state:holding
+    expect: present
+    window: {start: 0 s, end: 6 s}
+  - name: held_from_6_s_low
+    check: value
+    quantity: joint:slide.position
+    statistic: minimum
+    comparison: at_least
+    limit: 199.5 mm
+    window: {start: 6 s, end: 7 s}
+  - name: held_from_6_s_high
+    check: value
+    quantity: joint:slide.position
+    statistic: maximum
+    comparison: at_most
+    limit: 200.5 mm
+    window: {start: 6 s, end: 7 s}
+  - name: no_lost_steps
+    check: value
+    quantity: missed_steps:lift_motor
+    statistic: final
+    comparison: within
+    target: "0"
+    limit: "0.25"
+  - name: torque_to_spare
+    check: value
+    quantity: torque_margin:lift_motor
+    statistic: minimum
+    comparison: above
+    limit: 0 N*m
