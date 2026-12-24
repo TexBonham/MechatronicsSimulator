@@ -40,8 +40,9 @@ holds the same tree as that main plus the briefs.
   goes, two tests that rest on gcc's words fail on Windows), U2 (`wip/11-u2`, a52e72f; 205K, 85 calls; `m8-u2-fix.md`: a self-locking belt is
   refused), R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls; `m8-r1-fix.md`). Then landing 2 (`wip/11-land2`): the three together, four workflows.
   Fix rounds: U2 8d2d836, F1 16861e5 (its contract rows written by the coordinator on the landing), R1 4d1b8ee with one item more (the
-  weld's settle time at the run's own step; at 25 / w a payload of exactly the capacity was flagged). `wip/11-land2` in `10-b1`: F1
-  and U2 merged, R1 to come; narrow re-checks by the same reviewers.
+  weld's settle time at the run's own step; at 25 / w a payload of exactly the capacity was flagged). done at a1d563f (`physics/steps` counts
+  ticks, so finer substeps leave out 12.6 ms too: safe side, in the row). `wip/11-land2` in `10-b1`, b9799bb: all three merged, four
+  workflows running; narrow re-checks by the same reviewers (F1's: accept, a byte order mark that hid a stale header fixed there).
 - The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
   push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
   by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
