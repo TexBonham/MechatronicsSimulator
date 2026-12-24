@@ -9,7 +9,7 @@ lifted off. The tool's own weight is not in it.
 A capacity rates a mass hanging at rest, so the load is stated as the mass that would pull as hard at rest: peak
 force x load factor / |g|, |g| the design's own. A design without gravity uses standard gravity, and its row says so.
 
-Samples: those in which something holds the payload to the tool's body, but for a weld's first `WELD_SETTLE` of each
+Samples: those in which something holds the payload to the tool's body, but for a weld's first `weld_settle` of each
 hold, where it rings from its own start. A real peak in that time is not seen, and the row says so.
 """
 
@@ -21,7 +21,6 @@ import numpy as np
 
 from mechsim.integrity.beam import peak
 from mechsim.integrity.plugin import (
-    WELD_SETTLE,
     CheckResult,
     CheckRow,
     IntegrityCheck,
@@ -38,7 +37,6 @@ STANDARD_GRAVITY = 9.80665
 # A payload of exactly the capacity, at rest, is within it: its recorded force is m |g| to the round-off of a weld
 # (INT-039's tolerance), so only more than that above the capacity is over it.
 ROUND_OFF = 1e-8
-_SETTLE = f"{WELD_SETTLE * 1e3:.3g} ms"
 
 
 class Rating(IntegrityCheck):
@@ -78,7 +76,7 @@ class Rating(IntegrityCheck):
     def _unjudged(self, tool: ToolLoad, payload: PayloadLoad) -> str:
         reason = "no sample is left in which it holds the payload"
         if np.any(payload.settling):
-            reason = f"{reason} longer than the {_SETTLE} in which its weld settles"
+            reason = f"{reason} longer than the {_settle(payload)} in which its weld settles"
         return f"rated load of {tool.name!r} (INT-039): not judged, {reason}"
 
     def _row(self, tool: ToolLoad, payload: PayloadLoad, capacity: float, inputs: RunInputs) -> CheckRow:
@@ -94,7 +92,8 @@ class Rating(IntegrityCheck):
             gravity = STANDARD_GRAVITY
             labels.append(("gravity", f"standard, {STANDARD_GRAVITY} m/s^2: the design states none"))
         if np.any(payload.settling):
-            labels.append(("weld", f"the first {_SETTLE} of each hold not counted, a real peak in them not seen"))
+            text = f"the first {_settle(payload)} of each hold not counted, a real peak in them not seen"
+            labels.append(("weld", text))
         if payload.snatch:
             labels.append(
                 ("snatch", "the first peak of a snatch of the payload's rope reads about 15 % low at this step")
@@ -128,6 +127,10 @@ class Rating(IntegrityCheck):
             f"as hard as {row.value:.5g} kg at rest ({detail['peak_force']:.5g} N, load factor "
             f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}"
         )
+
+
+def _settle(payload: PayloadLoad) -> str:
+    return f"{payload.settle * 1e3:.3g} ms"
 
 
 CHECK = Rating

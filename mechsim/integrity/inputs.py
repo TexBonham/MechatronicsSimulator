@@ -11,7 +11,6 @@ import numpy as np
 
 from mechsim.design.schema import open_name
 from mechsim.integrity.plugin import (
-    WELD_SETTLE,
     BearingPart,
     BearingSet,
     BodyPoses,
@@ -30,6 +29,7 @@ from mechsim.integrity.plugin import (
     ToolLoad,
     Wrenches,
     magnitude,
+    weld_settle,
 )
 from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.testing.driver import RecordView
@@ -48,6 +48,7 @@ BODY_ORIENTATION = "physics/bodies/orientation"
 JOINT_POSITIONS = "physics/joint_positions"
 PAYLOAD_FORCE = "physics/payloads/force"
 PAYLOAD_CARRIER = "physics/payloads/carrier"
+PHYSICS_STEPS = "physics/steps"
 
 
 # ===== Section and series readers ===========================================
@@ -599,6 +600,7 @@ def payload_loads(
                 other.held | load.held,
                 other.settling | load.settling,
                 other.snatch or load.snatch,
+                max(other.settle, load.settle),
             )
         out[carrier] = load
 
@@ -643,19 +645,35 @@ def payload_loads(
             if carrier >= 0:
                 held = carriers == carrier
                 kept = np.where(held[:, np.newaxis], force, 0.0)
-                add(str(kinematics.bodies[carrier]), PayloadLoad(kept, held, _settling(held, times)))
+                settle = weld_settle(_physics_step(series, times))
+                settling = _settling(held, times, settle)
+                add(str(kinematics.bodies[carrier]), PayloadLoad(kept, held, settling, settle=settle))
     return out
 
 
-def _settling(held: BoolArray, times: FloatArray) -> BoolArray:
-    """The samples within `WELD_SETTLE` of the start of a weld's hold. A hold starts at the sample before its first
+def _physics_step(series: Mapping[str, Any], times: FloatArray) -> float:
+    """The run's physics step (s), the recorded time over the steps made in it. The engine's own is this or a whole
+    fraction of it (`physics.substeps`), which no series holds."""
+    if PHYSICS_STEPS not in series:
+        raise IntegrityError("the recording has no physics steps: the case payload's load cannot be read (INT-039)")
+    steps = int(np.asarray(series[PHYSICS_STEPS].values).reshape(len(times))[-1])
+    if steps <= 0:
+        raise IntegrityError(
+            f"the recording has {steps} physics steps at {float(times[-1])} s: the case payload's load cannot be read "
+            "(INT-039)"
+        )
+    return float(times[-1]) / steps
+
+
+def _settling(held: BoolArray, times: FloatArray, settle: float) -> BoolArray:
+    """The samples within `settle` of the start of a weld's hold. A hold starts at the sample before its first
     one, where the step that first carried the payload began; the first at the run's start, t = 0."""
     out = np.zeros(len(held), dtype=np.bool_)
     start = 0.0
     for row, holds in enumerate(held):
         if row > 0 and holds and not held[row - 1]:
             start = float(times[row - 1])
-        out[row] = holds and float(times[row]) - start < WELD_SETTLE
+        out[row] = holds and float(times[row]) - start < settle
     return out
 
 

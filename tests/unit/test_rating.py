@@ -19,13 +19,13 @@ from mechsim.integrity.inputs import payload_loads, tool_loads
 from mechsim.integrity.plugin import (
     WELD_DECAYS,
     WELD_FREQUENCY,
-    WELD_SETTLE,
     CheckRow,
     IntegrityError,
     NoParameters,
     PayloadLoad,
     RunInputs,
     ToolLoad,
+    weld_settle,
 )
 from mechsim.physics.native import translate
 from tests.reference.spec_tolerances import INT_039
@@ -151,10 +151,15 @@ def test_the_welds_settle_time_is_the_rows() -> None:
     text = (ROOT / "docs" / "spec" / "int.md").read_text(encoding="utf-8").splitlines()
     (row,) = [line for line in text if line.startswith("| INT-039 |")]
     cell = split_row(row)[-1]
-    assert [float(number) for number in re.findall(r"within (\d+) / w of", cell)] == [WELD_DECAYS]
+    assert [float(number) for number in re.findall(r"within (\d+) h / ln\(1 \+ w h\) of", cell)] == [WELD_DECAYS]
     assert [float(number) for number in re.findall(r"w = 2 pi (\d+) 1/s", cell)] == [WELD_FREQUENCY]
     assert WELD_FREQUENCY == translate.WELD_FREQUENCY
-    assert pytest.approx(WELD_DECAYS / (2.0 * math.pi * WELD_FREQUENCY), rel=1e-15) == WELD_SETTLE
+    w = 2.0 * math.pi * WELD_FREQUENCY
+    for step in (1e-4, 1e-3, 1e-2):
+        expected = WELD_DECAYS * step / math.log(1.0 + w * step)
+        assert weld_settle(step) == pytest.approx(expected, rel=1e-14, abs=0.0)
+    # ln(1 + x) >= x - x^2 / 2: 25 / w from above as the step goes to 0.
+    assert 1.0 <= weld_settle(1e-9) * w / WELD_DECAYS <= 1.0 + w * 1e-9
 
 
 @pytest.mark.req("INT-039")
@@ -167,7 +172,7 @@ def test_without_a_sample_to_judge_there_is_a_note_and_no_row() -> None:
     always, never = np.ones(3, dtype=np.bool_), np.zeros(3, dtype=np.bool_)
     force = np.full((3, 3), 90.0)
     for load, note in (
-        (PayloadLoad(force, always, always), f"{head} longer than the 3.98 ms in which its weld settles"),
+        (PayloadLoad(force, always, always, settle=0.0051), f"{head} longer than the 5.1 ms in which its weld settles"),
         (PayloadLoad(force, never, never), head),
     ):
         assert judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load))) == ((), (note,))
@@ -177,10 +182,10 @@ def test_without_a_sample_to_judge_there_is_a_note_and_no_row() -> None:
 def test_a_welds_settling_samples_do_not_count_and_the_row_says_so() -> None:
     force = np.array([[0.0, 90.0, 0.0], [0.0, 20.0, 0.0], [0.0, 30.0, 0.0]])
     settling = np.array([True, False, False])
-    load = PayloadLoad(force, np.ones(3, dtype=np.bool_), settling)
+    load = PayloadLoad(force, np.ones(3, dtype=np.bool_), settling, settle=0.0126)
     ((row,), notes) = judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load)))
     assert (row.value, row.time, row.flags, notes) == (3.0, 2e-3, (), ())
-    said = "the first 3.98 ms of each hold not counted, a real peak in them not seen"
+    said = "the first 12.6 ms of each hold not counted, a real peak in them not seen"
     assert dict(row.labels)["weld"] == said
     ((later,), _) = judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load)).windowed(1e-3))
     assert "weld" not in dict(later.labels)
@@ -252,6 +257,7 @@ def test_the_payloads_force_is_its_carriers_and_two_on_one_body_add_as_vectors()
     series = {
         "physics/joints/reaction_force": stored(reaction),
         "physics/payloads/force": stored(force, "hook", "welded"),
+        "physics/steps": stored(np.array([1, 2, 3])),
         "physics/payloads/carrier": stored([[0, 1], [0, 0], [0, -1]], "hook", "welded"),
     }
     found = payload_loads(BUILD, view, series, np.array([0.01, 0.02, 0.03]))
@@ -262,23 +268,44 @@ def test_the_payloads_force_is_its_carriers_and_two_on_one_body_add_as_vectors()
     assert found["base"].held.tolist() == [False, True, False]
 
 
+def welded(carriers: Any, steps: Any = None) -> dict[str, Any]:
+    """The series of a payload that a weld holds at the bodies `carriers`, a row each, pulling with 1 N an axis."""
+    rows = len(carriers)
+    series = {
+        "physics/payloads/force": stored(np.ones((rows, 1, 3)), "payload"),
+        "physics/payloads/carrier": stored(np.asarray(carriers).reshape(rows, 1), "payload"),
+    }
+    if steps is not None:
+        series["physics/steps"] = stored(np.asarray(steps))
+    return series
+
+
+FREE = recorded(["base", "hook", "payload"], [joint("fixed", None, 0), joint("fixed", 0, 1), joint("free", None, 2)])
+
+
 @pytest.mark.req("INT-039")
 def test_a_weld_settles_anew_after_each_start_of_its_hold() -> None:
-    # Held from the run's start, let go at 6 ms, held again from 8 ms on: the second hold starts at the sample before
-    # it, 7 ms. A sample is left out while it is less than 3.98 ms from the start.
-    view = recorded(
-        ["base", "hook", "payload"], [joint("fixed", None, 0), joint("fixed", 0, 1), joint("free", None, 2)]
-    )
-    times = np.arange(1, 14) * 1e-3
-    carriers = np.array([[1]] * 5 + [[-1]] * 2 + [[1]] * 6)
-    series = {
-        "physics/payloads/force": stored(np.ones((13, 1, 3)), "payload"),
-        "physics/payloads/carrier": stored(carriers, "payload"),
-    }
-    (load,) = payload_loads(BUILD, view, series, times).values()
-    assert np.flatnonzero(load.settling).tolist() == [0, 1, 2, 7, 8, 9]
-    assert np.flatnonzero(load.counted).tolist() == [3, 4, 10, 11, 12]
-    np.testing.assert_array_equal(load.force[5:7], np.zeros((2, 3)))
+    # Held from the run's start, let go at 15 ms, held again from 18 ms on: the second hold starts at the sample before
+    # it, 17 ms. At 1 ms a step a sample is left out while it is less than 25 / ln(7.283) = 12.6 ms from the start; at
+    # 0.1 ms a step, 5.13 ms.
+    carriers = [1] * 14 + [-1] * 3 + [1] * 14
+    times = np.arange(1, 32) * 1e-3
+    for per_tick, last in ((1, 12), (10, 5)):
+        steps = np.arange(1, 32) * per_tick
+        (load,) = payload_loads(BUILD, FREE, welded(carriers, steps), times).values()
+        assert np.flatnonzero(load.settling).tolist() == [*range(last), *range(17, 17 + last)]
+        assert np.flatnonzero(load.counted).tolist() == [*range(last, 14), *range(17 + last, 31)]
+        assert load.settle == weld_settle(float(times[-1]) / int(steps[-1]))
+        np.testing.assert_array_equal(load.force[14:17], np.zeros((3, 3)))
+
+
+@pytest.mark.req("INT-039")
+def test_a_weld_without_the_runs_steps_is_an_error() -> None:
+    times = np.array([1e-3])
+    with pytest.raises(IntegrityError, match="no physics steps"):
+        payload_loads(BUILD, FREE, welded([1]), times)
+    with pytest.raises(IntegrityError, match=r"0 physics steps at 0\.001 s"):
+        payload_loads(BUILD, FREE, welded([1], [0]), times)
 
 
 @pytest.mark.req("INT-039")

@@ -17,13 +17,12 @@ weight at y = 1 m. A coordinate is the sum of a few rounded terms: with y up to 
 A fixed joint's reaction is a Newton-Euler sum of a few products (1e-15); a rope's stiffness is smaller by orders.
 
 What is read. A fixed payload is right from the first step. The weld starts unstretched and rings, critically damped at
-w. The check leaves out the first 25 / w = 3.98 ms of a hold, after which the continuous weld's force is within
-24 e^-25 = 3e-10 of the weight. The engine's backward Euler lets it die slower, by 1 / (1 + w h) a step h (`ring`): the
-first counted sample, at 4 ms, is still 4.1e-3 high at h = 1 ms and 7.8e-8 at 0.1 ms. The closed forms at 1e-8 are read
-from SETTLED_WELD, 200 steps of 0.1 ms, 1e-42. The rope starts at its static stretch and a step
-to the acceleration a makes it bounce; that is a real load and the check counts it, but it has no simple closed form,
-so the settled part is compared: the payload's axial mode decays at (D / L) / (2 m_r), m_r = M m / (M + m) < m, faster
-than 50 / 0.3 / (2 x 2) = 41.7 1/s, and the start's departure is at most a / g + EXCESS / (m g) < 0.5
+w. The engine's backward Euler lets it die by 1 / (1 + w h) a step h, so the check leaves out the first
+25 h / ln(1 + w h) of a hold, 12.6 ms at h = 1 ms: `ring` is then below the tolerance (tested over h). The closed forms
+are read from SETTLED_WELD, 200 steps of 0.1 ms, 1e-42. The rope starts at its static stretch and a step to the
+acceleration a makes it bounce; that is a real load and the check counts it, but it has no simple closed form, so the
+settled part is compared: the payload's axial mode decays at (D / L) / (2 m_r), m_r = M m / (M + m) < m, faster than
+50 / 0.3 / (2 x 2) = 41.7 1/s, and the start's departure is at most a / g + EXCESS / (m g) < 0.5
 (test_rope_payload_start.py), so 1e-9 takes ln(5e8) / 41.7 = 0.48 s, read from SETTLED_ROPE.
 """
 
@@ -44,7 +43,16 @@ import pytest
 from mechsim.builder.payload import with_payload
 from mechsim.integrity.checks.rating import FLAG, STANDARD_GRAVITY, Rating
 from mechsim.integrity.inputs import payload_loads, tool_loads
-from mechsim.integrity.plugin import CheckResult, CheckRow, IntegrityError, NoParameters, RunInputs
+from mechsim.integrity.plugin import (
+    WELD_DECAYS,
+    WELD_FREQUENCY,
+    CheckResult,
+    CheckRow,
+    IntegrityError,
+    NoParameters,
+    RunInputs,
+    weld_settle,
+)
 from mechsim.integrity.service import IntegrityService
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.prepare import prepare_model
@@ -147,6 +155,7 @@ def lifted(
     reactions: list[list[Any]] = []
     forces: list[list[Any]] = []
     carriers: list[list[int]] = []
+    steps: list[int] = []
     held = [body.name for body in loaded.bodies].index("payload")
     others = 6 * sum(1 for body in loaded.bodies if body.joint is not None and body.joint.type == "free")
     for acceleration, seconds in phases:
@@ -164,11 +173,13 @@ def lifted(
             adapter.set_inputs(push)
             adapter.step()
             out = adapter.outputs()
+            steps.append(int(out.steps))
             reactions.append([list(joint.reaction.force) for joint in out.joints])
             forces.append([list(item.force) for item in out.payloads])
             carriers.append([CARRIER.get(int(item.carrier), int(item.carrier)) for item in out.payloads])
     rows = len(reactions)
     series = {
+        "physics/steps": Series(np.asarray(steps)),
         "physics/joints/reaction_force": Series(np.asarray(reactions)),
         "physics/payloads/force": Series(np.asarray(forces), tuple(welds)),
         "physics/payloads/carrier": Series(np.asarray(carriers), tuple(welds)),
@@ -246,13 +257,14 @@ def test_without_gravity_the_standard_one_is_used_and_the_row_says_so() -> None:
 def test_the_settle_time_starts_again_when_a_payload_is_picked_up_again() -> None:
     # 4.9 kg on a 5 kg tool at rest, let go for two steps (20, 21) and held again from step 22 on, one step a tick.
     # The payload fell and the carriage, freed of it, rose, so they part at v = 2 h (g + m g / M) = 0.05 m/s. The
-    # weld, critically damped at w, stops that with about 2 m w v = 3 kN, 300 kg: the three samples after the start of
-    # the second hold are over the capacity and are not counted, as the first three of the run are not. The samples
+    # weld, critically damped at w, stops that with about 2 m w v = 3 kN, 300 kg: the samples in the 12.6 ms after
+    # the start of the second hold are not counted, as those of the first are not, and the first three of them are over
+    # the capacity. The samples
     # after them are back within the 2 % that is left.
     run = lifted("weld", 4.9, [(0.0, 0.06)], released=(20, 21), substeps=1)
     (tool,) = run.tools
     assert tool.payload is not None
-    assert np.flatnonzero(tool.payload.settling).tolist() == [0, 1, 2, 22, 23, 24]
+    assert np.flatnonzero(tool.payload.settling).tolist() == [*range(12), *range(22, 34)]
     assert np.flatnonzero(~tool.payload.held).tolist() == [20, 21]
     pulls = np.linalg.norm(tool.payload.force, axis=1) / G
     row = judged(run)
@@ -408,25 +420,39 @@ def ring(steps: int, h: float) -> float:
 
 
 @pytest.mark.req("INT-039")
+def test_a_weld_has_died_to_the_tolerance_when_its_settle_time_ends() -> None:
+    # After n steps the ring is at most (1 + n) (1 + w h)^-n of the weight, and the recorded force is the one the last
+    # step began with, a step behind. At the first sample past the settle time n - 1 >= 25 / ln(1 + w h) - 1, so the
+    # ring is at most n e^-25 (1 + w h): 1.3e-9 at 1 ms (n = 13), 6.2e-9 at 10 ms (n = 7), within 1e-8. Engine steps
+    # shorter than the physics step only add steps.
+    w = 2.0 * math.pi * WELD_FREQUENCY
+    for step in (1e-4, 2.5e-4, 1e-3, 2e-3, 5e-3, 1e-2):
+        for substeps in (1, 2, 10):
+            count = math.ceil(weld_settle(step) / step)
+            left = ring(count * substeps - 1, step / substeps)
+            print(f"h = {step} s, {substeps} engine steps in it: {weld_settle(step) * 1e3:.4g} ms, ring {left:.2e}")
+            assert abs(left) <= count * math.exp(-WELD_DECAYS) * (1.0 + w * step)
+            assert abs(left) < INT_039
+
+
+@pytest.mark.req("INT-039")
 @pytest.mark.parametrize("substeps", [1, 10])
-def test_a_released_payload_within_the_capacity_is_not_flagged_for_its_welds_start(
+def test_a_released_payload_of_exactly_the_capacity_is_not_flagged_and_one_a_percent_above_it_is(
     tmp_path: Path, substeps: int
 ) -> None:
-    # 98 % of the capacity at rest, no evaluation start. The arm is fixed to the world, so the weld alone moves. The
-    # first counted sample is the highest left, at 4 ms; a recorded force is the one the engine's last step began
-    # with, so it is the ring after 4 x substeps - 1 steps: 4.1e-3 of the weight at one step a tick (the default), more
-    # than the tolerance and less than the 2 % left, and 7.8e-8 at ten. The samples before it reach 1.4 and 3.1 %.
-    mass = 0.98 * 5.0
-    run = Rated(tmp_path / "under", tooled("hook", "hook_5kg_generic"), mass, 0.08, RELEASED, substeps=substeps)
-    left = ring(4 * substeps - 1, STEP / substeps)
-    skipped = [ring(k * substeps - 1, STEP / substeps) for k in (1, 2, 3)]
-    print(f"{substeps} steps a tick: {run.row.value!r} kg, closed form {mass * (1.0 + left)!r} kg; skipped {skipped}")
-    assert run.row.value == pytest.approx(mass * (1.0 + left), rel=INT_039, abs=0.0)
-    assert run.row.time == pytest.approx(4.0 * STEP, rel=1e-12)
-    assert run.row.flags == ()
-    assert max(skipped) > left
-    assert dict(run.row.labels)["weld"] == "the first 3.98 ms of each hold not counted, a real peak in them not seen"
-    over = Rated(tmp_path / "over", tooled("hook", "hook_5kg_generic"), 5.1, 0.08, RELEASED, substeps=substeps)
+    # At rest, no evaluation start; the arm is fixed to the world, so the weld alone moves. 25 / w, the continuous
+    # weld's 4 ms, would not do: the ring there is 4.1e-3 at one engine step a tick, the default, and 7.8e-8 at ten.
+    hook = tooled("hook", "hook_5kg_generic")
+    even = Rated(tmp_path / "even", hook, 5.0, 0.08, RELEASED, substeps=substeps)
+    over = Rated(tmp_path / "over", hook, 5.05, 0.08, RELEASED, substeps=substeps)
+    early = ring(4 * substeps - 1, STEP / substeps)
+    print(f"{substeps} steps a tick: {even.row.value!r} kg, {over.row.value!r} kg; ring at 4 ms {early:.2e}")
+    assert early > INT_039
+    assert even.row.value == pytest.approx(5.0, rel=INT_039, abs=0.0)
+    assert even.row.flags == ()
+    assert even.notes == []
+    assert dict(even.row.labels)["weld"] == "the first 12.6 ms of each hold not counted, a real peak in them not seen"
+    assert over.row.value == pytest.approx(5.05, rel=INT_039, abs=0.0)
     assert over.row.flags == (FLAG,)
 
 
@@ -438,7 +464,7 @@ def test_a_tool_that_holds_its_payload_in_no_counted_sample_gives_a_note_and_no_
     short = Rated(tmp_path / "short", hook, 2.0, 0.08, RELEASED.replace("0.05 s", "0.003 s"))
     later = Rated(tmp_path / "later", hook, 2.0, 0.08, RELEASED + "integrity: {evaluate_from: 0.06 s}\n")
     head = "rated load of 'tool' (INT-039): not judged, no sample is left in which it holds the payload"
-    assert short.notes == [f"{head} longer than the 3.98 ms in which its weld settles"]
+    assert short.notes == [f"{head} longer than the 12.6 ms in which its weld settles"]
     assert later.notes == [head]
     for run in (short, later):
         assert [item.rows for item in run.checks if item.check == "rating"] == [()]

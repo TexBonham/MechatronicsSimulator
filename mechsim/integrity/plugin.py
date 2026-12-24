@@ -340,23 +340,30 @@ class BearingSet:
 
 
 # The weld that holds a payload the run can release: its frequency (ENG-035's default, `translate.WELD_FREQUENCY`) and
-# the time after a hold begins in which its force is its own start's and not the payload's, 25 / w (INT-039).
+# how many times over, as a power of e, its start has died when its force counts as the payload's (INT-039).
 WELD_FREQUENCY = 1000.0
 WELD_DECAYS = 25.0
-WELD_SETTLE = WELD_DECAYS / (2.0 * math.pi * WELD_FREQUENCY)
+
+
+def weld_settle(step: float) -> float:
+    """The time (s) after a hold begins in which a weld's force is its own start's and not the payload's, 25 h /
+    ln(1 + w h) at step h (INT-039): backward Euler lets the critically damped weld die by 1 / (1 + w h) a step, slower
+    than e^(-w h). It grows with h, from 25 / w, so a step longer than the engine's leaves out more, never less."""
+    return WELD_DECAYS * step / math.log1p(2.0 * math.pi * WELD_FREQUENCY * step)
 
 
 @dataclass(frozen=True)
 class PayloadLoad:
     """What the case payload's attachment to one body carries (INT-039): `force` (rows, 3) N, world-aligned, 0 while
     nothing holds the payload there; `held` whether something does at each sample; `settling` whether a weld that does
-    is within `WELD_SETTLE` of the start of its hold; `snatch` whether the run reported that the first snatch peak of
-    the rope the payload hangs on is not resolved."""
+    is within `settle` (s, `weld_settle` at the run's step) of the start of its hold; `snatch` whether the run reported
+    that the first snatch peak of the rope the payload hangs on is not resolved."""
 
     force: FloatArray
     held: BoolArray
     settling: BoolArray
     snatch: bool = False
+    settle: float = 0.0
 
     @property
     def counted(self) -> BoolArray:
@@ -364,7 +371,7 @@ class PayloadLoad:
         return result
 
     def cut(self, rows: slice) -> PayloadLoad:
-        return PayloadLoad(self.force[rows], self.held[rows], self.settling[rows], self.snatch)
+        return PayloadLoad(self.force[rows], self.held[rows], self.settling[rows], self.snatch, self.settle)
 
 
 @dataclass(frozen=True)
