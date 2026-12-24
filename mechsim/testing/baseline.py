@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, ValidationError, WithJsonSchema, field_serializer, model_validator
 
 from mechsim.design.schema import Name, yaml_loader
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.testing.schema import ROOT, Case, CaseId, DesignRef, Measured
 from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import Time
@@ -207,7 +207,7 @@ def _load(path: Path) -> tuple[Baseline | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         baseline = Baseline.model_validate(data)
     except ValidationError as error:

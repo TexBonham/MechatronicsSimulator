@@ -26,7 +26,7 @@ from pydantic import AfterValidator, ConfigDict, Field, ValidationError, WithJso
 from ruamel.yaml import YAML
 
 from mechsim.library.schema import QUANTITY_PATTERN
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import Frequency, Voltage
 
@@ -372,7 +372,7 @@ def _load(path: Path) -> tuple[Chip | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         chip = Chip.model_validate(data)
     except ValidationError as error:

@@ -175,13 +175,71 @@ def test_a_refused_parts_file_is_told_one_line_an_error_in_the_files_words(tmp_p
         f"{path}: parts.0.colour: no such field; here: {fields}, torque_speed_curve, type, values",
     ]
     write(path, [], [user_part("nema17_class_generic", mass="0.3 N", rotor_inertia="3 kg")])
-    _, (told,) = validate_file(path, DESIGNS)
-    assert told.startswith(f"{path}: part {MOTOR!r} parameter 'mass' expects dimension [mass]: "), told
-    for noise in ("validation error", "Value error", "input_value", "pydantic"):
-        assert noise not in told
+    _, told = validate_file(path, DESIGNS)
+    assert len(told) == 2
+    for line, name in zip(told, ("mass", "rotor_inertia"), strict=True):
+        assert line.startswith(f"{path}: part {MOTOR!r} parameter {name!r} expects dimension [mass]"), line
+        for noise in ("validation error", "Value error", "input_value", "pydantic"):
+            assert noise not in line
     with pytest.raises(RegistryError) as refused:
         default_registry().resolve_part("nema17_class_generic", {"mass": "0.3 N"})
-    assert str(refused.value).startswith("part 'nema17_class_generic': part 'nema17_class_generic' parameter 'mass' ")
+    assert str(refused.value).startswith("part 'nema17_class_generic': parameter 'mass' expects dimension [mass]: ")
+
+
+@pytest.mark.req("LIB-007", "FAC-010")
+def test_every_wrong_part_of_a_file_and_every_wrong_value_of_a_part_is_told(tmp_path: Path) -> None:
+    """In the file's order, a line each, none told for another's sake; beside a part whose form is wrong the others are
+    told, and what can be read of that part: the value, field or part left out is not said to be missing."""
+    path = tmp_path / "mine.yaml"
+    curve = [{"speed": "60 rpm", "torque": "0.38 N*m"}, {"speed": "300 rpm", "torque": "0.3 N*m"}]
+    motor = {**user_part("nema17_class_generic", mass="1 m", color="red"), "torque_speed_curve": curve}
+    gear = user_part("gear_pair_generic_20to1", efficiency="1.5")
+    hook = {**user_part("hook_generic"), "type": "hok"}
+    bearing = user_part("ooznest_vslot_wheel_625_2rs", static_factor="1 N")
+    heads = [
+        f"part {MOTOR!r} parameter 'mass' expects dimension [mass]: ",
+        f"part {MOTOR!r} sets unknown parameter 'color' of type 'stepper_behavioral'",
+        f"part {MOTOR!r}: torque_speed_curve must start at speed 0: ",
+        "part 'user_gear_pair_generic_20to1' parameter 'efficiency' value 1.5 above maximum 1.0",
+        "part 'user_hook_generic' references unknown component type 'hok'",
+        "part 'user_ooznest_vslot_wheel_625_2rs' parameter 'static_factor' expects dimension",
+    ]
+
+    def told(parts: list[Any], types: list[Any] | None = None) -> list[str]:
+        write(path, types or [], parts)
+        kind, lines = validate_file(path, DESIGNS)
+        assert kind == "catalog"
+        assert all(line.startswith(f"{path}: ") for line in lines), lines
+        return [line.removeprefix(f"{path}: ") for line in lines]
+
+    def begin(lines: list[str], wanted: list[str]) -> bool:
+        return len(lines) == len(wanted) and all(a.startswith(b) for a, b in zip(lines, wanted, strict=True))
+
+    lines = told([motor, gear, hook, bearing])
+    assert begin(lines, heads), lines
+    twice = told([motor, motor, gear, gear])
+    assert twice[:2] == [
+        f"duplicate catalog part {MOTOR!r}",
+        "duplicate catalog part 'user_gear_pair_generic_20to1'",
+    ]
+    fast = [{"speed": "300 kg", "torque": "0.38 N*m"}, curve[1]]
+    beside = told([{**motor, "finish": "black", "torque_speed_curve": fast}, gear, hook, bearing, "none"])
+    assert begin(beside[3:], [heads[0], heads[1], *heads[3:]]), beside
+    assert [line.partition(": ")[0] for line in beside[:3]] == [
+        "parts.0.torque_speed_curve.0.speed",
+        "parts.0.finish",
+        "parts.4",
+    ]
+    part = {**gear, "values": {**gear["values"], "ratio": 20}}
+    lines = told([part])
+    rest = [line for line in lines if not line.startswith("parts.0.values.ratio.")]
+    assert len(rest) < len(lines)
+    assert begin(rest, [heads[3]]), rest
+    wrong_type = {**catalog_of("rope")["types"][0], "name": "wire", "colour": "red"}
+    named = {**hook, "type": "wire"}
+    lines = told([gear, named], [wrong_type])
+    assert lines[0].startswith("types.0.colour: no such field; ")
+    assert begin(lines[1:], [heads[3]]), "a type of this file that cannot be read is not unknown"
 
 
 @pytest.mark.req("LIB-007")
@@ -243,7 +301,7 @@ def test_a_file_beside_it_that_cannot_be_read_is_named_when_a_type_is_missing(
     beside = tmp_path / "types.yaml"
     beside.write_text(text, encoding="utf-8")
     path = write(tmp_path / "mine.yaml", [], [wire_part("my_wire")])
-    ((message,), _) = reversed(validate_file(path, DESIGNS))
+    message = "\n".join(validate_file(path, DESIGNS)[1])
     assert "part 'my_wire' references unknown component type 'wire'" in message
     assert str(beside) in message
     assert said in message

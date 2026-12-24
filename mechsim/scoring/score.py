@@ -1276,7 +1276,8 @@ def _case_lines(case: CaseScore) -> list[str]:
     else:
         lines.append("  not run")
     if case.error is not None:
-        lines.append(f"  error: {case.error}")
+        first = "  error: "
+        lines.append(first + case.error.replace("\n", "\n" + " " * len(first)))
     for line in case.notes:
         lines.append(f"  note: {line}")
     for line in case.approximations:

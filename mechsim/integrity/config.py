@@ -24,7 +24,7 @@ from mechsim.integrity.rules.plugin import DesignRule
 from mechsim.integrity.rules.registry import discover as discover_rules
 from mechsim.library.registry import Registry
 from mechsim.materials.schema import yaml_loader
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "integrity.json"
@@ -254,7 +254,7 @@ def load_config(path: Path, registry: Registry | None = None) -> IntegrityConfig
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise IntegrityError(f"{path}: cannot read integrity configuration: {error}") from error
+        raise IntegrityError(f"{path}: cannot read integrity configuration: {one_line(error)}") from error
     return parse_config(data, str(path), registry)
 
 

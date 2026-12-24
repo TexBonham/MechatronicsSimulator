@@ -608,6 +608,13 @@ def test_what_is_wrong_with_a_design_is_told_in_its_entry_and_not_again_in_its_c
     assert len(own) == 2
     head = "design: the design does not load: "
     assert _told(case, design=design) == [f"{case}: {head}{own[0]}", own[1]]
+    facade = Facade(default_services())
+    (alone,) = facade.validate(case, design).files
+    assert alone.errors == [f"{case}: {head}{own[0]}", own[1]]
+    (listed,) = facade.list_designs(tmp_path).designs
+    assert listed.errors == own
+    for item in facade.validate(tmp_path, design).files:
+        assert not any("\n" in line for line in item.errors), item.path
     says = f"design: {design} does not load, as said of the file itself"
     name = f"{second}: id: file name {second.name!r} must be "
     told = _told(case, design, second, design=design)

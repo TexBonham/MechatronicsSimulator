@@ -63,14 +63,17 @@ def judge(given: RunInputs) -> tuple[tuple[CheckRow, ...], tuple[str, ...]]:
 
 @pytest.mark.req("INT-039")
 def test_a_tool_within_its_rating_has_a_line_that_nothing_stores() -> None:
-    """The value is the row's, never written above the capacity it is within, whatever its digits; what the reader of a
-    flagged line is told is told here. The notes, which the run's archive holds, stay empty."""
+    """The value is the row's rounded up, so that "at most" is so, and never written above the capacity it is within;
+    what the reader of a flagged line is told is told here. The notes, which the run's archive holds, stay empty."""
     loads: list[tuple[float, float, str]] = [
-        (7.940462835767385, 1.0, "0.794 kg, at 0.001 s, within the capacity of 1 kg"),
+        (7.940462835767385, 1.0, "0.795 kg, at 0.001 s, within the capacity of 1 kg"),
         (10.0, 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
         (10.0 * (1.0 + 0.9 * ROUND_OFF), 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
         (52.159, 5.216, "5.216 kg, at 0.001 s, within the capacity of 5.216 kg"),
-        (12341.0, 1500.0, "1234 kg, at 0.001 s, within the capacity of 1500 kg"),
+        (7.996, 0.7999, "0.7996 kg, at 0.001 s, within the capacity of 0.7999 kg"),
+        (9.9996, 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
+        (40.00000002, 4.5, "4 kg, at 0.001 s, within the capacity of 4.5 kg"),
+        (12341.0, 1500.0, "1240 kg, at 0.001 s, within the capacity of 1500 kg"),
         (0.0, 1.0, "0 kg, at 0 s, within the capacity of 1 kg"),
     ]
     for load, capacity, said in loads:

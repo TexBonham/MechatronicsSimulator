@@ -421,7 +421,7 @@ def test_an_invalid_design_is_the_cases_error_and_leaves_the_baseline_as_it_is(t
     if broken == "invalid":
         design.write_text("name: machine\nbogus: 1\n", encoding="utf-8")
         message = f"design: the design does not load: {design}: "
-        reason = f"its design does not load: {design}: "
+        reason = "its design does not load, as its error in the report says\n"
     elif broken == "missing":
         design.unlink()
     else:
@@ -458,16 +458,17 @@ def test_a_design_that_does_not_build_leaves_the_baseline_as_it_is(
     tmp_path: Path, broken: str, in_the_run: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Refused by the builder, or its firmware does not compile, before the run or in it: nothing is written and the
-    line says why, each failure of the build in it. A case that did not run for a reason of its own, here a value
-    nobody gave, is a result like another: listed `not_run` as before."""
+    line says why; what failed is the case's error in the report, and there alone. A case that did not run for a reason
+    of its own, here a value nobody gave, is a result like another: listed `not_run` as before."""
     services = cli_services(tmp_path)
     assert services.runner is not None
     argv = ["suite", str(tmp_path / "demo"), "--out", str(tmp_path / "runs"), "--set", "link_mass=1 kg"]
-    said = "its design does not build: rail 'a': no wire; rail 'b': no wire"
+    said = "its design does not build, as its error in the report says"
+    cause = "rail 'b': no wire"
     runner = replace(services.runner, builder=_NoBuild())
     if broken in facade_service.FIRMWARE_FAILURES:
         failure = f"{broken}: main.c:3: error: expected ';'"
-        said = f"its design does not build: {failure}"
+        cause = failure
         step = "set_initial_state"
         if in_the_run:
             step = "run"
@@ -485,13 +486,14 @@ def test_a_design_that_does_not_build_leaves_the_baseline_as_it_is(
         runner = services.runner
     write_case(tmp_path / "demo", MACHINE_CASE)
     baseline = tmp_path / "next.yaml"
-    code, _, err = call([*argv, "--write-baseline", str(baseline)], replace(services, runner=runner))
+    code, out, err = call([*argv, "--write-baseline", str(baseline)], replace(services, runner=runner))
     assert code == EXIT_ERROR
     if broken == "case":
         assert err == ""
         assert "status: not_run\n" in baseline.read_text(encoding="utf-8")
         return
     assert err == f"--write-baseline: nothing written: M1 did not run: {said}\n"
+    assert out.count(cause) == 1
     assert not baseline.exists()
 
 

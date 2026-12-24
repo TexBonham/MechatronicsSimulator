@@ -255,16 +255,16 @@ initial_state:
 - **`friction`** is a constant force against the motion, **`damping`** a force per speed, **`backlash`** the play between the drive and
   the body: 0.2 mm is 0.1 mm to each side.
 - **The tool** is a part with a `mass` and a `capacity`, on the body that carries it. **The `payload`** names that body, not the tool.
-  It becomes a solid box of 100 mm on every side, fixed below the body: its centre is 60 mm further down than the body's shapes reach
-  from the body's origin, 120 mm on the lift. No field states another size or place: if it matters, make the part a body of your own
-  on a `fixed` joint; it is then held for the whole run and no tool's rating sees it.
+  It becomes a solid box of 100 mm on every side, fixed below the body: its centre is 60 mm further below the body's origin
+  than the farthest reach of the body's shapes from it, in whichever direction: 120 mm on the lift. No field states another size or
+  place: if it matters, make the part a body of your own on a `fixed` joint, held for the whole run and seen by no tool's rating.
 
 **Is it too heavy for the tool?** The run asks only if there is an `integrity.yaml` beside the design with `schema_version: 1` and
 `checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity. Read it yourself: a
 flagged load does not fail the case, and no criterion can ask for it.
 
 ```text
-rated load of 'gripper' (INT-039): at most 0.794 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
+rated load of 'gripper' (INT-039): at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
 ```
 
 **A hanging load drops when the run starts.** Every belt, screw and gear starts without stretch, and an enabled driver holds its motor
@@ -273,8 +273,8 @@ and one of 0.7 kg is flagged on the 1 kg gripper. The case has two ways round it
 
 - `integrity: {evaluate_from: 500 ms}`: the checks of `integrity.yaml`, `deflection` and `safety_factor` count from then on,
   `missed_steps` and `torque_margin` from the motor's last standstill before it, every other criterion from 0 or its own `window`.
-- `physics: {static_start: true}`, with an `evaluate_from` of `2 ms` or more: the run starts at rest, the belt stretched. Something must
-  hold the joint before the firmware does, a `brake` on the motor's shaft. A joint that nothing holds falls to its stop at once.
+- `physics: {static_start: true}`, with an `evaluate_from` of two physics steps or more, `2 ms` at the default step: the run starts at
+  rest, the belt stretched. A `brake` on the motor's shaft must hold the joint before the firmware does, or it falls to its stop at once.
 
 ## The case
 

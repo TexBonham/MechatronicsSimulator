@@ -799,8 +799,9 @@ def test_the_report_of_a_case_that_did_not_run_gives_the_cause_once() -> None:
         (run_failed(case, cause), f"run error: {cause}"),
     ):
         text = report_text(_suite(score))
-        assert text.count(cause) == 1
-        assert f"\n  error: {said}\n  error a: not run\n  error b_long_one: not run\n" in text
+        first, second = said.splitlines()
+        assert text.count(second) == 1
+        assert f"\n  error: {first}\n         {second}\n  error a: not run\n  error b_long_one: not run\n" in text
         assert [item.note for item in score.criteria] == [said, said]
         document = report_markdown(_suite(score), None)
         assert document.count("neither") == 1

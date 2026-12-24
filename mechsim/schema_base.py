@@ -75,3 +75,8 @@ def format_errors(error: ValidationError) -> list[str]:
             if message not in messages:
                 messages.append(message)
     return messages
+
+
+def one_line(error: Exception) -> str:
+    """The text of a parser's error, which it lays out over several lines, as the one line an error has in a report."""
+    return " ".join(str(error).split())
