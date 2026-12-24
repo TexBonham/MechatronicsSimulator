@@ -514,6 +514,7 @@ def test_a_planted_mistake_is_named_with_what_to_add_and_a_run_refuses_it(tmp_pa
         assert error.startswith("firmware host build failed: "), "the build itself says what its tree lacks"
     else:
         assert error.splitlines() == lines, "a run is refused in the words of `validate`"
+    assert _run_error(data, tmp_path, checked=False) is not None, "nor does it start without being asked"
 
 
 SCHEMA_REFUSES: dict[str, tuple[Callable[[Data], None], str]] = {
