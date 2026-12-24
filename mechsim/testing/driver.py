@@ -102,7 +102,8 @@ class EndSpec:
 class RunReport:
     """How a run ended (KER RunReport plus the reason); `error` names the party and cause on a run error;
     `approximations` are the physics adapter's translation report lines (ADR 0003, invariant 7); `notes` are report
-    lines that are not approximations (the integrity halt line, INT-026)."""
+    lines that are not approximations (the integrity halt line, INT-026); `firmware_files` the design's own firmware as
+    the controller that ran was built from it (REC-030): path below the design's folder and bytes."""
 
     reason: EndReason
     end_tick: int
@@ -112,6 +113,7 @@ class RunReport:
     hook_errors: tuple[str, ...] = ()
     approximations: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    firmware_files: tuple[tuple[str, bytes], ...] = ()
 
     @property
     def errored(self) -> bool:
@@ -203,7 +205,9 @@ class RunMetadata:
     """What an archive records beside the rows (L8): identity of design, case, seed, mode, sweep value, and the run
     configuration's control rate (None without a controller: the archive records the base rate). `members` is the
     build's structural member list (BLD-008), `material_overrides` the design's overrides file (MAT), `variation` the
-    drawn values of a seeded variation run (its seed is `seed`, TST-026), `integrity` the per-member table (INT-022)."""
+    drawn values of a seeded variation run (its seed is `seed`, TST-026), `integrity` the per-member table (INT-022).
+    `design_file` is the design file's bytes as the run read them, `design_folder` the design's own catalog and firmware
+    files (path below the design's folder, bytes; REC-030); `ArchiveReader` leaves both to `RunArchive.identity`."""
 
     run_id: str
     case_id: str
@@ -226,6 +230,8 @@ class RunMetadata:
     signals_slow_path: tuple[str, ...] = ()
     physics_integrator: str = "backward_euler"
     physics_rho_inf: float | None = None
+    design_file: bytes = b""
+    design_folder: tuple[tuple[str, bytes], ...] = ()
 
 
 class Archiver(Protocol):

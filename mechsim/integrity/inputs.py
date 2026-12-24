@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from mechsim.design.schema import open_name
+from mechsim.design.schema import design_registry, open_name
 from mechsim.integrity.plugin import (
     BearingPart,
     BearingSet,
@@ -31,7 +31,7 @@ from mechsim.integrity.plugin import (
     magnitude,
     weld_settle,
 )
-from mechsim.library.registry import Registry, RegistryError, default_registry
+from mechsim.library.registry import Registry, RegistryError
 from mechsim.testing.driver import RecordView
 
 MEMBER_SERIES = (
@@ -369,8 +369,8 @@ def run_inputs(
     """`build` is the builder's `BuildResult`; `recording` the run's `RecordView` (a `RecordingView` carries the raw
     recording the end-loads come from). The load factor is the design's rule 1 + allowance (INT-019), or 1 when the
     case states that the run carries the design load (`design_load_carried`, TST-043, ruling 52). `registry` is the
-    run's catalog, default the shipped one. `tools` False leaves the end effectors and the case payload unread, for a
-    run whose configuration lists no check that reads them (INT-039)."""
+    run's catalog, default the design's (`design_registry`). `tools` False leaves the end effectors and the case payload
+    unread, for a run whose configuration lists no check that reads them (INT-039)."""
     times = np.asarray(recording.times(), dtype=np.float64)
     rows = times.shape[0]
     raw = getattr(recording, "recording", None)
@@ -692,8 +692,7 @@ def tool_loads(
     (else the first mount bound to a body), with its capacity after the design's overrides and that body's payload
     load."""
     out: list[ToolLoad] = []
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     for item in getattr(build.design, "components", ()):
         kind = str(item.type)
         if not registry.has_type(kind) or registry.component_type(kind).category != "end_effector":
@@ -744,8 +743,7 @@ def bearing_sets(
     declared = [joint for joint in getattr(design, "joints", ()) if len(getattr(joint, "bearings", ())) > 0]
     if len(declared) == 0:
         return ()
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(design, registry)
     bodies = tuple(model.bodies)
     order = [str(body.joint.name) for body in bodies if body.joint is not None]
     out: list[BearingSet] = []

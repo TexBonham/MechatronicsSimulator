@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -11,7 +11,17 @@ from pydantic import ValidationError
 from mechsim.builder import BuildError, build
 from mechsim.builder.preflight import design_problems
 from mechsim.design.chip import validate_chip_file
-from mechsim.design.schema import Design, DesignError, design_materials, load_design, validate_design_file, yaml_loader
+from mechsim.design.schema import (
+    DESIGN_FILE,
+    Design,
+    DesignError,
+    catalog_beside,
+    design_materials,
+    design_registry,
+    load_design,
+    read_design,
+    yaml_loader,
+)
 from mechsim.integrity.config import FILE_NAME as INTEGRITY_FILE_NAME
 from mechsim.integrity.config import load_config
 from mechsim.integrity.fea_import import FeaImportError, load_result
@@ -122,16 +132,16 @@ def design_rule_errors(
         name = prepared.case.design.name
     else:
         try:
-            name = load_test_case(case_path, designs_root, _registry(runner)).design.name
+            name = load_test_case(case_path, designs_root, base_registry(runner)).design.name
         except CaseError as error:
             return [f"{case_path}: design rules not evaluated, the case does not prepare: {error}"]
     config_path = designs_root / name / INTEGRITY_FILE_NAME
     if not config_path.is_file():
         return []
     try:
-        if len(load_config(config_path, _registry(runner)).rules) == 0:
+        if len(load_config(config_path, catalog_beside(config_path.parent, base_registry(runner))).rules) == 0:
             return []
-    except IntegrityError as error:
+    except (IntegrityError, DesignError) as error:
         return [f"{case_path}: design rules: {error}"]
     if prepared is None:
         registry = None
@@ -153,7 +163,7 @@ def _rule_lines(design: Design, adapter: str, designs_root: Path, runner: Servic
         if runner is not None:
             built: Any = runner.builder(design, adapter)
         else:
-            built = build(design, default_registry(), design_materials(design))
+            built = build(design, design_registry(design), design_materials(design))
         hook: Callable[[Any, Path], RulesReport | None] = rules_for_build
         if runner is not None and runner.rules is not None:
             hook = runner.rules
@@ -171,11 +181,28 @@ def _rule_lines(design: Design, adapter: str, designs_root: Path, runner: Servic
     return list(report.failures())
 
 
-def _registry(runner: Services | None) -> Registry:
-    """The run's catalog: the runner's, else the shipped one."""
+def base_registry(runner: Services | None) -> Registry:
+    """What a design's own catalog folder joins (DES-060): the runner's registry, else the shipped one."""
     if runner is None or runner.registry is None:
         return default_registry()
     return runner.registry
+
+
+def told_once(errors: Sequence[str], refused: Sequence[Path]) -> list[str]:
+    """`errors` of a file, each one that repeats what is wrong with a catalog file of `refused` cut to a line that names
+    the file: in one `validate` call that file's own entry has said it (DES-060)."""
+    told: list[str] = []
+    for error in errors:
+        lines: list[str] = []
+        for line in error.splitlines():
+            head, found, _ = line.partition("catalog: ")
+            files = [str(path) for path in refused if str(path) in error or str(path.resolve()) in error]
+            if found != "" and len(files) > 0:
+                line = f"{head}catalog: {', '.join(files)} does not load, as said of the file itself"
+            if line not in lines:
+                lines.append(line)
+        told.append("\n".join(lines))
+    return list(dict.fromkeys(told))
 
 
 def _case_errors(
@@ -186,7 +213,7 @@ def _case_errors(
     leaves a value to `--set` has its design checked as written."""
     if not preflight:
         return design_rule_errors(path, designs_root, runner)
-    registry = _registry(runner)
+    registry = base_registry(runner)
     prepared: Prepared | None = None
     try:
         prepared = prepare(path, designs_root=designs_root, registry=registry)
@@ -196,8 +223,8 @@ def _case_errors(
         if len(refused) > 0:
             return [f"{path}: its values do not fit the design: {line.removeprefix(f'{path}: ')}" for line in refused]
         name = load_test_case(path, designs_root, registry).design.name
-        design = load_design(designs_root / name / "design.yaml", registry)
-    lines = known.of(design, ("problems",), lambda: design_problems(design, registry))
+        design = load_design(designs_root / name / DESIGN_FILE, registry)
+    lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
     if len(lines) > 0:
         return [f"{path}: design '{design.name}': {line}" for line in lines]
     return design_rule_errors(path, designs_root, runner, prepared, known)
@@ -254,7 +281,7 @@ def validate_file(
     if kind == "chip":
         return kind, validate_chip_file(path)
     if kind == "case":
-        errors = validate_test_case_file(path, designs_root, _registry(runner))
+        errors = validate_test_case_file(path, designs_root, base_registry(runner))
         if len(errors) == 0:
             errors = _case_errors(path, designs_root, runner, preflight, known)
         return kind, _with_design_option(path, errors)
@@ -263,11 +290,9 @@ def validate_file(
     if kind == "suite":
         return kind, validate_suite_file(path)
     if kind == "design":
-        registry = _registry(runner)
-        errors = validate_design_file(path, registry)
-        if len(errors) == 0 and preflight:
-            design = load_design(path, registry)
-            lines = known.of(design, ("problems",), lambda: design_problems(design, registry))
+        design, errors = read_design(path, base_registry(runner))
+        if design is not None and preflight:
+            lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design)))
             errors = [f"{path}: {line}" for line in lines]
         return kind, errors
     if kind == "material":
@@ -290,8 +315,8 @@ def validate_file(
         return kind, []
     if kind == "integrity":
         try:
-            load_config(path, _registry(runner))
-        except IntegrityError as error:
+            load_config(path, catalog_beside(path.parent, base_registry(runner)))
+        except (IntegrityError, DesignError) as error:
             return kind, [str(error)]
         return kind, []
     if kind == "fea_result":
@@ -302,7 +327,7 @@ def validate_file(
         return kind, []
     if kind == "catalog":
         try:
-            check_catalog_file(path, _registry(runner))
+            check_catalog_file(path, base_registry(runner))
         except (CatalogError, RegistryError) as error:
             return kind, [str(error)]
         return kind, []

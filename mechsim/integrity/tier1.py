@@ -17,6 +17,7 @@ from typing import Any
 
 import numpy as np
 
+from mechsim.design.schema import design_registry
 from mechsim.integrity.beam import effective_length_factor, hogging_intervals, own_weight_bound
 from mechsim.integrity.checks.fastener import grade_load, rating
 from mechsim.integrity.checks.strength import hogging_note
@@ -483,7 +484,7 @@ class Tier1Service:
     """`configuration(build)`: the design's `integrity.yaml` (None without the file, ruling 27); `(build, model,
     native) -> Tier1Setup | None`: None without the file or when it turns no tier 1 quantity on. `config` replaces the
     file; `design_dir` maps a design to its folder (default `design_folder`: the run's design file's folder);
-    `registry` is the run's catalog, default the shipped one."""
+    the run's catalog is `design_registry(design, registry)`."""
 
     def __init__(
         self,
@@ -508,7 +509,7 @@ class Tier1Service:
         path = self._folder(build.design) / FILE_NAME
         if not path.is_file():
             return None
-        return load_config(path, self.registry)
+        return load_config(path, design_registry(build.design, self.registry))
 
     def __call__(self, build: Any, model: Any, native: Mapping[str, Any]) -> Tier1Setup | None:
         design = build.design
@@ -523,7 +524,7 @@ class Tier1Service:
         views: dict[str, MaterialView] = {}
         for member in build.members:
             views[str(member.material)] = materials.integrity_view(str(member.material))
-        table = limits_table(build, model, config, views, native, self.registry)
+        table = limits_table(build, model, config, views, native, design_registry(design, self.registry))
         approximations: tuple[str, ...] = ()
         if table["checks"]["yield_offset"]:
             approximations = (YIELD_RULE,)

@@ -311,10 +311,9 @@ A baseline is not written when the design is what kept a case from running.
 
 ## Parts and types of your own
 
-A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`, in a folder of your own. You
-edit no shipped file and write no code. `uv run mechsim validate <file>` checks it.
-
-The design will name the folder (brief C1). Until then a run takes it from Python only: `core_services(designs, load_registry(CATALOG_DIR, folder))`.
+A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`, in a folder beside
+`design.yaml`: `lever/parts/`. The design names the folder, `catalog: parts`, and every command reads it. You edit no shipped file
+and write no code; a name the shipped catalog has is refused. `uv run mechsim validate <file>` checks it.
 
 **A part** of a shipped type is that type's values with your datasheet's numbers. The file states no type:
 

@@ -20,7 +20,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 
 | Step | Contract |
 |---|---|
-| prepare | validate case (TST-009), design version before build (TST-011), `cross_check`, resolve `${}` by `resolve_open_values`: `--set`, then the case's `parameters`, then the parameter's `default` (TST-039, DES-044; dimension-checked), substitute in case and design, any `${}` left is an error; `instance:<name>.<parameter>` / `instance:<name>.part` entries of `--set` (wins) and `parameters` go to `apply_instance_overrides` (checked by `Registry.parameter_override` / `substitute_part`, `Services.registry` or the shipped one; design validated with that registry) and into `Prepared.bindings` -> `RunMetadata.bindings` (LIB-016, LIB-017) |
+| prepare | validate case (TST-009), design version before build (TST-011), `cross_check`, resolve `${}` by `resolve_open_values`: `--set`, then the case's `parameters`, then the parameter's `default` (TST-039, DES-044; dimension-checked), substitute in case and design, any `${}` left is an error; `instance:<name>.<parameter>` / `instance:<name>.part` entries of `--set` (wins) and `parameters` go to `apply_instance_overrides` (checked by `Registry.parameter_override` / `substitute_part`, `design_registry` of the design, whose folder joins `Services.registry` or the shipped one, DES-060; design validated with that registry, its folder and `design.yaml` read once: `Prepared.design_file`) and into `Prepared.bindings` -> `RunMetadata.bindings` (LIB-016, LIB-017) |
 | substeps | `physics.substeps` (TST-042, rulings 21, 49): integer >= 1, default 1, engine steps per physics step (h / substeps), rates and rows unchanged; `RunConfig.physics_substeps` |
 | slow path | `signals.slow_path` (LIB-009): list of type names, default empty; `--set signals.slow_path=a,b` (`SLOW_PATH_SETTING`); `RunConfig.signals_slow_path` -> `CoreDriver` (`registry=` from `core_services(root, registry)`) -> `signal_layer`; `RunMetadata.signals_slow_path` -> `RunIdentity.signals_slow_path` (archive root attr `signals_slow_path`, comma-joined, when not empty); run id unchanged; `slow_path_line` in `RunReport.notes` names the instances and their calls into Python (`python_calls` per instance per layer step, 6 for the shipped counterparts) over the layer steps; names checked in `prepare` (`slow_path_problems`: duplicate, unknown, no `plugin.python`, no signal-layer instance), list kept sorted |
 | static start | `physics.static_start` (TST-048, ENG-054): bool, default false; `--set physics.static_start=true` or `=false` (exactly; else `RunnerError` naming the field, `STATIC_START_SETTING`); `run_config` refuses an evaluation start (`integrity.evaluate_from`, absent 0) before two physics steps (`RunnerError` naming both fields: the first row is held, the solve precedes the second step); `RunConfig.physics_static_start` -> `prepare_model(..., static_start=)`, the report's `static_start_lines` line in `RunReport.notes`, `RunMetadata.physics_static_start` -> `RunIdentity.physics_static_start` (archive root attr `physics_static_start` when true); run id unchanged |
@@ -31,7 +31,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | seeds | `SeedSequence(seed).spawn` over `BuildResult.module_instances` in registration order (D1) |
 | faults | sensor_*, motor_stall, power_loss (target = rail), estop_press, bus_nack, bus_stuck, bus_corrupt (fraction) -> signals; slip, payload_change -> physics; controller_freeze -> controller |
 | variations | variation k: seed `variation_seed(case seed, k)` (SeedSequence child, 64 bits) is the run seed and draws each parameter from `default_rng(seed)` about its nominal; run id `<case>-variation-seed<seed>`; `RunMetadata.variation`, `CaseScore.variation`; suite file `sweeps` run after each case's, suite `variations` for a case without its own |
-| results | every run scored (`CaseScore`; `stepper_drives(build)` gives scoring each stepper's part, catalog data, driver and transmission, SCO-031, SCO-032; scoring judges them from the last rest at or before the case's `integrity.evaluate_from`, rulings 91, 93, the one evaluation start a case states; `core_services(root, registry)` builds and checks the run against `registry`, LIB-016, BLD-027); `Services.integrity` attaches `IntegrityResults` to metadata and scoring; metadata `members` from `BuildResult.members`, `material_overrides` from the design's `materials.overrides`; pre-t0 errors `ran=False`; a `RunnerError`/`DriverError` from `driver.run` -> `run_failed` (TST-023; `CoreDriver.run` types every binding, translation and wiring error as `DriverError`, cause kept); `RunReport.approximations` = the translation report (SCO-013); `RunMetadata.control_rate` = the run config's, archived (base rate without a controller); archive `<out>/<run_id>.h5` when an `Archiver` and `out_dir` are given |
+| results | every run scored (`CaseScore`; `stepper_drives(build)` gives scoring each stepper's part, catalog data, driver and transmission, SCO-031, SCO-032; scoring judges them from the last rest at or before the case's `integrity.evaluate_from`, rulings 91, 93, the one evaluation start a case states; `core_services(root, registry)` builds and checks the run against `design_registry(design, registry)`, LIB-016, BLD-027, DES-060); `Services.integrity` attaches `IntegrityResults` to metadata and scoring; metadata `members` from `BuildResult.members`, `material_overrides` from the design's `materials.overrides`; pre-t0 errors `ran=False`; a `RunnerError`/`DriverError` from `driver.run` -> `run_failed` (TST-023; `CoreDriver.run` types every binding, translation and wiring error as `DriverError`, cause kept); `RunReport.approximations` = the translation report (SCO-013); `RunMetadata.control_rate` = the run config's, archived (base rate without a controller); archive `<out>/<run_id>.h5` when an `Archiver` and `out_dir` are given |
 | integrity | `core_services` wires the driver with its `designs_root` (INT-023, INT-031) and `Services.integrity = IntegrityService(designs_root, registry=registry)` (INT-022), the driver's `Tier1Service` and `rules_for_build` with the same registry (LIB-007): `integrity.yaml` beside the design file the run loaded, wherever it lies (`design_folder`, ruling 27); absent, the hook returns None and the run carries no table; an `IntegrityError` fails the run (`run_failed`); report and load case written beside the archive |
 | suites | `run_suite(path)`: a `suite.yaml` (or a folder holding one) gives name, cases in its order, design (each case must match) and baseline (a case naming another is an error, TST-008); a folder without one: `case_files` (YAML with `criteria`, natural order), the baseline the cases name, else the folder's `baseline.yaml`. Nominal run plus each sweep value (`instance:` sweeps bind as overrides); `SuiteRun.baseline` = next baseline, `.diff` = `regression_diff` (TST-027); a baseline that fails to load or names another suite is a `SuiteRun.errors` line |
 
@@ -71,27 +71,27 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 |---|---|---|
 | Diff | baseline.py | 131 |
 | Files and schema | baseline.py | 183 |
-| Rows | core_driver.py | 164 |
-| Driver | core_driver.py | 471 |
-| Archives | core_driver.py | 1208 |
-| Services | core_driver.py | 1354 |
-| Errors and runner state | core_wiring.py | 166 |
-| Runner party | core_wiring.py | 220 |
-| Joint places and inertia | core_wiring.py | 321 |
-| Component parameters | core_wiring.py | 420 |
-| Fault injection and ticks | core_wiring.py | 732 |
-| Buses and frame devices | core_wiring.py | 759 |
-| Assembly | core_wiring.py | 888 |
-| Controller build | core_wiring.py | 911 |
-| Signal layer | core_wiring.py | 1530 |
-| Event and operator wiring | core_wiring.py | 1757 |
-| Structural results | driver.py | 243 |
-| Timing | runner.py | 135 |
-| Loading and resolution | runner.py | 163 |
-| Timelines | runner.py | 490 |
-| Runs | runner.py | 658 |
-| Variations | runner.py | 1032 |
-| Suites | runner.py | 1167 |
+| Rows | core_driver.py | 165 |
+| Driver | core_driver.py | 472 |
+| Archives | core_driver.py | 1217 |
+| Services | core_driver.py | 1366 |
+| Errors and runner state | core_wiring.py | 167 |
+| Runner party | core_wiring.py | 221 |
+| Joint places and inertia | core_wiring.py | 322 |
+| Component parameters | core_wiring.py | 421 |
+| Fault injection and ticks | core_wiring.py | 733 |
+| Buses and frame devices | core_wiring.py | 760 |
+| Assembly | core_wiring.py | 889 |
+| Controller build | core_wiring.py | 912 |
+| Signal layer | core_wiring.py | 1563 |
+| Event and operator wiring | core_wiring.py | 1788 |
+| Structural results | driver.py | 249 |
+| Timing | runner.py | 141 |
+| Loading and resolution | runner.py | 169 |
+| Timelines | runner.py | 506 |
+| Runs | runner.py | 674 |
+| Variations | runner.py | 1061 |
+| Suites | runner.py | 1196 |
 | Quantities of any dimension | schema.py | 125 |
 | Header | schema.py | 211 |
 | Initial state | schema.py | 385 |

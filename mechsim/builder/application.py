@@ -9,6 +9,7 @@ import fnmatch
 import hashlib
 import os
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from mechsim.builder.physics import Collector
@@ -43,8 +44,13 @@ def application_sources(folder: Path) -> list[tuple[str, bytes]]:
 
 def application_digest(folder: Path) -> str:
     """SHA-256 of what the folder holds: a build of other bytes is another application."""
+    return sources_digest(application_sources(folder))
+
+
+def sources_digest(sources: Iterable[tuple[str, bytes]]) -> str:
+    """`application_digest` of a folder that holds these files (`application_sources`)."""
     digest = hashlib.sha256()
-    for name, data in application_sources(folder):
+    for name, data in sources:
         encoded = name.encode("utf-8", "surrogateescape")
         digest.update(f"{len(encoded)} {len(data)}\n".encode())
         digest.update(encoded)

@@ -55,20 +55,22 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mechsim import _core as core
 from mechsim.builder.application import (
     APPLICATION_TARGET,
-    application_digest,
     application_folder,
     application_problems,
+    application_sources,
+    sources_digest,
 )
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.wiring import core_type as core_type
 from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
+from mechsim.design.schema import design_registry
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import (
     BRAKE,
@@ -86,7 +88,6 @@ from mechsim.library.registry import (
     WATCHDOG,
     Registry,
     built_in_of,
-    default_registry,
 )
 from mechsim.library.schema import (
     CatalogPart,
@@ -944,8 +945,14 @@ class FirmwareSource:
         """What the design's own folder holds now; empty without one."""
         if self.application is None:
             return ""
+        return sources_digest(self.files())
+
+    def files(self) -> tuple[tuple[str, bytes], ...]:
+        """The files of the design's own folder as it holds them now, path below it and bytes; none without one."""
+        if self.application is None:
+            return ()
         try:
-            return application_digest(self.application)
+            return tuple(application_sources(self.application))
         except OSError as error:
             reason = f"{error.filename} cannot be read: {error.strerror}"
             raise self.failure("firmware load failed", reason) from error
@@ -1375,6 +1382,13 @@ def target_settings(build: CoreBuild) -> list[str]:
     return settings
 
 
+def _target_directory(build: CoreBuild, source: FirmwareSource, tick_hz: int) -> Path:
+    digest = hashlib.sha1(" ".join(target_settings(build)).encode()).hexdigest()[:8]
+    preset = chip_emulation(build).firmware_preset
+    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
+    return NATIVE_BUILD_DIR / "target" / name
+
+
 def _target_image(build: CoreBuild, tick_hz: int) -> Path:
     """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
     decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, folder of a design's own firmware, tick
@@ -1383,9 +1397,7 @@ def _target_image(build: CoreBuild, tick_hz: int) -> Path:
     source = firmware_source(build)
     preset = chip_emulation(build).firmware_preset
     settings = target_settings(build)
-    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
-    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
-    out = NATIVE_BUILD_DIR / "target" / name
+    out = _target_directory(build, source, tick_hz)
 
     def make() -> str:
         defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
@@ -1527,6 +1539,27 @@ def controller_party(
     return core.ControllerParty(runtime, party)
 
 
+def controller_files(build: CoreBuild, control_rate: Fraction, emulated: bool = False) -> tuple[tuple[str, bytes], ...]:
+    """The design's own firmware (DES-059) as the controller loaded just now was built from it, for the run's archive
+    (REC-030): each file's path below the design's folder and its bytes. They are what the build's stamp names
+    (TST-045); a folder edited or a build replaced since is an error, never the record of a firmware that did not run.
+    Empty for a design whose firmware is the tree's."""
+    firmware = build.design.firmware
+    if firmware is None or firmware.application is None:
+        return ()
+    source, tick_hz = firmware_source(build), int(control_rate)
+    directory = host_build_dir(source.tree, tick_hz, source.target, source.application)
+    if emulated:
+        directory = _target_directory(build, source, tick_hz)
+    files = source.files()
+    if _stamped(directory)[2] != sources_digest(files):
+        raise source.failure(
+            "firmware load failed", "they changed while the controller was built and loaded: run again"
+        )
+    within = PurePosixPath(firmware.application)
+    return tuple(((within / name).as_posix(), data) for name, data in files)
+
+
 # ===== Signal layer =========================================================
 def signal_layer(
     build: CoreBuild,
@@ -1553,8 +1586,7 @@ def signal_layer(
     it is the built-in alone. A brake that cannot be carried (on a transmission's driven joint, whose one drive is
     the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
     ruling 29)."""
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     try:
         check_slow_path(
             slow_path,
@@ -1689,8 +1721,7 @@ def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
 def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     lines: list[str] = []
     for instance in build.wiring.instances:
         if instance.category not in STAGES or not registry.has_part(instance.part):

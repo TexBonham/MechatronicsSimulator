@@ -26,10 +26,15 @@ from pydantic import ValidationError
 from mechsim.builder.wiring import core_type
 from mechsim.design.schema import (
     CHOICE,
+    DESIGN_FILE,
     Design,
     DesignError,
+    LoadedCatalog,
     OpenParameter,
     blob_hash,
+    blob_hash_of,
+    design_catalog_files,
+    design_registry,
     iter_open_values,
     open_name,
     yaml_loader,
@@ -39,7 +44,7 @@ from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
-from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError, default_registry
+from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError
 from mechsim.library.schema import QuantityParameter
 from mechsim.schema_base import format_errors
 from mechsim.scoring.score import (
@@ -93,6 +98,7 @@ from mechsim.testing.schema import (
     parse_any_quantity,
     si_unit,
 )
+from mechsim.textfiles import lf_text
 from mechsim.units import (
     UnitError,
     dimension_problem,
@@ -165,7 +171,8 @@ def exact_tick(seconds: float, base_rate: Fraction, what: str) -> int:
 
 @dataclass(frozen=True)
 class Prepared:
-    """A case ready to run: the case as written, the resolved case and design, the limit texts as written."""
+    """A case ready to run: the case as written, the resolved case and design, the limit texts as written; and the
+    design file's bytes, read once."""
 
     case_path: Path
     design_path: Path
@@ -174,14 +181,21 @@ class Prepared:
     design: Design
     limits: dict[str, str]
     bindings: tuple[tuple[str, str], ...]
+    design_file: bytes = b""
 
 
 def _plain(path: Path, what: str) -> Any:
+    return _read(path, what)[0]
+
+
+def _read(path: Path, what: str) -> tuple[Any, bytes]:
+    """A YAML file's plain data and the bytes it was read from."""
     try:
-        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+        content = path.read_bytes()
+        data = yaml_loader().load(lf_text(content.decode("utf-8")))
     except Exception as error:
         raise RunnerError(f"{path}: cannot read {what}: {error}") from error
-    return json.loads(json.dumps(data))
+    return json.loads(json.dumps(data)), content
 
 
 def _validate_case(data: Any, path: Path) -> Case:
@@ -191,8 +205,9 @@ def _validate_case(data: Any, path: Path) -> Case:
         raise RunnerError("\n".join(f"{path}: {message}" for message in format_errors(error))) from error
 
 
-def _validate_design(data: Any, path: Path, registry: Registry) -> Design:
-    context: dict[str, Any] = {"base": path.parent, "registry": registry}
+def _validate_design(data: Any, path: Path, registry: Registry | None, catalog: LoadedCatalog | None = None) -> Design:
+    """`catalog` is the design's when this run has read it before: a run reads the design's own folder once."""
+    context: dict[str, Any] = {"base": path.parent, "registry": registry, "catalog": catalog}
     try:
         return Design.model_validate(data, context=context)
     except ValidationError as error:
@@ -359,10 +374,8 @@ def prepare(
     """Load and validate the case (TST-009), check the design version (TST-011) and the case against the design,
     then resolve every `${}` in both from `bindings`; anything left unresolved is an error. `instance:` entries of
     `bindings` and the case's `parameters` override catalog parameters and parts (LIB-016, LIB-017), `bindings`
-    first; each applied override is listed in the prepared bindings, so the archive records it. `registry` is the run's
-    catalog, default the shipped one."""
-    if registry is None:
-        registry = default_registry()
+    first; each applied override is listed in the prepared bindings, so the archive records it. `registry` is the
+    catalog the design's own folder joins (DES-060), default the shipped one."""
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
     static_start = given_all.pop(STATIC_START_SETTING, None)
@@ -386,14 +399,16 @@ def prepare(
             signals = {}
         names = [name.strip() for name in slow_path.split(",") if name.strip() != ""]
         raw_case["signals"] = {**signals, "slow_path": names}
-    design_path = designs_root / written.design.name / "design.yaml"
+    design_path = designs_root / written.design.name / DESIGN_FILE
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
-    raw_design = _plain(design_path, "design")
+    raw_design, design_file = _read(design_path, "design")
     try:
         design_written = _validate_design(raw_design, design_path, registry)
     except RunnerError as error:
         raise RunnerError(f"{case_path}: design: the design does not load: {error}") from error
+    catalog = design_written._loaded_catalog
+    registry = design_registry(design_written)
     if written.design.version != design_written.version:
         raise RunnerError(
             f"{case_path}: design.version: case was written against {written.design.version}, "
@@ -436,7 +451,7 @@ def prepare(
     )
     resolved_case_data["open_parameters"] = []
     resolved_case_data["parameters"] = {}
-    design = _validate_design(resolved_design_data, design_path, registry)
+    design = _validate_design(resolved_design_data, design_path, registry, catalog)
     case = _validate_case(resolved_case_data, case_path)
     unresolved = [
         f"{path}: unresolved {value}"
@@ -456,7 +471,8 @@ def prepare(
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
-    return Prepared(case_path, design_path, written, case, design, limits, tuple(sorted(given.items())))
+    bound = tuple(sorted(given.items()))
+    return Prepared(case_path, design_path, written, case, design, limits, bound, design_file)
 
 
 def _noise_problems(case: Case, design: Design, registry: Registry) -> list[str]:
@@ -831,6 +847,7 @@ def run_case(
         integrity: IntegrityResults | None = None
         if services.integrity is not None and not report.errored:
             integrity = services.integrity(build, case, recording)
+        design_folder = _design_folder(prepared.design, report)
     except (RunnerError, IntegrityError) as error:
         return RunResult(
             _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
@@ -851,7 +868,7 @@ def run_case(
         case_id=case.id,
         design_name=case.design.name,
         design_version=case.design.version,
-        design_hash=blob_hash(prepared.design_path),
+        design_hash=blob_hash_of(prepared.design_file),
         case_hash=blob_hash(case_path),
         seed=case.seed,
         controller_mode=case.controller_mode,
@@ -868,6 +885,8 @@ def run_case(
         signals_slow_path=tuple(case.signals.slow_path),
         physics_integrator=case.physics.integrator,
         physics_rho_inf=case.physics.tier_rho_inf(),
+        design_file=prepared.design_file,
+        design_folder=design_folder,
     )
     archive: Path | None = None
     identity: RunIdentity | None = None
@@ -895,6 +914,16 @@ def run_case(
         stepper_drives(build),
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def _design_folder(design: Design, report: RunReport) -> tuple[tuple[str, bytes], ...]:
+    """The design's own files the run was made of (REC-030), its catalog's and its firmware's, by path. A file that is
+    in both, a catalog folder inside the firmware's, was read for each and must be the same."""
+    files = dict(design_catalog_files(design))
+    for name, content in report.firmware_files:
+        if files.setdefault(name, content) != content:
+            raise RunnerError(f"{name}: changed between the design's loading and the firmware's build: run again")
+    return tuple(sorted(files.items()))
 
 
 def design_rules(services: Services, build: Any) -> RulesReport | None:
@@ -1136,7 +1165,7 @@ def run_variation(
 
 
 def _design_file(case: Case, services: Services) -> Path:
-    return services.designs_root / case.design.name / "design.yaml"
+    return services.designs_root / case.design.name / DESIGN_FILE
 
 
 def variation_runs(
