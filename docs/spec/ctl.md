@@ -84,7 +84,7 @@ proposed <value>)".
 | Native work-dir layout (CTL-007) | build in `<work_dir>/native-firmware/host`; per-load copies in `<work_dir>/native-controller/<pid>-<n>/` | owner |
 | Private library copy (CTL-002, CTL-012) | every load, reset and brownout recovery opens a fresh copy, so no firmware static survives a reset | owner |
 | Version entry point (CTL-003) | `mechsim_app_board_interface_version()` returns the header macro the app was compiled against (header 3.0, ADR 0018); mismatch rejects the load, so a library built against 2.2 is refused naming both versions | owner, with FW |
-| Native build configuration (CTL-007) | `app_target` default `mechsim_fw_app` (runtime builds `<app_target>_native`); `cmake_command` default `cmake`; `HostBuildRequest.application`, empty by default, an absolute folder with `/` separators, passed to the firmware tree as `MECHSIM_FW_APPLICATION` (FW-072) and not at all when empty | owner; brief M8-F1 (proposed) |
+| Native build configuration (CTL-007) | `app_target` default `mechsim_fw_app` (runtime builds `<app_target>_native`); `cmake_command` default `cmake`; `HostBuildRequest.application`, empty by default, an absolute folder with `/` separators, passed to the firmware tree as `MECHSIM_FW_APPLICATION` (FW-072) and not at all when empty | brief M8-F1, owner 2026-12-24 |
 | Brownout threshold default (CTL-013) | placeholder 2.7 V until chips/ gives the chip's value; an unset threshold is a configuration error, never "no brownout" | owner, with chips/ |
 
 Owner note: CTL-011 (levels hold, per-tick buffers empty) and CTL-013 (outputs zero while held, restart from reset state on recovery) were reworded in milestone 1 brief M1-E.
