@@ -51,4 +51,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Invariant audit of M8-P2 and P3 | invariant-auditor (Sonnet) | 104K | 23 calls; no major finding, two minor |
 | 2026-12-24 | Stage review of M8-P2 and P3 | Fable (general-purpose) | 224K | 40 calls; accept with fixes, three medium |
 | 2026-12-24 | M8-P2 and P3 fix round | module-writer (resumed) | 493K | 30 calls (whole transcript); 3ddc40c, seven items, a sweep over a case's open parameter repaired |
-| 2026-12-24 | Re-check of M8-P2 and P3's fixes | Fable (resumed) | see its notice | 12 calls (whole transcript); accept, no new fault |
+| 2026-12-24 | Re-check of M8-P2 and P3's fixes | Fable (resumed) | 276K | 12 calls (whole transcript); accept, no new fault |
