@@ -38,7 +38,7 @@ Sources: requirements doc "Instructions for the planning session" (milestone pla
 | Types | Known by what they declare (`senses`, `acts_on`, `transmission`, `plugin.cpp`), never by name; a user's copy of any shipped type runs (LIB-007, LIB-008) |
 | Checks and report | A tool's rated load (INT-039); a stepper outside its model's range (SCO-033) |
 | Engine | A recorded joint reaction carries the rope force the step applied (ENG-047): G7 and G9 read 72.6 N on the hook, not a push of 129.5 N that never acted |
-| Gate | Milestone 8 gate (round 11) 2026-12-24, Opus audit and Fable gate review: pass with owner confirmations; confirmed by the owner the same day, every item of `docs/briefs/round-11/gate-decisions.md` at its recommendation; PR #13 |
+| Gate | Milestone 8 gate (round 11) 2026-12-24, Opus audit and Fable gate review: pass with owner confirmations; confirmed by the owner the same day, every item of `docs/briefs/round-11/gate-decisions.md` at its recommendation; merged to main (PR #13) |
 
 Tier 2 split between M3 and M4: M3 yield offset and rope snap, M4 buckling collapse and fastener break (ADR 0010
 amendment 2026-11-11, round 5 ruling 3; owner confirms at the gate).

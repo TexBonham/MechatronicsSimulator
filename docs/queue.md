@@ -4,6 +4,15 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 12 (milestone 9, "what is recorded is what acted, and what is said can be acted on") STARTED 2026-12-24. PR #13 merged as ba37b9e after every job of d2ce633 passed ("Merge PR 13 when green");
+`round/12-milestone-9` cut from it. The plan (`docs/briefs/round-12/plan.md`) signed off the same day with decisions 1 to 6 at their defaults ("yes"): start E2, V2 and R2 once PR #13 is merged.
+
+- Wave 1: E2 (`m9-e2.md`, `wip/12-e2`, worktree `10-b1`), V2 (`m9-v2.md`, `wip/12-v2`, `10-land`), R2 (`m9-r2.md`, `wip/12-r2`, `09-h1`). "Before" for E2: `10-v1` at the round's base.
+- A fix round runs the `long_run` tests of what it touches (round 11's gate was red for want of them). Narrow re-checks: a fresh Fable with the first review's text.
+
+### Round 11, as it closed
+
+
 Round 11 (milestone 8, "bring your own machine") STARTED 2026-12-23. The owner approved the merge of PR #12 and the plan
 (`docs/briefs/round-11/plan.md`) with decisions 1 to 5 at their defaults ("Merge PR 12, start round"). PR #12 merged as
 16cb607 after every job of 3702f13 passed; `round/11-milestone-8` cut from it with the briefs. The writers' base, 3d9aacd,
