@@ -1069,6 +1069,7 @@ def test_channel_map_and_native_config_round_trip() -> None:
     request = core.HostBuildRequest()
     request.tick_hz = 1000
     assert request.app_target == "mechsim_fw_app"
+    assert request.application == ""
 
 
 @pytest.mark.req("ENG-048")

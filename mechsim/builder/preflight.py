@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mechsim.builder.application import application_problems, design_channels_header
 from mechsim.builder.build import build
 from mechsim.builder.physics import Collector
 from mechsim.builder.result import BuildError
@@ -265,6 +266,12 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
             "firmware.state_codes: missing, and a run names the state the firmware reports at power on: add "
             "'state_codes' with a name for each state_code value the firmware sets, such as '\"1\": ready'"
         )
+    if firmware.application is not None:
+        try:
+            header = design_channels_header(view.design, view.registry)
+        except BuildError:
+            header = None  # What the builder refuses is said below, and makes no header to compare.
+        found.lines.extend(application_problems(view.design, header))
     tree = root / str(firmware.path)
     if not tree.is_dir():
         found.add(
@@ -278,12 +285,14 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
                 f"firmware.path: '{firmware.path}' has no {needed}, which the build of the firmware needs: add it "
                 f"(the shipped one is 'firmware/{needed}')"
             )
+    if firmware.application is not None:
+        return
     if (tree / "CMakeLists.txt").is_file() and not builds_application(tree, app_target(view.design)):
         name = view.design.name
         found.add(
-            f"firmware: '{firmware.path}/CMakeLists.txt' builds no application for design '{name}': add "
-            f"'mechsim_fw_add_app({app_target(view.design)} ${{MECHSIM_FW_APP_ROOT}}/{name}/{name}.c)' there with your "
-            "source file, or give the design the name of an application it builds"
+            f"firmware: '{firmware.path}/CMakeLists.txt' builds no application for design '{name}': add 'application' "
+            "to 'firmware', naming the folder beside the design file that holds its C files, or give the design the "
+            "name of an application it builds"
         )
 
 
@@ -298,7 +307,10 @@ _CONDITION = re.compile(r"\b(?:if|elseif|while)\s*\((?:[^()]|\([^()]*\))*\)", re
 # The settings by which CMake reads a file or a folder of modules that no CMakeLists.txt names, and those the run gives
 # itself (`mechsim/testing/core_wiring.py`), whatever their default and the presets say.
 _READS_BY_ITSELF = re.compile(r"CMAKE_PROJECT_\w*INCLUDE\w*|CMAKE_MODULE_PATH")
-_RUN_SETTINGS = ("MECHSIM_APP_TICK_HZ", "MECHSIM_FW_BUILD_TESTS")
+_TESTS = "MECHSIM_FW_BUILD_TESTS"
+_RUN_SETTINGS = ("MECHSIM_APP_TICK_HZ", _TESTS)
+_TESTS_OPTION = re.compile(rf"\boption\s*\(\s*{_TESTS}\b", re.IGNORECASE)
+_BRANCH = re.compile(r"\b(if|elseif|else|endif)\s*\(([^()]*)", re.IGNORECASE)
 _VARIABLE = re.compile(r"\$\{(\w+)\}")
 # The commands that make a target of their first argument; a tree's own functions that call one join them.
 _MAKES_TARGET = ("add_library", "add_executable", "add_custom_target", "mechsim_fw_add_app")
@@ -355,7 +367,7 @@ def builds_application(tree: Path, target: str) -> bool:
     does; a file or folder read by a path it cannot resolve or where it finds none, or a module that is not CMake's own;
     code CMake writes itself (`cmake_language`); a module folder or a package of the tree's own; presets it cannot read
     or that have CMake read a file by itself. A name found only in a comment does not count; a condition around the
-    call is not evaluated."""
+    call is not evaluated, but what the tree reads for its tests alone is left unread: the run builds without them."""
     named = re.compile(rf"(?<!\w){re.escape(target)}(?:_native)?(?!\w)")
     presets = _preset_values(tree)
     if presets is None or any(_READS_BY_ITSELF.fullmatch(name) for name in presets):
@@ -372,6 +384,7 @@ def builds_application(tree: Path, target: str) -> bool:
         read[path.resolve()] = text
         if named.search(text) is not None:
             return True
+        unread = _behind_tests(text)
         lowered = text.lower()
         own = path.resolve().is_relative_to(tree.resolve())
         if "cmake_language" in lowered or (own and ("cmake_module_path" in lowered or "find_package" in lowered)):
@@ -397,6 +410,8 @@ def builds_application(tree: Path, target: str) -> bool:
             "PROJECT_SOURCE_DIR": str(tree),
         }
         for match in _READ_ON.finditer(text):
+            if any(start < match.start() < end for start, end in unread):
+                continue
             for named_path in _paths(match.group(2).strip('"'), known, settings):
                 if named_path is None:
                     return True
@@ -410,7 +425,36 @@ def builds_application(tree: Path, target: str) -> bool:
                 if not found[0].is_file():
                     return True
                 queue.append(found)
-    return _names_from_variables(list(read.values()), target)
+    texts = list(read.values())
+    if any(len(_behind_tests(text)) > 0 for text in texts) and any(_sets_tests(text) for text in texts):
+        return True
+    return _names_from_variables(texts, target)
+
+
+def _sets_tests(text: str) -> bool:
+    """Whether `text` names the tests' setting in any other way than as an `option` or in a condition: that could turn
+    it on, whatever the run gives."""
+    return _TESTS in _TESTS_OPTION.sub(" ", _CONDITION.sub(" ", text))
+
+
+def _behind_tests(text: str) -> list[tuple[int, int]]:
+    """Where `text` holds a block `if(MECHSIM_FW_BUILD_TESTS)` without an `else`: every run configures the tree without
+    its tests, so what is read on from there is never built."""
+    blocks: list[tuple[int, int]] = []
+    opened: list[tuple[int, bool]] = []
+    for match in _BRANCH.finditer(text):
+        word = match.group(1).lower()
+        if word == "if":
+            opened.append((match.end(), match.group(2).strip() == _TESTS))
+        elif len(opened) == 0:
+            return []
+        elif word == "endif":
+            start, plain = opened.pop()
+            if plain:
+                blocks.append((start, match.start()))
+        else:
+            opened[-1] = (opened[-1][0], False)
+    return blocks
 
 
 def _changes(text: str, name: str) -> tuple[bool, str | None]:

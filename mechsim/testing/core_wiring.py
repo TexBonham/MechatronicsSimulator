@@ -46,6 +46,8 @@ import hashlib
 import math
 import os
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,6 +59,12 @@ from pathlib import Path
 from typing import Any
 
 from mechsim import _core as core
+from mechsim.builder.application import (
+    APPLICATION_TARGET,
+    application_digest,
+    application_folder,
+    application_problems,
+)
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.wiring import core_type as core_type
@@ -151,7 +159,7 @@ SIGNAL_PORT_KINDS = ("power", "ground")
 CONTROLLER_OUTPUTS = "controller.pin_outputs"
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
-_LIBRARIES: dict[tuple[str, int, str], str] = {}
+_LIBRARIES: dict[tuple[str | int, ...], str] = {}
 _TARGET_IMAGES: dict[tuple[str | int, ...], str] = {}
 
 
@@ -906,10 +914,65 @@ def tree_key(tree: Path) -> str:
     return hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
 
 
-def host_build_dir(tree: Path, tick_hz: int, target: str) -> Path:
+def host_build_dir(tree: Path, tick_hz: int, target: str, application: Path | None = None) -> Path:
     """One host build directory per firmware tree, target and tick rate: a CMake build tree binds to one source tree,
-    so two checkouts sharing a temp directory must not share a build."""
-    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key(tree)}"
+    so two checkouts sharing a temp directory must not share a build. `application` is the folder of a design's own
+    firmware (FW-072), which all build the same target: one directory each, or one design ran another's controller."""
+    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{_source_key(tree, application)}"
+
+
+def _source_key(tree: Path, application: Path | None) -> str:
+    if application is None:
+        return tree_key(tree)
+    return f"{tree_key(tree)}-{tree_key(application)}"
+
+
+@dataclass(frozen=True)
+class FirmwareSource:
+    """What a design's controller is built from: the firmware tree, its CMake target, and the design's own folder of C
+    sources (None: the target's are the tree's)."""
+
+    tree: Path
+    target: str
+    application: Path | None
+
+    def key(self, tick_hz: int) -> tuple[str | int, ...]:
+        """The build in the in-process caches."""
+        return (str(self.tree), tick_hz, self.target, str(self.application or ""))
+
+    def digest(self) -> str:
+        """What the design's own folder holds now; empty without one."""
+        if self.application is None:
+            return ""
+        return application_digest(self.application)
+
+    def failure(self, what: str, error: object) -> WiringError:
+        """`what` failed: for a design's own folder with its name, and in words when an entry point is missing."""
+        if self.application is None:
+            return WiringError(f"{what}: {error}")
+        missing = dict.fromkeys(_MISSING_ENTRY.findall(str(error)))
+        if len(missing) > 0:
+            return WiringError(
+                f"{what}: the C files in {self.application} define no {' and no '.join(missing)}, which the simulator "
+                f"calls ({', '.join(ENTRY_POINTS)}): {error}"
+            )
+        return WiringError(f"{what}: the C files in {self.application}: {error}")
+
+
+ENTRY_POINTS = ("mechsim_app_init", "mechsim_app_tick", "mechsim_app_tick_hz", "mechsim_app_board_interface_version")
+_MISSING_ENTRY = re.compile(rf"(?:does not export |undefined reference to \W?)({'|'.join(ENTRY_POINTS)})\b")
+
+
+def firmware_source(build: CoreBuild) -> FirmwareSource:
+    """The design's firmware, refused in the words `mechsim validate` uses when its own folder cannot be built or holds
+    a stale `channels.h` (DES-058, DES-059)."""
+    firmware = build.design.firmware
+    if firmware is None or build.chip is None:
+        raise WiringError("the design has no firmware")
+    problems = application_problems(build.design, build.chip.channels_header)
+    if len(problems) > 0:
+        raise WiringError("\n".join(problems))
+    return FirmwareSource(ROOT / str(firmware.path), app_target(build), application_folder(build.design))
 
 
 LOCK_WAIT_S = 3600.0
@@ -978,43 +1041,96 @@ def set_build_session(token: str) -> None:
     _BUILD_SESSION.append(token)
 
 
-def shared_build(directory: Path, build: Callable[[], str]) -> str:
+def shared_build(directory: Path, build: Callable[[], str], content: Callable[[], str] | None = None) -> str:
     """The library `build` makes in `directory`, built by one process at a time under `<directory>.lock`. A process
     of the same build session that finds the stamp `<directory>.done` naming its session and an existing library
-    takes that library and does not call `build`."""
-    stamp = directory.with_name(directory.name + ".done")
+    takes that library and does not call `build`.
+
+    `content` gives the digest of the sources a design brings itself, which the stamp then holds too. Another digest is
+    no edit CMake is left to find: a file older than the build it replaces (a copy, an archive unpacked) is no news to
+    Ninja, so the directory starts empty. Sources that change while they are built are an error."""
+    stamp = _stamp(directory)
     with exclusive_lock(directory.with_name(directory.name + ".lock")):
-        if _BUILD_SESSION and stamp.is_file():
-            lines = stamp.read_text(encoding="utf-8").splitlines()
-            if len(lines) == 2 and lines[0] == _BUILD_SESSION[0] and Path(lines[1]).is_file():
-                return lines[1]
+        now = ""
+        if content is not None:
+            now = content()
+        session, library, built = _stamped(directory)
+        if built == now and _BUILD_SESSION and session == _BUILD_SESSION[0] and Path(library).is_file():
+            return library
+        if content is not None:
+            stamp.unlink(missing_ok=True)
+            if built != now and directory.exists():
+                try:
+                    shutil.rmtree(directory)
+                except OSError as error:
+                    raise WiringError(
+                        f"firmware load failed: old build {directory} cannot be removed: {error}"
+                    ) from error
         library = build()
+        if content is not None and content() != now:
+            raise WiringError("firmware load failed: its files changed while they were built: run again")
         session = ""
         if _BUILD_SESSION:
             session = _BUILD_SESSION[0]
-        write_fresh(stamp, f"{session}\n{library}\n")
+        lines = [session, library]
+        if content is not None:
+            lines.append(now)
+        write_fresh(stamp, "".join(f"{line}\n" for line in lines))
         return library
 
 
-def _library(tree: Path, tick_hz: int, target: str) -> str:
-    key = (str(tree), tick_hz, target)
-    if key not in _LIBRARIES:
-        directory = host_build_dir(tree, tick_hz, target)
+def _stamp(directory: Path) -> Path:
+    return directory.with_name(directory.name + ".done")
 
-        def build() -> str:
-            request = core.HostBuildRequest()
-            request.firmware_tree = str(tree)
-            request.work_dir = str(directory)
-            request.tick_hz = tick_hz
-            request.app_target = target
-            try:
-                result = core.build_host_firmware(request)
-            except core.ControllerConfigError as error:
-                raise WiringError(f"firmware host build failed: {error}") from error
-            return str(result.library)
 
-        _LIBRARIES[key] = shared_build(directory, build)
-    return _LIBRARIES[key]
+def _stamped(directory: Path) -> tuple[str, str, str]:
+    """The stamp's session, library and content digest (empty for the tree's own sources); all empty without one."""
+    try:
+        lines = _stamp(directory).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return "", "", ""
+    if len(lines) not in (2, 3):
+        return "", "", ""
+    return lines[0], lines[1], "".join(lines[2:])
+
+
+def _built(
+    cache: dict[tuple[str | int, ...], str],
+    key: tuple[str | int, ...],
+    directory: Path,
+    build: Callable[[], str],
+    source: FirmwareSource,
+) -> str:
+    """`build`'s product, once per process and key. A design's own folder is edited between the runs of one process, and
+    another process may have built it since, so its product is reused only while folder and stamp still agree."""
+    if source.application is None:
+        if key not in cache:
+            cache[key] = shared_build(directory, build)
+        return cache[key]
+    if key not in cache or _stamped(directory)[1:] != (cache[key], source.digest()):
+        cache.pop(key, None)
+        cache[key] = shared_build(directory, build, source.digest)
+    return cache[key]
+
+
+def _library(source: FirmwareSource, tick_hz: int) -> str:
+    directory = host_build_dir(source.tree, tick_hz, source.target, source.application)
+
+    def build() -> str:
+        request = core.HostBuildRequest()
+        request.firmware_tree = str(source.tree)
+        request.work_dir = str(directory)
+        request.tick_hz = tick_hz
+        request.app_target = source.target
+        if source.application is not None:
+            request.application = source.application.as_posix()
+        try:
+            result = core.build_host_firmware(request)
+        except core.ControllerConfigError as error:
+            raise source.failure("firmware host build failed", error) from error
+        return str(result.library)
+
+    return _built(_LIBRARIES, source.key(tick_hz), directory, build, source)
 
 
 def work_directory() -> Path:
@@ -1025,14 +1141,18 @@ def work_directory() -> Path:
 
 
 def app_target(build: CoreBuild) -> str:
-    """The firmware tree's application target of a design: `mechsim_fw_<design name>` (firmware/CMakeLists.txt)."""
+    """The firmware tree's target for a design (firmware/CMakeLists.txt): `mechsim_fw_<design name>` (DES-040), and the
+    one target of every design that brings its own folder (FW-072)."""
+    firmware = build.design.firmware
+    if firmware is not None and firmware.application is not None:
+        return APPLICATION_TARGET
     return f"mechsim_fw_{build.design.name}"
 
 
 def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> Any:
     """A loaded native runtime over the design's firmware (CTL-002 to CTL-007)."""
-    firmware = build.design.firmware
-    if firmware is None or build.chip is None:
+    source = firmware_source(build)
+    if build.chip is None:
         raise WiringError("the design has no firmware")
     if control_rate.denominator != 1:
         raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
@@ -1055,15 +1175,15 @@ def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     config.control_rate = core.Rate(tick_hz)
     config.work_dir = str(work_dir)
     config.channels = channels
-    config.app_target = app_target(build)
+    config.app_target = source.target
     runtime = core.NativeControllerRuntime(config)
     image = core.FirmwareImage()
-    image.path = _library(ROOT / str(firmware.path), tick_hz, app_target(build))
+    image.path = _library(source, tick_hz)
     image.tick_hz = tick_hz
     try:
         runtime.load(image)
     except core.ControllerConfigError as error:
-        raise WiringError(f"firmware load failed: {error}") from error
+        raise source.failure("firmware load failed", error) from error
     return runtime
 
 
@@ -1253,35 +1373,32 @@ def target_settings(build: CoreBuild) -> list[str]:
 
 def _target_image(build: CoreBuild, tick_hz: int) -> Path:
     """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
-    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, tick rate, target and settings, built by
-    one process at a time and reused inside a build session as the host library is (`shared_build`, TST-045)."""
-    firmware = build.design.firmware
-    if firmware is None or build.chip is None:
-        raise WiringError("the design has no firmware")
-    tree = ROOT / str(firmware.path)
-    target = app_target(build)
+    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, folder of a design's own firmware, tick
+    rate, target and settings, built by one process at a time and reused inside a build session as the host library is
+    (`shared_build`, TST-045)."""
+    source = firmware_source(build)
     preset = chip_emulation(build).firmware_preset
     settings = target_settings(build)
     digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
-    out = NATIVE_BUILD_DIR / "target" / f"{preset}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
-    key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
+    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
+    out = NATIVE_BUILD_DIR / "target" / name
 
     def make() -> str:
         defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
-        configure = ["cmake", "--preset", preset, "-S", str(tree), "-B", str(out), *defines]
-        build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
+        if source.application is not None:
+            defines.append(f"-DMECHSIM_FW_APPLICATION={source.application.as_posix()}")
+        configure = ["cmake", "--preset", preset, "-S", str(source.tree), "-B", str(out), *defines]
+        build_cmd = ["cmake", "--build", str(out), "--target", f"{source.target}_image"]
         for command in (configure, build_cmd):
             done = subprocess.run(command, capture_output=True, text=True, check=False)
             if done.returncode != 0:
-                raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
-        image = out / f"{target}.elf"
+                raise source.failure("target firmware build failed", f"{' '.join(command)}\n{done.stdout}{done.stderr}")
+        image = out / f"{source.target}.elf"
         if not image.is_file():
             raise WiringError(f"target firmware build made no image at {image}")
         return str(image)
 
-    if key not in _TARGET_IMAGES:
-        _TARGET_IMAGES[key] = shared_build(out, make)
-    return Path(_TARGET_IMAGES[key])
+    return Path(_built(_TARGET_IMAGES, (*source.key(tick_hz), *settings), out, make, source))
 
 
 def emulated_runtime(

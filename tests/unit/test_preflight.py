@@ -27,6 +27,7 @@ from mechsim.design.schema import Design, DesignError, design_materials, load_de
 from mechsim.facade.service import Facade, default_services
 from mechsim.library.registry import Registry, default_registry
 from mechsim.units import UnitError, read_quantity
+from tests.unit.firmware_support import copy_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGNS = sorted(ROOT.glob("designs/*/design.yaml"))
@@ -232,7 +233,7 @@ def _firmware_folder_of_something_else(data: Data) -> None:
 @_plant(
     (
         "firmware: 'firmware/CMakeLists.txt' builds no application for design 'robot'",
-        "add 'mechsim_fw_add_app(mechsim_fw_robot ${MECHSIM_FW_APP_ROOT}/robot/robot.c)'",
+        "add 'application' to 'firmware', naming the folder beside the design file that holds its C files",
     )
 )
 def _no_application(data: Data) -> None:
@@ -1328,6 +1329,37 @@ TREES: dict[str, tuple[dict[str, str], bool]] = {
         {"CMakeLists.txt": f"message([==[ #[[ ]==])\n{CALL}message([[ ]])\n"},
         True,
     ),
+    "read for the tree's tests alone, and not there": (
+        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\n    add_subdirectory(tests)\nendif()\n"},
+        False,
+    ),
+    "read for the tests within another condition": (
+        {
+            "CMakeLists.txt": "if(A)\n    if ( MECHSIM_FW_BUILD_TESTS )\n        if(B)\n"
+            "            include(none.cmake)\n        endif()\n    endif()\nendif()\n"
+        },
+        False,
+    ),
+    "read without the tests": (
+        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\nelse()\n    include(none.cmake)\nendif()\n"},
+        True,
+    ),
+    "read unless there are tests": (
+        {"CMakeLists.txt": "if(NOT MECHSIM_FW_BUILD_TESTS)\n    include(none.cmake)\nendif()\n"},
+        True,
+    ),
+    "read after the tests' block": (
+        {"CMakeLists.txt": "if(MECHSIM_FW_BUILD_TESTS)\nendif()\ninclude(none.cmake)\n"},
+        True,
+    ),
+    "read for the tests, which the tree turns on": (
+        {
+            "CMakeLists.txt": "set(MECHSIM_FW_BUILD_TESTS ON)\nif(MECHSIM_FW_BUILD_TESTS)\n    include(none.cmake)\n"
+            "endif()\n"
+        },
+        True,
+    ),
+    "added for the tests alone": ({"CMakeLists.txt": f"if(MECHSIM_FW_BUILD_TESTS)\n{CALL}endif()\n"}, True),
     "after an escaped quote": ({"CMakeLists.txt": f'message(\\")\n{CALL}message(\\")\n'}, True),
 }
 
@@ -1345,6 +1377,16 @@ def test_the_application_is_read_from_the_tree_and_what_cannot_be_read_passes(tm
 @pytest.mark.req("DES-058", "DES-040")
 def test_the_shipped_tree_builds_the_shipped_designs_and_no_other() -> None:
     tree = ROOT / "firmware"
+    found = [name for name in ("arm", "gantry", "robot", "pendulum") if builds_application(tree, f"mechsim_fw_{name}")]
+    assert found == ["arm", "gantry"]
+
+
+@pytest.mark.req("DES-058", "DES-040")
+def test_a_copy_of_the_shipped_tree_without_its_tests_refuses_a_design_it_has_no_line_for(tmp_path: Path) -> None:
+    """Neither `firmware/tests/` nor the core's `cmake/`, which only those read, is in the copy."""
+    tree = copy_tree(tmp_path)
+    assert not (tree / "tests").exists()
+    assert not (tmp_path / "core").exists()
     found = [name for name in ("arm", "gantry", "robot", "pendulum") if builds_application(tree, f"mechsim_fw_{name}")]
     assert found == ["arm", "gantry"]
 

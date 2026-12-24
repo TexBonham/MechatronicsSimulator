@@ -26,6 +26,9 @@ struct HostBuildRequest {
     std::uint32_t tick_hz = 0;            // the design's control rate, passed as MECHSIM_APP_TICK_HZ
     std::string app_target = "mechsim_fw_app";
     std::string cmake_command = "cmake";
+    // Folder with the C sources of app_target, absolute, '/' separators, UTF-8; passed as MECHSIM_FW_APPLICATION
+    // (FW-072). Empty: the tree's own sources, and nothing is passed.
+    std::string application;
 };
 
 struct HostBuildResult {

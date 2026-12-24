@@ -17,7 +17,9 @@ from typing import Any, Literal, Protocol, runtime_checkable
 import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
+from mechsim.builder.application import CHANNELS_HEADER, HEADER_OPENS, design_channels_header
 from mechsim.builder.preflight import design_problems
+from mechsim.builder.result import BuildError
 from mechsim.design.schema import Design, DesignError, Name, load_design, validate_design_file, yaml_loader
 from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
 from mechsim.design.step.document import add_arguments, declared_mass, import_step
@@ -473,6 +475,14 @@ class StepImportSummary(StrictModel):
     hull_volume_ratio: float
     mass_mismatches: list[str]
     notes: list[str]
+
+
+class ChannelsSummary(StrictModel):
+    """A design's pin header (FAC-024): where it is, and whether it was written there (`new`, `changed`) or held the
+    same bytes and was left alone (`unchanged`)."""
+
+    path: str
+    status: Literal["new", "changed", "unchanged"]
 
 
 # ===== Helpers ==========================================================
@@ -981,6 +991,59 @@ class Facade:
             members=list(members),
             notes=[f"{design_path}: calibrated {member} from {result_path} (source fea)" for member in members],
         )
+
+    # ----- firmware ----------------------------------------------------
+
+    def write_channels(self, design_path: Path, out_path: Path | None = None) -> ChannelsSummary:
+        """FAC-024: the design's `channels.h` (BLD-043) into its own firmware folder (`firmware.application`, DES-059,
+        made when it is not there), or to `out_path`, where any other file than such a header is kept. Not confined to
+        the files root: a design lies anywhere on the disk, and no protocol message reaches this."""
+        if not design_path.is_file():
+            raise FacadeError("not_found", f"{design_path}: no such design file", "FAC-024", "path")
+        registry = default_registry()
+        if self._services.runner is not None and self._services.runner.registry is not None:
+            registry = self._services.runner.registry
+        try:
+            design = load_design(design_path, registry)
+            header = design_channels_header(design, registry)
+        except DesignError as error:
+            raise FacadeError("validation_failed", str(error), "FAC-024", "path") from error
+        except BuildError as error:
+            lines = "\n".join(f"{design_path}: {line}" for line in error.failures)
+            raise FacadeError("validation_failed", lines, "FAC-024", "path") from error
+        if header is None or design.firmware is None:
+            message = f"{design_path}: no channels without a 'firmware' block that names its chip"
+            raise FacadeError("validation_failed", message, "FAC-024", "path")
+        if out_path is None:
+            if design.firmware.application is None:
+                message = (
+                    f"{design_path}: no 'firmware.application' to write {CHANNELS_HEADER} to: add it, or give --out"
+                )
+                raise FacadeError("validation_failed", message, "FAC-024", "out")
+            target = design_path.parent / design.firmware.application / CHANNELS_HEADER
+            if not target.resolve().is_relative_to(design_path.parent.resolve()):
+                message = f"{target}: leads out of the design's folder, to {target.resolve()}: remove that link"
+                raise FacadeError("validation_failed", message, "FAC-024", "path")
+        else:
+            target = out_path
+        made = header.encode("utf-8")
+        with self._write_lock:
+            try:
+                status: Literal["new", "changed", "unchanged"] = "new"
+                if target.exists():
+                    held = target.read_bytes()
+                    status = "changed"
+                    if held == made:
+                        status = "unchanged"
+                    elif out_path is not None and not held.startswith(HEADER_OPENS.encode()):
+                        message = f"{target}: exists and is not a generated {CHANNELS_HEADER}; not overwritten"
+                        raise FacadeError("validation_failed", message, "FAC-024", "out")
+                if status != "unchanged":
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    write_fresh(target, header)
+            except OSError as error:
+                raise FacadeError("not_found", f"{target}: {_reason(error)}", "FAC-024", "out") from error
+        return ChannelsSummary(path=target.as_posix(), status=status)
 
     # ----- runs --------------------------------------------------------
 
