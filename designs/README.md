@@ -15,7 +15,7 @@ against `schemas/design.json`.
 ## Starting a design
 
 `GUIDE.md` takes you from an empty folder to a scored run of one motorised joint, with every file in full and a table of
-common mistakes. Then copy the nearest design above: `pendulum/` for bodies and joints only, `arm/` for motors, sensors, a
+common mistakes; `tests/fixtures/lift/` is a whole machine made from it, a belt lift with parts of its own. Then copy the nearest design above: `pendulum/` for bodies and joints only, `arm/` for motors, sensors, a
 safety circuit and firmware.
 
 A design may live outside the repository as `<folder>/<name>/design.yaml`:
