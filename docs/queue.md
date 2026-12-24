@@ -55,6 +55,10 @@ holds the same tree as that main plus the briefs.
 - C1 (`wip/11-c1`, 59d1daa; 263K, 83 calls): DES-060 `catalog`, REC-030, one place that resolves a design's catalog. Audit (Sonnet, 114K): no major finding. Review
   (Fable, 246K): accept with fixes, no silent wrong catalog. Fix round 2a9b1fc (`m8-c1-fix.md`): a run loads its own copy of its firmware, since both runtimes
   read their file again at every reset. Re-check: accept; its two low faults fixed on `wip/11-land3` (`10-b1`), which waits for E1.
+- E1 (`wip/11-e1`, ebfb417; 131K, 88 calls): the rope force in recorded reactions, no status changed in G5, G6, G7, G9, G12, G15, G16. Audit (Sonnet, 79K): three texts.
+  Review (Fable, 242K): accept with fixes, own oracle to round-off; beside it a rope that snaps on a tension no step applied (older, for the gate) and
+  G7's and G9's impact rows gone with the false peak. Fix round running (`m8-e1-fix.md`). The gantry's baseline regenerated whole on
+  `wip/11-land3` (`10-b1`): six values of G15, no status.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
