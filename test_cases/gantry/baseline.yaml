@@ -18,9 +18,9 @@ note: "placeholder-geometry: G1 to G16 on the native adapter, the default since 
   the sensors on joints their noise, delay and sample rate (the shipped parts' 0, 0 and 1 kHz): no entry moved, every archive
   digest and design hash changed, README.md baseline note; regenerated whole at the milestone 6 gate (2026-12-22): G2 to G4
   send home at 10 ms, past the emulated startup hold (CTL-015, owner), and the lumped members' solves run in the core (INV-023):
-  no status changed, README.md baseline note; regenerated whole on landing 3 of round 11 (2026-12-24): a recorded joint reaction carries a
-  rope's force as the step applied it (ENG-047, brief M8-E1): six measured values of G15 moved, no status changed, README.md baseline
-  note"
+  no status changed, README.md baseline note; regenerated whole on landing 3 of round 11 (2026-12-24): a recorded joint reaction
+  carries a rope's force as the step applied it (ENG-047, brief M8-E1): six measured values of G15 moved, no status changed,
+  README.md baseline note"
 entries:
   - case: G1
     criterion: hold_band
