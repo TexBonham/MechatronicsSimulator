@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mechsim.integrity.checks.rating import FLAG
+from mechsim.integrity.checks.rating import FLAG, ROUND_OFF
 from mechsim.integrity.config import parse_config
 from mechsim.integrity.plugin import PayloadLoad, ToolLoad
 from mechsim.integrity.table import IntegrityReport, evaluate
@@ -992,36 +992,67 @@ def test_a_rated_load_criterion_reads_the_rating_checks_row() -> None:
 
 
 @pytest.mark.req("SCO-014", "INT-039")
+@pytest.mark.parametrize(
+    ("comparison", "part", "status"),
+    [
+        # The row's load over the limit, less one: within the check's own allowance, or past it, to either side.
+        ("at_most", 0.0, "pass"),
+        ("at_most", 0.9 * ROUND_OFF, "pass"),
+        ("at_most", 1.1 * ROUND_OFF, "fail"),
+        ("at_least", 0.0, "pass"),
+        ("at_least", -0.9 * ROUND_OFF, "pass"),
+        ("at_least", -1.1 * ROUND_OFF, "fail"),
+        # The strict comparisons have none.
+        ("below", 0.0, "fail"),
+        ("below", 0.5 * ROUND_OFF, "fail"),
+        ("below", -0.5 * ROUND_OFF, "pass"),
+        ("above", 0.0, "fail"),
+        ("above", -0.5 * ROUND_OFF, "fail"),
+        ("above", 0.5 * ROUND_OFF, "pass"),
+    ],
+)
+def test_a_rated_load_at_its_limit_has_the_rounding_the_check_allows(comparison: str, part: float, status: str) -> None:
+    limit = 0.8 / (1.0 + part)
+    report = _rated(_tool("gripper", 8.0, 8.0, 8.0, 8.0, capacity=limit))
+    case = case_with(_structural("rated_load:gripper", "maximum", comparison, f"{limit!r} kg"))
+    (result,) = score_run(case, _structural_recording(), ENDED, integrity=report).criteria
+    assert (result.status, result.measured) == (status, 0.8)
+    if comparison == "at_most":
+        # The capacity is the limit: the flag and the criterion say the same.
+        (row,) = [row for check in report.checks for row in check.rows if check.check == "rating"]
+        assert (row.flags == ()) == (status == "pass")
+    # No other quantity has it.
+    if part != 0.0:
+        case = case_with(_structural("deflection:rail_x", "maximum", "at_most", f"{0.012 / (1.0 + abs(part))!r} m"))
+        assert score_run(case, _structural_recording(), ENDED, integrity=INTEGRITY).criteria[0].status == "fail"
+
+
+@pytest.mark.req("SCO-014", "INT-039")
 def test_a_rated_load_without_a_row_is_an_error_with_the_checks_reason() -> None:
-    whole = {"start": "2 s", "end": "3 s"}
     tool = _tool("gripper", 5.0, 8.0, 6.0, 5.0)
     empty = _tool("gripper", 5.0, 5.0, 5.0, 5.0)
     assert empty.payload is not None
     released = replace(empty, payload=replace(empty.payload, held=np.zeros(4, dtype=np.bool_)))
     held = "not judged, 'nobody' is no end effector on a body that carries the payload"
-    for name, integrity, window, reason in (
-        ("gripper", None, None, "the run has no integrity results"),
-        ("gripper", INTEGRITY, None, "the run's integrity results hold no rated loads"),
-        ("gripper", _rated(tool, listed=False), None, "the design's integrity.yaml does not list the check 'rating'"),
-        ("gripper", _rated(), None, "the design has no end effector"),
-        ("gripper", _rated(_tool("gripper"), carriers=()), None, "the run has no payload on any body, so no end "),
-        ("gripper", _rated(_tool("gripper", body=None)), None, "not judged, no mount of it is bound to a body"),
-        ("gripper", _rated(_tool("gripper", capacity=None)), None, "not judged, the design holds its capacity open"),
-        ("gripper", _rated(released), None, "not judged, no sample is left in which it holds the payload"),
+    for name, integrity, reason in (
+        ("gripper", None, "the run has no integrity results"),
+        ("gripper", INTEGRITY, "the run's integrity results hold no rated loads"),
+        ("gripper", _rated(tool, listed=False), "the design's integrity.yaml does not list the check 'rating'"),
+        ("gripper", _rated(), "the design has no end effector"),
+        ("gripper", _rated(_tool("gripper"), carriers=()), "the run has no payload on any body, so no end "),
+        ("gripper", _rated(_tool("gripper", body=None)), "not judged, no mount of it is bound to a body"),
+        ("gripper", _rated(_tool("gripper", capacity=None)), "not judged, the design holds its capacity open"),
+        ("gripper", _rated(released), "not judged, no sample is left in which it holds the payload"),
         (
             "gripper",
             _rated(_tool("gripper"), carriers=("slide",)),
-            None,
             "not judged, the payload is on body 'slide', which has no end effector",
         ),
-        ("nobody", _rated(tool), None, held),
+        ("nobody", _rated(tool), held),
         # Of two tools the one whose body carries nothing, which has no note of its own.
-        ("nobody", _rated(tool, _tool("nobody", body="table")), None, held),
-        ("gripper", _rated(tool), whole, "no samples in the window"),
+        ("nobody", _rated(tool, _tool("nobody", body="table")), held),
     ):
         criterion = _structural(f"rated_load:{name}", "maximum", "at_most", "1 kg")
-        if window is not None:
-            criterion["window"] = window
         scored = score_run(case_with(criterion), _structural_recording(), ENDED, integrity=integrity)
         (result,) = scored.criteria
         assert (result.status, result.measured, scored.status) == ("error", None, "error")

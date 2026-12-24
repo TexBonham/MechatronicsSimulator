@@ -993,7 +993,7 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
         ({"quantity": "fault:overload", "statistic": "period", "limit": "1 s"}, "statistic 'period' needs a series"),
         *(
             (
-                {"quantity": "rated_load:hook_effector", "statistic": name, "limit": limit, "window": {"start": "1 s"}},
+                {"quantity": "rated_load:hook_effector", "statistic": name, "limit": limit},
                 f"statistic '{name}' needs a series, not 'rated_load:hook_effector'",
             )
             for name, limit in (
@@ -1003,6 +1003,11 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
                 ("period_about_mean", "1 s"),
                 ("frequency_about_mean", "1 Hz"),
             )
+        ),
+        (
+            {"quantity": "rated_load:hook_effector", "limit": "5 kg", "window": {"start": "1 s"}},
+            "window: 'rated_load:hook_effector' is one number a run and takes none; the run's "
+            "`integrity.evaluate_from` says from when on it counts",
         ),
         ({"quantity": "rated_load:hook_effector", "limit": "5 N"}, "limit '5 N' has dimension"),
         ({"quantity": "rated_load:hook_effector", "limit": "5"}, "expected [mass]"),

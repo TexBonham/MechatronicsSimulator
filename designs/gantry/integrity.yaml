@@ -30,7 +30,8 @@ checks:
   - check: impact
     parameters:
       # PLACEHOLDER (brief M3-GV: no published source for the gantry's impact factor, step threshold or window; the
-      # rise time is the window's, brief M9-R2: the catch in G7 and G9 rises over about 8 steps, none above 50 N).
+      # rise time is the window's, brief M9-R2: the rope tension of the catch in G7 and G9 rises over about 8 steps, no
+      # step of the catch above 50 N).
       impact_factor: 2.0
       step_threshold: 50 N
       window: 20 ms

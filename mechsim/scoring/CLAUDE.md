@@ -24,7 +24,8 @@ nothing.
   = peak, mean over a final window = settled). A NaN table value or sample is unevaluable: error with the reason (SCO-029).
 - Rated load (SCO-014, INT-039): `rated_load:<tool>` (kg) is the rating check's row, one sample at its time, through
   `_StructuralView` and the `_RatedLoads` protocol (`rated_load(tool) -> (value, time) | None`, `unrated(tool)` the
-  reason; the integrity report); compared without the flag's 1e-8 room; no row is an error with the reason.
+  reason; the integrity report); `at_most` and `at_least` with the check's `ROUND_OFF` (`_rated_bound`), `below` and
+  `above` strict; no row is an error with the reason.
 - Swing (SCO-030): `swing:<a>.<b>` angle from gravity of the line a to b (unsigned), `swing:<a>.<b>.<axis>` signed in
   the vertical plane through that world axis (`_SwingView`, `score_run(..., gravity=)`, the runner passes
   `runner.design_gravity(build.design)`); body origins are the view's `kinematics.reference` origin plus the `pose:`

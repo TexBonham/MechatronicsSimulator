@@ -28,8 +28,8 @@ from mechsim.integrity.plugin import (
 from mechsim.schema_base import StrictModel
 
 FLAG = "impact_margin_below_minimum"
-# Recorded times are rounded multiples of the step, so a sample exactly `rise_time` back reads a few 1e-16 s to either
-# side of it; it counts. Far below any step, far above the rounding.
+# Recorded times are rounded multiples of the step, so a sample exactly `rise_time` back, or exactly `window` after an
+# event, reads a few 1e-16 s to either side of it; both count. Far below any step, far above the rounding.
 TIME_SLACK = 1e-6
 
 
@@ -59,6 +59,11 @@ class ImpactParameters(StrictModel):
         return self
 
 
+def window_end(start: float, window: float) -> float:
+    """The latest time that is still in the window of an event at `start`."""
+    return start + window * (1.0 + TIME_SLACK)
+
+
 def events(
     load: FloatArray, times: FloatArray, threshold: float, window: float, rise_time: float | None = None
 ) -> list[int]:
@@ -76,7 +81,7 @@ def events(
     # The rows within the reach that can still be the least one, their loads rising: the first is the least.
     rows: deque[int] = deque()
     for index in range(1, load.shape[0]):
-        if len(found) > 0 and times[index] <= times[found[-1]] + window:
+        if len(found) > 0 and times[index] <= window_end(times[found[-1]], window):
             rows.clear()
             continue
         while len(rows) > 0 and load[rows[-1]] >= load[index - 1]:
@@ -107,7 +112,7 @@ class Impact(IntegrityCheck):
         rows: list[CheckRow] = []
         times = inputs.times
         for index in events(load, times, parameters.step_threshold, parameters.window, parameters.rise_time):
-            inside = (times >= times[index]) & (times <= times[index] + parameters.window)
+            inside = (times >= times[index]) & (times <= window_end(times[index], parameters.window))
             value, time = peak(stress[inside] * parameters.impact_factor, times[inside])
             margin = ultimate.over(value)
             detail = (("event_time", float(times[index])), ("impact_factor", parameters.impact_factor))

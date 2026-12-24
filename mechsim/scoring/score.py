@@ -15,6 +15,7 @@ from itertools import pairwise
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from mechsim.design.schema import OpenValue
+from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
 from mechsim.testing.baseline import Baseline, BaselineDiff, Change, Entry, RunIdentity, diff_baselines, entry_key
@@ -975,8 +976,21 @@ def _value(criterion: ValueCriterion, recording: RecordView, limit: str) -> Crit
             tolerance = _number(criterion.limit, "limit")
         passed = within(measured, target, tolerance)
     else:
-        passed = compare(measured, criterion.comparison, _number(criterion.limit, "limit"))
+        bound = _number(criterion.limit, "limit")
+        if criterion.quantity.startswith(f"{RATED_LOAD_KIND}:"):
+            bound = _rated_bound(criterion.comparison, bound)
+        passed = compare(measured, criterion.comparison, bound)
     return CriterionResult(criterion.name, _status(passed), limit, measured, unit, worst)
+
+
+def _rated_bound(comparison: str, limit: float) -> float:
+    """The limit of a rated load with the rounding the rating check allows its own flag (INT-039), so that a load of
+    exactly the limit is at most and at least the limit whatever holds the payload; a strict comparison stays strict."""
+    if comparison == "at_most":
+        return limit * (1.0 + ROUND_OFF)
+    if comparison == "at_least":
+        return limit * (1.0 - ROUND_OFF)
+    return limit
 
 
 def _status(passed: bool) -> CriterionStatus:

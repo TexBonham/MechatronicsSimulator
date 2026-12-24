@@ -262,7 +262,7 @@ initial_state:
 rated load of 'gripper' (INT-039): at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
 ```
 
-A flagged load does not fail the case by itself. This line under the case's `criteria` does it, by the number the report prints:
+A flagged load does not fail the case by itself. This line under the case's `criteria` does it:
 
 ```yaml
 - {name: gripper_holds_it, check: value, quantity: "rated_load:gripper", statistic: maximum, comparison: at_most, limit: 1 kg}

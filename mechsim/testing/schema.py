@@ -781,6 +781,11 @@ class ValueCriterion(_Criterion):
         kind = self.quantity.partition(":")[0]
         if self.statistic in SERIES_STATISTICS and kind in ("state", "fault", "count", "rated_load"):
             errors.append(f"statistic {self.statistic!r} needs a series, not {self.quantity!r}")
+        if kind == "rated_load" and self.window is not None:
+            errors.append(
+                f"window: {self.quantity!r} is one number a run and takes none; the run's `integrity.evaluate_from` "
+                "says from when on it counts"
+            )
         if self.statistic == "mean" and (self.window is None or self.window.start is None):
             errors.append("statistic 'mean' needs a window with a start (the stated final window, SCO-027)")
         expected = self.expected_dimension()

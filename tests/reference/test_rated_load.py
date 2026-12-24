@@ -622,6 +622,28 @@ def test_the_flag_fails_no_case_and_the_criterion_does_at_either_severity(tmp_pa
 
 
 @pytest.mark.req("INT-039", "SCO-014")
+@pytest.mark.parametrize("attachment", ["fixed", "weld"])
+def test_the_flag_the_line_and_the_criterion_agree_on_a_load_of_exactly_the_capacity(
+    tmp_path: Path, attachment: str
+) -> None:
+    # 5 kg at rest on 5 kg, whatever holds it: a joint reads 5 kg, a weld a few 1e-10 of it more. A part in 1e6 above
+    # the capacity is over it for all three.
+    extra = tooled("hook", "hook_5kg_generic")
+    case, end = bounded("tool", "5 kg"), 0.01
+    if attachment == "weld":
+        case, end = f"{case}{RELEASED}integrity: {{evaluate_from: {SETTLED_WELD} s}}\n", 0.08
+    for name, mass, flags, status, said in (
+        ("at", 5.0, (), "pass", "at most 5 kg"),
+        ("over", 5.0 * (1.0 + 1e-6), (FLAG,), "fail", "FLAGGED (fail)"),
+    ):
+        run = Rated(tmp_path / name, extra, mass, end, case)
+        found = run.criteria["rated"]
+        print(f"{attachment}, {mass!r} kg: {found.measured!r} kg, {found.status}, {run.row.flags}")
+        assert (run.row.flags, found.status, run.status) == (flags, status, status)
+        assert f"rated load of 'tool' (INT-039): {said}" in run.notes[0]
+
+
+@pytest.mark.req("INT-039", "SCO-014")
 def test_a_criterion_reads_each_tool_and_a_payload_on_a_rope(tmp_path: Path) -> None:
     # Two tools on the payload's body are each judged with all of it, the rope's fitting and mass included; settled as
     # in test_a_released_and_a_hanging_payload_load_the_tool_through_a_case.
