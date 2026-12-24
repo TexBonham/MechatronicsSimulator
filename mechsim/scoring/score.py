@@ -127,6 +127,7 @@ def score_run(
     integrity: IntegrityResults | None = None,
     gravity: Sequence[float] | None = None,
     stepper_drives: Sequence[StepperDrive] = (),
+    remarks: Sequence[str] = (),
 ) -> CaseScore:
     """Score one run of a resolved case. `limits` maps criterion name to the limit text of the case as written
     (its `${}` forms), which the baseline keeps; by default the resolved criterion's own text. Structural criteria
@@ -136,7 +137,8 @@ def score_run(
     a value criterion reading one names the motor's part in its report line. Those quantities judge the case's
     span from the last rest sample at or before the case's evaluation start (its `integrity.evaluate_from`, TST-044;
     rulings 91, 93), and the steps lost and the least margin before it are one note line per motor a criterion reads.
-    Every motor that left the stepper model's range is one more (SCO-033), whether a criterion reads it or not."""
+    Every motor that left the stepper model's range is one more (SCO-033), whether a criterion reads it or not.
+    `remarks` are the integrity checks' lines that the report prints and the archive does not hold (INT-039)."""
     not_valid = flagged(tuple(recording.validity))
     start = 0.0
     if case.integrity is not None:
@@ -193,7 +195,7 @@ def score_run(
         run=run,
         approximations=report.approximations + _layer_approximations(recording),
         crossings=crossings + tuple(line for line, _ in invalid),
-        notes=tuple(report.notes) + _before_lines(case, steppers, report) + range_lines,
+        notes=tuple(report.notes) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
     )
 
 

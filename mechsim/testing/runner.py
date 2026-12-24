@@ -911,8 +911,10 @@ def run_case(
         )
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
-    if isinstance(integrity, IntegrityReport) and len(integrity.notes) > 0:
+    remarks: tuple[str, ...] = ()
+    if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
+        remarks = integrity.remarks
     adapter = case.physics.adapter
     identifier = run_id(case, variant.sweep_index, _sweep_value(variant), adapter)
     if variant.seed is not None:
@@ -966,6 +968,7 @@ def run_case(
         integrity,
         design_gravity(build.design),
         stepper_drives(build),
+        remarks,
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
 

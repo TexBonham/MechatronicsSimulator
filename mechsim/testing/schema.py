@@ -1114,7 +1114,7 @@ def cross_check(case: Case, design: Design) -> list[str]:
         _check_open_dimension(state.position, _joint_dimension(joint.type), f"{path}.position", declared, errors)
     payload = case.initial_state.payload
     if payload is not None and payload.body is not None and payload.body not in bodies:
-        errors.append(f"initial_state.payload.body: unknown body {payload.body!r}")
+        errors.append(f"initial_state.payload.body: {_unknown_body(payload.body, design)}")
     for index, command in enumerate(case.commands):
         _check_command(index, command, messages, declared, errors)
     _check_faults(case, design, bodies, components, errors)
@@ -1130,6 +1130,21 @@ def cross_check(case: Case, design: Design) -> list[str]:
         for index, variation in enumerate(case.variations.parameters):
             _check_parameter(f"variations.parameters[{index}].parameter", variation.parameter, design, declared, errors)
     return errors
+
+
+def _unknown_body(name: str, design: Design) -> str:
+    """What is wrong with a body the design does not have; the name of a component says the body it is mounted on."""
+    said = f"unknown body {name!r}"
+    mounts = [component.mechanical for component in design.components if component.name == name]
+    if len(mounts) == 0:
+        return said
+    bodies = list(dict.fromkeys(repr(str(binding.body)) for binding in mounts[0] if binding.body is not None))
+    if len(bodies) == 1:
+        return f"{said}: that is a component, mounted on body {bodies[0]}: name that body"
+    if len(bodies) > 1:
+        return f"{said}: that is a component, mounted on bodies {', '.join(bodies)}: name one of them"
+    known = ", ".join(repr(body.name) for body in design.bodies)
+    return f"{said}: that is a component, mounted on no body: name one of {known}"
 
 
 def _joint_dimension(joint_type: str) -> str:
@@ -1231,7 +1246,7 @@ def _check_faults(case: Case, design: Design, bodies: set[str], components: set[
                 errors.append(f"{path}: controller_freeze needs a design with firmware")
         elif isinstance(fault, PayloadChange):
             if fault.target not in bodies:
-                errors.append(f"{path}.target: unknown body {fault.target!r}")
+                errors.append(f"{path}.target: {_unknown_body(fault.target, design)}")
         elif isinstance(fault, BusStuck):
             if fault.target not in {bus.name for bus in design.buses}:
                 errors.append(f"{path}.target: unknown bus {fault.target!r} (buses)")
@@ -1269,9 +1284,9 @@ def _check_reference(
         )
         for body in rest.split(".")[:2]:
             if body not in bodies and body != payload:
-                errors.append(f"{path}: unknown body {body!r}")
+                errors.append(f"{path}: {_unknown_body(body, design)}")
     if kind == "pose" and rest.partition(".")[0] not in bodies:
-        errors.append(f"{path}: unknown body {rest.partition('.')[0]!r}")
+        errors.append(f"{path}: {_unknown_body(rest.partition('.')[0], design)}")
     if kind == "joint" and rest.partition(".")[0] not in joints:
         errors.append(f"{path}: unknown joint {rest.partition('.')[0]!r}")
     if kind in ("safety_factor", "deflection"):
@@ -1323,6 +1338,12 @@ def _check_criterion(
 ) -> None:
     if isinstance(criterion, ValueCriterion | SettleCriterion):
         _check_reference(f"{path}.quantity", criterion.quantity, design, joints, bodies, messages, errors)
+        if criterion.quantity.startswith("state:"):
+            errors.append(
+                f"{path}.quantity: {criterion.quantity!r} is an event, not a series: write `check: event` with `event: "
+                f"{criterion.quantity}`, `check: interval` to time it, or `quantity: "
+                f"{criterion.quantity.replace('state:', 'count:state.', 1)}` to count it"
+            )
         expected = reference_dimension(criterion.quantity)
         if expected is None:
             expected = _joint_reference_dimension(criterion.quantity, joints)
