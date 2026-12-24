@@ -53,7 +53,7 @@ from mechsim.design.schema import (
     yaml_loader,
 )
 from mechsim.library.registry import Registry
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import (
     ANGLE,
@@ -1457,7 +1457,7 @@ def _load_suite(path: Path) -> tuple[SuiteFile | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         suite = SuiteFile.model_validate(data)
     except ValidationError as error:
@@ -1506,7 +1506,7 @@ def _parse(path: Path) -> tuple[Case | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         case = Case.model_validate(data)
     except ValidationError as error:

@@ -22,7 +22,7 @@ from ruamel.yaml.comments import CommentedMap
 
 from mechsim.design.schema import QUANTITY_PATTERN, Design, DesignError, OpenValue, load_design, yaml_loader
 from mechsim.library.registry import Registry
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import parse_quantity
 
@@ -129,7 +129,7 @@ def load_result(path: Path) -> FeaResult:
     try:
         data = YAML(typ="safe", pure=True).load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise FeaImportError(f"{path}: YAML parse error: {error}") from error
+        raise FeaImportError(f"{path}: YAML parse error: {one_line(error)}") from error
     try:
         return FeaResult.model_validate(data)
     except ValidationError as error:

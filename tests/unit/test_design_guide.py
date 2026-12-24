@@ -343,9 +343,9 @@ def test_firmware_that_does_not_compile_leaves_the_baseline_as_it_is(
     argv = ["suite", str(suite), "--design", str(tmp_path / DESIGN), "--out", str(tmp_path / "runs")]
     code, out, err = _call([*argv, "--write-baseline", str(baseline)])
     assert code == EXIT_ERROR
-    assert err.startswith(f"--write-baseline: nothing written: L1 did not run: its design does not build: {said}: "), (
-        out
-    )
+    head = "--write-baseline: nothing written: L1 did not run: "
+    assert err == f"{head}its design does not build, as its error in the report says\n", out
+    assert f"{said}: " in out
     assert not baseline.exists()
 
 
@@ -367,8 +367,9 @@ def test_a_state_the_design_does_not_name_leaves_the_baseline_as_it_is(machine: 
     argv = ["suite", str(suite), "--out", str(tmp_path / "runs"), "--write-baseline", str(baseline)]
     code, out, err = _call([*argv, "--design", str(design)])
     assert code == EXIT_ERROR
-    assert err.startswith(
-        "--write-baseline: nothing written: L1 did not run: its design does not fit its firmware or chip: "
-        "firmware state code 1 has no name in firmware.state_codes"
+    assert err == (
+        "--write-baseline: nothing written: L1 did not run: its design does not fit its firmware or chip, as its error "
+        "in the report says\n"
     ), out
+    assert out.count("firmware state code 1 has no name in firmware.state_codes") == 1
     assert not baseline.exists()

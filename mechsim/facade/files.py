@@ -34,7 +34,7 @@ from mechsim.library.schema import CatalogError
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
-from mechsim.schema_base import format_errors
+from mechsim.schema_base import format_errors, one_line
 from mechsim.testing.baseline import validate_baseline_file
 from mechsim.testing.runner import (
     Prepared,
@@ -204,7 +204,7 @@ def base_registry(runner: Services | None) -> Registry:
     return runner.registry
 
 
-# What `validate` found in a file: its path, its kind and its errors.
+# What `validate` found in a file: its path, its kind and its errors, one line each.
 type Entry = tuple[Path, str | None, list[str]]
 
 AS_SAID = "does not load, as said of the file itself"
@@ -224,27 +224,42 @@ def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
     out: list[Entry] = []
     for path, kind, errors in entries:
         if kind == "case":
-            errors = [_design_told_elsewhere(path, error, refused) for error in errors]
+            errors = _without_its_design(path, errors, refused)
         out.append((path, kind, errors))
     return out
 
 
-def _design_told_elsewhere(case: Path, error: str, refused: Mapping[Path, Entry]) -> str:
-    """An entry that could not tell the file for a design has the case's error only when its lines are the same."""
+def _without_its_design(case: Path, lines: list[str], refused: Mapping[Path, Entry]) -> list[str]:
+    """A design's error begins on the line that says so and goes on to the next of the case's own lines."""
     head = f"{case}: {DESIGN_REFUSED}"
-    said = error.removeprefix(head)
-    folder, named, _ = said.partition(f"{DESIGN_FILE}: ")
-    if not error.startswith(head) or named == "":
-        return error
+    told: list[str] = []
+    said: list[str] = []
+    for line in [*lines, f"{case}: "]:
+        if len(said) > 0 and line.startswith(f"{case}: "):
+            told.extend(_design_told_elsewhere(case, said, refused))
+            said = []
+        if line.startswith(head) or len(said) > 0:
+            said.append(line.removeprefix(head))
+        else:
+            told.append(line)
+    return told[:-1]
+
+
+def _design_told_elsewhere(case: Path, said: list[str], refused: Mapping[Path, Entry]) -> list[str]:
+    """An entry that could not tell the file for a design has the case's error only when its lines are the same."""
+    whole = [f"{case}: {DESIGN_REFUSED}{said[0]}", *said[1:]]
+    folder, named, _ = said[0].partition(f"{DESIGN_FILE}: ")
+    if named == "":
+        return whole
     design = Path(folder) / DESIGN_FILE
     entry = refused.get(design.parent.resolve() / design.name)
     if entry is None:
-        return error
-    shown, kind, errors = entry
-    own = {line.removeprefix(f"{shown}: ") for text in errors for line in text.splitlines()}
-    if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said.splitlines()):
-        return error
-    return f"{case}: design: {shown} {AS_SAID}"
+        return whole
+    shown, kind, lines = entry
+    own = {line.removeprefix(f"{shown}: ") for line in lines}
+    if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said):
+        return whole
+    return [f"{case}: design: {shown} {AS_SAID}"]
 
 
 def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
@@ -274,7 +289,7 @@ def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[li
 
     said: dict[Path, set[str]] = {place: set() for place in shown}
     for path, errors in refused:
-        said[spelled[str(path)]].update(plain(line) for error in errors for line in error.splitlines())
+        said[spelled[str(path)]].update(plain(line) for line in errors)
     return [_cut(errors, spelled.get(str(path)), names, spelled, shown, said, plain) for path, _, errors in entries]
 
 
@@ -290,27 +305,23 @@ def _cut(
     told: list[str] = []
     cut: list[str] = []
     going_on: set[str] = set()
-    for error in errors:
-        lines: list[str] = []
-        for line in error.splitlines():
-            head, text = "", line
-            found = _CATALOG_ERROR.match(line)
-            if found is not None:
-                head, text = found.groups()
-            named = dict.fromkeys(spelled[name] for name in names.findall(text))
-            there = [place for place in named if place != own and plain(text) in said[place]]
-            if len(there) > 0:
-                going_on = set().union(*(said[place] for place in there))
-                files = ", ".join(shown[place] for place in there)
-                line = f"{head}{files} {AS_SAID}"
-                if line not in cut:
-                    cut.append(line)
-                    lines.append(line)
-            elif plain(text) not in going_on:
-                going_on = set()
-                lines.append(line)
-        if len(lines) > 0:
-            told.append("\n".join(lines))
+    for line in errors:
+        head, text = "", line
+        found = _CATALOG_ERROR.match(line)
+        if found is not None:
+            head, text = found.groups()
+        named = dict.fromkeys(spelled[name] for name in names.findall(text))
+        there = [place for place in named if place != own and plain(text) in said[place]]
+        if len(there) > 0:
+            going_on = set().union(*(said[place] for place in there))
+            files = ", ".join(shown[place] for place in there)
+            line = f"{head}{files} {AS_SAID}"
+            if line not in cut:
+                cut.append(line)
+                told.append(line)
+        elif plain(text) not in going_on:
+            going_on = set()
+            told.append(line)
     return told
 
 
@@ -383,15 +394,24 @@ def validate_file(
     preflight: bool = True,
     known: DesignLines | None = None,
 ) -> tuple[str | None, list[str]]:
-    """The file's kind and every error in it. `preflight`: a design that passes its schema, and the design of a case,
-    is checked for what a run would refuse (DES-058); a file about to be written is checked against its schema alone
-    (FAC-017). `known` carries what one call has found from file to file."""
-    if known is None:
-        known = DesignLines()
+    """The file's kind and every error in it, one line an item. `preflight`: a design that passes its schema, and the
+    design of a case, is checked for what a run would refuse (DES-058); a file about to be written is checked against
+    its schema alone (FAC-017). `known` carries what one call has found from file to file."""
+    kind, errors = _errors_of(path, designs_root, runner, preflight, known or DesignLines())
+    return kind, lines_of(errors)
+
+
+def lines_of(errors: Sequence[str]) -> list[str]:
+    return [line for error in errors for line in error.splitlines()]
+
+
+def _errors_of(
+    path: Path, designs_root: Path, runner: Services | None, preflight: bool, known: DesignLines
+) -> tuple[str | None, list[str]]:
     try:
         kind = file_kind(path)
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     if kind is None and in_a_designs_catalog(path):
         kind = "catalog"
     if kind == "chip":

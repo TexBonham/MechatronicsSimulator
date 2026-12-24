@@ -29,7 +29,7 @@ from mechsim.materials.schema import (
     sn_monotone,
     yaml_loader,
 )
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "material_overrides.json"
@@ -167,7 +167,7 @@ def load_overrides(path: Path) -> MaterialOverrides:
         text = path.read_text(encoding="utf-8")
         data = yaml_loader().load(text)
     except Exception as error:
-        raise MaterialError(f"{path}: YAML parse error: {error}") from error
+        raise MaterialError(f"{path}: YAML parse error: {one_line(error)}") from error
     try:
         file = MaterialOverridesFile.model_validate(data)
     except ValidationError as error:

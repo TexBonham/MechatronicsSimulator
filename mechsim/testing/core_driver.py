@@ -140,7 +140,7 @@ from mechsim.testing.driver import (
     ScheduledFault,
     members_json,
 )
-from mechsim.testing.runner import Services
+from mechsim.testing.runner import Services, rate_refusal
 from mechsim.testing.schema import (
     CASE_PAYLOAD_BODY,
     DEFAULT_PHYSICS_ADAPTER,
@@ -583,11 +583,9 @@ class CoreDriver:
             raise DriverError(f"controller mode {config.controller_mode!r}: native or emulated")
         if firmware and config.controller_mode == "emulated" and config.renode is None:
             raise DriverError("emulated mode needs the run configuration's controller.renode settings")
-        if config.base_rate != config.physics_rate:
-            raise DriverError(
-                f"base rate {config.base_rate} Hz must equal the physics rate {config.physics_rate} Hz (milestone 1 "
-                "runs the controller at the physics rate)"
-            )
+        refusal = rate_refusal(config.physics_rate, config.control_rate, config.base_rate)
+        if refusal is not None:
+            raise DriverError(refusal)
         refusal = adapter_refusal(config.physics_adapter)
         if refusal is not None:
             raise DriverError(refusal)

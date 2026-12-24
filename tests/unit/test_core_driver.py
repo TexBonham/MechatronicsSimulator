@@ -57,7 +57,7 @@ def test_firmware_designs_load_and_refuse_what_milestone_1_does_not_run() -> Non
         driver.configure(replace(native, controller_mode="emulated"))
     with pytest.raises(DriverError, match="native or emulated"):
         driver.configure(replace(native, controller_mode="hardware"))  # type: ignore[arg-type]
-    with pytest.raises(DriverError, match="equal the physics rate"):
+    with pytest.raises(DriverError, match="not a whole number of physics steps"):
         driver.configure(replace(native, control_rate=Fraction(3000), base_rate=Fraction(3000)))
     driver.configure(native)
     for kind, owner in (("controller_freeze", "controller"), ("slip", "physics"), ("power_loss", "signals")):

@@ -396,6 +396,16 @@ def _no_series(reference: str) -> tuple[FloatArray, FloatArray]:
     raise KeyError(reference)
 
 
+def late_evaluation(start: float, end: float) -> str | None:
+    """Why no check can judge a run that is over by `end` (s) from `start` on, or None (TST-044)."""
+    if start <= end:
+        return None
+    return (
+        f"integrity.evaluate_from: {start:.12g} s is later than the run lasts, which is over by {end:.12g} s: give an "
+        "earlier time or a longer run"
+    )
+
+
 @dataclass(frozen=True)
 class RunInputs:
     """Everything a check reads from one run. `load_factor` is the design-load rule's factor from the design file
@@ -427,11 +437,10 @@ class RunInputs:
         sample: unchanged; past the last sample: an `IntegrityError`."""
         if self.times.size == 0 or start <= float(self.times[0]):
             return self
+        refusal = late_evaluation(start, float(self.times[-1]))
+        if refusal is not None:
+            raise IntegrityError(refusal)
         first = int(np.searchsorted(self.times, start, side="left"))
-        if first >= self.times.size:
-            raise IntegrityError(
-                f"integrity evaluation from {start!r} s: the run's last sample is at {float(self.times[-1])!r} s"
-            )
         return self._rows(slice(first, None), lambda times: times >= start)
 
     def until(self, end: float) -> RunInputs:

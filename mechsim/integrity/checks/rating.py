@@ -16,6 +16,7 @@ hold, where it rings from its own start. A real peak in that time is not seen, a
 from __future__ import annotations
 
 import math
+from decimal import ROUND_CEILING, Context, Decimal
 
 import numpy as np
 
@@ -140,7 +141,7 @@ def _within_line(tool: ToolLoad, row: CheckRow) -> str:
     source, gravity, snatch = _said_of(tool, row)
     limit = float(row.limit or 0.0)
     factor = dict(row.detail)["load_factor"]
-    load = f"{_not_above(row.value, limit)} kg"
+    load = f"{_at_most(row.value, limit)} kg"
     if factor != 1.0:
         load = f"{load} with the load factor {factor:.6g}"
     return (
@@ -149,14 +150,16 @@ def _within_line(tool: ToolLoad, row: CheckRow) -> str:
     )
 
 
-def _not_above(value: float, limit: float) -> str:
-    """`value` to three digits, or to as many more as it takes not to read above the `limit` it is within."""
-    text = f"{value:.3g}"
-    for digits in range(4, 18):
-        if "e+" not in text and float(text) <= limit:
-            break
-        text = f"{value:.{digits}g}"
-    return text
+def _at_most(value: float, limit: float) -> str:
+    """`value`, which is within `limit`, rounded up to three digits, or to as many more as it takes not to read above
+    the `limit`. Both to the round-off of a weld: 4 kg at rest is recorded as 4.000000002 kg and is at most 4 kg."""
+    load = Decimal(min(value * (1.0 - ROUND_OFF), limit))
+    capacity = Decimal(repr(limit))
+    for digits in range(3, 18):
+        rounded = Context(prec=digits, rounding=ROUND_CEILING).create_decimal(load)
+        if rounded <= capacity:
+            return f"{rounded.normalize():f}"
+    return f"{limit:.12g}"
 
 
 def _settle(payload: PayloadLoad) -> str:
