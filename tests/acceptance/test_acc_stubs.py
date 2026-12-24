@@ -1119,7 +1119,8 @@ def test_acc_028(gantry: dict[str, RunResult]) -> None:
 #   G12: the lift stands at home, held by its motor d = 0.08 mm above its lower end stop (recorded). Without the motor
 #     it drops there, long before the brake, and the payload rings on its rope: a hook that only moves down, by d in
 #     all, changes the pull of an undamped load on it by at most k_r d (its answer to a motion u is k_r times the
-#     integral of u' cos w(t - s), at most k_r times that of |u'|).
+#     integral of u' cos w(t - s), at most k_r times that of |u'|). That bounds the rope's pull; the mount's load has
+#     the rail's own answer in it as well (recorded 24 N of rise for the rope's 22 N, both under k_r d = 28 N).
 #   An event's rise lies within the rise time R before it, and begins by c + t_b + h: by then the brake holds whatever
 #     caught the load. So it is dated in (c, c + t_b + h + R], and the next one after the window W.
 #   The stress of the mount goes with the load P on rail_x (its own weight apart, which adds a part that stays); the
