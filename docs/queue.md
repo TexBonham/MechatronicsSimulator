@@ -39,11 +39,14 @@ holds the same tree as that main plus the briefs.
   add); each writer is on its one fix round. F1 (`wip/11-f1`, 6e3f35f; 225K, 84 calls; `m8-f1-fix.md`: the CMake reader of `preflight.py`
   goes, two tests that rest on gcc's words fail on Windows), U2 (`wip/11-u2`, a52e72f; 205K, 85 calls; `m8-u2-fix.md`: a self-locking belt is
   refused), R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls; `m8-r1-fix.md`). Then landing 2 (`wip/11-land2`): the three together, four workflows.
+  Fix rounds: U2 8d2d836, F1 16861e5 (its contract rows written by the coordinator on the landing), R1 4d1b8ee with one item more (the
+  weld's settle time at the run's own step; at 25 / w a payload of exactly the capacity was flagged). `wip/11-land2` in `10-b1`: F1
+  and U2 merged, R1 to come; narrow re-checks by the same reviewers.
 - The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
   push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
   by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
   landing 2; approved ("yes, start the engine fix after the merge"): dispatch it with C1 when
-  landing 2 has merged.
+  landing 2 has merged. The trial changed no criterion's status in G5, G6, G7, G9, G12, G15, G16 (table in `m8-e1.md`).
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
