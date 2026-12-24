@@ -48,3 +48,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Narrow review of landing 3 | Fable (general-purpose, fresh) | 197K | 28 calls; accept, four low texts and tests |
 | 2026-12-24 | M8-P3: the guide completed, ACC-055 | module-writer | 349K | 56 calls; a520c22, 9c65b16, about 30 runs of the lift |
 | 2026-12-24 | M8-P2: words a newcomer can act on | module-writer | 367K | 63 calls; five commits to 415a213, six items and `state:` as a quantity |
+| 2026-12-24 | Invariant audit of M8-P2 and P3 | invariant-auditor (Sonnet) | see its notice | no major finding, two minor |
