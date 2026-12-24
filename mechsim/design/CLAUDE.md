@@ -7,7 +7,7 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 
 | File | Holds |
 |---|---|
-| `schema.py` | models, `cross_check`, `validate_design_file`, `load_design`, `design_identity`, `blob_hash`, CLI |
+| `schema.py` | models, `cross_check`, `validate_design_file(path, registry=None)`, `load_design(path, registry=None)`, `read_design(path, registry=None) -> (design or None, errors)` (one reading for both), `design_identity(path, registry=None)`, `blob_hash(path)`, `blob_hash_of(content)`, CLI. The design's own catalog (DES-060): `Design.catalog`; `design_registry(design, given=None)` = the run's catalog, asked by whatever has a design and never `default_registry()` in its place (own folder: the registry it was loaded with, another `given` a `DesignError`; none: `given`, else the one it was loaded with, else the shipped one); `design_catalog_files(design)` = `((path, bytes), ...)` that registry was made of; `catalog_beside(folder, given=None)` for a file beside a `design.yaml` (`given` only without that file or its field; one that cannot be read or is refused is a `DesignError` naming it); `in_a_designs_catalog(path)`; context key `catalog` = a `LoadedCatalog` read before in the same run. Validating a loaded design again (a build's field) keeps its catalog |
 | `chip.py` | `Chip` (`chips/<name>/chip.yaml`), `PeripheralMode`, `load_chip`, `validate_chip_file`, `load_chips`, `shipped_chips`, CLI |
 | `cad.py` | abstract `StepImporter`, `UrdfImporter`, result models (`UrdfShape`, `UrdfMesh`, `UrdfBody`, `UrdfJoint` with placement, axis, limits, damping, friction; `UrdfImportResult.world_meshes`), `cross_check_mass` |
 | `urdf.py` | `XmlUrdfImporter` (stdlib XML; `UrdfError` names file and element), `design_name`, `rpy_matrix`, `rpy_quaternion`, `design_document(result, material, process)`, `design_text`, `import_urdf(path, out, material, process)`, `main` (`python -m mechsim.design.urdf`; `mechsim import-urdf` through `Facade.import_urdf`, FAC-021); conventions in the DES-021 row |
@@ -82,12 +82,13 @@ Physical wire properties (a later component type). Error or report for a mass mi
 |---|---|---|
 | Mass cross-check | cad.py | 148 |
 | Design document | urdf.py | 462 |
-| Open values | schema.py | 133 |
-| Bodies | schema.py | 286 |
-| Joints | schema.py | 855 |
-| Loop closures | schema.py | 980 |
-| Components | schema.py | 1039 |
-| Power, environment, firmware, messages | schema.py | 1238 |
-| Design | schema.py | 1528 |
-| Cross-reference checks | schema.py | 1589 |
-| Files and schema | schema.py | 2525 |
+| Open values | schema.py | 148 |
+| Bodies | schema.py | 301 |
+| Joints | schema.py | 870 |
+| Loop closures | schema.py | 995 |
+| Components | schema.py | 1054 |
+| Power, environment, firmware, messages | schema.py | 1253 |
+| The design's own catalog | schema.py | 1539 |
+| Design | schema.py | 1684 |
+| Cross-reference checks | schema.py | 1777 |
+| Files and schema | schema.py | 2727 |

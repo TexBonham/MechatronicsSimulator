@@ -1,5 +1,6 @@
 """The section "Parts and types of your own" of `designs/GUIDE.md` taken at its word (LIB-007, LIB-008, DES-058): its
-two catalog files, as the page prints them, checked by the command it gives and run in the page's own lever."""
+two catalog files, as the page prints them, checked by the command it gives and run in the page's own lever, which names
+their folder as the page says (DES-060)."""
 
 from __future__ import annotations
 
@@ -16,8 +17,8 @@ from ruamel.yaml import YAML
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.cli import EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.schema import Design, load_design
-from mechsim.library.registry import FORMS, load_registry
-from mechsim.library.schema import CATALOG_DIR, SenseField, SenseTarget, TransmissionForm
+from mechsim.library.registry import FORMS
+from mechsim.library.schema import SenseField, SenseTarget, TransmissionForm
 from mechsim.physics.neutral import GearPair, PhysicsModel
 from mechsim.record.reader import DriverError
 from mechsim.scoring.score import CaseScore
@@ -42,12 +43,17 @@ def folder(tmp_path: Path) -> Path:
 
 
 def _written(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> Path:
-    """A designs folder with the page's lever and its firmware in it, these components of these types and parts."""
+    """A designs folder with the page's lever, its firmware and the page's catalog files beside it, these components of
+    these types and parts."""
     design = YAML(typ="safe").load((machine / DESIGN).read_text(encoding="utf-8"))
     for item in design["components"]:
         if item["name"] in kinds:
             item["type"], item["part"] = kinds[item["name"]]
+    (named,) = re.findall(r"A top-level line of `design.yaml` names it, `catalog: (\w+)`", SECTION)
+    assert f"`lever/{named}/`" in SECTION
+    design["catalog"] = named
     home = folder.parent / f"designs{len(kinds)}"
+    shutil.copytree(folder, home / "lever" / named)
     shutil.copytree(machine / "lever" / "firmware", home / "lever" / "firmware")
     with (home / "lever" / "design.yaml").open("w", encoding="utf-8") as handle:
         YAML(typ="safe").dump(design, handle)
@@ -56,13 +62,12 @@ def _written(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> 
 
 def _lever(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> Design:
     path = _written(machine, folder, kinds) / "lever" / "design.yaml"
-    return load_design(path, load_registry(CATALOG_DIR, folder))
+    return load_design(path)
 
 
 def _run(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> tuple[CaseScore, PhysicsModel]:
-    """The lever's case with these components, the folder's files in the run's catalog: its score and the model it
-    ran."""
-    services = core_services(_written(machine, folder, kinds), load_registry(CATALOG_DIR, folder))
+    """The lever's case with these components: its score and the model it ran."""
+    services = core_services(_written(machine, folder, kinds))
     models: list[PhysicsModel | None] = []
 
     def build(loaded: Design, adapter: str = "native") -> BuildResult:
@@ -103,6 +108,24 @@ def test_the_guides_part_and_type_run_in_the_guides_lever(machine: Path, folder:
         assert (gear.ratio, gear.efficiency, gear.stiffness) == (20.0, efficiency, stiffness)
 
 
+@pytest.mark.req("LIB-007", "LIB-008", "DES-060", "FAC-010")
+def test_the_guides_part_and_type_run_from_the_command_line(machine: Path, folder: Path) -> None:
+    """Every command the page gives, on a lever whose motor and gearbox are the page's own."""
+    both = {"lever_motor": ("stepper_behavioral", "my_nema17"), "lever_gear": ("planetary_gearbox", "planetary_20to1")}
+    home = _written(machine, folder, both)
+    design, runs = home / "lever" / "design.yaml", home / "runs"
+    for words in (
+        ["channels", design],
+        ["validate", home / "lever"],
+        ["validate", machine / CASE, "--design", design],
+        ["run", machine / CASE, "--design", design, "--out", runs],
+        ["suite", machine / "lever" / "cases", "--design", design, "--out", runs],
+    ):
+        out, err = io.StringIO(), io.StringIO()
+        code = main([str(word) for word in words], None, out, err)
+        assert (code, err.getvalue()) == (EXIT_PASS, ""), out.getvalue()
+
+
 @pytest.mark.req("LIB-008")
 def test_a_transmissions_plugin_takes_the_word_the_guide_says(folder: Path) -> None:
     assert "it is a label no run reads: write the same word as under `transmission`" in " ".join(SECTION.split())
@@ -125,7 +148,6 @@ def test_a_self_locking_gear_is_refused_as_the_guide_says(machine: Path, folder:
         core_builder(
             _lever(machine, folder, {"lever_gear": ("planetary_gearbox", "planetary_20to1")}),
             "native",
-            load_registry(CATALOG_DIR, folder),
         )
 
 

@@ -34,7 +34,7 @@ from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
-from mechsim.design.schema import Design, DesignError, blob_hash, design_materials
+from mechsim.design.schema import DESIGN_FILE, Design, DesignError, blob_hash, design_materials, design_registry
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
 from mechsim.integrity.rules.service import RulesReport, rules_for_build
@@ -49,7 +49,7 @@ from mechsim.integrity.tier1 import (
     first_springs,
     trace_notes,
 )
-from mechsim.library.registry import UART_LINK, Registry, default_registry
+from mechsim.library.registry import UART_LINK, Registry
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.native.prepare import prepare_model as prepare_native_model
 from mechsim.physics.native.translate import (
@@ -509,12 +509,11 @@ class CoreDriver:
         the run configuration's `physics.adapter`, set by `configure`. The design's `integrity.yaml` (tier 1 party,
         INT-023; tier 2 rope snap, INT-031) is read beside the design file the run loaded, wherever it lives
         (`integrity.tier1.design_folder`); `designs_root` serves only a design not loaded from a file; `tier1` replaces
-        that lookup (a `Tier1Service` with its own configuration). `registry` is the run's catalog, default the shipped
-        one."""
+        that lookup (a `Tier1Service` with its own configuration). The run's catalog is the loaded design's
+        (`design_registry`), `registry` the one given for it."""
         self._subscribers = tuple(subscribers)
-        if registry is None:
-            registry = default_registry()
-        self._registry: Registry = registry
+        self._given = registry
+        self._firmware_files: tuple[tuple[str, bytes], ...] = ()
         self.slow_path: list[tuple[str, str, int]] = []
         self._tier1: Tier1Service = Tier1Service(designs_root, registry=registry)
         if tier1 is not None:
@@ -543,9 +542,16 @@ class CoreDriver:
             raise DriverError("the core driver runs builds of mechsim.builder")
         if build.physics is None:
             raise DriverError("the design's physics is pending: " + ", ".join(build.pending))
+        try:
+            design_registry(build.design, self._given)
+        except DesignError as error:
+            raise DriverError(str(error)) from error
         self._build = build
         self._model = build.physics
         self._case = case
+
+    def _registry(self, build: CoreBuild) -> Registry:
+        return design_registry(build.design, self._given)
 
     def reported_controller_state(self) -> Mapping[str, bool | str]:
         """`{"state": name, "fault": name}` at power on, before t = 0, from the design's code tables (DES-045);
@@ -710,8 +716,8 @@ class CoreDriver:
         if self._build is not None:
             self.approximations = (
                 *self.approximations,
-                *unused_value_lines(self._build.design, self._registry),
-                *component_mass_lines(self._build.design, self._registry),
+                *unused_value_lines(self._build.design, self._registry(self._build)),
+                *component_mass_lines(self._build.design, self._registry(self._build)),
             )
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
@@ -828,7 +834,7 @@ class CoreDriver:
             recorder.write_block(block)
         self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
-            stated = stated_ratios(self._build, self._registry)
+            stated = stated_ratios(self._build, self._registry(self._build))
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
             self.approximations = (*self.approximations, *lines)
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
@@ -885,6 +891,7 @@ class CoreDriver:
             hook_errors,
             self.approximations,
             notes,
+            self._firmware_files,
         )
 
     def _integrity_config(self) -> IntegrityConfig | None:
@@ -979,7 +986,7 @@ class CoreDriver:
         for entry in self._build.design.ropes:
             if entry.name == rope:
                 part = str(entry.part)
-                value = self._registry.part(part).values.get("end_fitting_mass")
+                value = self._registry(self._build).part(part).values.get("end_fitting_mass")
                 if not isinstance(value, float):
                     raise DriverError(f"rope '{rope}': part '{part}' states no end_fitting_mass")
                 line = (
@@ -1076,12 +1083,12 @@ class CoreDriver:
                 config.control_rate,
                 payloads,
                 self._case_payload(),
-                self._registry,
+                self._registry(build),
                 config.signals_slow_path,
                 config.controller_mode == "emulated",
                 mass_changes,
             )
-            self.approximations = (*self.approximations, *tier_approximations(build, self._registry))
+            self.approximations = (*self.approximations, *tier_approximations(build, self._registry(build)))
             state = RunnerState(externals=externals)
             firmware = build.design.firmware
             if firmware is not None and config.control_rate is not None:
@@ -1112,7 +1119,9 @@ class CoreDriver:
                     if refusals:
                         raise WiringError("\n".join(refusals))
                     renode = config.renode
-                controller = controller_party(build, config.control_rate, work_directory(), renode, config.seed)
+                controller, self._firmware_files = controller_party(
+                    build, config.control_rate, work_directory(), renode, config.seed
+                )
                 for fault in self._freezes:
                     if fault.end_tick is None:
                         raise WiringError("fault 'controller_freeze': needs a window")
@@ -1225,7 +1234,9 @@ class RecordArchiver:
     """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. A run
     that names its files (`for_run`) records the design file under the run's designs root, as the runner resolved it,
     and the case file the runner ran among the case files it named (matched by the blob hash the runner took of it;
-    FAC-013, REC-013); the default roots serve only a run that named none."""
+    FAC-013, REC-013); the default roots serve only a run that named none. The design file and the design's own catalog
+    and firmware are the bytes the runner took when the run was made (`RunMetadata`, REC-030); a design file on the disk
+    is read only for metadata without them."""
 
     def __init__(
         self,
@@ -1254,9 +1265,9 @@ class RecordArchiver:
         if not isinstance(recording, RecordingView):
             raise DriverError("the record archiver writes recordings of the core driver")
         report = metadata.report
-        design_path = self._designs_root / metadata.design_name / "design.yaml"
-        design_file = b""
-        if design_path.is_file():
+        design_path = self._designs_root / metadata.design_name / DESIGN_FILE
+        design_file = metadata.design_file
+        if len(design_file) == 0 and design_path.is_file():
             design_file = design_path.read_bytes()
         control_rate = recording.recording.base_rate
         if metadata.control_rate is not None:
@@ -1281,6 +1292,7 @@ class RecordArchiver:
             physics_integrator=metadata.physics_integrator,
             physics_rho_inf=metadata.physics_rho_inf,
             cpu_math_features=cpu_math_features(),
+            design_folder=metadata.design_folder,
         )
         fault: RunFault | None = None
         outcome = "end_condition_met"
@@ -1365,16 +1377,14 @@ def slow_path_line(instances: Sequence[tuple[str, str, int]], layer_steps: int) 
 
 
 def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registry: Registry | None = None) -> CoreBuild:
-    """The run's catalog (`registry`, default the shipped one; LIB-016) and the shipped chips, the shipped materials
-    with the design's overrides (MAT-020); members flexible as the design states them. `adapter` is checked
+    """The run's catalog (`design_registry(design, registry)`: LIB-016, DES-060) and the shipped chips, the shipped
+    materials with the design's overrides (MAT-020); members flexible as the design states them. `adapter` is checked
     (TST-040: a retired adapter is refused by name) and otherwise does not shape the build."""
     refusal = adapter_refusal(adapter)
     if refusal is not None:
         raise DriverError(refusal)
-    if registry is None:
-        registry = default_registry()
     try:
-        return build(design, registry, design_materials(design))
+        return build(design, design_registry(design, registry), design_materials(design))
     except (BuildError, DesignError, MaterialError) as error:
         raise DriverError(str(error)) from error
 
@@ -1382,8 +1392,9 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
     """The runner's real services: a fresh `CoreDriver` per run, the builder, the record archiver, and integrity
     over the recording when the design has an `integrity.yaml` beside its design file (INT-022), and its build-time
-    design rules before the run (INT-038). `registry` (default the shipped catalog) is the run's: overrides are checked
-    and the design is built against it (LIB-016), and the integrity checks and rules look their parts up in it. The
+    design rules before the run (INT-038). `registry` (default the shipped catalog), with the catalog folder the design
+    names (DES-060), is the run's: overrides are checked and the design is built against it (LIB-016), and the integrity
+    checks and rules look their parts up in it. The
     driver, integrity and the rules read the run's own design folder; `designs_root` is where the runner finds a case's
     design by name, and the archiver's root until a run names its files (`RecordArchiver.for_run`, FAC-013)."""
     builder: Builder = core_builder

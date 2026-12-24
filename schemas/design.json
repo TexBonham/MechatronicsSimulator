@@ -3446,6 +3446,20 @@
       "title": "Buses",
       "type": "array"
     },
+    "catalog": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "folder with catalog files (*.yaml) of the design's own types and parts, relative to the design file's folder; they join the shipped catalog",
+      "title": "Catalog"
+    },
     "closures": {
       "items": {
         "$ref": "#/$defs/LoopClosure"

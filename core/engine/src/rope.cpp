@@ -106,4 +106,25 @@ RopeSegment rope_segment(const Eigen::Vector3d& a, const Eigen::Vector3d& a_velo
     return out;
 }
 
+RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping) {
+    RopeStepForce out;
+    double tension = stiffness * (segment.length - rest);
+    if (segment.taut) {
+        tension = segment.tension;
+        out.damping = damping;
+    }
+    out.start = tension * segment.direction;
+    out.axial = segment.direction * segment.direction.transpose();
+    out.stiffness = stiffness * out.axial;
+    if (tension > 0.0) {
+        out.stiffness += (tension / segment.length) * (Eigen::Matrix3d::Identity() - out.axial);
+    }
+    return out;
+}
+
+Eigen::Vector3d RopeStepForce::applied(const Eigen::Vector3d& start_rate, const Eigen::Vector3d& solved_rate,
+                                       double h) const {
+    return start + damping * (axial * (solved_rate - start_rate)) + h * (stiffness * solved_rate);
+}
+
 }  // namespace mechsim::engine

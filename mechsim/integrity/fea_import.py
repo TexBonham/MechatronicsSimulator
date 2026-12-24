@@ -21,6 +21,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from mechsim.design.schema import QUANTITY_PATTERN, Design, DesignError, OpenValue, load_design, yaml_loader
+from mechsim.library.registry import Registry
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_back, write_fresh
 from mechsim.units import parse_quantity
@@ -166,13 +167,14 @@ def _block(entry: FeaMemberResult, version: str) -> CommentedMap:
     return block
 
 
-def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
+def import_results(result_path: Path, design_path: Path, registry: Registry | None = None) -> tuple[str, ...]:
     """Write each result member's calibration into the design file (INT-034); returns the members written. A
     version mismatch, a member the design lacks or holds rigid, or an open calibration is a `FeaImportError` and
-    the file is left as it was. Importing the same file twice gives the same bytes."""
+    the file is left as it was. Importing the same file twice gives the same bytes. `registry` is the catalog the
+    design's own joins, default the shipped one."""
     result = load_result(result_path)
     try:
-        design = load_design(design_path)
+        design = load_design(design_path, registry)
     except DesignError as error:
         raise FeaImportError(str(error)) from error
     _check(result, design, result_path, design_path)
@@ -196,7 +198,7 @@ def import_results(result_path: Path, design_path: Path) -> tuple[str, ...]:
     loader.dump(data, buffer)
     write_back(design_path, buffer.text)
     try:
-        load_design(design_path)
+        load_design(design_path, registry)
     except DesignError as error:
         design_path.write_bytes(original)
         raise FeaImportError(f"{design_path}: the calibrated design does not validate: {error}") from error

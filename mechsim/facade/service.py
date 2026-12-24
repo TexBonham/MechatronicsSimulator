@@ -20,18 +20,35 @@ from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 from mechsim.builder.application import CHANNELS_HEADER, HEADER_OPENS, design_channels_header
 from mechsim.builder.preflight import design_problems
 from mechsim.builder.result import BuildError
-from mechsim.design.schema import Design, DesignError, Name, load_design, validate_design_file, yaml_loader
+from mechsim.design.schema import (
+    Design,
+    DesignError,
+    Name,
+    design_registry,
+    load_design,
+    validate_design_file,
+    yaml_loader,
+)
 from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
 from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
-from mechsim.facade.files import WRITABLE_KINDS, DesignLines, confine, kind_of_text, other_design, validate_file
+from mechsim.facade.files import (
+    WRITABLE_KINDS,
+    DesignLines,
+    base_registry,
+    confine,
+    kind_of_text,
+    other_design,
+    told_once,
+    validate_file,
+)
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
 from mechsim.integrity.export import design_joints, load_case
 from mechsim.integrity.fea_import import FeaImportError, import_results
 from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, IntegrityError
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import Registry
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
@@ -488,6 +505,20 @@ class ChannelsSummary(StrictModel):
 # ===== Helpers ==========================================================
 
 
+def catalog_errors_once(results: Sequence[ValidationResult], design: Path | None = None) -> list[ValidationResult]:
+    """What `validate` found at the paths of one command, given with this `design`: what is wrong with a catalog file is
+    told in that file's entry alone, whichever path brought it (DES-060). Done twice, it changes nothing more."""
+    entries = [(Path(file.path), file.kind, file.errors) for result in results for file in result.files]
+    folders: list[Path] = []
+    if design is not None:
+        folders.append(design.parent)
+    told = iter(told_once(entries, folders))
+    return [
+        ValidationResult(files=[file.model_copy(update={"errors": next(told)}) for file in result.files])
+        for result in results
+    ]
+
+
 @dataclass
 class _Replay:
     archive: Path
@@ -627,9 +658,8 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
     path = runner.designs_root / case.design.name / "design.yaml"
     if not path.is_file():
         return f"no design file {path}"
-    registry = runner.registry or default_registry()
     try:
-        design = load_design(path, registry)
+        design = load_design(path, runner.registry)
     except DesignError as error:
         return f"its design does not load: {error}"
     if design.version != case.design.version:
@@ -644,7 +674,7 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
         return f"its design does not build: {said}"
     if said.startswith(DESIGN_MISMATCHES):
         return f"its design does not fit its firmware or chip: {said}"
-    problems = design_problems(design, registry)
+    problems = design_problems(design, design_registry(design, runner.registry))
     if len(problems) > 0:
         return f"no case can run its design: {problems[0]}"
     return None
@@ -744,7 +774,7 @@ class Facade:
         folder = root or self._services.designs_root
         entries: list[DesignEntry] = []
         for path in sorted(folder.glob("*/design.yaml")):
-            errors = validate_design_file(path)
+            errors = validate_design_file(path, base_registry(self._services.runner))
             version: str | None = None
             try:
                 data = yaml_loader().load(path.read_text(encoding="utf-8"))
@@ -790,7 +820,8 @@ class Facade:
                 continue
             kind, errors = validate_file(file, designs_root, self._services.runner, known=known)
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
-        return ValidationResult(files=results)
+        (result,) = catalog_errors_once([ValidationResult(files=results)], design)
+        return result
 
     def _inside(self, path: Path, requirement: str = "FAC-017", field: str = "path") -> Path:
         """`path` relative to the files root unless absolute, links resolved; outside the root, on another drive, or
@@ -832,7 +863,7 @@ class Facade:
                 previous = target.read_bytes()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8"))
-            _, errors = validate_file(target, self._services.designs_root, preflight=False)
+            _, errors = validate_file(target, self._services.designs_root, self._services.runner, preflight=False)
             if len(errors) > 0:
                 if previous is None:
                     target.unlink()
@@ -942,10 +973,18 @@ class Facade:
                 design = self._inside(declared_path, "FAC-023", "declared")
                 if not design.is_file():
                     raise FacadeError("not_found", f"{declared_path}: no such design file", "FAC-023", "declared")
-                declared = declared_mass(design, body)
+                declared = declared_mass(design, body, base_registry(self._services.runner))
             with self._write_lock:
                 outcome = import_step(
-                    source, target, body, material, process=process, seed=seed, declared=declared, part=part
+                    source,
+                    target,
+                    body,
+                    material,
+                    process=process,
+                    seed=seed,
+                    declared=declared,
+                    part=part,
+                    registry=base_registry(self._services.runner),
                 )
         except CadExtraMissingError as error:
             raise FacadeError("validation_failed", str(error), "FAC-023", "step") from error
@@ -976,14 +1015,15 @@ class Facade:
         for path, shown, field in ((result_file, result_path, "result"), (design_file, design_path, "design")):
             if not path.is_file():
                 raise FacadeError("not_found", f"{shown}: no such file", "FAC-022", field)
+        registry = base_registry(self._services.runner)
         with self._write_lock:
             try:
-                members = import_results(result_file, design_file)
+                members = import_results(result_file, design_file, registry)
             except FeaImportError as error:
                 raise FacadeError("validation_failed", str(error), error.requirement, "result") from error
             except OSError as error:
                 raise FacadeError("not_found", f"{design_path}: {error}", "FAC-022", "design") from error
-            design = load_design(design_file)
+            design = load_design(design_file, registry)
         return FeaImportSummary(
             path=design_path.as_posix(),
             design_name=design.name,
@@ -1000,12 +1040,9 @@ class Facade:
         the files root: a design lies anywhere on the disk, and no protocol message reaches this."""
         if not design_path.is_file():
             raise FacadeError("not_found", f"{design_path}: no such design file", "FAC-024", "path")
-        registry = default_registry()
-        if self._services.runner is not None and self._services.runner.registry is not None:
-            registry = self._services.runner.registry
         try:
-            design = load_design(design_path, registry)
-            header = design_channels_header(design, registry)
+            design = load_design(design_path, base_registry(self._services.runner))
+            header = design_channels_header(design, design_registry(design))
         except DesignError as error:
             raise FacadeError("validation_failed", str(error), "FAC-024", "path") from error
         except BuildError as error:

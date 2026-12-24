@@ -8,10 +8,10 @@ runner, recorder, scoring and viewer.
 |---|---|
 | `protocol.py` | Message models (below) |
 | `service.py` | `Facade(services, runs_dir)`, `FacadeServices(runner, reader, designs_root, live, files_root)` (= the CLI's `CliServices`), `default_services()` (archive reader always; runner and live wiring when the core extension imports), `FacadeError(code, message, requirement_id, field)`, result models |
-| `files.py` | `file_kind`, `kind_of_text`, `validate_file(path, designs_root, runner, *, preflight=True, known=None)` (`preflight` False for `write_file`: schema alone; `known`: a `DesignLines`, one per `validate` call, so each distinct design as its cases leave it is checked and built once; kinds incl. `integrity`, `fea_result`), `WRITABLE_KINDS` = design, case; `confine(root, path, resolve)`: `path` (relative to the resolved `root` unless absolute) resolved by `resolve`, or `None` when outside `root`: under another anchor (Windows drive, share, drive-relative `a:x`), or `resolve` raising `OSError`; never raises (FAC-017, FAC-021, FAC-022; `_inside` maps `None` to `validation_failed`) |
+| `files.py` | `file_kind`, `kind_of_text`, `validate_file(path, designs_root, runner, *, preflight=True, known=None)` (`preflight` False for `write_file`: schema alone; `known`: a `DesignLines`, one per `validate` call, so each distinct design as its cases leave it is checked and built once; kinds incl. `integrity`, `fea_result`), `base_registry(runner)` = what a design's own folder joins (DES-060), `told_once(entries, folders)` = what is wrong with a catalog file stated in its own entry alone; `service.catalog_errors_once(results, design)` is it over the results of all the paths of a command, called by the CLI, `WRITABLE_KINDS` = design, case; `confine(root, path, resolve)`: `path` (relative to the resolved `root` unless absolute) resolved by `resolve`, or `None` when outside `root`: under another anchor (Windows drive, share, drive-relative `a:x`), or `resolve` raising `OSError`; never raises (FAC-017, FAC-021, FAC-022; `_inside` maps `None` to `validation_failed`) |
 | `decimate.py` | `decimate(times, t_start, t_end, points) -> indices`, `bucket_select`, `bucket_of`, `window` |
 | `live.py` | `LiveWiring` protocol (`driver(on_row)`, `view(recording, build)`), `LiveDriver` (wraps the run's driver, mirrors rows into its own `Recorder`, subscription emits progress and batches every `CHUNK_ROWS` = 2048 rows and at the end), `Subscription`, `Batch`, `RunListener` |
-| `core_wiring.py` | `CoreLiveWiring`: `CoreDriver(subscribers=...)` rows as `TickRecord`, `record.reader.RecordingView` + `Kinematics.of` for partial recordings; imported only when the core is built |
+| `core_wiring.py` | `CoreLiveWiring`: `CoreDriver(subscribers=...)`, the catalog the loaded design's (DES-060), rows as `TickRecord`, `record.reader.RecordingView` + `Kinematics.of` for partial recordings; imported only when the core is built |
 | `server.py` | `serve(facade, host, port, *, token, web_root=WEB_ROOT) -> FacadeServer` (`port`, `url()`, `page_url()`, `close()`), `classify(frame)`, `ok_message`, `error_message`, `tick_batch_frames`, `static_file(web_root, path)`, `static_response(web_root, path)` |
 
 ## Facade methods (all synchronous; results are pydantic models)
@@ -127,6 +127,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 160 |
-| Helpers | service.py | 488 |
-| Facade | service.py | 722 |
+| Result models | service.py | 177 |
+| Helpers | service.py | 505 |
+| Facade | service.py | 752 |

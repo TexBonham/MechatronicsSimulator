@@ -55,20 +55,22 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mechsim import _core as core
 from mechsim.builder.application import (
     APPLICATION_TARGET,
-    application_digest,
     application_folder,
     application_problems,
+    application_sources,
+    sources_digest,
 )
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.wiring import core_type as core_type
 from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
+from mechsim.design.schema import design_registry
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
 from mechsim.library.registry import (
     BRAKE,
@@ -86,7 +88,6 @@ from mechsim.library.registry import (
     WATCHDOG,
     Registry,
     built_in_of,
-    default_registry,
 )
 from mechsim.library.schema import (
     CatalogPart,
@@ -944,8 +945,14 @@ class FirmwareSource:
         """What the design's own folder holds now; empty without one."""
         if self.application is None:
             return ""
+        return sources_digest(self.files())
+
+    def files(self) -> tuple[tuple[str, bytes], ...]:
+        """The files of the design's own folder as it holds them now, path below it and bytes; none without one."""
+        if self.application is None:
+            return ()
         try:
-            return application_digest(self.application)
+            return tuple(application_sources(self.application))
         except OSError as error:
             reason = f"{error.filename} cannot be read: {error.strerror}"
             raise self.failure("firmware load failed", reason) from error
@@ -1053,34 +1060,70 @@ def shared_build(directory: Path, build: Callable[[], str], content: Callable[[]
     `content` gives the digest of the sources a design brings itself, which the stamp then holds too. Another digest is
     no edit CMake is left to find: a file older than the build it replaces (a copy, an archive unpacked) is no news to
     Ninja, so the directory starts empty. Sources that change while they are built are an error."""
-    stamp = _stamp(directory)
-    with exclusive_lock(directory.with_name(directory.name + ".lock")):
+    with exclusive_lock(_lock(directory)):
         now = ""
         if content is not None:
             now = content()
-        session, library, built = _stamped(directory)
-        if built == now and _BUILD_SESSION and session == _BUILD_SESSION[0] and Path(library).is_file():
-            return library
-        if content is not None:
-            stamp.unlink(missing_ok=True)
-            if built != now and directory.exists():
-                try:
-                    shutil.rmtree(directory)
-                except OSError as error:
-                    raise WiringError(
-                        f"firmware load failed: old build {directory} cannot be removed: {error}"
-                    ) from error
-        library = build()
-        if content is not None and content() != now:
-            raise WiringError("firmware load failed: its files changed while they were built: run again")
-        session = ""
-        if _BUILD_SESSION:
-            session = _BUILD_SESSION[0]
-        lines = [session, library]
-        if content is not None:
-            lines.append(now)
-        write_fresh(stamp, "".join(f"{line}\n" for line in lines))
+        return _build_held(directory, build, now, content)
+
+
+def _build_held(directory: Path, build: Callable[[], str], now: str, content: Callable[[], str] | None) -> str:
+    """`shared_build` for a caller that holds the lock of `directory` and has the sources' digest `now`."""
+    stamp = _stamp(directory)
+    session, library, built = _stamped(directory)
+    if built == now and _BUILD_SESSION and session == _BUILD_SESSION[0] and Path(library).is_file():
         return library
+    if content is not None:
+        stamp.unlink(missing_ok=True)
+        if built != now and directory.exists():
+            try:
+                shutil.rmtree(directory)
+            except OSError as error:
+                raise WiringError(f"firmware load failed: old build {directory} cannot be removed: {error}") from error
+    library = build()
+    if content is not None and content() != now:
+        raise WiringError("firmware load failed: its files changed while they were built: run again")
+    session = ""
+    if _BUILD_SESSION:
+        session = _BUILD_SESSION[0]
+    lines = [session, library]
+    if content is not None:
+        lines.append(now)
+    write_fresh(stamp, "".join(f"{line}\n" for line in lines))
+    return library
+
+
+def _lock(directory: Path) -> Path:
+    return directory.with_name(directory.name + ".lock")
+
+
+Files = tuple[tuple[str, bytes], ...]
+Take = Callable[[str, Files], None]
+
+
+@dataclass
+class _Taken:
+    """What a run loads, `path`, and the `files` of the design's own folder it was built from. Both runtimes read their
+    file again at every reset, and the folder that a design's own is built in may be another build's as soon as its lock
+    is let go: so its product is copied while the lock is held, under the digest of its bytes."""
+
+    work_dir: Path
+    path: str = ""
+    files: Files = ()
+
+    def take(self, built: str, files: Files) -> None:
+        self.path, self.files = built, files
+        if len(files) == 0:
+            return
+        content = Path(built).read_bytes()
+        kept = self.work_dir / "kept" / hashlib.sha256(content).hexdigest() / Path(built).name
+        # One that was cut or edited since would end the process, not the run: it is written again.
+        if not kept.is_file() or kept.read_bytes() != content:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            part = kept.with_name(f"{kept.name}.{os.getpid()}")
+            part.write_bytes(content)
+            part.replace(kept)
+        self.path = str(kept)
 
 
 def _stamp(directory: Path) -> Path:
@@ -1104,20 +1147,30 @@ def _built(
     directory: Path,
     build: Callable[[], str],
     source: FirmwareSource,
+    take: Take | None = None,
 ) -> str:
-    """`build`'s product, once per process and key. A design's own folder is edited between the runs of one process, and
-    another process may have built it since, so its product is reused only while folder and stamp still agree."""
+    """`build`'s product, once per process and key, and given to `take` with the files of the design's own folder it was
+    built from. That folder is edited between the runs of one process, and another process may have built it since, so
+    its product is reused only while folder and stamp still agree, and taken before the lock is let go: after that both
+    may be another's."""
     if source.application is None:
         if key not in cache:
             cache[key] = shared_build(directory, build)
+        if take is not None:
+            take(cache[key], ())
         return cache[key]
-    if key not in cache or _stamped(directory)[1:] != (cache[key], source.digest()):
-        cache.pop(key, None)
-        cache[key] = shared_build(directory, build, source.digest)
+    with exclusive_lock(_lock(directory)):
+        files = source.files()
+        now = sources_digest(files)
+        if key not in cache or _stamped(directory)[1:] != (cache[key], now):
+            cache.pop(key, None)
+            cache[key] = _build_held(directory, build, now, source.digest)
+        if take is not None:
+            take(cache[key], files)
     return cache[key]
 
 
-def _library(source: FirmwareSource, tick_hz: int) -> str:
+def _library(source: FirmwareSource, tick_hz: int, take: Take) -> str:
     directory = host_build_dir(source.tree, tick_hz, source.target, source.application)
 
     def build() -> str:
@@ -1134,7 +1187,7 @@ def _library(source: FirmwareSource, tick_hz: int) -> str:
             raise source.failure("firmware host build failed", error) from error
         return str(result.library)
 
-    return _built(_LIBRARIES, source.key(tick_hz), directory, build, source)
+    return _built(_LIBRARIES, source.key(tick_hz), directory, build, source, take)
 
 
 def work_directory() -> Path:
@@ -1153,8 +1206,9 @@ def app_target(build: CoreBuild) -> str:
     return f"mechsim_fw_{build.design.name}"
 
 
-def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> Any:
-    """A loaded native runtime over the design's firmware (CTL-002 to CTL-007)."""
+def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> tuple[Any, Files]:
+    """A loaded native runtime over the design's firmware (CTL-002 to CTL-007), and the files of the design's own folder
+    that is made of."""
     source = firmware_source(build)
     if build.chip is None:
         raise WiringError("the design has no firmware")
@@ -1182,13 +1236,15 @@ def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     config.app_target = source.target
     runtime = core.NativeControllerRuntime(config)
     image = core.FirmwareImage()
-    image.path = _library(source, tick_hz)
+    taken = _Taken(work_dir)
+    _library(source, tick_hz, taken.take)
+    image.path = taken.path
     image.tick_hz = tick_hz
     try:
         runtime.load(image)
     except core.ControllerConfigError as error:
         raise source.failure("firmware load failed", error) from error
-    return runtime
+    return runtime, taken.files
 
 
 def power_on_state(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> dict[str, bool | str]:
@@ -1197,7 +1253,7 @@ def power_on_state(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     firmware = build.design.firmware
     if firmware is None:
         return {}
-    runtime = native_runtime(build, control_rate, work_dir)
+    runtime, _ = native_runtime(build, control_rate, work_dir)
     rail = core.PowerRail()
     rail.name = build.wiring.controller_rail or ""
     rail.voltage = _rail_voltage(build)
@@ -1375,7 +1431,14 @@ def target_settings(build: CoreBuild) -> list[str]:
     return settings
 
 
-def _target_image(build: CoreBuild, tick_hz: int) -> Path:
+def _target_directory(build: CoreBuild, source: FirmwareSource, tick_hz: int) -> Path:
+    digest = hashlib.sha1(" ".join(target_settings(build)).encode()).hexdigest()[:8]
+    preset = chip_emulation(build).firmware_preset
+    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
+    return NATIVE_BUILD_DIR / "target" / name
+
+
+def _target_image(build: CoreBuild, tick_hz: int, take: Take | None = None) -> Path:
     """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
     decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, folder of a design's own firmware, tick
     rate, target and settings, built by one process at a time and reused inside a build session as the host library is
@@ -1383,9 +1446,7 @@ def _target_image(build: CoreBuild, tick_hz: int) -> Path:
     source = firmware_source(build)
     preset = chip_emulation(build).firmware_preset
     settings = target_settings(build)
-    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
-    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
-    out = NATIVE_BUILD_DIR / "target" / name
+    out = _target_directory(build, source, tick_hz)
 
     def make() -> str:
         defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
@@ -1402,13 +1463,14 @@ def _target_image(build: CoreBuild, tick_hz: int) -> Path:
             raise WiringError(f"target firmware build made no image at {image}")
         return str(image)
 
-    return Path(_built(_TARGET_IMAGES, (*source.key(tick_hz), *settings), out, make, source))
+    return Path(_built(_TARGET_IMAGES, (*source.key(tick_hz), *settings), out, make, source, take))
 
 
 def emulated_runtime(
     build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings, seed: int
-) -> Any:
-    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019)."""
+) -> tuple[Any, Files]:
+    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019), and the files
+    of the design's own folder that is made of."""
     if not core.renode_runtime_available():
         raise WiringError(
             f"emulated mode is not built on this host ({platform.system()}): Linux only (ADR 0019 decision 7)"
@@ -1501,22 +1563,27 @@ def emulated_runtime(
         config.frame_source = source
     runtime = core.RenodeControllerRuntime(config)
     image = core.FirmwareImage()
-    image.path = str(_target_image(build, tick_hz))
+    taken = _Taken(work_dir)
+    _target_image(build, tick_hz, taken.take)
+    image.path = taken.path
     image.tick_hz = tick_hz
     try:
         runtime.load(image)
     except core.ControllerConfigError as error:
         raise WiringError(f"emulated firmware load failed: {error}") from error
-    return runtime
+    return runtime, taken.files
 
 
 def controller_party(
     build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings | None = None, seed: int = 0
-) -> Any:
+) -> tuple[Any, Files]:
+    """The controller, loaded, and the design's own firmware (DES-059) it was built from, for the run's archive
+    (REC-030): each file's path below the design's folder and its bytes, taken with the build under its lock (TST-045);
+    none for a design whose firmware is the tree's."""
     if renode is not None:
-        runtime = emulated_runtime(build, control_rate, work_dir, renode, seed)
+        runtime, files = emulated_runtime(build, control_rate, work_dir, renode, seed)
     else:
-        runtime = native_runtime(build, control_rate, work_dir)
+        runtime, files = native_runtime(build, control_rate, work_dir)
     tick_hz = int(control_rate)
     party = core.ControllerPartyConfig()
     party.rate = core.Rate(tick_hz)
@@ -1524,7 +1591,11 @@ def controller_party(
     party.rails = "signals.rails"
     if build.wiring.controller_rail is not None:
         party.rail = build.wiring.controller_rail
-    return core.ControllerParty(runtime, party)
+    firmware = build.design.firmware
+    if firmware is not None and firmware.application is not None:
+        within = PurePosixPath(firmware.application)
+        files = tuple(((within / name).as_posix(), data) for name, data in files)
+    return core.ControllerParty(runtime, party), files
 
 
 # ===== Signal layer =========================================================
@@ -1553,8 +1624,7 @@ def signal_layer(
     it is the built-in alone. A brake that cannot be carried (on a transmission's driven joint, whose one drive is
     the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
     ruling 29)."""
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     try:
         check_slow_path(
             slow_path,
@@ -1689,8 +1759,7 @@ def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
 def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     lines: list[str] = []
     for instance in build.wiring.instances:
         if instance.category not in STAGES or not registry.has_part(instance.part):

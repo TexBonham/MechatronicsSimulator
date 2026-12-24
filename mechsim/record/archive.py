@@ -82,6 +82,7 @@ _STATE_NAMES = "controller/state_names"
 _EVENTS = "events"
 _DESIGN_FILE = "inputs/design_file"
 _TEST_CASE_FILE = "inputs/test_case_file"
+_DESIGN_FOLDER = "inputs/design_folder"
 
 
 # An archive written before the attribute existed was a bridge run; archives of the retired bridge still read and
@@ -96,7 +97,9 @@ INTEGRATORS = ("backward_euler", "generalized_alpha")
 @dataclass(frozen=True)
 class RunIdentity:
     """What produced the run (REC-013, REC-014): design, test case, seed, mode, rates and git hashes. Hashes are
-    40-hex git hashes or `unset`; the design and test case file contents ride along for replay (REC-024)."""
+    40-hex git hashes or `unset`; the design and test case file contents ride along for replay (REC-024).
+    `design_folder` holds the design's own catalog and firmware files as the run used them (REC-030): each its path
+    below the design file's folder, with `/`, and its bytes, in name order; empty for a design without any."""
 
     design_name: str
     design_version: str
@@ -117,8 +120,10 @@ class RunIdentity:
     physics_integrator: str = "backward_euler"
     physics_rho_inf: float | None = None
     cpu_math_features: tuple[str, ...] | None = None
+    design_folder: tuple[tuple[str, bytes], ...] = ()
 
     def __post_init__(self) -> None:
+        _check_folder([name for name, _ in self.design_folder])
         for what, text in (("design name", self.design_name), ("test case id", self.test_case_id)):
             if text == "":
                 raise RecordError(f"{what} is empty")
@@ -153,6 +158,16 @@ class RunIdentity:
         check_rate(self.physics_rate, "physics rate")
         check_rate(self.control_rate, "control rate")
         check_text(self.tool_version, "tool version")
+
+
+def _check_folder(names: list[str]) -> None:
+    """Paths below a folder, each once and in order, so that writing them to another folder stays inside it."""
+    for name in names:
+        check_text(name, "design folder file")
+        if any(part in ("", ".", "..") for part in name.split("/")) or "\\" in name:
+            raise RecordError(f"design folder file {name!r} is not a path below the design's folder")
+    if names != sorted(set(names)):
+        raise RecordError("the design folder's files are not in name order, each once")
 
 
 @dataclass(frozen=True)
@@ -312,6 +327,8 @@ def write_archive(
         attrs["series"] = np.array(list(recording.series), dtype=h5py.string_dtype())
         _dataset(h5, _DESIGN_FILE, np.frombuffer(identity.design_file, dtype=np.uint8))
         _dataset(h5, _TEST_CASE_FILE, np.frombuffer(identity.test_case_file, dtype=np.uint8))
+        for name, content in identity.design_folder:
+            _dataset(h5, f"{_DESIGN_FOLDER}/{name}", np.frombuffer(content, dtype=np.uint8))
         for name, series in series_map.items():
             dataset = _dataset(h5, name, series.values)
             dataset.attrs["unit"] = series.unit
@@ -397,6 +414,7 @@ class RunArchive:
             physics_integrator=_text(attrs.get("physics_integrator", "backward_euler")),
             physics_rho_inf=_rho_inf(attrs.get("physics_rho_inf")),
             cpu_math_features=_cpu_math_features(attrs.get("cpu_math_features")),
+            design_folder=_design_folder(self._file),
         )
         self.end = RunEnd(_text(attrs["end_outcome"]), int(attrs["end_time"]), int(attrs["end_ticks"]), fault)
         self.base_rate = _fraction(attrs["base_rate"])
@@ -624,6 +642,21 @@ class RunArchive:
             drive_torques,
             payloads,
         )
+
+
+def _design_folder(h5: h5py.File) -> tuple[tuple[str, bytes], ...]:
+    """The files under `inputs/design_folder` (REC-030); none when the design has none of its own, or before it was
+    written."""
+    if _DESIGN_FOLDER not in h5:
+        return ()
+    found: dict[str, bytes] = {}
+
+    def visit(name: str, item: Any) -> None:
+        if isinstance(item, h5py.Dataset):
+            found[name] = item[...].tobytes()
+
+    h5[_DESIGN_FOLDER].visititems(visit)
+    return tuple(sorted(found.items()))
 
 
 def _rho_inf(value: object) -> float | None:

@@ -23,7 +23,10 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
   end_time, end_ticks, fault_party/time/cause on run_error, `series` (canonical names).
 - `time/tick`, `time/seconds`, `physics/...`, `signals/{pins,rails,actuator_efforts}/<name>` (group attr `names`),
   `controller/state` (index into `controller/state_names`), `events` (row, tick, seconds, source, kind, detail),
-  `inputs/design_file`, `inputs/test_case_file` (bytes).
+  `inputs/design_file`, `inputs/test_case_file` (bytes); `inputs/design_folder/<path>` (bytes; REC-030): the design's own
+  catalog and firmware files as they ran, only for a design with any; `RunIdentity.design_folder` = `((path, bytes), ...)` in
+  name order, `/` between, no path that leads out of a folder. From `RunReport.firmware_files` (`core_wiring.controller_party`,
+  taken with the build under its lock) and `design_catalog_files`, joined by the runner into `RunMetadata.design_folder`.
 - `coupling` group attrs `names`, `kinds` (name order); series `coupling/value/<name>` (float64, NaN for none and
   payload) and `coupling/digest/<name>` (S64, SHA-256 of a payload's canonical content, empty otherwise) (REC-028).
   Transmissions also record `shaft_load_torque`, `force`, `stretch`, `power_flow` (0 static, 1 forward, 2 backward).
@@ -62,12 +65,12 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 
 | Section | File | Line |
 |---|---|---|
-| Run records | archive.py | 95 |
-| Repository and tool identity | archive.py | 186 |
-| HDF5 helpers | archive.py | 208 |
-| Writer | archive.py | 262 |
-| Value conversions | archive.py | 335 |
-| Reader | archive.py | 363 |
+| Run records | archive.py | 96 |
+| Repository and tool identity | archive.py | 201 |
+| HDF5 helpers | archive.py | 223 |
+| Writer | archive.py | 277 |
+| Value conversions | archive.py | 352 |
+| Reader | archive.py | 380 |
 | Kinematics | reader.py | 44 |
 | Record view | reader.py | 184 |
 | Archive reader | reader.py | 353 |

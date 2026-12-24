@@ -27,6 +27,7 @@ from mechsim.facade.service import (
     FacadeError,
     FacadeServices,
     add_step_arguments,
+    catalog_errors_once,
     default_services,
 )
 
@@ -60,7 +61,7 @@ def _validate(paths: Sequence[Path], design: Path | None, facade: Facade, out: T
                 raise
             err.write(f"{error.message}\n")
             status = EXIT_ERROR
-    for result in results:
+    for result in catalog_errors_once(results, design):
         for file in result.files:
             if file.kind is None:
                 err.write("\n".join(file.errors) + "\n")

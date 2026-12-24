@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict
 from ruamel.yaml import YAML
 
 from mechsim.design.cad import MassCheckReport, MassPropertiesSI, StepImporter, StepImportResult, cross_check_mass
-from mechsim.design.schema import DesignError, MassProperties, load_design
+from mechsim.design.schema import DesignError, MassProperties, catalog_beside, load_design
 from mechsim.design.step import (
     DEFAULT_SEED,
     DEFAULT_THRESHOLD,
@@ -33,7 +33,7 @@ from mechsim.design.step import (
     step_importer,
 )
 from mechsim.design.step.obj import HULL_HEADER
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import Registry
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError
 from mechsim.textfiles import lf_text, write_fresh
@@ -87,10 +87,11 @@ def write_hulls(result: StepImportResult, directory: Path) -> list[Path]:
     return paths
 
 
-def declared_mass(design_path: Path, body: str) -> MassPropertiesSI:
-    """The declared mass properties of `body` in the design file at `design_path` (a URDF import's included)."""
+def declared_mass(design_path: Path, body: str, registry: Registry | None = None) -> MassPropertiesSI:
+    """The declared mass properties of `body` in the design file at `design_path` (a URDF import's included), which is
+    loaded against `registry`, default the shipped one."""
     try:
-        design = load_design(design_path)
+        design = load_design(design_path, registry)
     except DesignError as error:
         raise StepError(f"{design_path}: the declared design does not load: {error}") from error
     for item in design.bodies:
@@ -264,12 +265,13 @@ def _density(material: str, materials: MaterialSet | None) -> float:
     return float(record.density.typ)
 
 
-def _part(part: str | None, registry: Registry | None) -> tuple[str, str] | None:
+def _part(part: str | None, out: Path, registry: Registry | None) -> tuple[str, str] | None:
     if part is None:
         return None
-    chosen = registry
-    if chosen is None:
-        chosen = default_registry()
+    try:
+        chosen = catalog_beside(out, registry)
+    except DesignError as error:
+        raise StepError(str(error)) from error
     if not chosen.has_part(part):
         raise StepError(f"unknown catalog part {part!r} (DES-023)")
     return (chosen.part(part).type, part)
@@ -290,7 +292,9 @@ def import_step(
     materials: MaterialSet | None = None,
     importer: StepImporter | None = None,
 ) -> StepImportOutcome:
-    """Import `body` from the STEP file `step` into the folder `out`; nothing is written before the import succeeds."""
+    """Import `body` from the STEP file `step` into the folder `out`; nothing is written before the import succeeds. A
+    `part` is one of `registry` (default the shipped catalog) or of the catalog folder a `design.yaml` in `out` names
+    (DES-060)."""
     if _NAME.fullmatch(body) is None:
         raise StepError(
             f"body name {body!r} must be lower case letters, digits and underscores, starting with a letter"
@@ -298,7 +302,7 @@ def import_step(
     if process is not None and process not in PROCESSES:
         raise StepError(f"process {process!r} must be one of {', '.join(PROCESSES)}")
     density = _density(material, materials)
-    reference = _part(part, registry)
+    reference = _part(part, out, registry)
     chosen = importer
     if chosen is None:
         chosen = step_importer(seed, threshold)
