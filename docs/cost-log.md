@@ -6,3 +6,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-24 | Round 11 close merged, rulings recorded (landing 6), PR #13 merged, round 12 plan and briefs | inline | ~260K | `docs/briefs/round-12/` |
+| 2026-12-24 | M9-R2: a criterion on a rated load, the impact check's rise time | module-writer | 391K | 64 calls; f77f273 |
