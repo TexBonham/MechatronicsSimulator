@@ -144,33 +144,33 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | CAD mass cross-check | unit/test_design_schema.py | 2090 |
 | Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2172 |
 | Milestone 3 structural data (DES-033, DES-034, BLD-019, BLD-032, LIB-030) | unit/test_design_schema.py | 2309 |
-| Loading, design version, resolution | unit/test_runner.py | 99 |
-| Initial state and controller precondition | unit/test_runner.py | 162 |
-| Command timeline | unit/test_runner.py | 205 |
-| Fault timeline | unit/test_runner.py | 260 |
-| End conditions and run errors | unit/test_runner.py | 393 |
-| Configuration, seeds, mode, dry | unit/test_runner.py | 469 |
-| Suites and sweeps | unit/test_runner.py | 573 |
-| Suite files | unit/test_runner.py | 679 |
-| Fault routing through the driver | unit/test_runner.py | 788 |
-| Overrides and part substitution | unit/test_runner.py | 832 |
-| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1008 |
-| Statistics | unit/test_scoring.py | 83 |
-| Criteria | unit/test_scoring.py | 183 |
-| Cases and errored runs | unit/test_scoring.py | 605 |
-| Suites, report, baselines | unit/test_scoring.py | 641 |
+| Loading, design version, resolution | unit/test_runner.py | 100 |
+| Initial state and controller precondition | unit/test_runner.py | 163 |
+| Command timeline | unit/test_runner.py | 206 |
+| Fault timeline | unit/test_runner.py | 261 |
+| End conditions and run errors | unit/test_runner.py | 394 |
+| Configuration, seeds, mode, dry | unit/test_runner.py | 470 |
+| Suites and sweeps | unit/test_runner.py | 574 |
+| Suite files | unit/test_runner.py | 680 |
+| Fault routing through the driver | unit/test_runner.py | 789 |
+| Overrides and part substitution | unit/test_runner.py | 833 |
+| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1009 |
+| Statistics | unit/test_scoring.py | 84 |
+| Criteria | unit/test_scoring.py | 184 |
+| Cases and errored runs | unit/test_scoring.py | 606 |
+| Suites, report, baselines | unit/test_scoring.py | 642 |
 | Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 838 |
 | Shipped examples | unit/test_test_case_schema.py | 120 |
 | Header | unit/test_test_case_schema.py | 182 |
 | Open parameters | unit/test_test_case_schema.py | 332 |
 | Initial state | unit/test_test_case_schema.py | 393 |
-| Commands | unit/test_test_case_schema.py | 531 |
-| Faults | unit/test_test_case_schema.py | 603 |
-| End condition | unit/test_test_case_schema.py | 769 |
-| Criteria | unit/test_test_case_schema.py | 819 |
-| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1147 |
-| Suite file | unit/test_test_case_schema.py | 1269 |
-| Files | unit/test_test_case_schema.py | 1339 |
+| Commands | unit/test_test_case_schema.py | 570 |
+| Faults | unit/test_test_case_schema.py | 642 |
+| End condition | unit/test_test_case_schema.py | 808 |
+| Criteria | unit/test_test_case_schema.py | 858 |
+| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1186 |
+| Suite file | unit/test_test_case_schema.py | 1308 |
+| Files | unit/test_test_case_schema.py | 1378 |
 | Fixtures and helpers | unit/test_record.py | 57 |
 | Body, joint and contact channels | unit/test_record.py | 83 |
 | Named signal checks | unit/test_record.py | 145 |

@@ -94,12 +94,12 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Suites | runner.py | 1297 |
 | Quantities of any dimension | schema.py | 125 |
 | Header | schema.py | 211 |
-| Initial state | schema.py | 385 |
-| Commands and faults | schema.py | 466 |
-| End condition | schema.py | 637 |
-| Pass criteria | schema.py | 669 |
-| Sweeps and variations | schema.py | 954 |
-| Test case | schema.py | 1001 |
-| Cross-check against the design | schema.py | 1071 |
-| Suite file | schema.py | 1417 |
-| Files and schema | schema.py | 1493 |
+| Initial state | schema.py | 390 |
+| Commands and faults | schema.py | 471 |
+| End condition | schema.py | 642 |
+| Pass criteria | schema.py | 674 |
+| Sweeps and variations | schema.py | 959 |
+| Test case | schema.py | 1006 |
+| Cross-check against the design | schema.py | 1076 |
+| Suite file | schema.py | 1422 |
+| Files and schema | schema.py | 1498 |
