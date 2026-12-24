@@ -1,4 +1,4 @@
-# M8-R1 fix round (draft: the stage review's findings are added when it reports)
+# M8-R1 fix round
 
 On resume, same worktree and branch. From the audit (Sonnet, at 7ad834b), both read again in the code by the coordinator:
 
@@ -11,3 +11,31 @@ On resume, same worktree and branch. From the audit (Sonnet, at 7ad834b), both r
    sit at 1e-6 either side: one test that ties it, one at the edge.
 4. `run_inputs` reads the payload and the tools for every design with an `integrity.yaml`, listed `rating` or not, so an error there ends
    a run that never asked for the check. Read them only where the check is listed, or show that no design can meet the error otherwise.
+
+From the stage review (Fable, at 7ad834b: accept with fixes; its text is `/home/user/coord-tools/review-m8-r1.md`):
+
+5. A payload the run releases or picks up by a weld reads 3.07 % high at its first sample while it hangs at rest (2 kg reads 2.06146 kg;
+   4.9 kg on a 5 kg tool is flagged). Do not count a weld's samples within its settle time, 25 / w with w the weld's own angular
+   frequency (4 ms at 1 kHz, the figure the test already uses), after each hold begins and after the run's start for a weld held from t = 0.
+   The constant is named and tied to INT-039's cell; the row says it, and says what is lost: a real peak inside those few milliseconds.
+   Tests: a released payload at 98 % of the capacity with no `evaluate_from` gives no flag; the skip starts again at a second hold; a load
+   above the capacity after the settle time is still flagged. If the settle time leaves no sample, item 2's note applies.
+6. When the run reports an unresolved snatch on the rope that holds the payload (the engine's flag, omega_s h above 0.2, its first peak
+   about 15 % low), the row carries a label and the line a clause; the spec row says so. A rope that holds something else adds nothing.
+7. `score.py`, `range_line`: `max` over a list that starts with NaN returns NaN, so the line is missed. Any finite sample at or past the
+   limit gives the line, the peak over the finite ones; a test with NaN first, last and alone.
+8. The line for a motor turned past its last speed by its load while its driver is off says "the model loses the motor at any load": word it
+   so that it is right for a motor that is off too (the model gives no torque there).
+9. INT-039's row says what is not judged: a payload on a body fixed rigidly to the tool's body (one note names that body), a design whose
+   `integrity.yaml` does not list `rating`, and, with two tools, the one without the payload, which gets no line. No code for these; they
+   go to the owner at the gate. `docs/spec/int.md` only: `designs/GUIDE.md` belongs to the other two branches, the coordinator adds the
+   sentence at the landing.
+
+Not in this round: the review's F1 (15.2 kg on G7 and G9). The coordinator traced it (`/home/user/coord-tools/rope-trial/`): the engine
+records a joint's reaction with the rope's force at the step's start, not the force the step applied, so a segment that starts just short
+of its rest length and ends taut records a push that never acted. The motion is right. With the applied force recorded, G7's payload pulls
+72.58 N at most, 8.51 kg at the factor. Nothing in the check changes for it: no rule about slack ropes here.
+
+Rules as in the brief: stay in `/home/user/MechatronicsSimulator-09-s1` on `wip/11-r1`; spec edits in the same commit; INT-039 and SCO-033 stay
+marked proposed; filtered tests while iterating, one run of the changed files' tests with the invariant tier at the end (`-n 2`), the full
+tier is CI's. Commit as Tex Bonham, no trailers, push. Report: what changed per item, the numbers, what you could not do.
