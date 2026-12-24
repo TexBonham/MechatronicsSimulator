@@ -38,3 +38,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M8-C1: a design's own parts folder, and its files in the archive | module-writer | 263K | 83 calls; 59d1daa, 1296 added |
 | 2026-12-24 | Invariant audit of M8-C1 | invariant-auditor (Sonnet) | 114K | 16 calls; no major finding, four minor |
 | 2026-12-24 | Stage review of M8-C1 | Fable (general-purpose) | 246K | 34 calls; accept with fixes, no silent wrong catalog |
+| 2026-12-24 | M8-C1 fix round | module-writer (resumed) | 389K | 21 calls (whole transcript); 2a9b1fc, eight items, a run loads its own copy of the firmware |
