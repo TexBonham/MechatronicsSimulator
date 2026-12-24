@@ -49,6 +49,35 @@ holds the same tree as that main plus the briefs.
   by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
   landing 2; approved ("yes, start the engine fix after the merge"): dispatch it with C1 when
   landing 2 has merged. The trial changed no criterion's status in G5, G6, G7, G9, G12, G15, G16 (table in `m8-e1.md`).
+- Landing 2 merged 2026-12-24 as a9d4b6c (b9799bb, eleven jobs green on four workflows). Wave 3 dispatched on the owner's words of the day:
+  E1 (`wip/11-e1`, worktree `10-land`) and C1 (`wip/11-c1`, worktree `10-b1`). "Keep going until the gate, then report" (owner,
+  2026-12-24): P1 (`m8-p1.md`), its fix brief and the gate follow without a stop, unless something blocks or changes what is built.
+- C1 (`wip/11-c1`, 59d1daa; 263K, 83 calls): DES-060 `catalog`, REC-030, one place that resolves a design's catalog. Audit (Sonnet, 114K): no major finding. Review
+  (Fable, 246K): accept with fixes, no silent wrong catalog. Fix round 2a9b1fc (`m8-c1-fix.md`): a run loads its own copy of its firmware, since both runtimes
+  read their file again at every reset. Re-check: accept; its two low faults fixed on `wip/11-land3` (`10-b1`), which waits for E1.
+- E1 (`wip/11-e1`, ebfb417; 131K, 88 calls): the rope force in recorded reactions, no status changed in G5, G6, G7, G9, G12, G15, G16. Audit (Sonnet, 79K): three texts.
+  Review (Fable, 242K): accept with fixes, own oracle to round-off; beside it a rope that snaps on a tension no step applied (older, for the gate) and
+  G7's and G9's impact rows gone with the false peak. Fix round running (`m8-e1-fix.md`). The gantry's baseline regenerated whole on
+  `wip/11-land3` (`10-b1`): six values of G15, no status.
+  Fix round fd3a96e (299K, whole transcript): eight tests more, no arithmetic changed, the extra pass under 1 % of a step. Beside it a second older defect: a rope on a
+  turning body can end a run with "taut set did not settle" (for the gate, 10).
+- Landing 3 (`wip/11-land3`, af3a92b: C1, E1, the baseline, contract rows): four workflows and a narrow Fable review (`review-land3.md`) running. 054d759 failed two tests
+  of the `python` jobs: the baseline joined by hand was not wrapped as its writer wraps it (the coordinator's; written by the writer now, same content).
+  Review (Fable, 197K): accept; its four low items on `wip/11-land4` (`10-b1`).
+- P1 (243K, 27 calls; `m8-p1-report.md`): THE PROOF HOLDS. A belt-driven lift with its own motor, belt, gripper and firmware, from the guide alone, no shipped file touched; ten
+  stops, three of six mistakes told. Its fix brief in two halves side by side: P2 (`m8-p2.md`, messages and checks, `wip/11-p2`, `10-land`), P3 (`m8-p3.md`, the guide and ACC-055, `wip/11-p3`,
+  `09-h1`). Then one review and one audit of both, landing 4, the gate (`gate-*.md`, `review-round11-gate.md`).
+- Landing 3 MERGED 2026-12-24 (af3a92b, every job of the four workflows green).
+- P2 (415a213; 367K) and P3 (9c65b16; 349K) written and joined on `wip/11-land4` (`10-b1`, 36dcf77; four workflows running). Audit (Sonnet, 104K): no major finding. Review (Fable, 224K): accept
+  with fixes, three medium; fix round 3ddc40c (`m8-p2-fix.md`), re-checked: accept. Landing 4 = `wip/11-land4`, fbc3eee, four workflows running. Beside them the gate has begun on that
+  head: Opus audit (`gate-invariant-audit.md`), then the Fable gate review (`review-round11-gate.md`), the reference tier from CI's logs (`gate-reference-validator.md`).
+- The gate so far. Audit (Opus, 332K): no blocker, F1 (`validate` on emulated cases), F2 (the case file archived as it read after the run) and six texts. fbc3eee is RED: `python-long`, `test_acc_036` counted
+  runs from the resolved case, which 3ddc40c empties of sweeps (the product right, the test not; the fix round ran no long tier). Review (Fable, 212K, `/home/user/coord-tools/review-round11-gate.md`):
+  pass with owner confirmations once both are done. All repaired on `wip/11-land5` (`10-land`; re-checked by the gate reviewer: accept with one guard, added in its last commit; four workflows running). It holds landing 4: merge it, not
+  fbc3eee. Then the validator on its logs, the Haiku close sweep, `gate-decisions.md` (reworked) to the owner.
+- Landing 5 = `wip/11-land5`, 4333123 (landing 4 and the gate's repairs), every job of the four workflows green, MERGED 2026-12-24. Reference tier (Sonnet, 92K): no miss.
+- MILESTONE 8 GATE 2026-12-24: pass with owner confirmations. For the owner: `docs/briefs/round-11/gate-decisions.md`, eight decisions with recommendations, contracts, tolerances. The close is a candidate on
+  `wip/11-close` (tables, front page, Decisions row 60, contracts swept, cost log archived): merged, and the PR opened, only on the owner's word.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
