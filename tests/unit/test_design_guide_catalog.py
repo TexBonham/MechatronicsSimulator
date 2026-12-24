@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import re
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import cast, get_args
@@ -41,13 +42,13 @@ def folder(tmp_path: Path) -> Path:
 
 
 def _written(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> Path:
-    """A designs folder with the page's lever in it, these components of these types and parts."""
+    """A designs folder with the page's lever and its firmware in it, these components of these types and parts."""
     design = YAML(typ="safe").load((machine / DESIGN).read_text(encoding="utf-8"))
     for item in design["components"]:
         if item["name"] in kinds:
             item["type"], item["part"] = kinds[item["name"]]
     home = folder.parent / f"designs{len(kinds)}"
-    (home / "lever").mkdir(parents=True)
+    shutil.copytree(machine / "lever" / "firmware", home / "lever" / "firmware")
     with (home / "lever" / "design.yaml").open("w", encoding="utf-8") as handle:
         YAML(typ="safe").dump(design, handle)
     return home

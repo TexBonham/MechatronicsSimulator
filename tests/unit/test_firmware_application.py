@@ -789,6 +789,19 @@ def test_a_generated_header_is_compared_wherever_it_lies_in_the_folder(tmp_path:
     assert state(path) == "turning"
 
 
+@pytest.mark.req("DES-058", "DES-059")
+@pytest.mark.parametrize("name", ["channels.h", "pins.h"])
+def test_a_byte_order_mark_hides_no_stale_header_and_makes_a_fresh_one_no_other(tmp_path: Path, name: str) -> None:
+    path = lever(tmp_path)
+    held = path.parent / "firmware" / name
+    made = (path.parent / "firmware" / "channels.h").read_bytes()
+    held.write_bytes(b"\xef\xbb\xbf" + made)
+    assert problems(path) == []
+    for stale in (b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n", b"\n"):
+        held.write_bytes(stale + made.replace(b"PJ0", b"PJ2"))
+        assert len(problems(path)) == 1
+
+
 @pytest.mark.req("DES-059")
 def test_a_header_of_the_firmwares_own_is_not_compared(tmp_path: Path) -> None:
     path = lever(tmp_path)

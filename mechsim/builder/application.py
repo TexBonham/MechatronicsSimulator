@@ -4,6 +4,7 @@ its files, and the pin header the design makes for it (BLD-043, FAC-024). `mechs
 
 from __future__ import annotations
 
+import codecs
 import fnmatch
 import hashlib
 import os
@@ -104,9 +105,11 @@ def application_problems(design: Design, header: str | None) -> list[str]:
         problems.append(f"{where}: no C file (*.c) in {folder}: put the firmware's there")
     if header is not None:
         for name, held in sources.items():
-            if name != CHANNELS_HEADER and not held.startswith(HEADER_OPENS.encode()):
+            # An editor may put a byte order mark in front, which the compiler reads over.
+            text = held.removeprefix(codecs.BOM_UTF8)
+            if name != CHANNELS_HEADER and not text.lstrip().startswith(HEADER_OPENS.encode()):
                 continue
-            if not _same_text(held, header):
+            if not _same_text(text, header):
                 command = f"mechsim channels {_quoted(base / 'design.yaml')}"
                 if name != CHANNELS_HEADER:
                     command += f" --out {_quoted(folder / name)}"
