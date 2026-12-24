@@ -44,3 +44,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M8-E1: the rope force in recorded reactions | module-writer | 131K | 88 calls; ebfb417, six oracles, seven gantry cases |
 | 2026-12-24 | Stage review of M8-E1 | Fable (general-purpose) | 242K | 43 calls; accept with fixes; own oracle to round-off; a false rope snap found beside it |
 | 2026-12-24 | M8-E1 fix round | module-writer (resumed) | 299K | 43 calls (whole transcript); fd3a96e, eight tests, cost under 1 % |
+| 2026-12-24 | M8-P1: a machine by someone with only the guide | general-purpose (Opus) | 243K | 27 calls; `/home/user/my-slide/`, the lift passes, ten stops, `m8-p1-report.md` |
