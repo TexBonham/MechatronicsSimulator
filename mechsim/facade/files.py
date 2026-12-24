@@ -37,7 +37,14 @@ from mechsim.physics.neutral import from_yaml
 from mechsim.schema_base import format_errors
 from mechsim.testing.baseline import validate_baseline_file
 from mechsim.testing.runner import Prepared, RunnerError, Services, prepare
-from mechsim.testing.schema import ROOT, CaseError, load_test_case, validate_suite_file, validate_test_case_file
+from mechsim.testing.schema import (
+    DESIGN_REFUSED,
+    ROOT,
+    CaseError,
+    load_test_case,
+    validate_suite_file,
+    validate_test_case_file,
+)
 
 MATERIALS_DIR = (ROOT / "mechsim" / "materials" / "data").resolve()
 WRITABLE_KINDS = ("design", "case")
@@ -190,14 +197,52 @@ def base_registry(runner: Services | None) -> Registry:
     return runner.registry
 
 
+# What `validate` found in a file: its path, its kind and its errors.
+type Entry = tuple[Path, str | None, list[str]]
+
+AS_SAID = "does not load, as said of the file itself"
+
 # The words before a catalog error in the entry of a design, of its integrity file and of its cases.
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
-def told_once(entries: Sequence[tuple[Path, str | None, list[str]]], folders: Sequence[Path] = ()) -> list[list[str]]:
-    """The errors of each entry (path, kind, errors) of one command, each line that a refused catalog file's own entry
-    has cut to one that names the file (DES-060); a line that entry does not have stays. The files are told by the
-    paths the entries and `folders`, those of designs named beside them, may spell them with."""
+def _designs_told_once(
+    entries: Sequence[tuple[Path, str | None, list[str]]],
+) -> list[tuple[Path, str | None, list[str]]]:
+    """The entries, a case's error that its design does not load cut to one that names the design's file, when that
+    file's own entry has it (FAC-010). An entry that could not tell the file for a design has it only when its lines
+    are the same."""
+    refused = {
+        path.parent.resolve() / path.name: (path, kind, errors)
+        for path, kind, errors in entries
+        if kind in ("design", None) and len(errors) > 0
+    }
+    out: list[Entry] = []
+    for path, kind, errors in entries:
+        told: list[str] = []
+        for error in errors:
+            head, said = f"{path}: {DESIGN_REFUSED}", ""
+            if kind == "case" and error.startswith(head):
+                said = error.removeprefix(head)
+            named = Path(said.partition(f"{DESIGN_FILE}: ")[0] + DESIGN_FILE)
+            design = refused.get(named.parent.resolve() / named.name)
+            if said != "" and design is not None:
+                shown, design_kind, own = design
+                lines = {line.removeprefix(f"{shown}: ") for text in own for line in text.splitlines()}
+                same = lines.issuperset(line.removeprefix(f"{named}: ") for line in said.splitlines())
+                if design_kind == "design" or same:
+                    error = f"{path}: design: {shown} {AS_SAID}"
+            told.append(error)
+        out.append((path, kind, told))
+    return out
+
+
+def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
+    """The errors of each entry (path, kind, errors) of one command: what is wrong with a design that does not load is
+    told of its file and not again of its cases, and each line that a refused catalog file's own entry has is cut to
+    one that names the file (DES-060); a line that entry does not have stays. The catalog files are told by the paths
+    the entries and `folders`, those of designs named beside them, may spell them with."""
+    entries = _designs_told_once(entries)
     refused = [(path, errors) for path, kind, errors in entries if kind in ("catalog", None) and len(errors) > 0]
     spelled: dict[str, Path] = {}
     shown: dict[Path, str] = {}
@@ -247,7 +292,7 @@ def _cut(
             if len(there) > 0:
                 going_on = set().union(*(said[place] for place in there))
                 files = ", ".join(shown[place] for place in there)
-                line = f"{head}{files} does not load, as said of the file itself"
+                line = f"{head}{files} {AS_SAID}"
                 if line not in cut:
                     cut.append(line)
                     lines.append(line)

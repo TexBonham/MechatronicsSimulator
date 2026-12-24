@@ -1472,6 +1472,10 @@ def suite_schema_text() -> str:
 # ===== Files and schema ================================================
 
 
+# What a case says of a design that does not load, before that design's own error.
+DESIGN_REFUSED = "design: the design does not load: "
+
+
 def _parse(path: Path) -> tuple[Case | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
@@ -1503,7 +1507,7 @@ def _load(path: Path, designs_root: Path, registry: Registry | None) -> tuple[Ca
         try:
             design = load_design(design_path, registry)
         except DesignError as error:
-            messages.append(f"design: the design does not load: {error}")
+            messages.append(f"{DESIGN_REFUSED}{error}")
         else:
             messages.extend(cross_check(case, design))
     if len(messages) > 0:

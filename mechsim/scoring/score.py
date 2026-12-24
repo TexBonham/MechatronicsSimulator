@@ -1231,7 +1231,9 @@ def _case_markdown(case: CaseScore) -> list[str]:
         if result.worst_time is not None:
             worst = f"{result.worst_time:.12g} s"
         note = ""
-        if result.note is not None:
+        if not case.ran:
+            note = "not run"
+        elif result.note is not None:
             note = result.note
         cells = [result.name, result.status, measured, result.limit, worst, note]
         lines.append("| " + " | ".join(_cell_text(cell) for cell in cells) + " |")
@@ -1280,6 +1282,9 @@ def _case_lines(case: CaseScore) -> list[str]:
     for line in case.crossings:
         lines.append(f"  integrity crossing: {line}")
     for result in case.criteria:
+        if not case.ran:
+            lines.append(f"  {result.status:<5} {result.name}: not run")
+            continue
         measured = result.measured_text()
         if measured is None:
             measured = "n/a"

@@ -80,6 +80,7 @@ from mechsim.testing.driver import (
 from mechsim.testing.schema import (
     ADAPTER_SETTING,
     DEFAULT_PHYSICS_ADAPTER,
+    DESIGN_REFUSED,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
     SLOW_PATH_SETTING,
@@ -406,7 +407,7 @@ def prepare(
     try:
         design_written = _validate_design(raw_design, design_path, registry)
     except RunnerError as error:
-        raise RunnerError(f"{case_path}: design: the design does not load: {error}") from error
+        raise RunnerError(f"{case_path}: {DESIGN_REFUSED}{error}") from error
     catalog = design_written._loaded_catalog
     registry = design_registry(design_written)
     if written.design.version != design_written.version:

@@ -17,6 +17,7 @@ from mechsim.scoring.score import (
     regression_diff,
     report_markdown,
     report_text,
+    run_failed,
     score_run,
     suite_baseline,
 )
@@ -785,6 +786,27 @@ def test_the_shareable_report_is_a_self_contained_markdown_document() -> None:
         "### Unchanged (0)\n\nNone.\n\n### Missing (0)\n\nNone.\n\n### Added (0)\n\nNone.\n"
     )
     assert report_markdown(suite, None).endswith("## Regression diff\n\nNo baseline diff for this run.\n")
+
+
+@pytest.mark.req("SCO-008", "SCO-012")
+def test_the_report_of_a_case_that_did_not_run_gives_the_cause_once() -> None:
+    """Also of a run that failed once started. The scored criteria keep the cause: only the printed lines drop it."""
+    limits = [value("final", "at_most", "1 V", name="a"), value("maximum", "at_most", "2 V", name="b_long_one")]
+    case = case_with(*limits, id="X6")
+    cause = "x.yaml: design: no\ny.yaml: neither"
+    for score, said in (
+        (not_run(case, "X6", case.design, 0, cause), cause),
+        (run_failed(case, cause), f"run error: {cause}"),
+    ):
+        text = report_text(_suite(score))
+        assert text.count(cause) == 1
+        assert f"\n  error: {said}\n  error a: not run\n  error b_long_one: not run\n" in text
+        assert [item.note for item in score.criteria] == [said, said]
+        document = report_markdown(_suite(score), None)
+        assert document.count("neither") == 1
+        assert "| a | error | n/a | final at_most 1 V |  | not run |\n" in document
+    ended = score_run(case, recording_from([0.0], {}), RunReport("run_error", 0, Fraction(1000), cause), run=IDENTITY)
+    assert "error a: measured n/a; limit final at_most 1 V (run error: x.yaml" in report_text(_suite(ended))
 
 
 @pytest.mark.req("SCO-012")
