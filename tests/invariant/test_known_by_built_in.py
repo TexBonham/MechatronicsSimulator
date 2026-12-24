@@ -1,6 +1,7 @@
 """LIB-008: no code of `mechsim/` asks a component type its name. A user's type runs on a shipped model by the C++
-built-in its catalog entry declares (`core_type`, `plugin.cpp`) or by its category, so a comparison with a shipped
-type's name, or a table looked up by one, leaves the user's type out, often without a word. The code is parsed: a name
+built-in its catalog entry declares (`core_type`, `plugin.cpp`), by its category, or by the transmission form, the
+`senses` and the `acts_on` it declares, so a comparison with a shipped type's name, or a table looked up by one, leaves
+the user's type out, often without a word. The code is parsed: a name
 in a message, a docstring or an annotation is no finding."""
 
 from __future__ import annotations
@@ -18,25 +19,22 @@ from mechsim.testing.schema import ROOT
 
 PACKAGE = ROOT / "mechsim"
 WIRING, CHECKS = "testing/core_wiring.py", "builder/preflight.py"
+DESIGN, PHYSICS = "design/schema.py", "builder/physics.py"
 # What answers which built-in a type is: `core_type(instance)`, the fields it and a catalog entry read it from, and the
-# `built_in(name)` of `validate`'s checks, which gives the declared one (`builder/preflight.py`).
-LOOKUPS = ("core_type", "cpp", "built_in")
+# `built_in(name)` of `validate`'s checks, which gives the declared one (`builder/preflight.py`); and which transmission
+# form it is, `transmission` of its catalog entry.
+LOOKUPS = ("core_type", "cpp", "built_in", "transmission")
 
-# Where a type's name is still compared, by module and function, and why. All of it is brief M8-U2's: the design's
-# `senses` and `acts_on` tables and the transmissions' three neutral forms.
-DESIGN = "the design's `senses` and `acts_on` are given by the type's name until its catalog entry says them"
-FORM = "the neutral model's transmission form, not a component type, until a type's catalog entry names its form"
-TRANSMISSION = "a transmission is built by its type's name until its catalog entry names its neutral form"
+# Where a transmission of the neutral model is asked its form, by module and function, and why. The model holds the form
+# its type declares under `type`, in the three words the shipped types carry as names; no component type is asked there.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("builder/physics.py", "_damped"): FORM,
-    ("builder/physics.py", "_scan_pending"): TRANSMISSION,
-    ("builder/physics.py", "_transmission"): TRANSMISSION,
-    ("builder/physics.py", "build_physics"): TRANSMISSION,
-    ("design/schema.py", "_check_acts_on"): DESIGN,
-    ("design/schema.py", "_check_senses"): DESIGN,
-    ("physics/neutral.py", "_transmission_problems"): FORM,
-    ("testing/core_wiring.py", "brake_parameters"): FORM,
-    ("testing/core_wiring.py", "driven_per_shaft_radian"): FORM,
+    ("builder/physics.py", "_damped"): "the entry the builder wrote: a gear pair's damper turns, the others' slides",
+    ("physics/neutral.py", "_transmission_problems"): "the model's own check: a form drives one type of joint",
+    ("testing/core_wiring.py", "brake_parameters"): "a brake's inertia through a gear pair is the driven subtree's",
+    (
+        "testing/core_wiring.py",
+        "driven_per_shaft_radian",
+    ): "each form states its travel per radian in its own field",
 }
 
 
@@ -245,7 +243,7 @@ def package_findings() -> set[tuple[str, str]]:
 
 
 @pytest.mark.req("LIB-008")
-def test_a_types_name_is_compared_nowhere_but_where_brief_m8_u2_takes_it_out() -> None:
+def test_a_types_name_is_compared_nowhere_and_a_neutral_form_only_where_allowed() -> None:
     assert package_findings() == set(ALLOWED)
 
 
@@ -282,6 +280,10 @@ def test_a_types_name_is_compared_nowhere_but_where_brief_m8_u2_takes_it_out() -
         ('return TABLE.get(item.type or "")', True),
         ("return TABLE.get(core_type(item) or item.type)", True),
         ("return [item for item in view.of(STEPPER) if item.type == STEPPER]", True),
+        ('return item.type == "gear_pair"', True),
+        ("return FORMS[item.type]", True),
+        ('return kind.transmission == "gear_pair"', False),
+        ("return FORMS[kind.transmission]", False),
         ("return view.built_in(item) == STEPPER", False),
         ('return TABLE.get(view.built_in(item) or "")', False),
         ("found = view.of(STEPPER)\n    return found[item.index]", False),
@@ -301,13 +303,14 @@ def test_a_types_name_is_compared_nowhere_but_where_brief_m8_u2_takes_it_out() -
     ],
 )
 def test_the_finder_sees_a_comparison_in_each_form_and_no_message(body: str, caught: bool) -> None:
-    """Forms it does not find: `item.type.startswith("brake")`, an intersection of two sets, `getattr` by a name built
-    of the type's, a helper that is given the component and the name and compares inside, and the names that are
-    categories as well (`type_names`)."""
+    """Forms it does not find: `item.type.startswith("brake")`, and so `endswith`, `split` and `removeprefix`, an
+    intersection of two sets, `getattr` by a name built of the type's, a helper that is given the component and the name
+    and compares inside, and the names that are categories as well (`type_names`)."""
     header = """STEPPER = "stepper_behavioral"
 TABLE = {STEPPER: 1, "brake": 2}
 RAILS = {name: port for name, port in TABLE.items()}
 KINDS = frozenset(name for name in TABLE)
+FORMS = {"gear_pair": 1, "lead_screw": 2}
 """
     tree = ast.parse(f"{header}\n\ndef asks(item):\n    {body}\n")
     found = named_comparisons(tree, module_constants({"module": tree}), type_names())
@@ -328,11 +331,17 @@ KINDS = frozenset(name for name in TABLE)
         (WIRING, "signal_layer", "BUILT_IN_STAGES.get(core_type(instance), ", "BUILT_IN_STAGES.get(instance.type, "),
         (CHECKS, "_unfed", "if view.built_in(name) == AMPLIFIER:", "if view.kinds[name].name == AMPLIFIER:"),
         (CHECKS, "_View.label", 'WORDS.get(self.built_in(name) or "", ', 'WORDS.get(self.kinds[name].name or "", '),
+        (CHECKS, "_View.label", "FORM_WORDS[transmission]", "FORM_WORDS[self.kinds[name].name]"),
+        (CHECKS, "_View.pins", "BUILT_INS.get(self.built_in(name) ", "BUILT_INS.get(self.kinds[name].name "),
+        (DESIGN, "_check_acts_on", "if kind.acts_on is None:", 'if component.type != "brake":'),
+        (DESIGN, "_check_senses", "targets = declared.targets", 'targets = {"load_cell": ["joint"]}[component.type]'),
+        (PHYSICS, "_transmission", 'if kind.transmission == "gear_pair":', 'if component.type == "gear_pair":'),
     ],
 )
 def test_the_finder_sees_a_name_put_back_in_a_modules_own_text(module: str, scope: str, now: str, before: str) -> None:
     """Of the signal layer the lines brief M8-U1 took out (its rail table is a comprehension over the registry's table
-    of built-ins); of `validate`'s checks two questions put to the type's name in place of its built-in."""
+    of built-ins); of `validate`'s checks, the design's and the builder's, a question put to the type's name in place of
+    what its catalog entry declares."""
     text = (PACKAGE / module).read_text(encoding="utf-8")
     assert text.count(now) == 1
     constants = module_constants(package_trees())

@@ -1,5 +1,6 @@
 """The command-line client (ADR 0006 first client, ADR 0012 L9): validate, run, suite, replay, import-urdf,
-import-step and fea-import, every one through the facade and nothing else (TST-034, FAC-001). Headless (TST-035).
+import-step, fea-import and channels, every one through the facade and nothing else (TST-034, FAC-001). Headless
+(TST-035).
 `serve` runs the facade service and the browser client (VIE-012).
 
 Exit status: 0 passed (or every file valid), 1 failed (a criterion failed, or a file is invalid), 2 error (a run error
@@ -173,6 +174,14 @@ def _fea_import(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> i
     return EXIT_PASS
 
 
+def _channels(arguments: argparse.Namespace, facade: Facade, out: TextIO) -> int:
+    """FAC-024: says what was written, and whether that changed the file."""
+    result = facade.write_channels(arguments.design, arguments.out)
+    said = {"new": "written, a new file", "changed": "written, changed", "unchanged": "up to date, not written"}
+    out.write(f"{result.path}: {said[result.status]}\n")
+    return EXIT_PASS
+
+
 def _files_facade(arguments: argparse.Namespace, services: CliServices | None) -> Facade:
     """The imports' paths are confined to `--files-root`, the current folder unless given (FAC-021, FAC-022)."""
     chosen = services or default_services()
@@ -263,6 +272,16 @@ def build_parser() -> argparse.ArgumentParser:
     fea.add_argument("result", type=Path, help="an FEA result file (schemas/fea_result.json)")
     fea.add_argument("--design", type=Path, required=True, help="the design file to calibrate")
     fea.add_argument("--files-root", type=Path, default=None, help=FILES_ROOT_HELP)
+    channels = commands.add_parser(
+        "channels", help="write a design's channels.h, the pin numbers its firmware includes (FAC-024)"
+    )
+    channels.add_argument("design", type=Path, help="the design file, <designs>/<name>/design.yaml")
+    channels.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="the file to write (default: channels.h in the design's firmware.application)",
+    )
     served = commands.add_parser("serve", help="serve the facade and the browser client on 127.0.0.1")
     served.add_argument("--files-root", type=Path, default=None, help="root that request paths are relative to")
     served.add_argument("--runs", type=Path, default=Path("runs"), help="archive folder for runs (default ./runs)")
@@ -303,6 +322,7 @@ def main(
         "import-urdf": lambda: _import_urdf(arguments, facade, stdout),
         "import-step": lambda: _import_step(arguments, facade, stdout),
         "fea-import": lambda: _fea_import(arguments, facade, stdout),
+        "channels": lambda: _channels(arguments, facade, stdout),
     }
     try:
         return handlers[arguments.command]()

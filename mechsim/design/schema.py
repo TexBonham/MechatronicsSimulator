@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
@@ -1115,24 +1116,8 @@ class Senses(_Strict):
     reversed: bool | None = None
 
 
-SENSES_FIELDS: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-    "incremental_encoder": ("reversed",),
-    "linear_encoder": ("reversed",),
-}
-SENSES_REQUIRED: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-}
 # The joint type a switch position's dimension belongs to (DES-043, round 8 ruling 1).
 SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": ANGLE}
-SENSES_TARGETS: dict[str, tuple[str, ...]] = {
-    "load_cell": ("joint", "payload", "joint_reaction"),
-    "serial_imu": ("body",),
-}
-SENSES_DEFAULT_TARGETS: tuple[str, ...] = ("joint",)
-ACTS_ON_TYPES: tuple[str, ...] = ("brake",)
 
 
 class ActsOn(_Strict):
@@ -1357,9 +1342,15 @@ EventCodes = Annotated[dict[str, EventCode], BeforeValidator(_code_keys)]
 
 class Firmware(_Strict):
     """`state_codes` and `fault_codes` name the firmware's reported `state_code` and `fault_code` values (DES-045);
-    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040)."""
+    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040). With `application`, a folder
+    of C sources beside the design file, the tree at `path` builds that folder instead (DES-059, FW-072)."""
 
     path: RepoPath
+    application: RepoPath | None = Field(
+        default=None,
+        description="folder with the firmware's C sources, relative to the design file's folder; absent: the "
+        "application of the firmware tree that has the design's name",
+    )
     chip: OpenName
     tick_rate: Frequency
     state_codes: CodeNames = Field(default_factory=dict, description="state_code value (0..255) to state name")
@@ -1370,6 +1361,15 @@ class Firmware(_Strict):
             "event_log code (0..255) to the event's name and its argument kind (axis, fault, state, number, none)"
         ),
     )
+
+    @field_validator("application")
+    @classmethod
+    def _own_folder(cls, value: str | None) -> str | None:
+        if value is not None and set(value.split("/")) == {"."}:
+            raise ValueError(
+                f"path {value!r} is the design file's own folder: name one in it that holds the firmware alone"
+            )
+        return value
 
     @model_validator(mode="after")
     def _positive(self) -> Firmware:
@@ -1388,6 +1388,19 @@ class Firmware(_Strict):
         if len(errors) > 0:
             raise ValueError("; ".join(errors))
         return self
+
+    def resolved(self, base: Path) -> Path:
+        """`application` in `base`, the design file's folder, with every link followed; for a design that names one."""
+        return Path(os.path.realpath(base / str(self.application)))
+
+    def outside(self, base: Path) -> str | None:
+        """Why `application` is refused in `base`: a link leads out of that folder (DES-059). None when none does."""
+        if self.application is None or self.resolved(base).is_relative_to(os.path.realpath(base)):
+            return None
+        return (
+            f"firmware.application: {self.application!r} leads out of the design's folder, to {self.resolved(base)}: "
+            "put the firmware's files in the folder itself"
+        )
 
     def state_name(self, code: int) -> str | None:
         return self.state_codes.get(str(code))
@@ -2022,7 +2035,7 @@ def _check_component(
             errors.append(f"{where}.joint: unknown joint {binding.joint!r}")
     joint_types = {joint.name: joint.type for joint in design.joints}
     _check_senses(path, component, kind, joint_types, bodies, errors)
-    _check_acts_on(path, component, joints, errors)
+    _check_acts_on(path, component, kind, registry, joints, errors)
     pins = {pin.name: pin for pin in kind.electrical.pins}
     used_pins: set[str] = set()
     for signal_index, signal in enumerate(component.signals):
@@ -2058,7 +2071,8 @@ def _check_senses(
         if senses is not None:
             errors.append(f"{path}.senses: only sensor instances carry senses; {component.type!r} is a {category}")
         return
-    targets = SENSES_TARGETS.get(component.type, SENSES_DEFAULT_TARGETS)
+    declared = kind.sensing()
+    targets = declared.targets
     if senses is None:
         errors.append(
             f"{path}.senses: sensor instance {component.name!r} must name the {' or '.join(targets)} it senses"
@@ -2076,12 +2090,12 @@ def _check_senses(
         errors.append(f"{path}.senses.joint: unknown joint {senses.joint!r}")
     if isinstance(senses.body, str) and senses.body not in bodies:
         errors.append(f"{path}.senses.body: unknown body {senses.body!r}")
-    allowed = SENSES_FIELDS.get(component.type, ())
+    allowed = declared.fields()
     for field in ("position", "actuate_above", "reversed"):
         value = getattr(senses, field)
         if value is not None and field not in allowed:
             errors.append(f"{path}.senses.{field}: type {component.type!r} takes no {field}")
-    for field in SENSES_REQUIRED.get(component.type, ()):
+    for field in declared.required:
         if getattr(senses, field) is None:
             errors.append(f"{path}.senses.{field}: required for type {component.type!r}")
     if "position" in allowed and isinstance(senses.joint, str) and senses.joint in joints:
@@ -2124,11 +2138,19 @@ def _check_switch_dimension(
         )
 
 
-def _check_acts_on(path: str, component: ComponentInstance, joints: set[str], errors: list[str]) -> None:
+def _check_acts_on(
+    path: str,
+    component: ComponentInstance,
+    kind: ComponentType,
+    registry: Registry,
+    joints: set[str],
+    errors: list[str],
+) -> None:
     acts_on = component.acts_on
-    if component.type not in ACTS_ON_TYPES:
+    if kind.acts_on is None:
         if acts_on is not None:
-            errors.append(f"{path}.acts_on: only {', '.join(ACTS_ON_TYPES)} instances act on a joint")
+            acting = [name for name in registry.type_names() if registry.component_type(name).acts_on is not None]
+            errors.append(f"{path}.acts_on: only {', '.join(acting)} instances act on a joint")
         return
     if acts_on is None:
         errors.append(f"{path}.acts_on: {component.type} instance {component.name!r} must name the joint it acts on")
@@ -2520,11 +2542,16 @@ def blob_hash(path: Path) -> str:
 
 
 def check_files(design: Design, base: Path) -> list[str]:
-    """Every CAD file the design references must exist relative to the design file's folder (DES-027)."""
+    """Every CAD file the design references must exist relative to the design file's folder (DES-027), and the folder of
+    its firmware lie in it (DES-059); what that folder holds is asked by a run and by `validate` (DES-058)."""
     errors: list[str] = []
     for index, body in enumerate(design.bodies):
         if isinstance(body.geometry, StepGeometry) and not (base / body.geometry.file).is_file():
             errors.append(f"bodies[{index}].geometry.file: missing CAD file {body.geometry.file!r}")
+    if design.firmware is not None:
+        outside = design.firmware.outside(base)
+        if outside is not None:
+            errors.append(outside)
     return errors
 
 

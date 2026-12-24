@@ -25,6 +25,12 @@ HOLD = 0.4
 CURVE = ((0.0, 0.40), (10.0, 0.30), (20.0, 0.10))
 TIMES = [0.0, 1.0, 2.0, 3.0]
 MOTOR = StepperDrive("m", "small_part", "spin", STEP, HOLD, CURVE, "drv", 4, "belt")
+# MOTOR's 4 microsteps are coarser than its model holds for, which every score of it says (SCO-033).
+COARSE = (
+    "motor 'm' (part small_part) left the range its model holds in (SCO-033, LIB-022): it is driven at 4 microsteps, "
+    "coarser than 16, where its torque at low speed reads up to a fifth too low, and at full step it cannot run at all"
+    ". Steps it lost and torque it lacked in this run may not be so on the machine"
+)
 
 
 @dataclass
@@ -261,6 +267,7 @@ def test_the_stepper_quantities_judge_the_span_from_the_rest_before_the_evaluati
             f"motor 'm' (part small_part): before the rest at 2 s (evaluation start {start_text} s), missed steps 0 "
             "(first beyond half a step at 1 s), least torque margin 0.05 N m at 1 s; the sizing criteria judge from "
             "that rest (SCO-031, SCO-032, rulings 91, 93)",
+            COARSE,
         )
 
 
@@ -273,7 +280,7 @@ def test_a_start_inside_a_move_judges_the_move_whole_from_the_rest_before_it() -
     assert score.criteria[0].measured == pytest.approx(1.0, abs=1e-12)
     assert score.criteria[1].measured == pytest.approx(0.05, abs=1e-12)
     assert score.criteria[1].worst_time == 1.0
-    assert score.notes == ()
+    assert score.notes == (COARSE,)
 
 
 @pytest.mark.req("SCO-031")
@@ -293,25 +300,25 @@ def test_rest_needs_an_idle_step_pin_a_slow_shaft_and_a_final_rest() -> None:
         assert result.status == "error"
         assert result.note is not None
         assert "no rest sample at or before the evaluation start 0.5 s" in result.note
-    assert early.notes == ()
+    assert early.notes == (COARSE,)
 
 
 @pytest.mark.req("SCO-031")
 @pytest.mark.req("SCO-032")
 def test_no_before_line_without_a_start_an_evaluable_motor_or_a_run() -> None:
     zero = score_run(_windowed_case("0 s"), _windowed_recording(), ENDED, stepper_drives=(MOTOR,))
-    assert zero.notes == ()
+    assert zero.notes == (COARSE,)
     assert zero.criteria[0].measured == pytest.approx(1.0, abs=1e-12)
     undescribed = score_run(_windowed_case("2 s"), _windowed_recording(), ENDED)
     assert undescribed.notes == ()
     assert undescribed.criteria[0].status == "error"
     plain = _recording([0.0] * 4, [1.0] * 4, [0.0] * 4, [0.0] * 4, (0.0,) * 4)
     no_load = score_run(_windowed_case("2 s"), plain, ENDED, stepper_drives=(MOTOR,))
-    assert no_load.notes == ()
+    assert no_load.notes == (COARSE,)
     assert no_load.criteria[1].status == "error"
     failed = RunReport("run_error", 2, Fraction(1), "boom")
     errored = score_run(_windowed_case("2 s"), _windowed_recording(), failed, stepper_drives=(MOTOR,))
-    assert errored.notes == ()
+    assert errored.notes == (COARSE,)
 
 
 @pytest.mark.req("SCO-031")
@@ -371,7 +378,7 @@ def test_a_start_before_the_first_sample_takes_the_first_sample_when_it_rests() 
         assert (missed.worst_time, missed.status) == (3.5, "fail")
         assert margin.measured == pytest.approx(0.05, abs=1e-12)
         assert (margin.worst_time, margin.status) == (1.5, "pass")
-        assert score.notes == ()
+        assert score.notes == (COARSE,)
 
 
 @pytest.mark.req("SCO-031")
@@ -385,7 +392,7 @@ def test_a_start_before_a_moving_first_sample_stays_unevaluable() -> None:
             assert result.status == "error"
             assert result.note is not None
             assert result.note.endswith(f": no rest sample at or before the evaluation start {start} s")
-        assert score.notes == ()
+        assert score.notes == (COARSE,)
 
 
 @pytest.mark.req("SCO-031")
@@ -396,7 +403,7 @@ def test_a_start_exactly_at_the_first_sample_reads_that_sample() -> None:
     resting = score_run(_windowed_case("0.5 s"), _shifted_recording(), ENDED, stepper_drives=(MOTOR,))
     assert resting.criteria[0].measured == pytest.approx(1.0, abs=1e-12)
     assert resting.criteria[1].measured == pytest.approx(0.05, abs=1e-12)
-    assert resting.notes == ()
+    assert resting.notes == (COARSE,)
     moving = score_run(_windowed_case("0.5 s"), _shifted_recording(first_speed=5.0), ENDED, stepper_drives=(MOTOR,))
     for result in moving.criteria:
         assert result.status == "error"
@@ -434,6 +441,7 @@ def test_a_start_after_the_last_sample_takes_the_last_rest_unchanged() -> None:
         "motor 'm' (part small_part): before the rest at 3 s (evaluation start 5 s), missed steps 1 "
         "(first beyond half a step at 1 s), least torque margin 0.05 N m at 1 s; the sizing criteria judge from "
         "that rest (SCO-031, SCO-032, rulings 91, 93)",
+        COARSE,
     )
 
 
@@ -456,7 +464,7 @@ def test_an_empty_record_is_unevaluable_naming_it() -> None:
             "missed_steps:m: the record holds no samples",
             "torque_margin:m: the record holds no samples",
         ]
-        assert score.notes == ()
+        assert score.notes == (COARSE,)
 
 
 def _single(speed: float) -> _WithColumns:

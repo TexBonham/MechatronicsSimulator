@@ -754,7 +754,8 @@ void bind_cosim(py::module_& m) {
         .def_readwrite("work_dir", &controller::HostBuildRequest::work_dir)
         .def_readwrite("tick_hz", &controller::HostBuildRequest::tick_hz)
         .def_readwrite("app_target", &controller::HostBuildRequest::app_target)
-        .def_readwrite("cmake_command", &controller::HostBuildRequest::cmake_command);
+        .def_readwrite("cmake_command", &controller::HostBuildRequest::cmake_command)
+        .def_readwrite("application", &controller::HostBuildRequest::application);
     py::class_<controller::HostBuildResult>(m, "HostBuildResult")
         .def_readonly("library", &controller::HostBuildResult::library)
         .def_readonly("log", &controller::HostBuildResult::log);

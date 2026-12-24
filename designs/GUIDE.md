@@ -1,14 +1,15 @@
 # From an empty folder to a scored run
 
-One motor turns one lever by a quarter turn. You write four files and one line, all below in full; they run as they stand,
-and `tests/unit/test_design_guide.py` runs them on every change. Set the repository up first (`README.md`); commands are given from its folder.
+One motor turns one lever by a quarter turn. You write three files, all below in full; they run as they stand, and
+`tests/unit/test_design_guide.py` runs them on every change. A machine is one folder with the design's name, anywhere on your disk.
+Set the repository up first (`README.md`); commands are given from its folder, with the folder `lever` beside it.
 
 | File | What it holds |
 |---|---|
-| `designs/lever/design.yaml` | The machine: bodies, joints, parts, wires, pins |
-| `firmware/app/lever/lever.c` | The controller |
-| `firmware/app/lever/channels.h` | The pin numbers, generated from the design |
-| `test_cases/lever/L1.yaml` | What to run and what counts as a pass |
+| `lever/design.yaml` | The machine: bodies, joints, parts, wires, pins |
+| `lever/firmware/lever.c` | The controller |
+| `lever/firmware/channels.h` | The pin numbers, generated from the design |
+| `lever/cases/L1.yaml` | What to run and what counts as a pass |
 
 Every value carries its unit (`20 mm`, `1 kHz`). Lengths, masses and torques in any unit do; inside, all is SI.
 
@@ -39,7 +40,7 @@ is the only thing that does: a motor put straight on the lever's joint is refuse
   component reads it, `emits` when the controller does. `pin_bindings` puts it on a pin of the chip; `chips/stm32h7/chip.yaml` lists
   which pin has which mode. Take the digital pins in order from `PJ0` (outputs) and `PF0` (inputs).
 
-`designs/lever/design.yaml`:
+`lever/design.yaml`:
 
 ```yaml
 name: lever
@@ -137,6 +138,7 @@ power:
   controller_rail: logic
 firmware:
   path: firmware
+  application: firmware
   chip: stm32h7
   tick_rate: 1 kHz
   state_codes: {1: turning, 2: done}
@@ -149,6 +151,9 @@ latched and the outputs zeroed: what a tick does not write is 0 for that tick. T
 `board_interface/mechsim_board.h` holds the inputs and outputs, and is all the code may include beside its own headers and those C
 provides without a library (`stdint.h` and the like).
 
+The design's `application` names the folder of the C files, beside `design.yaml`; all are compiled, and a warning is an error.
+`path` names what builds them, the simulator's own `firmware`.
+
 `state_code` is what the case and the report call the controller's state; the design's `state_codes` names each value, the one at
 power on included.
 
@@ -156,7 +161,7 @@ A quarter turn: the motor makes 200 full steps a turn, the driver divides each b
 the lever, so 200 x 16 x 20 = 64000 pulses a turn and 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a
 ramp; `firmware/app/arm/arm.c` has one.
 
-`firmware/app/lever/lever.c`:
+`lever/firmware/lever.c`:
 
 ```c
 #include "mechsim_board.h"
@@ -198,30 +203,12 @@ uint32_t mechsim_app_board_interface_version(void)
 }
 ```
 
-The build finds it by one line you add to `firmware/CMakeLists.txt`, after the other designs' lines. This step edits a file of the
-repository, the one file of the machine that is not its own. The name is `mechsim_fw_` and the design's name:
+`channels.h` gives each bound signal its number, `MECHSIM_CH_<COMPONENT>_<PIN>`. This writes it, and again whenever the design
+changes: `validate` and `run` refuse one that is not the design's.
 
-```cmake
-mechsim_fw_add_app(mechsim_fw_lever ${MECHSIM_FW_APP_ROOT}/lever/lever.c)
+```sh
+uv run mechsim channels ../lever/design.yaml
 ```
-
-`channels.h` gives each bound signal its number, `MECHSIM_CH_<COMPONENT>_<PIN>`. Write it with this, saved as `channels.py` and run with
-`uv run python channels.py`, and again whenever `pin_bindings` change:
-
-```python
-from pathlib import Path
-
-from mechsim.builder import build
-from mechsim.design.schema import design_materials, load_design
-from mechsim.library.registry import default_registry
-
-design = load_design(Path("designs/lever/design.yaml"))
-header = build(design, default_registry(), design_materials(design)).chip.channels_header
-Path("firmware/app/lever/channels.h").write_text(header, encoding="utf-8")
-```
-
-Firmware lives in this repository's `firmware/` folder today: `firmware.path` is relative to the repository and cannot leave it. The
-design and its cases may lie elsewhere as `<folder>/<name>/design.yaml`; `validate`, `run` and `suite` then take `--design` with that file.
 
 ## Sensors and other inputs
 
@@ -242,7 +229,7 @@ The lever reads nothing. `designs/arm/design.yaml` has an encoder, a switch and 
 What to run, for how long, and what counts as a pass. `controller_mode: native` runs the firmware on your computer. The criteria read
 recorded series: `joint:<joint>.position`, `pose:<body>.x`, `signal:<component>.<pin>` and more; the cases under `test_cases/` show most.
 
-`test_cases/lever/L1.yaml`:
+`lever/cases/L1.yaml`:
 
 ```yaml
 id: L1
@@ -274,21 +261,20 @@ criteria:
 ## Check, run, read
 
 ```sh
-uv run mechsim validate designs/lever/design.yaml test_cases/lever/L1.yaml
-uv run mechsim run test_cases/lever/L1.yaml --out runs
+uv run mechsim validate ../lever/design.yaml ../lever/cases/L1.yaml --design ../lever/design.yaml
+uv run mechsim run ../lever/cases/L1.yaml --design ../lever/design.yaml --out ../lever/runs
 ```
 
-`validate` runs nothing and names every mistake it finds at once. `run` builds the firmware (CMake and your
-C compiler), simulates and prints the report: what the simulator approximated, then one line per criterion with the measured
-value and its limit. It ends with 0 for a pass, 1 for a
-fail, 2 when the case could not run. The archive `runs/L1-seed1.h5` holds every recorded series.
+`validate` runs nothing and names every mistake it finds at once. `run` builds the firmware (CMake and your C compiler), simulates and
+prints the report: what the simulator approximated, then one line per criterion with the measured value and its limit. It ends with 0
+for a pass, 1 for a fail, 2 when the case could not run. The archive `lever/runs/L1-seed1.h5` holds every recorded series.
 
 When a case passes and the numbers are right, keep them. The first command writes a baseline, the second runs the folder's cases
 again and says what changed against it:
 
 ```sh
-uv run mechsim suite test_cases/lever --out runs --write-baseline test_cases/lever/baseline.yaml
-uv run mechsim suite test_cases/lever --out runs
+uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever/runs --write-baseline ../lever/cases/baseline.yaml
+uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever/runs
 ```
 
 A baseline is not written when the design is what kept a case from running.
@@ -305,8 +291,10 @@ A baseline is not written when the design is what kept a case from running.
 | `motor 'lever_motor': its shaft is on no joint` | The motor's `shaft` mount is not bound | `mount: shaft` with its joint, under the motor's `mechanical` |
 | `driver 'lever_driver': the controller does not reach its pin 'enable'` | The pin has no signal | The signal, and its line under `pin_bindings` |
 | `firmware.state_codes: missing` | The state the firmware reports has no name | `state_codes`, one name per value |
-| `firmware.path: 'myfw' is no folder` | The firmware tree is not there | The folder that holds `CMakeLists.txt`; the shipped one is `firmware` |
-| `firmware: 'firmware/CMakeLists.txt' builds no application for design 'lever'` | The line in `CMakeLists.txt` is missing, or names another design | The `mechsim_fw_add_app` line above |
+| `firmware.application: 'firmware' is no folder` | The C files are not where the design says | The folder, beside `design.yaml` |
+| `firmware.application: 'firmware': no C file` | The folder is there and holds none | `lever.c` in it |
+| `firmware.path: 'myfw' is no folder` | What builds the C files is not there | `path: firmware`, the simulator's own |
+| `firmware: 'firmware/CMakeLists.txt' builds no application for design 'lever'` | `application` is missing | `application: firmware` |
 
 ## What is not simulated
 
@@ -316,9 +304,93 @@ A baseline is not written when the design is what kept a case from running.
   still counts. `validate` does not name these.
 - **Native firmware takes no time.** A tick is over the moment it starts. `controller_mode: emulated` runs the target's own code on an
   emulated chip.
+- **A tool's rated load is checked only where you ask**, by an `integrity.yaml` beside the design with `schema_version: 1` and
+  `checks: [{check: rating}]`. The report then names a payload that pulls more than the tool's `capacity`; the case can still pass. The
+  payload must be on the body the tool is mounted on, not on one fixed to it.
 - **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.
 
 ## Parts and types of your own
 
-A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`.
-<!-- Coordinator: the text of this section follows briefs M8-U1 and M8-U2. -->
+A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`, in a folder of your own. You
+edit no shipped file and write no code. `uv run mechsim validate <file>` checks it.
+
+The design will name the folder (brief C1). Until then a run takes it from Python only: `core_services(designs, load_registry(CATALOG_DIR, folder))`.
+
+**A part** of a shipped type is that type's values with your datasheet's numbers. The file states no type:
+
+```yaml
+types: []
+parts:
+  - name: my_nema17
+    type: stepper_behavioral
+    tier: behavioral
+    description: The lever's motor.
+    source: example values; name your datasheet here
+    values:
+      mass: 0.35 kg
+      step_angle: 1.8 deg
+      holding_torque: 0.45 N*m
+      rotor_inertia: 68 g*cm**2
+      viscous_damping: 2e-3 N*m*s
+      rated_current: 1.7 A
+      max_voltage: 24 V
+      phase_resistance: 1.65 ohm
+      phase_inductance: 3.2 mH
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 0.45 N*m}
+      - {speed: 300 rpm, torque: 0.40 N*m}
+      - {speed: 900 rpm, torque: 0.25 N*m}
+      - {speed: 1800 rpm, torque: 0.11 N*m}
+```
+
+In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`.
+
+**A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
+
+```yaml
+types:
+  - name: planetary_gearbox
+    version: 1.0.0
+    category: transmission
+    description: Planetary reduction; ratio is the input's angle over the output's.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: ratio, dimension: dimensionless, minimum: "1", maximum: "100"}
+      - {name: efficiency, dimension: dimensionless, minimum: "0.01", maximum: "1"}
+      - {name: stiffness, dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]", minimum: 0 N*m/rad}
+      - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
+      - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+      - {name: self_locking, kind: flag, default: false}
+    tiers:
+      - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
+      - {name: compliant, parameters: [stiffness, backlash]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: input, kind: shaft, offset: [0 mm, 0 mm, 0 mm]}
+        - {name: output, kind: clamp, offset: [0 mm, 0 mm, 0 mm]}
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical: {pins: []}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    transmission: gear_pair
+    plugin: {cpp: gear_pair}
+parts:
+  - name: planetary_20to1
+    type: planetary_gearbox
+    tier: compliant
+    description: Two stages, 20 to 1.
+    source: example values; name your datasheet here
+    values: {mass: 0.2 kg, ratio: "20", efficiency: "0.8", stiffness: 1500 N*m/rad}
+```
+
+Nothing goes by a type's name, only by what its file says:
+
+- **`plugin.cpp`** is the built-in that runs a motor, a driver, a sensor or another part with pins: copy the shipped type on it and
+  change what differs. A type that lacks a value, a pin or a declaration its built-in needs is refused with what to add. For a
+  transmission it is a label no run reads: write the same word as under `transmission`.
+- **`transmission`** is how a transmission moves: `gear_pair` an angle per angle, `belt_pulley` and `lead_screw` a length per angle.
+  Only a `lead_screw` can hold its load by itself: a gear, such as a worm, or a belt with `self_locking: true` is refused.
+- **`senses`** is what a sensor can be put on, `targets`: `joint`, `body`, `payload`, `joint_reaction`; and which of `position`,
+  `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
+- **`acts_on: joint`** is a brake's: its component names the joint it holds.

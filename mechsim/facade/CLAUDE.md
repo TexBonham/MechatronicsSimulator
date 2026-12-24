@@ -30,6 +30,7 @@ runner, recorder, scoring and viewer.
 | `integrity_results(run_id)`, `load_case(run_id, format)` | FAC-013: `IntegrityResultsResult` (the archived per-member table; `not_found` without one; `peak_stress`, `deflection`, `safety_factor` are `None` with `<quantity>_evaluated` false when integrity did not evaluate them, never NaN), `LoadCaseResult` (`csv` or `json` text, design version): byte for byte the `<run>.load_case.*` file beside the archive (blob from `design_hash`, start = first sample at or after the archived case's `integrity.evaluate_from` (`_evaluation_start`; non-HDF5 archive: first sample), joints `export.design_joints(archive)`, members less `end_loads_not_evaluated`, newline ended); requests `integrity_results`, `load_case`; `files.py` kind `integrity` (`integrity.yaml`) |
 | `import_urdf(urdf_path, out_path, material, process)`, `fea_import(result_path, design_path)` | FAC-021, FAC-022: `UrdfImportSummary` (path, design name, version, `status` draft/release, `status_reason`, `notes` meshes and missing material/process), `FeaImportSummary` (path, design name, version, `members`, `notes` = the module's lines); paths through `_inside(path, requirement, field)` (files root, links resolved), URDF meshes too (`_mesh_files`, before the import; only `package://` skipped, the importer refusing it, any other reference a path to confine); URDF parsed before any write or folder; output `.yaml`, an existing one only if a design file (`_previous_design`), restored when the written file does not validate; status from `design_document`; errors `validation_failed` (DES-021, DES-037 process, FEA `FeaImportError.requirement`) or `not_found`, under `_write_lock`; `URDF_PROCESSES` for the CLI |
 | `import_step(step_path, out_path, body, material, process=None, seed=0, declared_path=None, part=None)` | FAC-023: `StepImportSummary` (`files` written: entry, STEP copy, hulls, as `out_path/<name>`; `needs_mesh_contact`, `hull_count`, `hull_volume_ratio`, `mass_mismatches`, `notes`); the STEP file, `out` and the declared design through `_inside` (FAC-023, fields `step`, `out`, `declared`); `mechsim.design.step.document.import_step` under `_write_lock`, nothing written before the import succeeds; `CadExtraMissingError` `validation_failed` (FAC-023, naming `mechsim[cad]`), `StepError` `validation_failed` (DES-017, field `step`), a missing input or a refused write `not_found`; no protocol kind (CLI and Python only) |
+| `write_channels(design_path, out_path=None)` | FAC-024: `ChannelsSummary` (path, `status` new/changed/unchanged); the design's `channels.h` into its `firmware.application`, or to `out_path`, where a link or a file that is no generated header is refused; not confined to the files root, no protocol request |
 | `series(run_id, names, t_start, t_end, points)` | `SeriesWindow`, decimated; archive untouched (FAC-007) |
 | `value_at(run_id, ref, t)` | latest sample at or before t; refs `pose:`, `joint:`, `signal:`, `actuator:` |
 | `scrub`, `pause`, `step`, `advance` | `CursorResult` (index, t, paused, samples) |
@@ -126,6 +127,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 155 |
-| Helpers | service.py | 475 |
-| Facade | service.py | 634 |
+| Result models | service.py | 160 |
+| Helpers | service.py | 488 |
+| Facade | service.py | 722 |

@@ -2,17 +2,17 @@
 
 Every line names the instance or the field, says what is missing and what to add, in the words of the design file. The
 check needs no compiled core, no CMake and no firmware build. An open value is never a problem: a case closes it. What
-the core's signal layer asks of a built-in (one source per input) stands here as data (`PORTS`), since the core may not
-be built; `tests/unit/test_preflight.py` compares it with the core's own components."""
+the core's signal layer asks of a built-in (one source per input) is data, `BUILT_INS` in `mechsim/library/registry.py`,
+since the core may not be built; `tests/unit/test_preflight.py` compares it with the core's own components."""
 
 from __future__ import annotations
 
-import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from mechsim.builder.application import application_problems, design_channels_header
 from mechsim.builder.build import build
 from mechsim.builder.physics import Collector
 from mechsim.builder.result import BuildError
@@ -24,55 +24,43 @@ from mechsim.design.schema import (
     DesignError,
     OpenValue,
     design_materials,
-    iter_open_values,
     open_name,
 )
 from mechsim.library.plugin import SIGNAL_CATEGORIES
-from mechsim.library.registry import Registry
-from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter
+from mechsim.library.registry import (
+    BRAKE,
+    BUILT_INS,
+    ESTOP_RELAY,
+    INCREMENTAL_ENCODER,
+    LIMIT_SWITCH,
+    LOAD_CELL,
+    LOAD_CELL_AMPLIFIER,
+    POWER_SUPPLY,
+    SERIAL_IMU,
+    STEP_DIR_DRIVER,
+    STEPPER,
+    UART_LINK,
+    WATCHDOG,
+    BuiltIn,
+    Registry,
+)
+from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter, TransmissionForm
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.neutral import DRIVEN_JOINT_TYPES
 from mechsim.units import dimensions_equal
 
 ROOT = Path(__file__).resolve().parents[2]
+SHIPPED_TREE = "firmware"
 
-MOTOR = "stepper_behavioral"
-DRIVER = "step_dir_driver"
-BRAKE = "brake"
-LINK = "uart_link"
-IMU = "serial_imu"
-LOAD_CELL = "load_cell"
-AMPLIFIER = "load_cell_amplifier"
-ENCODER = "incremental_encoder"
+MOTOR = STEPPER
+DRIVER = STEP_DIR_DRIVER
+LINK = UART_LINK
+IMU = SERIAL_IMU
+AMPLIFIER = LOAD_CELL_AMPLIFIER
+ENCODER = INCREMENTAL_ENCODER
 POWER_KINDS = ("power", "ground")
 
 
-@dataclass(frozen=True)
-class Ports:
-    """The pins of a core built-in that the signal layer resolves. Each input needs exactly one source: `inputs` from
-    the firmware through a pin binding or from a wire, `rail` from the power rail that lists the instance, `runner`
-    from the run itself (never wired, never bound). `outputs` are the pins a wire or a binding may read."""
-
-    inputs: tuple[str, ...] = ()
-    outputs: tuple[str, ...] = ()
-    rail: str | None = None
-    runner: tuple[str, ...] = ()
-
-
-PORTS: dict[str, Ports] = {
-    MOTOR: Ports(),
-    DRIVER: Ports(inputs=("step", "dir", "enable"), rail="vmot"),
-    BRAKE: Ports(inputs=("release",), rail="vcc"),
-    "watchdog": Ports(inputs=("heartbeat",), outputs=("tripped",)),
-    "estop_relay": Ports(outputs=("status",), runner=("estop_loop", "reset")),
-    AMPLIFIER: Ports(inputs=("signal_in",), outputs=("out",)),
-    LOAD_CELL: Ports(outputs=("signal",)),
-    "limit_switch": Ports(outputs=("out",)),
-    ENCODER: Ports(outputs=("channel_a", "channel_b")),
-    IMU: Ports(),
-    "power_supply": Ports(),
-    LINK: Ports(inputs=("uart_tx",), outputs=("uart_rx",)),
-}
 # Channels per pin mode of the board interface (`board_interface/mechsim_board.h`).
 CHANNELS: dict[str, int] = {
     "digital_input": 32,
@@ -86,19 +74,17 @@ WORDS: dict[str, str] = {
     MOTOR: "motor",
     DRIVER: "driver",
     BRAKE: "brake",
-    "watchdog": "watchdog",
-    "estop_relay": "e-stop relay",
+    WATCHDOG: "watchdog",
+    ESTOP_RELAY: "e-stop relay",
     AMPLIFIER: "amplifier",
     LOAD_CELL: "load cell",
-    "limit_switch": "limit switch",
+    LIMIT_SWITCH: "limit switch",
     ENCODER: "encoder",
     IMU: "IMU",
-    "power_supply": "supply",
+    POWER_SUPPLY: "supply",
     LINK: "operator link",
-    "belt_pulley": "belt",
-    "lead_screw": "lead screw",
-    "gear_pair": "gear",
 }
+FORM_WORDS: dict[TransmissionForm, str] = {"belt_pulley": "belt", "lead_screw": "lead screw", "gear_pair": "gear"}
 BIND_MODES: dict[str, str] = {"step": "pulse_output", "uart_tx": "uart_tx", "uart_rx": "uart_rx"}
 # The native frame channel's words and selections (ADR 0018), as `mechsim/testing/core_wiring.py` refuses others.
 FRAME_BITS = 24
@@ -133,7 +119,7 @@ class _Drive:
     value."""
 
     name: str
-    built_in: str | None
+    transmission: TransmissionForm | None
     shaft: str | None
     driven: str | None
     shaft_mounts: tuple[str, ...]
@@ -166,12 +152,20 @@ class _View:
     def built_in(self, name: str) -> str | None:
         return self.kinds[name].plugin.cpp
 
+    def pins(self, name: str) -> BuiltIn | None:
+        """What the signal layer asks of the instance's pins, where its type names a built-in."""
+        return BUILT_INS.get(self.built_in(name) or "")
+
     def of(self, built_in: str) -> list[ComponentInstance]:
         return [component for component in self.design.components if self.built_in(component.name) == built_in]
 
     def label(self, name: str) -> str:
-        """The instance as a reader knows it: `motor 'x'`, by its type's built-in, else by its category."""
+        """The instance as a reader knows it: `motor 'x'`, by its type's built-in or transmission form, else by its
+        category."""
         word = WORDS.get(self.built_in(name) or "", self.category(name))
+        transmission = self.kinds[name].transmission
+        if transmission is not None:
+            word = FORM_WORDS[transmission]
         return f"{word} '{name}'"
 
     def labels(self, names: Iterable[str]) -> str:
@@ -205,7 +199,7 @@ class _View:
                 driven = self.child_joints.get(binding.body, driven)
         return _Drive(
             component.name,
-            self.built_in(component.name),
+            self.kinds[component.name].transmission,
             shaft,
             driven,
             tuple(name for name, kind in mounts.items() if kind == "shaft"),
@@ -265,6 +259,12 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
             "firmware.state_codes: missing, and a run names the state the firmware reports at power on: add "
             "'state_codes' with a name for each state_code value the firmware sets, such as '\"1\": ready'"
         )
+    if firmware.application is not None:
+        try:
+            header = design_channels_header(view.design, view.registry)
+        except BuildError:
+            header = None  # What the builder refuses is said below, and makes no header to compare.
+        found.lines.extend(application_problems(view.design, header))
     tree = root / str(firmware.path)
     if not tree.is_dir():
         found.add(
@@ -278,260 +278,40 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
                 f"firmware.path: '{firmware.path}' has no {needed}, which the build of the firmware needs: add it "
                 f"(the shipped one is 'firmware/{needed}')"
             )
-    if (tree / "CMakeLists.txt").is_file() and not builds_application(tree, app_target(view.design)):
+    if firmware.application is not None:
+        return
+    # Another tree's applications are its own: the build of a run says which target it lacks.
+    if tree.resolve() == (root / SHIPPED_TREE).resolve() and not names_target(tree, app_target(view.design)):
         name = view.design.name
         found.add(
-            f"firmware: '{firmware.path}/CMakeLists.txt' builds no application for design '{name}': add "
-            f"'mechsim_fw_add_app({app_target(view.design)} ${{MECHSIM_FW_APP_ROOT}}/{name}/{name}.c)' there with your "
-            "source file, or give the design the name of an application it builds"
+            f"firmware: '{firmware.path}/CMakeLists.txt' builds no application for design '{name}': add 'application' "
+            "to 'firmware', naming the folder beside the design file that holds its C files, or give the design the "
+            "name of an application it builds"
         )
 
 
 # A quoted or bracket argument, an escaped character: none of them opens a comment. Then a block or a line comment.
 _COMMENT = re.compile(r'\\.|"(?:\\.|[^"\\])*"|\[(=*)\[.*?\]\1\]|#\[(=*)\[.*?\]\2\]|#[^\n]*', re.DOTALL)
-_DEFINITION = re.compile(
-    r"\b(function|macro)\s*\(\s*([\w.-]+)([^)]*)\)(.*?)\bend\1\s*\([^)]*\)", re.DOTALL | re.IGNORECASE
-)
-_READ_ON = re.compile(r"\b(include|add_subdirectory)\s*\(\s*(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
-_SET = re.compile(r"\bset\s*\(\s*(\w+)\s+(\"[^\"]*\"|[^\s)]+)", re.IGNORECASE)
-_CONDITION = re.compile(r"\b(?:if|elseif|while)\s*\((?:[^()]|\([^()]*\))*\)", re.IGNORECASE)
-# The settings by which CMake reads a file or a folder of modules that no CMakeLists.txt names, and those the run gives
-# itself (`mechsim/testing/core_wiring.py`), whatever their default and the presets say.
-_READS_BY_ITSELF = re.compile(r"CMAKE_PROJECT_\w*INCLUDE\w*|CMAKE_MODULE_PATH")
-_RUN_SETTINGS = ("MECHSIM_APP_TICK_HZ", "MECHSIM_FW_BUILD_TESTS")
-_VARIABLE = re.compile(r"\$\{(\w+)\}")
-# The commands that make a target of their first argument; a tree's own functions that call one join them.
-_MAKES_TARGET = ("add_library", "add_executable", "add_custom_target", "mechsim_fw_add_app")
-# Modules CMake or Catch2 ships, none of which adds an application. Any other `include(<name>)`, and any
-# `find_package`, may run a file of the user's own.
-_KNOWN_MODULES = frozenset(
-    {
-        "Catch",
-        "CheckCCompilerFlag",
-        "CheckCSourceCompiles",
-        "CheckCXXCompilerFlag",
-        "CheckIPOSupported",
-        "CheckIncludeFile",
-        "CheckLinkerFlag",
-        "CheckSymbolExists",
-        "CMakeDependentOption",
-        "CMakePackageConfigHelpers",
-        "CMakeParseArguments",
-        "CMakePrintHelpers",
-        "CPack",
-        "CTest",
-        "ExternalProject",
-        "FetchContent",
-        "GNUInstallDirs",
-        "GenerateExportHeader",
-    }
-)
 
 
-@dataclass(frozen=True)
-class _Definition:
-    """A function or macro a CMake text defines."""
-
-    name: str
-    parameters: tuple[str, ...]
-    body: str
-
-
-def _cmake_text(path: Path) -> str:
-    """A CMake file without its comments."""
-
+def _without_comments(text: str) -> str:
     def keep(match: re.Match[str]) -> str:
         if match.group(0).startswith("#"):
             return " "
         return match.group(0)
 
-    return _COMMENT.sub(keep, path.read_text(encoding="utf-8", errors="replace"))
+    return _COMMENT.sub(keep, text)
 
 
-def builds_application(tree: Path, target: str) -> bool:
-    """Whether the firmware tree builds `target`, read from its CMakeLists.txt and the files that one includes, nothing
-    configured. True as well when the reading cannot tell, since a design that runs is never refused: a target named
-    from a variable, but for a function that names it after its own first argument, as the shipped `mechsim_fw_add_app`
-    does; a file or folder read by a path it cannot resolve or where it finds none, or a module that is not CMake's own;
-    code CMake writes itself (`cmake_language`); a module folder or a package of the tree's own; presets it cannot read
-    or that have CMake read a file by itself. A name found only in a comment does not count; a condition around the
-    call is not evaluated."""
-    named = re.compile(rf"(?<!\w){re.escape(target)}(?:_native)?(?!\w)")
-    presets = _preset_values(tree)
-    if presets is None or any(_READS_BY_ITSELF.fullmatch(name) for name in presets):
-        return True
-    variables: dict[str, str | None] = {}
-    settings: dict[str, list[str]] = {}
-    queue = [(tree / "CMakeLists.txt", tree)]
-    read: dict[Path, str] = {}
-    while len(queue) > 0:
-        path, folder = queue.pop(0)
-        if path.resolve() in read or not path.is_file():
+def names_target(tree: Path, target: str) -> bool:
+    """Whether a CMake file of the firmware tree, its build output aside, holds `target` as a word outside a comment."""
+    word = re.compile(rf"(?<![\w-]){re.escape(target)}(?![\w-])")
+    for path in [*tree.rglob("CMakeLists.txt"), *tree.rglob("*.cmake")]:
+        if path.relative_to(tree).parts[0] == "build":
             continue
-        text = _cmake_text(path)
-        read[path.resolve()] = text
-        if named.search(text) is not None:
+        if word.search(_without_comments(path.read_text(encoding="utf-8", errors="replace"))) is not None:
             return True
-        lowered = text.lower()
-        own = path.resolve().is_relative_to(tree.resolve())
-        if "cmake_language" in lowered or (own and ("cmake_module_path" in lowered or "find_package" in lowered)):
-            return True
-        for match in _SET.finditer(text):
-            value = match.group(2).strip('"')
-            if variables.setdefault(match.group(1), value) != value:
-                variables[match.group(1)] = None
-        for name in variables:
-            changed, cached = _changes(text, name)
-            if changed or cached is not None:
-                variables[name] = None
-            if changed or name in _RUN_SETTINGS:
-                settings[name] = []
-            elif cached is not None:
-                values = {cached, *presets.get(name, ())} - {""}
-                settings.setdefault(name, sorted(values))
-        known = {
-            **variables,
-            "CMAKE_CURRENT_SOURCE_DIR": str(folder),
-            "CMAKE_CURRENT_LIST_DIR": str(path.parent),
-            "CMAKE_SOURCE_DIR": str(tree),
-            "PROJECT_SOURCE_DIR": str(tree),
-        }
-        for match in _READ_ON.finditer(text):
-            for named_path in _paths(match.group(2).strip('"'), known, settings):
-                if named_path is None:
-                    return True
-                found = (folder / named_path, folder)
-                if match.group(1).lower() == "add_subdirectory":
-                    found = (folder / named_path / "CMakeLists.txt", folder / named_path)
-                elif "/" not in named_path and "." not in named_path:
-                    if named_path not in _KNOWN_MODULES:
-                        return True
-                    continue
-                if not found[0].is_file():
-                    return True
-                queue.append(found)
-    return _names_from_variables(list(read.values()), target)
-
-
-def _changes(text: str, name: str) -> tuple[bool, str | None]:
-    """Whether `text` names the variable in another way than by one `set` and in conditions (`string(APPEND`,
-    `foreach(`, `cmake_path(`, a `set` of several values), so that it may hold something else, and its default when
-    that `set` makes it a setting of the build (`CACHE`)."""
-    alone = rf"\bset\s*\(\s*{re.escape(name)}\s+(\"[^\"]*\"|[^\s)]+)\s*(\)|CACHE\b)"
-    sets = list(re.finditer(alone, text, re.IGNORECASE))
-    named = re.findall(rf"(?<![\w{{]){re.escape(name)}(?!\w)", _CONDITION.sub(" ", text))
-    cached = [match.group(1).strip('"') for match in sets if match.group(2) != ")"]
-    if len(named) > len(sets) or len(set(cached)) > 1:
-        return True, None
-    return False, next(iter(cached), None)
-
-
-def _preset_values(tree: Path) -> dict[str, set[str]] | None:
-    """What the tree's `CMakePresets.json` gives each setting of the build, none without that file; None when the file
-    is not as CMake reads it, or keeps presets in another one."""
-    path = tree / "CMakePresets.json"
-    if not path.is_file():
-        return {}
-    try:
-        held = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(held, dict) or "include" in held:
-        return None
-    presets = held.get("configurePresets", [])
-    if not isinstance(presets, list) or not all(isinstance(preset, dict) for preset in presets):
-        return None
-    values: dict[str, set[str]] = {}
-    for preset in presets:
-        given = preset.get("cacheVariables", {})
-        if not isinstance(given, dict):
-            return None
-        for name, value in given.items():
-            if isinstance(value, dict):
-                value = value.get("value")
-            if isinstance(value, bool):
-                value = str(value).upper()
-            if value is None:
-                continue
-            if not isinstance(value, str):
-                return None
-            values.setdefault(name, set()).add(value)
-    return values
-
-
-def _paths(text: str, variables: Mapping[str, str | None], settings: Mapping[str, Sequence[str]]) -> list[str | None]:
-    """Each path `text` may be, by the values its settings of the build may have; None for one that is not known."""
-    for name in _VARIABLE.findall(text):
-        if variables.get(name) is None and len(settings.get(name, ())) > 0:
-            return [
-                path
-                for value in settings[name]
-                for path in _paths(text.replace(f"${{{name}}}", value), variables, settings)
-            ]
-    return [_expanded(text, variables)]
-
-
-def _names_from_variables(texts: Sequence[str], target: str) -> bool:
-    """Whether a target anywhere in the texts is named from a variable in a way that may make `target`, which stands
-    nowhere in them as written. A function is understood when each target it makes is its first argument, alone or with
-    an ending `target` does not have (`<name>_native` is known, DES-040): its calls then show the names it makes."""
-    definitions = [
-        _Definition(match.group(2).lower(), tuple(match.group(3).split()), match.group(4))
-        for text in texts
-        for match in _DEFINITION.finditer(text)
-    ]
-    makers = set(_MAKES_TARGET)
-    while True:
-        more = {item.name for item in definitions if len(_made(item.body, makers)) > 0} - makers
-        if len(more) == 0:
-            break
-        makers |= more
-    for item in definitions:
-        if item.name in makers and not _understood(item, makers, target):
-            return True
-    outside = [_DEFINITION.sub(" ", text) for text in texts]
-    return any("$" in name for text in outside for name in _made(text, makers))
-
-
-def _made(text: str, makers: Iterable[str]) -> list[str]:
-    """The first argument of each call that makes a target, as written; empty for a call without one."""
-    call = rf"(?<![\w${{])(?:{'|'.join(sorted(map(re.escape, makers)))})\s*\(\s*(\"[^\"]*\"|[^\s()]*)"
-    return [match.group(1).strip('"') for match in re.finditer(call, text, re.IGNORECASE)]
-
-
-def _understood(item: _Definition, makers: Iterable[str], target: str) -> bool:
-    if re.search(r"\b(function|macro)\s*\(", item.body, re.IGNORECASE) is not None:
-        return False
-    for name in _made(item.body, makers):
-        if name != "" and "$" not in name:
-            continue
-        if len(item.parameters) == 0:
-            return False
-        first = item.parameters[0]
-        ending = name.removeprefix(f"${{{first}}}")
-        if ending == name or "$" in ending:
-            return False
-        if ending not in ("", "_native") and any(built.endswith(ending) for built in (target, f"{target}_native")):
-            return False
-        if re.search(rf"(?<![\w{{]){re.escape(first)}(?![\w}}])", item.body) is not None:
-            return False
-    return True
-
-
-def _expanded(text: str, variables: Mapping[str, str | None]) -> str | None:
-    """`text` with its variables replaced, or None when one has no single value the reading knows."""
-    for _ in range(8):
-        names = _VARIABLE.findall(text)
-        if len(names) == 0:
-            break
-        for name in names:
-            value = variables.get(name)
-            if value is None:
-                return None
-            text = text.replace(f"${{{name}}}", value)
-    if "$" in text:
-        return None
-    return text
+    return False
 
 
 # ===== Power ============================================================
@@ -617,10 +397,10 @@ def _check_rails(view: _View, found: _Found) -> None:
 
 def _power_pin(view: _View, name: str) -> str | None:
     """The pin a rail must feed for the instance to run, where its built-in has one."""
-    ports = PORTS.get(view.built_in(name) or "")
-    if ports is None:
+    pins = view.pins(name)
+    if pins is None:
         return None
-    return ports.rail
+    return pins.rail()
 
 
 def _agree(count: int, one: str, more: str) -> str:
@@ -669,11 +449,11 @@ def _check_transmissions(view: _View, found: _Found) -> None:
                 f"{builder}: needs a shaft joint",
             )
             continue
-        expected = DRIVEN_JOINT_TYPES.get(drive.built_in or "")
-        if expected is not None and view.joints[drive.driven] != expected:
+        if drive.transmission is not None and view.joints[drive.driven] != DRIVEN_JOINT_TYPES[drive.transmission]:
+            expected = DRIVEN_JOINT_TYPES[drive.transmission]
             found.add(
                 f"{label}: it moves joint '{drive.driven}', which is {view.joints[drive.driven]}, and a "
-                f"{WORDS[drive.built_in or '']} moves a {expected} one: make that joint {expected}, or use a "
+                f"{FORM_WORDS[drive.transmission]} moves a {expected} one: make that joint {expected}, or use a "
                 "transmission for the joint it has (a gear for a revolute joint, a belt or lead screw for a "
                 "prismatic one)",
                 f"{builder}: driven joint",
@@ -800,7 +580,7 @@ def _check_sensors(view: _View, found: _Found) -> None:
         built_in = view.built_in(name)
         if built_in == IMU:
             _check_imu(view, component, found)
-        if built_in not in (ENCODER, "limit_switch") or component.senses is None:
+        if built_in not in (ENCODER, LIMIT_SWITCH) or component.senses is None:
             continue
         joint = component.senses.joint
         if not isinstance(joint, str) or joint not in view.joints:
@@ -878,10 +658,10 @@ def _check_signals(view: _View, found: _Found) -> None:
     """A controller-facing signal is named after its pin and sits on a pin the run carries; a wire between signal pins
     joins two of those; no pin mode is bound more often than the controller has channels."""
     for name, component in view.components.items():
-        ports = PORTS.get(view.built_in(name) or "")
-        if ports is None:
+        pins = view.pins(name)
+        if pins is None:
             continue
-        carried = (*ports.inputs, *ports.outputs, *ports.runner)
+        carried = (*pins.inputs(), *pins.driven(), *pins.runner)
         for signal in component.signals:
             if signal.pin not in carried:
                 found.add(
@@ -898,11 +678,11 @@ def _check_signals(view: _View, found: _Found) -> None:
         out_pin, into_pin = view.pin(source, out), view.pin(target, into)
         if out_pin is None or into_pin is None or not _signal_wire(view, source, out_pin, target, into_pin):
             continue
-        sending, taking = PORTS.get(view.built_in(source) or ""), PORTS.get(view.built_in(target) or "")
+        sending, taking = view.pins(source), view.pins(target)
         ends: list[tuple[str, str]] = []
-        if sending is not None and out not in sending.outputs:
+        if sending is not None and out not in sending.driven():
             ends.append((source, out))
-        if taking is not None and into not in (*taking.inputs, *taking.runner):
+        if taking is not None and into not in (*taking.inputs(), *taking.runner):
             ends.append((target, into))
         for name, port in ends[:1]:
             found.add(
@@ -955,11 +735,11 @@ def _check_inputs(view: _View, found: _Found) -> None:
             sources.setdefault(wire.destination, []).append(f"'{wire.source}'")
     extra_links = [link.name for link in view.of(LINK)[1:]]
     for name in view.components:
-        ports = PORTS.get(view.built_in(name) or "")
-        if ports is None or name in extra_links:
+        pins = view.pins(name)
+        if pins is None or name in extra_links:
             continue
         label = view.label(name)
-        for port in ports.inputs:
+        for port in pins.inputs():
             if len(sources.get(f"{name}.{port}", [])) == 0:
                 found.add(f"{label}: {_unfed(view, name, port)}", f"operator link '{name}'")
         if view.built_in(name) == LINK:
@@ -969,7 +749,7 @@ def _check_inputs(view: _View, found: _Found) -> None:
                     f"{label}: the controller does not hear it: {_bind_advice(name, 'uart_rx', 'emits')}",
                     f"operator link '{name}'",
                 )
-        for port in ports.runner:
+        for port in pins.runner:
             if len(sources.get(f"{name}.{port}", [])) > 0:
                 found.add(
                     f"{label}: its pin '{port}' is worked by the run itself (a case's 'estop_press' fault): remove "
@@ -990,11 +770,7 @@ def _unfed(view: _View, name: str, port: str) -> str:
 
 
 def _check_builder(view: _View, found: _Found) -> None:
-    """What the model builder refuses (BLD-025), but for what a line above already says. Nothing for a design with an
-    open coordinate in a rope's end: the builder takes every other open value, and ends on that one."""
-    points = [end.point for rope in view.design.ropes for end in (rope.from_end, rope.to_end)]
-    if any(True for _ in iter_open_values(points, "ropes")):
-        return
+    """What the model builder refuses (BLD-025), but for what a line above already says."""
     try:
         build(view.design, view.registry, design_materials(view.design), rigid_members=True)
     except BuildError as error:

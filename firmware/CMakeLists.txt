@@ -14,23 +14,27 @@ set(MECHSIM_BOARD_INTERFACE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../board_interface)
 set(MECHSIM_BOARD_HEADER ${MECHSIM_BOARD_INTERFACE_DIR}/mechsim_board.h)
 set(MECHSIM_APP_TICK_HZ "" CACHE STRING "Control tick rate in Hz from the design (C4); empty keeps the header default")
 set(MECHSIM_FW_BOARD "" CACHE STRING "Board layer under board/ that links one image per app in a target build (stm32h7)")
+set(MECHSIM_FW_APPLICATION "" CACHE STRING
+    "A design's own folder of C sources, built as target mechsim_application (FW-072); empty builds this tree's alone")
 
-set(include_check_command
-    ${CMAKE_COMMAND} -DAPP_ROOT=${MECHSIM_FW_APP_ROOT} -DBOARD_ROOT=${MECHSIM_FW_BOARD_ROOT}
-    -DBOARD_HEADER=${MECHSIM_BOARD_HEADER} -P ${MECHSIM_FW_INCLUDE_CHECK})
+# The include check on one application root: at configure, and as target `name` before every build of what depends on it.
+function(mechsim_fw_check_includes name root)
+    set(check_command
+        ${CMAKE_COMMAND} "-DAPP_ROOT=${root}" "-DBOARD_ROOT=${MECHSIM_FW_BOARD_ROOT}"
+        "-DBOARD_HEADER=${MECHSIM_BOARD_HEADER}" -P "${MECHSIM_FW_INCLUDE_CHECK}")
+    execute_process(COMMAND ${check_command} RESULT_VARIABLE check_result)
+    if(NOT check_result EQUAL 0)
+        message(FATAL_ERROR "firmware_include_check rejected ${root} at configure time")
+    endif()
+    file(GLOB_RECURSE checked_files CONFIGURE_DEPENDS "${root}/*.c" "${root}/*.h")
+    add_custom_target(${name} ALL
+        COMMAND ${check_command}
+        DEPENDS ${checked_files} ${MECHSIM_FW_INCLUDE_CHECK}
+        COMMENT "Checking the includes of ${root} (invariant 8)"
+        VERBATIM)
+endfunction()
 
-execute_process(COMMAND ${include_check_command} RESULT_VARIABLE include_check_result)
-if(NOT include_check_result EQUAL 0)
-    message(FATAL_ERROR "firmware_include_check rejected firmware/app/ at configure time")
-endif()
-
-file(GLOB_RECURSE MECHSIM_FW_APP_FILES CONFIGURE_DEPENDS
-    ${MECHSIM_FW_APP_ROOT}/*.c ${MECHSIM_FW_APP_ROOT}/*.h)
-add_custom_target(firmware_include_check ALL
-    COMMAND ${include_check_command}
-    DEPENDS ${MECHSIM_FW_APP_FILES} ${MECHSIM_FW_INCLUDE_CHECK}
-    COMMENT "Checking firmware/app/ includes (invariant 8)"
-    VERBATIM)
+mechsim_fw_check_includes(firmware_include_check "${MECHSIM_FW_APP_ROOT}")
 
 function(mechsim_fw_configure_app name)
     set_target_properties(${name} PROPERTIES
@@ -77,6 +81,25 @@ mechsim_fw_add_app(mechsim_fw_arm ${MECHSIM_FW_APP_ROOT}/arm/arm.c)
 # images only: it faults on purpose with an undefined instruction, which a host compiler (MSVC) need not accept.
 if(CMAKE_CROSSCOMPILING AND NOT MECHSIM_FW_BOARD STREQUAL "")
     mechsim_fw_add_app(mechsim_fw_renode_probe ${MECHSIM_FW_APP_ROOT}/probe/renode_probe.c)
+endif()
+
+# A design's firmware beside its design file (firmware.application, DES-059): every C file of the folder, checked with
+# the folder as its own root, under one name that no design name can make.
+if(NOT MECHSIM_FW_APPLICATION STREQUAL "")
+    file(GLOB_RECURSE MECHSIM_FW_APPLICATION_SOURCES CONFIGURE_DEPENDS "${MECHSIM_FW_APPLICATION}/*.c")
+    if(NOT MECHSIM_FW_APPLICATION_SOURCES)
+        message(FATAL_ERROR "MECHSIM_FW_APPLICATION: ${MECHSIM_FW_APPLICATION} holds no C source file")
+    endif()
+    mechsim_fw_check_includes(application_include_check "${MECHSIM_FW_APPLICATION}")
+    # Every source depends on every header: a path the shell needs quoted ('~', '&') loses ninja the compiler's own list.
+    file(GLOB_RECURSE MECHSIM_FW_APPLICATION_FILES CONFIGURE_DEPENDS LIST_DIRECTORIES false "${MECHSIM_FW_APPLICATION}/*")
+    set_source_files_properties(${MECHSIM_FW_APPLICATION_SOURCES} PROPERTIES
+        OBJECT_DEPENDS "${MECHSIM_FW_APPLICATION_FILES};${MECHSIM_BOARD_HEADER}")
+    mechsim_fw_add_app(mechsim_application ${MECHSIM_FW_APPLICATION_SOURCES})
+    add_dependencies(mechsim_application application_include_check)
+    if(TARGET mechsim_application_native)
+        add_dependencies(mechsim_application_native application_include_check)
+    endif()
 endif()
 
 if(MECHSIM_FW_BUILD_TESTS)

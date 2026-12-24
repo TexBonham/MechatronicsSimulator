@@ -24,6 +24,20 @@
     "ComponentType": {
       "additionalProperties": false,
       "properties": {
+        "acts_on": {
+          "anyOf": [
+            {
+              "const": "joint",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Safety types: 'joint' when an instance names the joint it holds. Absent: none",
+          "title": "Acts On"
+        },
         "category": {
           "enum": [
             "actuator",
@@ -112,6 +126,18 @@
         "ratings": {
           "$ref": "#/$defs/RatingsFacet"
         },
+        "senses": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SensesFacet"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sensor types: what an instance senses. Absent: a joint, and no field"
+        },
         "serial": {
           "anyOf": [
             {
@@ -133,6 +159,24 @@
           "minItems": 1,
           "title": "Tiers",
           "type": "array"
+        },
+        "transmission": {
+          "anyOf": [
+            {
+              "enum": [
+                "belt_pulley",
+                "lead_screw",
+                "gear_pair"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Transmission types: the neutral model's form a run builds. Absent: no run builds it",
+          "title": "Transmission"
         },
         "version": {
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
@@ -1210,6 +1254,58 @@
         "codes"
       ],
       "title": "ScaleTable",
+      "type": "object"
+    },
+    "SensesFacet": {
+      "additionalProperties": false,
+      "description": "What an instance of a sensor type says under `senses` (LIB-008, DES-043): which targets it may name, of which it\nnames one, and the fields it takes, those it must give and those it may.",
+      "properties": {
+        "optional": {
+          "description": "Fields an instance may give",
+          "items": {
+            "enum": [
+              "position",
+              "actuate_above",
+              "reversed"
+            ],
+            "type": "string"
+          },
+          "title": "Optional",
+          "type": "array"
+        },
+        "required": {
+          "description": "Fields every instance gives",
+          "items": {
+            "enum": [
+              "position",
+              "actuate_above",
+              "reversed"
+            ],
+            "type": "string"
+          },
+          "title": "Required",
+          "type": "array"
+        },
+        "targets": {
+          "description": "What an instance may name, exactly one of them",
+          "items": {
+            "enum": [
+              "joint",
+              "payload",
+              "joint_reaction",
+              "body"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "title": "SensesFacet",
       "type": "object"
     },
     "SerialDevice": {

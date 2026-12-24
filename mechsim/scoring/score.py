@@ -135,7 +135,8 @@ def score_run(
     `stepper_drives` describe the run's stepper motors for `missed_steps:` and `torque_margin:` (SCO-031, SCO-032);
     a value criterion reading one names the motor's part in its report line. Those quantities judge the case's
     span from the last rest sample at or before the case's evaluation start (its `integrity.evaluate_from`, TST-044;
-    rulings 91, 93), and the steps lost and the least margin before it are one note line per motor a criterion reads."""
+    rulings 91, 93), and the steps lost and the least margin before it are one note line per motor a criterion reads.
+    Every motor that left the stepper model's range is one more (SCO-033), whether a criterion reads it or not."""
     not_valid = flagged(tuple(recording.validity))
     start = 0.0
     if case.integrity is not None:
@@ -164,6 +165,7 @@ def score_run(
             if not isinstance(error, KeyError) and reason is not None:
                 note = reason
             results.append(CriterionResult(criterion.name, "error", limit, note=note))
+    range_lines = tuple(line for line in (range_line(item, recording) for item in stepper_drives) if line is not None)
     status = _case_status(results)
     crossings = _crossings(recording)
     invalid = _not_valid_crossings(recording, not_valid)
@@ -191,7 +193,7 @@ def score_run(
         run=run,
         approximations=report.approximations + _layer_approximations(recording),
         crossings=crossings + tuple(line for line, _ in invalid),
-        notes=tuple(report.notes) + _before_lines(case, steppers, report),
+        notes=tuple(report.notes) + _before_lines(case, steppers, report) + range_lines,
     )
 
 
@@ -410,6 +412,10 @@ class _StructuralView:
 # ===== Steppers =============================================================
 STEPPER_KINDS = ("missed_steps", "torque_margin")
 LOAD_TORQUE = "physics/transmissions/shaft_load_torque"
+# The range the stepper model reproduces a published curve in (LIB-022's row and its last-speed row in
+# docs/spec/lib.md, which test_scoring_stepper_range.py compares with these).
+COARSEST_MICROSTEPS = 16
+LAST_SPEED_SHARE = 0.99
 
 
 @dataclass(frozen=True)
@@ -645,6 +651,53 @@ class _StepperView:
             raise _UnevaluableError(f"{missing} (transmission {stepper.transmission!r})")
         column = stored.names.index(stepper.transmission)
         return [float(row[column]) for row in stored.values]
+
+
+def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
+    """The report line of a motor that left the range in which the stepper model reproduces its part's published curve
+    (SCO-033, LIB-022): driven coarser than 16 microsteps, or its shaft's peak recorded speed at or above 99 % of the
+    curve's last speed. None within the range. A motor without a step and direction driver has no microsteps to
+    judge, and a run that broke off before its first sample no speed; one whose shaft speed the run did not record,
+    or recorded no finite value of, gets a line saying so."""
+    left: list[str] = []
+    unread = False
+    if stepper.driver is not None and stepper.microsteps < COARSEST_MICROSTEPS:
+        left.append(
+            f"it is driven at {stepper.microsteps} microsteps, coarser than {COARSEST_MICROSTEPS}, where its torque at "
+            "low speed reads up to a fifth too low, and at full step it cannot run at all"
+        )
+    if len(stepper.torque_speed) > 0 and len(recording.times()) > 0:
+        last = stepper.torque_speed[-1][0]
+        limit = LAST_SPEED_SHARE * last
+        try:
+            speed = recording.series(f"joint:{stepper.shaft_joint}.velocity")
+        except KeyError:
+            unread = True
+        else:
+            sizes = [(abs(value), time) for time, value in zip(speed.times, speed.values, strict=True)]
+            finite = [item for item in sizes if math.isfinite(item[0])]
+            if len(finite) == 0:
+                unread = True
+            else:
+                top, when = max(finite, key=lambda item: item[0])
+                if top >= limit:
+                    left.append(
+                        f"its shaft reached {top:.6g} rad/s at {when:.6g} s, at or above {limit:.6g} rad/s, "
+                        f"{LAST_SPEED_SHARE * 100.0:g} % of its torque-speed curve's last speed, {last:.6g} rad/s, "
+                        "above which the model gives the motor no torque: one that is driven is lost there at any load"
+                    )
+    label = f"motor '{stepper.motor}' (part {stepper.part})"
+    missing = "the run recorded no shaft speed of it to check against its torque-speed curve's last speed"
+    if len(left) == 0:
+        if unread:
+            return f"{label}: {missing} (SCO-033)"
+        return None
+    if unread:
+        left.append(missing)
+    return (
+        f"{label} left the range its model holds in (SCO-033, LIB-022): {'; '.join(left)}. Steps it lost and torque it "
+        "lacked in this run may not be so on the machine"
+    )
 
 
 # ===== Not valid, crossings and approximations ==============================

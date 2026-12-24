@@ -89,6 +89,8 @@ types:
       held_constant: true
       temperature: "298.15 K"
     failure_modes: [stuck, noisy, dropped]
+    senses:
+      targets: [joint, payload, joint_reaction]
     plugin:
       python: mechsim.library.slow_path:LoadCell
       cpp: load_cell

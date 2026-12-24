@@ -59,6 +59,12 @@ then in MOVING the overload, encoder and limit supervisors (`begin_stop` shorten
 deceleration limit; `stop_reason` picks READY or the latched fault on arrival), then motion, outputs, heartbeat. Motion
 start/end events bracket every profile per axis (FW-028). `mechsim_fw_add_app(name [sources...])` defaults to `main_tick.c`.
 
+A design's own folder (FW-072, DES-059): `-DMECHSIM_FW_APPLICATION=<absolute folder>` builds every `*.c` below it as target
+`mechsim_application`, by `mechsim_fw_add_app` and with an include check of its own (`application_include_check`,
+`mechsim_fw_check_includes(name root)`). Empty, the default: the shipped applications alone. A design with a folder needs no
+line in this tree. `OBJECT_DEPENDS` names every file of the folder, since Ninja loses the compiler's header list for a path
+the shell must quote.
+
 Arm controller: states 1 NOT_HOMED, 2 HOMING, 3 READY, 4 MOVING, 5 FAULT. Lines in: `target <x> <y>` (metres from the
 shoulder axis), `joints <t1> <t2>` (rad), `home`, `reset`; out: `status <state> <fault>`, `current_joints <t1> <t2>`
 (every 100 ticks in READY and MOVING, and on arrival). Faults 1 not_homed, 2 outside_workspace, 3 busy (homing, moving,
@@ -131,7 +137,8 @@ Firmware owns `step_count[]`.
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).
 
-Include rule (FW-005, FW-006): `cmake/include_check.cmake`, at configure and as target `firmware_include_check`. Allowed:
+Include rule (FW-005, FW-006): `cmake/include_check.cmake`, at configure and as target `firmware_include_check`; for a
+design's own folder with that folder in the place of `app/`. Allowed:
 `mechsim_board.h` resolving to `board_interface/` (a same-named file under `app/` fails), the C11 freestanding headers,
 or a quoted header inside `app/` without `..`. Every file under `app/` is read, whatever its
 suffix, after splices and comments are removed. Loose `.c`/`.h` directly in `board/` fail (C5).

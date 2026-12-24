@@ -251,9 +251,9 @@ def test_a_citation_of_lib_021_that_shows_nothing_is_found(test: ReferenceTest, 
 
 
 # The shipped types no run reads, so LIB-021 asks no reference test of them, exactly: a type added to the catalog
-# without a test, one whose citing test goes, and an entry that has one by now each fail. A tool's mass is in no body's
-# (BLD-047), and a case states its payload's mass itself (both in test_shipped_load_types.py).
-READ_BY_NO_RUN = {"end_effector", "hook", "payload"}
+# without a test, one whose citing test goes, and an entry that has one by now each fail. A case states its payload's
+# mass itself (test_shipped_load_types.py).
+READ_BY_NO_RUN = {"payload"}
 
 
 def without_a_reference_test() -> list[str]:
