@@ -16,4 +16,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M9-R2 fix round | module-writer (resumed) | 509K | 26 calls (whole transcript); 48f3c61; five items, 19 gantry runs on the final code |
 | 2026-12-24 | Narrow re-check of M9-R2 | Fable (general-purpose, fresh) | 171K | 17 calls; accept, own runs of G7, G12, G13, G14; a dip in the recorded force as the lift lands on its stop |
 | 2026-12-24 | M9-T2: a second user machine, reference tests on user copies | module-writer | 320K | 40 calls; 2ba7499 |
-| 2026-12-24 | Invariant audit of M9-T2 | invariant-auditor (Sonnet) | see its notice | no product rule broken; ACC-055 lacks the turntable's own bounds, a mistake test that swaps lines and not pins |
+| 2026-12-24 | Invariant audit of M9-T2 | invariant-auditor (Sonnet) | 76K | no product rule broken; ACC-055 lacks the turntable's own bounds, a mistake test that swaps lines and not pins |
+| 2026-12-24 | M9-E2: forces recorded as the step applied them, and a landing on a travel limit | module-writer | 476K | 104 calls; b0bbdfe, 876df18; three tests outside its files left red for a ruling |
