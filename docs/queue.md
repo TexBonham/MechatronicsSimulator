@@ -59,6 +59,11 @@ holds the same tree as that main plus the briefs.
   Review (Fable, 242K): accept with fixes, own oracle to round-off; beside it a rope that snaps on a tension no step applied (older, for the gate) and
   G7's and G9's impact rows gone with the false peak. Fix round running (`m8-e1-fix.md`). The gantry's baseline regenerated whole on
   `wip/11-land3` (`10-b1`): six values of G15, no status.
+  Fix round fd3a96e (299K, whole transcript): eight tests more, no arithmetic changed, the extra pass under 1 % of a step. Beside it a second older defect: a rope on a
+  turning body can end a run with "taut set did not settle" (for the gate, 10).
+- Landing 3 (`wip/11-land3`, af3a92b: C1, E1, the baseline, contract rows): four workflows and a narrow Fable review (`review-land3.md`) running. 054d759 failed two tests
+  of the `python` jobs: the baseline joined by hand was not wrapped as its writer wraps it (the coordinator's; written by the writer now, same content).
+  P1 runs beside them on that head (`10-b1`, its folder `/home/user/my-slide/`). Then P1's fix brief, ACC-055, the gate (`gate-*.md`, `review-round11-gate.md`).
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
