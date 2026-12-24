@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <numbers>
@@ -15,6 +16,7 @@
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
+#include "mechsim/engine/transmission.hpp"
 #include "reaction_helpers.hpp"
 #include "rope_helpers.hpp"
 
@@ -669,6 +671,220 @@ TEST_CASE("applied reaction: weld, contact and air balance beside a rope, a carr
     CHECK(open > 0);
     CHECK(driven > 0);
     CHECK(balance.solved_again > 0);
+}
+
+// ===== Landing on a travel limit ==========================================
+
+namespace {
+
+enum class Hung : std::uint8_t { Nothing, Weld, OneSegment, Chain };
+
+// What a carriage's joint reads around the step a joint below it lands on its limit.
+struct Landing {
+    int step = -1;             // the first in which the limit pushes
+    double limit = 0.0;        // its force in that step, N
+    double worst_lift = 0.0;   // largest abs(the lift's joint force along its axis less the limit's), N
+    double peak = 0.0;         // largest root reaction, N
+    std::vector<double> root;  // vertical root reaction per step, N
+};
+
+}  // namespace
+
+// A lift on a carriage falls onto its lower travel limit (ENG-013) with nothing, a welded payload or a payload on a
+// rope on it, let go at the start or, on a belt, when its motor's drive is cut. The limit is a row of the solve, so its
+// impulse is in the velocity the step ends with and not among the recorded external forces: it reaches the reaction
+// through m (a - g) alone. The lift on its own has a closed form: the step that would pass the bound ends on it, at
+// v = -gap / h, and the next at 0, so the limit carries m ((v_1 - v_0) / h + g) in both and m g after them.
+TEST_CASE("applied reaction: a joint that lands on its travel limit balances in that step, around it and at rest",
+          "[ENG-013][ENG-035]") {
+    for (const double h : {step_length, 0.1 * step_length}) {
+        for (const Hung hung : {Hung::Nothing, Hung::Weld, Hung::OneSegment, Hung::Chain}) {
+            for (const bool motor : {false, true}) {
+                MultibodyModel model;
+                model.gravity = down();
+                model.bodies.push_back(slide("carriage", -1, Eigen::Vector3d::UnitX(), 2.0));
+                Body lift = slide("lift", 0, Eigen::Vector3d::UnitZ(), 0.4);
+                const double drop = 1.23e-3;
+                lift.joint.lower = Eigen::VectorXd::Constant(1, -drop);
+                model.bodies.push_back(lift);
+                Watch watch{{1}, {0}};
+                Eigen::Index shaft = -1;
+                if (motor) {
+                    Body rotor;
+                    rotor.name = "shaft";
+                    rotor.joint.axis = Eigen::Vector3d::UnitY();
+                    rotor.inertia = 1e-5 * Eigen::Matrix3d::Identity();
+                    model.bodies.push_back(rotor);
+                    shaft = 2;
+                    mechsim::engine::Transmission belt;
+                    belt.input_body = shaft;
+                    belt.output_body = 1;
+                    belt.ratio = 0.01;
+                    belt.stiffness = 1e5;
+                    belt.damping = 20.0;
+                    model.transmissions.push_back(belt);
+                    watch.held.push_back(shaft);
+                    watch.roots.push_back(shaft);
+                }
+                const auto load = static_cast<Eigen::Index>(model.bodies.size());
+                const Eigen::Vector3d below(0.0, 0.0, -0.3);
+                if (hung == Hung::Weld) {
+                    Body payload = free_body("payload", 2.0, Eigen::Vector3d(4e-3, 6e-3, 8e-3).asDiagonal());
+                    payload.joint.position = below;
+                    model.bodies.push_back(payload);
+                } else if (hung != Hung::Nothing) {
+                    static_cast<void>(add_bob(model, below, 2.0));
+                    Rope rope;
+                    rope.from_body = 1;
+                    rope.to_body = load;
+                    rope.segments = 1;
+                    if (hung == Hung::Chain) {
+                        rope.segments = 8;
+                    }
+                    rope.axial_rigidity = 2e5;
+                    rope.damping = 20.0;
+                    rope.mass_per_length = 0.02;
+                    rope.rest_length =
+                        0.3002;  // 0.2 mm slack: laid at rest length it falls on the edge of its taut set
+                    static_cast<void>(add_rope(model, rope, Eigen::Vector3d::Zero(), below));
+                }
+                MultibodyProvider provider(model);
+                State state = start_of(provider);
+                // Everything at one speed along x: a payload on a Free joint does not leave rest (ENG-011).
+                state.v[0] = 0.2;
+                if (hung == Hung::Weld) {
+                    state.v[provider.velocity_offset(load) + 3] = 0.2;
+                    provider.set_attachment(load, 1, true, state.q);
+                } else if (hung != Hung::Nothing) {
+                    for (Eigen::Index b = load; b < static_cast<Eigen::Index>(model.bodies.size()); ++b) {
+                        state.v[provider.velocity_offset(b)] = 0.2;
+                    }
+                }
+                Landing seen;
+                watch.seen = [&](int n, const MultibodyProvider& p, const std::vector<Eigen::Vector3d>&,
+                                 const std::vector<Eigen::Vector3d>&) {
+                    const JointOutput& held = joint_of(p, 1);
+                    if (held.limit_force[0] > 0.0 && seen.step < 0) {
+                        seen.step = n;
+                        seen.limit = held.limit_force[0];
+                    }
+                    double along = held.generalized_force[0] - held.limit_force[0];
+                    if (motor) {
+                        along -= p.outputs().transmissions[0].force;
+                    }
+                    seen.worst_lift = std::max(seen.worst_lift, std::abs(along));
+                    seen.root.push_back(joint_of(p, 0).reaction_wrench[5]);
+                    seen.peak = std::max(seen.peak, std::abs(seen.root.back()));
+                };
+                const int cut = static_cast<int>(std::lround(0.03 / h));
+                const Inputs drive = [&](int n, MultibodyProvider& p, Eigen::VectorXd&) {
+                    if (!motor) {
+                        return;
+                    }
+                    if (n < cut) {
+                        p.set_joint_drive(shaft, 0, 0.0, 200.0, 0.1);
+                    }
+                    if (n == cut) {
+                        p.clear_joint_drive(shaft, 0);
+                    }
+                };
+                const int steps = static_cast<int>(std::lround(0.4 / h));
+                const Balance balance = watch_balance(provider, state, h, steps, watch, drive);
+                double weight = 0.0;  // on the carriage's joint; the shaft has its own to the world
+                for (std::size_t b = 0; b < model.bodies.size(); ++b) {
+                    if (static_cast<Eigen::Index>(b) != shaft) {
+                        weight += gravity * model.bodies[b].mass;
+                    }
+                }
+                REQUIRE(seen.step > 0);
+                const auto at_step = static_cast<std::size_t>(seen.step);
+                std::printf(
+                    "  h %g s, hung %d, motor %d: lands in step %d, limit %.6g N; root %.6g, %.6g, %.6g, %.6g N, at "
+                    "the "
+                    "end %.6g N of weight %.6g N; the lift's joint less its limit and belt %.3e N\n",
+                    h, static_cast<int>(hung), static_cast<int>(motor), seen.step, seen.limit, seen.root[at_step - 1],
+                    seen.root[at_step], seen.root[at_step + 1], seen.root[at_step + 2], seen.root.back(), weight,
+                    seen.worst_lift);
+                check("landing on a limit", balance, seen.peak);
+                CHECK(seen.worst_lift <= bound * seen.peak);
+                CHECK(seen.root[at_step] > weight);
+                if (hung == Hung::Nothing && !motor) {
+                    const double fallen = -gravity * h * seen.step;
+                    const double gap = drop - gravity * h * h * seen.step * (seen.step + 1) / 2.0;
+                    const double lands = 0.4 * ((-gap / h - fallen) / h + gravity);
+                    const double stops = 0.4 * (gap / (h * h) + gravity);
+                    CHECK(std::abs(seen.limit - lands) <= bound * seen.peak);
+                    CHECK(std::abs(seen.root[at_step + 1] - 2.0 * gravity - stops) <= bound * seen.peak);
+                    CHECK(std::abs(seen.root[at_step + 2] - weight) <= bound * seen.peak);
+                }
+            }
+        }
+    }
+}
+
+// The same landing on a carriage a member carries (ENG-052), the member's parent fixed to the world: the parent's
+// reaction is the sum of m (a - g) over all bodies, the member's own among them, a = J_0 (v_1 - v_0) / h + J' v_0 at
+// the step's start (their joints turn, so the difference of their end velocities is not it). The lift's stop strikes
+// the member one step later (ENG-052) and the member rings: its bodies' m a, which is no error, takes the reading below
+// the weight and above it again.
+TEST_CASE("applied reaction: a landing on a carried carriage balances, the member's own inertia with it",
+          "[ENG-013][ENG-052]") {
+    mechsim::engine::test::CarriedRig rig = mechsim::engine::test::carried_rig(
+        mechsim::engine::BeamEnds::SimplySupported, 8, 2.0, 0.0, true, mechsim::engine::test::ParentKind::Fixed, 0.02);
+    Body lift = slide("lift", rig.carriage, Eigen::Vector3d::UnitY(), 0.4);
+    lift.joint.lower = Eigen::VectorXd::Constant(1, -1.23e-3);
+    rig.model.bodies.push_back(lift);
+    const Eigen::Index lift_body = rig.carriage + 1;
+    MultibodyProvider provider(rig.model);
+    State state = mechsim::engine::test::start_state(provider, rig.carriage, 0.5 * rig.spec.length);
+    const double h = 0.1 * step_length;
+    SemiImplicitEuler integrator(StepConfig{h});
+    const std::vector<Body>& bodies = rig.model.bodies;
+    double weight = 0.0;
+    for (const Body& body : bodies) {
+        weight += gravity * body.mass;
+    }
+    int landed = -1;
+    double worst = 0.0;
+    double peak = 0.0;
+    double least = std::numeric_limits<double>::infinity();
+    double least_carriage = 0.0;
+    for (int n = 0; n < 3000; ++n) {
+        const State start = state;
+        static_cast<void>(provider.step(integrator, state));
+        const double turn = 1e-4;
+        State ahead = start;
+        State behind = start;
+        ahead.q = provider.integrate_positions(start.q, start.v, turn);
+        behind.q = provider.integrate_positions(start.q, start.v, -turn);
+        State solved = start;
+        solved.v = state.v;
+        const std::vector<Eigen::Vector3d> v_0 = mechsim::engine::test::com_velocities(provider, start);
+        const std::vector<Eigen::Vector3d> v_1 = mechsim::engine::test::com_velocities(provider, solved);
+        const std::vector<Eigen::Vector3d> v_a = mechsim::engine::test::com_velocities(provider, ahead);
+        const std::vector<Eigen::Vector3d> v_b = mechsim::engine::test::com_velocities(provider, behind);
+        Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+        for (std::size_t b = 0; b < bodies.size(); ++b) {
+            sum += bodies[b].mass * ((v_1[b] - v_0[b]) / h + (v_a[b] - v_b[b]) / (2.0 * turn) - rig.model.gravity);
+        }
+        const Eigen::Vector3d held = joint_of(provider, 0).reaction_wrench.tail<3>();
+        worst = std::max(worst, (held - sum).norm());
+        peak = std::max(peak, held.norm());
+        if (landed < 0 && joint_of(provider, lift_body).limit_force[0] > 0.0) {
+            landed = n;
+        }
+        if (landed >= 0 && n > landed + 2 && held.y() < least) {
+            least = held.y();
+            least_carriage = joint_of(provider, rig.carriage).reaction_wrench[4];
+        }
+    }
+    std::printf(
+        "[ENG-013][ENG-052] landing over a member: lands in step %d; root peak %.6g N, least after it %.6g N of weight "
+        "%.6g N, where the carriage's joint reads %.6g N; worst against m (a - g) %.3e N\n",
+        landed, peak, least, weight, least_carriage, worst);
+    CHECK(landed > 0);
+    CHECK(worst <= bound * peak);
+    CHECK(least < weight - 1.0);
 }
 
 // ===== What does not change ==============================================
