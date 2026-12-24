@@ -52,6 +52,9 @@ holds the same tree as that main plus the briefs.
 - Landing 2 merged 2026-12-24 as a9d4b6c (b9799bb, eleven jobs green on four workflows). Wave 3 dispatched on the owner's words of the day:
   E1 (`wip/11-e1`, worktree `10-land`) and C1 (`wip/11-c1`, worktree `10-b1`). "Keep going until the gate, then report" (owner,
   2026-12-24): P1 (`m8-p1.md`), its fix brief and the gate follow without a stop, unless something blocks or changes what is built.
+- C1 (`wip/11-c1`, 59d1daa; 263K, 83 calls): DES-060 `catalog`, REC-030, one place that resolves a design's catalog. Audit (Sonnet, 114K): no major finding. Review
+  (Fable, 246K): accept with fixes, no silent wrong catalog. Fix round 2a9b1fc (`m8-c1-fix.md`): a run loads its own copy of its firmware, since both runtimes
+  read their file again at every reset. Re-check: accept; its two low faults fixed on `wip/11-land3` (`10-b1`), which waits for E1.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
