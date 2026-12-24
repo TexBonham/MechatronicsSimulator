@@ -303,9 +303,9 @@ def test_a_types_name_is_compared_nowhere_and_a_neutral_form_only_where_allowed(
     ],
 )
 def test_the_finder_sees_a_comparison_in_each_form_and_no_message(body: str, caught: bool) -> None:
-    """Forms it does not find: `item.type.startswith("brake")`, an intersection of two sets, `getattr` by a name built
-    of the type's, a helper that is given the component and the name and compares inside, and the names that are
-    categories as well (`type_names`)."""
+    """Forms it does not find: `item.type.startswith("brake")`, and so `endswith`, `split` and `removeprefix`, an
+    intersection of two sets, `getattr` by a name built of the type's, a helper that is given the component and the name
+    and compares inside, and the names that are categories as well (`type_names`)."""
     header = """STEPPER = "stepper_behavioral"
 TABLE = {STEPPER: 1, "brake": 2}
 RAILS = {name: port for name, port in TABLE.items()}

@@ -102,9 +102,22 @@ def test_the_guides_part_and_type_run_in_the_guides_lever(machine: Path, folder:
         assert (gear.ratio, gear.efficiency, gear.stiffness) == (20.0, efficiency, stiffness)
 
 
-@pytest.mark.req("LIB-008", "BLD-045")
+@pytest.mark.req("LIB-008")
+def test_a_transmissions_plugin_takes_the_word_the_guide_says(folder: Path) -> None:
+    assert "it is a label no run reads: write the same word as under `transmission`" in " ".join(SECTION.split())
+    path = folder / "gears.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "transmission: gear_pair\n    plugin: {cpp: gear_pair}\n" in text
+    path.write_text(text.replace("{cpp: gear_pair}", "{cpp: brake}"), encoding="utf-8")
+    out, err = io.StringIO(), io.StringIO()
+    assert main(["validate", str(path)], None, out, err) == EXIT_FAIL
+    said = "its 'plugin.cpp' names the C++ built-in 'brake': write 'gear_pair' there"
+    assert said in " ".join((out.getvalue() + err.getvalue()).split())
+
+
+@pytest.mark.req("LIB-008", "BLD-005", "BLD-045")
 def test_a_self_locking_gear_is_refused_as_the_guide_says(machine: Path, folder: Path) -> None:
-    assert "a gear with `self_locking: true`, such as a worm, is refused" in SECTION
+    assert "a gear, such as a worm, or a belt with `self_locking: true` is refused" in SECTION
     path = folder / "gears.yaml"
     path.write_text(path.read_text(encoding="utf-8").replace("default: false", "default: true"), encoding="utf-8")
     with pytest.raises(DriverError, match="part 'planetary_20to1' is self-locking, which a gear pair cannot be"):

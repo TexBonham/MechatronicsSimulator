@@ -396,9 +396,10 @@ parts:
 Nothing goes by a type's name, only by what its file says:
 
 - **`plugin.cpp`** is the built-in that runs a motor, a driver, a sensor or another part with pins: copy the shipped type on it and
-  change what differs. A type that lacks a value, a pin or a declaration its built-in needs is refused with what to add.
+  change what differs. A type that lacks a value, a pin or a declaration its built-in needs is refused with what to add. For a
+  transmission it is a label no run reads: write the same word as under `transmission`.
 - **`transmission`** is how a transmission moves: `gear_pair` an angle per angle, `belt_pulley` and `lead_screw` a length per angle.
-  Only a `lead_screw` can hold its load by itself: a gear with `self_locking: true`, such as a worm, is refused.
+  Only a `lead_screw` can hold its load by itself: a gear, such as a worm, or a belt with `self_locking: true` is refused.
 - **`senses`** is what a sensor can be put on, `targets`: `joint`, `body`, `payload`, `joint_reaction`; and which of `position`,
   `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
 - **`acts_on: joint`** is a brake's: its component names the joint it holds.

@@ -203,19 +203,22 @@ LACKS: list[tuple[str, str, Data, tuple[str, ...]]] = [
         "a switch that counts backwards",
         "limit_switch",
         {"senses": {**SWITCH, "optional": ["reversed"]}},
-        ("which needs no field 'reversed' under 'senses', which it does not read",),
+        ("; the file states field 'reversed' under 'senses', which the built-in does not read: remove it",),
     ),
     (
         "an encoder of a body",
         "incremental_encoder",
         {"senses": {"targets": ["body"]}},
-        ("which needs target 'joint' under 'senses', no target 'body' under 'senses', which it does not read",),
+        (
+            "which needs target 'joint' under 'senses'; the file states target 'body' under 'senses', which the "
+            "built-in does not read: remove it",
+        ),
     ),
     (
         "an encoder of a payload too",
         "linear_encoder",
         {"senses": {"targets": ["joint", "payload"]}},
-        ("which needs no target 'payload' under 'senses', which it does not read",),
+        ("; the file states target 'payload' under 'senses', which the built-in does not read: remove it",),
     ),
     (
         "a load cell on a body",
@@ -229,27 +232,37 @@ LACKS: list[tuple[str, str, Data, tuple[str, ...]]] = [
         "a watchdog that holds a joint",
         "watchdog",
         {"acts_on": "joint"},
-        ("which needs no 'acts_on', which it does not read",),
+        ("; the file states 'acts_on', which the built-in does not read: remove it",),
     ),
     (
         "a relay that holds a joint",
         "estop_relay",
         {"acts_on": "joint"},
-        ("which needs no 'acts_on', which it does not read",),
+        ("; the file states 'acts_on', which the built-in does not read: remove it",),
     ),
 ]
 
 
 @pytest.mark.req("LIB-008", "DES-043")
 @pytest.mark.parametrize(("shipped", "declared", "said"), [case[1:] for case in LACKS], ids=[c[0] for c in LACKS])
-def test_a_type_that_lacks_a_declaration_its_built_in_needs_is_refused(
+def test_a_type_whose_declarations_are_not_what_its_built_in_reads_is_refused(
     tmp_path: Path, shipped: str, declared: Data, said: tuple[str, ...]
 ) -> None:
     text = refused(tmp_path, *mine(shipped, **declared))
     built_in = default_registry().component_type(shipped).plugin.cpp
-    assert f"type 'mine' names the C++ built-in {built_in!r}, which needs " in text
+    assert f"type 'mine' names the C++ built-in {built_in!r}" in text
+    assert "needs no" not in text
     for words in said:
         assert words in text
+
+
+@pytest.mark.req("LIB-008", "DES-043")
+def test_a_type_without_senses_is_told_of_no_target_it_never_wrote(tmp_path: Path) -> None:
+    """The joint a sensor senses by default stands in no file, so there is nothing to remove."""
+    text = refused(tmp_path, *mine("serial_imu", senses=None))
+    assert "type 'mine' names the C++ built-in 'serial_imu', which needs target 'body' under 'senses'" in text
+    assert "the file states" not in text
+    assert "'joint'" not in text
 
 
 ENOUGH: list[tuple[str, str, Data]] = [
@@ -303,6 +316,41 @@ def test_a_transmission_without_what_its_form_reads_is_refused(tmp_path: Path, f
             assert f"transmission type 'mine' must carry parameter {name!r}" in refused(tmp_path / name, kind, part)
 
 
+OTHERS = [
+    *(("gear_pair", name) for name in (*sorted(BUILT_INS), "belt_pulley", "lead_screw")),
+    ("lead_screw", "brake"),
+    ("lead_screw", "gear_pair"),
+    ("belt_pulley", "step_dir_driver"),
+    ("belt_pulley", "lead_screw"),
+]
+
+
+@pytest.mark.req("LIB-008", "DES-058")
+@pytest.mark.parametrize(("form", "named"), OTHERS)
+def test_a_form_beside_the_name_of_another_model_is_refused(tmp_path: Path, form: str, named: str) -> None:
+    """It ran as its form while `validate` asked for the pins of what `plugin.cpp` names: a brake's power for a
+    screw."""
+    text = refused(tmp_path, *mine(form, plugin={"cpp": named}))
+    what = f"the C++ built-in {named!r}"
+    if named in FORMS:
+        what = f"another form, {named!r}"
+    said = f"type 'mine' names the transmission form {form!r}; its 'plugin.cpp' names {what}: write {form!r} there"
+    assert said in text
+
+
+@pytest.mark.req("LIB-008", "DES-058")
+@pytest.mark.parametrize("plugin", [{"cpp": "my_gearbox"}, {"python": "my.gears:Gear"}])
+def test_a_plugin_nothing_knows_beside_a_form_changes_nothing(tmp_path: Path, plugin: Data) -> None:
+    data = _on_a_link("mine", "mine_1", ("input", "output"), {})
+    told: list[tuple[PhysicsModel, list[str]]] = []
+    for place, named in (("own", {"cpp": "gear_pair"}), ("unknown", plugin)):
+        registry = loaded(tmp_path / place, *mine("gear_pair", plugin=named))
+        design = Design.model_validate(data, context={"registry": registry})
+        told.append((model_of(data, registry), design_problems(design, registry)))
+    assert told[0] == told[1]
+    assert told[0][0].transmissions[0].type == "gear_pair"
+
+
 @pytest.mark.req("LIB-008")
 def test_a_gears_ratio_is_no_belts_and_a_belts_travel_no_gears(tmp_path: Path) -> None:
     text = refused(tmp_path / "gear", *mine("gear_pair", transmission="belt_pulley"))
@@ -328,18 +376,14 @@ def test_a_part_below_the_tier_of_a_forms_ratio_is_refused_and_below_its_stiffne
 
 
 @pytest.mark.req("LIB-008")
-def test_a_belts_self_locking_is_no_flag_the_belt_reads(tmp_path: Path) -> None:
-    """The category asks every transmission for the parameter; only a screw and a gear are read for it."""
-    for form, read in (("belt_pulley", False), ("lead_screw", True), ("gear_pair", True)):
+def test_every_form_reads_self_locking_as_a_flag(tmp_path: Path) -> None:
+    for form in sorted(FORMS):
         kind, part = mine(form)
         (flag,) = [item for item in kind["parameters"] if item["name"] == "self_locking"]
         flag.clear()
         flag.update(name="self_locking", dimension="dimensionless", default="0")
         part["values"].pop("self_locking", None)
-        if read:
-            assert "parameter 'self_locking' as flag" in refused(tmp_path / form, kind, part)
-        else:
-            assert loaded(tmp_path / form, kind, part).has_type("mine")
+        assert "parameter 'self_locking' as flag" in refused(tmp_path / form, kind, part)
 
 
 # ===== In a design ==========================================================
@@ -530,7 +574,7 @@ def test_a_type_called_a_gear_that_declares_a_travel_moves_a_length_per_angle(tm
     """A type named `gear_pair_of_mine` with a belt's values, 40 mm a turn: r = 0.04 / (2 pi) m/rad. The link, m = 1 kg
     on a vertical slide, falls and turns the shaft I_s through it without loss: x = r theta, and
     a = -m g / (m + I_s / r^2) = -9.81 / 3.467 = -2.829 m/s^2."""
-    kind, part = mine("belt_pulley", transmission=form)
+    kind, part = mine("belt_pulley", transmission=form, plugin={"cpp": form})
     kind["name"] = part["type"] = "gear_pair_of_mine"
     registry = loaded(tmp_path, kind, part)
     slide = {"link_joint": "prismatic", "link_axis": (0.0, 1.0, 0.0)}
@@ -562,6 +606,48 @@ def test_a_type_called_a_belt_that_declares_a_gear_moves_an_angle_per_angle(tmp_
     assert turned == pytest.approx(20.0 * fallen, rel=1e-3)
     expected = -G * 0.1 / (LINK_IC + 0.01 + 400.0 * SHAFT_IZZ) * H * H * steps * (steps + 1) / 2.0
     assert fallen == pytest.approx(expected, rel=2e-3)
+
+
+@pytest.mark.req("BLD-005", "BLD-045", "LIB-024", "DES-058")
+@pytest.mark.parametrize("own", [False, True], ids=["override", "part"])
+@pytest.mark.parametrize(
+    ("form", "said"),
+    [
+        ("belt_pulley", "a belt cannot be: the engine's self-locking row is the lead screw's (BLD-005)"),
+        ("gear_pair", "a gear pair cannot be: the engine's self-locking row is the lead screw's (LIB-040, BLD-045)"),
+        ("lead_screw", ""),
+    ],
+)
+def test_only_a_screw_locks_itself_and_the_others_are_refused(
+    tmp_path: Path, form: TransmissionForm, said: str, own: bool
+) -> None:
+    """A belt so marked ran as one that is not, in silence. `validate` and the build say the same, of a value the part
+    gives and of one the design does."""
+    kind, part = mine(form)
+    overrides: Data = {"self_locking": True}
+    if own:
+        part["values"].update(overrides)
+        overrides = {}
+    registry = loaded(tmp_path, kind, part)
+    mounts, place = ("pulley_bore", "belt_clamp"), {"link_joint": "prismatic", "link_axis": (0.0, 1.0, 0.0)}
+    if form == "gear_pair":
+        mounts, place = ("input", "output"), {}
+    if form == "lead_screw":
+        mounts = tuple(mount["name"] for mount in kind["mechanical"]["mounts"])
+    data = _on_a_link("mine", "mine_1", mounts, overrides, **place)
+    design = Design.model_validate(data, context={"registry": registry})
+    told = [line for line in design_problems(design, registry) if "self-locking" in line]
+    if said == "":
+        (screw,) = model_of(data, registry).transmissions
+        assert isinstance(screw, LeadScrew)
+        assert screw.self_locking is True
+        assert told == []
+        return
+    line = f"transmission 'drive': part 'mine_1' is self-locking, which {said}"
+    with pytest.raises(BuildError) as raised:
+        model_of(data, registry)
+    assert raised.value.failures == [line]
+    assert told == [line]
 
 
 @pytest.mark.req("LIB-008", "BLD-005", "DES-058")

@@ -203,7 +203,7 @@ BUILT_INS: Mapping[str, BuiltIn] = {
 }
 
 # What `mechsim/builder/physics.py` reads of a transmission by its form. A part below the tier of `stiffness` is refused
-# by the build, which names the tier to choose (BLD-005); a belt has no self-locking row, so its flag is not read.
+# by the build, which names the tier to choose (BLD-005).
 _TRAVEL: Mapping[str, tuple[str, ...]] = {
     "stiffness": ("[mass] / [time] ** 2",),
     "backlash": ("[length]",),
@@ -212,7 +212,7 @@ _TRAVEL: Mapping[str, tuple[str, ...]] = {
 FORMS: Mapping[TransmissionForm, BuiltIn] = {
     "belt_pulley": BuiltIn(
         "transmission",
-        needs={"ratio": (TRAVEL_PER_ANGLE,), "efficiency": RATIO},
+        needs={"ratio": (TRAVEL_PER_ANGLE,), "efficiency": RATIO, "self_locking": FLAG},
         takes=_TRAVEL,
         optional={"damping_ratio": RATIO},
     ),
@@ -248,35 +248,51 @@ def _built_on(kind: ComponentType) -> tuple[str, BuiltIn] | None:
     return f"C++ built-in {kind.plugin.cpp!r}", built_in
 
 
-def _undeclared(kind: ComponentType, built_in: BuiltIn) -> list[str]:
-    """The declarations `kind` lacks of those its built-in needs, and those it makes that the built-in cannot read,
-    which an instance would then write to no effect."""
+def _mislabelled(kind: ComponentType) -> str | None:
+    """What `plugin.cpp` of a type that declares a transmission form names, where that is another model. No run reads it
+    of such a type, but `validate` would ask for the pins of the built-in it names."""
+    named = kind.plugin.cpp
+    if kind.transmission is None or named is None or named == kind.transmission:
+        return None
+    if named in BUILT_INS:
+        return f"its 'plugin.cpp' names the C++ built-in {named!r}: write {kind.transmission!r} there"
+    if named in FORMS:
+        return f"its 'plugin.cpp' names another form, {named!r}: write {kind.transmission!r} there"
+    return None
+
+
+def _undeclared(kind: ComponentType, built_in: BuiltIn) -> tuple[list[str], list[str]]:
+    """The declarations `kind` lacks of those its built-in needs, and those its file states that the built-in does not
+    read, which an instance would then write to no effect."""
     missing: list[str] = []
+    unread: list[str] = []
     if built_in.acts_on and kind.acts_on is None:
         missing.append("'acts_on: joint'")
     if kind.acts_on is not None and not built_in.acts_on:
-        missing.append("no 'acts_on', which it does not read")
+        unread.append("'acts_on'")
     if len(built_in.targets) == 0:
-        return missing
+        return missing, unread
     senses = kind.sensing()
     if set(senses.targets).isdisjoint(built_in.targets):
         missing.append(f"target {' or '.join(map(repr, built_in.targets))} under 'senses'")
-    for target in senses.targets:
-        if target not in built_in.targets:
-            missing.append(f"no target {target!r} under 'senses', which it does not read")
     given: set[str] = set(senses.required)
     for field_name in built_in.required:
         if field_name not in given:
             missing.append(f"field {field_name!r} among 'required' under 'senses'")
+    if kind.senses is None:
+        return missing, unread
+    for target in senses.targets:
+        if target not in built_in.targets:
+            unread.append(f"target {target!r} under 'senses'")
     for declared in senses.fields():
         if declared not in (*built_in.required, *built_in.fields):
-            missing.append(f"no field {declared!r} under 'senses', which it does not read")
-    return missing
+            unread.append(f"field {declared!r} under 'senses'")
+    return missing, unread
 
 
 def built_in_problem(kind: ComponentType) -> str | None:
-    """What a type lacks of what the built-in it names, or the transmission form it declares, reads of it (LIB-008), in
-    one line."""
+    """What a type lacks of what the built-in it names, or the transmission form it declares, reads of it, and what it
+    states that is not read or names another model (LIB-008), in one line."""
     found_on = _built_on(kind)
     if found_on is None:
         return None
@@ -310,11 +326,20 @@ def built_in_problem(kind: ComponentType) -> str | None:
             missing.append(f"pin {name!r} ({direction})")
         elif pins[name] != direction:
             missing.append(f"pin {name!r} as {direction} (it has {pins[name]})")
+    unread: list[str] = []
     if kind.category == built_in.category:
-        missing += _undeclared(kind, built_in)
-    if len(missing) == 0:
+        undeclared, unread = _undeclared(kind, built_in)
+        missing += undeclared
+    problems = [f"the file states {item}, which the built-in does not read: remove it" for item in unread]
+    mislabelled = _mislabelled(kind)
+    if mislabelled is not None:
+        problems.append(mislabelled)
+    if len(missing) == 0 and len(problems) == 0:
         return None
-    return f"type {kind.name!r} names the {base}, which needs {', '.join(missing)}"
+    opening = f"type {kind.name!r} names the {base}"
+    if len(missing) > 0:
+        opening += f", which needs {', '.join(missing)}"
+    return "; ".join([opening, *problems])
 
 
 def tier_problem(kind: ComponentType, part: CatalogPart) -> str | None:

@@ -353,10 +353,11 @@ def test_every_shipped_type_and_every_target_field_and_form_it_declares_is_tried
 def test_lib_008(tmp_path: Path) -> None:
     """A built-in component type and a user-added component type shall implement the same plugin interface and shall be
     checked by the same reference tests. One interface: a user's copy of each shipped type, the same declarations,
-    plugin and values under another name, gives the neutral model, the wiring, the recording, the integrity results and
-    the scores of the type it copies, bit for bit but for the name itself, in every scene. So a reference test's numbers
-    for the shipped type are the copy's: what a run reads of a type is in that model and that wiring, where its name is
-    a label that nothing compares (`tests/invariant/test_known_by_built_in.py`)."""
+    plugin and values under another name, gives the neutral model and the wiring of the type it copies, bit for bit but
+    for the name itself, in every scene, and the same recording, integrity results and scores in a short run of it (5
+    ms, no commands). So a reference test's numbers for the shipped type are the copy's: what a run reads of a type is
+    in that model and that wiring, where its name is a label that nothing compares
+    (`tests/invariant/test_known_by_built_in.py`)."""
     ran: set[str] = set()
     for kind, why in copies(tmp_path):
         assert why == "", kind

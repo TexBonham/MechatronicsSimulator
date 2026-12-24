@@ -970,6 +970,13 @@ def _no_stiffness(part: str, kind: ComponentType, registry: Registry) -> str:
     return reason
 
 
+# The forms without a self-locking row in the engine: what a refusal calls each, and the rows that say so.
+UNLOCKED: dict[str, tuple[str, str]] = {
+    "belt_pulley": ("a belt", "BLD-005"),
+    "gear_pair": ("a gear pair", "LIB-040, BLD-045"),
+}
+
+
 def _transmission(
     component: ComponentInstance,
     registry: Registry,
@@ -1020,13 +1027,14 @@ def _transmission(
             f"{label}: damping_ratio {ratio_value!r}: a modal damping ratio in [0, 1) (LIB-035, BLD-041)"
         )
         return None
+    if kind.transmission in UNLOCKED and bool(values["self_locking"]):
+        what, rows = UNLOCKED[kind.transmission]
+        collector.failures.append(
+            f"{label}: part '{component.part}' is self-locking, which {what} cannot be: the engine's self-locking row "
+            f"is the lead screw's ({rows})"
+        )
+        return None
     if kind.transmission == "gear_pair":
-        if bool(values["self_locking"]):
-            collector.failures.append(
-                f"{label}: part '{component.part}' is self-locking, which a gear pair cannot be: the engine's "
-                "self-locking row is the lead screw's (LIB-040, BLD-045)"
-            )
-            return None
         entry["ratio"] = ratio
         entry["stiffness"] = _q(float(values["stiffness"]), "N*m/rad")
         entry["backlash"] = _q(float(values.get("backlash", 0.0)), "rad")
