@@ -23,24 +23,31 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from mechsim.builder.wiring import core_type
 from mechsim.design.schema import (
     CHOICE,
+    DESIGN_FILE,
     Design,
     DesignError,
+    LoadedCatalog,
     OpenParameter,
-    blob_hash,
+    blob_hash_of,
+    design_catalog_files,
+    design_registry,
     iter_open_values,
     open_name,
     yaml_loader,
 )
+from mechsim.integrity.config import FILE_NAME as INTEGRITY_FILE
 from mechsim.integrity.export import write_beside
-from mechsim.integrity.plugin import IntegrityError
+from mechsim.integrity.plugin import IntegrityError, late_evaluation
 from mechsim.integrity.rules.service import RulesReport
 from mechsim.integrity.table import IntegrityReport
+from mechsim.integrity.tier1 import design_folder
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
-from mechsim.library.registry import Registry, RegistryError, default_registry
+from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError
 from mechsim.library.schema import QuantityParameter
-from mechsim.schema_base import format_errors
+from mechsim.schema_base import format_errors, one_line
 from mechsim.scoring.score import (
     CaseScore,
     ScoringError,
@@ -74,6 +81,7 @@ from mechsim.testing.driver import (
 from mechsim.testing.schema import (
     ADAPTER_SETTING,
     DEFAULT_PHYSICS_ADAPTER,
+    DESIGN_REFUSED,
     DESIGNS_ROOT,
     INSTANCE_PREFIX,
     SLOW_PATH_SETTING,
@@ -86,12 +94,14 @@ from mechsim.testing.schema import (
     SuiteError,
     SuiteFile,
     Sweep,
+    Variation,
     Variations,
     cross_check,
     load_suite_file,
     parse_any_quantity,
     si_unit,
 )
+from mechsim.textfiles import lf_text
 from mechsim.units import (
     UnitError,
     dimension_problem,
@@ -155,7 +165,9 @@ def next_tick(seconds: float, base_rate: Fraction) -> int:
 def exact_tick(seconds: float, base_rate: Fraction, what: str) -> int:
     ticks = seconds_fraction(seconds) * base_rate
     if ticks.denominator != 1:
-        raise RunnerError(f"{what}: {seconds:g} s is not on the base tick of 1/{base_rate} s")
+        raise RunnerError(
+            f"{what}: {seconds:g} s is not on the base tick of 1/{base_rate} s: give a whole number of ticks"
+        )
     return ticks.numerator
 
 
@@ -164,7 +176,8 @@ def exact_tick(seconds: float, base_rate: Fraction, what: str) -> int:
 
 @dataclass(frozen=True)
 class Prepared:
-    """A case ready to run: the case as written, the resolved case and design, the limit texts as written."""
+    """A case ready to run: the case as written, the resolved case and design, the limit texts as written; and the
+    design file's and the case file's bytes, each read once."""
 
     case_path: Path
     design_path: Path
@@ -173,14 +186,22 @@ class Prepared:
     design: Design
     limits: dict[str, str]
     bindings: tuple[tuple[str, str], ...]
+    design_file: bytes = b""
+    case_file: bytes = b""
 
 
 def _plain(path: Path, what: str) -> Any:
+    return _read(path, what)[0]
+
+
+def _read(path: Path, what: str) -> tuple[Any, bytes]:
+    """A YAML file's plain data and the bytes it was read from."""
     try:
-        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+        content = path.read_bytes()
+        data = yaml_loader().load(lf_text(content.decode("utf-8")))
     except Exception as error:
-        raise RunnerError(f"{path}: cannot read {what}: {error}") from error
-    return json.loads(json.dumps(data))
+        raise RunnerError(f"{path}: cannot read {what}: {one_line(error)}") from error
+    return json.loads(json.dumps(data)), content
 
 
 def _validate_case(data: Any, path: Path) -> Case:
@@ -190,10 +211,9 @@ def _validate_case(data: Any, path: Path) -> Case:
         raise RunnerError("\n".join(f"{path}: {message}" for message in format_errors(error))) from error
 
 
-def _validate_design(data: Any, path: Path, registry: Registry | None = None) -> Design:
-    context: dict[str, Any] = {"base": path.parent}
-    if registry is not None:
-        context["registry"] = registry
+def _validate_design(data: Any, path: Path, registry: Registry | None, catalog: LoadedCatalog | None = None) -> Design:
+    """`catalog` is the design's when this run has read it before: a run reads the design's own folder once."""
+    context: dict[str, Any] = {"base": path.parent, "registry": registry, "catalog": catalog}
     try:
         return Design.model_validate(data, context=context)
     except ValidationError as error:
@@ -360,13 +380,14 @@ def prepare(
     """Load and validate the case (TST-009), check the design version (TST-011) and the case against the design,
     then resolve every `${}` in both from `bindings`; anything left unresolved is an error. `instance:` entries of
     `bindings` and the case's `parameters` override catalog parameters and parts (LIB-016, LIB-017), `bindings`
-    first; each applied override is listed in the prepared bindings, so the archive records it."""
+    first; each applied override is listed in the prepared bindings, so the archive records it. `registry` is the
+    catalog the design's own folder joins (DES-060), default the shipped one."""
     given_all = dict(bindings or {})
     adapter = given_all.pop(ADAPTER_SETTING, None)
     static_start = given_all.pop(STATIC_START_SETTING, None)
     slow_path = given_all.pop(SLOW_PATH_SETTING, None)
     given, given_instances = split_instance_values(given_all)
-    raw_case = _plain(case_path, "test case")
+    raw_case, case_file = _read(case_path, "test case")
     written = _validate_case(raw_case, case_path)
     if adapter is not None:
         physics = raw_case.get("physics")
@@ -384,14 +405,16 @@ def prepare(
             signals = {}
         names = [name.strip() for name in slow_path.split(",") if name.strip() != ""]
         raw_case["signals"] = {**signals, "slow_path": names}
-    design_path = designs_root / written.design.name / "design.yaml"
+    design_path = designs_root / written.design.name / DESIGN_FILE
     if not design_path.is_file():
         raise RunnerError(f"{case_path}: design.name: no design file {design_path}")
-    raw_design = _plain(design_path, "design")
+    raw_design, design_file = _read(design_path, "design")
     try:
         design_written = _validate_design(raw_design, design_path, registry)
     except RunnerError as error:
-        raise RunnerError(f"{case_path}: design: the design does not load: {error}") from error
+        raise RunnerError(f"{case_path}: {DESIGN_REFUSED}{error}") from error
+    catalog = design_written._loaded_catalog
+    registry = design_registry(design_written)
     if written.design.version != design_written.version:
         raise RunnerError(
             f"{case_path}: design.version: case was written against {written.design.version}, "
@@ -424,8 +447,6 @@ def prepare(
         set_design_path(raw_design, path, value)
     instance_values = {**case_instances, **given_instances}
     if len(instance_values) > 0:
-        if registry is None:
-            registry = default_registry()
         problems = apply_instance_overrides(raw_design, design_written, instance_values, registry)
         if len(problems) > 0:
             raise RunnerError("\n".join(f"{case_path}: {message}" for message in problems))
@@ -436,7 +457,10 @@ def prepare(
     )
     resolved_case_data["open_parameters"] = []
     resolved_case_data["parameters"] = {}
-    design = _validate_design(resolved_design_data, design_path, registry)
+    # What a run is made of has its values: they were checked above against the open parameters, which are gone here.
+    resolved_case_data["sweeps"] = []
+    resolved_case_data["variations"] = None
+    design = _validate_design(resolved_design_data, design_path, registry, catalog)
     case = _validate_case(resolved_case_data, case_path)
     unresolved = [
         f"{path}: unresolved {value}"
@@ -446,8 +470,6 @@ def prepare(
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in unresolved))
     errors = cross_check(case, design)
     if len(case.signals.slow_path) > 0:
-        if registry is None:
-            registry = default_registry()
         instances = [
             (component.type, registry.component_type(component.type).category)
             for component in design.components
@@ -458,10 +480,11 @@ def prepare(
     if len(errors) > 0:
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
-    return Prepared(case_path, design_path, written, case, design, limits, tuple(sorted(given.items())))
+    bound = tuple(sorted(given.items()))
+    return Prepared(case_path, design_path, written, case, design, limits, bound, design_file, case_file)
 
 
-def _noise_problems(case: Case, design: Design, registry: Registry | None) -> list[str]:
+def _noise_problems(case: Case, design: Design, registry: Registry) -> list[str]:
     """Each `sensor_noisy` fault whose standard deviation is in another unit than its sensor's reading (TST-004). The
     unit is that of the type's own noise parameters, a density's (per root hertz) without the density; a type with no
     such parameter is not checked."""
@@ -470,8 +493,6 @@ def _noise_problems(case: Case, design: Design, registry: Registry | None) -> li
     for index, fault in enumerate(case.faults):
         if not isinstance(fault, SensorNoisy) or not isinstance(fault.standard_deviation, Quantity):
             continue
-        if registry is None:
-            registry = default_registry()
         type_name = parts.get(fault.target)
         if type_name is None or not registry.has_type(type_name):
             continue
@@ -508,8 +529,9 @@ def _si(value: Any, what: str) -> float:
     raise RunnerError(f"{what}: unresolved {value}")
 
 
-def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False) -> RunConfig:
-    """Rates from the case, else the design (firmware tick) and the 1 ms default step; seeds per D1 (TST-028)."""
+def run_rates(case: Case, design: Design) -> tuple[Fraction, Fraction | None, Fraction]:
+    """Physics, control (None without one) and base rate: from the case, else the design (firmware tick) and the 1 ms
+    default step."""
     step = DEFAULT_PHYSICS_STEP
     control: Fraction | None = None
     if design.firmware is not None:
@@ -520,11 +542,27 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         if case.rates.control_rate is not None:
             control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
     physics = 1 / seconds_fraction(step)
-    if case.physics.static_start:
-        _check_static_start_window(case, physics)
-    base = physics
-    if control is not None:
-        base = rational_lcm(physics, control)
+    if control is None:
+        return physics, None, physics
+    return physics, control, rational_lcm(physics, control)
+
+
+def rate_refusal(physics: Fraction, control: Fraction | None, base: Fraction) -> str | None:
+    """Why the driver runs none of these rates, or None: it steps the physics once a base tick."""
+    if base == physics:
+        return None
+    if control is None:
+        return f"the base rate {base} Hz is not the physics rate {physics} Hz"
+    return (
+        f"rates.physics_step: the controller's tick of {float(1 / control):.6g} s is not a whole number of physics "
+        f"steps of {float(1 / physics):.6g} s: give that tick or a whole part of it"
+    )
+
+
+def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False) -> RunConfig:
+    """The run's rates (`run_rates`), settings and seeds per D1 (TST-028)."""
+    physics, control, base = run_rates(case, design)
+    _check_static_start_window(case, physics)
     return RunConfig(
         physics_rate=physics,
         control_rate=control,
@@ -562,9 +600,11 @@ def _check_static_start_window(case: Case, physics: Fraction) -> None:
     """TST-048: with a static start the first recorded row holds the start pose at rest and the solve precedes the
     second step, so the case's evaluation start (TST-044, absent: 0 s) must be at or after two physics steps for the
     judged state to be the solved one; earlier is a validation error naming both fields."""
+    if not case.physics.static_start:
+        return
     start = 0.0
     if case.integrity is not None:
-        start = case.integrity.start_seconds()
+        start = _seconds(case.integrity.evaluate_from, "integrity.evaluate_from")
     earliest = 2 / physics
     if Fraction(repr(start)) < earliest:
         raise RunnerError(
@@ -598,6 +638,7 @@ def command_timeline(case: Case, base_rate: Fraction) -> list[ScheduledCommand]:
 def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
     """Each fault routed to the module that owns the thing it breaks (TST-014 to TST-020, TST-037)."""
     faults: list[ScheduledFault] = []
+    problems: list[str] = []
     for index, fault in enumerate(case.faults):
         path = f"faults[{index}]"
         start = _seconds(fault.start, f"{path}.start")
@@ -615,7 +656,9 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
                 end = seconds_fraction(start) + seconds_fraction(_seconds(fault.duration, f"{path}.duration"))
             end_tick = math.ceil(end * base_rate)
             if end_tick <= start_tick:
-                raise RunnerError(f"{path}: the fault window covers no base tick of 1/{base_rate} s")
+                problems.append(
+                    f"{path}: the fault window covers no base tick of 1/{base_rate} s: start it on one or lengthen it"
+                )
             if fault.kind == "power_loss":
                 target = fault.rail
             elif fault.kind != "controller_freeze":
@@ -633,15 +676,71 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
         faults.append(
             ScheduledFault(FAULT_OWNERS[fault.kind], fault.kind, target, start_tick, end_tick, tuple(parameters))
         )
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
     return faults
 
 
 def end_spec(case: Case, base_rate: Fraction) -> EndSpec:
-    max_tick = exact_tick(_seconds(case.end.max_duration, "end.max_duration"), base_rate, "end.max_duration")
-    at_tick: int | None = None
+    ticks: dict[str, int] = {}
+    problems: list[str] = []
+    for name, value in (("end.max_duration", case.end.max_duration), ("end.at", case.end.at)):
+        if value is None:
+            continue
+        try:
+            ticks[name] = exact_tick(_seconds(value, name), base_rate, name)
+        except RunnerError as error:
+            problems.append(str(error))
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
+    return EndSpec(ticks["end.max_duration"], ticks.get("end.at"), case.end.message, case.end.controller_state)
+
+
+def _check_evaluation_start(case: Case, design: Design) -> None:
+    """TST-044: the integrity checks of a run have no sample from an evaluation start after its end. A run that ends on
+    a message or a state may end before its `max_duration`: what is certain is told."""
+    if case.integrity is None or not (design_folder(design) / INTEGRITY_FILE).is_file():
+        return
+    start = _seconds(case.integrity.evaluate_from, "integrity.evaluate_from")
+    end = _seconds(case.end.max_duration, "end.max_duration")
     if case.end.at is not None:
-        at_tick = exact_tick(_seconds(case.end.at, "end.at"), base_rate, "end.at")
-    return EndSpec(max_tick, at_tick, case.end.message, case.end.controller_state)
+        end = _seconds(case.end.at, "end.at")
+    refusal = late_evaluation(start, float(seconds_fraction(end)))
+    if refusal is not None:
+        raise RunnerError(refusal)
+
+
+def start_problems(case: Case, design: Design) -> list[str]:
+    """Every reason in the case itself for which `run_case` refuses it between `prepare` and the driver, all at once
+    (TST-030): the run's own functions say them. A value left open is not one: what closes it may be."""
+    problems: list[str] = []
+    try:
+        physics, control, base = run_rates(case, design)
+    except RunnerError:
+        return problems
+    refusal = rate_refusal(physics, control, base)
+    if refusal is not None:
+        problems.append(refusal)
+    checks: list[Callable[[], object]] = [
+        lambda: _check_static_start_window(case, physics),
+        lambda: fault_timeline(case, base),
+        lambda: end_spec(case, base),
+        lambda: _check_evaluation_start(case, design),
+    ]
+    for check in checks:
+        try:
+            check()
+        except RunnerError as error:
+            problems.extend(line for line in str(error).splitlines() if ": unresolved " not in line)
+    return problems
+
+
+def emulated_problems(case: Case, design: Design, services: Services) -> list[str]:
+    """What the driver refuses of an emulated case before it starts the emulator, for one `start_problems` takes."""
+    if case.controller_mode != "emulated" or design.firmware is None or services.emulated is None:
+        return []
+    _, _, base = run_rates(case, design)
+    return services.emulated(services.builder(design, case.physics.adapter), fault_timeline(case, base))
 
 
 def check_precondition(case: Case, reported: Mapping[str, bool | str]) -> None:
@@ -675,8 +774,9 @@ class RunResult:
 
 @dataclass(frozen=True)
 class Services:
-    """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, and the
-    integrity check that attaches the per-member table to each run (brief I1; none until it lands)."""
+    """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, the
+    integrity check that attaches the per-member table to each run (brief I1; none until it lands), the design rules,
+    and what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039)."""
 
     driver: DriverFactory
     builder: Builder
@@ -685,6 +785,7 @@ class Services:
     registry: Registry | None = None
     integrity: IntegrityCheck | None = None
     rules: Callable[[Any, Path], RulesReport | None] | None = None
+    emulated: Callable[[Any, Sequence[ScheduledFault]], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -733,6 +834,23 @@ def _assign(parameter: str, value: str, values: dict[str, str], design_values: d
         values[parameter] = value
     else:
         design_values[parameter] = value
+
+
+def prepare_variant(
+    case_path: Path,
+    variant: Variant,
+    designs_root: Path,
+    registry: Registry | None,
+    bindings: Mapping[str, str] | None = None,
+) -> Prepared:
+    """The case with the values of one of its sweep or variation runs (TST-025, TST-026)."""
+    values = dict(bindings or {})
+    design_values: dict[str, str] = {}
+    if variant.sweep is not None:
+        _assign(variant.sweep[0], variant.sweep[1], values, design_values)
+    for parameter, value in variant.variation or ():
+        _assign(parameter, value, values, design_values)
+    return prepare(case_path, values, designs_root, design_values, registry)
 
 
 def member_sections(build: BuildResult) -> tuple[MemberSection, ...]:
@@ -791,14 +909,8 @@ def run_case(
     `sweep`, `sweep_index`) sets the sweep value or the variation's seed and values for this run."""
     if variant is None:
         variant = Variant(sweep, sweep_index)
-    values = dict(bindings or {})
-    design_values: dict[str, str] = {}
-    if variant.sweep is not None:
-        _assign(variant.sweep[0], variant.sweep[1], values, design_values)
-    for parameter, value in variant.variation or ():
-        _assign(parameter, value, values, design_values)
     try:
-        prepared = prepare(case_path, values, services.designs_root, design_values, services.registry)
+        prepared = prepare_variant(case_path, variant, services.designs_root, services.registry, bindings)
         overrides = material_overrides(prepared.design_path)
     except (RunnerError, DesignError) as error:
         return RunResult(_unrun(case_path, str(error), variant))
@@ -835,6 +947,7 @@ def run_case(
         integrity: IntegrityResults | None = None
         if services.integrity is not None and not report.errored:
             integrity = services.integrity(build, case, recording)
+        design_folder = _design_folder(prepared.design, report)
     except (RunnerError, IntegrityError) as error:
         return RunResult(
             _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
@@ -844,8 +957,10 @@ def run_case(
         )
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
-    if isinstance(integrity, IntegrityReport) and len(integrity.notes) > 0:
+    remarks: tuple[str, ...] = ()
+    if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
+        remarks = integrity.remarks
     adapter = case.physics.adapter
     identifier = run_id(case, variant.sweep_index, _sweep_value(variant), adapter)
     if variant.seed is not None:
@@ -855,8 +970,8 @@ def run_case(
         case_id=case.id,
         design_name=case.design.name,
         design_version=case.design.version,
-        design_hash=blob_hash(prepared.design_path),
-        case_hash=blob_hash(case_path),
+        design_hash=blob_hash_of(prepared.design_file),
+        case_hash=blob_hash_of(prepared.case_file),
         seed=case.seed,
         controller_mode=case.controller_mode,
         sweep=variant.sweep,
@@ -872,6 +987,9 @@ def run_case(
         signals_slow_path=tuple(case.signals.slow_path),
         physics_integrator=case.physics.integrator,
         physics_rho_inf=case.physics.tier_rho_inf(),
+        design_file=prepared.design_file,
+        case_file=prepared.case_file,
+        design_folder=design_folder,
     )
     archive: Path | None = None
     identity: RunIdentity | None = None
@@ -897,8 +1015,19 @@ def run_case(
         integrity,
         design_gravity(build.design),
         stepper_drives(build),
+        remarks,
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def _design_folder(design: Design, report: RunReport) -> tuple[tuple[str, bytes], ...]:
+    """The design's own files the run was made of (REC-030), its catalog's and its firmware's, by path. A file that is
+    in both, a catalog folder inside the firmware's, was read for each and must be the same."""
+    files = dict(design_catalog_files(design))
+    for name, content in report.firmware_files:
+        if files.setdefault(name, content) != content:
+            raise RunnerError(f"{name}: changed between the design's loading and the firmware's build: run again")
+    return tuple(sorted(files.items()))
 
 
 def design_rules(services: Services, build: Any) -> RulesReport | None:
@@ -932,10 +1061,6 @@ def design_gravity(design: Design) -> tuple[float, float, float] | None:
     return (values[0], values[1], values[2])
 
 
-STEPPER = "stepper_behavioral"
-STEP_DIR_DRIVER = "step_dir_driver"
-
-
 def stepper_drives(build: BuildResult) -> tuple[StepperDrive, ...]:
     """Each stepper motor instance of the build as scoring reads it (SCO-031, SCO-032): its part's catalog data
     after the run's overrides and part substitution (LIB-016, LIB-017), its shaft joint, the step and direction driver
@@ -951,11 +1076,11 @@ def stepper_drives(build: BuildResult) -> tuple[StepperDrive, ...]:
         destination = wire.destination.split(".")[0]
         if source not in instances or destination not in instances:
             continue
-        if instances[source].type == STEP_DIR_DRIVER and instances[destination].type == STEPPER:
+        if core_type(instances[source]) == STEP_DIR_DRIVER and core_type(instances[destination]) == STEPPER:
             drivers.setdefault(destination, source)
     out: list[StepperDrive] = []
     for instance in wiring.instances:
-        if instance.type != STEPPER:
+        if core_type(instance) != STEPPER:
             continue
         shafts = [mount.joint for mount in instance.mounts if mount.kind == "shaft" and mount.joint is not None]
         if len(shafts) == 0:
@@ -1053,33 +1178,46 @@ def _quantity_text(text: str, what: str) -> Quantity:
         raise RunnerError(f"{what}: {error}") from error
 
 
+def _varied(item: Variation, nominals: Mapping[str, str]) -> tuple[Quantity, Quantity]:
+    """A varied parameter's nominal value and spread."""
+    if item.parameter not in nominals:
+        raise RunnerError(f"variation {item.parameter}: no nominal value to vary about")
+    nominal = _quantity_text(nominals[item.parameter], f"variation {item.parameter} nominal")
+    if not isinstance(item.spread, Quantity):
+        raise RunnerError(f"variation {item.parameter}: spread {item.spread} is unresolved")
+    if has_offset(read_quantity(item.spread.text)):
+        raise RunnerError(
+            f"variation {item.parameter}: spread {item.spread.text!r} is a temperature, not a difference of two; "
+            "write it in K or delta_degC"
+        )
+    if not dimensions_equal(nominal.dimension, item.spread.dimension):
+        raise RunnerError(
+            f"variation {item.parameter}: spread {item.spread.text!r} does not match nominal {nominal.text!r}"
+        )
+    return nominal, item.spread
+
+
 def draw_variation(variations: Variations, seed: int, nominals: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     """Each varied parameter's value for the variation with this seed, in file order: nominal plus spread times one
     draw of `default_rng(seed)` (standard normal, or uniform on [-1, 1]); SI text, 17 significant digits. The draw
     depends on the seed alone, so a variation reruns alone with identical values (TST-026)."""
     generator = np.random.default_rng(seed)
     drawn: list[tuple[str, str]] = []
+    problems: list[str] = []
     for item in variations.parameters:
-        if item.parameter not in nominals:
-            raise RunnerError(f"variation {item.parameter}: no nominal value to vary about")
-        nominal = _quantity_text(nominals[item.parameter], f"variation {item.parameter} nominal")
-        if not isinstance(item.spread, Quantity):
-            raise RunnerError(f"variation {item.parameter}: spread {item.spread} is unresolved")
-        if has_offset(read_quantity(item.spread.text)):
-            raise RunnerError(
-                f"variation {item.parameter}: spread {item.spread.text!r} is a temperature, not a difference of two; "
-                "write it in K or delta_degC"
-            )
-        if not dimensions_equal(nominal.dimension, item.spread.dimension):
-            raise RunnerError(
-                f"variation {item.parameter}: spread {item.spread.text!r} does not match nominal {nominal.text!r}"
-            )
+        try:
+            nominal, spread = _varied(item, nominals)
+        except RunnerError as error:
+            problems.append(str(error))
+            continue
         if item.distribution == "normal":
             draw = float(generator.standard_normal())
         else:
             draw = float(generator.uniform(-1.0, 1.0))
-        value = nominal.value + item.spread.value * draw
+        value = nominal.value + spread.value * draw
         drawn.append((item.parameter, f"{value:.17g} {si_unit(nominal.text)}".strip()))
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
     return tuple(drawn)
 
 
@@ -1087,7 +1225,16 @@ def nominal_values(case_path: Path, services: Services, bindings: Mapping[str, s
     """The nominal value of every parameter a variation may name: resolved open parameters (`${name}`), `instance:`
     entries the case or `--set` gives, and design fields read from the design file (`<section>.<item>.<field>`)."""
     prepared = prepare(case_path, dict(bindings or {}), services.designs_root, None, services.registry)
+    nominals, refused = _nominals(prepared)
+    if len(refused) > 0:
+        raise RunnerError("\n".join(refused.values()))
+    return nominals
+
+
+def _nominals(prepared: Prepared) -> tuple[dict[str, str], dict[str, str]]:
+    """The nominal values by parameter, and why those design fields that have no one value have none."""
     nominals: dict[str, str] = {}
+    refused: dict[str, str] = {}
     for name, value in prepared.bindings:
         if name.startswith(INSTANCE_PREFIX):
             nominals[name] = value
@@ -1096,10 +1243,61 @@ def nominal_values(case_path: Path, services: Services, bindings: Mapping[str, s
     raw = _plain(prepared.design_path, "design")
     for item in _variation_parameters(prepared.written):
         if open_name(item) is None and not item.startswith(INSTANCE_PREFIX):
-            found = get_design_path(raw, item)
+            try:
+                found = get_design_path(raw, item)
+            except RunnerError as error:
+                refused[item] = str(error)
+                continue
             if isinstance(found, str):
                 nominals[item] = found
-    return nominals
+    return nominals, refused
+
+
+def variant_problems(
+    prepared: Prepared, designs_root: Path, registry: Registry | None = None, nominal: Sequence[str] = ()
+) -> list[str]:
+    """What the case's own sweep and variation runs are refused for and its nominal run, whose problems are `nominal`,
+    is not (TST-030): one line for each value or seed, by what prepares and starts those runs. Of the variations, those
+    that draw the least and the most of each parameter: a value's bounds hold for all when they hold for these."""
+    case = prepared.written
+    problems: list[str] = []
+    runs = [
+        (f"sweeps[{index}], {sweep.parameter} = {value}", Variant(sweep=(sweep.parameter, value)))
+        for index, sweep in enumerate(case.sweeps)
+        for value in sweep.values
+    ]
+    if case.variations is not None:
+        nominals, refused = _nominals(prepared)
+        problems.extend(refused.values())
+        for item in case.variations.parameters:
+            try:
+                if item.parameter not in refused:
+                    _varied(item, nominals)
+            except RunnerError as error:
+                problems.append(str(error))
+        if len(problems) == 0:
+            for variant in _widest_variations(case.variations, case.seed, nominals):
+                runs.append((f"variation with seed {variant.seed}", variant))
+    for label, variant in runs:
+        try:
+            varied = prepare_variant(prepared.case_path, variant, designs_root, registry)
+            lines = start_problems(varied.case, varied.design)
+        except (RunnerError, DesignError) as error:
+            lines = [line.removeprefix(f"{prepared.case_path}: ") for line in str(error).splitlines()]
+        problems.extend(f"{label}: {line}" for line in lines if line not in nominal)
+    return problems
+
+
+def _widest_variations(variations: Variations, case_seed: int, nominals: Mapping[str, str]) -> list[Variant]:
+    drawn: list[Variant] = []
+    for index in range(variations.count):
+        seed = variation_seed(case_seed, index)
+        drawn.append(Variant(seed=seed, variation=draw_variation(variations, seed, nominals)))
+    values = [[parse_any_quantity(value).value for _, value in variant.variation or ()] for variant in drawn]
+    chosen: set[int] = set()
+    for column in zip(*values, strict=True):
+        chosen.update((column.index(min(column)), column.index(max(column))))
+    return [drawn[index] for index in sorted(chosen)]
 
 
 def _variation_parameters(case: Case) -> list[str]:
@@ -1144,7 +1342,7 @@ def run_variation(
 
 
 def _design_file(case: Case, services: Services) -> Path:
-    return services.designs_root / case.design.name / "design.yaml"
+    return services.designs_root / case.design.name / DESIGN_FILE
 
 
 def variation_runs(

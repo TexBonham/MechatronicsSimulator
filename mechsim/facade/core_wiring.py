@@ -14,7 +14,8 @@ from mechsim.testing.driver import BuildResult, RecordView, SimulationDriver
 
 
 class CoreLiveWiring:
-    """A `CoreDriver` whose recorder-sink subscriber (REC-019) hands each row on as a `TickRecord`."""
+    """A `CoreDriver` whose recorder-sink subscriber (REC-019) hands each row on as a `TickRecord`. It names no
+    catalog: the driver takes the one the run loaded the design against (`design_registry`)."""
 
     def driver(self, on_row: Callable[[TickRecord], None]) -> SimulationDriver:
         def forward(row: Any) -> None:

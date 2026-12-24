@@ -91,8 +91,10 @@ struct MultibodyOutputs {
     std::vector<ConstraintOutput> constraints;
     std::vector<ContactOutput> contacts;
     std::vector<TransmissionOutput> transmissions;  // at the end state, slip offset advanced by the step
-    std::vector<MemberOutput> members;  // per model.members, at the step's start state like joints (ENG-030)
-    std::vector<RopeOutput> ropes;      // per model.ropes, at the end state (PHY-004)
+    // Per model.members, like joints at the step's start state but for a rope's force, the one the step applied
+    // (ENG-030, ENG-047).
+    std::vector<MemberOutput> members;
+    std::vector<RopeOutput> ropes;      // per model.ropes, at the end state (PHY-004); joints carry the step's force
     std::vector<PayloadOutput> payloads;   // one per attachment, at the step's start state (ENG-035)
     std::vector<CarriedLoadOutput> carried;  // per carried joint, member order, the pair applied this step (ENG-052)
     std::vector<ModelChangeEvent> events;  // changes applied in this step and snaps detected at its end
@@ -306,12 +308,23 @@ private:
                                      const spatial::Vector6d& base_acceleration,
                                      const std::vector<spatial::Vector6d>& external, bool velocity_terms,
                                      std::vector<spatial::Vector6d>& body_forces) const;
-    [[nodiscard]] std::vector<spatial::Vector6d> applied_body_wrenches(const Kinematics& kin) const;
+    // The step just solved, as its implicit terms read it: the start configuration's kinematics at the solved velocity
+    // (a Free root's before its carry, record_free_transport), and h.
+    struct SolvedStep {
+        const Kinematics& kin;
+        double h;
+    };
+    // Ropes at the force `solved` applied (rope.hpp, Force in the step), or, null, at kin's own state.
+    [[nodiscard]] std::vector<spatial::Vector6d> applied_body_wrenches(const Kinematics& kin,
+                                                                       const SolvedStep* solved = nullptr) const;
     [[nodiscard]] Eigen::VectorXd joint_spring_forces(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
     [[nodiscard]] spatial::Matrix6Xd world_jacobian(const Kinematics& kin, Eigen::Index body) const;
     [[nodiscard]] ConstraintRows constraint_rows(const Kinematics& kin, Eigen::Index constraint) const;
     [[nodiscard]] std::vector<ConstraintRows> all_rows(const Kinematics& kin) const;
-    void record_outputs(const State& before, const State& after, double h);
+    // Which rope force the recorded reactions carry: the one a backward Euler step applied, or the one at the step's
+    // start (a held step, where they are the same, and the second-order tier, whose step is another equation).
+    enum class RopeReading : std::uint8_t { AsApplied, AtStart };
+    void record_outputs(const State& before, const State& after, double h, RopeReading ropes);
     [[nodiscard]] TransmissionCoupling coupling(Eigen::Index transmission, const Eigen::VectorXd& q,
                                                 const Eigen::VectorXd& v) const;
     void add_transmission_terms(const Eigen::VectorXd& q, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
@@ -345,7 +358,8 @@ private:
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;
     [[nodiscard]] std::vector<RopeSegment> rope_segments(const std::vector<RopePoint>& points,
                                                          Eigen::Index rope) const;
-    void add_rope_wrenches(const Kinematics& kin, std::vector<spatial::Vector6d>& wrenches) const;
+    void add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
+                           std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
     void validate_drag_model() const;
     [[nodiscard]] std::vector<std::string> drag_owners() const;

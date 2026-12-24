@@ -682,6 +682,41 @@
       "title": "NoParameters",
       "type": "object"
     },
+    "RatingCheckEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "check": {
+          "const": "rating",
+          "title": "Check",
+          "type": "string"
+        },
+        "parameters": {
+          "$ref": "#/$defs/NoParameters"
+        },
+        "severity": {
+          "default": "fail",
+          "description": "fail: a flagged row counts as any other check's flagged row does; warn: it is a warning. Either way a line in the run's report (INT-039).",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "tier": {
+          "const": 1,
+          "default": 1,
+          "description": "Fidelity tier (INT-003).",
+          "title": "Tier",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "check"
+      ],
+      "title": "RatingCheckEntry",
+      "type": "object"
+    },
     "ResonanceCheckEntry": {
       "additionalProperties": false,
       "properties": {
@@ -975,6 +1010,7 @@
             "fastener_break": "#/$defs/FastenerBreakEntry",
             "fatigue": "#/$defs/FatigueCheckEntry",
             "impact": "#/$defs/ImpactCheckEntry",
+            "rating": "#/$defs/RatingCheckEntry",
             "resonance": "#/$defs/ResonanceCheckEntry",
             "rope_snap": "#/$defs/RopeSnapEntry",
             "strength": "#/$defs/StrengthCheckEntry"
@@ -999,6 +1035,9 @@
           },
           {
             "$ref": "#/$defs/ImpactCheckEntry"
+          },
+          {
+            "$ref": "#/$defs/RatingCheckEntry"
           },
           {
             "$ref": "#/$defs/ResonanceCheckEntry"

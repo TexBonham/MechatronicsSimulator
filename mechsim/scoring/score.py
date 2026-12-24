@@ -127,6 +127,7 @@ def score_run(
     integrity: IntegrityResults | None = None,
     gravity: Sequence[float] | None = None,
     stepper_drives: Sequence[StepperDrive] = (),
+    remarks: Sequence[str] = (),
 ) -> CaseScore:
     """Score one run of a resolved case. `limits` maps criterion name to the limit text of the case as written
     (its `${}` forms), which the baseline keeps; by default the resolved criterion's own text. Structural criteria
@@ -135,7 +136,9 @@ def score_run(
     `stepper_drives` describe the run's stepper motors for `missed_steps:` and `torque_margin:` (SCO-031, SCO-032);
     a value criterion reading one names the motor's part in its report line. Those quantities judge the case's
     span from the last rest sample at or before the case's evaluation start (its `integrity.evaluate_from`, TST-044;
-    rulings 91, 93), and the steps lost and the least margin before it are one note line per motor a criterion reads."""
+    rulings 91, 93), and the steps lost and the least margin before it are one note line per motor a criterion reads.
+    Every motor that left the stepper model's range is one more (SCO-033), whether a criterion reads it or not.
+    `remarks` are the integrity checks' lines that the report prints and the archive does not hold (INT-039)."""
     not_valid = flagged(tuple(recording.validity))
     start = 0.0
     if case.integrity is not None:
@@ -164,6 +167,7 @@ def score_run(
             if not isinstance(error, KeyError) and reason is not None:
                 note = reason
             results.append(CriterionResult(criterion.name, "error", limit, note=note))
+    range_lines = tuple(line for line in (range_line(item, recording) for item in stepper_drives) if line is not None)
     status = _case_status(results)
     crossings = _crossings(recording)
     invalid = _not_valid_crossings(recording, not_valid)
@@ -191,7 +195,7 @@ def score_run(
         run=run,
         approximations=report.approximations + _layer_approximations(recording),
         crossings=crossings + tuple(line for line, _ in invalid),
-        notes=tuple(report.notes) + _before_lines(case, steppers, report),
+        notes=tuple(report.notes) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
     )
 
 
@@ -410,6 +414,10 @@ class _StructuralView:
 # ===== Steppers =============================================================
 STEPPER_KINDS = ("missed_steps", "torque_margin")
 LOAD_TORQUE = "physics/transmissions/shaft_load_torque"
+# The range the stepper model reproduces a published curve in (LIB-022's row and its last-speed row in
+# docs/spec/lib.md, which test_scoring_stepper_range.py compares with these).
+COARSEST_MICROSTEPS = 16
+LAST_SPEED_SHARE = 0.99
 
 
 @dataclass(frozen=True)
@@ -645,6 +653,53 @@ class _StepperView:
             raise _UnevaluableError(f"{missing} (transmission {stepper.transmission!r})")
         column = stored.names.index(stepper.transmission)
         return [float(row[column]) for row in stored.values]
+
+
+def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
+    """The report line of a motor that left the range in which the stepper model reproduces its part's published curve
+    (SCO-033, LIB-022): driven coarser than 16 microsteps, or its shaft's peak recorded speed at or above 99 % of the
+    curve's last speed. None within the range. A motor without a step and direction driver has no microsteps to
+    judge, and a run that broke off before its first sample no speed; one whose shaft speed the run did not record,
+    or recorded no finite value of, gets a line saying so."""
+    left: list[str] = []
+    unread = False
+    if stepper.driver is not None and stepper.microsteps < COARSEST_MICROSTEPS:
+        left.append(
+            f"it is driven at {stepper.microsteps} microsteps, coarser than {COARSEST_MICROSTEPS}, where its torque at "
+            "low speed reads up to a fifth too low, and at full step it cannot run at all"
+        )
+    if len(stepper.torque_speed) > 0 and len(recording.times()) > 0:
+        last = stepper.torque_speed[-1][0]
+        limit = LAST_SPEED_SHARE * last
+        try:
+            speed = recording.series(f"joint:{stepper.shaft_joint}.velocity")
+        except KeyError:
+            unread = True
+        else:
+            sizes = [(abs(value), time) for time, value in zip(speed.times, speed.values, strict=True)]
+            finite = [item for item in sizes if math.isfinite(item[0])]
+            if len(finite) == 0:
+                unread = True
+            else:
+                top, when = max(finite, key=lambda item: item[0])
+                if top >= limit:
+                    left.append(
+                        f"its shaft reached {top:.6g} rad/s at {when:.6g} s, at or above {limit:.6g} rad/s, "
+                        f"{LAST_SPEED_SHARE * 100.0:g} % of its torque-speed curve's last speed, {last:.6g} rad/s, "
+                        "above which the model gives the motor no torque: one that is driven is lost there at any load"
+                    )
+    label = f"motor '{stepper.motor}' (part {stepper.part})"
+    missing = "the run recorded no shaft speed of it to check against its torque-speed curve's last speed"
+    if len(left) == 0:
+        if unread:
+            return f"{label}: {missing} (SCO-033)"
+        return None
+    if unread:
+        left.append(missing)
+    return (
+        f"{label} left the range its model holds in (SCO-033, LIB-022): {'; '.join(left)}. Steps it lost and torque it "
+        "lacked in this run may not be so on the machine"
+    )
 
 
 # ===== Not valid, crossings and approximations ==============================
@@ -1178,7 +1233,9 @@ def _case_markdown(case: CaseScore) -> list[str]:
         if result.worst_time is not None:
             worst = f"{result.worst_time:.12g} s"
         note = ""
-        if result.note is not None:
+        if not case.ran:
+            note = "not run"
+        elif result.note is not None:
             note = result.note
         cells = [result.name, result.status, measured, result.limit, worst, note]
         lines.append("| " + " | ".join(_cell_text(cell) for cell in cells) + " |")
@@ -1219,7 +1276,8 @@ def _case_lines(case: CaseScore) -> list[str]:
     else:
         lines.append("  not run")
     if case.error is not None:
-        lines.append(f"  error: {case.error}")
+        first = "  error: "
+        lines.append(first + case.error.replace("\n", "\n" + " " * len(first)))
     for line in case.notes:
         lines.append(f"  note: {line}")
     for line in case.approximations:
@@ -1227,6 +1285,9 @@ def _case_lines(case: CaseScore) -> list[str]:
     for line in case.crossings:
         lines.append(f"  integrity crossing: {line}")
     for result in case.criteria:
+        if not case.ran:
+            lines.append(f"  {result.status:<5} {result.name}: not run")
+            continue
         measured = result.measured_text()
         if measured is None:
             measured = "n/a"

@@ -24,6 +24,20 @@
     "ComponentType": {
       "additionalProperties": false,
       "properties": {
+        "acts_on": {
+          "anyOf": [
+            {
+              "const": "joint",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Safety types: 'joint' when an instance names the joint it holds. Absent: none",
+          "title": "Acts On"
+        },
         "category": {
           "enum": [
             "actuator",
@@ -112,6 +126,18 @@
         "ratings": {
           "$ref": "#/$defs/RatingsFacet"
         },
+        "senses": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SensesFacet"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Sensor types: what an instance senses. Absent: a joint, and no field"
+        },
         "serial": {
           "anyOf": [
             {
@@ -133,6 +159,24 @@
           "minItems": 1,
           "title": "Tiers",
           "type": "array"
+        },
+        "transmission": {
+          "anyOf": [
+            {
+              "enum": [
+                "belt_pulley",
+                "lead_screw",
+                "gear_pair"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Transmission types: the neutral model's form a run builds. Absent: no run builds it",
+          "title": "Transmission"
         },
         "version": {
           "pattern": "^\\d+\\.\\d+\\.\\d+$",
@@ -1212,6 +1256,58 @@
       "title": "ScaleTable",
       "type": "object"
     },
+    "SensesFacet": {
+      "additionalProperties": false,
+      "description": "What an instance of a sensor type says under `senses` (LIB-008, DES-043): which targets it may name, of which it\nnames one, and the fields it takes, those it must give and those it may.",
+      "properties": {
+        "optional": {
+          "description": "Fields an instance may give",
+          "items": {
+            "enum": [
+              "position",
+              "actuate_above",
+              "reversed"
+            ],
+            "type": "string"
+          },
+          "title": "Optional",
+          "type": "array"
+        },
+        "required": {
+          "description": "Fields every instance gives",
+          "items": {
+            "enum": [
+              "position",
+              "actuate_above",
+              "reversed"
+            ],
+            "type": "string"
+          },
+          "title": "Required",
+          "type": "array"
+        },
+        "targets": {
+          "description": "What an instance may name, exactly one of them",
+          "items": {
+            "enum": [
+              "joint",
+              "payload",
+              "joint_reaction",
+              "body"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
+      "title": "SensesFacet",
+      "type": "object"
+    },
     "SerialDevice": {
       "additionalProperties": false,
       "description": "A part's register map (LIB-036, ADR 0018 \"Serial device interface\"): the interfaces it speaks, what it does\nwith a write to a read-only or unmapped register (`acknowledge` and ignore, or `nack`), its SPI access convention\n(`spi`, required with the `spi` interface and refused without it, ruling 8), its registers, and its rate and\nfull-scale tables. `placeholders` maps a register to why its values are not from the datasheet.",
@@ -1513,9 +1609,26 @@
   "$id": "component.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Root of a file under `mechsim/library/catalog/`: component types and the parts that instantiate them.",
+  "anyOf": [
+    {
+      "properties": {
+        "types": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "parts": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "description": "Root of a file under `mechsim/library/catalog/` or in a user's catalog folder: component types and the parts that\ninstantiate them. A part may be of a type another file of the catalog states.",
   "properties": {
     "parts": {
+      "description": "Catalog parts, each of a type stated in this file or in another file of the catalog.",
       "items": {
         "$ref": "#/$defs/PartEntry"
       },
@@ -1523,10 +1636,10 @@
       "type": "array"
     },
     "types": {
+      "description": "The component types this file states; empty when all its parts are of types other files state.",
       "items": {
         "$ref": "#/$defs/ComponentType"
       },
-      "minItems": 1,
       "title": "Types",
       "type": "array"
     }

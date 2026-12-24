@@ -4,16 +4,100 @@ State for the coordinating session. A new session reads this, then `docs/rulings
 
 ## Current checkpoint
 
+Round 11 (milestone 8, "bring your own machine") STARTED 2026-12-23. The owner approved the merge of PR #12 and the plan
+(`docs/briefs/round-11/plan.md`) with decisions 1 to 5 at their defaults ("Merge PR 12, start round"). PR #12 merged as
+16cb607 after every job of 3702f13 passed; `round/11-milestone-8` cut from it with the briefs. The writers' base, 3d9aacd,
+holds the same tree as that main plus the briefs.
+
+- S1 (inline, `wip/11-s1`, b13d31b): the input files' texts out of INV-022's digest. Four new stored values; the arithmetic
+  is the same, the old values held on the build the new were read from. Windows P1 read from CI on b5948aa.
+- V1 (`m8-v1.md`, `wip/11-v1`, 09a3bc0; 286K, 82 calls): DES-058 new, FAC-010's `--design`, TST-027, the guide. Audit
+  (Sonnet, 100K): invariants held, two findings reproduced by the coordinator: an open shaft joint on a gear makes `validate`
+  refuse its motor; a target firmware build failing inside the run does not stop `--write-baseline`. Review (Fable, 231K, 29
+  calls; 62 designs of its own): accept with fixes, the first a design that runs refused (an application added by a function
+  named `mechsim_fw_...`). Fix round (`m8-v1-fix.md`) done at 8f92ea0. For the owner at the gate: a baseline entry `pass` or `fail` replaced by `not_run`
+  when a case no longer fits its edited design (proposed: never); the rules `preflight.py` restates moved into a module the
+  run shares (proposed: its own small brief).
+- U1 (`m8-u1.md`, `wip/11-u1`, e7279dd; 252K, 86 calls): a parts-only catalog file, the run's catalog everywhere, built-ins by
+  declaration with one table of what each reads (`BUILT_INS`); 14 of 24 types run under a user's name, the other 10 are U2's.
+  Its five `test_joint_backlash.py` failures came from the worktree's stale extension (built 06:38, engine d83d933 08:35;
+  the coordinator's miss), 22 passed on a current one. Audit (Sonnet, 96K): invariants held; a stale row in
+  `sig.md`, and `validate` passes files of one folder that do not load together (reproduced). Review (Fable, 218K,
+  35 calls): accept with fixes, no silent wrong result found; the guard test misses the table form the code uses. Fix
+  round (`m8-u1-fix.md`) done at 9a3f673. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
+  catalog file no longer validates (its names are taken).
+- Landing 1 MERGED 2026-12-24 (`wip/11-land1`, 11a3c0c, every job of the four workflows green: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
+  the run id and the seed and mode check read the run's catalog, so a case whose design names a user's part validates as it
+  runs; the guard against a type's name learnt V1's `built_in(name)`. U1's re-check (Fable): closed, a user's part in each of the 12
+  categories validated and ran alike. V1's: two items open, fixed there: a firmware tree that builds was refused when a
+  path was changed by anything but `set`; a design whose state codes the firmware does not fit lost its baseline. Checked again:
+  both closed, and two in the fix itself, a malformed `CMakePresets.json` a traceback and a file CMake reads by a preset, fixed
+  at 6a13871 with the reviewer's cases as tests; that last commit is read by F1's stage review. The baseline rule goes by message
+  text still: the wider rule is the owner's (above). `PORTS` beside `BUILT_INS` goes to U2.
+
+- Wave 2, 2026-12-24: all three written, audited (Sonnet) and reviewed (Fable: each accept with fixes, no silent wrong result in what they
+  add); each writer is on its one fix round. F1 (`wip/11-f1`, 6e3f35f; 225K, 84 calls; `m8-f1-fix.md`: the CMake reader of `preflight.py`
+  goes, two tests that rest on gcc's words fail on Windows), U2 (`wip/11-u2`, a52e72f; 205K, 85 calls; `m8-u2-fix.md`: a self-locking belt is
+  refused), R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls; `m8-r1-fix.md`). Then landing 2 (`wip/11-land2`): the three together, four workflows.
+  Fix rounds: U2 8d2d836, F1 16861e5 (its contract rows written by the coordinator on the landing), R1 4d1b8ee with one item more (the
+  weld's settle time at the run's own step; at 25 / w a payload of exactly the capacity was flagged). done at a1d563f (`physics/steps` counts
+  ticks, so finer substeps leave out 12.6 ms too: safe side, in the row). `wip/11-land2` in `10-b1`, b9799bb: all three merged, four
+  workflows running; narrow re-checks by the same reviewers: all three accepted (F1's with a byte order mark that hid a stale
+  header, fixed there). For landing 3: LIB-008's clause on `plugin.cpp` gets its own mark "proposed".
+- The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
+  push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
+  by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
+  landing 2; approved ("yes, start the engine fix after the merge"): dispatch it with C1 when
+  landing 2 has merged. The trial changed no criterion's status in G5, G6, G7, G9, G12, G15, G16 (table in `m8-e1.md`).
+- Landing 2 merged 2026-12-24 as a9d4b6c (b9799bb, eleven jobs green on four workflows). Wave 3 dispatched on the owner's words of the day:
+  E1 (`wip/11-e1`, worktree `10-land`) and C1 (`wip/11-c1`, worktree `10-b1`). "Keep going until the gate, then report" (owner,
+  2026-12-24): P1 (`m8-p1.md`), its fix brief and the gate follow without a stop, unless something blocks or changes what is built.
+- C1 (`wip/11-c1`, 59d1daa; 263K, 83 calls): DES-060 `catalog`, REC-030, one place that resolves a design's catalog. Audit (Sonnet, 114K): no major finding. Review
+  (Fable, 246K): accept with fixes, no silent wrong catalog. Fix round 2a9b1fc (`m8-c1-fix.md`): a run loads its own copy of its firmware, since both runtimes
+  read their file again at every reset. Re-check: accept; its two low faults fixed on `wip/11-land3` (`10-b1`), which waits for E1.
+- E1 (`wip/11-e1`, ebfb417; 131K, 88 calls): the rope force in recorded reactions, no status changed in G5, G6, G7, G9, G12, G15, G16. Audit (Sonnet, 79K): three texts.
+  Review (Fable, 242K): accept with fixes, own oracle to round-off; beside it a rope that snaps on a tension no step applied (older, for the gate) and
+  G7's and G9's impact rows gone with the false peak. Fix round running (`m8-e1-fix.md`). The gantry's baseline regenerated whole on
+  `wip/11-land3` (`10-b1`): six values of G15, no status.
+  Fix round fd3a96e (299K, whole transcript): eight tests more, no arithmetic changed, the extra pass under 1 % of a step. Beside it a second older defect: a rope on a
+  turning body can end a run with "taut set did not settle" (for the gate, 10).
+- Landing 3 (`wip/11-land3`, af3a92b: C1, E1, the baseline, contract rows): four workflows and a narrow Fable review (`review-land3.md`) running. 054d759 failed two tests
+  of the `python` jobs: the baseline joined by hand was not wrapped as its writer wraps it (the coordinator's; written by the writer now, same content).
+  Review (Fable, 197K): accept; its four low items on `wip/11-land4` (`10-b1`).
+- P1 (243K, 27 calls; `m8-p1-report.md`): THE PROOF HOLDS. A belt-driven lift with its own motor, belt, gripper and firmware, from the guide alone, no shipped file touched; ten
+  stops, three of six mistakes told. Its fix brief in two halves side by side: P2 (`m8-p2.md`, messages and checks, `wip/11-p2`, `10-land`), P3 (`m8-p3.md`, the guide and ACC-055, `wip/11-p3`,
+  `09-h1`). Then one review and one audit of both, landing 4, the gate (`gate-*.md`, `review-round11-gate.md`).
+- Landing 3 MERGED 2026-12-24 (af3a92b, every job of the four workflows green).
+- P2 (415a213; 367K) and P3 (9c65b16; 349K) written and joined on `wip/11-land4` (`10-b1`, 36dcf77; four workflows running). Audit (Sonnet, 104K): no major finding. Review (Fable, 224K): accept
+  with fixes, three medium; fix round 3ddc40c (`m8-p2-fix.md`), re-checked: accept. Landing 4 = `wip/11-land4`, fbc3eee, four workflows running. Beside them the gate has begun on that
+  head: Opus audit (`gate-invariant-audit.md`), then the Fable gate review (`review-round11-gate.md`), the reference tier from CI's logs (`gate-reference-validator.md`).
+- The gate so far. Audit (Opus, 332K): no blocker, F1 (`validate` on emulated cases), F2 (the case file archived as it read after the run) and six texts. fbc3eee is RED: `python-long`, `test_acc_036` counted
+  runs from the resolved case, which 3ddc40c empties of sweeps (the product right, the test not; the fix round ran no long tier). Review (Fable, 212K, `/home/user/coord-tools/review-round11-gate.md`):
+  pass with owner confirmations once both are done. All repaired on `wip/11-land5` (`10-land`; re-checked by the gate reviewer: accept with one guard, added in its last commit; four workflows running). It holds landing 4: merge it, not
+  fbc3eee. Then the validator on its logs, the Haiku close sweep, `gate-decisions.md` (reworked) to the owner.
+- Landing 5 = `wip/11-land5`, 4333123 (landing 4 and the gate's repairs), every job of the four workflows green, MERGED 2026-12-24. Reference tier (Sonnet, 92K): no miss.
+- MILESTONE 8 GATE 2026-12-24: pass with owner confirmations. For the owner: `docs/briefs/round-11/gate-decisions.md`, eight decisions with recommendations, contracts, tolerances. The close is a candidate on
+  `wip/11-close` (tables, front page, Decisions row 60, contracts swept, cost log archived): merged, and the PR opened, only on the owner's word.
+- "Defaults, close and PR" (owner, 2026-12-24): close merged, PR #13 to main open, the rulings in the specs (landing 6, e1e1ee9, every job green). The merge to main is the owner's word, a merge commit.
+  Next: the plan of round 12 (milestone 9) from the eight rulings below and `docs/milestones.md`, "After milestone 8"; no agent before its sign-off.
+- For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
+- For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
+  flagged (INT-039's row states it).
+
+Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
+pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in
+turn"): F1 after V1 lands, C1 after U1, U2 and F1. Wave 2 runs from the merge of landing 1: F1 (`m8-f1.md`, `wip/11-f1`), U2 (`m8-u2.md`, `wip/11-u2`), R1
+(`m8-r1.md`, `wip/11-r1`), started on the owner's word "merge when green, then start the next three pieces"; C1's brief
+waits for what F1 leaves it. (1) `firmware.path` is relative to the repository and an application needs a line in
+`firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Both go in the design's
+own folder, named by optional fields of the design file.
+
 Round 10 CLOSED at the milestone 7 gate 2026-12-23: pass with owner confirmations, report below, "Milestone 7 gate report".
 The close (55157b9, green on the cpp, python and firmware workflows) approved by the owner 2026-12-23 ("Defaults, close and
 PR") and merged into `round/10-milestone-7` as 98d53c4; PR #12 of the round branch to main opened on the same word. Every
 decision of `docs/briefs/round-10/gate-decisions.md` is ruled at its recommendation (record under "Owner answers,
 milestone 7 gate (2026-12-23)"), applied on landing 7 (`wip/10-land7`, 6ae4215, four workflows green, reviewed) and merged.
-Owed by the owner: the word to merge PR #12.
-
-Next: round 11, asked for by the owner 2026-12-23 ("then start next round"): the plan `docs/briefs/round-11/plan.md` for the
-owner's sign-off; no agent is dispatched before it. When round 11's branch is cut, `HEADS` in
-`tests/invariant/test_inv_stubs.py` names it.
+Merged to main as 16cb607 (PR #12) on the owner's word, 2026-12-23.
 
 Round 9 CLOSED at the milestone 6 gate 2026-12-22 (gate review at b953968, its fixes at 8614787: pass with owner
 confirmations; report below, "Milestone 6 gate report"). The close (`wip/09-close`, 0f8b67a, green on the cpp, python and
@@ -696,6 +780,24 @@ Cost: about 7.2M tokens over 45 rows, the close included, against the plan's 3.2
 Fresh writers cost what was planned (median 217K against 247K); the overrun is reviews (six fresh Fable reviews, median 252K
 against 181K), fix rounds (about 100K against 54K) and Sonnet audits (96K against 43K), plus V5, V6 and the second review of
 B1, none of them in the plan.
+
+### Owner answers, milestone 8 gate (2026-12-24)
+
+"Defaults, close and PR": every recommendation of `docs/briefs/round-11/gate-decisions.md` taken, every item to confirm confirmed.
+
+| # | Ruling | Where it is applied |
+|---|---|---|
+| 1 | One rule for post-run checks stays; a criterion can read a tool's rated load (`rated_load:<tool>`) | Next milestone |
+| 2 | `validate` warns of the silent mistakes the files show, and does not refuse | Next milestone |
+| 3 | One module for the rules `validate` and the run share, the include rule and the rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` or `fail` replaced by `not_run` | Next milestone, one brief |
+| 4 | The report's approximation lines in plain words, the detail kept in the archive | Next milestone |
+| 5 | A second digest over everything beside the design, in report and baseline; `integrity.yaml`, overrides, STEP files and hulls in the archive | Next milestone |
+| 6 | The forces of welds, contacts and drag in recorded reactions corrected, stored recordings re-recorded once | Next milestone, engine |
+| 7 | The false rope snap, and the taut set on a turning body | Next milestone, engine, beside 6 |
+| 8 | The impact check judges the rise over a time, not over one step | Next milestone, with 6; until then G7's and G9's catches are not judged for impact |
+
+The contracts (ACC-055, DES-058 to DES-060, FAC-010, FAC-024, FW-072, LIB-007, LIB-008, LIB-034, REC-030, SCO-008, TST-009, TST-027, TST-030, TST-045), the changed behaviours
+and the tolerances C1 to C3 are accepted. The marks "proposed, brief M8-..." carry the owner's date from landing 6. A tolerance is a current value, changeable by a reviewed spec edit.
 
 ### Owner answers, milestone 7 gate (2026-12-23)
 

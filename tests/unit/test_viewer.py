@@ -250,7 +250,7 @@ def test_the_facade_serves_what_the_viewer_computes(tmp_path: Path) -> None:
 @pytest.mark.req("VIE-015")
 def test_body_geometry_comes_from_the_design_file_bytes() -> None:
     data = (ROOT / "designs" / "pendulum" / "design.yaml").read_bytes()
-    bodies = body_geometry(data, ROOT / "designs" / "pendulum")
+    bodies = body_geometry(data)
     assert [(b.body, b.kind, b.file) for b in bodies] == [("link", "primitives", None)]
     shape = bodies[0].shapes[0]
     assert (shape.shape, shape.position, shape.sizes) == ("cylinder", (0.25, 0.0, 0.0), {"radius": 0.01, "length": 0.5})
@@ -258,6 +258,16 @@ def test_body_geometry_comes_from_the_design_file_bytes() -> None:
     for broken in (b"", b"a: [", b"name: x\n"):
         with pytest.raises(DesignError, match="design file"):
             body_geometry(broken)
+
+
+@pytest.mark.req("VIE-015")
+def test_a_design_that_no_longer_validates_beside_its_bodies_still_draws() -> None:
+    text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
+    shown = body_geometry(text.encode())
+    assert len(shown) > 1
+    assert text.count("type: step_dir_driver\n") > 0
+    later = text.replace("type: step_dir_driver\n", "type: a_type_of_then\n") + "a_field_of_then: 1\n"
+    assert body_geometry(later.encode()) == shown
 
 
 @pytest.mark.req("VIE-015")

@@ -1,0 +1,480 @@
+# From an empty folder to a scored run
+
+One motor turns one lever by a quarter turn. You write three files, all below in full; they run as they stand, and
+`tests/unit/test_design_guide.py` runs them on every change. A machine is one folder with the design's name, anywhere on your disk.
+Set the repository up first (`README.md`); commands are given from its folder, with the folder `lever` beside it. A larger machine
+made from this page, a belt lift that finds its home switch, lifts a part and holds it, is in `tests/fixtures/lift/`.
+
+| File | What it holds |
+|---|---|
+| `lever/design.yaml` | The machine: bodies, joints, parts, wires, pins |
+| `lever/firmware/lever.c` | The controller |
+| `lever/firmware/channels.h` | The pin numbers, generated from the design |
+| `lever/cases/L1.yaml` | What to run and what counts as a pass |
+
+Every value carries its unit (`20 mm`, `1 kHz`). Lengths, masses and torques in any unit do; inside, all is SI.
+
+## The machine
+
+A motor moves nothing by itself. Each motorised joint needs this whole chain:
+
+```text
+ supply ---- rail ---- driver ==== motor ---- shaft joint ---- gear, belt or screw ---- joint to move
+(24 V)   (power)      (vmot)    (coil_a,    (a small body of                          (the lever)
+                        ^        coil_b)     its own turns)
+                        | step, dir, enable
+                   controller pins ---- firmware
+```
+
+The motor's shaft is a small body on a revolute joint of its own. The transmission ties that joint to the body it moves, and
+is the only thing that does: a motor put straight on the lever's joint is refused.
+
+- **Its state.** `status: draft` is a machine still in work; a `release` may leave no value open. `source_hash` is the commit the
+  numbers were taken from, or `unset`.
+- **Bodies and joints.** A tree from `world`: each body hangs on its parent by one joint. `position` is in the parent's frame,
+  a shape's in its own body's. Bodies may not overlap.
+- **Parts.** `type` says what a component is and `part` which one. One file per type under `mechsim/library/catalog/`: its pins and
+  mounts, its parts and their values. A part's value can be set for one component under `overrides`, as the logic supply does.
+  Materials are under `mechsim/materials/data/`.
+- **Wires.** `wiring` joins pins, an output to an input. A rail then lists who draws from it; the list and the wires must agree.
+- **Pins.** A pin the controller drives or reads is a signal of its component, named `<component>.<pin>`: `consumes` when the
+  component reads it, `emits` when the controller does. `pin_bindings` puts it on a pin of the chip; `chips/stm32h7/chip.yaml` lists
+  which pin has which mode. Take the digital pins in order from `PJ0` (outputs) and `PF0` (inputs).
+
+`lever/design.yaml`:
+
+```yaml
+name: lever
+version: 0.1.0
+source_hash: unset
+status: draft
+description: One geared stepper turns a lever in the horizontal plane.
+environment:
+  gravity: [0 m/s**2, 0 m/s**2, -9.81 m/s**2]
+  ambient_temperature: 293.15 K
+bodies:
+  - name: base
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 m, 0 m, -30 mm], size: [100 mm, 100 mm, 20 mm]}
+  - name: motor_shaft
+    material: bearing_steel_52100
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 m, 0 m, 0 m], radius: 2.5 mm, length: 20 mm}
+  - name: lever
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [100 mm, 0 m, 0 m], size: [200 mm, 30 mm, 10 mm]}
+joints:
+  - name: base_mount
+    type: fixed
+    parent: world
+    child: base
+    placement: {position: [0 m, 0 m, 100 mm]}
+  - name: motor_spin
+    type: revolute
+    parent: base
+    child: motor_shaft
+    placement: {position: [0 m, 0 m, -58 mm]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: lever_joint
+    type: revolute
+    parent: base
+    child: lever
+    placement: {position: [0 m, 0 m, 0 m]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+components:
+  - name: lever_motor
+    type: stepper_behavioral
+    part: nema17_class_generic
+    mechanical:
+      - {mount: face, body: base}
+      - {mount: shaft, joint: motor_spin}
+  - name: lever_gear
+    type: gear_pair
+    part: gear_pair_generic_20to1
+    mechanical:
+      - {mount: input, joint: motor_spin}
+      - {mount: output, body: lever}
+  - name: lever_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - {name: lever_driver.step, pin: step, direction: consumes}
+      - {name: lever_driver.dir, pin: dir, direction: consumes}
+      - {name: lever_driver.enable, pin: enable, direction: consumes}
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides: {output_voltage: 3.3 V, max_current: 1 A}
+wiring:
+  - {source: motor_supply.v_out, destination: lever_driver.vmot}
+  - {source: motor_supply.gnd, destination: lever_driver.gnd}
+  - {source: lever_driver.coil_a, destination: lever_motor.coil_a}
+  - {source: lever_driver.coil_b, destination: lever_motor.coil_b}
+pin_bindings:
+  - {signal: lever_driver.step, pin: PK0, mode: pulse_output}
+  - {signal: lever_driver.dir, pin: PJ0, mode: digital_output}
+  - {signal: lever_driver.enable, pin: PJ1, mode: digital_output}
+power:
+  rails:
+    - {name: motor_power, supply: motor_supply, consumers: [lever_driver]}
+    - {name: logic, supply: logic_supply, consumers: []}
+  controller_rail: logic
+firmware:
+  path: firmware
+  application: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes: {1: turning, 2: done}
+```
+
+## The firmware
+
+C11, four functions. The simulator calls `mechsim_app_init` once and `mechsim_app_tick` at every control tick, with the inputs
+latched and the outputs zeroed: what a tick does not write is 0 for that tick. The other two say how the code was built.
+`board_interface/mechsim_board.h` holds the inputs and outputs, and is all the code may include beside its own headers and those C
+provides without a library (`stdint.h` and the like).
+
+The design's `application` names the folder of the C files, beside `design.yaml`; all are compiled, and a warning is an error.
+`path` names what builds them, the simulator's own `firmware`.
+
+`state_code` is what the case and the report call the controller's state; the design's `state_codes` names each value, the one at
+power on included.
+
+A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the motor turns 20 times for one turn of
+the lever, so 200 x 16 x 20 = 64000 pulses a turn and 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a
+ramp; `firmware/app/arm/arm.c` has one.
+
+`dir` high turns the shaft joint to plus: counter-clockwise when its `axis` points at you. The joint that a belt, screw or gear moves
+then goes to plus along or about its own `axis`; a gear with a negative `ratio` turns it to minus. If that is the wrong way for the
+machine, turn the moved joint's `axis` round or write `dir` low.
+
+`lever/firmware/lever.c`:
+
+```c
+#include "mechsim_board.h"
+#include "channels.h"
+
+#define PULSES_PER_QUARTER_TURN 16000u
+#define PULSES_PER_TICK 8u
+#define STATE_TURNING 1u
+#define STATE_DONE 2u
+
+static uint32_t g_pulses_sent;
+
+void mechsim_app_init(void)
+{
+    g_pulses_sent = 0u;
+}
+
+void mechsim_app_tick(const mechsim_board_inputs *inputs, mechsim_board_outputs *outputs)
+{
+    (void)inputs;
+    outputs->digital_out[MECHSIM_CH_LEVER_DRIVER_ENABLE] = MECHSIM_LEVEL_HIGH;
+    outputs->digital_out[MECHSIM_CH_LEVER_DRIVER_DIR] = MECHSIM_LEVEL_HIGH;
+    outputs->state_code = STATE_DONE;
+    if (g_pulses_sent < PULSES_PER_QUARTER_TURN) {
+        outputs->step_count[MECHSIM_CH_LEVER_DRIVER_STEP] = PULSES_PER_TICK;
+        g_pulses_sent += PULSES_PER_TICK;
+        outputs->state_code = STATE_TURNING;
+    }
+}
+
+uint32_t mechsim_app_tick_hz(void)
+{
+    return (uint32_t)MECHSIM_APP_TICK_HZ;
+}
+
+uint32_t mechsim_app_board_interface_version(void)
+{
+    return (uint32_t)MECHSIM_BOARD_INTERFACE_VERSION;
+}
+```
+
+`channels.h` gives each bound signal its number, `MECHSIM_CH_<COMPONENT>_<PIN>`. This writes it, and again whenever the design
+changes: `validate` and `run` refuse one that is not the design's.
+
+```sh
+uv run mechsim channels ../lever/design.yaml
+```
+
+## Sensors and other inputs
+
+The lever reads nothing. `designs/arm/design.yaml` has an encoder, a switch and a brake for each of its two joints, and
+`firmware/app/arm/arm.c` reads them; `designs/gantry/design.yaml` has the ones for joints that slide.
+
+- **What it reads.** A sensor names its joint under `senses`: `incremental_encoder` and `rotary_limit_switch` for a joint that turns,
+  `linear_encoder` and `limit_switch` for one that slides. A switch adds the `position` where it changes and `actuate_above`: pressed
+  above it (`true`) or below (`false`). A `brake` names the joint it holds under `acts_on`: a motor's shaft joint, not the geared one.
+- **Its signals.** What a sensor sends has `direction: emits`. An encoder's two channels go on two pins that count, in mode
+  `counter_input`, `channel_a` first: `PA15` and `PB3`, `PA6` and `PA7`, `PB6` and `PB7`, or `PH10` and `PH11`. A switch goes on a level
+  pin, `digital_input`. The pins that make pulses, `pulse_output`, are `PK0` to `PK7`: a driver's `step`.
+- **In the firmware.** `inputs->digital_in[<channel>]` is the switch's level: `MECHSIM_LEVEL_HIGH` while it is pressed, or while it is
+  not when its part has `normally_open: false`. `inputs->counter_delta[<channel>]` is what the channel counted in the tick just ended:
+  add up both channels, tick after tick, for the position. The arm's encoder counts 2400 a turn.
+
+## A joint that slides, and a part to hold
+
+The lift's lines, the first two lists in its design and the last in its case:
+
+```yaml
+joints:
+  - name: slide
+    type: prismatic
+    parent: column
+    child: carriage
+    placement: {position: [0 mm, 0 mm, 250 mm]}
+    axis: [0.0, 0.0, 1.0]
+    linear:
+      - {limits: {lower: -10 mm, upper: 290 mm}, friction: 0 N, damping: 0 N*s/m, backlash: 0 mm}
+components:
+  - {name: gripper, type: end_effector, part: my_gripper_1kg, mechanical: [{mount: attach, body: carriage}]}
+initial_state:
+  payload: {attached: true, body: carriage, mass: 0.5 kg}
+```
+
+- **`limits`** are the end stops, measured along `axis` from the joint's `placement`; without them the joint has no end. The body stops
+  dead there and no line of the report says so: let a criterion keep it away, as the lift's `minimum` above -9 mm does.
+- **`friction`** is a constant force against the motion, **`damping`** a force per speed, **`backlash`** the play between the drive and
+  the body: 0.2 mm is 0.1 mm to each side.
+- **The tool** is a part with a `mass` and a `capacity`, on the body that carries it. **The `payload`** names that body, not the tool.
+  It becomes a solid box of 100 mm on every side, fixed below the body: its centre is 60 mm further below the body's origin
+  than the farthest reach of the body's shapes from it, in whichever direction: 120 mm on the lift. No field states another size or
+  place: if it matters, make the part a body of your own on a `fixed` joint, held for the whole run and seen by no tool's rating.
+
+**Is it too heavy for the tool?** The run asks only if there is an `integrity.yaml` beside the design with `schema_version: 1` and
+`checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity. Read it yourself: a
+flagged load does not fail the case, and no criterion can ask for it.
+
+```text
+rated load of 'gripper' (INT-039): at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
+```
+
+**A hanging load drops when the run starts.** Every belt, screw and gear starts without stretch, and an enabled driver holds its motor
+from the third tick on. The load falls until the belt carries it, and swings: after 13 ms the lift's part pulls 1.6 times its weight,
+and one of 0.7 kg is flagged on the 1 kg gripper. The case has two ways round it:
+
+- `integrity: {evaluate_from: 500 ms}`: the checks of `integrity.yaml`, `deflection` and `safety_factor` count from then on,
+  `missed_steps` and `torque_margin` from the motor's last standstill before it, every other criterion from 0 or its own `window`.
+- `physics: {static_start: true}`, with an `evaluate_from` of two physics steps or more, `2 ms` at the default step: the run starts at
+  rest, the belt stretched. A `brake` on the motor's shaft must hold the joint before the firmware does, or it falls to its stop at once.
+
+## The case
+
+What to run, for how long, and what counts as a pass. `controller_mode: native` runs the firmware on your computer.
+
+`lever/cases/L1.yaml`:
+
+```yaml
+id: L1
+title: A quarter turn in two seconds
+design: {name: lever, version: 0.1.0}
+controller_mode: native
+seed: 1
+initial_state:
+  joints:
+    - {joint: lever_joint, position: 0 rad, velocity: 0 rad/s}
+  controller: {state: turning}
+end: {at: 2.5 s, max_duration: 2.5 s}
+criteria:
+  - name: a_quarter_turn
+    check: value
+    quantity: joint:lever_joint.position
+    statistic: final
+    comparison: within
+    target: 90 deg
+    limit: 0.5 deg
+  - name: no_overshoot
+    check: value
+    quantity: joint:lever_joint.position
+    statistic: maximum
+    comparison: at_most
+    limit: 91 deg
+```
+
+A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum`, `maximum`, `peak_absolute`, or `mean` over a
+`window: {start: 6 s, end: 7 s}`, which each of them can have. `test_cases/` shows the other checks: `event`, `interval`, `settle_time`,
+`hold_band`, `no_motion`, `no_overlap`. These are the quantities there are:
+
+| Kind | Example | Unit | What it reads |
+|---|---|---|---|
+| `joint` | `joint:slide.position` | m | Where a joint is, `rad` for one that turns; `.velocity` how fast it goes |
+| `pose` | `pose:carriage.z` | m | How far a body is, along `x`, `y`, `z`, from where it is with every joint at 0; `.roll`, `.pitch`, `.yaw` in `rad` |
+| `swing` | `swing:carriage.payload` | rad | The angle between straight down and the line from the first body to the second; `.x` its part along x |
+| `signal` | `signal:home_switch.out` | 1 | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
+| `rail` | `rail:motor_power.voltage` | V | A power rail; without `.voltage` 1 for on and 0 for off |
+| `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`: while the motor turns it reads up to about 0.6 with none lost |
+| `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough torque |
+| `count` | `count:state.lifting` | none | How often so far: a `state`, a `fault` or an operator's `message` |
+| `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
+| `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
+| `safety_factor` | `safety_factor:rail_x` | none | The least over the run, of a body with `flexible` |
+| `state` | `state:holding` | none | Not for a `value`, and `validate` refuses it there: for `check: event`, which asks whether the controller was in it |
+
+## Check, run, read
+
+```sh
+uv run mechsim validate ../lever/design.yaml ../lever/cases/L1.yaml --design ../lever/design.yaml
+uv run mechsim run ../lever/cases/L1.yaml --design ../lever/design.yaml --out ../lever/runs
+```
+
+`validate` runs nothing. It names every mistake it can see at once, but a value that is not written right, such as a wrong unit, hides
+the names that do not exist and the wires that are missing: repair, and ask again until it says `valid`. `run` builds the firmware
+(CMake and your C compiler), simulates and prints the report: what the simulator approximated, then a line per criterion, measured value
+and limit. It ends with 0 for a pass, 1 for a fail, 2 when the case could not run. `lever/runs/L1-seed1.h5` holds every recorded series.
+
+**`unresolved at this step (x above 0.2)`** in the report, as in the lever's own: something in the machine, here the motor on its gear,
+swings faster than steps of 1 ms can follow, and its swings come out too small. Add `physics: {substeps: 5}` to the case and compare the
+two reports. On the lift the end height moved by 0.001 mm and the least torque margin from 1.405 to 1.399 N m, but the part's pull at
+the start from 7.8 to 8.8 N (9.0 N with 10). Trust what stays; for what moves keep the finer step.
+
+When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed.
+
+```sh
+uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever/runs --write-baseline ../lever/cases/baseline.yaml
+uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever/runs
+```
+
+## Common mistakes
+
+| `validate` says | It means | Add |
+|---|---|---|
+| `power: missing, so the controller` | Nothing powers the controller and the drivers | `power`, with a rail for each supply and `controller_rail` |
+| `driver 'lever_driver': no supply reaches its pin 'vmot'` | The driver has no motor voltage | A wire from the supply to `vmot`, and the driver under the rail's `consumers` |
+| `driver 'lever_driver': wired to rail 'motor_power' but not listed there` | Wires and `consumers` disagree | The driver under that rail's `consumers` |
+| `motor 'lever_motor': nothing drives it` | No driver is wired to its coils | A driver, and wires for `coil_a` and `coil_b` |
+| `motor 'lever_motor': no belt, screw or gear is on its shaft joint` | The motor turns its own shaft and nothing else | A transmission from the shaft joint to the body to move |
+| `motor 'lever_motor': its shaft is on no joint` | The motor's `shaft` mount is not bound | `mount: shaft` with its joint, under the motor's `mechanical` |
+| `driver 'lever_driver': the controller does not reach its pin 'enable'` | The pin has no signal | The signal, and its line under `pin_bindings` |
+| `firmware.state_codes: missing` | The state the firmware reports has no name | `state_codes`, one name per value |
+| `firmware.application: 'firmware' is no folder` | The C files are not where the design says | The folder, beside `design.yaml` |
+| `firmware.application: 'firmware': no C file` | The folder is there and holds none | `lever.c` in it |
+| `firmware.path: 'myfw' is no folder` | What builds the C files is not there | `path: firmware`, the simulator's own |
+| `firmware: 'firmware/CMakeLists.txt' builds no application for design 'lever'` | `application` is missing | `application: firmware` |
+
+## What is not simulated
+
+- **A component weighs nothing in the motion.** Its mass is not added to the body it is mounted on; the report names it. State
+  a body's `mass_properties` with the parts included where it matters.
+- **Wires are ideal, and half a mistake can pass.** A motor runs with one of its two coils wired, and an encoder without power
+  still counts. `validate` does not name these.
+- **Native firmware takes no time.** `controller_mode: emulated` runs the target's own code on an emulated chip.
+- **A motor runs at any voltage, a belt holds any pull.** Of the parts' own ratings the run only looks at a tool's, where you ask.
+- **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.
+- **Three mistakes pass `validate`**, and only a run shows them; have criteria that would, as the lift's case has. A switch with
+  `actuate_above` for the wrong side reads pressed at the start: home is wherever the machine stood. A switch beyond the joint's
+  `limits` never changes: the machine drives into its stop and loses steps. A driver's part with other `microsteps` than the firmware
+  counts with makes every move too long or too short by that factor.
+
+## Parts and types of your own
+
+A part or component type of your own is a catalog file like those under `mechsim/library/catalog/`, in a folder beside
+`design.yaml`: `lever/parts/`. A top-level line of `design.yaml` names it, `catalog: parts`; every command reads it. You edit no shipped
+file and write no code; a shipped name is refused. `uv run mechsim validate <file>` checks it.
+
+**A part** of a shipped type is that type's values with your datasheet's numbers. The file states no type:
+
+```yaml
+types: []
+parts:
+  - name: my_nema17
+    type: stepper_behavioral
+    tier: behavioral
+    description: The lever's motor.
+    source: example values; name your datasheet here
+    values:
+      mass: 0.35 kg
+      step_angle: 1.8 deg
+      holding_torque: 0.45 N*m
+      rotor_inertia: 68 g*cm**2
+      viscous_damping: 2e-3 N*m*s
+      rated_current: 1.7 A
+      max_voltage: 24 V
+      phase_resistance: 1.65 ohm
+      phase_inductance: 3.2 mH
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 0.45 N*m}
+      - {speed: 300 rpm, torque: 0.40 N*m}
+      - {speed: 900 rpm, torque: 0.25 N*m}
+      - {speed: 1800 rpm, torque: 0.11 N*m}
+```
+
+In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`. What a data sheet does not say:
+
+| Value | What it does here | Take |
+|---|---|---|
+| Motor: `viscous_damping` | Calms the rotor about its step. No drag to add to the load: the reported torque and `torque_margin` leave it out. Twenty times too much made the lift lose steps | `2e-3 N*m*s` for a NEMA 17, `8e-3 N*m*s` for a NEMA 23 |
+| Motor: the curve at 0 rpm | The curve must start there, at `holding_torque`. After its last point the motor gives nothing | `holding_torque` |
+| Motor: `rotor_inertia` | More of it takes more torque to speed up, none at a steady speed | A motor of the same size |
+| Motor: `rated_current`, `max_voltage` | Nothing. The curve holds for the voltage and current it was measured at | Those of the curve |
+| Belt: `stiffness` | Stretch is pull over stiffness, and the load rings on it | `100 N/mm` for a GT2 belt of 6 mm, less for a long one |
+| Belt: `efficiency` | A moving motor needs the torque divided by it to lift; one that holds does not | `"0.95"` |
+| Belt: `damping_ratio` | How soon the ringing ends, nothing else; left out it is 0 | `"0.02"` |
+| `mass`, a belt's `max_tension` | Nothing; the report names the masses | What you know |
+
+**A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
+
+```yaml
+types:
+  - name: planetary_gearbox
+    version: 1.0.0
+    category: transmission
+    description: Planetary reduction; ratio is the input's angle over the output's.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: ratio, dimension: dimensionless, minimum: "1", maximum: "100"}
+      - {name: efficiency, dimension: dimensionless, minimum: "0.01", maximum: "1"}
+      - {name: stiffness, dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]", minimum: 0 N*m/rad}
+      - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
+      - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+      - {name: self_locking, kind: flag, default: false}
+    tiers:
+      - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
+      - {name: compliant, parameters: [stiffness, backlash]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: input, kind: shaft, offset: [0 mm, 0 mm, 0 mm]}
+        - {name: output, kind: clamp, offset: [0 mm, 0 mm, 0 mm]}
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical: {pins: []}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    transmission: gear_pair
+    plugin: {cpp: gear_pair}
+parts:
+  - name: planetary_20to1
+    type: planetary_gearbox
+    tier: compliant
+    description: Two stages, 20 to 1.
+    source: example values; name your datasheet here
+    values: {mass: 0.2 kg, ratio: "20", efficiency: "0.8", stiffness: 1500 N*m/rad}
+```
+
+Nothing goes by a type's name, only by what its file says:
+
+- **`plugin.cpp`** is the built-in that runs a motor, a driver, a sensor or another part with pins: copy the shipped type on it and
+  change what differs. A type that lacks a value, a pin or a declaration its built-in needs is refused with what to add. For a
+  transmission it is a label no run reads: write the same word as under `transmission`.
+- **`transmission`** is how a transmission moves: `gear_pair` an angle per angle, `belt_pulley` and `lead_screw` a length per angle.
+  Only a `lead_screw` can hold its load by itself: a gear, such as a worm, or a belt with `self_locking: true` is refused.
+- **`senses`** is what a sensor can be put on, `targets`: `joint`, `body`, `payload`, `joint_reaction`; and which of `position`,
+  `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
+- **`acts_on: joint`** is a brake's: its component names the joint it holds.

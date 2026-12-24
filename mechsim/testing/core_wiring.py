@@ -46,6 +46,8 @@ import hashlib
 import math
 import os
 import platform
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,17 +55,44 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mechsim import _core as core
+from mechsim.builder.application import (
+    APPLICATION_TARGET,
+    application_folder,
+    application_problems,
+    application_sources,
+    sources_digest,
+)
+from mechsim.builder.preflight import FRAME_BITS, FRAME_PULSES
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
+from mechsim.builder.wiring import core_type as core_type
 from mechsim.design.chip import CHIPS_DIR, Chip, ChipEmulation, shipped_chips
+from mechsim.design.schema import design_registry
 from mechsim.library.plugin import PluginError, check_slow_path, python_calls, resolve_signal_plugin
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import (
+    BRAKE,
+    BUILT_INS,
+    ESTOP_RELAY,
+    INCREMENTAL_ENCODER,
+    LIMIT_SWITCH,
+    LOAD_CELL,
+    LOAD_CELL_AMPLIFIER,
+    POWER_SUPPLY,
+    SERIAL_IMU,
+    STEP_DIR_DRIVER,
+    STEPPER,
+    UART_LINK,
+    WATCHDOG,
+    Registry,
+    built_in_of,
+)
 from mechsim.library.schema import (
     CatalogPart,
+    ComponentType,
     ConstantRegister,
     ControlRegister,
     DataRegister,
@@ -117,25 +146,20 @@ BUS_FAULTS: dict[str, Any] = {
     "bus_corrupt": core.FailureMode.bus_corrupt,
 }
 WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, *BUS_FAULTS, "estop_press")
-# The native frame channel's selections, its words 24-bit two's complement (ADR 0018 "HX711 representation").
-FRAME_SELECTIONS = (25, 26, 27)
 DRIVER_TO_MOTOR = ("full_steps", "direction", "enabled", "supply")
-RAIL_INPUTS = {"step_dir_driver": "vmot", "brake": "vcc"}
-TYPE_STAGES: dict[str, Any] = {"brake": core.Stage.actuator}
+# By C++ built-in, as every table below: a type is known by the built-in it declares (`core_type`), never by its name.
+RAIL_INPUTS = {
+    name: port
+    for name, built_in in BUILT_INS.items()
+    for port, direction in built_in.ports.items()
+    if direction == "power_in"
+}
+BUILT_IN_STAGES: dict[str, Any] = {BRAKE: core.Stage.actuator}
 SIGNAL_PORT_KINDS = ("power", "ground")
 CONTROLLER_OUTPUTS = "controller.pin_outputs"
-ESTOP_TYPE = "estop_relay"
-OPERATOR_LINK_TYPE = "uart_link"
-# Tiers a type accepts in data and its component does not evaluate (sig.md note "Tiers accepted, not evaluated"):
-# each instance at one gets an approximation line (`tier_approximations`). An evaluated tier leaves this table.
-UNEVALUATED_TIERS: dict[str, tuple[str, ...]] = {
-    "power_supply": ("resistive",),
-    "step_dir_driver": ("timing",),
-    "stepper_behavioral": ("electrical",),
-}
 NO_FAULT = 0
 NATIVE_BUILD_DIR = Path(tempfile.gettempdir()) / "mechsim-native-build"
-_LIBRARIES: dict[tuple[str, int, str], str] = {}
+_LIBRARIES: dict[tuple[str | int, ...], str] = {}
 _TARGET_IMAGES: dict[tuple[str | int, ...], str] = {}
 
 
@@ -394,10 +418,27 @@ def axial_inertia(body: Body) -> float:
 
 
 # ===== Component parameters =================================================
-def _fidelity(values: Mapping[str, float | bool], params: dict[str, Any]) -> None:
-    for name in ("noise", "delay", "sample_rate"):
-        if name in values:
-            params[name] = values[name]
+def _value(instance: InstanceWiring, name: str) -> float | bool:
+    if name not in instance.parameters:
+        raise WiringError(
+            f"instance '{instance.name}': part '{instance.part}' of type '{instance.type}' gives no '{name}' at its "
+            "tier"
+        )
+    return instance.parameters[name]
+
+
+def built_in_values(instance: InstanceWiring) -> dict[str, Any]:
+    """The part values the instance's C++ built-in reads, by the parameters' names in the catalog
+    (`library.registry.BUILT_INS`): each it needs, an error when the part does not give it, and each other the part's
+    tier gives."""
+    built_in = BUILT_INS.get(core_type(instance))
+    if built_in is None:
+        raise WiringError(
+            f"instance '{instance.name}': type '{instance.type}' has no signal-layer model: no C++ built-in is named "
+            f"'{core_type(instance)}'; known: {', '.join(sorted(BUILT_INS))}"
+        )
+    needed = {name: _value(instance, name) for name in built_in.needs}
+    return {**needed, **{name: value for name, value in instance.parameters.items() if name in built_in.reads()}}
 
 
 def _subtree_mass(model: PhysicsModel, root: str) -> float:
@@ -432,18 +473,11 @@ def _child_of(model: PhysicsModel, joint: str) -> Body:
 
 def brake_parameters(instance: InstanceWiring, places: Mapping[str, JointPlace], model: PhysicsModel) -> dict[str, Any]:
     """Brake on its `acts_on` revolute joint (module docstring); any other joint is a build error (ruling 29)."""
-    values = instance.parameters
     joint = instance.acts_on
     if joint is None or joint not in places:
         raise WiringError(f"brake '{instance.name}': acts on no joint of the model (DES-043 acts_on)")
     place = places[joint]
-    params: dict[str, Any] = {
-        "joint": place.body,
-        "brake_torque": values["brake_torque"],
-        "engage_delay": values["engage_delay"],
-        "release_delay": values["release_delay"],
-        "power_off_engaged": values["power_off_engaged"],
-    }
+    params: dict[str, Any] = {**built_in_values(instance), "joint": place.body}
     if place.kind == "revolute":
         driven = [item for item in model.transmissions if item.shaft_joint == joint]
         if len(driven) == 0:
@@ -491,7 +525,7 @@ def brake_mass_changes(
     """(base tick, the model from there on) of each of `changes` (base tick, mass kg) to the fixed case payload's mass
     that changes the brake's inverse inertia A0 (TST-052), in time order: none for another component, a brake without
     an A0, a payload outside what its shaft drives, or a change to the mass the payload already has."""
-    if instance.type != "brake" or payload is None or len(changes) == 0:
+    if core_type(instance) != BRAKE or payload is None or len(changes) == 0:
         return []
     held = brake_parameters(instance, places, model).get("inverse_inertia")
     if held is None:
@@ -582,24 +616,13 @@ def component_parameters(
     amplifier), `case_payload` the name of the run's payload body if the case attaches one. A load cell whose target
     does not resolve reads zero only when the run has no payload at all (BLD-036); with one, it is a WiringError
     naming the cell and the target (invariant 7)."""
-    values = instance.parameters
-    if instance.type == "load_cell":
+    built_in = core_type(instance)
+    values = built_in_values(instance)
+    if built_in == LOAD_CELL:
         senses = instance.senses
         if senses is None:
             raise WiringError(f"load cell '{instance.name}': no senses block (DES-043)")
-        cell: dict[str, Any] = {
-            name: values[name]
-            for name in (
-                "capacity",
-                "sensitivity",
-                "excitation_voltage",
-                "resolution",
-                "overload_limit",
-                "nonlinearity",
-            )
-            if name in values
-        }
-        _fidelity(values, cell)
+        cell = values
         reaction = senses.joint_reaction
         if reaction is not None:
             places_of = joint_places(model)[0]
@@ -628,45 +651,40 @@ def component_parameters(
             raise WiringError(f"load cell '{instance.name}': senses unknown joint '{senses.joint}'")
         cell["joint"] = places[senses.joint].body
         return cell
-    if instance.type == "serial_imu":
+    if built_in == SERIAL_IMU:
         senses = instance.senses
         names = [body.name for body in model.bodies]
         if senses is None or senses.body is None or senses.body not in names:
             raise WiringError(f"serial imu '{instance.name}': senses no body of the model (DES-043)")
+        offsets = tuple(float(values.pop(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
         found: dict[str, Any] = {
+            **values,
             "body": names.index(senses.body),
             "gravity": tuple(float(value) for value in model.gravity),
         }
-        for name in ("resolution", "gyro_resolution", "noise", "gyro_noise", "delay"):
-            if name in values:
-                found[name] = values[name]
-        offsets = tuple(float(values.get(f"gyro_offset_{axis}", 0.0)) for axis in ("x", "y", "z"))
         if any(offset != 0.0 for offset in offsets):
             found["gyro_offset"] = offsets
         if registry is not None and registry.has_part(instance.part):
             found.update(_imu_rate_tables(instance.name, registry.part(instance.part)))
         return found
-    if instance.type == "load_cell_amplifier":
+    if built_in == LOAD_CELL_AMPLIFIER:
         if chip is None:
             raise WiringError(f"amplifier '{instance.name}': the design names no chip, so no ADC")
-        amp: dict[str, Any] = {
-            name: values[name] for name in ("gain", "offset", "output_full_scale", "bandwidth") if name in values
-        }
+        amp = {name: value for name, value in values.items() if name != "supply_voltage"}
         amp["adc_bits"] = int(chip.adc.resolution_bits)
         amp["adc_reference"] = float(chip.adc.reference_voltage)
         return amp
-    if instance.type == "brake":
+    if built_in == BRAKE:
         return brake_parameters(instance, places, model)
-    if instance.category == "sensor":
+    if built_in in (LIMIT_SWITCH, INCREMENTAL_ENCODER):
         senses = instance.senses
         if senses is None:
             raise WiringError(f"sensor '{instance.name}': no senses block (DES-043)")
         if senses.joint is None or senses.joint not in places:
             raise WiringError(f"sensor '{instance.name}': senses unknown joint '{senses.joint}'")
         place = places[senses.joint]
-        params: dict[str, Any] = {"coordinate": _coordinate(place, instance.name)}
-        _fidelity(values, params)
-        if core_type(instance) == "limit_switch":
+        params: dict[str, Any] = {**values, "coordinate": _coordinate(place, instance.name)}
+        if built_in == LIMIT_SWITCH:
             if senses.position is None or senses.actuate_above is None:
                 raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
             offset = 0.0
@@ -674,24 +692,23 @@ def component_parameters(
                 offset = place.offset
             params["position"] = senses.position + offset
             params["actuate_above"] = senses.actuate_above
-            for name in ("hysteresis", "resolution", "debounce_time", "normally_open"):
-                if name in values:
-                    params[name] = values[name]
         else:
-            params["resolution"] = values["resolution"]
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:
                 params["linear"] = True
         return params
-    if instance.type == "step_dir_driver":
+    if built_in == STEP_DIR_DRIVER:
         return {"microsteps": int(values["microsteps"])}
-    if instance.type == "stepper_behavioral":
+    if built_in == STEPPER:
         shaft = _shaft_joint(instance)
         transmissions = [item.name for item in model.transmissions if item.shaft_joint == shaft]
         if len(transmissions) != 1:
             raise WiringError(f"actuator '{instance.name}': {len(transmissions)} transmissions on shaft '{shaft}'")
         if len(instance.torque_speed) == 0:
-            raise WiringError(f"actuator '{instance.name}': part '{instance.part}' has no torque-speed curve")
+            raise WiringError(
+                f"actuator '{instance.name}': part '{instance.part}' of type '{instance.type}' has no torque-speed "
+                f"curve, which the C++ built-in '{built_in}' needs"
+            )
         position = [item.name for item in model.transmissions].index(transmissions[0])
         body = model.bodies[places[shaft].body]
         return {
@@ -705,16 +722,10 @@ def component_parameters(
             "shaft_axial_inertia": axial_inertia(body),
             "shaft_body": body.name,
         }
-    if instance.type == "power_supply":
+    if built_in == POWER_SUPPLY:
         return {"voltage": values["output_voltage"]}
-    if instance.type == "estop_relay":
-        return {"cutoff_delay": values["cutoff_delay"], "manual_reset": values["manual_reset"]}
-    if instance.type == "watchdog":
-        return {
-            "timeout": values["timeout"],
-            "cutoff_delay": values["cutoff_delay"],
-            "manual_reset": values["manual_reset"],
-        }
+    if built_in in (ESTOP_RELAY, WATCHDOG):
+        return values
     raise WiringError(f"instance '{instance.name}': type '{instance.type}' has no signal-layer model")
 
 
@@ -847,10 +858,10 @@ def bus_bindings(
         instance = instances[frame.component]
         part = registry.part(instance.part)
         facet = part.frame_device
-        if facet is None or facet.word_bits != 24 or not facet.signed:
+        if facet is None or facet.word_bits != FRAME_BITS or not facet.signed:
             raise WiringError(f"frame device '{frame.component}': the native frame channel carries 24-bit signed words")
         by_pulses = {item.pulses: item for item in facet.selections}
-        if set(by_pulses) != set(FRAME_SELECTIONS):
+        if set(by_pulses) != set(FRAME_PULSES):
             raise WiringError(f"frame device '{frame.component}': selections must be 25, 26 and 27 pulses")
         rate = Fraction(frame.data_rate).limit_denominator(1_000_000)
         binding = core.FrameBinding()
@@ -864,9 +875,9 @@ def bus_bindings(
         spec = core.FrameDeviceSpec()
         spec.component = frame.component
         spec.part = instance.part
-        spec.avdd = float(instance.parameters["supply_voltage"])
-        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_SELECTIONS]
-        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_SELECTIONS]
+        spec.avdd = float(_value(instance, "supply_voltage"))
+        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_PULSES]
+        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_PULSES]
         spec.power_up_selection = facet.power_up_selection
         spec.settling_conversions = facet.settling_conversions
         spec.rail = _device_rail(instance)
@@ -903,10 +914,75 @@ def tree_key(tree: Path) -> str:
     return hashlib.sha1(str(tree.resolve()).encode()).hexdigest()[:12]
 
 
-def host_build_dir(tree: Path, tick_hz: int, target: str) -> Path:
+def host_build_dir(tree: Path, tick_hz: int, target: str, application: Path | None = None) -> Path:
     """One host build directory per firmware tree, target and tick rate: a CMake build tree binds to one source tree,
-    so two checkouts sharing a temp directory must not share a build."""
-    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{tree_key(tree)}"
+    so two checkouts sharing a temp directory must not share a build. `application` is the folder of a design's own
+    firmware (FW-072), which all build the same target: one directory each, or one design ran another's controller."""
+    return NATIVE_BUILD_DIR / f"{target}-{tick_hz}-{_source_key(tree, application)}"
+
+
+def _source_key(tree: Path, application: Path | None) -> str:
+    if application is None:
+        return tree_key(tree)
+    return f"{tree_key(tree)}-{tree_key(application)}"
+
+
+@dataclass(frozen=True)
+class FirmwareSource:
+    """What a design's controller is built from: the firmware tree, its CMake target, and the design's own folder of C
+    sources (None: the target's are the tree's)."""
+
+    tree: Path
+    target: str
+    application: Path | None
+
+    def key(self, tick_hz: int) -> tuple[str | int, ...]:
+        """The build in the in-process caches."""
+        return (str(self.tree), tick_hz, self.target, str(self.application or ""))
+
+    def digest(self) -> str:
+        """What the design's own folder holds now; empty without one."""
+        if self.application is None:
+            return ""
+        return sources_digest(self.files())
+
+    def files(self) -> tuple[tuple[str, bytes], ...]:
+        """The files of the design's own folder as it holds them now, path below it and bytes; none without one."""
+        if self.application is None:
+            return ()
+        try:
+            return tuple(application_sources(self.application))
+        except OSError as error:
+            reason = f"{error.filename} cannot be read: {error.strerror}"
+            raise self.failure("firmware load failed", reason) from error
+
+    def failure(self, what: str, error: object) -> WiringError:
+        """`what` failed: for a design's own folder with its name, and in words when an entry point is missing."""
+        if self.application is None:
+            return WiringError(f"{what}: {error}")
+        missing = dict.fromkeys(_MISSING_ENTRY.findall(str(error)))
+        if len(missing) > 0:
+            return WiringError(
+                f"{what}: the C files in {self.application} define no {' and no '.join(missing)}, which the simulator "
+                f"calls ({', '.join(ENTRY_POINTS)}): {error}"
+            )
+        return WiringError(f"{what}: the C files in {self.application}: {error}")
+
+
+ENTRY_POINTS = ("mechsim_app_init", "mechsim_app_tick", "mechsim_app_tick_hz", "mechsim_app_board_interface_version")
+_MISSING_ENTRY = re.compile(rf"(?:does not export |undefined reference to \W?)({'|'.join(ENTRY_POINTS)})\b")
+
+
+def firmware_source(build: CoreBuild) -> FirmwareSource:
+    """The design's firmware, refused in the words `mechsim validate` uses when its own folder cannot be built or holds
+    a stale `channels.h` (DES-058, DES-059)."""
+    firmware = build.design.firmware
+    if firmware is None or build.chip is None:
+        raise WiringError("the design has no firmware")
+    problems = application_problems(build.design, build.chip.channels_header)
+    if len(problems) > 0:
+        raise WiringError("\n".join(problems))
+    return FirmwareSource(ROOT / str(firmware.path), app_target(build), application_folder(build.design))
 
 
 LOCK_WAIT_S = 3600.0
@@ -975,43 +1051,142 @@ def set_build_session(token: str) -> None:
     _BUILD_SESSION.append(token)
 
 
-def shared_build(directory: Path, build: Callable[[], str]) -> str:
+def shared_build(directory: Path, build: Callable[[], str], content: Callable[[], str] | None = None) -> str:
     """The library `build` makes in `directory`, built by one process at a time under `<directory>.lock`. A process
     of the same build session that finds the stamp `<directory>.done` naming its session and an existing library
-    takes that library and does not call `build`."""
-    stamp = directory.with_name(directory.name + ".done")
-    with exclusive_lock(directory.with_name(directory.name + ".lock")):
-        if _BUILD_SESSION and stamp.is_file():
-            lines = stamp.read_text(encoding="utf-8").splitlines()
-            if len(lines) == 2 and lines[0] == _BUILD_SESSION[0] and Path(lines[1]).is_file():
-                return lines[1]
-        library = build()
-        session = ""
-        if _BUILD_SESSION:
-            session = _BUILD_SESSION[0]
-        write_fresh(stamp, f"{session}\n{library}\n")
+    takes that library and does not call `build`.
+
+    `content` gives the digest of the sources a design brings itself, which the stamp then holds too. Another digest is
+    no edit CMake is left to find: a file older than the build it replaces (a copy, an archive unpacked) is no news to
+    Ninja, so the directory starts empty. Sources that change while they are built are an error."""
+    with exclusive_lock(_lock(directory)):
+        now = ""
+        if content is not None:
+            now = content()
+        return _build_held(directory, build, now, content)
+
+
+def _build_held(directory: Path, build: Callable[[], str], now: str, content: Callable[[], str] | None) -> str:
+    """`shared_build` for a caller that holds the lock of `directory` and has the sources' digest `now`."""
+    stamp = _stamp(directory)
+    session, library, built = _stamped(directory)
+    if built == now and _BUILD_SESSION and session == _BUILD_SESSION[0] and Path(library).is_file():
         return library
-
-
-def _library(tree: Path, tick_hz: int, target: str) -> str:
-    key = (str(tree), tick_hz, target)
-    if key not in _LIBRARIES:
-        directory = host_build_dir(tree, tick_hz, target)
-
-        def build() -> str:
-            request = core.HostBuildRequest()
-            request.firmware_tree = str(tree)
-            request.work_dir = str(directory)
-            request.tick_hz = tick_hz
-            request.app_target = target
+    if content is not None:
+        stamp.unlink(missing_ok=True)
+        if built != now and directory.exists():
             try:
-                result = core.build_host_firmware(request)
-            except core.ControllerConfigError as error:
-                raise WiringError(f"firmware host build failed: {error}") from error
-            return str(result.library)
+                shutil.rmtree(directory)
+            except OSError as error:
+                raise WiringError(f"firmware load failed: old build {directory} cannot be removed: {error}") from error
+    library = build()
+    if content is not None and content() != now:
+        raise WiringError("firmware load failed: its files changed while they were built: run again")
+    session = ""
+    if _BUILD_SESSION:
+        session = _BUILD_SESSION[0]
+    lines = [session, library]
+    if content is not None:
+        lines.append(now)
+    write_fresh(stamp, "".join(f"{line}\n" for line in lines))
+    return library
 
-        _LIBRARIES[key] = shared_build(directory, build)
-    return _LIBRARIES[key]
+
+def _lock(directory: Path) -> Path:
+    return directory.with_name(directory.name + ".lock")
+
+
+Files = tuple[tuple[str, bytes], ...]
+Take = Callable[[str, Files], None]
+
+
+@dataclass
+class _Taken:
+    """What a run loads, `path`, and the `files` of the design's own folder it was built from. Both runtimes read their
+    file again at every reset, and the folder that a design's own is built in may be another build's as soon as its lock
+    is let go: so its product is copied while the lock is held, under the digest of its bytes."""
+
+    work_dir: Path
+    path: str = ""
+    files: Files = ()
+
+    def take(self, built: str, files: Files) -> None:
+        self.path, self.files = built, files
+        if len(files) == 0:
+            return
+        content = Path(built).read_bytes()
+        kept = self.work_dir / "kept" / hashlib.sha256(content).hexdigest() / Path(built).name
+        # One that was cut or edited since would end the process, not the run: it is written again.
+        if not kept.is_file() or kept.read_bytes() != content:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            part = kept.with_name(f"{kept.name}.{os.getpid()}")
+            part.write_bytes(content)
+            part.replace(kept)
+        self.path = str(kept)
+
+
+def _stamp(directory: Path) -> Path:
+    return directory.with_name(directory.name + ".done")
+
+
+def _stamped(directory: Path) -> tuple[str, str, str]:
+    """The stamp's session, library and content digest (empty for the tree's own sources); all empty without one."""
+    try:
+        lines = _stamp(directory).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return "", "", ""
+    if len(lines) not in (2, 3):
+        return "", "", ""
+    return lines[0], lines[1], "".join(lines[2:])
+
+
+def _built(
+    cache: dict[tuple[str | int, ...], str],
+    key: tuple[str | int, ...],
+    directory: Path,
+    build: Callable[[], str],
+    source: FirmwareSource,
+    take: Take | None = None,
+) -> str:
+    """`build`'s product, once per process and key, and given to `take` with the files of the design's own folder it was
+    built from. That folder is edited between the runs of one process, and another process may have built it since, so
+    its product is reused only while folder and stamp still agree, and taken before the lock is let go: after that both
+    may be another's."""
+    if source.application is None:
+        if key not in cache:
+            cache[key] = shared_build(directory, build)
+        if take is not None:
+            take(cache[key], ())
+        return cache[key]
+    with exclusive_lock(_lock(directory)):
+        files = source.files()
+        now = sources_digest(files)
+        if key not in cache or _stamped(directory)[1:] != (cache[key], now):
+            cache.pop(key, None)
+            cache[key] = _build_held(directory, build, now, source.digest)
+        if take is not None:
+            take(cache[key], files)
+    return cache[key]
+
+
+def _library(source: FirmwareSource, tick_hz: int, take: Take) -> str:
+    directory = host_build_dir(source.tree, tick_hz, source.target, source.application)
+
+    def build() -> str:
+        request = core.HostBuildRequest()
+        request.firmware_tree = str(source.tree)
+        request.work_dir = str(directory)
+        request.tick_hz = tick_hz
+        request.app_target = source.target
+        if source.application is not None:
+            request.application = source.application.as_posix()
+        try:
+            result = core.build_host_firmware(request)
+        except core.ControllerConfigError as error:
+            raise source.failure("firmware host build failed", error) from error
+        return str(result.library)
+
+    return _built(_LIBRARIES, source.key(tick_hz), directory, build, source, take)
 
 
 def work_directory() -> Path:
@@ -1022,14 +1197,19 @@ def work_directory() -> Path:
 
 
 def app_target(build: CoreBuild) -> str:
-    """The firmware tree's application target of a design: `mechsim_fw_<design name>` (firmware/CMakeLists.txt)."""
+    """The firmware tree's target for a design (firmware/CMakeLists.txt): `mechsim_fw_<design name>` (DES-040), and the
+    one target of every design that brings its own folder (FW-072)."""
+    firmware = build.design.firmware
+    if firmware is not None and firmware.application is not None:
+        return APPLICATION_TARGET
     return f"mechsim_fw_{build.design.name}"
 
 
-def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> Any:
-    """A loaded native runtime over the design's firmware (CTL-002 to CTL-007)."""
-    firmware = build.design.firmware
-    if firmware is None or build.chip is None:
+def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> tuple[Any, Files]:
+    """A loaded native runtime over the design's firmware (CTL-002 to CTL-007), and the files of the design's own folder
+    that is made of."""
+    source = firmware_source(build)
+    if build.chip is None:
         raise WiringError("the design has no firmware")
     if control_rate.denominator != 1:
         raise WiringError(f"control rate {control_rate} Hz is not a whole number of hertz")
@@ -1052,16 +1232,18 @@ def native_runtime(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     config.control_rate = core.Rate(tick_hz)
     config.work_dir = str(work_dir)
     config.channels = channels
-    config.app_target = app_target(build)
+    config.app_target = source.target
     runtime = core.NativeControllerRuntime(config)
     image = core.FirmwareImage()
-    image.path = _library(ROOT / str(firmware.path), tick_hz, app_target(build))
+    taken = _Taken(work_dir)
+    _library(source, tick_hz, taken.take)
+    image.path = taken.path
     image.tick_hz = tick_hz
     try:
         runtime.load(image)
     except core.ControllerConfigError as error:
-        raise WiringError(f"firmware load failed: {error}") from error
-    return runtime
+        raise source.failure("firmware load failed", error) from error
+    return runtime, taken.files
 
 
 def power_on_state(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> dict[str, bool | str]:
@@ -1070,7 +1252,7 @@ def power_on_state(build: CoreBuild, control_rate: Fraction, work_dir: Path) -> 
     firmware = build.design.firmware
     if firmware is None:
         return {}
-    runtime = native_runtime(build, control_rate, work_dir)
+    runtime, _ = native_runtime(build, control_rate, work_dir)
     rail = core.PowerRail()
     rail.name = build.wiring.controller_rail or ""
     rail.voltage = _rail_voltage(build)
@@ -1094,7 +1276,7 @@ def _rail_voltage(build: CoreBuild) -> float:
         if rail.name == build.wiring.controller_rail and rail.supply is not None:
             for instance in build.wiring.instances:
                 if instance.name == rail.supply:
-                    return float(instance.parameters["output_voltage"])
+                    return float(_value(instance, "output_voltage"))
     raise WiringError("the controller rail has no supply")
 
 
@@ -1248,43 +1430,46 @@ def target_settings(build: CoreBuild) -> list[str]:
     return settings
 
 
-def _target_image(build: CoreBuild, tick_hz: int) -> Path:
+def _target_directory(build: CoreBuild, source: FirmwareSource, tick_hz: int) -> Path:
+    digest = hashlib.sha1(" ".join(target_settings(build)).encode()).hexdigest()[:8]
+    preset = chip_emulation(build).firmware_preset
+    name = f"{preset}-{source.target}-{tick_hz}-{_source_key(source.tree, source.application)}-{digest}"
+    return NATIVE_BUILD_DIR / "target" / name
+
+
+def _target_image(build: CoreBuild, tick_hz: int, take: Take | None = None) -> Path:
     """The firmware tree built for the target preset with the design's bus, frame and clock settings (ADR 0019
-    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, tick rate, target and settings, built by
-    one process at a time and reused inside a build session as the host library is (`shared_build`, TST-045)."""
-    firmware = build.design.firmware
-    if firmware is None or build.chip is None:
-        raise WiringError("the design has no firmware")
-    tree = ROOT / str(firmware.path)
-    target = app_target(build)
+    decision 1, CTL-008): `<dir>/<app>.elf`, one build directory per tree, folder of a design's own firmware, tick
+    rate, target and settings, built by one process at a time and reused inside a build session as the host library is
+    (`shared_build`, TST-045)."""
+    source = firmware_source(build)
     preset = chip_emulation(build).firmware_preset
     settings = target_settings(build)
-    digest = hashlib.sha1(" ".join(settings).encode()).hexdigest()[:8]
-    out = NATIVE_BUILD_DIR / "target" / f"{preset}-{target}-{tick_hz}-{tree_key(tree)}-{digest}"
-    key: tuple[str | int, ...] = (str(tree), tick_hz, target, *settings)
+    out = _target_directory(build, source, tick_hz)
 
     def make() -> str:
         defines = [f"-DMECHSIM_APP_TICK_HZ={tick_hz}", "-DMECHSIM_FW_BUILD_TESTS=OFF", *settings]
-        configure = ["cmake", "--preset", preset, "-S", str(tree), "-B", str(out), *defines]
-        build_cmd = ["cmake", "--build", str(out), "--target", f"{target}_image"]
+        if source.application is not None:
+            defines.append(f"-DMECHSIM_FW_APPLICATION={source.application.as_posix()}")
+        configure = ["cmake", "--preset", preset, "-S", str(source.tree), "-B", str(out), *defines]
+        build_cmd = ["cmake", "--build", str(out), "--target", f"{source.target}_image"]
         for command in (configure, build_cmd):
             done = subprocess.run(command, capture_output=True, text=True, check=False)
             if done.returncode != 0:
-                raise WiringError(f"target firmware build failed: {' '.join(command)}\n{done.stdout}{done.stderr}")
-        image = out / f"{target}.elf"
+                raise source.failure("target firmware build failed", f"{' '.join(command)}\n{done.stdout}{done.stderr}")
+        image = out / f"{source.target}.elf"
         if not image.is_file():
             raise WiringError(f"target firmware build made no image at {image}")
         return str(image)
 
-    if key not in _TARGET_IMAGES:
-        _TARGET_IMAGES[key] = shared_build(out, make)
-    return Path(_TARGET_IMAGES[key])
+    return Path(_built(_TARGET_IMAGES, (*source.key(tick_hz), *settings), out, make, source, take))
 
 
 def emulated_runtime(
     build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings, seed: int
-) -> Any:
-    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019)."""
+) -> tuple[Any, Files]:
+    """A loaded Renode runtime over the design's firmware built for the chip's target (CTL-008, ADR 0019), and the files
+    of the design's own folder that is made of."""
     if not core.renode_runtime_available():
         raise WiringError(
             f"emulated mode is not built on this host ({platform.system()}): Linux only (ADR 0019 decision 7)"
@@ -1377,22 +1562,27 @@ def emulated_runtime(
         config.frame_source = source
     runtime = core.RenodeControllerRuntime(config)
     image = core.FirmwareImage()
-    image.path = str(_target_image(build, tick_hz))
+    taken = _Taken(work_dir)
+    _target_image(build, tick_hz, taken.take)
+    image.path = taken.path
     image.tick_hz = tick_hz
     try:
         runtime.load(image)
     except core.ControllerConfigError as error:
         raise WiringError(f"emulated firmware load failed: {error}") from error
-    return runtime
+    return runtime, taken.files
 
 
 def controller_party(
     build: CoreBuild, control_rate: Fraction, work_dir: Path, renode: RenodeRunSettings | None = None, seed: int = 0
-) -> Any:
+) -> tuple[Any, Files]:
+    """The controller, loaded, and the design's own firmware (DES-059) it was built from, for the run's archive
+    (REC-030): each file's path below the design's folder and its bytes, taken with the build under its lock (TST-045);
+    none for a design whose firmware is the tree's."""
     if renode is not None:
-        runtime = emulated_runtime(build, control_rate, work_dir, renode, seed)
+        runtime, files = emulated_runtime(build, control_rate, work_dir, renode, seed)
     else:
-        runtime = native_runtime(build, control_rate, work_dir)
+        runtime, files = native_runtime(build, control_rate, work_dir)
     tick_hz = int(control_rate)
     party = core.ControllerPartyConfig()
     party.rate = core.Rate(tick_hz)
@@ -1400,7 +1590,11 @@ def controller_party(
     party.rails = "signals.rails"
     if build.wiring.controller_rail is not None:
         party.rail = build.wiring.controller_rail
-    return core.ControllerParty(runtime, party)
+    firmware = build.design.firmware
+    if firmware is not None and firmware.application is not None:
+        within = PurePosixPath(firmware.application)
+        files = tuple(((within / name).as_posix(), data) for name, data in files)
+    return core.ControllerParty(runtime, party), files
 
 
 # ===== Signal layer =========================================================
@@ -1429,8 +1623,7 @@ def signal_layer(
     it is the built-in alone. A brake that cannot be carried (on a transmission's driven joint, whose one drive is
     the transmission's, PHY-034) ends the build with an error naming the brake and the joint (invariant 7,
     ruling 29)."""
-    if registry is None:
-        registry = default_registry()
+    registry = design_registry(build.design, registry)
     try:
         check_slow_path(
             slow_path,
@@ -1467,7 +1660,7 @@ def signal_layer(
         source, destination = wire.source.split(".")[0], wire.destination.split(".")[0]
         if source not in instances or destination not in instances:
             continue
-        coil = instances[source].type == "step_dir_driver" and instances[destination].type == "stepper_behavioral"
+        coil = core_type(instances[source]) == STEP_DIR_DRIVER and core_type(instances[destination]) == STEPPER
         if coil and (source, destination) not in paired:
             paired.add((source, destination))
             for port in DRIVER_TO_MOTOR:
@@ -1480,7 +1673,7 @@ def signal_layer(
     config.connections = connections
     externals: dict[str, float] = {}
     for instance in wiring.instances:
-        if instance.type == ESTOP_TYPE:
+        if core_type(instance) == ESTOP_RELAY:
             externals[f"{instance.name}.estop_loop"] = 1.0
             externals[f"{instance.name}.reset"] = 0.0
     config.externals = [core.ExternalInput(name, value) for name, value in externals.items()]
@@ -1489,9 +1682,9 @@ def signal_layer(
         if rail.supply is None:
             raise WiringError(f"rail '{rail.name}': supply is not set")
         consumers = [
-            f"{name}.{RAIL_INPUTS[instances[name].type]}"
+            f"{name}.{RAIL_INPUTS[core_type(instances[name])]}"
             for name in rail.consumers
-            if instances[name].type in RAIL_INPUTS
+            if core_type(instances[name]) in RAIL_INPUTS
         ]
         gates = [f"{gate}.contact_closed" for gate in rail.gates]
         rails.append(core.RailSpec(rail.name, f"{rail.supply}.voltage", gates, consumers))
@@ -1500,7 +1693,7 @@ def signal_layer(
         config.controller_rail = wiring.controller_rail
     actuators: list[Any] = []
     for instance in wiring.instances:
-        if instance.type == "stepper_behavioral":
+        if core_type(instance) == STEPPER:
             actuators.append(
                 core.ActuatorOutput(f"{instance.name}.torque", places[_shaft_joint(instance)].dof, applied=False)
             )
@@ -1530,8 +1723,8 @@ def signal_layer(
         return lambda item: component_parameters(item, places, of, payloads, chip, case_payload, registry)
 
     for instance in wiring.instances:
-        if instance.type == OPERATOR_LINK_TYPE:
-            layer.add_operator_link(core.make_operator_link(instance.name, specs, int(instance.parameters["baud"])))
+        if core_type(instance) == UART_LINK:
+            layer.add_operator_link(core.make_operator_link(instance.name, specs, int(_value(instance, "baud"))))
             continue
         if instance.category not in STAGES:
             continue
@@ -1547,27 +1740,36 @@ def signal_layer(
             component = component.component
         for fault in by_instance.get(instance.name, []):
             component.inject(_injection(fault, base_rate))
-        layer.add_component(component, TYPE_STAGES.get(instance.type, STAGES[instance.category]))
+        layer.add_component(component, BUILT_IN_STAGES.get(core_type(instance), STAGES[instance.category]))
     for fault in bus_faults:
         layer.inject_bus_fault(str(fault.target), _injection(fault, base_rate))
     return layer, externals, labels, dofs, slow
 
 
+def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
+    """The tiers a type accepts in data and its built-in does not evaluate (sig.md note "Tiers accepted, not
+    evaluated"): those above the first with no parameter the built-in reads (`BUILT_INS`)."""
+    built_in = built_in_of(kind)
+    if built_in is None:
+        return ()
+    return tuple(tier.name for tier in kind.tiers[1:] if set(tier.parameters).isdisjoint(built_in.reads()))
+
+
 def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
-    (`UNEVALUATED_TIERS`, SIG-031): the results are those of the highest evaluated tier below it."""
-    if registry is None:
-        registry = default_registry()
+    (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
+    registry = design_registry(build.design, registry)
     lines: list[str] = []
     for instance in build.wiring.instances:
-        skipped = UNEVALUATED_TIERS.get(instance.type, ())
-        if instance.category not in STAGES or len(skipped) == 0 or not registry.has_part(instance.part):
+        if instance.category not in STAGES or not registry.has_part(instance.part):
             continue
+        kind = registry.component_type(instance.type)
+        skipped = unevaluated_tiers(kind)
         tier = registry.part(instance.part).tier
         if tier not in skipped:
             continue
         lower = tier
-        for candidate in registry.component_type(instance.type).tiers:
+        for candidate in kind.tiers:
             if candidate.name == tier:
                 break
             if candidate.name not in skipped:
@@ -1621,15 +1823,8 @@ def _component(
 
 
 # ===== Event and operator wiring ============================================
-def core_type(instance: InstanceWiring) -> str:
-    """The core built-in a catalog type runs as: its `plugin.cpp`, else the type name."""
-    if instance.core_type is not None:
-        return instance.core_type
-    return instance.type
-
-
 def undrivable_brake(instance: InstanceWiring, model: PhysicsModel) -> str | None:
-    if instance.type != "brake" or instance.acts_on is None:
+    if core_type(instance) != BRAKE or instance.acts_on is None:
         return None
     driven = {item.driven_joint: item.name for item in model.transmissions}
     if instance.acts_on not in driven:
@@ -1650,9 +1845,7 @@ def design_chip(build: CoreBuild) -> Chip | None:
     return chips[build.chip.name]
 
 
-def _port_kind(instance: InstanceWiring, port: str, registry: Registry | None = None) -> tuple[str, str] | None:
-    if registry is None:
-        registry = default_registry()
+def _port_kind(instance: InstanceWiring, port: str, registry: Registry) -> tuple[str, str] | None:
     if not registry.has_type(instance.type):
         return None
     for pin in registry.component_type(instance.type).electrical.pins:
@@ -1666,7 +1859,7 @@ def _signal_wire(
     source_port: str,
     destination: InstanceWiring,
     destination_port: str,
-    registry: Registry | None = None,
+    registry: Registry,
 ) -> bool:
     """An output port wired to an input port, neither power nor ground: a signal-layer connection (DES-041)."""
     if source.category not in STAGES or destination.category not in STAGES:

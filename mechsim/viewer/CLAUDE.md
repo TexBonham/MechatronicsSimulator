@@ -10,7 +10,7 @@ only by `mechsim/facade/` and tests. Writes no files (VIE-017); needs no engine 
 | `timeline.py` | `timeline(events, criteria, end_time) -> TimelineEntry(t, category, label, source)` sorted by time; `category_of(kind)`; categories `command`, `fault`, `safety_event`, `criterion_failure` (failed criteria at their worst time) |
 | `probes.py` | `probe(view, kind, name) -> Probe(kind, name, times, columns)`; body `pose:` six components + raw velocities, joint `joint:` position, velocity + generalized force, pin (pins group) and signal `signal:`; raw columns only when the view exposes `recording` and `kinematics` (the core record view); `ProbeError` |
 | `overlays.py` | `member_stress(view, sections) -> MemberStress(member, area, second_moment_y, second_moment_z, fibre_y, fibre_z, start, end)` (|N|/A + |M_y| c_z/I_y + |M_z| c_y/I_z, Pa, ruling 25; needs `view.recording` with named member columns and y-axis section properties; VIE-010), `swing_angle(view, load, attachment, point, down) -> SwingAngle` (rad; VIE-011), `down_from_design(bytes)`, `OverlayError`, `STRESS_UNIT`, `ANGLE_UNIT` |
-| `geometry.py` | `body_geometry(design_file_bytes, base) -> BodyGeometry(body, kind, shapes, file)`; shapes with position, orientation and sizes in m (None while open) |
+| `geometry.py` | `body_geometry(design_file_bytes) -> BodyGeometry(body, kind, shapes, file)`, from the file's bodies alone: no catalog, no other check of the design; shapes with position, orientation and sizes in m (None while open) |
 
 `__init__.py` exports exactly these names.
 

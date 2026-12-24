@@ -53,6 +53,24 @@ struct MultibodyModel;
 // an 8 segment rope, under the cap. Bends past 90 degrees, other degrees of freedom and the exact end lengths are
 // outside that proof; there the cap stands and reaching it ends the run.
 //
+// Force in the step (brief M8-E1). The step solves (H + h D + h^2 K) dv = h (f - c) - h^2 K v_0, so a segment in the
+// set, u_0 and u_1 the relative velocity of its ends (b less a, at the start configuration) at the start and as solved,
+// applied to a
+//   F = T n + c n n^T (u_1 - u_0) + h S u_1,
+// T its start pull above, S and c its blocks in K and D, and -F to b: the start pull alone is the force one step late,
+// and for a segment that starts short of its rest length a push that never acted. The top attachment applied its torque
+// at the solved swing rate. A step's recorded joint reactions carry these (`rope_step_force`, one place for f, K, D and
+// F). A segment can push for one step. Along n, with e0 = d - l, k = EA / l and e' = e0 + h n . u_1 the end stretch
+// read along the start direction,
+//   F . n = k e' + c (e' - e0) / h
+// (c = 0 for a segment that does not start taut). The set is read from the true end length, at least l, and that is
+// longer than l + e' by the rate u_t across n: (l + e')^2 + (h u_t)^2 >= l^2, so, while h u_t < l and l + e' > 0,
+//   e' >= -s, s = l - sqrt(l^2 - (h u_t)^2), about (h u_t)^2 / (2 l),
+// and the push is at most c e0 / h + (k + c / h) s: the damper's share, for a segment that starts taut and ends the
+// step closing on its rest length, and the turning's, which a segment without a damper has too. Along its own line,
+// u_t = 0, the push is at most c e0 / h, and none without a damper. (An end at the arm r of a body turning at omega
+// leaves the straight path by up to (h omega)^2 r / 2, which adds to s.)
+//
 // Attachment (round 5 ruling 14): the top segment hangs from from_body through a damped spherical joint. With
 // omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T, the joint torque on the segment is
 // tau = -(attachment_damping + attachment_friction / |omega_rel|) omega_rel (Coulomb friction as a damping frozen at
@@ -93,7 +111,8 @@ struct Rope {
     std::vector<Eigen::Index> nodes;                            // interior node bodies, from end first (add_rope)
 };
 
-// Published per rope every step (PHY-004), at the end-of-step state.
+// Published per rope every step (PHY-004), at the end-of-step state: tension is the law's T there, the pull the next
+// step starts from, not the force the step applied (above, Force in the step; the joints' reactions carry that one).
 struct RopeOutput {
     std::vector<double> tension;  // per segment, from end first, N; the released last segment reads 0
     double max_tension = 0.0;        // N
@@ -127,6 +146,22 @@ struct RopeSegment {
 [[nodiscard]] RopeSegment rope_segment(const Eigen::Vector3d& a, const Eigen::Vector3d& a_velocity,
                                        const Eigen::Vector3d& b, const Eigen::Vector3d& b_velocity, double rest,
                                        double stiffness, double damping);
+
+// The force of a segment of the step's taut set on its upper end (its lower end takes the opposite): the pull at the
+// step's start and its derivatives by the relative displacement and velocity of the ends (Taut set, Force in the step).
+struct RopeStepForce {
+    Eigen::Vector3d start = Eigen::Vector3d::Zero();      // T n, N
+    Eigen::Matrix3d stiffness = Eigen::Matrix3d::Zero();  // S, N/m
+    Eigen::Matrix3d axial = Eigen::Matrix3d::Zero();      // n n^T
+    double damping = 0.0;                                 // c along n, N s/m; 0 for a segment that starts slack
+
+    // F, the ends' relative velocity being start_rate at the step's start and solved_rate as the step of h solved it.
+    [[nodiscard]] Eigen::Vector3d applied(const Eigen::Vector3d& start_rate, const Eigen::Vector3d& solved_rate,
+                                          double h) const;
+};
+
+// rest l, stiffness k = EA / l and damping c = damping / l as rope_segment takes them.
+[[nodiscard]] RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping);
 
 // Throws InvalidModelError when a rope parameter is out of range (also used for the per-step rest length).
 void validate_rope_parameters(const Rope& rope, Eigen::Index index);

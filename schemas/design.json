@@ -1159,8 +1159,22 @@
     },
     "Firmware": {
       "additionalProperties": false,
-      "description": "`state_codes` and `fault_codes` name the firmware's reported `state_code` and `fault_code` values (DES-045);\nthe application target is `mechsim_fw_<design name>` in the firmware tree (DES-040).",
+      "description": "`state_codes` and `fault_codes` name the firmware's reported `state_code` and `fault_code` values (DES-045);\nthe application target is `mechsim_fw_<design name>` in the firmware tree (DES-040). With `application`, a folder\nof C sources beside the design file, the tree at `path` builds that folder instead (DES-059, FW-072).",
       "properties": {
+        "application": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "folder with the firmware's C sources, relative to the design file's folder; absent: the application of the firmware tree that has the design's name",
+          "title": "Application"
+        },
         "chip": {
           "anyOf": [
             {
@@ -3431,6 +3445,20 @@
       },
       "title": "Buses",
       "type": "array"
+    },
+    "catalog": {
+      "anyOf": [
+        {
+          "pattern": "^[A-Za-z0-9_.\\-]+(/[A-Za-z0-9_.\\-]+)*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "folder with catalog files (*.yaml) of the design's own types and parts, relative to the design file's folder; they join the shipped catalog",
+      "title": "Catalog"
     },
     "closures": {
       "items": {

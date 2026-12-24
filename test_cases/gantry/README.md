@@ -499,3 +499,12 @@ archive digest changed (99 of 99); one always does between commits, the archive 
 Rerun whole after brief M6-D2 (the bearing check off numpy's kernels): no entry's status, value or time moved, and the 19
 archives are equal but for the commit; beside them, the integrity reports' numbers moved by at most 1.1e-13 relative, and
 four of G1's bearing peaks, tied over two samples, are read at 0.021 s instead of 0.020 s.
+
+Regenerated whole on landing 3 of round 11 (2026-12-24; two halves side by side as at the milestone 6 gate, joined in the file's
+order, the note kept and extended). What reaches it: a step's recorded joint reactions carry a rope's force as the step applied it,
+not as it stood at the step's start (ENG-047, brief M8-E1), and the rail's carried load of the next step is made of them
+(ENG-052). 99 entries, none added or removed, no status moved, no time moved. Six measured values, all G15's: `deflection_rail_x`
+1.6447e-05 -> 1.6605e-05 m, `deflection_rail_y` 7.0447e-05 -> 7.1343e-05 m, `safety_factor_rail_x` 37.833 -> 37.480,
+`safety_factor_rail_y` 21.749 -> 21.500, and the two settled deflections by under 3e-8 relative. Design hashes changed (99) and G12's case
+hash (7), from edits of those files' text since the last one that move no value here. Every archive digest changed, as always between commits.
+Outside the baseline: the payload joint's largest force in G7 and G9 is 72.6 N, where a push that never acted read 129.5 N and 129.6 N.

@@ -9,15 +9,17 @@ parameters; a release design may not.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import functools
 import hashlib
 import json
 import math
+import os
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -29,6 +31,7 @@ from pydantic import (
     GetCoreSchemaHandler,
     GetJsonSchemaHandler,
     PrivateAttr,
+    TypeAdapter,
     ValidationError,
     ValidationInfo,
     WithJsonSchema,
@@ -45,13 +48,14 @@ from mechsim.library.registry import Registry, RegistryError, default_registry
 from mechsim.library.schema import (
     ROPE_PARAMETERS,
     SECTION_PARAMETERS,
+    CatalogError,
     CatalogPart,
     ComponentType,
     QuantityParameter,
 )
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import DATA_DIR, Material, MaterialError, load_material_file
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import (
     ANGLE,
@@ -67,6 +71,7 @@ from mechsim.units import (
 )
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "design.json"
+DESIGN_FILE = "design.yaml"
 
 QUANTITY_PATTERN = r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?(\s+\S.*)?$"
 OPEN_PATTERN = r"^\$\{[a-z][a-z0-9_]*\}$"
@@ -95,6 +100,17 @@ def _no_parent_segment(value: str) -> str:
 
 
 RepoPath = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$"), AfterValidator(_no_parent_segment)]
+
+
+def _own_folder(value: str | None, holds: str) -> str | None:
+    if value is not None and set(value.split("/")) == {"."}:
+        raise ValueError(f"path {value!r} is the design file's own folder: name one in it that holds {holds} alone")
+    return value
+
+
+def _real(path: Path) -> Path:
+    return Path(os.path.realpath(path))
+
 
 JointType = Literal["revolute", "prismatic", "fixed", "planar", "spherical", "free"]
 DOF_COUNTS: dict[str, tuple[int, int]] = {
@@ -1115,24 +1131,8 @@ class Senses(_Strict):
     reversed: bool | None = None
 
 
-SENSES_FIELDS: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-    "incremental_encoder": ("reversed",),
-    "linear_encoder": ("reversed",),
-}
-SENSES_REQUIRED: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-}
 # The joint type a switch position's dimension belongs to (DES-043, round 8 ruling 1).
 SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": ANGLE}
-SENSES_TARGETS: dict[str, tuple[str, ...]] = {
-    "load_cell": ("joint", "payload", "joint_reaction"),
-    "serial_imu": ("body",),
-}
-SENSES_DEFAULT_TARGETS: tuple[str, ...] = ("joint",)
-ACTS_ON_TYPES: tuple[str, ...] = ("brake",)
 
 
 class ActsOn(_Strict):
@@ -1357,9 +1357,15 @@ EventCodes = Annotated[dict[str, EventCode], BeforeValidator(_code_keys)]
 
 class Firmware(_Strict):
     """`state_codes` and `fault_codes` name the firmware's reported `state_code` and `fault_code` values (DES-045);
-    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040)."""
+    the application target is `mechsim_fw_<design name>` in the firmware tree (DES-040). With `application`, a folder
+    of C sources beside the design file, the tree at `path` builds that folder instead (DES-059, FW-072)."""
 
     path: RepoPath
+    application: RepoPath | None = Field(
+        default=None,
+        description="folder with the firmware's C sources, relative to the design file's folder; absent: the "
+        "application of the firmware tree that has the design's name",
+    )
     chip: OpenName
     tick_rate: Frequency
     state_codes: CodeNames = Field(default_factory=dict, description="state_code value (0..255) to state name")
@@ -1370,6 +1376,11 @@ class Firmware(_Strict):
             "event_log code (0..255) to the event's name and its argument kind (axis, fault, state, number, none)"
         ),
     )
+
+    @field_validator("application")
+    @classmethod
+    def _alone(cls, value: str | None) -> str | None:
+        return _own_folder(value, "the firmware")
 
     @model_validator(mode="after")
     def _positive(self) -> Firmware:
@@ -1388,6 +1399,19 @@ class Firmware(_Strict):
         if len(errors) > 0:
             raise ValueError("; ".join(errors))
         return self
+
+    def resolved(self, base: Path) -> Path:
+        """`application` in `base`, the design file's folder, with every link followed; for a design that names one."""
+        return _real(base / str(self.application))
+
+    def outside(self, base: Path) -> str | None:
+        """Why `application` is refused in `base`: a link leads out of that folder (DES-059). None when none does."""
+        if self.application is None or self.resolved(base).is_relative_to(_real(base)):
+            return None
+        return (
+            f"firmware.application: {self.application!r} leads out of the design's folder, to {self.resolved(base)}: "
+            "put the firmware's files in the folder itself"
+        )
 
     def state_name(self, code: int) -> str | None:
         return self.state_codes.get(str(code))
@@ -1512,6 +1536,151 @@ class MaterialsConfig(_Strict):
     overrides: str | None = None
 
 
+# ===== The design's own catalog =========================================
+
+
+@dataclass(frozen=True)
+class LoadedCatalog:
+    """What a design's types and parts were checked against (DES-060): `registry`, made of the `given` one and of
+    `files`, the design's own catalog folder as it was read then: each file's path below the design's folder, with `/`,
+    and its bytes, in name order."""
+
+    registry: Registry = dataclasses.field(compare=False)
+    given: Registry = dataclasses.field(compare=False)
+    files: tuple[tuple[str, bytes], ...] = ()
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> LoadedCatalog:
+        return self
+
+
+def _catalog_bytes(folder: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in sorted(folder.glob("*.yaml"))}
+
+
+def _looks_like_a_catalog_file(path: Path) -> bool:
+    return path.suffix != ".yaml" and path.suffix.lower() in (".yaml", ".yml") and path.is_file()
+
+
+def _joined_catalog(catalog: str, base: Path, given: Registry) -> LoadedCatalog:
+    """`given` with the `*.yaml` files of the folder `catalog` of `base`, the design file's folder. Raises DesignError,
+    RegistryError or CatalogError naming the folder or the file."""
+    folder, root = base / catalog, _real(base)
+    if not _real(folder).is_relative_to(root):
+        raise DesignError(
+            f"{catalog!r} leads out of the design's folder, to {_real(folder)}: put the parts' files in the folder "
+            "itself"
+        )
+    if not folder.is_dir():
+        raise DesignError(f"{catalog!r} is no folder in {root}, the design's own: make it, with the parts' files in it")
+    try:
+        unread = [path.name for path in sorted(folder.iterdir()) if _looks_like_a_catalog_file(path)]
+        if len(unread) > 0:
+            advice = "rename it {!r}, or take it out of the folder"
+            lines = [f"{name!r} would not be read: {advice.format(f'{Path(name).stem}.yaml')}" for name in unread]
+            raise DesignError("\n".join(f"{catalog!r}: {line}" for line in lines))
+        read = _catalog_bytes(folder)
+        if len(read) == 0:
+            raise DesignError(f"{catalog!r}: no catalog file (*.yaml) in {folder}: put the parts' files there")
+        for path in read:
+            if not _real(path).is_relative_to(root):
+                raise DesignError(
+                    f"{catalog!r}: {path.name!r} leads out of the design's folder, to {_real(path)}: put the file "
+                    "itself there"
+                )
+            if "\\" in path.name or not path.name.isprintable():
+                raise DesignError(f"{catalog!r}: rename {path.name!r}: not every system takes a file of that name")
+        registry = given.joined(list(read))
+        # The catalog's reader takes a path, not bytes: the bytes kept are the ones it read when they are still there.
+        if _catalog_bytes(folder) != read:
+            raise DesignError(f"{catalog!r}: the files in {folder} changed while they were read: run again")
+    except OSError as error:
+        raise DesignError(f"{catalog!r}: {error.filename} cannot be read: {error.strerror}") from error
+    within = PurePosixPath(catalog)
+    files = sorted(((within / path.name).as_posix(), data) for path, data in read.items())
+    return LoadedCatalog(registry, given, tuple(files))
+
+
+def design_registry(design: Any, given: Registry | None = None) -> Registry:
+    """The run's catalog for a design, asked by everything that has one: for a design with a catalog folder of its own
+    the registry it was loaded against, whose base `given` must then be; for any other `given`, else the registry it was
+    loaded against, else the shipped one."""
+    loaded = getattr(design, "_loaded_catalog", None)
+    if given is None:
+        if isinstance(loaded, LoadedCatalog):
+            return loaded.registry
+        return default_registry()
+    if not isinstance(loaded, LoadedCatalog) or len(loaded.files) == 0:
+        return given
+    if given is not loaded.given and given is not loaded.registry:
+        raise DesignError(
+            f"catalog: design {design.name!r} has parts of its own ({design.catalog!r}) and was loaded beside another "
+            "catalog than the one given here: load it with that one, `load_design(path, registry)`"
+        )
+    return loaded.registry
+
+
+def design_catalog_files(design: Design) -> tuple[tuple[str, bytes], ...]:
+    """The design's own catalog files as its registry was made of them (REC-030); empty for a design without any."""
+    if design._loaded_catalog is None:
+        return ()
+    return design._loaded_catalog.files
+
+
+def _named_catalog(path: Path) -> str | None:
+    """The folder the design file at `path` names under `catalog`, the rest of the file not looked at: None when there
+    is no such file or it has no such field. DesignError when the file cannot be read or the field is refused."""
+    if not os.path.exists(path):
+        return None
+    try:
+        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise DesignError(f"{path}: cannot be read: {error.strerror}") from error
+    except Exception as error:
+        raise DesignError(f"{path}: YAML parse error: {one_line(error)}") from error
+    if not isinstance(data, Mapping):
+        raise DesignError(f"{path}: not a design file: it states no fields")
+    named = data.get("catalog")
+    if named is None:
+        return None
+    try:
+        return _own_folder(TypeAdapter(RepoPath).validate_python(named), "the parts' files")
+    except ValidationError as error:
+        raise DesignError("\n".join(f"{path}: catalog: {line}" for line in _format_errors(error))) from error
+    except ValueError as error:
+        raise DesignError(f"{path}: catalog: {error}") from error
+
+
+def catalog_beside(folder: Path, given: Registry | None = None) -> Registry:
+    """The run's catalog for a file beside a design file, read without that design: `given` (the shipped one by default)
+    with the catalog folder `folder/design.yaml` names; `given` alone when there is no such file or it names none.
+    DesignError, with the design file's path, when that file cannot be read, or its folder is refused or does not
+    load."""
+    base = given
+    if base is None:
+        base = default_registry()
+    path = folder / DESIGN_FILE
+    named = _named_catalog(path)
+    if named is None:
+        return base
+    try:
+        return _joined_catalog(named, folder, base).registry
+    except (DesignError, RegistryError, CatalogError) as error:
+        raise DesignError("\n".join(f"{path}: catalog: {line}" for line in str(error).splitlines())) from error
+
+
+def in_a_designs_catalog(path: Path) -> bool:
+    """Whether the file at `path` lies in the catalog folder that a design file above it names (DES-060)."""
+    folder = _real(path.parent)
+    for above in folder.parents:
+        try:
+            named = _named_catalog(above / DESIGN_FILE)
+        except DesignError:
+            continue
+        if named is not None and _real(above / named) == folder:
+            return True
+    return False
+
+
 # ===== Design ==========================================================
 
 
@@ -1525,6 +1694,12 @@ class Design(_Strict):
     source_hash: Annotated[str, Field(pattern=r"^([0-9a-f]{40}|unset)$")]
     status: Literal["draft", "release"]
     description: str | None = None
+    catalog: RepoPath | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="folder with catalog files (*.yaml) of the design's own types and parts, relative to the design "
+        "file's folder; they join the shipped catalog",
+    )
     open_parameters: list[OpenParameter] = Field(default_factory=list)
     environment: Environment
     bodies: list[Body] = Field(min_length=1)
@@ -1542,13 +1717,19 @@ class Design(_Strict):
     ropes: list[Rope] = Field(default_factory=list)
     materials: MaterialsConfig | None = None
     _source_dir: Path | None = PrivateAttr(default=None)
+    _loaded_catalog: LoadedCatalog | None = PrivateAttr(default=None)
+
+    @field_validator("catalog")
+    @classmethod
+    def _alone(cls, value: str | None) -> str | None:
+        return _own_folder(value, "the parts' files")
 
     @model_validator(mode="after")
     def _cross_check(self, info: ValidationInfo) -> Design:
-        registry = default_registry()
         context = info.context
+        given: Registry | None = None
         if isinstance(context, dict) and isinstance(context.get("registry"), Registry):
-            registry = context["registry"]
+            given = context["registry"]
         chips: dict[str, Chip] | None = None
         if isinstance(context, dict) and isinstance(context.get("chips"), dict):
             chips = context["chips"]
@@ -1562,7 +1743,27 @@ class Design(_Strict):
         except (DesignError, MaterialError) as error:
             errors.extend(f"materials.overrides: {line}" for line in str(error).splitlines())
             materials = shipped_materials()
-        errors.extend(cross_check(self, registry, materials, chips))
+        registry = given
+        if registry is None:
+            registry = default_registry()
+        catalog = LoadedCatalog(registry, registry)
+        known = True
+        try:
+            if isinstance(context, dict) and isinstance(context.get("catalog"), LoadedCatalog):
+                catalog = context["catalog"]
+            elif self._loaded_catalog is not None and len(self._loaded_catalog.files) > 0:
+                # Pydantic calls this again on a loaded design that becomes a field of another model, a build's.
+                design_registry(self, given)
+                catalog = self._loaded_catalog
+            elif self.catalog is not None and base is not None:
+                catalog = _joined_catalog(self.catalog, base, registry)
+        except (DesignError, RegistryError, CatalogError) as error:
+            errors.extend(f"catalog: {line.removeprefix('catalog: ')}" for line in str(error).splitlines())
+            known = False
+        if known:
+            self._loaded_catalog = catalog
+            # Without its own parts the design would be told of each as unknown, which is not what is wrong with it.
+            errors.extend(cross_check(self, catalog.registry, materials, chips))
         if base is not None:
             errors.extend(check_files(self, base))
         if len(errors) > 0:
@@ -1672,7 +1873,7 @@ def cross_check(
     instances = [component.name for component in design.components]
     _duplicates([*bodies, *joints, *instances], "body, joint or component name", errors)
     for index, body in enumerate(design.bodies):
-        _check_body(f"bodies[{index}]", body, registry, materials, errors)
+        _check_body(f"bodies[{index}]", body, design, registry, materials, errors)
     if WORLD in bodies:
         errors.append(f"bodies: {WORLD!r} is reserved")
     _check_joints(design, errors)
@@ -1690,6 +1891,13 @@ def cross_check(
     _check_ropes(design, registry, errors)
     _check_bearings(design, registry, errors)
     return errors
+
+
+def _unknown(what: str, name: str, design: Design) -> str:
+    line = f"unknown {what} {name!r}"
+    if design.catalog is None:
+        line += " (your own parts and types: `catalog: <folder>`, DES-060)"
+    return line
 
 
 def section_part_values(body: Body, registry: Registry) -> dict[str, float] | None:
@@ -1727,7 +1935,7 @@ def _check_ropes(design: Design, registry: Registry, errors: list[str]) -> None:
         if rope.name in taken:
             errors.append(f"{path}.name: {rope.name!r} is already a body, joint or component name")
         if not registry.has_part(rope.part):
-            errors.append(f"{path}.part: unknown catalog part {rope.part!r}")
+            errors.append(f"{path}.part: {_unknown('catalog part', rope.part, design)}")
         else:
             values = registry.part(rope.part).values
             missing = [name for name in ROPE_PARAMETERS if not isinstance(values.get(name), float)]
@@ -1747,7 +1955,7 @@ def _check_bearings(design: Design, registry: Registry, errors: list[str]) -> No
         for place, bearing in enumerate(joint.bearings):
             path = f"joints[{index}].bearings[{place}].part"
             if not registry.has_part(bearing.part):
-                errors.append(f"{path}: unknown catalog part {bearing.part!r}")
+                errors.append(f"{path}: {_unknown('catalog part', bearing.part, design)}")
                 continue
             kind = registry.part(bearing.part).type
             if registry.component_type(kind).category != "bearing":
@@ -1770,7 +1978,14 @@ def _check_material(path: str, material: Any, materials: dict[str, Material], er
     return materials[material]
 
 
-def _check_body(path: str, body: Body, registry: Registry, materials: dict[str, Material], errors: list[str]) -> None:
+def _check_body(
+    path: str,
+    body: Body,
+    design: Design,
+    registry: Registry,
+    materials: dict[str, Material],
+    errors: list[str],
+) -> None:
     _check_flexible(path, body, registry, errors)
     record = _check_material(f"{path}.material", body.material, materials, errors)
     if record is not None and not isinstance(body.process, OpenValue):
@@ -1783,9 +1998,9 @@ def _check_body(path: str, body: Body, registry: Registry, materials: dict[str, 
     if body.catalog_part is not None:
         reference = body.catalog_part
         if not registry.has_type(reference.type):
-            errors.append(f"{path}.catalog_part.type: unknown component type {reference.type!r}")
+            errors.append(f"{path}.catalog_part.type: {_unknown('component type', reference.type, design)}")
         elif not registry.has_part(reference.part):
-            errors.append(f"{path}.catalog_part.part: unknown catalog part {reference.part!r}")
+            errors.append(f"{path}.catalog_part.part: {_unknown('catalog part', reference.part, design)}")
         elif registry.part(reference.part).type != reference.type:
             errors.append(f"{path}.catalog_part.part: part {reference.part!r} is not of type {reference.type!r}")
 
@@ -1968,11 +2183,11 @@ def _check_component(
     errors: list[str],
 ) -> None:
     if not registry.has_type(component.type):
-        errors.append(f"{path}.type: unknown component type {component.type!r}")
+        errors.append(f"{path}.type: {_unknown('component type', component.type, design)}")
         return
     kind = registry.component_type(component.type)
     if not registry.has_part(component.part):
-        errors.append(f"{path}.part: unknown catalog part {component.part!r}")
+        errors.append(f"{path}.part: {_unknown('catalog part', component.part, design)}")
         return
     if registry.part(component.part).type != component.type:
         errors.append(f"{path}.part: part {component.part!r} is not of type {component.type!r}")
@@ -2022,7 +2237,7 @@ def _check_component(
             errors.append(f"{where}.joint: unknown joint {binding.joint!r}")
     joint_types = {joint.name: joint.type for joint in design.joints}
     _check_senses(path, component, kind, joint_types, bodies, errors)
-    _check_acts_on(path, component, joints, errors)
+    _check_acts_on(path, component, kind, registry, joints, errors)
     pins = {pin.name: pin for pin in kind.electrical.pins}
     used_pins: set[str] = set()
     for signal_index, signal in enumerate(component.signals):
@@ -2058,7 +2273,8 @@ def _check_senses(
         if senses is not None:
             errors.append(f"{path}.senses: only sensor instances carry senses; {component.type!r} is a {category}")
         return
-    targets = SENSES_TARGETS.get(component.type, SENSES_DEFAULT_TARGETS)
+    declared = kind.sensing()
+    targets = declared.targets
     if senses is None:
         errors.append(
             f"{path}.senses: sensor instance {component.name!r} must name the {' or '.join(targets)} it senses"
@@ -2076,12 +2292,12 @@ def _check_senses(
         errors.append(f"{path}.senses.joint: unknown joint {senses.joint!r}")
     if isinstance(senses.body, str) and senses.body not in bodies:
         errors.append(f"{path}.senses.body: unknown body {senses.body!r}")
-    allowed = SENSES_FIELDS.get(component.type, ())
+    allowed = declared.fields()
     for field in ("position", "actuate_above", "reversed"):
         value = getattr(senses, field)
         if value is not None and field not in allowed:
             errors.append(f"{path}.senses.{field}: type {component.type!r} takes no {field}")
-    for field in SENSES_REQUIRED.get(component.type, ()):
+    for field in declared.required:
         if getattr(senses, field) is None:
             errors.append(f"{path}.senses.{field}: required for type {component.type!r}")
     if "position" in allowed and isinstance(senses.joint, str) and senses.joint in joints:
@@ -2124,11 +2340,19 @@ def _check_switch_dimension(
         )
 
 
-def _check_acts_on(path: str, component: ComponentInstance, joints: set[str], errors: list[str]) -> None:
+def _check_acts_on(
+    path: str,
+    component: ComponentInstance,
+    kind: ComponentType,
+    registry: Registry,
+    joints: set[str],
+    errors: list[str],
+) -> None:
     acts_on = component.acts_on
-    if component.type not in ACTS_ON_TYPES:
+    if kind.acts_on is None:
         if acts_on is not None:
-            errors.append(f"{path}.acts_on: only {', '.join(ACTS_ON_TYPES)} instances act on a joint")
+            acting = [name for name in registry.type_names() if registry.component_type(name).acts_on is not None]
+            errors.append(f"{path}.acts_on: only {', '.join(acting)} instances act on a joint")
         return
     if acts_on is None:
         errors.append(f"{path}.acts_on: {component.type} instance {component.name!r} must name the joint it acts on")
@@ -2514,26 +2738,35 @@ def yaml_loader() -> YAML:
 
 def blob_hash(path: Path) -> str:
     """The git blob hash of the file (D3), computed without git."""
-    content = path.read_bytes()
+    return blob_hash_of(path.read_bytes())
+
+
+def blob_hash_of(content: bytes) -> str:
     header = f"blob {len(content)}\0".encode()
     return hashlib.sha1(header + content, usedforsecurity=False).hexdigest()
 
 
 def check_files(design: Design, base: Path) -> list[str]:
-    """Every CAD file the design references must exist relative to the design file's folder (DES-027)."""
+    """Every CAD file the design references must exist relative to the design file's folder (DES-027), and the folder of
+    its firmware lie in it (DES-059); what that folder holds is asked by a run and by `validate` (DES-058)."""
     errors: list[str] = []
     for index, body in enumerate(design.bodies):
         if isinstance(body.geometry, StepGeometry) and not (base / body.geometry.file).is_file():
             errors.append(f"bodies[{index}].geometry.file: missing CAD file {body.geometry.file!r}")
+    if design.firmware is not None:
+        outside = design.firmware.outside(base)
+        if outside is not None:
+            errors.append(outside)
     return errors
 
 
-def _load(path: Path, registry: Registry | None) -> tuple[Design | None, list[str]]:
-    """Parse and validate once; model, reference and CAD-file errors come back together, each prefixed by the file."""
+def read_design(path: Path, registry: Registry | None = None) -> tuple[Design | None, list[str]]:
+    """Parse and validate once; model, reference and CAD-file errors come back together, each prefixed by the file. The
+    design's own catalog folder (`catalog`, DES-060) joins `registry`, the shipped one by default."""
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     context: dict[str, Any] = {"base": path.parent}
     if registry is not None:
         context["registry"] = registry
@@ -2546,19 +2779,19 @@ def _load(path: Path, registry: Registry | None) -> tuple[Design | None, list[st
 
 def validate_design_file(path: Path, registry: Registry | None = None) -> list[str]:
     """Every error in the design file at `path`, each prefixed with the file; empty when it is valid (DES-036)."""
-    return _load(path, registry)[1]
+    return read_design(path, registry)[1]
 
 
 def load_design(path: Path, registry: Registry | None = None) -> Design:
-    design, errors = _load(path, registry)
+    design, errors = read_design(path, registry)
     if design is None:
         raise DesignError("\n".join(errors))
     return design
 
 
-def design_identity(path: Path) -> tuple[str, str]:
+def design_identity(path: Path, registry: Registry | None = None) -> tuple[str, str]:
     """The design's semver version and the file's git blob hash, as every archive records them (DES-008)."""
-    return load_design(path).version, blob_hash(path)
+    return load_design(path, registry).version, blob_hash(path)
 
 
 def design_json_schema() -> dict[str, Any]:

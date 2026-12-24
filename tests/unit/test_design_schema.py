@@ -304,7 +304,7 @@ def test_unknown_key_rejected(where: str, key: str) -> None:
         "environment": data["environment"],
     }
     targets[where][key] = "x"
-    rejected(data, "Extra inputs are not permitted")
+    rejected(data, "no such field; here")
 
 
 @pytest.mark.req("DES-015")
@@ -2240,7 +2240,7 @@ def test_load_cell_may_sense_a_joint_a_payload_or_a_joint_reaction(senses: dict[
         ("lift_brake", None, "must name the joint it acts on"),
         ("lift_brake", {"joint": "nowhere"}, "unknown joint 'nowhere'"),
         ("lift_brake", {"joint": 5}, "Input should be a valid string"),
-        ("lift_brake", {"joint": "lift_axis", "body": "hook"}, "Extra inputs are not permitted"),
+        ("lift_brake", {"joint": "lift_axis", "body": "hook"}, "no such field; here"),
         ("x_motor", {"joint": "x_motor_spin"}, "only brake instances act on a joint"),
     ],
 )

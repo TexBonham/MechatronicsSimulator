@@ -77,7 +77,7 @@ from tests.reference.test_integrity_checks import (
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "schemas" / "examples" / "integrity.yaml"
 STATIC = "deflection_not_evaluated"
-SHIPPED = ("bearing", "buckling", "deflection", "fastener", "fatigue", "impact", "resonance", "strength")
+SHIPPED = ("bearing", "buckling", "deflection", "fastener", "fatigue", "impact", "rating", "resonance", "strength")
 
 
 # ===== Plugin interface and registry (INT-001) ==========================
@@ -641,7 +641,7 @@ def test_results_count_from_the_cases_evaluation_start(tmp_path: Path) -> None:
         assert late.member("rail").peak_stress_time == pytest.approx(2e-3)
         assert late.times[0] == pytest.approx(2e-3)
         assert window_note(start) in late.notes
-    with pytest.raises(IntegrityError, match="evaluation from"):
+    with pytest.raises(IntegrityError, match="later than the run lasts"):
         service(build, _case(start=0.01), _recorded(rows))
 
 

@@ -52,7 +52,8 @@ from mechsim.design.schema import (
     open_name,
     yaml_loader,
 )
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.library.registry import Registry
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import (
     ANGLE,
@@ -373,12 +374,17 @@ class IntegritySettings(StrictModel):
     )
     evaluate_from: Time = Field(
         default=0.0,
-        ge=0.0,
         description=(
             "Time from which integrity results count (TST-044): peaks, safety factors and tier 1 crossings; a "
             "crossing before it is recorded as an `integrity_before_evaluation` event and does not fail the case."
         ),
     )
+
+    @model_validator(mode="after")
+    def _not_before_the_run(self) -> IntegritySettings:
+        if isinstance(self.evaluate_from, float) and self.evaluate_from < 0.0:
+            raise ValueError(f"evaluate_from must not be negative, got {self.evaluate_from}")
+        return self
 
 
 # ===== Initial state ===================================================
@@ -1113,7 +1119,7 @@ def cross_check(case: Case, design: Design) -> list[str]:
         _check_open_dimension(state.position, _joint_dimension(joint.type), f"{path}.position", declared, errors)
     payload = case.initial_state.payload
     if payload is not None and payload.body is not None and payload.body not in bodies:
-        errors.append(f"initial_state.payload.body: unknown body {payload.body!r}")
+        errors.append(f"initial_state.payload.body: {_unknown_body(payload.body, design)}")
     for index, command in enumerate(case.commands):
         _check_command(index, command, messages, declared, errors)
     _check_faults(case, design, bodies, components, errors)
@@ -1129,6 +1135,21 @@ def cross_check(case: Case, design: Design) -> list[str]:
         for index, variation in enumerate(case.variations.parameters):
             _check_parameter(f"variations.parameters[{index}].parameter", variation.parameter, design, declared, errors)
     return errors
+
+
+def _unknown_body(name: str, design: Design) -> str:
+    """What is wrong with a body the design does not have; the name of a component says the body it is mounted on."""
+    said = f"unknown body {name!r}"
+    mounts = [component.mechanical for component in design.components if component.name == name]
+    if len(mounts) == 0:
+        return said
+    bodies = list(dict.fromkeys(repr(str(binding.body)) for binding in mounts[0] if binding.body is not None))
+    if len(bodies) == 1:
+        return f"{said}: that is a component, mounted on body {bodies[0]}: name that body"
+    if len(bodies) > 1:
+        return f"{said}: that is a component, mounted on bodies {', '.join(bodies)}: name one of them"
+    known = ", ".join(repr(body.name) for body in design.bodies)
+    return f"{said}: that is a component, mounted on no body: name one of {known}"
 
 
 def _joint_dimension(joint_type: str) -> str:
@@ -1230,7 +1251,7 @@ def _check_faults(case: Case, design: Design, bodies: set[str], components: set[
                 errors.append(f"{path}: controller_freeze needs a design with firmware")
         elif isinstance(fault, PayloadChange):
             if fault.target not in bodies:
-                errors.append(f"{path}.target: unknown body {fault.target!r}")
+                errors.append(f"{path}.target: {_unknown_body(fault.target, design)}")
         elif isinstance(fault, BusStuck):
             if fault.target not in {bus.name for bus in design.buses}:
                 errors.append(f"{path}.target: unknown bus {fault.target!r} (buses)")
@@ -1268,9 +1289,9 @@ def _check_reference(
         )
         for body in rest.split(".")[:2]:
             if body not in bodies and body != payload:
-                errors.append(f"{path}: unknown body {body!r}")
+                errors.append(f"{path}: {_unknown_body(body, design)}")
     if kind == "pose" and rest.partition(".")[0] not in bodies:
-        errors.append(f"{path}: unknown body {rest.partition('.')[0]!r}")
+        errors.append(f"{path}: {_unknown_body(rest.partition('.')[0], design)}")
     if kind == "joint" and rest.partition(".")[0] not in joints:
         errors.append(f"{path}: unknown joint {rest.partition('.')[0]!r}")
     if kind in ("safety_factor", "deflection"):
@@ -1322,6 +1343,12 @@ def _check_criterion(
 ) -> None:
     if isinstance(criterion, ValueCriterion | SettleCriterion):
         _check_reference(f"{path}.quantity", criterion.quantity, design, joints, bodies, messages, errors)
+        if criterion.quantity.startswith("state:"):
+            errors.append(
+                f"{path}.quantity: {criterion.quantity!r} is an event, not a series: write `check: event` with `event: "
+                f"{criterion.quantity}`, `check: interval` to time it, or `quantity: "
+                f"{criterion.quantity.replace('state:', 'count:state.', 1)}` to count it"
+            )
         expected = reference_dimension(criterion.quantity)
         if expected is None:
             expected = _joint_reference_dimension(criterion.quantity, joints)
@@ -1430,7 +1457,7 @@ def _load_suite(path: Path) -> tuple[SuiteFile | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         suite = SuiteFile.model_validate(data)
     except ValidationError as error:
@@ -1471,11 +1498,15 @@ def suite_schema_text() -> str:
 # ===== Files and schema ================================================
 
 
+# What a case says of a design that does not load, before that design's own error.
+DESIGN_REFUSED = "design: the design does not load: "
+
+
 def _parse(path: Path) -> tuple[Case | None, list[str]]:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     try:
         case = Case.model_validate(data)
     except ValidationError as error:
@@ -1483,8 +1514,9 @@ def _parse(path: Path) -> tuple[Case | None, list[str]]:
     return case, []
 
 
-def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
-    """Parse, validate and cross-check once; every error comes back together, each prefixed by the file."""
+def _load(path: Path, designs_root: Path, registry: Registry | None) -> tuple[Case | None, list[str]]:
+    """Parse, validate and cross-check once; every error comes back together, each prefixed by the file. The design is
+    read against `registry`, the run's catalog (default the shipped one)."""
     case, errors = _parse(path)
     if case is None:
         return None, errors
@@ -1499,9 +1531,9 @@ def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
         messages.append(f"design.name: no design file {design_path}")
     else:
         try:
-            design = load_design(design_path)
+            design = load_design(design_path, registry)
         except DesignError as error:
-            messages.append(f"design: the design does not load: {error}")
+            messages.append(f"{DESIGN_REFUSED}{error}")
         else:
             messages.extend(cross_check(case, design))
     if len(messages) > 0:
@@ -1509,13 +1541,15 @@ def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
     return case, []
 
 
-def validate_test_case_file(path: Path, designs_root: Path = DESIGNS_ROOT) -> list[str]:
+def validate_test_case_file(
+    path: Path, designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None
+) -> list[str]:
     """Every error in the test case file at `path`, each prefixed with the file; empty when it is valid (TST-009)."""
-    return _load(path, designs_root)[1]
+    return _load(path, designs_root, registry)[1]
 
 
-def load_test_case(path: Path, designs_root: Path = DESIGNS_ROOT) -> Case:
-    case, errors = _load(path, designs_root)
+def load_test_case(path: Path, designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Case:
+    case, errors = _load(path, designs_root, registry)
     if case is None:
         raise CaseError("\n".join(errors))
     return case

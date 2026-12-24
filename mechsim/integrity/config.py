@@ -18,12 +18,13 @@ from typing import Annotated, Any, Literal, Union, cast
 
 from pydantic import Field, JsonValue, ValidationError, create_model, model_validator
 
-from mechsim.integrity.plugin import ForceQuantity, IntegrityCheck, IntegrityError
+from mechsim.integrity.plugin import ForceQuantity, IntegrityCheck, IntegrityError, Severity
 from mechsim.integrity.registry import discover
 from mechsim.integrity.rules.plugin import DesignRule
 from mechsim.integrity.rules.registry import discover as discover_rules
+from mechsim.library.registry import Registry
 from mechsim.materials.schema import yaml_loader
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 
 SCHEMA_PATH = Path(__file__).resolve().parents[2] / "schemas" / "integrity.json"
@@ -49,6 +50,16 @@ def _entry_model(check: IntegrityCheck) -> type[StrictModel]:
         parameters = (check.parameters, Field(default_factory=check.parameters))
     except ValidationError:
         parameters = (check.parameters, ...)
+    severity: dict[str, Any] = {}
+    if check.takes_severity:
+        severity["severity"] = (
+            Severity,
+            Field(
+                default="fail",
+                description="fail: a flagged row counts as any other check's flagged row does; warn: it is a "
+                "warning. Either way a line in the run's report (INT-039).",
+            ),
+        )
     title = "".join(part.capitalize() for part in check.name.split("_"))
     model: type[StrictModel] = create_model(
         f"{title}CheckEntry",
@@ -56,6 +67,7 @@ def _entry_model(check: IntegrityCheck) -> type[StrictModel]:
         check=(literal[check.name], ...),
         tier=(tier_type, Field(default=check.tiers[0], description="Fidelity tier (INT-003).")),
         parameters=parameters,
+        **severity,
     )
     return model
 
@@ -190,7 +202,8 @@ class IntegrityConfig(StrictModel):
 
     def entries(self) -> list[tuple[IntegrityCheck, int, StrictModel]]:
         """(check, tier, parameters) to evaluate: the listed checks, and the table checks (strength, deflection) at
-        their first tier with default parameters when not listed (INT-022 needs them)."""
+        their first tier with default parameters when not listed (INT-022 needs them). A check that takes a severity
+        comes at its entry's."""
         listed: dict[str, Any] = {
             str(entry.check): entry for entry in self.checks if str(entry.check) not in TIER2_ENTRIES
         }
@@ -200,7 +213,10 @@ class IntegrityConfig(StrictModel):
                 check = REGISTRY[name]
                 out.append((check, check.tiers[0], check.parameters()))
         for name, entry in listed.items():
-            out.append((REGISTRY[name], int(entry.tier), entry.parameters))
+            check = REGISTRY[name]
+            if check.takes_severity:
+                check = check.at(entry.severity)
+            out.append((check, int(entry.tier), entry.parameters))
         return out
 
     def rope_snap(self) -> bool:
@@ -225,19 +241,21 @@ def default_config() -> IntegrityConfig:
     return IntegrityConfig(schema_version=1)
 
 
-def parse_config(data: Any, origin: str) -> IntegrityConfig:
+def parse_config(data: Any, origin: str, registry: Registry | None = None) -> IntegrityConfig:
+    """`registry` is the run's catalog, where the check finds the class and size of `grades` (default the shipped
+    one)."""
     try:
-        return IntegrityConfig.model_validate(data)
+        return IntegrityConfig.model_validate(data, context={"registry": registry})
     except ValidationError as error:
         raise IntegrityError("\n".join(f"{origin}: {line}" for line in format_errors(error))) from error
 
 
-def load_config(path: Path) -> IntegrityConfig:
+def load_config(path: Path, registry: Registry | None = None) -> IntegrityConfig:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise IntegrityError(f"{path}: cannot read integrity configuration: {error}") from error
-    return parse_config(data, str(path))
+        raise IntegrityError(f"{path}: cannot read integrity configuration: {one_line(error)}") from error
+    return parse_config(data, str(path), registry)
 
 
 def config_for(design_dir: Path) -> IntegrityConfig:

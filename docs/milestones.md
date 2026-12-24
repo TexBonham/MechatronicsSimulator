@@ -25,7 +25,20 @@ Sources: requirements doc "Instructions for the planning session" (milestone pla
 | Data rules | Unit kinds told apart, a part read at its tier (V5); the CPU feature level recorded (V1); component masses reported (BLD-047) |
 | Measured | Engine speed (ENG-029), stepper pull-out torque (LIB-022) |
 | Test runner | A brake follows a payload's mass change; baselines and output folders refused before a run (S1) |
-| Gate | Milestone 7 gate (round 10) 2026-12-23, Fable gate review at `a723669`: pass with owner confirmations; confirmed by the owner 2026-12-23, every item of `docs/briefs/round-10/gate-decisions.md` at its recommendation; PR #12 |
+| Gate | Milestone 7 gate (round 10) 2026-12-23, Fable gate review at `a723669`: pass with owner confirmations; confirmed by the owner 2026-12-23, every item of `docs/briefs/round-10/gate-decisions.md` at its recommendation; merged to main (PR #12) |
+
+## Milestone 8: bring your own machine (round 11)
+
+| | M8 |
+|---|---|
+| Goal | Someone who has never seen the repository describes, checks, runs and scores a machine of their own, with their own parts and firmware, no shipped file edited |
+| The proof | A fresh reader with only `designs/GUIDE.md` and the command line brought a belt-driven lift with a motor, belt, gripper and firmware of its own; kept as ACC-055 (`tests/fixtures/lift/`). The gate reviewer repeated it with a geared turntable and types of its own, native and emulated |
+| New for a design | `firmware.application` (DES-059) and `catalog` (DES-060): firmware and parts in the design's own folder, both in the archive as they ran (REC-030); `mechsim channels` writes the pin header (FAC-024) |
+| New at `validate` | What a run would refuse of a design (DES-058) and of a case (TST-030), one line an error, with what to do |
+| Types | Known by what they declare (`senses`, `acts_on`, `transmission`, `plugin.cpp`), never by name; a user's copy of any shipped type runs (LIB-007, LIB-008) |
+| Checks and report | A tool's rated load (INT-039); a stepper outside its model's range (SCO-033) |
+| Engine | A recorded joint reaction carries the rope force the step applied (ENG-047): G7 and G9 read 72.6 N on the hook, not a push of 129.5 N that never acted |
+| Gate | Milestone 8 gate (round 11) 2026-12-24, Opus audit and Fable gate review: pass with owner confirmations; confirmed by the owner the same day, every item of `docs/briefs/round-11/gate-decisions.md` at its recommendation; PR #13 |
 
 Tier 2 split between M3 and M4: M3 yield offset and rope snap, M4 buckling collapse and fastener break (ADR 0010
 amendment 2026-11-11, round 5 ruling 3; owner confirms at the gate).
@@ -58,11 +71,11 @@ are the record as it stood at the gate.
 
 Gated on the criteria, not a date.
 
-## After milestone 7: fidelity items and carry
+## After milestone 8: fidelity items and carry
 
 The fidelity items were assigned here by ruling 8 of 2026-12-08 (`docs/briefs/round-06/plan.md`) under M4-6: kept, not
 dropped, and taken up by the next milestone that needs them. Milestone 5's carry was closed by round 9, and
-milestone 6's by round 10, but for the rows below.
+milestone 6's by round 10 and milestone 7's by round 11, but for the rows below.
 
 | Item | Source | Reason it waits |
 |---|---|---|
@@ -74,16 +87,22 @@ milestone 6's by round 10, but for the rows below.
 | The H7's shape left in C++: 16-bit encoder limits and mid-scale start, the HX711 protocol, one I2C bus, one frame channel, an error text naming the `stm32h7` preset | Round 9, H1 review F4 | Needed before a chip unlike the H7 |
 | CTL-024 emulated (SPI) | Round 9 plan, out of scope | No design binds SPI |
 | FW-035 and FW-070 in real H7 time | Round 9, brief M6-F1 | Renode counts instructions (0.64 cycles each); needs the board |
-| `mechsim validate` finds a motor without firmware, driver, coils or transmission and a firmware target of another name; a guide to writing a design; a baseline not overwritten by `not_run` entries; the design's text out of INV-022's digest | Round 10 gate review, decisions 4, 7, 8 | Ruled 2026-12-23: first in round 11 |
-| A user's copy of a shipped type and a user's part of one (LIB-008) | Round 10, V4; `docs/briefs/round-10/lib-008-user-types.md` | Two briefs; ruled 2026-12-23: round 11 |
 | Engine speed with a load on the rope and at finer steps (ENG-029) | Round 10, P1 | Reported, no floor (decision 1); a brief on the rope is a candidate |
-| A report line naming a stepper driven coarser than 16 microsteps or run at its curve's end (LIB-022) | Round 10, decision 2 | Round 11 |
 | Damped contact on the second-order tier rebounds too fast (ENG-055) | Round 10, second review of B1 | No shipped case has one; the drive rows' cure, with friction reviewed |
 | A transmission's backlash on the second-order tier (refused), and its damper's pull on the default tier (ENG-043) | Round 10, B1 | A brief when a design needs both; the pull is small |
 | A coordinate for the part behind a joint's free play (ENG-015) | Round 10, B1 | No shipped design has a joint with backlash |
-| A check of a hook's rating; reference tests of `hook`, `end_effector`, `payload` (LIB-021) | Round 10, V6 | Decision 6: the check in round 11 (its type is then read by a run, so it leaves `READ_BY_NO_RUN` in `test_lib_stubs.py` and gets its reference test), the hook from the gantry team; LIB-021 no longer asks the three tests (decision 10) |
 | ACC-038, a stepper at its curve's last speed | Milestone 6 gate review; round 10, P1 | Needs a motor model with electrical detail |
 | Two case files of one id in a folder suite share an archive name | Round 10, S1 review | Refused only when a baseline is in play |
+| The gantry's hook: a part with a real rating in place of the 5 kg placeholder, which INT-039 flags at `warn` | Round 10, decision 6; `docs/gantry-team-inputs.md` | From the gantry team |
+| A criterion on a tool's rated load (INT-039) | Milestone 8 gate, decision 1 | Ruled 2026-12-24: the next milestone |
+| `validate` warns of mistakes the files show: coils, power, a switch beyond the end stops | Milestone 8 gate, decision 2 | Ruled 2026-12-24: the next milestone |
+| One module for the rules `validate` and the run share, the firmware's include rule and a rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` replaced by `not_run` | Milestone 8 gate, decision 3 | Ruled 2026-12-24: the next milestone |
+| The report's approximation lines in plain words | Milestone 8 gate, decision 4 | Ruled 2026-12-24: the next milestone |
+| A digest over everything beside the design, and `integrity.yaml`, overrides, STEP files and hulls in the archive (REC-030) | Milestone 8 gate, decision 5 | Ruled 2026-12-24: the next milestone |
+| The forces of a weld, contacts and drag in recorded reactions, still those at the step's start (ENG-047, ENG-035) | Milestone 8 gate, decision 6 | Ruled 2026-12-24: the next milestone; moves stored recordings once |
+| A rope that snaps on a tension no step applied (ENG-034); the taut set that does not settle on a turning body | Milestone 8 gate, decision 7 | Ruled 2026-12-24: the next milestone; no shipped case meets either |
+| The impact check's threshold in one step (INT-011) | Milestone 8 gate, decision 8 | Ruled 2026-12-24: the next milestone |
+| LIB-008's renamed types through the reference tests themselves; a second user machine with a type of its own and a turning joint in ACC-055 | Round 11 gate review | The gate reviewer's turntable is there to take |
 
 ## Open values owed by the gantry team
 

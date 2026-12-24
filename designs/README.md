@@ -14,10 +14,9 @@ against `schemas/design.json`.
 
 ## Starting a design
 
-There is no written guide yet; copy the nearest design above. Start from `pendulum/` for bodies and joints only, and from
-`arm/` for motors, wiring and firmware. A motor needs all of these, or the run stops: a transmission from its shaft to
-the joint it moves, a driver wired to its coils, a supply, and a `firmware` block whose target is built under
-`firmware/`.
+`GUIDE.md` takes you from an empty folder to a scored run of one motorised joint, with every file in full and a table of
+common mistakes; `tests/fixtures/lift/` is a whole machine made from it, a belt lift with parts of its own. Then copy the nearest design above: `pendulum/` for bodies and joints only, `arm/` for motors, sensors, a
+safety circuit and firmware.
 
 A design may live outside the repository as `<folder>/<name>/design.yaml`:
 
@@ -26,5 +25,8 @@ uv run mechsim validate <folder>/<name>/design.yaml
 uv run mechsim run <case>.yaml --design <folder>/<name>/design.yaml --out <runs folder>
 ```
 
-`validate` checks the file; some mistakes in wiring and firmware are found only when a case runs. A body's stated mass is all
-it carries: components are not added to it, and the report names their masses.
+`validate` names what a run would refuse of the design before it starts; what only the compiler, the emulator or the machine in
+motion can show, the run says (DES-058). Its firmware lies beside it, in the folder that
+`firmware.application` names. A case of such a design is checked with
+`mechsim validate <case>.yaml --design <folder>/<name>/design.yaml`. A body's stated mass is all it carries: components
+are not added to it, and the report names their masses.

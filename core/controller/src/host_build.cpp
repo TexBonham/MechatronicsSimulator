@@ -253,9 +253,13 @@ HostBuildResult build_host_firmware(const HostBuildRequest& request) {
     // Each app's host build has a SHARED <app>_native target (firmware/CMakeLists.txt) exporting the entry points.
     const std::string native_target = request.app_target + "_native";
     HostBuildResult result;
-    run_step({request.cmake_command, "--preset", "host", "-S", tree.string(), "-B", build_dir.string(),
-              "-DMECHSIM_APP_TICK_HZ=" + std::to_string(request.tick_hz), "-DMECHSIM_FW_BUILD_TESTS=OFF"},
-             result.log);
+    std::vector<std::string> configure{request.cmake_command, "--preset", "host", "-S", tree.string(), "-B",
+                                       build_dir.string(), "-DMECHSIM_APP_TICK_HZ=" + std::to_string(request.tick_hz),
+                                       "-DMECHSIM_FW_BUILD_TESTS=OFF"};
+    if (!request.application.empty()) {
+        configure.push_back("-DMECHSIM_FW_APPLICATION=" + request.application);
+    }
+    run_step(configure, result.log);
     run_step({request.cmake_command, "--build", build_dir.string(), "--target", native_target}, result.log);
     result.library = find_library(build_dir, native_target);
     return result;
