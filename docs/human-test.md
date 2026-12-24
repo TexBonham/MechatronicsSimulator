@@ -9,7 +9,7 @@ coordinating session in any form; they feed the round 6 plan before the PR to ma
 
 | Command | Does | Takes |
 |---|---|---|
-| `uv run mechsim validate designs/gantry/design.yaml test_cases/gantry/G3.yaml` | Validates files against their schemas; also catalogs, chips, baselines, materials | seconds |
+| `uv run mechsim validate designs/gantry/design.yaml test_cases/gantry/G3.yaml` | Validates files against their schemas, also catalogs, chips, baselines, materials; of a design and a case also says what a run would refuse | seconds |
 | `uv run mechsim run test_cases/gantry/G3.yaml --design designs/gantry/design.yaml` | One case: builds the firmware for the host, runs on the own engine, prints every approximation line and the verdict per criterion, writes `runs/G3-seed3.h5` | about 2 min for G3 (25 s of motion) |
 | `uv run mechsim replay runs/G3-seed3.h5` | The run's event timeline from the archive | seconds |
 | `uv run mechsim suite test_cases/gantry --design designs/gantry/design.yaml --report runs/gantry.md` | G1 to G16 in one batch, the pass/fail report per case and criterion as Markdown | tens of minutes (the long tier runs it) |

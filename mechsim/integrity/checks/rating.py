@@ -16,6 +16,7 @@ hold, where it rings from its own start. A real peak in that time is not seen, a
 from __future__ import annotations
 
 import math
+from decimal import ROUND_CEILING, Context, Decimal
 
 import numpy as np
 
@@ -53,6 +54,7 @@ class Rating(IntegrityCheck):
             return CheckResult(self.name, tier, (), notes=(note,))
         rows: list[CheckRow] = []
         notes: list[str] = []
+        remarks: list[str] = []
         for tool in inputs.tools:
             if tool.body is None:
                 notes.append(f"rated load of {tool.name!r} (INT-039): not judged, no mount of it is bound to a body")
@@ -65,13 +67,15 @@ class Rating(IntegrityCheck):
                 rows.append(row)
                 if FLAG in row.flags:
                     notes.append(self._line(tool, row))
+                else:
+                    remarks.append(_within_line(tool, row))
         bodies = {tool.body for tool in inputs.tools}
         for carrier in inputs.payload_carriers:
             if carrier not in bodies:
                 notes.append(
                     f"rated load (INT-039): not judged, the payload is on body {carrier!r}, which has no end effector"
                 )
-        return CheckResult(self.name, tier, tuple(rows), notes=tuple(notes))
+        return CheckResult(self.name, tier, tuple(rows), notes=tuple(notes), remarks=tuple(remarks))
 
     def _unjudged(self, tool: ToolLoad, payload: PayloadLoad) -> str:
         reason = "no sample is left in which it holds the payload"
@@ -111,22 +115,51 @@ class Rating(IntegrityCheck):
 
     def _line(self, tool: ToolLoad, row: CheckRow) -> str:
         detail = dict(row.detail)
-        source = f"part {tool.part}"
-        if tool.placeholder:
-            source = f"{source}, a placeholder value"
-        gravity = ""
-        if "gravity" in dict(row.labels):
-            gravity = ", standard gravity: the design states none"
-        snatch = ""
-        if "snatch" in dict(row.labels):
-            snatch = (
-                "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
-            )
+        source, gravity, snatch = _said_of(tool, row)
         return (
             f"rated load of {tool.name!r} (INT-039): FLAGGED ({self.severity}): at {row.time:.6g} s the payload pulls "
             f"as hard as {row.value:.5g} kg at rest ({detail['peak_force']:.5g} N, load factor "
             f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}"
         )
+
+
+def _said_of(tool: ToolLoad, row: CheckRow) -> tuple[str, str, str]:
+    """Where the capacity is from, and what else the reader of either line must know: whose gravity, a snatch."""
+    source = f"part {tool.part}"
+    if tool.placeholder:
+        source = f"{source}, a placeholder value"
+    gravity = ""
+    if "gravity" in dict(row.labels):
+        gravity = ", standard gravity: the design states none"
+    snatch = ""
+    if "snatch" in dict(row.labels):
+        snatch = "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
+    return source, gravity, snatch
+
+
+def _within_line(tool: ToolLoad, row: CheckRow) -> str:
+    source, gravity, snatch = _said_of(tool, row)
+    limit = float(row.limit or 0.0)
+    factor = dict(row.detail)["load_factor"]
+    load = f"{_at_most(row.value, limit)} kg"
+    if factor != 1.0:
+        load = f"{load} with the load factor {factor:.6g}"
+    return (
+        f"rated load of {tool.name!r} (INT-039): at most {load}, at {row.time:.6g} s, within the capacity of "
+        f"{limit:.6g} kg ({source}{gravity}){snatch}"
+    )
+
+
+def _at_most(value: float, limit: float) -> str:
+    """`value`, which is within `limit`, rounded up to three digits, or to as many more as it takes not to read above
+    the `limit`. Both to the round-off of a weld: 4 kg at rest is recorded as 4.000000002 kg and is at most 4 kg."""
+    load = Decimal(min(value * (1.0 - ROUND_OFF), limit))
+    capacity = Decimal(repr(limit))
+    for digits in range(3, 18):
+        rounded = Context(prec=digits, rounding=ROUND_CEILING).create_decimal(load)
+        if rounded <= capacity:
+            return f"{rounded.normalize():f}"
+    return f"{limit:.12g}"
 
 
 def _settle(payload: PayloadLoad) -> str:

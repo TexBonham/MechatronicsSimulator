@@ -64,7 +64,7 @@ struct MultibodyModel;
 // read along the start direction,
 //   F . n = k e' + c (e' - e0) / h
 // (c = 0 for a segment that does not start taut). The set is read from the true end length, at least l, and that is
-// longer than l + e' by the rate u_t across n: (l + e')^2 + (h u_t)^2 >= l^2, so, while h u_t < l,
+// longer than l + e' by the rate u_t across n: (l + e')^2 + (h u_t)^2 >= l^2, so, while h u_t < l and l + e' > 0,
 //   e' >= -s, s = l - sqrt(l^2 - (h u_t)^2), about (h u_t)^2 / (2 l),
 // and the push is at most c e0 / h + (k + c / h) s: the damper's share, for a segment that starts taut and ends the
 // step closing on its rest length, and the turning's, which a segment without a damper has too. Along its own line,

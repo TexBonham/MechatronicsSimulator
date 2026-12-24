@@ -26,7 +26,7 @@ from pydantic import (
 )
 from ruamel.yaml import YAML
 
-from mechsim.schema_base import StrictModel
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import RATIO, UnitError, parse_quantity
 
@@ -314,14 +314,15 @@ def load_material_file(path: Path) -> Material:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise MaterialError(f"{path}: YAML parse error: {error}") from error
+        raise MaterialError(f"{path}: YAML parse error: {one_line(error)}") from error
     try:
         return Material.model_validate(data)
     except ValidationError as error:
         name = "<unnamed>"
         if isinstance(data, dict):
             name = str(data.get("name", name))
-        raise MaterialError(f"{path}: material {name!r}: {error}") from error
+        lines = (f"{path}: material {name!r}: {line}" for line in format_errors(error))
+        raise MaterialError("\n".join(lines)) from error
 
 
 def material_json_schema() -> dict[str, Any]:

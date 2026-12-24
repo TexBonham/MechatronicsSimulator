@@ -14,6 +14,8 @@ import pytest
 from mechsim.builder import build
 from mechsim.design import schema as design_schema
 from mechsim.design.schema import load_design, shipped_materials, yaml_loader
+from mechsim.facade.files import validate_file
+from mechsim.integrity.plugin import IntegrityError, RunInputs
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
@@ -34,6 +36,7 @@ from mechsim.testing.runner import (
     module_seeds,
     next_tick,
     prepare,
+    rate_refusal,
     rational_lcm,
     run_case,
     run_suite,
@@ -1341,3 +1344,193 @@ def test_noise_on_a_sensor_of_two_quantities_states_either() -> None:
             "duration": "1 s",
         }
         assert len(runner_module._noise_problems(minimal_case(faults=[fault]), design, default_registry())) == count
+
+
+# ===== What `validate` tells of a case (TST-030) ========================
+
+FREEZE = "  - {kind: controller_freeze, start: %s, end: %s}\n"
+REFUSED = {
+    "static start": (
+        "physics: {static_start: true}\n",
+        [
+            "physics.static_start: true needs integrity.evaluate_from at or after two physics steps (0.002 s), the "
+            "first step being held at the start pose; it is 0 s"
+        ],
+    ),
+    "faults": (
+        "faults:\n" + FREEZE % ("0.1 ms", "0.9 ms") + FREEZE % ("1 ms", "2 ms") + FREEZE % ("3.2 ms", "3.4 ms"),
+        [
+            f"faults[{index}]: the fault window covers no base tick of 1/1000 s: start it on one or lengthen it"
+            for index in (0, 2)
+        ],
+    ),
+    "end": (
+        "",
+        [
+            f"end.{name}: {value} s is not on the base tick of 1/1000 s: give a whole number of ticks"
+            for name, value in (("max_duration", 0.0205), ("at", 0.0105))
+        ],
+    ),
+}
+
+
+def _start_case(*reasons: str) -> str:
+    text = MACHINE_CASE
+    if "end" in reasons:
+        text = text.replace("at: 10 ms", "at: 10.5 ms").replace("max_duration: 20 ms", "max_duration: 20.5 ms")
+    return text + "".join(REFUSED[reason][0] for reason in reasons)
+
+
+def _case_lines(case: Path, designs: Path) -> list[str]:
+    """What `validate` says of the case itself, without the lines of its design (DES-058)."""
+    kind, errors = validate_file(case, designs)
+    assert kind == "case"
+    assert all(line.startswith(f"{case}: ") for line in errors)
+    lines = [line.removeprefix(f"{case}: ") for line in errors]
+    return [line for line in lines if not line.startswith("design 'machine': ")]
+
+
+@pytest.mark.req("TST-030", "TST-048")
+def test_validate_tells_all_of_a_case_that_its_run_would_refuse_one_after_another(tmp_path: Path) -> None:
+    """In the run's own words, each reason alone and all of them at once; a case without one has no line."""
+    values = f"parameters: {json.dumps(BIND)}\n"
+    designs, case = machine(tmp_path, _start_case() + values)
+    assert _case_lines(case, designs) == []
+    for reason, (_, lines) in REFUSED.items():
+        write_case(case.parent, _start_case(reason) + values)
+        assert _case_lines(case, designs) == lines
+        result = run_case(case, services(designs, fake()))
+        assert (result.score.ran, result.score.error) == (False, "\n".join(lines))
+    write_case(case.parent, _start_case(*REFUSED) + values)
+    everything = [line for _, lines in REFUSED.values() for line in lines]
+    assert _case_lines(case, designs) == everything
+    write_case(case.parent, _start_case(*REFUSED))
+    assert _case_lines(case, designs) == everything, "link_mass left to --set"
+    still_open = _start_case(*REFUSED).replace("at: 10.5 ms", 'at: "${stop}"')
+    declared = 'open_parameters:\n  - {name: stop, dimension: "[time]", owed_by: test, note: left open}\n'
+    write_case(case.parent, still_open + declared)
+    assert _case_lines(case, designs) == everything[:-1]
+
+
+@pytest.mark.req("TST-030", "TST-025")
+def test_validate_tells_the_values_of_a_sweep_that_a_run_would_refuse(tmp_path: Path) -> None:
+    damping = "joints.pivot.angular.damping"
+    sweeps = (
+        f"sweeps:\n  - parameter: {damping}\n    values: [0.01 N*m*s/rad, -1 N*m*s/rad]\n"
+        '  - parameter: "${link_mass}"\n    values: [2 kg, 0.3 m]\n'
+    )
+    text = _start_case("end") + f"parameters: {json.dumps(BIND)}\n" + sweeps
+    designs, case = machine(tmp_path, text)
+    nominal = REFUSED["end"][1]
+    lines = _case_lines(case, designs)
+    assert lines[: len(nominal)] == nominal
+    told = lines[len(nominal) :]
+    assert [line.partition(": ")[0] for line in told] == [
+        f"sweeps[0], {damping} = -1 N*m*s/rad",
+        "sweeps[1], ${link_mass} = 0.3 m",
+    ]
+    write_case(case.parent, text.replace("10.5 ms", "10 ms").replace("20.5 ms", "20 ms"))
+    assert _case_lines(case, designs) == told
+    refused = [run for run in sweep_runs(case, services(designs, fake()), None, None) if not run.score.ran]
+    said = [str(run.score.error).removeprefix(f"{case}: ") for run in refused]
+    assert [line.partition(": ")[2] for line in told] == said
+
+
+@pytest.mark.req("TST-030", "TST-026")
+def test_validate_tells_the_variations_that_a_run_would_refuse(tmp_path: Path) -> None:
+    """A spread five times the nominal mass draws masses below zero: the lowest of the eight is told with its seed, and
+    the highest is not. What no variation can draw is told once."""
+    wide = VARIATIONS.replace("count: 3", "count: 8").replace("0.1 kg", "5 kg")
+    values = f"parameters: {json.dumps(BIND)}\n"
+    designs, case = machine(tmp_path, MACHINE_CASE + values + wide)
+    seeds = [_expected_seed(7, index) for index in range(8)]
+    masses = {seed: 1.0 + 5.0 * float(np.random.default_rng(seed).standard_normal()) for seed in seeds}
+    lowest = min(masses, key=lambda seed: masses[seed])
+    assert masses[lowest] < 0.0 < max(masses.values())
+    (line,) = _case_lines(case, designs)
+    head, _, rest = line.partition(": ")
+    assert head == f"variation with seed {lowest}"
+    assert rest == str(run_variation(case, services(designs, fake()), lowest).score.error).removeprefix(f"{case}: ")
+    write_case(case.parent, MACHINE_CASE + values + VARIATIONS)
+    assert _case_lines(case, designs) == []
+    write_case(case.parent, MACHINE_CASE + values + VARIATIONS.replace("0.1 kg", "0.1 m"))
+    assert _case_lines(case, designs) == [
+        "variation ${link_mass}: spread '0.1 m' does not match nominal '1 kg'",
+    ]
+
+
+@pytest.mark.req("TST-030", "TST-044", "TST-048")
+def test_validate_tells_rates_that_do_not_fit_and_an_evaluation_that_starts_after_the_run(tmp_path: Path) -> None:
+    """The driver refuses the first before it steps, the integrity checks the second after the whole run: the same words
+    from one function each. A run that ends on a message may end before its longest duration, so only a start past that
+    is told; a design without integrity checks has none that could fail."""
+    values = f"parameters: {json.dumps(BIND)}\n"
+    designs, case = machine(tmp_path, MACHINE_CASE + values + "rates: {physics_step: 3 ms}\n")
+    (rates,) = _case_lines(case, designs)
+    assert rates == (
+        "rates.physics_step: the controller's tick of 0.001 s is not a whole number of physics steps of 0.003 s: give "
+        "that tick or a whole part of it"
+    )
+    assert rates == rate_refusal(Fraction(1000, 3), Fraction(1000), Fraction(1000))
+    for step in ("0.5 ms", "0.25 ms"):
+        write_case(case.parent, MACHINE_CASE + values + f"rates: {{physics_step: {step}}}\n")
+        assert _case_lines(case, designs) == []
+    late = "integrity.evaluate_from: %s s is later than the run lasts, which is over by %s s: give an earlier time or "
+    done = MACHINE_CASE.replace("at: 10 ms", "message: done")
+    rows = [
+        (MACHINE_CASE, "10 ms", None),
+        (MACHINE_CASE, "11 ms", ("0.011", "0.01")),
+        (done, "11 ms", None),
+        (done, "20 ms", None),
+        (done, "21 ms", ("0.021", "0.02")),
+    ]
+    for text, start, told in rows:
+        write_case(case.parent, text + values + f"integrity: {{evaluate_from: {start}}}\n")
+        (designs / "machine" / "integrity.yaml").unlink(missing_ok=True)
+        assert _case_lines(case, designs) == []
+        (designs / "machine" / "integrity.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+        wanted = []
+        if told is not None:
+            wanted = [late % told + "a longer run"]
+        assert _case_lines(case, designs) == wanted, (text, start)
+    with pytest.raises(IntegrityError) as raised:
+        RunInputs(times=np.array([0.0, 0.01]), members=(), materials={}, temperature=0.0).windowed(0.011)
+    assert str(raised.value) == late % ("0.011", "0.01") + "a longer run"
+
+
+@pytest.mark.req("TST-030", "TST-026")
+def test_every_parameter_that_cannot_vary_is_told_at_once(tmp_path: Path) -> None:
+    several = VARIATIONS.replace("0.1 kg", "0.1 m") + (
+        "    - {parameter: joints.pivot.angular.damping, distribution: normal, spread: 1 kg}\n"
+    )
+    designs, case = machine(tmp_path, MACHINE_CASE + f"parameters: {json.dumps(BIND)}\n" + several)
+    told = _case_lines(case, designs)
+    assert [line.partition(": spread")[0] for line in told] == [
+        "variation ${link_mass}",
+        "variation joints.pivot.angular.damping",
+    ]
+    result = run_variation(case, services(designs, fake()), 3)
+    assert (result.score.ran, result.score.error) == (False, "\n".join(told))
+
+
+@pytest.mark.req("TST-025", "TST-026", "TST-030", "DES-044")
+def test_a_sweep_and_a_variation_over_an_open_parameter_of_the_case_run(tmp_path: Path) -> None:
+    """The case declares the parameter itself and gives its nominal value; each run has its own."""
+    text = MACHINE_CASE.replace("at: 3 ms", 'at: "${t0}"') + (
+        'open_parameters:\n  - {name: t0, dimension: "[time]", owed_by: test, note: when it is told}\n'
+        f"parameters: {json.dumps({**BIND, 't0': '3 ms'})}\n"
+    )
+    sweep = 'sweeps:\n  - {parameter: "${t0}", values: [5 ms, 7 ms]}\n'
+    vary = "variations:\n  count: 2\n  parameters:\n    - {parameter: '${t0}', distribution: uniform, spread: 1 ms}\n"
+    designs, case = machine(tmp_path, text + sweep + vary)
+    assert _case_lines(case, designs) == []
+    nominal = run_case(case, services(designs, fake()))
+    runs = [nominal, *sweep_runs(case, services(designs, fake()), None, None)]
+    assert [run.score.ran for run in runs] == [True] * 3, [run.score.error for run in runs]
+    assert [run.commands[1].tick for run in runs] == [3, 5, 7]
+    drawn = variation_runs(case, services(designs, fake()), None, None)
+    assert [run.score.ran for run in drawn] == [True, True], [run.score.error for run in drawn]
+    assert all(run.score.variation is not None and run.score.variation[0][0] == "${t0}" for run in drawn)
+    write_case(case.parent, text + sweep.replace("7 ms", "7 kg"))
+    (line,) = _case_lines(case, designs)
+    assert line.startswith("sweeps[0], ${t0} = 7 kg: binding 't0': ")

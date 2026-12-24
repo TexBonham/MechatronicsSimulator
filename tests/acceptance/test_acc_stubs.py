@@ -2270,7 +2270,7 @@ def test_acc_036(tmp_path: Path) -> None:
     variations block). Verdicts are the cases' own (G12 and G15 are recorded, not passed, rulings 64, 81); this test
     checks the report, not the verdicts."""
     suite = load_suite_file(GANTRY_CASES / "suite.yaml")
-    cases = [prepare(GANTRY_CASES / name).case for name in suite.cases]
+    cases = [prepare(GANTRY_CASES / name).written for name in suite.cases]
     runs = 0
     for case in cases:
         runs += 1 + sum(len(sweep.values) for sweep in case.sweeps)

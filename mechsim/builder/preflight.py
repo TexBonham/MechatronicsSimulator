@@ -86,7 +86,7 @@ WORDS: dict[str, str] = {
 }
 FORM_WORDS: dict[TransmissionForm, str] = {"belt_pulley": "belt", "lead_screw": "lead screw", "gear_pair": "gear"}
 BIND_MODES: dict[str, str] = {"step": "pulse_output", "uart_tx": "uart_tx", "uart_rx": "uart_rx"}
-# The native frame channel's words and selections (ADR 0018), as `mechsim/testing/core_wiring.py` refuses others.
+# The native frame channel's two's complement words and its selections (ADR 0018), the wiring's too.
 FRAME_BITS = 24
 FRAME_PULSES = (25, 26, 27)
 # What to do about a builder failure that says only what is wrong.

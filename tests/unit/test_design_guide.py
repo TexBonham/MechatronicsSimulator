@@ -1,7 +1,8 @@
 """`designs/GUIDE.md` taken at its word (DES-058, DES-059, FAC-010, TST-027): its files put together from the page's own
 code blocks in a folder outside the repository, its commands run in order, and each line of its table of mistakes
 printed and the design refused by a run. The same machine then takes a firmware tree of another place, and firmware that
-does not build."""
+does not build. What the page says of a joint that slides, of a held part and of what a criterion can read is compared
+with the lift of ACC-055, `tests/fixtures/lift/`, and the schema."""
 
 from __future__ import annotations
 
@@ -13,28 +14,41 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mechsim.builder.preflight import design_problems
-from mechsim.cli import EXIT_ERROR, EXIT_PASS, main
+from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.chip import load_chip
-from mechsim.design.schema import load_design
+from mechsim.design.schema import load_design, yaml_loader
 from mechsim.library.registry import default_registry
 from mechsim.testing import core_wiring
+from mechsim.testing.schema import QUANTITY_REF_PATTERN
 from tests.unit.firmware_support import copy_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = (ROOT / "designs" / "GUIDE.md").read_text(encoding="utf-8")
+LIFT = ROOT / "tests" / "fixtures" / "lift"
 FENCED = re.compile(r"^```(\w+)\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 NAMED = re.compile(r"^`([^`\n]+)`:\n\n```\w+\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 ROW = re.compile(r"^\| `([^`]+)` \| [^|]+ \| [^|]+ \|$", re.MULTILINE)
+QUANTITY = re.compile(r"^\| `(\w+)` \| `([^`]+)` \| ([^|]+) \| [^|]+ \|$", re.MULTILINE)
 FILES: dict[str, str] = dict(NAMED.findall(GUIDE))
 DESIGN = "lever/design.yaml"
 CASE = "lever/cases/L1.yaml"
 SOURCE = "lever/firmware/lever.c"
 HEADER = "lever/firmware/channels.h"
 APPLICATION = "  application: firmware\n"
+
+
+def _section(title: str) -> str:
+    return GUIDE.split(f"\n## {title}\n")[1].split("\n## ")[0]
+
+
+def _write_case(path: Path, case: Any) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        yaml_loader().dump(case, handle)
 
 
 def _blocks(language: str) -> list[str]:
@@ -158,7 +172,7 @@ MISTAKES: dict[str, Callable[[str], str]] = {
 def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_refuses(
     machine: Path, tmp_path: Path
 ) -> None:
-    rows = ROW.findall(GUIDE)
+    rows = ROW.findall(_section("Common mistakes"))
     assert len(rows) == len(MISTAKES)
     folder = tmp_path / "lever"
     shutil.copytree(machine / "lever" / "firmware", folder / "firmware")
@@ -191,12 +205,73 @@ def test_the_pins_the_guide_names_have_the_mode_it_says() -> None:
     chip = load_chip(ROOT / "chips" / "stm32h7" / "chip.yaml")
     assert chip.emulation is not None
     modes = {pin.name: pin.modes for pin in chip.pins}
-    section = GUIDE.split("## Sensors and other inputs")[1].split("\n## ")[0]
+    section = _section("Sensors and other inputs")
     pairs = re.findall(r"`(P[A-K]\d+)` and `(P[A-K]\d+)`", section)
     inputs = chip.emulation.channels["counter_input"]
     assert pairs == [(inputs[pair.a], inputs[pair.b]) for pair in chip.emulation.encoders]
     assert re.findall(r"`(P[A-K]\d+)` to `(P[A-K]\d+)`", section) == [("PK0", "PK7")]
     assert [name for name, held in modes.items() if "pulse_output" in held] == [f"PK{index}" for index in range(8)]
+
+
+# ===== The lift's lines and what a criterion reads =======================
+
+
+@pytest.mark.req("DES-058")
+def test_the_lines_of_the_sliding_joint_and_the_held_part_are_the_lifts() -> None:
+    (block,) = [
+        text for kind, text in FENCED.findall(_section("A joint that slides, and a part to hold")) if kind == "yaml"
+    ]
+    told = yaml_loader().load(block)
+    design = yaml_loader().load((LIFT / "design.yaml").read_text(encoding="utf-8"))
+    case = yaml_loader().load((LIFT / "cases" / "M1.yaml").read_text(encoding="utf-8"))
+    assert sorted(told) == ["components", "initial_state", "joints"]
+    for part in ("joints", "components"):
+        assert len(told[part]) == 1
+        assert told[part][0] in design[part]
+    assert told["initial_state"]["payload"] == case["initial_state"]["payload"]
+
+
+@pytest.mark.req("DES-058", "TST-005")
+def test_the_quantities_the_guide_lists_are_the_schemas_own() -> None:
+    rows = QUANTITY.findall(_section("The case"))
+    kinds = [kind for kind, _, _ in rows]
+    assert len(set(kinds)) == len(kinds)
+    assert set(kinds) == set(re.findall(r"[(|]([a-z_]+):", QUANTITY_REF_PATTERN))
+    for kind, example, _ in rows:
+        assert example.startswith(f"{kind}:")
+        assert re.fullmatch(QUANTITY_REF_PATTERN, example) is not None, example
+
+
+@pytest.mark.req("DES-058", "SCO-020")
+def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> None:
+    """Each example of the lift's own names as a criterion of its case, which ends a second after the lift has come to
+    rest: measured in the unit the page gives; `state` alone is refused, as the page says."""
+    shutil.copytree(LIFT, tmp_path / "lift")
+    path = tmp_path / "lift" / "cases" / "M1.yaml"
+    case = yaml_loader().load(path.read_text(encoding="utf-8"))
+    case["end"] = {"at": "4.5 s", "max_duration": "4.5 s"}
+    rows = [
+        row for row in QUANTITY.findall(_section("The case")) if row[0] not in ("fault", "deflection", "safety_factor")
+    ]
+    case["criteria"] = [
+        {"name": kind, "check": "value", "quantity": example, "statistic": "final", "comparison": "at_least"}
+        | {"limit": f"-1000 {unit}".removesuffix(" none").removesuffix(" 1").replace("N m", "N*m")}
+        for kind, example, unit in rows
+    ]
+    design = ["--design", str(tmp_path / "lift" / "design.yaml")]
+    _write_case(path, case)
+    code, _, told = _call(["validate", str(path), *design])
+    assert code == EXIT_FAIL
+    (line,) = told.splitlines()
+    assert "'state:holding' is an event, not a series: write `check: event`" in line
+    case["criteria"] = [criterion for criterion in case["criteria"] if criterion["name"] != "state"]
+    _write_case(path, case)
+    code, out, _ = _call(["run", str(path), *design, "--out", str(tmp_path / "runs")])
+    assert code == EXIT_PASS, out
+    measured = dict(re.findall(r"^  pass  (\w+): measured [^ ;]+ ?([^;]*);", out, re.MULTILINE))
+    assert measured == {kind: unit.removesuffix("none") for kind, _, unit in rows if kind != "state"}, out
+    (rated,) = [text.strip() for kind, text in FENCED.findall(GUIDE) if kind == "text" and "INT-039" in text]
+    assert f"  note: {rated}\n" in out
 
 
 # ===== A firmware tree of another place =================================
@@ -268,9 +343,9 @@ def test_firmware_that_does_not_compile_leaves_the_baseline_as_it_is(
     argv = ["suite", str(suite), "--design", str(tmp_path / DESIGN), "--out", str(tmp_path / "runs")]
     code, out, err = _call([*argv, "--write-baseline", str(baseline)])
     assert code == EXIT_ERROR
-    assert err.startswith(f"--write-baseline: nothing written: L1 did not run: its design does not build: {said}: "), (
-        out
-    )
+    head = "--write-baseline: nothing written: L1 did not run: "
+    assert err == f"{head}its design does not build, as its error in the report says\n", out
+    assert f"{said}: " in out
     assert not baseline.exists()
 
 
@@ -292,8 +367,9 @@ def test_a_state_the_design_does_not_name_leaves_the_baseline_as_it_is(machine: 
     argv = ["suite", str(suite), "--out", str(tmp_path / "runs"), "--write-baseline", str(baseline)]
     code, out, err = _call([*argv, "--design", str(design)])
     assert code == EXIT_ERROR
-    assert err.startswith(
-        "--write-baseline: nothing written: L1 did not run: its design does not fit its firmware or chip: "
-        "firmware state code 1 has no name in firmware.state_codes"
+    assert err == (
+        "--write-baseline: nothing written: L1 did not run: its design does not fit its firmware or chip, as its error "
+        "in the report says\n"
     ), out
+    assert out.count("firmware state code 1 has no name in firmware.state_codes") == 1
     assert not baseline.exists()

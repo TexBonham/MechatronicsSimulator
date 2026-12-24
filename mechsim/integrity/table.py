@@ -41,13 +41,14 @@ def window_note(start: float) -> str:
 
 @dataclass(frozen=True)
 class IntegrityReport(IntegrityResults):
-    """The table plus every check's rows, the cycle counts for the wear seam (INT-037), notes and the recorded sample
-    times the checks' `series` are taken at."""
+    """The table plus every check's rows, the cycle counts for the wear seam (INT-037), notes, the recorded sample
+    times the checks' `series` are taken at, and the checks' remarks, which the report prints and nothing stores."""
 
     checks: tuple[CheckResult, ...] = ()
     load_factor: float = 1.0
     notes: tuple[str, ...] = ()
     times: tuple[float, ...] = ()
+    remarks: tuple[str, ...] = ()
 
     def deflection_series(self, member: str) -> tuple[tuple[float, ...], tuple[float, ...]] | None:
         """The member's deflection at each recorded sample (m, design load; SCO-027), with the sample times; None
@@ -120,7 +121,8 @@ def evaluate(
     single = {member.name for member in inputs.members if member.section.single_axis}
     members = tuple(_row(subject, results, subject in single) for subject in _subjects(inputs))
     times = tuple(float(time) for time in inputs.times)
-    return IntegrityReport(members, _ropes(inputs), tuple(results), inputs.load_factor, tuple(notes), times)
+    remarks = tuple(line for result in results for line in result.remarks)
+    return IntegrityReport(members, _ropes(inputs), tuple(results), inputs.load_factor, tuple(notes), times, remarks)
 
 
 def _not_valid(

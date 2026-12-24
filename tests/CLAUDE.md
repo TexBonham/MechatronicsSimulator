@@ -8,7 +8,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 |---|---|
 | `unit/` | Per-module |
 | `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py` |
-| `acceptance/` | G1-G16 plus pendulum |
+| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): the user's own lift, `fixtures/lift/`, outside the repository from the command line, about 8 s; `unit/test_design_guide.py` reads the same lift for the guide's lines and quantities |
 | `invariant/` | Import boundaries, schemas, determinism |
 
 ## Markers
@@ -144,33 +144,33 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | CAD mass cross-check | unit/test_design_schema.py | 2090 |
 | Milestone 2 senses, acts_on, event codes (DES-043, DES-045) | unit/test_design_schema.py | 2172 |
 | Milestone 3 structural data (DES-033, DES-034, BLD-019, BLD-032, LIB-030) | unit/test_design_schema.py | 2309 |
-| Loading, design version, resolution | unit/test_runner.py | 99 |
-| Initial state and controller precondition | unit/test_runner.py | 162 |
-| Command timeline | unit/test_runner.py | 205 |
-| Fault timeline | unit/test_runner.py | 260 |
-| End conditions and run errors | unit/test_runner.py | 393 |
-| Configuration, seeds, mode, dry | unit/test_runner.py | 469 |
-| Suites and sweeps | unit/test_runner.py | 573 |
-| Suite files | unit/test_runner.py | 679 |
-| Fault routing through the driver | unit/test_runner.py | 788 |
-| Overrides and part substitution | unit/test_runner.py | 832 |
-| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1008 |
-| Statistics | unit/test_scoring.py | 83 |
-| Criteria | unit/test_scoring.py | 183 |
-| Cases and errored runs | unit/test_scoring.py | 605 |
-| Suites, report, baselines | unit/test_scoring.py | 641 |
-| Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 838 |
+| Loading, design version, resolution | unit/test_runner.py | 102 |
+| Initial state and controller precondition | unit/test_runner.py | 165 |
+| Command timeline | unit/test_runner.py | 208 |
+| Fault timeline | unit/test_runner.py | 263 |
+| End conditions and run errors | unit/test_runner.py | 396 |
+| Configuration, seeds, mode, dry | unit/test_runner.py | 472 |
+| Suites and sweeps | unit/test_runner.py | 576 |
+| Suite files | unit/test_runner.py | 682 |
+| Fault routing through the driver | unit/test_runner.py | 791 |
+| Overrides and part substitution | unit/test_runner.py | 835 |
+| Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1011 |
+| Statistics | unit/test_scoring.py | 84 |
+| Criteria | unit/test_scoring.py | 184 |
+| Cases and errored runs | unit/test_scoring.py | 606 |
+| Suites, report, baselines | unit/test_scoring.py | 642 |
+| Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 861 |
 | Shipped examples | unit/test_test_case_schema.py | 120 |
 | Header | unit/test_test_case_schema.py | 182 |
 | Open parameters | unit/test_test_case_schema.py | 332 |
 | Initial state | unit/test_test_case_schema.py | 393 |
-| Commands | unit/test_test_case_schema.py | 531 |
-| Faults | unit/test_test_case_schema.py | 603 |
-| End condition | unit/test_test_case_schema.py | 769 |
-| Criteria | unit/test_test_case_schema.py | 819 |
-| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1147 |
-| Suite file | unit/test_test_case_schema.py | 1269 |
-| Files | unit/test_test_case_schema.py | 1339 |
+| Commands | unit/test_test_case_schema.py | 570 |
+| Faults | unit/test_test_case_schema.py | 642 |
+| End condition | unit/test_test_case_schema.py | 808 |
+| Criteria | unit/test_test_case_schema.py | 858 |
+| Sweeps, variations, baseline | unit/test_test_case_schema.py | 1186 |
+| Suite file | unit/test_test_case_schema.py | 1308 |
+| Files | unit/test_test_case_schema.py | 1378 |
 | Fixtures and helpers | unit/test_record.py | 57 |
 | Body, joint and contact channels | unit/test_record.py | 83 |
 | Named signal checks | unit/test_record.py | 145 |
@@ -192,7 +192,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 573 |
 | Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 693 |
 | Files (FAC-017) | unit/test_facade_service.py | 718 |
-| Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 608 |
+| Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 755 |
 | Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 843 |
 | Fixtures and helpers | acceptance/test_acc_stubs.py | 40 |
 | ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 107 |

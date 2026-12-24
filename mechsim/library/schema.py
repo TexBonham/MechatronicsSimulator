@@ -12,7 +12,7 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -32,7 +32,7 @@ from pydantic import (
 )
 from ruamel.yaml import YAML
 
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import ANGULAR_SPEED, FREQUENCY, UnitError, dimensionality, dimensions_equal, parse_quantity
 
@@ -877,7 +877,9 @@ class CatalogPart(StrictModel):
             raw_values.update(overrides)
         if entry.type != component.name:
             raise ValueError(f"part {entry.name!r} is of type {entry.type!r}, resolved against {component.name!r}")
-        given = _resolve_values(entry, component, raw_values)
+        given, scales, problems = _resolve_part(entry, component, raw_values)
+        if len(problems) > 0:
+            raise ValueError("\n".join(problems))
         values = component.tier_values(entry.tier, given)
         return {
             "name": entry.name,
@@ -891,7 +893,7 @@ class CatalogPart(StrictModel):
             "torque_speed_curve": entry.torque_speed_curve,
             "load_factor_table": entry.load_factor_table,
             "serial_device": entry.serial_device,
-            "serial_scales": _serial_scales(entry, component),
+            "serial_scales": scales,
             "frame_device": entry.frame_device,
         }
 
@@ -900,108 +902,152 @@ class CatalogPart(StrictModel):
         return dict(self.values)
 
 
+def _resolve_part(
+    entry: PartEntry, component: ComponentType, raw_values: dict[str, str | bool], unread: frozenset[str] = frozenset()
+) -> tuple[dict[str, float | bool], dict[str, dict[int, float]], list[str]]:
+    """The values and serial scales of a part of type `component`, and everything that is wrong with them, a line each
+    (FAC-010). `unread` names the fields and values the file writes in a form that cannot be read: told elsewhere, not
+    missing here."""
+    resolved, problems = _resolve_values(entry, component, raw_values, unread)
+    if "torque_speed_curve" not in unread:
+        problems.extend(_curve_problems(entry, component, resolved))
+    if entry.load_factor_table is not None:
+        factor = resolved.get("static_factor")
+        if component.category != "bearing":
+            problems.append(f"part {entry.name!r}: type {component.name!r} takes no load_factor_table (LIB-038)")
+        elif factor is None and ("static_factor" in raw_values or "static_factor" in unread):
+            pass  # it is there and could not be read, which is told
+        elif not isinstance(factor, float) or factor <= 0.0:
+            problems.append(f"part {entry.name!r}: a load_factor_table needs a positive static_factor f0 (LIB-038)")
+    scales: dict[str, dict[int, float]] = {}
+    if "serial_device" not in unread:
+        scales, wrong = _serial_scales(entry, component)
+        problems.extend(wrong)
+    return resolved, scales, problems
+
+
 def _resolve_values(
-    entry: PartEntry, component: ComponentType, raw_values: dict[str, str | bool]
-) -> dict[str, float | bool]:
-    if entry.tier not in [tier.name for tier in component.tiers]:
-        raise ValueError(f"part {entry.name!r} selects tier {entry.tier!r} that type {component.name!r} does not name")
-    _unique(list(entry.placeholders), f"part {entry.name!r} placeholder")
-    for placeholder in entry.placeholders:
-        if placeholder not in entry.values:
-            raise ValueError(f"part {entry.name!r} marks {placeholder!r} as placeholder but sets no value for it")
+    entry: PartEntry, component: ComponentType, raw_values: dict[str, str | bool], unread: frozenset[str]
+) -> tuple[dict[str, float | bool], list[str]]:
+    problems: list[str] = []
+    try:
+        _unique(list(entry.placeholders), f"part {entry.name!r} placeholder")
+    except ValueError as error:
+        problems.append(str(error))
+    for placeholder in dict.fromkeys(entry.placeholders):
+        if placeholder not in entry.values and placeholder not in unread:
+            problems.append(f"part {entry.name!r} marks {placeholder!r} as placeholder but sets no value for it")
     resolved: dict[str, float | bool] = {}
     for key, raw in raw_values.items():
         try:
             parameter = component.parameter(key)
-        except KeyError as error:
-            raise ValueError(
-                f"part {entry.name!r} sets unknown parameter {key!r} of type {component.name!r}"
-            ) from error
-        resolved[key] = _resolve_value(entry.name, parameter, raw)
+        except KeyError:
+            problems.append(f"part {entry.name!r} sets unknown parameter {key!r} of type {component.name!r}")
+            continue
+        try:
+            resolved[key] = _resolve_value(entry.name, parameter, raw)
+        except ValueError as error:
+            problems.append(str(error))
+    if entry.tier not in [tier.name for tier in component.tiers]:
+        problems.append(f"part {entry.name!r} selects tier {entry.tier!r} that type {component.name!r} does not name")
+        return resolved, problems
     for name in component.tier_parameters(entry.tier):
-        if name in resolved:
+        if name in raw_values or name in unread:
             continue
         parameter = component.parameter(name)
         if parameter.default is None:
-            raise ValueError(f"part {entry.name!r} of type {component.name!r} is missing required parameter {name!r}")
+            problems.append(f"part {entry.name!r} of type {component.name!r} is missing required parameter {name!r}")
+            continue
         resolved[name] = parameter.default
-    if component.ratings.torque_speed_curve == "required" and entry.torque_speed_curve is None:
-        raise ValueError(f"part {entry.name!r} of type {component.name!r} needs a torque_speed_curve")
-    if component.ratings.torque_speed_curve == "none" and entry.torque_speed_curve is not None:
-        raise ValueError(f"part {entry.name!r}: type {component.name!r} takes no torque_speed_curve")
-    _check_curve_start(entry, component, resolved)
-    if entry.load_factor_table is not None:
-        if component.category != "bearing":
-            raise ValueError(f"part {entry.name!r}: type {component.name!r} takes no load_factor_table (LIB-038)")
-        factor = resolved.get("static_factor")
-        if not isinstance(factor, float) or factor <= 0.0:
-            raise ValueError(f"part {entry.name!r}: a load_factor_table needs a positive static_factor f0 (LIB-038)")
-    return resolved
+    return resolved, problems
 
 
-def _serial_scales(entry: PartEntry, component: ComponentType) -> dict[str, dict[int, float]]:
+def _serial_scales(entry: PartEntry, component: ComponentType) -> tuple[dict[str, dict[int, float]], list[str]]:
     """LIB-036, LIB-037: the facets suit the type; every scale entry is a quantity of its outputs' dimension, in SI."""
+    problems: list[str] = []
     if entry.frame_device is not None and component.category != "front_end":
-        raise ValueError(
+        problems.append(
             f"part {entry.name!r}: a frame_device belongs to a front_end part, type {component.name!r} is "
             f"{component.category} (LIB-037)"
         )
     device = entry.serial_device
     if component.serial is None:
         if device is not None:
-            raise ValueError(f"part {entry.name!r}: type {component.name!r} has no serial facet, so no serial_device")
-        return {}
+            problems.append(f"part {entry.name!r}: type {component.name!r} has no serial facet, so no serial_device")
+        return {}, problems
     if device is None:
-        raise ValueError(f"part {entry.name!r} of serial type {component.name!r} needs a serial_device (LIB-036)")
+        problems.append(f"part {entry.name!r} of serial type {component.name!r} needs a serial_device (LIB-036)")
+        return {}, problems
     dimensions = {output.name: output.dimension for output in component.serial.outputs}
     by_scale: dict[str, set[str]] = {}
     for register in device.registers:
         if isinstance(register, DataRegister):
             if register.output not in dimensions:
-                raise ValueError(
+                problems.append(
                     f"part {entry.name!r} register {register.name!r} names output {register.output!r}, which type "
                     f"{component.name!r} does not have"
                 )
+                continue
             by_scale.setdefault(register.scale, set()).add(dimensions[register.output])
     resolved: dict[str, dict[int, float]] = {}
     for table in device.scales:
         values: dict[int, float] = {}
         for item in table.codes:
-            where = f"part {entry.name!r} scale table {table.name!r} code {item.code}"
-            if re.match(_NUMBER_ONLY, item.lsb) is not None:
-                raise ValueError(f"{where}: lsb {item.lsb!r} has no unit")
-            for dimension in sorted(by_scale[table.name]):
-                try:
-                    value = parse_quantity(item.lsb, dimension)
-                except UnitError as error:
-                    raise ValueError(f"{where}: lsb {item.lsb!r} is not of dimension {dimension}: {error}") from error
-                if value <= 0.0:
-                    raise ValueError(f"{where}: lsb {item.lsb!r} must be positive")
-                values[item.code] = value
+            try:
+                values.update(_scale_value(entry, table.name, item, sorted(by_scale.get(table.name, set()))))
+            except ValueError as error:
+                problems.append(str(error))
         resolved[table.name] = values
-    return resolved
+    return resolved, problems
+
+
+def _scale_value(entry: PartEntry, table: str, item: ScaleCode, dimensions: list[str]) -> dict[int, float]:
+    where = f"part {entry.name!r} scale table {table!r} code {item.code}"
+    if re.match(_NUMBER_ONLY, item.lsb) is not None:
+        raise ValueError(f"{where}: lsb {item.lsb!r} has no unit")
+    values: dict[int, float] = {}
+    for dimension in dimensions:
+        try:
+            value = parse_quantity(item.lsb, dimension)
+        except UnitError as error:
+            raise ValueError(f"{where}: lsb {item.lsb!r} is not of dimension {dimension}: {error}") from error
+        if value <= 0.0:
+            raise ValueError(f"{where}: lsb {item.lsb!r} must be positive")
+        values[item.code] = value
+    return values
 
 
 HOLDING_TORQUE_TOLERANCE = 1e-9
 
 
-def _check_curve_start(entry: PartEntry, component: ComponentType, resolved: dict[str, float | bool]) -> None:
-    """LIB-034: the torque-speed table starts at speed 0 with the holding torque."""
+def _curve_problems(entry: PartEntry, component: ComponentType, resolved: dict[str, float | bool]) -> list[str]:
+    """LIB-034: a torque-speed table where the type wants one, which starts at speed 0 with the holding torque."""
     curve = entry.torque_speed_curve
+    if component.ratings.torque_speed_curve == "required" and curve is None:
+        return [f"part {entry.name!r} of type {component.name!r} needs a torque_speed_curve"]
+    if component.ratings.torque_speed_curve == "none" and curve is not None:
+        return [f"part {entry.name!r}: type {component.name!r} takes no torque_speed_curve"]
     holding_name = component.ratings.holding_torque
     if curve is None or holding_name is None:
-        return
+        return []
     first = curve[0]
-    if first.speed != 0.0:
-        raise ValueError(f"part {entry.name!r}: torque_speed_curve must start at speed 0")
     holding = resolved.get(holding_name)
+    if first.speed != 0.0:
+        torque = f"<{holding_name}>"
+        if holding_name in resolved:
+            torque = str(entry.values.get(holding_name, f"{holding:.12g} N*m"))
+        return [
+            f"part {entry.name!r}: torque_speed_curve must start at speed 0: add {{speed: 0 rpm, torque: {torque}}} "
+            f"before its first point, the torque there being the part's {holding_name}"
+        ]
     if isinstance(holding, bool) or holding is None:
-        return
+        return []
     if abs(first.torque - holding) > HOLDING_TORQUE_TOLERANCE * max(abs(holding), 1.0):
-        raise ValueError(
+        return [
             f"part {entry.name!r}: torque_speed_curve starts at {first.torque} N*m, "
             f"not the holding torque {holding} N*m"
-        )
+        ]
+    return []
 
 
 def _resolve_value(part: str, parameter: QuantityParameter | FlagParameter, raw: str | bool) -> float | bool:
@@ -1065,8 +1111,13 @@ class CatalogFile(StrictModel):
         `load_registry` gives them; without it only the file's own are known."""
         if len(self.types) + len(self.parts) == 0:
             raise ValueError("a catalog file states at least one type or part")
-        _unique([component.name for component in self.types], "component type")
-        _unique([part.name for part in self.parts], "catalog part")
+        problems: list[str] = []
+        for names, what in (
+            ([component.name for component in self.types], "component type"),
+            ([part.name for part in self.parts], "catalog part"),
+        ):
+            twice = dict.fromkeys(name for name in names if names.count(name) > 1)
+            problems.extend(f"duplicate {what} {name!r}" for name in twice)
         by_name: dict[str, ComponentType] = {}
         if isinstance(info.context, Mapping):
             by_name.update(info.context.get("types", {}))
@@ -1074,21 +1125,64 @@ class CatalogFile(StrictModel):
         resolved: list[CatalogPart] = []
         for part in self.parts:
             if part.type not in by_name:
-                raise ValueError(
-                    f"part {part.name!r} references unknown component type {part.type!r}, which neither this file nor "
-                    "another of the catalog states"
-                )
-            resolved.append(_resolve_in_file(part, by_name[part.type]))
+                problems.append(_unknown_type(part))
+                continue
+            try:
+                resolved.append(CatalogPart.resolve(part, by_name[part.type]))
+            except ValidationError as error:
+                problems.extend(format_errors(error))
+        if len(problems) > 0:
+            raise ValueError("\n".join(problems))
         self._resolved = resolved
         return self
 
 
-def _resolve_in_file(entry: PartEntry, component: ComponentType) -> CatalogPart:
-    try:
-        return CatalogPart.resolve(entry, component)
-    except ValidationError as error:
-        messages = "; ".join(str(item["msg"]) for item in error.errors())
-        raise ValueError(messages) from error
+def _unknown_type(part: PartEntry) -> str:
+    return (
+        f"part {part.name!r} references unknown component type {part.type!r}, which neither this file nor another of "
+        "the catalog states"
+    )
+
+
+def _parts_beside(data: Any, error: ValidationError, types: Mapping[str, ComponentType], all_types: bool) -> list[str]:
+    """What is wrong with the parts of a catalog file whose form is refused by `error`, a line each: pydantic reads no
+    part against its type then. A field or value it refused is left out, and a part without a name, type, tier or
+    values that can be read. `types` are those other files state; a type that is not among them and not the file's is
+    told only when they are `all_types`."""
+    if not isinstance(data, Mapping) or not isinstance(data.get("parts"), list):
+        return []
+    known = dict(types)
+    stated: set[str] = set()
+    kinds = data.get("types")
+    if isinstance(kinds, list):
+        for raw in kinds:
+            if isinstance(raw, Mapping):
+                stated.add(str(raw.get("name")))
+            try:
+                kind = ComponentType.model_validate(raw)
+            except ValidationError:
+                continue
+            known[kind.name] = kind
+    places = [item["loc"] for item in error.errors(include_url=False) if item["loc"][:1] == ("parts",)]
+    lines: list[str] = []
+    for index, raw in enumerate(data["parts"]):
+        if not isinstance(raw, Mapping):
+            continue
+        refused = [place[2:] for place in places if place[1:2] == (index,)]
+        fields = {str(place[0]) for place in refused if len(place) == 1 or place[0] != "values"}
+        values = {str(place[1]) for place in refused if len(place) > 1 and place[0] == "values"}
+        read = {key: value for key, value in raw.items() if str(key) not in fields}
+        if isinstance(read.get("values"), Mapping):
+            read["values"] = {key: value for key, value in read["values"].items() if str(key) not in values}
+        try:
+            part = PartEntry.model_validate(read)
+        except ValidationError:
+            continue
+        if part.type in known:
+            lines.extend(_resolve_part(part, known[part.type], dict(part.values), frozenset(fields | values))[2])
+        elif all_types and part.type not in stated:
+            lines.append(_unknown_type(part))
+    return lines
 
 
 def yaml_loader() -> YAML:
@@ -1110,17 +1204,28 @@ def read_catalog(path: Path) -> Any:
     try:
         return yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        raise CatalogError(f"{path}: YAML parse error: {error}") from error
+        raise CatalogError(f"{path}: YAML parse error: {one_line(error)}") from error
 
 
-def stated_types(path: Path, data: Any) -> list[ComponentType]:
-    """The types the catalog file `path` states, before its parts are read; `data` is `read_catalog(path)`."""
+def _refused(path: Path, lines: Iterable[str]) -> CatalogError:
+    return CatalogError("\n".join(f"{path}: {line}" for line in dict.fromkeys(lines)))
+
+
+def stated_types(path: Path, data: Any, known: Mapping[str, ComponentType] | None = None) -> list[ComponentType]:
+    """The types the catalog file `path` states, before its parts are read; `data` is `read_catalog(path)`. When one is
+    refused, so is the file; with `known`, the types read so far, what is wrong with its parts is told as well."""
     if not isinstance(data, Mapping):
         return []
     try:
         return _StatedTypes.model_validate(dict(data)).types
     except ValidationError as error:
-        raise CatalogError(f"{path}: {error}") from error
+        lines = format_errors(error)
+        if known is not None:
+            try:
+                CatalogFile.model_validate(data)
+            except ValidationError as whole:
+                lines = [*format_errors(whole), *_parts_beside(data, whole, known, all_types=False)]
+        raise _refused(path, lines) from error
 
 
 def catalog_file(path: Path, data: Any, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:
@@ -1128,7 +1233,10 @@ def catalog_file(path: Path, data: Any, types: Mapping[str, ComponentType] | Non
     try:
         return CatalogFile.model_validate(data, context={"types": types or {}})
     except ValidationError as error:
-        raise CatalogError(f"{path}: {error}") from error
+        lines = format_errors(error)
+        if all(len(item["loc"]) > 0 for item in error.errors(include_url=False)):
+            lines.extend(_parts_beside(data, error, types or {}, all_types=types is not None))
+        raise _refused(path, lines) from error
 
 
 def load_catalog_file(path: Path, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:

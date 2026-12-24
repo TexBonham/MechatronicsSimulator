@@ -575,7 +575,7 @@ def test_what_is_wrong_with_a_parts_file_is_told_in_its_entry_alone(
     assert own[0].startswith(f"{parts}: ") or own[0].startswith("duplicate ")
     says = "does not load, as said of the file itself"
     cut = {
-        case: f"{case}: design: the design does not load: {design}: catalog: {parts} {says}",
+        case: f"{case}: design: {design} {says}",
         design: f"{design}: catalog: {parts} {says}",
         integrity: f"{integrity}: {design}: catalog: {parts} {says}",
     }
@@ -584,8 +584,51 @@ def test_what_is_wrong_with_a_parts_file_is_told_in_its_entry_alone(
     assert _told(parts, integrity) == [*own, cut[integrity]]
     alone = _told(design)
     assert [line.removeprefix(f"{design}: catalog: ") for line in alone] == own
+    whole = f"{case}: design: the design does not load: {design}: catalog: "
+    assert _told(case, parts, design=design) == [f"{whole}{parts} {says}", *own]
+    assert _told(case, design=design)[0] == f"{whole}{own[0]}"
     monkeypatch.chdir(design.parent)
     assert _told(Path("design.yaml"), parts) == [f"design.yaml: catalog: {parts} {says}", *own]
+
+
+@pytest.mark.req("FAC-010")
+def test_what_is_wrong_with_a_design_is_told_in_its_entry_and_not_again_in_its_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In any order, spelling and number of cases, for a design's own two errors and for one that is no YAML; what else
+    is wrong with the case stays, a case alone tells all, and a design file that is not known for one is not said to
+    tell what it does not."""
+    design, case = machine(tmp_path)
+    good = design.read_text(encoding="utf-8")
+    second = case.with_name("other.yaml")
+    second.write_text(case.read_text(encoding="utf-8"), encoding="utf-8")
+    data = json.loads(good)
+    design.write_text(json.dumps({**data, "colour": 1, "status": "done"}), encoding="utf-8")
+    own = _told(design)
+    assert len(own) == 2
+    head = "design: the design does not load: "
+    assert _told(case, design=design) == [f"{case}: {head}{own[0]}", own[1]]
+    facade = Facade(default_services())
+    (alone,) = facade.validate(case, design).files
+    assert alone.errors == [f"{case}: {head}{own[0]}", own[1]]
+    (listed,) = facade.list_designs(tmp_path).designs
+    assert listed.errors == own
+    for item in facade.validate(tmp_path, design).files:
+        assert not any("\n" in line for line in item.errors), item.path
+    says = f"design: {design} does not load, as said of the file itself"
+    name = f"{second}: id: file name {second.name!r} must be "
+    told = _told(case, design, second, design=design)
+    assert told[:3] == [f"{case}: {says}", *own]
+    assert told[3].startswith(name)
+    assert told[4:] == [f"{second}: {says}"]
+    monkeypatch.chdir(design.parent)
+    brief = "design: design.yaml does not load, as said of the file itself"
+    assert _told(case, Path("design.yaml"), design=design)[0] == f"{case}: {brief}"
+    design.write_text(good + "}", encoding="utf-8")
+    assert _told(case, design, design=design)[0] == f"{case}: {says}"
+    del data["joints"]
+    design.write_text(json.dumps(data), encoding="utf-8")
+    assert f"{case}: {head}{design}: joints: Field required" in _told(case, design, design=design)
 
 
 @pytest.mark.req("DES-060", "FAC-010")
@@ -768,11 +811,12 @@ def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path
 @pytest.mark.req("REC-030", "TST-045")
 def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) -> None:
     design, case = machine(tmp_path)
-    files, shown = _files(design), design.read_bytes()
+    files, shown, ran = _files(design), design.read_bytes(), case.read_bytes()
 
     class Edited(CoreDriver):
         def run(self, end: Any) -> Any:
             report = super().run(end)
+            case.write_bytes(ran + b"\n")
             for name, content in (("design.yaml", shown), *files):
                 (design.parent / name).write_bytes(content + b"\n")
             return report
@@ -784,6 +828,8 @@ def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) 
         assert run.identity.design_folder == files
         assert run.identity.design_file == shown
         assert run.identity.design_source_hash == blob_hash_of(shown) != blob_hash(design)
+        assert run.identity.test_case_file == ran
+        assert run.identity.test_case_hash == blob_hash_of(ran) != blob_hash(case)
     by_hand(tmp_path / "runs" / "L2-seed1.h5", OWN)
 
 

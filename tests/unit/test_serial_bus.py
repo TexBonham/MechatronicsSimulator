@@ -263,7 +263,7 @@ def test_bus_peripherals_are_unique_and_complete() -> None:
         chip_rejected(data, f"bus_peripherals.0.{field}", "Field required")
     data = bus_chip()
     data["bus_peripherals"][0]["speed"] = "1 MHz"
-    chip_rejected(data, "Extra inputs are not permitted")
+    chip_rejected(data, "no such field; here")
     data = bus_chip()
     data["bus_peripherals"][0]["kind"] = "uart"
     chip_rejected(data, "bus_peripherals.0.kind")
@@ -311,7 +311,7 @@ def test_renode_handles_name_modes_the_pin_lists() -> None:
         ({"peripheral": "gpioPortA", "index": -1}, "greater than or equal to 0"),
         ({"peripheral": "gpio port", "index": 0}, "should match pattern"),
         ({"index": 0}, "Field required"),
-        ({"peripheral": "gpioPortA", "index": 0, "line": 0}, "Extra inputs are not permitted"),
+        ({"peripheral": "gpioPortA", "index": 0, "line": 0}, "no such field; here"),
         ({"peripheral": "gpioPortA", "index": "0"}, "valid integer"),
     ]:
         data["pins"][0]["renode"] = {"digital_input": handle}
@@ -563,7 +563,7 @@ def test_unknown_keys_are_rejected(where: str, key: str) -> None:
         "frame_pins": data["frame_devices"][0]["pins"],
     }[where]
     target[key] = 1
-    rejected(data, "Extra inputs are not permitted")
+    rejected(data, "no such field; here")
 
 
 @pytest.mark.req("DES-053")

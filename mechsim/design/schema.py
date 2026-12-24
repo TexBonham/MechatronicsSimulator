@@ -55,7 +55,7 @@ from mechsim.library.schema import (
 )
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import DATA_DIR, Material, MaterialError, load_material_file
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.textfiles import write_fresh
 from mechsim.units import (
     ANGLE,
@@ -1636,7 +1636,7 @@ def _named_catalog(path: Path) -> str | None:
     except OSError as error:
         raise DesignError(f"{path}: cannot be read: {error.strerror}") from error
     except Exception as error:
-        raise DesignError(f"{path}: YAML parse error: {error}") from error
+        raise DesignError(f"{path}: YAML parse error: {one_line(error)}") from error
     if not isinstance(data, Mapping):
         raise DesignError(f"{path}: not a design file: it states no fields")
     named = data.get("catalog")
@@ -2766,7 +2766,7 @@ def read_design(path: Path, registry: Registry | None = None) -> tuple[Design | 
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     context: dict[str, Any] = {"base": path.parent}
     if registry is not None:
         context["registry"] = registry

@@ -30,6 +30,7 @@ from mechsim.library.schema import (
     read_catalog,
     stated_types,
 )
+from mechsim.schema_base import format_errors
 from mechsim.units import (
     ANGULAR_SPEED,
     FREQUENCY,
@@ -408,8 +409,9 @@ class Registry:
         try:
             return CatalogPart.resolve(entry, self._types[entry.type], overrides)
         except ValidationError as error:
-            messages = "; ".join(str(item["msg"]) for item in error.errors())
-            raise RegistryError(f"part {name!r}: {messages}") from error
+            head = f"part {name!r}"
+            lines = [line.removeprefix(f"{head}: ").removeprefix(f"{head} ") for line in format_errors(error)]
+            raise RegistryError(f"{head}: {'; '.join(lines)}") from error
 
     def parameter_override(self, type_name: str, parameter: str, value: str) -> str | bool:
         """`value` checked as one run's override of `parameter` of `type_name` (LIB-016): a quantity's unit string
@@ -479,7 +481,7 @@ class Registry:
         sources = dict(self._files)
         read = [(path, read_catalog(path)) for path in files]
         for path, data in read:
-            for kind in stated_types(path, data):
+            for kind in stated_types(path, data, {**(elsewhere or {}), **types}):
                 key = ("type", kind.name)
                 if kind.name in types or key in others:
                     raise RegistryError(
@@ -493,16 +495,20 @@ class Registry:
         known = {**(elsewhere or {}), **types}
         for path, data in read:
             catalog = catalog_file(path, data, known)
+            problems: list[str] = []
             for entry, resolved in zip(catalog.parts, catalog.resolved_parts(), strict=True):
                 key = ("part", entry.name)
                 if entry.name in entries or key in others:
-                    raise RegistryError(_duplicate("catalog part", entry.name, sources.get(key, others.get(key)), path))
+                    problems.append(_duplicate("catalog part", entry.name, sources.get(key, others.get(key)), path))
+                    continue
                 problem = tier_problem(known[entry.type], resolved)
                 if problem is not None:
-                    raise RegistryError(f"{path}: {problem}")
+                    problems.append(f"{path}: {problem}")
                 entries[entry.name] = entry
                 parts[entry.name] = resolved
                 sources[("part", entry.name)] = path
+            if len(problems) > 0:
+                raise RegistryError("\n".join(problems))
         return Registry(types, entries, parts, sources)
 
 

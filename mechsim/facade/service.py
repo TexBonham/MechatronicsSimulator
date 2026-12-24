@@ -39,6 +39,7 @@ from mechsim.facade.files import (
     base_registry,
     confine,
     kind_of_text,
+    lines_of,
     other_design,
     told_once,
     validate_file,
@@ -52,7 +53,7 @@ from mechsim.library.registry import Registry
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
-from mechsim.schema_base import StrictModel, format_errors
+from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.scoring.score import (
     CaseScore,
     CriterionResult,
@@ -649,19 +650,21 @@ DESIGN_MISMATCHES = ("firmware state code ", "emulated mode: the design", "emula
 # What `mechsim.scoring.score.run_failed` puts before the error of a run that failed once started, where the emulated
 # target is built.
 RUN_FAILED = "run error: "
+# After a reason of `--write-baseline` whose cause is the case's error in the suite's report, given there and not twice.
+IN_THE_REPORT = ", as its error in the report says"
 
 
 def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -> str | None:
     """Why the design of a case that did not run is the reason it did not (TST-027): its file is missing, does not
-    load, has another version, does not build, or no case could run it (DES-058). None when the case or what it left
-    open is the reason."""
+    load, has another version, does not build, or no case could run it (DES-058); a cause the suite's report gives is
+    named and not repeated. None when the case or what it left open is the reason."""
     path = runner.designs_root / case.design.name / "design.yaml"
     if not path.is_file():
         return f"no design file {path}"
     try:
         design = load_design(path, runner.registry)
-    except DesignError as error:
-        return f"its design does not load: {error}"
+    except DesignError:
+        return f"its design does not load{IN_THE_REPORT}"
     if design.version != case.design.version:
         return f"it is written against {case.design.name} {case.design.version}, the design is {design.version}"
     said = case.error or ""
@@ -669,11 +672,11 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
         said = said.removeprefix(RUN_FAILED)
     for failure in unbuilt:
         if said.startswith(failure):
-            return "its design does not build: " + "; ".join(failure.removeprefix("build failed:").strip().splitlines())
+            return f"its design does not build{IN_THE_REPORT}"
     if said.startswith(FIRMWARE_FAILURES):
-        return f"its design does not build: {said}"
+        return f"its design does not build{IN_THE_REPORT}"
     if said.startswith(DESIGN_MISMATCHES):
-        return f"its design does not fit its firmware or chip: {said}"
+        return f"its design does not fit its firmware or chip{IN_THE_REPORT}"
     problems = design_problems(design, design_registry(design, runner.registry))
     if len(problems) > 0:
         return f"no case can run its design: {problems[0]}"
@@ -782,7 +785,7 @@ class Facade:
                 data = None
             if isinstance(data, dict) and isinstance(data.get("version"), str):
                 version = data["version"]
-            entries.append(DesignEntry(name=path.parent.name, path=str(path), version=version, errors=errors))
+            entries.append(DesignEntry(name=path.parent.name, path=str(path), version=version, errors=lines_of(errors)))
         return DesignList(designs=entries)
 
     def list_runs(self) -> RunList:
@@ -845,7 +848,9 @@ class Facade:
         try:
             kind = kind_of_text(target, text)
         except Exception as error:
-            raise FacadeError("validation_failed", f"{shown}: YAML parse error: {error}", "FAC-017", "text") from error
+            raise FacadeError(
+                "validation_failed", f"{shown}: YAML parse error: {one_line(error)}", "FAC-017", "text"
+            ) from error
         if kind not in WRITABLE_KINDS:
             raise FacadeError("validation_failed", f"{shown}: not a design or test case file", "FAC-017", "path")
         return kind
@@ -1510,8 +1515,11 @@ class Facade:
                 return 0.0
             return case.integrity.start_seconds()
         except (ValidationError, ValueError, TypeError) as error:
+            reason = str(error)
+            if isinstance(error, ValidationError):
+                reason = "; ".join(format_errors(error))
             raise FacadeError(
-                "not_found", f"run {run_id}: the archived test case does not load: {error}", "FAC-013", "run_id"
+                "not_found", f"run {run_id}: the archived test case does not load: {reason}", "FAC-013", "run_id"
             ) from error
 
     def swing_angle(self, run_id: str, load: str, attachment: str) -> SwingAngleResult:

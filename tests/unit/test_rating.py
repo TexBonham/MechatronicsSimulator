@@ -62,6 +62,36 @@ def judge(given: RunInputs) -> tuple[tuple[CheckRow, ...], tuple[str, ...]]:
 
 
 @pytest.mark.req("INT-039")
+def test_a_tool_within_its_rating_has_a_line_that_nothing_stores() -> None:
+    """The value is the row's rounded up, so that "at most" is so, and never written above the capacity it is within;
+    what the reader of a flagged line is told is told here. The notes, which the run's archive holds, stay empty."""
+    loads: list[tuple[float, float, str]] = [
+        (7.940462835767385, 1.0, "0.795 kg, at 0.001 s, within the capacity of 1 kg"),
+        (10.0, 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
+        (10.0 * (1.0 + 0.9 * ROUND_OFF), 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
+        (52.159, 5.216, "5.216 kg, at 0.001 s, within the capacity of 5.216 kg"),
+        (7.996, 0.7999, "0.7996 kg, at 0.001 s, within the capacity of 0.7999 kg"),
+        (9.9996, 1.0, "1 kg, at 0.001 s, within the capacity of 1 kg"),
+        (40.00000002, 4.5, "4 kg, at 0.001 s, within the capacity of 4.5 kg"),
+        (12341.0, 1500.0, "1240 kg, at 0.001 s, within the capacity of 1500 kg"),
+        (0.0, 1.0, "0 kg, at 0 s, within the capacity of 1 kg"),
+    ]
+    for load, capacity, said in loads:
+        result = Rating().evaluate(run(tool("tool", "hook", capacity, 0.0, load, 0.0)), NoParameters(), 1)
+        assert result.remarks == (f"rated load of 'tool' (INT-039): at most {said} (part a_part)",)
+        assert result.notes == ()
+        assert result.rows[0].flags == ()
+    over = Rating().evaluate(run(tool("tool", "hook", 1.0, 0.0, 10.1, 0.0)), NoParameters(), 1)
+    assert (len(over.notes), over.remarks) == (1, ())
+    placeholder = ToolLoad("tool", "a_part", "hook", 5.0, True, held(np.array([[0.0, 20.0, 0.0]] * 3)))
+    result = Rating().evaluate(run(placeholder, load_factor=1.15), NoParameters(), 1)
+    assert result.remarks == (
+        "rated load of 'tool' (INT-039): at most 2.3 kg with the load factor 1.15, at 0 s, within the capacity of 5 kg "
+        "(part a_part, a placeholder value)",
+    )
+
+
+@pytest.mark.req("INT-039")
 def test_the_row_holds_the_first_peak_of_the_forces_size_times_the_load_factor() -> None:
     # Force (3, 4, 0) has size 5 and is the peak, twice; first at 1 ms. 5 N x 1.2 / 10 m/s^2 = 0.6 kg on 0.5 kg.
     force = np.array([[1.0, 0.0, 0.0], [3.0, 4.0, 0.0], [-3.0, 0.0, -4.0], [0.0, 0.0, 0.0]])

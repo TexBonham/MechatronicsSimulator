@@ -140,7 +140,7 @@ from mechsim.testing.driver import (
     ScheduledFault,
     members_json,
 )
-from mechsim.testing.runner import Services
+from mechsim.testing.runner import Services, rate_refusal
 from mechsim.testing.schema import (
     CASE_PAYLOAD_BODY,
     DEFAULT_PHYSICS_ADAPTER,
@@ -583,11 +583,9 @@ class CoreDriver:
             raise DriverError(f"controller mode {config.controller_mode!r}: native or emulated")
         if firmware and config.controller_mode == "emulated" and config.renode is None:
             raise DriverError("emulated mode needs the run configuration's controller.renode settings")
-        if config.base_rate != config.physics_rate:
-            raise DriverError(
-                f"base rate {config.base_rate} Hz must equal the physics rate {config.physics_rate} Hz (milestone 1 "
-                "runs the controller at the physics rate)"
-            )
+        refusal = rate_refusal(config.physics_rate, config.control_rate, config.base_rate)
+        if refusal is not None:
+            raise DriverError(refusal)
         refusal = adapter_refusal(config.physics_adapter)
         if refusal is not None:
             raise DriverError(refusal)
@@ -1231,12 +1229,11 @@ def _case_file(case_hash: str, candidates: Sequence[Path]) -> bytes:
 
 
 class RecordArchiver:
-    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. A run
-    that names its files (`for_run`) records the design file under the run's designs root, as the runner resolved it,
-    and the case file the runner ran among the case files it named (matched by the blob hash the runner took of it;
-    FAC-013, REC-013); the default roots serve only a run that named none. The design file and the design's own catalog
-    and firmware are the bytes the runner took when the run was made (`RunMetadata`, REC-030); a design file on the disk
-    is read only for metadata without them."""
+    """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. The
+    design file, the case file and the design's own catalog and firmware are the bytes the runner took when the run was
+    made (`RunMetadata`, REC-030). A file on the disk is read only for metadata without them: the design's under the
+    designs root, the case's among the files the run named (`for_run`), else under the cases root, by the blob hash the
+    metadata has (FAC-013, REC-013)."""
 
     def __init__(
         self,
@@ -1269,6 +1266,9 @@ class RecordArchiver:
         design_file = metadata.design_file
         if len(design_file) == 0 and design_path.is_file():
             design_file = design_path.read_bytes()
+        case_file = metadata.case_file
+        if len(case_file) == 0:
+            case_file = _case_file(metadata.case_hash, self._candidates())
         control_rate = recording.recording.base_rate
         if metadata.control_rate is not None:
             control_rate = metadata.control_rate
@@ -1285,7 +1285,7 @@ class RecordArchiver:
             repository_commit=repository_commit(self._repository),
             tool_version=tool_version(),
             design_file=design_file,
-            test_case_file=_case_file(metadata.case_hash, self._candidates()),
+            test_case_file=case_file,
             physics_adapter=metadata.physics_adapter,
             physics_static_start=metadata.physics_static_start,
             signals_slow_path=metadata.signals_slow_path,
@@ -1410,4 +1410,5 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
         designs_root=designs_root,
         integrity=IntegrityService(designs_root, registry=registry),
         rules=rules,
+        emulated=emulated_refusals,
     )

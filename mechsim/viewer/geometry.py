@@ -20,7 +20,7 @@ from mechsim.design.schema import (
     StepGeometry,
     yaml_loader,
 )
-from mechsim.schema_base import format_errors
+from mechsim.schema_base import format_errors, one_line
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ def body_geometry(design_file: bytes) -> tuple[BodyGeometry, ...]:
     try:
         data = yaml_loader().load(design_file.decode("utf-8"))
     except Exception as error:
-        raise DesignError(f"archived design file: YAML parse error: {error}") from error
+        raise DesignError(f"archived design file: YAML parse error: {one_line(error)}") from error
     try:
         design = _Bodies.model_validate(data)
     except ValidationError as error:

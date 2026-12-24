@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath
@@ -34,10 +35,25 @@ from mechsim.library.schema import CatalogError
 from mechsim.materials.database import MaterialSet
 from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
-from mechsim.schema_base import format_errors
+from mechsim.schema_base import format_errors, one_line
 from mechsim.testing.baseline import validate_baseline_file
-from mechsim.testing.runner import Prepared, RunnerError, Services, prepare
-from mechsim.testing.schema import ROOT, CaseError, load_test_case, validate_suite_file, validate_test_case_file
+from mechsim.testing.runner import (
+    Prepared,
+    RunnerError,
+    Services,
+    emulated_problems,
+    prepare,
+    start_problems,
+    variant_problems,
+)
+from mechsim.testing.schema import (
+    DESIGN_REFUSED,
+    ROOT,
+    CaseError,
+    load_test_case,
+    validate_suite_file,
+    validate_test_case_file,
+)
 
 MATERIALS_DIR = (ROOT / "mechsim" / "materials" / "data").resolve()
 WRITABLE_KINDS = ("design", "case")
@@ -190,14 +206,70 @@ def base_registry(runner: Services | None) -> Registry:
     return runner.registry
 
 
+# What `validate` found in a file: its path, its kind and its errors, one line each.
+type Entry = tuple[Path, str | None, list[str]]
+
+AS_SAID = "does not load, as said of the file itself"
+
 # The words before a catalog error in the entry of a design, of its integrity file and of its cases.
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
-def told_once(entries: Sequence[tuple[Path, str | None, list[str]]], folders: Sequence[Path] = ()) -> list[list[str]]:
-    """The errors of each entry (path, kind, errors) of one command, each line that a refused catalog file's own entry
-    has cut to one that names the file (DES-060); a line that entry does not have stays. The files are told by the
-    paths the entries and `folders`, those of designs named beside them, may spell them with."""
+def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
+    """The entries, a case's error that its design does not load cut to one that names the design's file, when that
+    file's own entry has it (FAC-010)."""
+    refused = {
+        path.parent.resolve() / path.name: (path, kind, errors)
+        for path, kind, errors in entries
+        if kind in ("design", None) and len(errors) > 0
+    }
+    out: list[Entry] = []
+    for path, kind, errors in entries:
+        if kind == "case":
+            errors = _without_its_design(path, errors, refused)
+        out.append((path, kind, errors))
+    return out
+
+
+def _without_its_design(case: Path, lines: list[str], refused: Mapping[Path, Entry]) -> list[str]:
+    """A design's error begins on the line that says so and goes on to the next of the case's own lines."""
+    head = f"{case}: {DESIGN_REFUSED}"
+    told: list[str] = []
+    said: list[str] = []
+    for line in [*lines, f"{case}: "]:
+        if len(said) > 0 and line.startswith(f"{case}: "):
+            told.extend(_design_told_elsewhere(case, said, refused))
+            said = []
+        if line.startswith(head) or len(said) > 0:
+            said.append(line.removeprefix(head))
+        else:
+            told.append(line)
+    return told[:-1]
+
+
+def _design_told_elsewhere(case: Path, said: list[str], refused: Mapping[Path, Entry]) -> list[str]:
+    """An entry that could not tell the file for a design has the case's error only when its lines are the same."""
+    whole = [f"{case}: {DESIGN_REFUSED}{said[0]}", *said[1:]]
+    folder, named, _ = said[0].partition(f"{DESIGN_FILE}: ")
+    if named == "":
+        return whole
+    design = Path(folder) / DESIGN_FILE
+    entry = refused.get(design.parent.resolve() / design.name)
+    if entry is None:
+        return whole
+    shown, kind, lines = entry
+    own = {line.removeprefix(f"{shown}: ") for line in lines}
+    if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said):
+        return whole
+    return [f"{case}: design: {shown} {AS_SAID}"]
+
+
+def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
+    """The errors of each entry (path, kind, errors) of one command: what is wrong with a design that does not load is
+    told of its file and not again of its cases, and each line that a refused catalog file's own entry has is cut to
+    one that names the file (DES-060); a line that entry does not have stays. The catalog files are told by the paths
+    the entries and `folders`, those of designs named beside them, may spell them with."""
+    entries = _designs_told_once(entries)
     refused = [(path, errors) for path, kind, errors in entries if kind in ("catalog", None) and len(errors) > 0]
     spelled: dict[str, Path] = {}
     shown: dict[Path, str] = {}
@@ -219,7 +291,7 @@ def told_once(entries: Sequence[tuple[Path, str | None, list[str]]], folders: Se
 
     said: dict[Path, set[str]] = {place: set() for place in shown}
     for path, errors in refused:
-        said[spelled[str(path)]].update(plain(line) for error in errors for line in error.splitlines())
+        said[spelled[str(path)]].update(plain(line) for line in errors)
     return [_cut(errors, spelled.get(str(path)), names, spelled, shown, said, plain) for path, _, errors in entries]
 
 
@@ -235,36 +307,33 @@ def _cut(
     told: list[str] = []
     cut: list[str] = []
     going_on: set[str] = set()
-    for error in errors:
-        lines: list[str] = []
-        for line in error.splitlines():
-            head, text = "", line
-            found = _CATALOG_ERROR.match(line)
-            if found is not None:
-                head, text = found.groups()
-            named = dict.fromkeys(spelled[name] for name in names.findall(text))
-            there = [place for place in named if place != own and plain(text) in said[place]]
-            if len(there) > 0:
-                going_on = set().union(*(said[place] for place in there))
-                files = ", ".join(shown[place] for place in there)
-                line = f"{head}{files} does not load, as said of the file itself"
-                if line not in cut:
-                    cut.append(line)
-                    lines.append(line)
-            elif plain(text) not in going_on:
-                going_on = set()
-                lines.append(line)
-        if len(lines) > 0:
-            told.append("\n".join(lines))
+    for line in errors:
+        head, text = "", line
+        found = _CATALOG_ERROR.match(line)
+        if found is not None:
+            head, text = found.groups()
+        named = dict.fromkeys(spelled[name] for name in names.findall(text))
+        there = [place for place in named if place != own and plain(text) in said[place]]
+        if len(there) > 0:
+            going_on = set().union(*(said[place] for place in there))
+            files = ", ".join(shown[place] for place in there)
+            line = f"{head}{files} {AS_SAID}"
+            if line not in cut:
+                cut.append(line)
+                told.append(line)
+        elif plain(text) not in going_on:
+            going_on = set()
+            told.append(line)
     return told
 
 
 def _case_errors(
     path: Path, designs_root: Path, runner: Services | None, preflight: bool, known: DesignLines
 ) -> list[str]:
-    """What a run would refuse in the design a valid test case names (DES-058), its open values closed by the case: a
-    closed value the design cannot take, else the design's problems, else its design rules (INT-038). A case that
-    leaves a value to `--set` has its design checked as written."""
+    """What a run would refuse of a valid test case (TST-030) and of the design it names (DES-058), its open values
+    closed by the case: a closed value the design cannot take, else what the case's own run, sweeps and variations are
+    refused for, with the design's problems, else its design rules (INT-038). A case that leaves a value to `--set` is
+    checked as written, with its design, but for its sweeps and variations."""
     if not preflight:
         return design_rule_errors(path, designs_root, runner)
     registry = base_registry(runner)
@@ -272,16 +341,27 @@ def _case_errors(
     try:
         prepared = prepare(path, designs_root=designs_root, registry=registry)
         design = prepared.design
+        told = start_problems(prepared.case, design)
+        told.extend(variant_problems(prepared, designs_root, registry, told))
     except (RunnerError, DesignError) as error:
         refused = [line for line in str(error).splitlines() if ": unresolved " not in line]
         if len(refused) > 0:
             return [f"{path}: its values do not fit the design: {line.removeprefix(f'{path}: ')}" for line in refused]
-        name = load_test_case(path, designs_root, registry).design.name
-        design = load_design(designs_root / name / DESIGN_FILE, registry)
+        written = load_test_case(path, designs_root, registry)
+        design = load_design(designs_root / written.design.name / DESIGN_FILE, registry)
+        told = start_problems(written, design)
+    errors = [f"{path}: {line}" for line in told]
     lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
     if len(lines) > 0:
-        return [f"{path}: design '{design.name}': {line}" for line in lines]
-    return design_rule_errors(path, designs_root, runner, prepared, known)
+        return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
+    if prepared is not None and runner is not None and len(told) == 0:
+        asked = ("emulated", prepared.case.model_dump_json(include={"controller_mode", "faults", "physics", "rates"}))
+        try:
+            refused = known.of(design, asked, functools.partial(emulated_problems, prepared.case, design, runner))
+        except (RunnerError, BuildError, DesignError, MaterialError) as error:
+            return [*errors, f"{path}: design '{design.name}' does not build: {one_line(error)}"]
+        errors.extend(f"{path}: {line}" for line in refused)
+    return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
 
 
 def _with_design_option(path: Path, errors: list[str]) -> list[str]:
@@ -323,15 +403,24 @@ def validate_file(
     preflight: bool = True,
     known: DesignLines | None = None,
 ) -> tuple[str | None, list[str]]:
-    """The file's kind and every error in it. `preflight`: a design that passes its schema, and the design of a case,
-    is checked for what a run would refuse (DES-058); a file about to be written is checked against its schema alone
-    (FAC-017). `known` carries what one call has found from file to file."""
-    if known is None:
-        known = DesignLines()
+    """The file's kind and every error in it, one line an item. `preflight`: a design that passes its schema, and the
+    design of a case, is checked for what a run would refuse (DES-058); a file about to be written is checked against
+    its schema alone (FAC-017). `known` carries what one call has found from file to file."""
+    kind, errors = _errors_of(path, designs_root, runner, preflight, known or DesignLines())
+    return kind, lines_of(errors)
+
+
+def lines_of(errors: Sequence[str]) -> list[str]:
+    return [line for error in errors for line in error.splitlines()]
+
+
+def _errors_of(
+    path: Path, designs_root: Path, runner: Services | None, preflight: bool, known: DesignLines
+) -> tuple[str | None, list[str]]:
     try:
         kind = file_kind(path)
     except Exception as error:
-        return None, [f"{path}: YAML parse error: {error}"]
+        return None, [f"{path}: YAML parse error: {one_line(error)}"]
     if kind is None and in_a_designs_catalog(path):
         kind = "catalog"
     if kind == "chip":

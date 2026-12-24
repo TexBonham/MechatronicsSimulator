@@ -396,6 +396,16 @@ def _no_series(reference: str) -> tuple[FloatArray, FloatArray]:
     raise KeyError(reference)
 
 
+def late_evaluation(start: float, end: float) -> str | None:
+    """Why no check can judge a run that is over by `end` (s) from `start` on, or None (TST-044)."""
+    if start <= end:
+        return None
+    return (
+        f"integrity.evaluate_from: {start:.12g} s is later than the run lasts, which is over by {end:.12g} s: give an "
+        "earlier time or a longer run"
+    )
+
+
 @dataclass(frozen=True)
 class RunInputs:
     """Everything a check reads from one run. `load_factor` is the design-load rule's factor from the design file
@@ -427,11 +437,10 @@ class RunInputs:
         sample: unchanged; past the last sample: an `IntegrityError`."""
         if self.times.size == 0 or start <= float(self.times[0]):
             return self
+        refusal = late_evaluation(start, float(self.times[-1]))
+        if refusal is not None:
+            raise IntegrityError(refusal)
         first = int(np.searchsorted(self.times, start, side="left"))
-        if first >= self.times.size:
-            raise IntegrityError(
-                f"integrity evaluation from {start!r} s: the run's last sample is at {float(self.times[-1])!r} s"
-            )
         return self._rows(slice(first, None), lambda times: times >= start)
 
     def until(self, end: float) -> RunInputs:
@@ -563,7 +572,8 @@ class CheckRow:
 class CheckResult:
     """A check's rows at the evaluated tier; `cycle_counts` (subject, cycles) for the wear seam (INT-037); `series`
     (subject, value per recorded sample) for a check whose row is the peak of a history scoring may read whole
-    (deflection, SCO-027)."""
+    (deflection, SCO-027); `remarks`, lines of the printed report alone, for what is as it should be: a note is stored
+    with the run, a remark never (INT-039)."""
 
     check: str
     tier: int
@@ -571,6 +581,7 @@ class CheckResult:
     cycle_counts: tuple[tuple[str, float], ...] = ()
     notes: tuple[str, ...] = ()
     series: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    remarks: tuple[str, ...] = ()
 
     def rows_of_tier(self, tier: int) -> tuple[CheckRow, ...]:
         return tuple(row for row in self.rows if row.tier <= tier)

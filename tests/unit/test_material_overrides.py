@@ -234,7 +234,7 @@ def test_every_property_can_be_overridden(tmp_path: Path, name: str) -> None:
         ({"yield_strength": {"value": "30 MPa"}}, ["yield_strength.source", "Field required"]),
         ({"yield_strength": {"source": "", "value": "30 MPa"}}, ["yield_strength.source"]),
         ({"yield_strength": {"source": "x", "value": 30}}, ["yield_strength.value"]),
-        ({"hardness": {"source": "x", "value": "30 MPa"}}, ["hardness", "Extra inputs"]),
+        ({"hardness": {"source": "x", "value": "30 MPa"}}, ["hardness", "no such field; here"]),
         ({}, ["at least one property"]),
         ({"sn_curve": {"source": "x", "points": [{"cycles": 1e3, "stress_amplitude": "9 MPa"}]}}, ["sn_curve.points"]),
         (
