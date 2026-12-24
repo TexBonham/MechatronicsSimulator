@@ -1633,6 +1633,8 @@ def _named_catalog(path: Path) -> str | None:
         return None
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise DesignError(f"{path}: cannot be read: {error.strerror}") from error
     except Exception as error:
         raise DesignError(f"{path}: YAML parse error: {error}") from error
     if not isinstance(data, Mapping):

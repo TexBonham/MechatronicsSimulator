@@ -1117,7 +1117,8 @@ class _Taken:
             return
         content = Path(built).read_bytes()
         kept = self.work_dir / "kept" / hashlib.sha256(content).hexdigest() / Path(built).name
-        if not kept.is_file():
+        # One that was cut or edited since would end the process, not the run: it is written again.
+        if not kept.is_file() or kept.read_bytes() != content:
             kept.parent.mkdir(parents=True, exist_ok=True)
             part = kept.with_name(f"{kept.name}.{os.getpid()}")
             part.write_bytes(content)

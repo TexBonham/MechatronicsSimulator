@@ -662,6 +662,14 @@ def test_a_design_file_that_cannot_say_its_catalog_is_the_error(tmp_path: Path, 
 
 
 @pytest.mark.req("DES-060")
+def test_a_design_file_that_cannot_be_opened_is_not_told_as_a_parse_error(tmp_path: Path) -> None:
+    (tmp_path / "design.yaml").mkdir()
+    with pytest.raises(DesignError) as raised:
+        catalog_beside(tmp_path)
+    assert str(raised.value).startswith(f"{tmp_path / 'design.yaml'}: cannot be read: ")
+
+
+@pytest.mark.req("DES-060")
 @pytest.mark.parametrize("text", [None, "name: lever\n", "catalog: null\n"])
 def test_a_file_beside_no_design_or_one_without_the_field_reads_what_it_is_given(
     tmp_path: Path, text: str | None
@@ -829,6 +837,17 @@ def test_firmware_built_again_by_another_after_the_load_is_not_the_runs(
 ) -> None:
     design, case = machine(tmp_path)
     _built_again(tmp_path, monkeypatch, case, design, chip=False)
+
+
+@pytest.mark.req("TST-045")
+def test_a_runs_copy_of_its_firmware_that_was_cut_is_made_again(tmp_path: Path) -> None:
+    design, case = machine(tmp_path)
+    first = _run(design, case, tmp_path / "first")
+    kept = sorted((core_wiring.work_directory() / "kept").glob("*/*"))
+    assert len(kept) > 0
+    for path in kept:
+        path.write_bytes(path.read_bytes()[:1000])
+    assert archives_identical(first, _run(design, case, tmp_path / "second")).identical
 
 
 @pytest.mark.renode
