@@ -1,6 +1,6 @@
 # Round 12 plan: milestone 9 (for the owner's sign-off)
 
-Status: a draft of 2026-12-24, asked for by the owner ("the plan to next milestone"). No agent starts before the sign-off.
+Status: signed off by the owner 2026-12-24 ("yes"), decisions 1 to 6 at their defaults. The round starts once PR #13 is merged.
 
 ## Goal
 
