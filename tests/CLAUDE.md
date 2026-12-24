@@ -77,43 +77,43 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 
 | Section | File | Line |
 |---|---|---|
-| Helpers | `tests/unit/test_traceability_tool.py` | 25 |
-| Spec table parsing | `tests/unit/test_traceability_tool.py` | 62 |
-| Python citations | `tests/unit/test_traceability_tool.py` | 168 |
-| C++ citations | `tests/unit/test_traceability_tool.py` | 324 |
-| Repository collection | `tests/unit/test_traceability_tool.py` | 431 |
-| Matrix | `tests/unit/test_traceability_tool.py` | 571 |
-| CLI | `tests/unit/test_traceability_tool.py` | 642 |
+| Helpers | `unit/test_traceability_tool.py` | 25 |
+| Spec table parsing | `unit/test_traceability_tool.py` | 62 |
+| Python citations | `unit/test_traceability_tool.py` | 168 |
+| C++ citations | `unit/test_traceability_tool.py` | 324 |
+| Repository collection | `unit/test_traceability_tool.py` | 431 |
+| Matrix | `unit/test_traceability_tool.py` | 571 |
+| CLI | `unit/test_traceability_tool.py` | 642 |
 
 ## Section index, `unit/test_component_schema.py`
 
 | Section | File | Line |
 |---|---|---|
-| Worked examples | `tests/unit/test_component_schema.py` | 97 |
-| Facets | `tests/unit/test_component_schema.py` | 153 |
-| Tiers | `tests/unit/test_component_schema.py` | 366 |
-| Parameters | `tests/unit/test_component_schema.py` | 421 |
-| Part resolution | `tests/unit/test_component_schema.py` | 496 |
-| Parts | `tests/unit/test_component_schema.py` | 673 |
-| Category rules | `tests/unit/test_component_schema.py` | 746 |
-| Plugin reference | `tests/unit/test_component_schema.py` | 848 |
-| Structure | `tests/unit/test_component_schema.py` | 871 |
+| Worked examples | `unit/test_component_schema.py` | 97 |
+| Facets | `unit/test_component_schema.py` | 153 |
+| Tiers | `unit/test_component_schema.py` | 366 |
+| Parameters | `unit/test_component_schema.py` | 421 |
+| Part resolution | `unit/test_component_schema.py` | 496 |
+| Parts | `unit/test_component_schema.py` | 673 |
+| Category rules | `unit/test_component_schema.py` | 746 |
+| Plugin reference | `unit/test_component_schema.py` | 848 |
+| Structure | `unit/test_component_schema.py` | 871 |
 
 ## Section index, `unit/test_neutral_model.py`
 
 | Section | File | Line |
 |---|---|---|
-| Worked example | `tests/unit/test_neutral_model.py` | 222 |
-| Run configuration defaults | `tests/unit/test_neutral_model.py` | 284 |
-| Required fields | `tests/unit/test_neutral_model.py` | 314 |
-| Bounds | `tests/unit/test_neutral_model.py` | 467 |
-| Types and units | `tests/unit/test_neutral_model.py` | 602 |
-| Unknown keys and empty collections | `tests/unit/test_neutral_model.py` | 698 |
-| Names and references | `tests/unit/test_neutral_model.py` | 778 |
-| Collision shapes | `tests/unit/test_neutral_model.py` | 857 |
-| Joint types | `tests/unit/test_neutral_model.py` | 877 |
-| Determinism and SI content | `tests/unit/test_neutral_model.py` | 932 |
-| Joint tiers, contacts, names | `tests/unit/test_neutral_model.py` | 985 |
+| Worked example | `unit/test_neutral_model.py` | 222 |
+| Run configuration defaults | `unit/test_neutral_model.py` | 284 |
+| Required fields | `unit/test_neutral_model.py` | 314 |
+| Bounds | `unit/test_neutral_model.py` | 467 |
+| Types and units | `unit/test_neutral_model.py` | 602 |
+| Unknown keys and empty collections | `unit/test_neutral_model.py` | 698 |
+| Names and references | `unit/test_neutral_model.py` | 778 |
+| Collision shapes | `unit/test_neutral_model.py` | 857 |
+| Joint types | `unit/test_neutral_model.py` | 877 |
+| Determinism and SI content | `unit/test_neutral_model.py` | 932 |
+| Joint tiers, contacts, names | `unit/test_neutral_model.py` | 985 |
 
 ## Section index, large test files
 
