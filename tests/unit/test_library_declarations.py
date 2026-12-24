@@ -144,7 +144,12 @@ REFUSED: list[tuple[str, str, Data, tuple[str, ...]]] = [
     ("no target in the list", "load_cell", {"senses": {"targets": []}}, ("senses: targets", "at least 1 item")),
     ("no targets", "load_cell", {"senses": {"optional": []}}, ("senses: targets: Field required",)),
     ("a target that is no list", "load_cell", {"senses": {"targets": "joint"}}, ("senses: targets", "valid list")),
-    ("an unknown key", "load_cell", {"senses": {"targets": ["joint"], "fields": []}}, ("senses: fields: Extra",)),
+    (
+        "an unknown key",
+        "load_cell",
+        {"senses": {"targets": ["joint"], "fields": []}},
+        ("senses: fields: no such",),
+    ),
     (
         "a position along no joint",
         "load_cell",

@@ -75,4 +75,4 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 | Facets | schema.py | 222 |
 | ComponentType | schema.py | 343 |
 | CatalogPart | schema.py | 495 |
-| CatalogFile | schema.py | 1027 |
+| CatalogFile | schema.py | 1033 |

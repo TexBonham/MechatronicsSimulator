@@ -213,12 +213,9 @@ AS_SAID = "does not load, as said of the file itself"
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
-def _designs_told_once(
-    entries: Sequence[tuple[Path, str | None, list[str]]],
-) -> list[tuple[Path, str | None, list[str]]]:
+def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
     """The entries, a case's error that its design does not load cut to one that names the design's file, when that
-    file's own entry has it (FAC-010). An entry that could not tell the file for a design has it only when its lines
-    are the same."""
+    file's own entry has it (FAC-010)."""
     refused = {
         path.parent.resolve() / path.name: (path, kind, errors)
         for path, kind, errors in entries
@@ -226,22 +223,28 @@ def _designs_told_once(
     }
     out: list[Entry] = []
     for path, kind, errors in entries:
-        told: list[str] = []
-        for error in errors:
-            head, said = f"{path}: {DESIGN_REFUSED}", ""
-            if kind == "case" and error.startswith(head):
-                said = error.removeprefix(head)
-            named = Path(said.partition(f"{DESIGN_FILE}: ")[0] + DESIGN_FILE)
-            design = refused.get(named.parent.resolve() / named.name)
-            if said != "" and design is not None:
-                shown, design_kind, own = design
-                lines = {line.removeprefix(f"{shown}: ") for text in own for line in text.splitlines()}
-                same = lines.issuperset(line.removeprefix(f"{named}: ") for line in said.splitlines())
-                if design_kind == "design" or same:
-                    error = f"{path}: design: {shown} {AS_SAID}"
-            told.append(error)
-        out.append((path, kind, told))
+        if kind == "case":
+            errors = [_design_told_elsewhere(path, error, refused) for error in errors]
+        out.append((path, kind, errors))
     return out
+
+
+def _design_told_elsewhere(case: Path, error: str, refused: Mapping[Path, Entry]) -> str:
+    """An entry that could not tell the file for a design has the case's error only when its lines are the same."""
+    head = f"{case}: {DESIGN_REFUSED}"
+    said = error.removeprefix(head)
+    folder, named, _ = said.partition(f"{DESIGN_FILE}: ")
+    if not error.startswith(head) or named == "":
+        return error
+    design = Path(folder) / DESIGN_FILE
+    entry = refused.get(design.parent.resolve() / design.name)
+    if entry is None:
+        return error
+    shown, kind, errors = entry
+    own = {line.removeprefix(f"{shown}: ") for text in errors for line in text.splitlines()}
+    if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said.splitlines()):
+        return error
+    return f"{case}: design: {shown} {AS_SAID}"
 
 
 def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
