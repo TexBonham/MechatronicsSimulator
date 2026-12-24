@@ -8,7 +8,8 @@ Round 12 (milestone 9, "what is recorded is what acted, and what is said can be 
 `round/12-milestone-9` cut from it. The plan (`docs/briefs/round-12/plan.md`) signed off the same day with decisions 1 to 6 at their defaults ("yes"): start E2, V2 and R2 once PR #13 is merged.
 
 - Wave 1: E2 (`m9-e2.md`, `wip/12-e2`, worktree `10-b1`), V2 (`m9-v2.md`, `wip/12-v2`, `10-land`), R2 (`m9-r2.md`, `wip/12-r2`, `09-h1`). "Before" for E2: `10-v1` at the round's base.
-- R2 written (f77f273, 391K): G7 and G9 have two impact events each (the catch, and a second pull 38 ms later), no flag. Fable review and Sonnet audit running. For the owner: a welded payload of exactly the limit
+- R2 written (f77f273, 391K): G7 and G9 have two impact events each (the catch, and a second pull 38 ms later), no flag. Review (Fable): accept with fixes; G12 IS flagged (its E-stop, `rail_x_mount` 155.9 of 150 MPa at the placeholder factor 2, margin 0.96), which
+  the writer's report denied; no status moves. Kept, named to the gantry team, the owner told 2026-12-24. Audit: four texts. Fix round running (`m9-r2-fix.md`). For the owner: a welded payload of exactly the limit
   at rest reads a few 1e-10 above it and can fail its criterion; `safety_factor` takes statistics that mean nothing on one number.
 - A fix round runs the `long_run` tests of what it touches (round 11's gate was red for want of them). Narrow re-checks: a fresh Fable with the first review's text.
 
