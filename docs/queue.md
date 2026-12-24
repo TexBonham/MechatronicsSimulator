@@ -35,11 +35,14 @@ holds the same tree as that main plus the briefs.
   at 6a13871 with the reviewer's cases as tests; that last commit is read by F1's stage review. The baseline rule goes by message
   text still: the wider rule is the owner's (above). `PORTS` beside `BUILT_INS` goes to U2.
 
-- Wave 2, 2026-12-24: all three written and pushed, each audited (Sonnet). F1 (`wip/11-f1`, 6e3f35f; 225K, 84 calls) and U2 (`wip/11-u2`,
-  a52e72f; 205K, 85 calls) are with their Fable reviews. R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls): review accept with fixes (213K, 38
-  calls), fix round running (`m8-r1-fix.md`). Its main finding is the engine's: a joint's recorded reaction takes a rope's force at the
-  step's start, so a rope that catches records a push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N,
-  8.51 kg). Traced and tried; brief drafted (`m8-e1.md`), outside the plan, WAITS FOR THE OWNER.
+- Wave 2, 2026-12-24: all three written, audited (Sonnet) and reviewed (Fable: each accept with fixes, no silent wrong result in what they
+  add); each writer is on its one fix round. F1 (`wip/11-f1`, 6e3f35f; 225K, 84 calls; `m8-f1-fix.md`: the CMake reader of `preflight.py`
+  goes, two tests that rest on gcc's words fail on Windows), U2 (`wip/11-u2`, a52e72f; 205K, 85 calls; `m8-u2-fix.md`: a self-locking belt is
+  refused), R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls; `m8-r1-fix.md`). Then landing 2 (`wip/11-land2`): the three together, four workflows.
+- The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
+  push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; brief drafted
+  (`m8-e1.md`), outside the plan, WAITS FOR THE OWNER.
+- For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in

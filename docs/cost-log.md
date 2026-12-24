@@ -28,3 +28,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Invariant audit of M8-U2 | invariant-auditor (Sonnet) | 90K | 17 calls; a transmission on a signal built-in loads, stale rows |
 | 2026-12-24 | Stage review of M8-R1 | Fable (general-purpose) | 213K | 38 calls; accept with fixes; a slack rope pushes for one tick (engine) |
 | 2026-12-24 | Stage review of M8-U2 | Fable (general-purpose) | 215K | 39 calls; accept with fixes, no silent wrong result |
+| 2026-12-24 | Stage review of M8-F1 | Fable (general-purpose) | 215K | 39 calls; accept with fixes; a stale header in a subfolder passes |
