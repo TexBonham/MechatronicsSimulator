@@ -55,3 +55,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Gate audit of round 11 | invariant-auditor (Opus) | 332K | 35 calls; no blocker, F1 to F8, repaired inline on `wip/11-land5` |
 | 2026-12-24 | Gate review of round 11 | Fable (general-purpose) | 212K | 33 calls; pass with owner confirmations after two items; a turntable by hand |
 | 2026-12-24 | Re-check of the gate repairs | Fable (resumed) | 247K | 13 calls (whole transcript); accept with one guard, added |
+| 2026-12-24 | Round 11 close sweep | docs-indexer (Haiku) | 192K | 31 calls; five contracts trimmed, 27 index paths corrected |
