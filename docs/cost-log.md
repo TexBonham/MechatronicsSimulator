@@ -54,3 +54,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Re-check of M8-P2 and P3's fixes | Fable (resumed) | 276K | 12 calls (whole transcript); accept, no new fault |
 | 2026-12-24 | Gate audit of round 11 | invariant-auditor (Opus) | 332K | 35 calls; no blocker, F1 to F8, repaired inline on `wip/11-land5` |
 | 2026-12-24 | Gate review of round 11 | Fable (general-purpose) | 212K | 33 calls; pass with owner confirmations after two items; a turntable by hand |
+| 2026-12-24 | Re-check of the gate repairs | Fable (resumed) | 247K | 13 calls (whole transcript); accept with one guard, added |
