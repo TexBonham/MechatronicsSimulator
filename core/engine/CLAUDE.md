@@ -266,7 +266,7 @@ step start. Taut set (rope.hpp header, ruling 87): within a step a segment is ta
 end-of-step length is >= rest; `step()` re-solves from the start with the set read from the end until two agree
 (cap `iteration_cap` solves, then `SolverNonConvergenceError`, state restored; `outputs().rope_passes`); a segment
 going taut in the step pulls k (d - l) affine, no damper until a step starts taut; a rope that stays taut: 1 pass, bit-identical;
-recorded reactions (brief M8-E1, rope.hpp "Force in the step"): `record_outputs(.., RopeReading::AsApplied)` takes each segment's
+recorded reactions (rope.hpp "Force in the step"): `record_outputs(.., RopeReading::AsApplied)` takes each segment's
 force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the solved velocity before a Free root's carry
 (`SolvedStep`, one kinematics pass more a step, 0.8 % of G9's engine time), and the attachment's torque at the solved rate
 (`SwingMap`: that rate and its Jacobian in D), so a free joint reads 0 and a hanger m (a - g), but for a Free load's step from rest (ENG-011); the held step and the
@@ -291,7 +291,7 @@ Broad phase: all-pairs AABB in geometry order (plane unbounded). Narrow phase in
 closed forms for sphere-sphere, sphere-capsule, capsule-capsule, sphere-box and every shape against a plane (one
 contact per penetrating feature: box corners, hull vertices, capsule caps, 4 rim points per cylinder cap); GJK + EPA
 (`CollisionLimits`: tolerance 1e-12 m, GJK cap 64, EPA cap 128) for the rest, one contact. Point = midpoint of the
-witness points. Face manifold (replaces ruling 23's one point): two polytopes (box, hull) whose reference
+witness points. Face manifold: two polytopes (box, hull) whose reference
 face (best aligned with EPA's n; equal dots: lower face index, a's) is within phi / 4 of n and incident face within
 phi / 4 of -n_ref (phi the smallest angle to an adjacent face normal; box 22.5 deg) give the incident face clipped by
 the reference side planes (Sutherland-Hodgman): a point per vertex, depth below the reference plane (0 above, no force,

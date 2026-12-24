@@ -1,5 +1,10 @@
 # core/engine: history
 
+## Round 11 close (2026-12-24)
+
+- Moved from `CLAUDE.md` (provenance only): brief M8-E1, in the recorded-reactions sentence of the rope section.
+- Moved from `CLAUDE.md` (superseded rule): "(replaces ruling 23's one point)" on the face manifold; the one-point form remains EPA's point.
+
 ## 2026-12-18: round 8 close sweep (wip/08-sweep)
 
 - Fix-round and brief labels removed from contract sentences; each sentence stays in CLAUDE.md as the current rule. Labels removed: E12b, E12b-fix, E12b-fix2, E12b-fix3, E12b-fix5, E12b2 (Parts C and D), E10 loss, E7c, E7d, M4-E11f, M5-E17, M5-E17b, U37 (ruling 21 stays as the source of the rope iteration). Index row names still carry M4-E14 and M4-E14b (test section names).

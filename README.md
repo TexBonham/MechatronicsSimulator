@@ -4,6 +4,9 @@ A desktop simulator that runs a mechatronic design's real firmware against a phy
 and sensors, and scores the result against test cases. Engineers use it to size hardware, check structures and prove
 controller logic before building anything.
 
+**Your own machine:** [designs/GUIDE.md](designs/GUIDE.md) takes you from an empty folder, anywhere on your disk, to a scored run with your
+own parts and firmware. No file of this repository is edited.
+
 ## Repository layout
 
 ```text
@@ -29,7 +32,7 @@ mechsim/              Python package; one subpackage per module
 board_interface/      the C header firmware writes against
 chips/                chip definitions: platform description, SVD, pin-map template
 schemas/              JSON Schema for every YAML file type, generated from the pydantic models
-designs/              design files; gantry, arm, four_bar, pendulum and the reference beams and ropes (designs/README.md)
+designs/              GUIDE.md for a design of your own; gantry, arm, four_bar, pendulum, reference beams and ropes (designs/README.md)
 test_cases/           test suites, a folder per design; test_cases/gantry/ holds G1 to G16
 firmware/             controller source trees in this repo; vendor HAL only under firmware/board/<chip>/
 web/                  browser client

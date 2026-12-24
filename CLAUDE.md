@@ -67,7 +67,7 @@ docs/            adr/ spec/ rulings/ queue.md cost-log.md
 | Component type | `mechsim/library/` plugin class, schema entry, catalog YAML, reference test | Reference test within stated tolerance of analytical result or datasheet |
 | Chip | `chips/<name>/` platform description, SVD, pin map | Peripheral smoke test passes emulated |
 | Physics engine | `mechsim/physics/<name>/` adapter + neutral-model translation | Analytical reference suite passes with it |
-| Design | `designs/<name>/`, `test_cases/<name>/`; no code | Builds, runs, scores with the shipped library |
+| Design | `designs/<name>/`, `test_cases/<name>/`; no code; a user's own, outside the repository: `designs/GUIDE.md` | Builds, runs, scores with the shipped library and the design's own `catalog` |
 | Controller mode | `core/controller/<name>/` implementing runtime interface | G1-G4 pass with same firmware |
 | Integrity check | `mechsim/integrity/` plugin class, schema entry, reference test | Reference within stated tolerance |
 | Spec requirement | `docs/spec/<module>.md`, then a stub | Traceability passes |
@@ -156,11 +156,11 @@ Detail: `docs/milestones.md`.
 | M5 | Gate passed 2026-12-18, confirmed by the owner 2026-12-22; merged to main (PR #10): round 8, the two-joint arm built from the library and data (the generic `gear_pair` and `rotary_limit_switch` added, ruling 1), nine cases native, one emulated on the H7; STEP import as `mechsim[cad]` (ADR 0020); milestone 4's carry; plan `docs/briefs/round-08/plan.md` |
 | M6 | Gate passed 2026-12-22, confirmed by the owner 2026-12-23; merged to main (PR #11): round 9, hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
 | M7 | Gate passed 2026-12-23, confirmed by the owner the same day (`docs/briefs/round-10/gate-decisions.md`); merged to main (PR #12): round 10, version 1 finished: closed loops (ADR 0021), joint backlash (ADR 0003 amendment), the last stubs, unit kinds and part tiers, engine speed measured; plan `docs/briefs/round-10/plan.md` |
-| M8 | Running since 2026-12-23: round 11 (`round/11-milestone-8`), bring your own machine: `validate` names what a run refuses (DES-058), a design guide (`designs/GUIDE.md`), a user's parts and firmware beside the design; plan `docs/briefs/round-11/plan.md` |
+| M8 | Gate 2026-12-24 (`docs/briefs/round-11/gate-decisions.md`, awaits the owner): round 11 (`round/11-milestone-8`), bring your own machine: `validate` names what a run refuses (DES-058, TST-030), the guide `designs/GUIDE.md`, a user's parts and firmware beside the design (DES-059, DES-060), the proof kept as ACC-055; the rope force in recorded reactions (ENG-047); plan `docs/briefs/round-11/plan.md` |
 
 ## Decisions
 
-Decisions log rows in the architecture doc (1-59 at the round 10 close); ADRs in `docs/adr/`. A new decision gets both.
+Decisions log rows in the architecture doc (1-60 at the round 11 close); ADRs in `docs/adr/`. A new decision gets both.
 
 ## Section index
 
