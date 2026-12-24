@@ -1,0 +1,11 @@
+# Milestone 9 gate: decisions for the owner (draft, collected as the round goes)
+
+Each with a recommendation when the gate is reached; nothing here is decided.
+
+1. **G12 is flagged for impact** (R2): the E-stop drops the lift 0.08 mm onto its end stop, `rail_x_mount` 155.9 of 150 MPa with the placeholder factor 2, margin 0.96 of 1.5. The load at rest alone gives 1.32 with that factor. No status moves. The factor is the gantry team's.
+2. **A `rated_load` criterion at a limit equal to the load** passes within 1e-8 relative, the rating check's own allowance (`at_most`, `at_least`; the strict ones stay strict). A tolerance, so the owner's to confirm.
+3. **`safety_factor`** accepts statistics that mean nothing on one number (`amplitude`, `mean`, `settle_time`). Refusing them would refuse cases that load today.
+4. **Memory of a run.** The run holds every recorded row: 68 to 71 KB a row on the gantry, measured 2026-12-24 at 6df5dda (G12 cut to one criterion, no fault: 5 s and 10 s at 1 ms 465 and 822 MB, 1 s and 2 s at 0.1 ms 793 and 1477 MB; the whole G12 at 1 ms 2.2 GB for 30 s, its archive 185 MB). So 30 s at 0.1 ms needs about 21 GB: it was killed at 11 GB in E2's work, with no
+   word of the simulator's. Not in this round's plan. Choices: say the need before the run and refuse above a limit (small); write the rows out as they come (larger, the scoring and the checks read whole series); leave it and say it in the guide.
+5. **A breakable fastening lets go one step earlier** (E2): the force it is judged by is recorded in the step that applied it. Reviewer asked.
+6. **Contracts of the round:** impact's `rise_time`, the quantity `rated_load`, `validate`'s warnings, the baseline's second digest, the archive's entries.
