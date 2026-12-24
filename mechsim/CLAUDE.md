@@ -41,7 +41,7 @@ Checked by the invariant tier's import-boundary test.
 - Signal names dotted `instance.signal`, unique per design; operator messages use requirements doc labels verbatim (D2).
 - One integer seed per run; SeedSequence spawns one child generator per module instance in fixed order (D1).
 - HDF5 archives record design file, test case, seed, mode, git hashes (L8).
-- CLI (`cli.py`, console script `mechsim` -> `cli:main_exit`): argparse, commands validate, run, suite (a suite file or a case folder; `--report <path>`, `--write-baseline <path>`), replay (L9), serve, import-urdf, import-step, fea-import (FAC-021, FAC-023, FAC-022; paths under `--files-root`, default the current folder);
+- CLI (`cli.py`, console script `mechsim` -> `cli:main_exit`): argparse, commands validate, run, suite (a suite file or a case folder; `--report <path>`, `--write-baseline <path>`), replay (L9), serve, import-urdf, import-step, fea-import (FAC-021, FAC-023, FAC-022; paths under `--files-root`, default the current folder), `channels <design.yaml> [--out <file>]` (FAC-024, the design's `channels.h`; not confined to `--files-root`);
   `run`/`suite` take `--set name=value`, `--out`, `--design <designs>/<name>/design.yaml`. Exit 0 passed (or all
   files valid), 1 a criterion failed (or a file invalid), 2 error: run error, case not run, unknown file kind, missing
   path, usage error, or no driver wired. `default_services()` wires `testing.core_driver` (unwired if the extension is

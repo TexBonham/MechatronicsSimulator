@@ -30,7 +30,7 @@ Design files (DES). Schema `schemas/design.json` from `Design`; regenerate with
 | `environment` | gravity, ambient; optional `air_density` (> 0) and `wind` (3 velocities) (DES-048); optional `contact`: `default`, `pairs`, `exclusions` as the neutral `ContactModel`, plus `floor` (normal, offset, world only) (DES-042) |
 | `ropes` | name, rope catalog `part` (`ROPE_PARAMETERS`), `from` (body or world, point), `to` (body and point, or a case `payload`), segments 8 (ADR 0016), optional rest_length (DES-046, BLD-032); optional `drag` (`drag_coefficient`; diameter from the part) |
 | `materials` | `overrides`: path relative to the design file, loaded with `MaterialSet.from_files` at validation; `design_materials(design)` (shipped records with the overrides applied; the folder is the private `_source_dir` set when loaded with a `base`) is what every build caller passes |
-| others | firmware path, chip, tick, `state_codes`/`fault_codes`/`event_codes` (DES-045; event entries `{name, argument}`, argument `axis`/`fault`/`state`/`number`/`none`, ruling 28; `state_name`, `fault_name`, `event_name`, `event_argument`); operator messages (no `heartbeat`); structural |
+| others | firmware path, `application` (DES-059: the folder of the design's own C files, beside the design file; `Firmware.resolved(base)`, `outside(base)`), chip, tick, `state_codes`/`fault_codes`/`event_codes` (DES-045; event entries `{name, argument}`, argument `axis`/`fault`/`state`/`number`/`none`, ruling 28; `state_name`, `fault_name`, `event_name`, `event_argument`); operator messages (no `heartbeat`); structural |
 
 ## Chip (`Chip`, `chip.py`)
 
