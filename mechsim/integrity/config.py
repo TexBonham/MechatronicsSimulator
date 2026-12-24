@@ -22,6 +22,7 @@ from mechsim.integrity.plugin import ForceQuantity, IntegrityCheck, IntegrityErr
 from mechsim.integrity.registry import discover
 from mechsim.integrity.rules.plugin import DesignRule
 from mechsim.integrity.rules.registry import discover as discover_rules
+from mechsim.library.registry import Registry
 from mechsim.materials.schema import yaml_loader
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
@@ -225,19 +226,21 @@ def default_config() -> IntegrityConfig:
     return IntegrityConfig(schema_version=1)
 
 
-def parse_config(data: Any, origin: str) -> IntegrityConfig:
+def parse_config(data: Any, origin: str, registry: Registry | None = None) -> IntegrityConfig:
+    """`registry` is the run's catalog, where the check finds the class and size of `grades` (default the shipped
+    one)."""
     try:
-        return IntegrityConfig.model_validate(data)
+        return IntegrityConfig.model_validate(data, context={"registry": registry})
     except ValidationError as error:
         raise IntegrityError("\n".join(f"{origin}: {line}" for line in format_errors(error))) from error
 
 
-def load_config(path: Path) -> IntegrityConfig:
+def load_config(path: Path, registry: Registry | None = None) -> IntegrityConfig:
     try:
         data = yaml_loader().load(path.read_text(encoding="utf-8"))
     except Exception as error:
         raise IntegrityError(f"{path}: cannot read integrity configuration: {error}") from error
-    return parse_config(data, str(path))
+    return parse_config(data, str(path), registry)
 
 
 def config_for(design_dir: Path) -> IntegrityConfig:

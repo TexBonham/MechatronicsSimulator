@@ -1513,9 +1513,26 @@
   "$id": "component.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Root of a file under `mechsim/library/catalog/`: component types and the parts that instantiate them.",
+  "anyOf": [
+    {
+      "properties": {
+        "types": {
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "parts": {
+          "minItems": 1
+        }
+      }
+    }
+  ],
+  "description": "Root of a file under `mechsim/library/catalog/` or in a user's catalog folder: component types and the parts that\ninstantiate them. A part may be of a type another file of the catalog states.",
   "properties": {
     "parts": {
+      "description": "Catalog parts, each of a type stated in this file or in another file of the catalog.",
       "items": {
         "$ref": "#/$defs/PartEntry"
       },
@@ -1523,10 +1540,10 @@
       "type": "array"
     },
     "types": {
+      "description": "The component types this file states; empty when all its parts are of types other files state.",
       "items": {
         "$ref": "#/$defs/ComponentType"
       },
-      "minItems": 1,
       "title": "Types",
       "type": "array"
     }

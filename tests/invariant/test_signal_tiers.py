@@ -2,7 +2,7 @@
 later is covered or the harness test fails) is built through the wiring's own path (`_component`, its part's tier,
 `tier_parameters`) in a design-free harness and stepped over a seeded input sequence. A lower-tier part gives
 bit-identical outputs whether or not it also lists the higher tier's values; a higher tier either is one the
-component does not evaluate (`UNEVALUATED_TIERS`, the table that also writes the run's approximation lines) and
+component does not evaluate (`unevaluated_tiers`, which also writes the run's approximation lines) and
 gives the lower tier's outputs bit for bit, or changes them only by the effect its spec row states (`EFFECTS`).
 LIB-016: an override of a parameter above the instance's tier is a validation error, in a case or a design."""
 
@@ -27,11 +27,11 @@ from mechsim.library.schema import CatalogPart, ComponentType, FlagParameter
 from mechsim.testing.core_driver import core_builder
 from mechsim.testing.core_wiring import (
     STAGES,
-    UNEVALUATED_TIERS,
     JointPlace,
     _component,
     component_parameters,
     tier_approximations,
+    unevaluated_tiers,
 )
 from mechsim.testing.runner import RunnerError, prepare
 from mechsim.testing.schema import ROOT
@@ -209,11 +209,13 @@ def test_every_higher_tier_of_a_tiered_signal_type_is_either_unevaluated_or_has_
     assert set(SIGNAL_CATEGORIES) == set(STAGES)
     for kind in tiered:
         for tier in kind.tiers[1:]:
-            unevaluated = tier.name in UNEVALUATED_TIERS.get(kind.name, ())
+            unevaluated = tier.name in unevaluated_tiers(kind)
             assert unevaluated != ((kind.name, tier.name) in EFFECTS), (kind.name, tier.name)
-    for name, tiers in UNEVALUATED_TIERS.items():
-        names = [tier.name for tier in registry.component_type(name).tiers]
-        assert all(tier in names[1:] for tier in tiers), name
+    assert {kind.name: unevaluated_tiers(kind) for kind in tiered if len(unevaluated_tiers(kind)) > 0} == {
+        "power_supply": ("resistive",),
+        "step_dir_driver": ("timing",),
+        "stepper_behavioral": ("electrical",),
+    }
 
 
 @pytest.mark.req("SIG-031", "LIB-006", "INV-006")

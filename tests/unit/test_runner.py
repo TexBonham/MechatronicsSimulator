@@ -1340,4 +1340,4 @@ def test_noise_on_a_sensor_of_two_quantities_states_either() -> None:
             "start": "0 s",
             "duration": "1 s",
         }
-        assert len(runner_module._noise_problems(minimal_case(faults=[fault]), design, None)) == count
+        assert len(runner_module._noise_problems(minimal_case(faults=[fault]), design, default_registry())) == count

@@ -16,7 +16,7 @@ from mechsim.builder.result import WiringTable
 from mechsim.builder.wiring import build_wiring
 from mechsim.design.chip import Chip
 from mechsim.design.schema import Design
-from mechsim.library.registry import default_registry
+from mechsim.library.registry import BUILT_INS, SERIAL_IMU, default_registry
 from mechsim.testing import core_wiring
 from mechsim.testing.driver import ScheduledFault
 from mechsim.testing.schema import BusCorrupt, BusNack, BusStuck
@@ -120,14 +120,16 @@ def test_the_gyroscope_zero_rate_offset_reaches_the_core_as_one_vector() -> None
 
 
 def _imu_parameters(values: dict[str, float]) -> dict[str, Any]:
-    """`component_parameters` of a serial IMU on the second of two bodies with the part values `values`, the rate
-    tables from the shipped LSM6DSO."""
+    """`component_parameters` of a serial IMU on the second of two bodies with the part values `values` beside those
+    the C++ built-in needs, these and the rate tables from the shipped LSM6DSO."""
+    shipped = default_registry().part("st_lsm6dso").values
     instance: Any = SimpleNamespace(
         type="serial_imu",
+        core_type=SERIAL_IMU,
         category="sensor",
         name="imu",
         part="st_lsm6dso",
-        parameters=values,
+        parameters={**{name: shipped[name] for name in BUILT_INS[SERIAL_IMU].needs}, **values},
         senses=SimpleNamespace(body="hook"),
     )
     model: Any = SimpleNamespace(

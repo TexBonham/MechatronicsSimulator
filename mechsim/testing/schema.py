@@ -52,6 +52,7 @@ from mechsim.design.schema import (
     open_name,
     yaml_loader,
 )
+from mechsim.library.registry import Registry
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
 from mechsim.units import (
@@ -1483,8 +1484,9 @@ def _parse(path: Path) -> tuple[Case | None, list[str]]:
     return case, []
 
 
-def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
-    """Parse, validate and cross-check once; every error comes back together, each prefixed by the file."""
+def _load(path: Path, designs_root: Path, registry: Registry | None) -> tuple[Case | None, list[str]]:
+    """Parse, validate and cross-check once; every error comes back together, each prefixed by the file. The design is
+    read against `registry`, the run's catalog (default the shipped one)."""
     case, errors = _parse(path)
     if case is None:
         return None, errors
@@ -1499,7 +1501,7 @@ def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
         messages.append(f"design.name: no design file {design_path}")
     else:
         try:
-            design = load_design(design_path)
+            design = load_design(design_path, registry)
         except DesignError as error:
             messages.append(f"design: the design does not load: {error}")
         else:
@@ -1509,13 +1511,15 @@ def _load(path: Path, designs_root: Path) -> tuple[Case | None, list[str]]:
     return case, []
 
 
-def validate_test_case_file(path: Path, designs_root: Path = DESIGNS_ROOT) -> list[str]:
+def validate_test_case_file(
+    path: Path, designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None
+) -> list[str]:
     """Every error in the test case file at `path`, each prefixed with the file; empty when it is valid (TST-009)."""
-    return _load(path, designs_root)[1]
+    return _load(path, designs_root, registry)[1]
 
 
-def load_test_case(path: Path, designs_root: Path = DESIGNS_ROOT) -> Case:
-    case, errors = _load(path, designs_root)
+def load_test_case(path: Path, designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Case:
+    case, errors = _load(path, designs_root, registry)
     if case is None:
         raise CaseError("\n".join(errors))
     return case

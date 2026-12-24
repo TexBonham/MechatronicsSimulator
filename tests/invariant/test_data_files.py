@@ -214,10 +214,16 @@ def test_a_quantity_written_as_text_without_its_unit_is_refused(
     source: str, validate: Callable[[Path], list[str]], tmp_path: Path
 ) -> None:
     """`"0.5"` for `"0.5 m"` passes a schema's text pattern, so the loader's dimension check decides it. Percentages
-    are left out: a ratio needs no unit, as `test_a_ratio_is_a_bare_number_or_a_percentage` has it."""
+    are left out: a ratio needs no unit, as `test_a_ratio_is_a_bare_number_or_a_percentage` has it. The catalog file's
+    copy has type and part names of its own: beside the shipped file its names are taken (LIB-007)."""
     path = tmp_path / source
     path.parent.mkdir(parents=True)
     data = yaml_loader().load((ROOT / source).read_text(encoding="utf-8"))
+    if source.startswith("mechsim/library/catalog/"):
+        for item in [*data["types"], *data["parts"]]:
+            item["name"] = f"user_{item['name']}"
+        for part in data["parts"]:
+            part["type"] = f"user_{part['type']}"
     places = [(place, text) for place, text in quantities(data) if not text.endswith(" percent")]
     assert len(places) > 0
     for place, text in places:

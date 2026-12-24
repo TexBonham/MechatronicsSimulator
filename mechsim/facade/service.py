@@ -17,22 +17,25 @@ from typing import Any, Literal, Protocol, runtime_checkable
 import h5py  # type: ignore[import-untyped]
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError
 
-from mechsim.design.schema import DesignError, Name, load_design, validate_design_file, yaml_loader
+from mechsim.builder.preflight import design_problems
+from mechsim.design.schema import Design, DesignError, Name, load_design, validate_design_file, yaml_loader
 from mechsim.design.step import INSTALL_HINT, CadExtraMissingError, StepError
 from mechsim.design.step.document import add_arguments, declared_mass, import_step
 from mechsim.design.urdf import SIMPLE_PROCESSES, UrdfError, XmlUrdfImporter, design_document, design_text
 from mechsim.facade.decimate import decimate
-from mechsim.facade.files import WRITABLE_KINDS, confine, kind_of_text, validate_file
+from mechsim.facade.files import WRITABLE_KINDS, DesignLines, confine, kind_of_text, other_design, validate_file
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
 from mechsim.integrity.export import design_joints, load_case
 from mechsim.integrity.fea_import import FeaImportError, import_results
 from mechsim.integrity.plugin import LOADS_NOT_EVALUATED, IntegrityError
+from mechsim.library.registry import Registry, default_registry
 from mechsim.record.archive import RunArchive
 from mechsim.record.tick import RecordError
 from mechsim.record.validity import CarriedValidity, flagged
 from mechsim.schema_base import StrictModel, format_errors
 from mechsim.scoring.score import (
+    CaseScore,
     CriterionResult,
     ScoringError,
     SuiteScore,
@@ -42,7 +45,7 @@ from mechsim.scoring.score import (
     suite_baseline,
 )
 from mechsim.testing.baseline import Baseline, BaselineDiff, BaselineError, baseline_target_note, write_baseline
-from mechsim.testing.driver import Archiver, ArchiveReader, RecordView, RunMetadata
+from mechsim.testing.driver import Archiver, ArchiveReader, Builder, BuildResult, RecordView, RunMetadata
 from mechsim.testing.runner import (
     UNKNOWN_DESIGN,
     RunnerError,
@@ -576,15 +579,90 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _next_baseline(run: SuiteRun) -> tuple[Baseline | None, list[str]]:
+class _NotedBuilder:
+    """The run's builder, keeping the text of each design it could not build."""
+
+    def __init__(self, builder: Builder) -> None:
+        self._builder = builder
+        self.failures: list[str] = []
+
+    def __call__(self, design: Design, adapter: str = "native") -> BuildResult:
+        try:
+            return self._builder(design, adapter)
+        except RunnerError as error:
+            self.failures.append(str(error))
+            raise
+
+
+# How the driver's error opens when the design's firmware is what does not build or load (`mechsim/testing/
+# core_wiring.py`), for the host and for the chip. A score carries the error as text alone: the driver raises one type
+# for all it refuses. "emulated firmware load failed" is not one: no Renode on this computer reads the same.
+FIRMWARE_FAILURES = (
+    "firmware host build failed",
+    "firmware load failed",
+    "target firmware build failed",
+    "target firmware build made no image",
+)
+# How it opens when the design's own data is what the running firmware or the chip's emulation cannot be matched with.
+DESIGN_MISMATCHES = ("firmware state code ", "emulated mode: the design", "emulated mode: pin ")
+# What `mechsim.scoring.score.run_failed` puts before the error of a run that failed once started, where the emulated
+# target is built.
+RUN_FAILED = "run error: "
+
+
+def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -> str | None:
+    """Why the design of a case that did not run is the reason it did not (TST-027): its file is missing, does not
+    load, has another version, does not build, or no case could run it (DES-058). None when the case or what it left
+    open is the reason."""
+    path = runner.designs_root / case.design.name / "design.yaml"
+    if not path.is_file():
+        return f"no design file {path}"
+    registry = runner.registry or default_registry()
+    try:
+        design = load_design(path, registry)
+    except DesignError as error:
+        return f"its design does not load: {error}"
+    if design.version != case.design.version:
+        return f"it is written against {case.design.name} {case.design.version}, the design is {design.version}"
+    said = case.error or ""
+    if case.end_reason == "run_error":
+        said = said.removeprefix(RUN_FAILED)
+    for failure in unbuilt:
+        if said.startswith(failure):
+            return "its design does not build: " + "; ".join(failure.removeprefix("build failed:").strip().splitlines())
+    if said.startswith(FIRMWARE_FAILURES):
+        return f"its design does not build: {said}"
+    if said.startswith(DESIGN_MISMATCHES):
+        return f"its design does not fit its firmware or chip: {said}"
+    problems = design_problems(design, registry)
+    if len(problems) > 0:
+        return f"no case can run its design: {problems[0]}"
+    return None
+
+
+def _next_baseline(run: SuiteRun, runner: Services, unbuilt: Sequence[str] = ()) -> tuple[Baseline | None, list[str]]:
     """The suite's summary as a baseline (`suite --write-baseline`, TST-027), or None and why it makes none. A suite
     that did not load or whose runs errored has said why already and adds no line, so it ends as without the flag: so
-    does one without a design of its own, or with a case file that did not load (it has no criterion to list)."""
+    does one without a design of its own, or with a case file that did not load (it has no criterion to list). Cases
+    that did not run because of their design make none either, a line per reason, so a good baseline is not replaced
+    by `not_run` entries; `unbuilt` holds the texts of the designs that did not build."""
     nominal = [case for case in run.score.cases if case.sweep is None and case.variation is None]
     if len(run.errors) > 0 and run.score.design.name == UNKNOWN_DESIGN.name:
         return None, []
     if any(case.error is not None and len(case.criteria) == 0 for case in nominal):
         return None, []
+    refusals: dict[str, list[str]] = {}
+    for case in nominal:
+        if case.ran:
+            continue
+        reason = _design_refusal(case, runner, unbuilt)
+        if reason is not None:
+            refusals.setdefault(reason, []).append(case.case_id)
+    if len(refusals) > 0:
+        return None, [
+            f"--write-baseline: nothing written: {', '.join(names)} did not run: {reason}"
+            for reason, names in refusals.items()
+        ]
     try:
         return suite_baseline(run.score), []
     except ValidationError as error:
@@ -677,8 +755,13 @@ class Facade:
             found[name] = RunEntry(run_id=name, archive=str(replay.archive), open=True)
         return RunList(runs=[found[key] for key in sorted(found)])
 
-    def validate(self, path: Path) -> ValidationResult:
-        """Every YAML file under a folder, or the one file (DES-036); a missing path is `not_found`."""
+    def validate(self, path: Path, design: Path | None = None) -> ValidationResult:
+        """Every YAML file under a folder, or the one file (DES-036), a design and a case's design for what a run would
+        refuse as well (DES-058); a missing path is `not_found`. `design` is the design file of the cases among them,
+        as `run_case` takes it, for one outside the designs folder; a case of another design is an error (FAC-010)."""
+        designs_root = self._services.designs_root
+        if design is not None:
+            designs_root = self._designs_root(design)
         files: list[Path] = []
         if path.is_dir():
             files.extend(sorted(path.rglob("*.yaml")))
@@ -687,8 +770,15 @@ class Facade:
         else:
             raise FacadeError("not_found", f"{path}: no such file or folder", "FAC-010", "path")
         results: list[FileValidation] = []
+        known = DesignLines()
         for file in files:
-            kind, errors = validate_file(file, self._services.designs_root, self._services.runner)
+            other: str | None = None
+            if design is not None:
+                other = other_design(file, design)
+            if other is not None:
+                results.append(FileValidation(path=str(file), kind="case", errors=[other]))
+                continue
+            kind, errors = validate_file(file, designs_root, self._services.runner, known=known)
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
         return ValidationResult(files=results)
 
@@ -732,7 +822,7 @@ class Facade:
                 previous = target.read_bytes()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(text.encode("utf-8"))
-            _, errors = validate_file(target, self._services.designs_root)
+            _, errors = validate_file(target, self._services.designs_root, preflight=False)
             if len(errors) > 0:
                 if previous is None:
                     target.unlink()
@@ -894,23 +984,27 @@ class Facade:
 
     # ----- runs --------------------------------------------------------
 
+    def _designs_root(self, design: Path) -> Path:
+        """`design` names `<designs>/<name>/design.yaml`; its folder's parent is the designs root."""
+        if design.name != "design.yaml" or not design.is_file():
+            raise FacadeError("not_found", f"{design}: not a <designs>/<name>/design.yaml file", "FAC-010", "design")
+        return design.resolve().parent.parent
+
     def _runner(self, design: Path | None) -> Services:
-        """`design` names `<designs>/<name>/design.yaml`; its folder's parent is the designs root of the run."""
+        """The run's services, with the designs root of `design` when one is given."""
         runner = self._services.runner
         if runner is None:
             raise FacadeError("not_found", "no simulation driver is wired into this build", "FAC-009")
         if design is None:
             return runner
-        if design.name != "design.yaml" or not design.is_file():
-            raise FacadeError("not_found", f"{design}: not a <designs>/<name>/design.yaml file", "FAC-010", "design")
-        return replace(runner, designs_root=design.resolve().parent.parent)
+        return replace(runner, designs_root=self._designs_root(design))
 
     def run_id_of(self, case: Path, design: Path | None = None, sets: Mapping[str, str] | None = None) -> str:
         """The run id a nominal run of the case gets, for subscribing before it starts: `<case id>-seed<seed>`, with
         `-<adapter>` on any adapter but the default, the case's own or `physics.adapter` in `sets` (TST-040)."""
         runner = self._runner(design)
         try:
-            loaded = load_test_case(case, runner.designs_root)
+            loaded = load_test_case(case, runner.designs_root, runner.registry)
         except CaseError as error:
             raise FacadeError("validation_failed", str(error), "TST-009", "case") from error
         adapter: str = loaded.physics.adapter
@@ -921,13 +1015,15 @@ class Facade:
             raise FacadeError("validation_failed", refusal, "TST-040", ADAPTER_SETTING)
         return run_id(loaded, None, None, adapter)
 
-    def _check_identity(self, case: Path, designs_root: Path, seed: int | None, mode: str | None) -> None:
+    def _check_identity(
+        self, case: Path, designs_root: Path, seed: int | None, mode: str | None, registry: Registry | None
+    ) -> None:
         """A requested seed or mode must be the case's own; a case that does not load is left to the runner, which
         scores it as not run with the reason (TST-023)."""
         if seed is None and mode is None:
             return
         try:
-            loaded = load_test_case(case, designs_root)
+            loaded = load_test_case(case, designs_root, registry)
         except (CaseError, OSError):
             return
         if seed is not None and seed != loaded.seed:
@@ -956,7 +1052,7 @@ class Facade:
         A run error is the summary's `error`, never an exception (FAC-014). With a listener and live wiring, rows
         stream as progress and decimated batches while the run goes (FAC-006, FAC-007)."""
         runner = _for_run(self._runner(design), [case])
-        self._check_identity(case, runner.designs_root, seed, mode)
+        self._check_identity(case, runner.designs_root, seed, mode, runner.registry)
         live = self._services.live
         if listener is not None and live is not None:
             runner = replace(runner, driver=live_factory(live, listener, subscriptions))
@@ -990,7 +1086,13 @@ class Facade:
             raise FacadeError("not_found", message, "SCO-012", "report")
         target = out_dir or self.runs_dir
         _check_runs_folder(target)
-        run = run_suite(suite, _for_run(self._runner(design), _suite_case_files(suite)), sets, target)
+        runner = _for_run(self._runner(design), _suite_case_files(suite))
+        unbuilt: list[str] = []
+        if baseline_path is not None:
+            builder = _NotedBuilder(runner.builder)
+            unbuilt = builder.failures
+            runner = replace(runner, builder=builder)
+        run = run_suite(suite, runner, sets, target)
         text = report_text(run.score)
         entries = _diff_entries(run.diff)
         diff_text: str | None = None
@@ -1015,7 +1117,7 @@ class Facade:
                 errors.append(f"--report: {report_path}: {_reason(error)}")
         written_baseline: str | None = None
         if baseline_path is not None:
-            baseline, refused = _next_baseline(run)
+            baseline, refused = _next_baseline(run, runner, unbuilt)
             errors += refused
             if baseline is not None:
                 try:

@@ -27,7 +27,7 @@ from mechsim.integrity.checks.bearing import (
     shares,
     static_loads,
 )
-from mechsim.integrity.checks.fastener import Fastener, FastenerGrade, FastenerParameters, rating
+from mechsim.integrity.checks.fastener import Fastener, FastenerParameters, rating
 from mechsim.integrity.config import parse_config
 from mechsim.integrity.inputs import JOINT_POSITIONS, REACTION_FORCE, REACTION_MOMENT, bearing_sets
 from mechsim.integrity.plugin import BearingPart, BearingSet, CheckResult, IntegrityError, JointLoads, RunInputs
@@ -797,10 +797,6 @@ def test_the_fastener_grade_table_covers_nine_classes_in_eight_sizes_and_refuses
 
 @pytest.mark.req("INT-010", "LIB-039")
 def test_a_graded_fastening_is_rated_at_its_proof_load_and_an_explicit_rating_wins() -> None:
-    grades = {"bolted": FastenerGrade(grade="8.8", size="M5"), "both": FastenerGrade(grade="8.8", size="M6")}
-    assert rating("bolted", "fastener", {}, grades) == 8230.0
-    assert rating("both", "mount", {"both": 5000.0}, grades) == 5000.0
-    assert rating("free", "mount", {}, grades) is None
     parameters = FastenerParameters.model_validate(
         {
             "ratings": {"both": "5 kN"},
@@ -808,6 +804,9 @@ def test_a_graded_fastening_is_rated_at_its_proof_load_and_an_explicit_rating_wi
         }
     )
     assert parameters.ratings == {"both": 5000.0, "bolted": 8230.0}
+    assert rating("bolted", "fastener", parameters.ratings) == 8230.0
+    assert rating("both", "mount", parameters.ratings) == 5000.0
+    assert rating("free", "mount", parameters.ratings) is None
 
 
 @pytest.mark.req("INT-010", "LIB-039")
