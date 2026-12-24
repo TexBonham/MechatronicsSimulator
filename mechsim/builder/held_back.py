@@ -74,7 +74,7 @@ def _shapes(design: Design, ordered: list[tuple[Body, Joint]], collector: Collec
 
 def _check_values(component: ComponentInstance, registry: Registry, collector: Collector) -> None:
     """The values of a transmission, whatever it is mounted on: the mounts are `preflight.py`'s to check, so it is put
-    to the builder on two joints that suit any."""
+    to the builder on a shaft and a driven joint made to suit any."""
     unset = {name for name, value in component.overrides.items() if open_name(value) is not None}
     if "self_locking" in unset:
         return

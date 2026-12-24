@@ -2,7 +2,8 @@
 
 `mechsim/builder/preflight.py` asks these of a design file and says what to add; `mechsim/testing/core_wiring.py` asks
 them of a build, for a caller that wires one by hand: a run has been refused by the first before it comes to the second.
-Nothing here needs the compiled core."""
+What a component's part must give is `not_given` of the library's registry, which asks it of a part when its catalog
+loads, and what a limit switch must be told is `BUILT_INS`' `required`. Nothing here needs the compiled core."""
 
 from __future__ import annotations
 

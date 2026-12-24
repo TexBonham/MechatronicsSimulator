@@ -41,6 +41,7 @@ from mechsim.testing.runner import (
     Prepared,
     RunnerError,
     Services,
+    design_as_run,
     emulated_problems,
     prepare,
     start_problems,
@@ -49,7 +50,6 @@ from mechsim.testing.runner import (
 from mechsim.testing.schema import (
     DESIGN_REFUSED,
     ROOT,
-    Case,
     CaseError,
     load_test_case,
     validate_suite_file,
@@ -217,9 +217,44 @@ REFUSED_AS_SAID = "is refused by a run, as said of the file itself"
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
+# A line that no value of the design alone gives, and every case of it does.
+LEFT_BY_CASES = "as every case here leaves it: "
+
+
+def _cases_agree(entries: Sequence[Entry]) -> list[Entry]:
+    """The entries, a line that each of two or more cases of a design has of it told of the design's file, where that
+    file has an entry of its own."""
+    shared: dict[Path, list[str]] = {}
+    for path, kind, errors in entries:
+        name = path.absolute().parent.name
+        if kind != "design" or not any(f": design '{name}': " in line for _, _, lines in entries for line in lines):
+            continue
+        said = [
+            [line.removeprefix(f"{case}: design '{name}': ") for line in lines if f"{case}: design '{name}': " in line]
+            for case, case_kind, lines in entries
+            if case_kind == "case" and _design_named(case) == name
+        ]
+        if len(said) > 1:
+            own = {line.removeprefix(f"{path}: ") for line in errors}
+            shared[path] = [line for line in said[0] if line not in own and all(line in other for other in said)]
+    return [
+        (path, kind, [*errors, *(f"{path}: {LEFT_BY_CASES}{line}" for line in shared.get(path, []))])
+        for path, kind, errors in entries
+    ]
+
+
+def _design_named(case: Path) -> str | None:
+    """The design a case file names; None for one that does not say."""
+    try:
+        return str(yaml_loader().load(case.read_text(encoding="utf-8"))["design"]["name"])
+    except Exception:
+        return None
+
+
 def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
     """The entries, a case's error that its design does not load, or that a run refuses it, cut to one that names the
     design's file, when that file's own entry has it (FAC-010, DES-058)."""
+    entries = _cases_agree(entries)
     refused = {
         path.parent.resolve() / path.name: (path, kind, errors)
         for path, kind, errors in entries
@@ -294,7 +329,8 @@ def _design_with(name: str, said: str, refused: Mapping[Path, Entry]) -> Path | 
         def plain(line: str, spelled: re.Pattern[str] = spelled, place: Path = place) -> str:
             return spelled.sub(lambda _: str(place), line)
 
-        if plain(said) in {plain(line.removeprefix(f"{shown}: ")) for line in lines}:
+        own = [line.removeprefix(f"{shown}: ").removeprefix(LEFT_BY_CASES) for line in lines]
+        if plain(said) in {plain(line) for line in own}:
             found.append(shown)
     if len(found) == 1:
         return found[0]
@@ -388,7 +424,8 @@ def _case_errors(
         design = load_design(designs_root / written.design.name / DESIGN_FILE, registry)
         told = start_problems(written, design)
     errors = [f"{path}: {line}" for line in told]
-    lines = _run_problems(written, design, registry, known)
+    as_run = design_as_run(written, design)
+    lines = known.of(as_run, ("problems",), lambda: design_problems(as_run, design_registry(design, registry)))
     if len(lines) > 0:
         return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
     if prepared is not None and runner is not None and len(told) == 0:
@@ -399,18 +436,6 @@ def _case_errors(
             return [*errors, f"{path}: design '{design.name}' does not build: {one_line(error)}"]
         errors.extend(f"{path}: {line}" for line in refused)
     return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
-
-
-def _run_problems(case: Case, design: Design, registry: Registry, known: DesignLines) -> list[str]:
-    """What a run of the case refuses of its design, as the run asks it (`core_driver.run_problems`)."""
-    if case.rates is None or not isinstance(case.rates.control_rate, float):
-        return known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
-    rate = case.rates.control_rate
-    return known.of(
-        design,
-        ("problems", repr(rate)),
-        lambda: design_problems(design, design_registry(design, registry), control_rate=rate),
-    )
 
 
 def _with_design_option(path: Path, errors: list[str]) -> list[str]:

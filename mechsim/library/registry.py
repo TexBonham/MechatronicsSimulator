@@ -353,6 +353,11 @@ def built_in_problem(kind: TypeForm, unread: Collection[str] = ()) -> str | None
     return "; ".join([opening, *problems])
 
 
+def not_given(values: Mapping[str, float | bool], *names: str) -> list[str]:
+    """Those of `names`, which what a type is built on needs, that a part's values at its tier do not have."""
+    return [name for name in names if name not in values]
+
+
 def tier_problem(kind: ComponentType, part: CatalogPart) -> str | None:
     """The values a part's built-in or transmission form needs that the part does not give, being above its tier
     (LIB-006, LIB-008)."""
@@ -360,7 +365,7 @@ def tier_problem(kind: ComponentType, part: CatalogPart) -> str | None:
     if found_on is None:
         return None
     base, built_in = found_on
-    missing = [name for name in built_in.needs if name not in part.values]
+    missing = not_given(part.values, *built_in.needs)
     if len(missing) == 0:
         return None
     named = ", ".join(f"{name!r} (tier {kind.parameter_tier(name)!r})" for name in missing)

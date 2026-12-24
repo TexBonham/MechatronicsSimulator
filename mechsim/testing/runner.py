@@ -525,18 +525,24 @@ def _si(value: Any, what: str) -> float:
     raise RunnerError(f"{what}: unresolved {value}")
 
 
+def design_as_run(case: Case, design: Design) -> Design:
+    """The design a run of the case takes: with the controller's rate the case sets in place of the design's."""
+    if design.firmware is None or case.rates is None or case.rates.control_rate is None:
+        return design
+    firmware = design.firmware.model_copy(update={"tick_rate": case.rates.control_rate})
+    return design.model_copy(update={"firmware": firmware})
+
+
 def run_rates(case: Case, design: Design) -> tuple[Fraction, Fraction | None, Fraction]:
     """Physics, control (None without one) and base rate: from the case, else the design (firmware tick) and the 1 ms
     default step."""
     step = DEFAULT_PHYSICS_STEP
     control: Fraction | None = None
-    if design.firmware is not None:
-        control = rate_fraction(_seconds(design.firmware.tick_rate, "firmware.tick_rate"))
-    if case.rates is not None:
-        if case.rates.physics_step is not None:
-            step = _seconds(case.rates.physics_step, "rates.physics_step")
-        if case.rates.control_rate is not None:
-            control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
+    firmware = design_as_run(case, design).firmware
+    if firmware is not None:
+        control = rate_fraction(_seconds(firmware.tick_rate, "the controller's rate"))
+    if case.rates is not None and case.rates.physics_step is not None:
+        step = _seconds(case.rates.physics_step, "rates.physics_step")
     physics = 1 / seconds_fraction(step)
     if control is None:
         return physics, None, physics
@@ -773,7 +779,7 @@ class Services:
     """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, the
     integrity check that attaches the per-member table to each run (brief I1; none until it lands), the design rules,
     what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039), and why
-    the driver runs no case of a design, given with its open values closed and the case (DES-058)."""
+    the driver runs no case of a design, given as the case runs it (`design_as_run`, DES-058)."""
 
     driver: DriverFactory
     builder: Builder
@@ -783,7 +789,7 @@ class Services:
     integrity: IntegrityCheck | None = None
     rules: Callable[[Any, Path], RulesReport | None] | None = None
     emulated: Callable[[Any, Sequence[ScheduledFault]], list[str]] | None = None
-    problems: Callable[[Design, Case], list[str]] | None = None
+    problems: Callable[[Design], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -916,15 +922,8 @@ def run_case(
     if variant.seed is not None:
         case = case.model_copy(update={"seed": variant.seed})
     rules: RulesReport | None = None
-    problems: list[str] = []
-    if services.problems is not None:
-        problems = services.problems(prepared.design, case)
     try:
-        # Asked although the design is refused: `suite --write-baseline` tells a design that does not build from one a
-        # driver cannot run by which of the two refuses it (TST-027). The builder's refusal has the same lines.
-        build = services.builder(prepared.design, case.physics.adapter)
-        if len(problems) > 0:
-            raise RunnerError("\n".join(problems))
+        build = _built(services, design_as_run(case, prepared.design), case.physics.adapter)
         rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)
@@ -1023,6 +1022,29 @@ def run_case(
         remarks,
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def _built(services: Services, design: Design, adapter: str) -> BuildResult:
+    """The model of the design, or everything it is refused for (DES-058), before any firmware is built. The builder is
+    asked although the check has refused the design, and its words come first: `suite --write-baseline` tells a design
+    that does not build from one a driver cannot run by which of the two refuses it (TST-027)."""
+    problems: list[str] = []
+    if services.problems is not None:
+        try:
+            problems = services.problems(design)
+        except RunnerError:
+            raise
+        except Exception as error:
+            raise RunnerError(f"the check of the design failed: {type(error).__name__}: {error}") from error
+    try:
+        build = services.builder(design, adapter)
+    except RunnerError as error:
+        said = str(error).splitlines()
+        rest = [line for line in problems if not set(line.splitlines()) <= set(said)]
+        raise RunnerError("\n".join([str(error), *rest])) from error
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
+    return build
 
 
 def _design_folder(design: Design, report: RunReport) -> tuple[tuple[str, bytes], ...]:

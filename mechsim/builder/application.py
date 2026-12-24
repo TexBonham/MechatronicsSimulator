@@ -155,6 +155,11 @@ def _path_problems(where: str, folder: Path, base: Path) -> list[str]:
         name = path.relative_to(folder).as_posix()
         target = Path(os.path.realpath(path))
         unusable = _unusable(name)
+        if path.is_symlink() and not path.exists():
+            problems.append(
+                f"{where}: '{name}' is a link to nothing, {target}: remove it, or put the file itself there"
+            )
+            continue
         if unusable != "":
             problems.append(f"{where}: the build cannot take {unusable} in a file name: rename '{name}'")
         if not target.is_relative_to(root):

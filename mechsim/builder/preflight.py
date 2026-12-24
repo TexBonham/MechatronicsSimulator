@@ -33,13 +33,13 @@ from mechsim.builder.run_rules import (
     turns_several,
     whole_hertz,
 )
-from mechsim.builder.wiring import build_wiring
-from mechsim.design.chip import shipped_chips
+from mechsim.builder.wiring import _rail
 from mechsim.design.schema import (
     ComponentInstance,
     Design,
     DesignError,
     OpenValue,
+    Rail,
     design_materials,
     open_name,
 )
@@ -234,21 +234,20 @@ def design_problems(
     root: Path | None = None,
     *,
     failures: Sequence[str] | None = None,
-    control_rate: float | None = None,
     builds: bool = False,
 ) -> list[str]:
     """Every reason, at once, for which a run of `design` as written is refused whatever the case (DES-058); empty for
     a design that starts. `registry` is the run's catalog; `root` is the folder `firmware.path` is relative to, the
-    repository's by default, as the run reads it. `control_rate` is what a case sets in place of `firmware.tick_rate`.
-    With `builds` the caller builds the firmware next: whether the tree has the design's application is then the
-    build's to say, which reads the tree's CMake files and does not only look for the name.
+    repository's by default, as the run reads it. With `builds` the caller builds the firmware next: whether the tree
+    has the design's application is then the build's to say, which reads the tree's CMake files and does not only look
+    for the name.
 
     A design whose bodies are flexible is built with rigid members here: solving a member needs the compiled core, so a
     member that cannot be solved is found by the run alone (BLD-019). `failures` are the builder's when the caller has
     built the design itself."""
     found = _Found()
     view = _View(design, registry)
-    _check_firmware(view, found, root or ROOT, control_rate, builds)
+    _check_firmware(view, found, root or ROOT, builds)
     _check_models(view, found)
     _check_rails(view, found)
     _check_transmissions(view, found)
@@ -270,7 +269,7 @@ def app_target(design: Design) -> str:
     return f"mechsim_fw_{design.name}"
 
 
-def _check_firmware(view: _View, found: _Found, root: Path, control_rate: float | None, builds: bool) -> None:
+def _check_firmware(view: _View, found: _Found, root: Path, builds: bool) -> None:
     firmware = view.design.firmware
     if firmware is None:
         electrical = [name for name in view.components if view.category(name) in SIGNAL_CATEGORIES]
@@ -283,7 +282,7 @@ def _check_firmware(view: _View, found: _Found, root: Path, control_rate: float 
             )
         return
     rate = firmware.tick_rate
-    if control_rate is None and isinstance(rate, float) and not whole_hertz(rate):
+    if isinstance(rate, float) and not whole_hertz(rate):
         found.add(f"firmware.tick_rate: {rate!r} Hz is not a whole number of hertz: give one, such as '1 kHz'")
     if len(firmware.state_codes) == 0:
         found.add(
@@ -375,6 +374,58 @@ def _inlet(view: _View, name: str) -> str:
     return name
 
 
+def _supplies(view: _View, rail: Rail) -> tuple[list[str], str | None]:
+    """The supplies the rail may have, and the one to go by among them: its own, or an open value's default."""
+    if isinstance(rail.supply, str):
+        return [rail.supply], rail.supply
+    defaults = {item.name: item.default for item in view.design.open_parameters}
+    supplies = [name for name in view.components if view.category(name) == "power"]
+    default = defaults.get(rail.supply.name)
+    if isinstance(default, str) and default in supplies:
+        return supplies, default
+    return supplies, None
+
+
+def _check_supplied(view: _View, found: _Found, rail: Rail, index: int, supply: str) -> tuple[str, ...]:
+    """What the wires and the rail's `gated_by` and `consumers` disagree on when `supply` feeds it; whom it feeds."""
+    given = rail.model_copy(update={"supply": supply})
+    wired, _ = _rail(given, index, view.design, view.registry, Collector())
+    if wired.derived is None:
+        return ()
+    label = f"rail '{rail.name}'"
+    chain = list(wired.gates)
+    if _gated_otherwise(rail, chain):
+        gates = _listed([str(gate) for gate in rail.gated_by])
+        found.add(
+            f"{label}: its wires pass through {_listed(chain)}, its 'gated_by' says {gates}: write "
+            f"'gated_by: [{', '.join(chain)}]', or wire the power through the gates in the order it names",
+            f"{label}: the wiring gates it",
+        )
+    source = _outlet(view, [supply, *chain][-1])
+    for name in rail.consumers:
+        if name not in wired.derived:
+            found.add(
+                f"{view.label(name)}: {label} lists it as a consumer and no wire brings it that power: wire "
+                f"'{source}' to '{_inlet(view, name)}' under 'wiring'",
+                f"{label}: declared consumers",
+            )
+    for name in wired.derived:
+        if name not in rail.consumers:
+            found.add(
+                f"{view.label(name)}: wired to {label} but not listed there: add '{name}' to that rail's "
+                "'consumers' under 'power.rails'",
+                f"{label}: declared consumers",
+            )
+    return tuple(wired.derived)
+
+
+def _gated_otherwise(rail: Rail, chain: Sequence[str]) -> bool:
+    """Whether the wires pass through other gates than the rail says; an open one may be any, but takes one place."""
+    if len(rail.gated_by) != len(chain):
+        return True
+    return any(isinstance(gate, str) and gate != at for gate, at in zip(rail.gated_by, chain, strict=True))
+
+
 def _check_rails(view: _View, found: _Found) -> None:
     """The controller's rail, each rail's declared gates and consumers against the wires (BLD-007), and one rail for
     each instance that needs power to run."""
@@ -392,37 +443,19 @@ def _check_rails(view: _View, found: _Found) -> None:
             )
         return
     reached: set[str] = set()
-    table, _ = build_wiring(design, view.registry, shipped_chips(), Collector())
-    for rail, wired in zip(design.power.rails, table.rails, strict=True):
-        if wired.derived is None or not isinstance(rail.supply, str):
-            continue
-        label = f"rail '{rail.name}'"
-        gates = [str(gate) for gate in rail.gated_by]
-        chain = list(wired.gates)
-        # An open gate may be any, but takes one place of the chain.
-        told = [at for gate, at in zip(rail.gated_by, chain, strict=False) if isinstance(gate, str) and gate != at]
-        if len(gates) != len(chain) or len(told) > 0:
-            found.add(
-                f"{label}: its wires pass through {_listed(chain)}, its 'gated_by' says {_listed(gates)}: write "
-                f"'gated_by: [{', '.join(chain)}]', or wire the power through the gates in the order it names",
-                f"{label}: the wiring gates it",
-            )
-        source = _outlet(view, [rail.supply, *chain][-1])
-        reached.update(wired.derived)
-        for name in rail.consumers:
-            if name not in wired.derived:
-                found.add(
-                    f"{view.label(name)}: {label} lists it as a consumer and no wire brings it that power: wire "
-                    f"'{source}' to '{_inlet(view, name)}' under 'wiring'",
-                    f"{label}: declared consumers",
-                )
-        for name in wired.derived:
-            if name not in rail.consumers:
-                found.add(
-                    f"{view.label(name)}: wired to {label} but not listed there: add '{name}' to that rail's "
-                    "'consumers' under 'power.rails'",
-                    f"{label}: declared consumers",
-                )
+    for index, rail in enumerate(design.power.rails):
+        supplies, stands = _supplies(view, rail)
+        tried: list[tuple[tuple[bool, bool, int], _Found, tuple[str, ...]]] = []
+        for supply in supplies:
+            said = _Found()
+            fed = _check_supplied(view, said, rail, index, supply)
+            tried.append(((len(said.lines) > 0, supply != stands, len(said.lines)), said, fed))
+        # An open supply that some instance makes right is no problem. When none does the rail is wrong whichever it
+        # comes to be, and is told as the default leaves it, else as the supply with the least to mend does.
+        for _, said, fed in sorted(tried, key=lambda item: item[0])[:1]:
+            found.lines.extend(said.lines)
+            found.restated.extend(said.restated)
+            reached.update(fed)
     for name in powered:
         pin = _power_pin(view, name)
         named = [rail.name for rail in design.power.rails if name in rail.consumers]

@@ -3,7 +3,8 @@
 `firmware/cmake/include_check.cmake` is the rule: the firmware's build enforces it. This is the same reading of the same
 bytes, step for step and in the same words, so that `mechsim validate` and the run tell a foreign include before a build
 does; its comments there say why each step is taken. `tests/unit/test_include_rule.py` holds the two equal on one
-corpus: a change to either is made to both.
+corpus: a change to either is made to both. One line is refused here alone: past `DEEPEST` the script's regular
+expressions run out of stack, and CMake ends without a word.
 
 Text is read as Latin-1, one character a byte, as CMake reads it."""
 
@@ -28,10 +29,18 @@ FREESTANDING = (
     "stdnoreturn.h",
 )
 ALLOWED = f"application code includes '{BOARD_HEADER}', {', '.join(FREESTANDING)} and files of its own folder (FW-006)"
+# Escapes in one literal, or runs of `*` in one comment, on one line. The script reads this many on a stack of 8 MB and
+# dies between 20,000 and 30,000. The line's length alone is no bound: a table of numbers is read at any.
+DEEPEST = 20_000
+# What a reader takes for source; the rule reads every file.
+SOURCES = (".c", ".h")
+ELSEWHERE = "every file of the folder is read, whatever its suffix: put this one elsewhere, or, if a source includes it"
 READABLE = "the check of the includes reads no such text, behind which a compiler may find one: write it out (FW-006)"
 
 # CMake strips and matches these alone; Python's `strip` and `\s` take more.
 _SPACE = " \t\n\v\f\r"
+BREAK = "break the line, which the build's own check of the includes cannot read (FW-006)"
+
 _CONTROL = re.compile(rb"[\x00-\x05]")
 _LONE_RETURN = re.compile(rb"\r(?!\n)")
 _TRIGRAPH_SPLICE = re.compile(rb"\?\?/[ \t\v\f]*\r?\n")
@@ -67,13 +76,20 @@ def include_problems(folder: Path, files: Iterable[tuple[str, bytes]], board_hea
         source = path.as_posix()
         if path.name == BOARD_HEADER:
             found.append((f"{source}: shadows board_interface/{BOARD_HEADER}", "give the file another name"))
+        other = path.suffix.lower() not in SOURCES
         reason = _unreadable(data)
         if reason is not None:
-            found.append((f"{source}: {reason}", READABLE))
+            found.append((f"{source}: {reason}", _advice(READABLE, other)))
             continue
         for place, said, advice in _refused(data, path.parent, root, board):
-            found.append((f"{source}{place}: {_shown(said)}", advice))
+            found.append((f"{source}{place}: {_shown(said)}", _advice(advice, other)))
     return found
+
+
+def _advice(advice: str, other: bool) -> str:
+    if other:
+        return f"{ELSEWHERE}: {advice}"
+    return advice
 
 
 def _shown(text: str) -> str:
@@ -135,6 +151,8 @@ def _refused(data: bytes, folder: Path, root: str, board: str) -> Iterator[tuple
                 directive += " "
             elif part.startswith("/*"):
                 directive += " "
+                if part.count("*") > DEEPEST and len(re.findall(r"\*+", part)) > DEEPEST:
+                    yield f":{number}", f"a comment with more than {DEEPEST} '*' on one line", BREAK
                 in_comment = not part.endswith("*/") or len(part) < 4
             else:
                 directive += part
@@ -154,6 +172,9 @@ def _hides(part: str, directive: str) -> bool:
 
 def _refused_line(said: str, number: int, folder: Path, root: str, board: str) -> Iterator[tuple[str, str, str]]:
     line = said.strip(_SPACE)
+    if any(literal.count("\\") > DEEPEST and _escapes(literal) > DEEPEST for literal in _LITERAL.findall(said)):
+        yield f":{number}", f"a literal with more than {DEEPEST} escapes on one line", BREAK
+        return
     if "_Pragma" in line or "system_header" in line:
         code = _LITERAL.sub('""', said)
         operator = "_Pragma" in code
@@ -182,6 +203,10 @@ def _refused_line(said: str, number: int, folder: Path, root: str, board: str) -
         yield f":{number}", f"rejected include <{system}>", ALLOWED
     elif not _own_file(own, folder, root):
         yield f":{number}", f'rejected include "{own}"', ALLOWED
+
+
+def _escapes(literal: str) -> int:
+    return len(re.findall(r"\\.", literal, re.DOTALL))
 
 
 def _own_file(header: str, folder: Path, root: str) -> bool:

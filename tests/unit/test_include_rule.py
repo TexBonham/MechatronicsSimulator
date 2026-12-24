@@ -10,11 +10,12 @@ import random
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from mechsim.builder.application import BOARD_HEADER, application_sources
-from mechsim.builder.include_rule import include_problems
+from mechsim.builder.include_rule import DEEPEST, include_problems
 from tests.invariant.test_firmware_boundary import FOREIGN, HIDDEN, LOCAL, LOOKALIKES, SILENCED, UNREAD
 from tests.unit.firmware_support import FIRMWARE
 
@@ -119,6 +120,11 @@ EDGES: dict[str, tuple[str | bytes, bool]] = {
     "a pragma of the name alone": ("#pragma system_header_of_mine", True),
     "the name in an identifier": ("int system_header;", False),
     "an operator over a line": ('_Pragma\n("once")', True),
+    # Long lines: what the script's stack holds, and what costs it none.
+    "as many escapes as a literal may have": ('char a[] = "' + "\\a" * DEEPEST + '"; /* x */', False),
+    "as many escapes in a character": ("int a = '" + "\\a" * DEEPEST + "'; // x", False),
+    "as many stars as a comment may have": ("/*" + "* " * (DEEPEST - 1) + "*/\n#include <stdio.h>", True),
+    "a table on one line": ("int a[] = {" + "1, " * 100_000 + "}; // x\n#include <stdio.h>", True),
     "a trigraph of no harm": ("int a??(1??);", False),
     "a trigraph in a line comment": ("// ??=include <stdio.h>", False),
     "the trigraph of a splice, blanks behind it": ("// text ??/  \n#include <stdio.h>", True),
@@ -235,6 +241,46 @@ def test_the_two_statements_of_the_rule_say_the_same_of_every_file(
     assert set(modules) == set(scripts)
     drawn = [lines for name, lines in scripts.items() if name.startswith("drawn")]
     assert min(sum(len(lines) == 0 for lines in drawn), sum(len(lines) > 0 for lines in drawn)) >= 50
+
+
+@pytest.mark.req("FW-006", "DES-058")
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        ('char a[] = "' + "\\a" * (DEEPEST + 1) + '";', f"a literal with more than {DEEPEST} escapes on one line"),
+        ("/*" + "* " * DEEPEST + "*/", f"a comment with more than {DEEPEST} '*' on one line"),
+        ("/*" + "* " * (DEEPEST + 1), f"a comment with more than {DEEPEST} '*' on one line"),
+    ],
+    ids=["escapes", "stars", "stars, the comment left open"],
+)
+def test_a_line_the_script_dies_on_is_refused_with_its_place(tmp_path: Path, line: str, said: str) -> None:
+    """Not put to the script: whether it ends without a word there is the stack's size."""
+    text = f"int b;\n{line}\n*/\n".encode()
+    ((first, advice), *_) = include_problems(tmp_path, [("main.c", text)], BOARD_HEADER)
+    assert first == f"{(tmp_path / 'main.c').as_posix()}:2: {said}"
+    assert advice.startswith("break the line, ")
+
+
+@pytest.mark.req("FW-006", "DES-058")
+def test_a_file_that_is_no_source_is_told_to_go_elsewhere(tmp_path: Path) -> None:
+    """The rule reads every file of the folder, and the advice for a source fits none of these."""
+    files = {
+        ".DS_Store": b"\0\0\0\1Bud1",
+        "lift.o": b"\x7fELF\2\1\1\0",
+        "README.md": b"#include <math.h> is refused\n",
+        "table.inc": b"#include <math.h>\n",
+        "main.c": b"#include <math.h>\n",
+        "a.h": b"\0",
+        "B.H": b"#include <math.h>\n",
+    }
+    told = include_problems(tmp_path, files.items(), BOARD_HEADER)
+    assert len(told) == len(files)
+    elsewhere = (
+        "every file of the folder is read, whatever its suffix: put this one elsewhere, or, if a source includes it"
+    )
+    for name, (line, advice) in zip(files, told, strict=True):
+        assert line.startswith(f"{(tmp_path / name).as_posix()}:")
+        assert advice.startswith(f"{elsewhere}: ") is (name in (".DS_Store", "lift.o", "README.md", "table.inc")), name
 
 
 @pytest.mark.req("FW-006")

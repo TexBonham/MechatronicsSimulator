@@ -107,6 +107,7 @@ from mechsim.library.registry import (
     WATCHDOG,
     Registry,
     built_in_of,
+    not_given,
 )
 from mechsim.library.schema import (
     CatalogPart,
@@ -436,7 +437,7 @@ def axial_inertia(body: Body) -> float:
 
 # ===== Component parameters =================================================
 def _value(instance: InstanceWiring, name: str) -> float | bool:
-    if name not in instance.parameters:
+    if len(not_given(instance.parameters, name)) > 0:
         raise WiringError(
             f"instance '{instance.name}': part '{instance.part}' of type '{instance.type}' gives no '{name}' at its "
             "tier"
@@ -697,13 +698,16 @@ def component_parameters(
         place = places[senses.joint]
         params: dict[str, Any] = {**values, "coordinate": _coordinate(place, instance.name)}
         if built_in == LIMIT_SWITCH:
-            if senses.position is None or senses.actuate_above is None:
-                raise WiringError(f"limit switch '{instance.name}': needs position and actuate_above (DES-043)")
+            # What the design's schema asks under `senses`, by the type's declaration held to the same table (LIB-008).
+            needed = {name: getattr(senses, name) for name in BUILT_INS[built_in].required}
+            missing = [name for name, value in needed.items() if value is None]
+            if len(missing) > 0:
+                raise WiringError(f"limit switch '{instance.name}': needs {' and '.join(missing)} (DES-043)")
             offset = 0.0
             if place.offset is not None:
                 offset = place.offset
-            params["position"] = senses.position + offset
-            params["actuate_above"] = senses.actuate_above
+            params["position"] = needed["position"] + offset
+            params["actuate_above"] = needed["actuate_above"]
         else:
             params["reversed"] = senses.reversed
             if "resolution" in instance.length_parameters:

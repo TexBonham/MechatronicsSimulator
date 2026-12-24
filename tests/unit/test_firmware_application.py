@@ -577,6 +577,18 @@ def test_a_foreign_include_is_told_by_validate_and_by_the_run_before_anything_is
     assert list(builds.glob("*.done")) == []
 
 
+@pytest.mark.req("DES-058", "DES-059")
+@pytest.mark.parametrize("target", ["nothing.h", "/no/such/place/far.h", "gone.h"], ids=["beside", "outside", "itself"])
+def test_a_link_to_nothing_is_told_by_its_path(tmp_path: Path, target: str) -> None:
+    """The build lists it and stops at reading it."""
+    path = lever(tmp_path)
+    _link(path.parent / "firmware" / "gone.h", Path(target))
+    (line,) = problems(path)
+    assert line.startswith("firmware.application: 'firmware': 'gone.h' is a link to nothing, ")
+    assert line.endswith(": remove it, or put the file itself there")
+    assert refusal(path) == line
+
+
 @pytest.mark.req("FW-006", "DES-058")
 def test_the_include_rule_is_asked_of_the_shipped_tree_alone(tmp_path: Path) -> None:
     """Whether another firmware tree holds a design's folder to the rule is not known."""

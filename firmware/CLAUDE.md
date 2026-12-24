@@ -137,7 +137,9 @@ Firmware owns `step_count[]`.
 
 Both: `-std=c11`, no extensions, `MECHSIM_FW_WARNINGS` from `cmake/FirmwareWarnings.cmake` (FW-008).
 
-Include rule (FW-005, FW-006): `cmake/include_check.cmake`, at configure and as target `firmware_include_check`; for a
+Include rule (FW-005, FW-006): `cmake/include_check.cmake`, at configure and as target `firmware_include_check`; the same
+rule in Python for `mechsim validate` and a run is `mechsim/builder/include_rule.py`, and a change to either is made to
+both (`tests/unit/test_include_rule.py` compares them); for a
 design's own folder with that folder in the place of `app/`. Allowed:
 `mechsim_board.h` resolving to `board_interface/` (a same-named file under `app/` fails), the C11 freestanding headers,
 or a quoted header inside `app/` without `..`. Every file under `app/` is read, whatever its

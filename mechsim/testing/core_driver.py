@@ -1386,23 +1386,25 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
     if refusal is not None:
         raise DriverError(refusal)
     try:
-        return build(design, design_registry(design, registry), design_materials(design))
-    except BuildError as error:
-        lines = design_problems(
-            design, design_registry(design, registry), core_wiring.ROOT, failures=error.failures, builds=True
-        )
-        raise DriverError("\n".join(lines)) from error
-    except (DesignError, MaterialError) as error:
+        known = design_registry(design, registry)
+    except DesignError as error:
+        # Without its catalog nothing more of the design can be asked.
         raise DriverError(str(error)) from error
+    try:
+        return build(design, known, design_materials(design))
+    except BuildError as error:
+        cause: Exception = error
+        failures = error.failures
+    except (DesignError, MaterialError) as error:
+        cause = error
+        failures = [str(error)]
+    lines = design_problems(design, known, core_wiring.ROOT, failures=failures, builds=True)
+    raise DriverError("\n".join(lines)) from cause
 
 
-def run_problems(design: Design, case: Case, registry: Registry | None = None) -> list[str]:
-    """What `mechsim validate` says no run of the design starts with (DES-058), asked of the design as the case leaves
-    it, before it is built."""
-    rate: float | None = None
-    if case.rates is not None and isinstance(case.rates.control_rate, float):
-        rate = case.rates.control_rate
-    return design_problems(design, design_registry(design, registry), core_wiring.ROOT, control_rate=rate, builds=True)
+def run_problems(design: Design, registry: Registry | None = None) -> list[str]:
+    """What `mechsim validate` says no run of the design starts with (DES-058)."""
+    return design_problems(design, design_registry(design, registry), core_wiring.ROOT, builds=True)
 
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
