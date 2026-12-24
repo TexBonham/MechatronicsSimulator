@@ -10,4 +10,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M9-R2: a criterion on a rated load, the impact check's rise time | module-writer | 391K | 64 calls; f77f273 |
 | 2026-12-24 | Invariant audit of M9-R2 | invariant-auditor (Sonnet) | 76K | no major finding, four texts |
 | 2026-12-24 | Stage review of M9-R2 | Fable (general-purpose) | 196K | accept with fixes; G12's new impact flag, which the writer had missed |
-| 2026-12-24 | M9-V2: one set of rules for validate and the run | module-writer | see its notice | 88 calls; 36b624c |
+| 2026-12-24 | M9-V2: one set of rules for validate and the run | module-writer | 499K | 76 calls; 36b624c, twice a median writer |
