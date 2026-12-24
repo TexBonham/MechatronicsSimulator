@@ -14,7 +14,7 @@
 | 4 | `validate` restates rules the run also holds, in a module of its own, and tests keep the two equal | (a) one module both use, a small brief of the next milestone; (b) leave | (a) |
 | 5 | Mistakes that validate and run without a word: one motor coil wired, two coils crossed, a step signal on a plain digital output, an encoder without power, an IMU on no bus, no ground wires | (a) `validate` warns and does not refuse; (b) refuses; (c) leave, as the guide says | open: P1 |
 | 6 | A wrong rope part passes `validate` while another value of the design is still open; every run refuses it | (a) with 4; (b) leave | (a) |
-| 7 | What an archive of a user's design does not hold: `integrity.yaml`, STEP files and hulls; and `design_hash` does not cover the parts files | open: C1 | open |
+| 7 | Two runs of one design file with different parts files have one `design_hash`, so a suite's report and its baseline call them the same design (the archives differ). The firmware folder and `integrity.yaml` behave alike. An archive also lacks `integrity.yaml`, a materials override, STEP files and hulls | (a) next milestone, one small brief: a second digest over everything beside the design, in the report and the baseline, and those files in the archive; (b) leave, as REC-030 states | (a) |
 
 ## Confirm: contracts
 
