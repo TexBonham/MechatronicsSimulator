@@ -57,6 +57,7 @@ from mechsim.integrity.service import IntegrityService
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel, Rope
+from mechsim.record.archive import RunArchive
 from mechsim.record.reader import Kinematics
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder
 from mechsim.testing.runner import Services, run_case
@@ -381,7 +382,8 @@ def test_a_shipped_tool_is_judged_against_its_parts_capacity(tmp_path: Path, kin
         assert run.row.margin is not None
         assert run.row.margin.typ == pytest.approx(capacity / load, rel=INT_039, abs=0.0)
         assert run.row.flags == flags
-        assert len(run.notes) == len(flags)
+        (line,) = run.notes
+        assert ("FLAGGED" in line, "within the capacity of 5 kg" in line) == (len(flags) == 1, len(flags) == 0)
         labels = dict(run.row.labels)
         assert labels == {"part": part, "severity": "fail", "capacity": "placeholder value of the part"}
 
@@ -450,7 +452,9 @@ def test_a_released_payload_of_exactly_the_capacity_is_not_flagged_and_one_a_per
     assert early > INT_039
     assert even.row.value == pytest.approx(5.0, rel=INT_039, abs=0.0)
     assert even.row.flags == ()
-    assert even.notes == []
+    (line,) = even.notes
+    assert "at most 5 kg, at " in line
+    assert "within the capacity of 5 kg" in line
     assert dict(even.row.labels)["weld"] == "the first 12.6 ms of each hold not counted, a real peak in them not seen"
     assert over.row.value == pytest.approx(5.05, rel=INT_039, abs=0.0)
     assert over.row.flags == (FLAG,)
@@ -541,6 +545,24 @@ def test_a_flagged_tool_is_a_report_line_and_a_row_and_leaves_the_case_as_every_
         (row,) = written["rows"]
         assert row["labels"] == {"part": "hook_5kg_generic", "severity": severity}
         assert row["flags"] == [FLAG]
+
+
+@pytest.mark.req("INT-039")
+def test_a_tool_within_its_rating_is_a_report_line_that_neither_the_archive_nor_the_integrity_file_holds(
+    tmp_path: Path,
+) -> None:
+    run = Rated(tmp_path, tooled("hook", "hook_5kg_generic", {"capacity": "4.5 kg"}), 4.0)
+    (line,) = run.notes
+    head, _, rest = line.partition(", at ")
+    assert head == "rated load of 'tool' (INT-039): at most 4 kg"
+    assert rest.endswith(" s, within the capacity of 4.5 kg (part hook_5kg_generic)")
+    assert not any("INT-039" in note for note in run.written["notes"])
+    (archive,) = (tmp_path / "runs").glob("*.h5")
+    assert b"within the capacity" not in archive.read_bytes()
+    with RunArchive(archive) as opened:
+        assert "INT-039" not in opened.extra.get("notes", "")
+    (written,) = [item for item in run.written["checks"] if item["check"] == "rating"]
+    assert [row["flags"] for row in written["rows"]] == [[]]
 
 
 @pytest.mark.req("INT-039")

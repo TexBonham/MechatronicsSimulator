@@ -1510,8 +1510,11 @@ class Facade:
                 return 0.0
             return case.integrity.start_seconds()
         except (ValidationError, ValueError, TypeError) as error:
+            reason = str(error)
+            if isinstance(error, ValidationError):
+                reason = "; ".join(format_errors(error))
             raise FacadeError(
-                "not_found", f"run {run_id}: the archived test case does not load: {error}", "FAC-013", "run_id"
+                "not_found", f"run {run_id}: the archived test case does not load: {reason}", "FAC-013", "run_id"
             ) from error
 
     def swing_angle(self, run_id: str, load: str, attachment: str) -> SwingAngleResult:

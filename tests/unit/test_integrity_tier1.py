@@ -678,6 +678,12 @@ def test_the_case_integrity_fields_default_and_validate() -> None:
         data = pendulum_case()
         data["integrity"] = {field: wrong}
         rejected(data, field)
+    data = pendulum_case()
+    data["open_parameters"] = [{"name": "start", "dimension": "[time]", "owed_by": "owner", "note": "n"}]
+    data["integrity"] = {"evaluate_from": "${start}"}
+    left_open = accepted(data).integrity
+    assert left_open is not None
+    assert str(left_open.evaluate_from) == "${start}"
     schema = json.loads((ROOT / "schemas" / "test_case.json").read_text(encoding="utf-8"))
     data = pendulum_case()
     data["integrity"] = {"design_load_carried": True, "evaluate_from": "2 s"}

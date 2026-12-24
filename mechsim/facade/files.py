@@ -36,8 +36,22 @@ from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
 from mechsim.schema_base import format_errors
 from mechsim.testing.baseline import validate_baseline_file
-from mechsim.testing.runner import Prepared, RunnerError, Services, prepare
-from mechsim.testing.schema import ROOT, CaseError, load_test_case, validate_suite_file, validate_test_case_file
+from mechsim.testing.runner import (
+    Prepared,
+    RunnerError,
+    Services,
+    prepare,
+    start_problems,
+    variant_problems,
+)
+from mechsim.testing.schema import (
+    DESIGN_REFUSED,
+    ROOT,
+    CaseError,
+    load_test_case,
+    validate_suite_file,
+    validate_test_case_file,
+)
 
 MATERIALS_DIR = (ROOT / "mechsim" / "materials" / "data").resolve()
 WRITABLE_KINDS = ("design", "case")
@@ -190,14 +204,55 @@ def base_registry(runner: Services | None) -> Registry:
     return runner.registry
 
 
+# What `validate` found in a file: its path, its kind and its errors.
+type Entry = tuple[Path, str | None, list[str]]
+
+AS_SAID = "does not load, as said of the file itself"
+
 # The words before a catalog error in the entry of a design, of its integrity file and of its cases.
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
-def told_once(entries: Sequence[tuple[Path, str | None, list[str]]], folders: Sequence[Path] = ()) -> list[list[str]]:
-    """The errors of each entry (path, kind, errors) of one command, each line that a refused catalog file's own entry
-    has cut to one that names the file (DES-060); a line that entry does not have stays. The files are told by the
-    paths the entries and `folders`, those of designs named beside them, may spell them with."""
+def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
+    """The entries, a case's error that its design does not load cut to one that names the design's file, when that
+    file's own entry has it (FAC-010)."""
+    refused = {
+        path.parent.resolve() / path.name: (path, kind, errors)
+        for path, kind, errors in entries
+        if kind in ("design", None) and len(errors) > 0
+    }
+    out: list[Entry] = []
+    for path, kind, errors in entries:
+        if kind == "case":
+            errors = [_design_told_elsewhere(path, error, refused) for error in errors]
+        out.append((path, kind, errors))
+    return out
+
+
+def _design_told_elsewhere(case: Path, error: str, refused: Mapping[Path, Entry]) -> str:
+    """An entry that could not tell the file for a design has the case's error only when its lines are the same."""
+    head = f"{case}: {DESIGN_REFUSED}"
+    said = error.removeprefix(head)
+    folder, named, _ = said.partition(f"{DESIGN_FILE}: ")
+    if not error.startswith(head) or named == "":
+        return error
+    design = Path(folder) / DESIGN_FILE
+    entry = refused.get(design.parent.resolve() / design.name)
+    if entry is None:
+        return error
+    shown, kind, errors = entry
+    own = {line.removeprefix(f"{shown}: ") for text in errors for line in text.splitlines()}
+    if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said.splitlines()):
+        return error
+    return f"{case}: design: {shown} {AS_SAID}"
+
+
+def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
+    """The errors of each entry (path, kind, errors) of one command: what is wrong with a design that does not load is
+    told of its file and not again of its cases, and each line that a refused catalog file's own entry has is cut to
+    one that names the file (DES-060); a line that entry does not have stays. The catalog files are told by the paths
+    the entries and `folders`, those of designs named beside them, may spell them with."""
+    entries = _designs_told_once(entries)
     refused = [(path, errors) for path, kind, errors in entries if kind in ("catalog", None) and len(errors) > 0]
     spelled: dict[str, Path] = {}
     shown: dict[Path, str] = {}
@@ -247,7 +302,7 @@ def _cut(
             if len(there) > 0:
                 going_on = set().union(*(said[place] for place in there))
                 files = ", ".join(shown[place] for place in there)
-                line = f"{head}{files} does not load, as said of the file itself"
+                line = f"{head}{files} {AS_SAID}"
                 if line not in cut:
                     cut.append(line)
                     lines.append(line)
@@ -262,9 +317,10 @@ def _cut(
 def _case_errors(
     path: Path, designs_root: Path, runner: Services | None, preflight: bool, known: DesignLines
 ) -> list[str]:
-    """What a run would refuse in the design a valid test case names (DES-058), its open values closed by the case: a
-    closed value the design cannot take, else the design's problems, else its design rules (INT-038). A case that
-    leaves a value to `--set` has its design checked as written."""
+    """What a run would refuse of a valid test case (TST-030) and of the design it names (DES-058), its open values
+    closed by the case: a closed value the design cannot take, else what the case's own run, sweeps and variations are
+    refused for, with the design's problems, else its design rules (INT-038). A case that leaves a value to `--set` is
+    checked as written, with its design, but for its sweeps and variations."""
     if not preflight:
         return design_rule_errors(path, designs_root, runner)
     registry = base_registry(runner)
@@ -272,16 +328,20 @@ def _case_errors(
     try:
         prepared = prepare(path, designs_root=designs_root, registry=registry)
         design = prepared.design
+        told = start_problems(prepared.case, design)
+        told.extend(variant_problems(prepared, designs_root, registry, told))
     except (RunnerError, DesignError) as error:
         refused = [line for line in str(error).splitlines() if ": unresolved " not in line]
         if len(refused) > 0:
             return [f"{path}: its values do not fit the design: {line.removeprefix(f'{path}: ')}" for line in refused]
-        name = load_test_case(path, designs_root, registry).design.name
-        design = load_design(designs_root / name / DESIGN_FILE, registry)
+        written = load_test_case(path, designs_root, registry)
+        design = load_design(designs_root / written.design.name / DESIGN_FILE, registry)
+        told = start_problems(written, design)
+    errors = [f"{path}: {line}" for line in told]
     lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
     if len(lines) > 0:
-        return [f"{path}: design '{design.name}': {line}" for line in lines]
-    return design_rule_errors(path, designs_root, runner, prepared, known)
+        return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
+    return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
 
 
 def _with_design_option(path: Path, errors: list[str]) -> list[str]:

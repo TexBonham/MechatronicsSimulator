@@ -14,7 +14,7 @@ import pytest
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 
-from mechsim.design.schema import load_design, yaml_loader
+from mechsim.design.schema import MechanicalBinding, load_design, yaml_loader
 from mechsim.testing.schema import (
     SUITE_SCHEMA_PATH,
     Case,
@@ -287,7 +287,7 @@ def test_unknown_key_rejected(where: str) -> None:
         "fault": data["faults"][0],
     }
     targets[where]["colour"] = "red"
-    rejected(data, "colour", "Extra inputs are not permitted")
+    rejected(data, "colour", "no such field; here")
 
 
 @pytest.mark.req("TST-010")
@@ -521,6 +521,45 @@ def test_bad_payload_rejected(payload: dict[str, Any], fragment: str) -> None:
     rejected(data, fragment)
 
 
+@pytest.mark.req("TST-009")
+def test_a_component_named_for_a_body_is_told_with_the_body_it_is_mounted_on() -> None:
+    """In the payload, a fault's target and a quantity; a component on several bodies and one on none say so."""
+    payload = {"attached": True, "body": "hook_effector", "mass": "3 kg"}
+    data = gantry_case()
+    data["initial_state"]["payload"] = payload
+    said = "unknown body 'hook_effector': that is a component, mounted on body 'hook': name that body"
+    assert f"initial_state.payload.body: {said}" in check_errors(data)
+    data = with_faults({**VALID_FAULTS["payload_change"], "target": "x_belt"})
+    belt = "unknown body 'x_belt': that is a component, mounted on body 'rail_y': name that body"
+    assert f"faults[0].target: {belt}" in check_errors(data)
+    for quantity in ("pose:hook_effector.x", "swing:trolley.hook_effector"):
+        limit = {"pose": "1 m", "swing": "1 rad"}[quantity.partition(":")[0]]
+        errors = check_errors(with_criterion(value_criterion(quantity=quantity, limit=limit)))
+        assert [line.partition(": ")[2] for line in errors] == [said]
+    data = gantry_case()
+    data["initial_state"]["payload"] = {**payload, "body": "motor_supply"}
+    (none,) = check_errors(data)
+    assert "'motor_supply': that is a component, mounted on no body: name one of 'frame', 'rail_x', 'rail_y'," in none
+    design = load_design(GANTRY).model_copy(deep=True)
+    (effector,) = [item for item in design.components if item.name == "hook_effector"]
+    effector.mechanical.append(MechanicalBinding(mount="other", body="trolley"))
+    data["initial_state"]["payload"] = payload
+    (several,) = cross_check(accepted(data), design)
+    assert several.endswith("that is a component, mounted on bodies 'hook', 'trolley': name one of them")
+
+
+@pytest.mark.req("TST-009", "SCO-020", "SCO-024")
+def test_a_state_is_an_event_and_no_series_for_a_criterion() -> None:
+    settle = {"check": "settle_time", "band": "1", "comparison": "at_most", "limit": "2 s"}
+    for item in (value_criterion(limit="1"), {"name": "c", **settle}):
+        (error,) = check_errors(with_criterion({**item, "quantity": "state:ready"}))
+        assert error.partition("].")[2] == (
+            "quantity: 'state:ready' is an event, not a series: write `check: event` with `event: state:ready`, "
+            "`check: interval` to time it, or `quantity: count:state.ready` to count it"
+        )
+        assert check_errors(with_criterion({**item, "quantity": "count:state.ready"})) == []
+
+
 @pytest.mark.req("TST-002")
 def test_payload_body_must_exist() -> None:
     data = gantry_case()
@@ -740,7 +779,7 @@ def test_payload_change_is_instantaneous() -> None:
     assert isinstance(change, PayloadChange)
     assert change.mass == pytest.approx(2.0)
     item["duration"] = "1 s"
-    rejected(with_faults(item), "duration", "Extra inputs are not permitted")
+    rejected(with_faults(item), "duration", "no such field; here")
 
 
 @pytest.mark.req("TST-004")
@@ -867,7 +906,7 @@ def test_value_criterion_field_missing_rejected(field: str) -> None:
         {"quantity": "joint:x_axis.velocity", "limit": "1 m/s"},
         {"quantity": "signal:x_encoder.channel_a", "limit": "1"},
         {"quantity": "count:message.status", "statistic": "final", "comparison": "at_most", "limit": "1"},
-        {"quantity": "state:ready", "statistic": "final", "limit": "1"},
+        {"quantity": "count:state.ready", "statistic": "final", "limit": "1"},
         {"quantity": "fault:encoder_mismatch", "statistic": "maximum", "comparison": "at_least", "limit": "1"},
         {"quantity": "count:fault.limit_trip", "statistic": "final", "comparison": "at_least", "limit": "1"},
         {"quantity": "rail:motor_power", "limit": "0"},

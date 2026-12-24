@@ -326,7 +326,7 @@ A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum
 | `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
 | `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
 | `safety_factor` | `safety_factor:rail_x` | none | The least over the run, of a body with `flexible` |
-| `state` | `state:holding` | none | Not for a `value`, which cannot read it: for `check: event`, which asks whether the controller was in it |
+| `state` | `state:holding` | none | Not for a `value`, and `validate` refuses it there: for `check: event`, which asks whether the controller was in it |
 
 ## Check, run, read
 

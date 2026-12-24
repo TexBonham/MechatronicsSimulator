@@ -563,7 +563,8 @@ class CheckRow:
 class CheckResult:
     """A check's rows at the evaluated tier; `cycle_counts` (subject, cycles) for the wear seam (INT-037); `series`
     (subject, value per recorded sample) for a check whose row is the peak of a history scoring may read whole
-    (deflection, SCO-027)."""
+    (deflection, SCO-027); `remarks`, lines of the printed report alone, for what is as it should be: a note is stored
+    with the run, a remark never (INT-039)."""
 
     check: str
     tier: int
@@ -571,6 +572,7 @@ class CheckResult:
     cycle_counts: tuple[tuple[str, float], ...] = ()
     notes: tuple[str, ...] = ()
     series: tuple[tuple[str, tuple[float, ...]], ...] = ()
+    remarks: tuple[str, ...] = ()
 
     def rows_of_tier(self, tier: int) -> tuple[CheckRow, ...]:
         return tuple(row for row in self.rows if row.tier <= tier)

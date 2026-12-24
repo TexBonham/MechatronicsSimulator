@@ -30,6 +30,7 @@ from mechsim.library.schema import (
     read_catalog,
     stated_types,
 )
+from mechsim.schema_base import format_errors
 from mechsim.units import (
     ANGULAR_SPEED,
     FREQUENCY,
@@ -408,8 +409,7 @@ class Registry:
         try:
             return CatalogPart.resolve(entry, self._types[entry.type], overrides)
         except ValidationError as error:
-            messages = "; ".join(str(item["msg"]) for item in error.errors())
-            raise RegistryError(f"part {name!r}: {messages}") from error
+            raise RegistryError(f"part {name!r}: {'; '.join(format_errors(error))}") from error
 
     def parameter_override(self, type_name: str, parameter: str, value: str) -> str | bool:
         """`value` checked as one run's override of `parameter` of `type_name` (LIB-016): a quantity's unit string

@@ -14,11 +14,12 @@ import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mechsim.builder.preflight import design_problems
-from mechsim.cli import EXIT_ERROR, EXIT_PASS, main
+from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.chip import load_chip
 from mechsim.design.schema import load_design, yaml_loader
 from mechsim.library.registry import default_registry
@@ -43,6 +44,11 @@ APPLICATION = "  application: firmware\n"
 
 def _section(title: str) -> str:
     return GUIDE.split(f"\n## {title}\n")[1].split("\n## ")[0]
+
+
+def _write_case(path: Path, case: Any) -> None:
+    with path.open("w", encoding="utf-8") as handle:
+        yaml_loader().dump(case, handle)
 
 
 def _blocks(language: str) -> list[str]:
@@ -239,7 +245,7 @@ def test_the_quantities_the_guide_lists_are_the_schemas_own() -> None:
 @pytest.mark.req("DES-058", "SCO-020")
 def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> None:
     """Each example of the lift's own names as a criterion of its case, which ends a second after the lift has come to
-    rest: measured in the unit the page gives; `state` alone cannot be read, as the page says."""
+    rest: measured in the unit the page gives; `state` alone is refused, as the page says."""
     shutil.copytree(LIFT, tmp_path / "lift")
     path = tmp_path / "lift" / "cases" / "M1.yaml"
     case = yaml_loader().load(path.read_text(encoding="utf-8"))
@@ -252,14 +258,20 @@ def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> No
         | {"limit": f"-1000 {unit}".removesuffix(" none").removesuffix(" 1").replace("N m", "N*m")}
         for kind, example, unit in rows
     ]
-    with path.open("w", encoding="utf-8") as handle:
-        yaml_loader().dump(case, handle)
-    words = ["run", str(path), "--design", str(tmp_path / "lift" / "design.yaml"), "--out", str(tmp_path / "runs")]
-    code, out, _ = _call(words)
-    assert code == EXIT_ERROR
+    design = ["--design", str(tmp_path / "lift" / "design.yaml")]
+    _write_case(path, case)
+    code, _, told = _call(["validate", str(path), *design])
+    assert code == EXIT_FAIL
+    (line,) = told.splitlines()
+    assert "'state:holding' is an event, not a series: write `check: event`" in line
+    case["criteria"] = [criterion for criterion in case["criteria"] if criterion["name"] != "state"]
+    _write_case(path, case)
+    code, out, _ = _call(["run", str(path), *design, "--out", str(tmp_path / "runs")])
+    assert code == EXIT_PASS, out
     measured = dict(re.findall(r"^  pass  (\w+): measured [^ ;]+ ?([^;]*);", out, re.MULTILINE))
     assert measured == {kind: unit.removesuffix("none") for kind, _, unit in rows if kind != "state"}, out
-    assert "error state: measured n/a" in out
+    (rated,) = [text.strip() for kind, text in FENCED.findall(GUIDE) if kind == "text" and "INT-039" in text]
+    assert f"  note: {rated}\n" in out
 
 
 # ===== A firmware tree of another place =================================

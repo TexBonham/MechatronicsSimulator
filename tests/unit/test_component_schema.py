@@ -947,15 +947,15 @@ def test_file_required_field_missing(key: str) -> None:
 @pytest.mark.parametrize(
     ("location", "fragment"),
     [
-        ((), "Extra inputs"),
-        (("types", 0), "Extra inputs"),
-        (("types", 0, "parameters", 0), "Extra inputs"),
-        (("types", 0, "parameters", 3), "Extra inputs"),
-        (("types", 0, "mechanical"), "Extra inputs"),
-        (("types", 0, "electrical", "pins", 0), "Extra inputs"),
-        (("types", 0, "thermal"), "Extra inputs"),
-        (("types", 0, "plugin"), "Extra inputs"),
-        (("parts", 0), "Extra inputs"),
+        ((), "no such field; here"),
+        (("types", 0), "no such field; here"),
+        (("types", 0, "parameters", 0), "no such field; here"),
+        (("types", 0, "parameters", 3), "no such field; here"),
+        (("types", 0, "mechanical"), "no such field; here"),
+        (("types", 0, "electrical", "pins", 0), "no such field; here"),
+        (("types", 0, "thermal"), "no such field; here"),
+        (("types", 0, "plugin"), "no such field; here"),
+        (("parts", 0), "no such field; here"),
     ],
 )
 def test_unknown_key(location: tuple[Any, ...], fragment: str) -> None:
