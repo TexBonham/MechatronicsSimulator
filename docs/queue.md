@@ -69,7 +69,8 @@ holds the same tree as that main plus the briefs.
   `09-h1`). Then one review and one audit of both, landing 4, the gate (`gate-*.md`, `review-round11-gate.md`).
 - Landing 3 MERGED 2026-12-24 (af3a92b, every job of the four workflows green).
 - P2 (415a213; 367K) and P3 (9c65b16; 349K) written and joined on `wip/11-land4` (`10-b1`, 36dcf77; four workflows running). Audit (Sonnet, 104K): no major finding. Review (Fable, 224K): accept
-  with fixes, three medium; the fix round (`m8-p2-fix.md`) runs on `wip/11-p2` (`10-land`) by P2's writer. Then landing 4, the gate.
+  with fixes, three medium; fix round 3ddc40c (`m8-p2-fix.md`), re-checked: accept. Landing 4 = `wip/11-land4`, fbc3eee, four workflows running. Beside them the gate has begun on that
+  head: Opus audit (`gate-invariant-audit.md`), then the Fable gate review (`review-round11-gate.md`), the reference tier from CI's logs (`gate-reference-validator.md`).
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
