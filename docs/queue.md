@@ -63,7 +63,10 @@ holds the same tree as that main plus the briefs.
   turning body can end a run with "taut set did not settle" (for the gate, 10).
 - Landing 3 (`wip/11-land3`, af3a92b: C1, E1, the baseline, contract rows): four workflows and a narrow Fable review (`review-land3.md`) running. 054d759 failed two tests
   of the `python` jobs: the baseline joined by hand was not wrapped as its writer wraps it (the coordinator's; written by the writer now, same content).
-  P1 runs beside them on that head (`10-b1`, its folder `/home/user/my-slide/`). Then P1's fix brief, ACC-055, the gate (`gate-*.md`, `review-round11-gate.md`).
+  Review (Fable, 197K): accept; its four low items on `wip/11-land4` (`10-b1`).
+- P1 (243K, 27 calls; `m8-p1-report.md`): THE PROOF HOLDS. A belt-driven lift with its own motor, belt, gripper and firmware, from the guide alone, no shipped file touched; ten
+  stops, three of six mistakes told. Its fix brief in two halves side by side: P2 (`m8-p2.md`, messages and checks, `wip/11-p2`, `10-land`), P3 (`m8-p3.md`, the guide and ACC-055, `wip/11-p3`,
+  `09-h1`). Then one review and one audit of both, landing 4, the gate (`gate-*.md`, `review-round11-gate.md`).
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
