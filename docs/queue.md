@@ -67,6 +67,9 @@ holds the same tree as that main plus the briefs.
 - P1 (243K, 27 calls; `m8-p1-report.md`): THE PROOF HOLDS. A belt-driven lift with its own motor, belt, gripper and firmware, from the guide alone, no shipped file touched; ten
   stops, three of six mistakes told. Its fix brief in two halves side by side: P2 (`m8-p2.md`, messages and checks, `wip/11-p2`, `10-land`), P3 (`m8-p3.md`, the guide and ACC-055, `wip/11-p3`,
   `09-h1`). Then one review and one audit of both, landing 4, the gate (`gate-*.md`, `review-round11-gate.md`).
+- Landing 3 MERGED 2026-12-24 (af3a92b, every job of the four workflows green).
+- P2 (415a213; 367K) and P3 (9c65b16; 349K) written and joined on `wip/11-land4` (`10-b1`, 36dcf77; four workflows running). Audit (Sonnet, 104K): no major finding. Review (Fable, 224K): accept
+  with fixes, three medium; the fix round (`m8-p2-fix.md`) runs on `wip/11-p2` (`10-land`) by P2's writer. Then landing 4, the gate.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
