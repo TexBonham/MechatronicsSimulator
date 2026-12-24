@@ -147,6 +147,21 @@ def test_spread_equal_values_accepted(name: str) -> None:
     Material.model_validate(data)
 
 
+@pytest.mark.req("MAT-005", "FAC-010")
+def test_a_refused_material_file_is_told_one_line_an_error(tmp_path: Path) -> None:
+    data = example()
+    data["colour"] = "red"
+    data["density"]["min"], data["density"]["max"] = data["density"]["max"], data["density"]["min"]
+    path = write(tmp_path, data)
+    with pytest.raises(MaterialError) as caught:
+        load_material_file(path)
+    spread, field = str(caught.value).splitlines()
+    assert spread.startswith(f"{path}: material 'pla_printed': density: ")
+    assert "min <= typ <= max" in spread
+    assert field.startswith(f"{path}: material 'pla_printed': colour: no such field; here, the most alike first: ")
+    assert field.endswith(" and 7 more")
+
+
 @pytest.mark.req("MAT-005")
 @pytest.mark.parametrize("name", PROPERTIES)
 @pytest.mark.parametrize(("low", "high"), [("min", "typ"), ("typ", "max"), ("min", "max")])
@@ -239,7 +254,10 @@ def test_temperature_dependence_parsed() -> None:
         ([{"temperature": "296 K", "factor": 1.0}, {"temperature": "300 K", "factor": -0.1}], "factor"),
         ([{"temperature": "296", "factor": 1.0}, {"temperature": "300 K", "factor": 0.9}], "temperature"),
         ([{"temperature": "296 m", "factor": 1.0}, {"temperature": "300 K", "factor": 0.9}], "temperature"),
-        ([{"temperature": "296 K", "factor": 1.0, "note": "x"}, {"temperature": "300 K", "factor": 0.9}], "Extra"),
+        (
+            [{"temperature": "296 K", "factor": 1.0, "note": "x"}, {"temperature": "300 K", "factor": 0.9}],
+            "no such field",
+        ),
     ],
 )
 def test_temperature_dependence_rejected(table: list[dict[str, Any]], fragment: str) -> None:
@@ -460,7 +478,7 @@ def test_unknown_key(location: tuple[Any, ...]) -> None:
     for step in location:
         target = target[step]
     target["surprise"] = 1
-    rejects(data, "Extra inputs")
+    rejects(data, "no such field; here")
 
 
 @pytest.mark.parametrize(

@@ -172,7 +172,7 @@ def test_unknown_key_rejected(where: str) -> None:
     data = baseline(entry("G3", "a", "pass"))
     targets = {"root": data, "design": data["design"], "entry": data["entries"][0], "run": data["entries"][0]["run"]}
     targets[where]["archive"] = "run.h5"
-    rejected(data, "archive", "Extra inputs are not permitted")
+    rejected(data, "archive", "no such field; here")
 
 
 @pytest.mark.req("SCO-009")

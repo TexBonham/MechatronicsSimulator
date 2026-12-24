@@ -150,10 +150,44 @@ def test_a_mistake_in_a_users_part_is_an_error_with_the_file_and_the_part(
             assert words in text, (mistake, text)
 
 
+@pytest.mark.req("LIB-007", "LIB-034", "FAC-010")
+def test_a_refused_parts_file_is_told_one_line_an_error_in_the_files_words(tmp_path: Path) -> None:
+    """The file, then the sentence: no word of the program that read it. Two errors of the form are two lines, and what
+    a torque curve lacks is told with the part's own value."""
+    path = tmp_path / "mine.yaml"
+    curve = [{"speed": "60 rpm", "torque": "0.38 N*m"}, {"speed": "300 rpm", "torque": "0.3 N*m"}]
+    part = {**user_part("nema17_class_generic", holding_torque="0.41 N*m"), "torque_speed_curve": curve}
+    write(path, [], [part])
+    lines = [
+        f"{path}: part {MOTOR!r}: torque_speed_curve must start at speed 0: add {{speed: 0 rpm, torque: 0.41 N*m}} "
+        "before its first point, the torque there being the part's holding_torque"
+    ]
+    assert validate_file(path, DESIGNS) == ("catalog", ["\n".join(lines)])
+    first = {"speed": "0 rpm", "torque": "0.41 N*m"}
+    write(path, [], [{**part, "torque_speed_curve": [first, *curve]}])
+    assert validate_file(path, DESIGNS) == ("catalog", [])
+    write(path, [], [{**part, "colour": "red", "tier": 1}])
+    with pytest.raises(CatalogError) as raised:
+        load_registry(CATALOG_DIR, tmp_path)
+    fields = "description, frame_device, load_factor_table, name, placeholders, serial_device, source, tier"
+    assert str(raised.value).splitlines() == [
+        f"{path}: parts.0.tier: Input should be a valid string",
+        f"{path}: parts.0.colour: no such field; here: {fields}, torque_speed_curve, type, values",
+    ]
+    write(path, [], [user_part("nema17_class_generic", mass="0.3 N", rotor_inertia="3 kg")])
+    _, (told,) = validate_file(path, DESIGNS)
+    assert told.startswith(f"{path}: part {MOTOR!r} parameter 'mass' expects dimension [mass]: "), told
+    for noise in ("validation error", "Value error", "input_value", "pydantic"):
+        assert noise not in told
+    with pytest.raises(RegistryError) as refused:
+        default_registry().resolve_part("nema17_class_generic", {"mass": "0.3 N"})
+    assert str(refused.value).startswith("part 'nema17_class_generic': part 'nema17_class_generic' parameter 'mass' ")
+
+
 @pytest.mark.req("LIB-007")
 def test_a_file_that_states_nothing_or_a_type_already_taken_is_refused(tmp_path: Path) -> None:
     write(tmp_path / "empty" / "mine.yaml", [], [])
-    with pytest.raises(CatalogError, match=r"mine\.yaml.*\n.*at least one type or part"):
+    with pytest.raises(CatalogError, match=r"mine\.yaml: a catalog file states at least one type or part$"):
         load_registry(CATALOG_DIR, tmp_path / "empty")
     path = write(tmp_path / "taken" / "mine.yaml", catalog_of("rope")["types"], [])
     with pytest.raises(RegistryError, match=r"duplicate component type 'rope' in .*rope\.yaml and .*mine\.yaml"):

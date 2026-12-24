@@ -151,7 +151,7 @@ def test_a_build_setting_missing_is_rejected(field: str) -> None:
         ("bus", {"peripheral": "i2c1", "scl": "PB8", "sda": "PB9"}, "String should match pattern"),
         ("frame_pins", {"clock": "PE2"}, "Field required"),
         ("frame_pins", {"clock": "PE2", "data": "pe3"}, "String should match pattern"),
-        ("frame_pins", {"clock": "PE2", "data": "PE3", "gain": 1}, "Extra inputs are not permitted"),
+        ("frame_pins", {"clock": "PE2", "data": "PE3", "gain": 1}, "no such field; here"),
         ("frame_source", "9source", "String should match pattern"),
         ("frame_source", ["mechsimHx711"], "Input should be a valid string"),
         ("unregister", "sysbus.i2c1.veml7700", "Input should be a valid list"),
@@ -165,7 +165,7 @@ def test_a_build_setting_missing_is_rejected(field: str) -> None:
         ("encoders", {"a": 0, "b": 1}, "Input should be a valid list"),
         ("encoders", [{"a": -1, "b": 1}], "greater than or equal to 0"),
         ("encoders", [{"a": 0}], "Field required"),
-        ("encoders", [{"a": 0, "b": 1, "timer": "TIM2"}], "Extra inputs are not permitted"),
+        ("encoders", [{"a": 0, "b": 1, "timer": "TIM2"}], "no such field; here"),
     ],
 )
 def test_a_malformed_field_is_rejected(field: str, value: Any, fragment: str) -> None:
@@ -191,7 +191,7 @@ def test_an_unknown_key_is_rejected(where: str) -> None:
     if where == "build_settings":
         target = target["build_settings"]
     target["spare"] = 1
-    rejected(data, "spare", "Extra inputs are not permitted")
+    rejected(data, "spare", "no such field; here")
 
 
 @pytest.mark.req("DES-052")

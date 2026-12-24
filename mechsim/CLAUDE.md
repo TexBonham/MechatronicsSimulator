@@ -17,7 +17,7 @@ One subpackage per module (R-14, ADR 0005). Python 3.12, uv, ruff, mypy strict (
 | `viewer/` | Replay and event timeline, served through `facade/` | VIE |
 | `textfiles.py` | `write_fresh(path, text)` (LF on every platform, CRLF in `text` turned to LF), `write_back(path, text)` (the existing file's endings, `newline_style`: its first line's; LF when absent), `lf_text`; every text write goes through these or passes `newline` (round 6 ruling 18; scan `tests/invariant/test_line_ending_writers.py`) | INV-021 |
 | `units.py` | Quantity strings to SI floats: `parse_quantity(text, dimension)`, `read_quantity`, `dimension_problem(quantity, dimension)` (the end of a refusal, or None), `dimension_fits(given, expected)`, `dimensions_equal`, `quantity_field`; pint's registry with the angle as a dimension `[angle]`, the kinds `ANGLE`, `RATIO`, `ANGULAR_SPEED`, `FREQUENCY`, `TRAVEL_PER_ANGLE`, `ROTATIONAL_STIFFNESS`, `ROTATIONAL_DAMPING` (INV-003) | INV |
-| `schema_base.py` | `StrictModel` (extra forbid, strict) every data-file model derives from; `format_errors` (one line per validation error) | INV |
+| `schema_base.py` | `StrictModel` (extra forbid, strict) every data-file model derives from; its error for a field it does not have names those it has (past `NAMED_FIELDS` the most alike); `format_errors` (one line per validation error), which every loader's report goes through | INV |
 
 Physics adapters: everything under `physics/`. Only the neutral model crosses into an adapter (invariant 5).
 

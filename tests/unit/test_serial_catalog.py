@@ -459,7 +459,7 @@ def test_required_fields_unknown_keys_and_empty_collections() -> None:
             "field": register(data, "ctrl1_xl")["fields"][0],
         }[target]
         holder["note"] = "x"
-        refused(data, "Extra inputs are not permitted")
+        refused(data, "no such field; here")
     for path in (("interfaces",), ("registers",), ("rates", 0, "codes"), ("scales", 0, "codes")):
         data = imu_file()
         holder: Any = device(data)
@@ -498,7 +498,7 @@ def test_the_serial_facet_belongs_to_serial_types_only() -> None:
     refused(data, "at least 1 item")
     data = imu_file()
     data["types"][0]["serial"]["outputs"][0]["unit"] = "m/s^2"
-    refused(data, "Extra inputs are not permitted")
+    refused(data, "no such field; here")
     data = imu_file()
     del data["types"][0]["serial"]["outputs"][0]["dimension"]
     refused(data, "Field required")
@@ -590,7 +590,7 @@ def test_frame_fields_and_bounds(key: str, value: Any, good: bool) -> None:
         (("gain", -128), "gain"),
         (("channel", "a"), "channel"),
         (("channel", "AB"), "channel"),
-        (("note", "x"), "Extra inputs are not permitted"),
+        (("note", "x"), "no such field; here"),
     ],
 )
 def test_bad_selections_are_refused(change: tuple[str, Any], fragment: str) -> None:
@@ -615,7 +615,7 @@ def test_frame_required_fields_unknown_keys_placeholders_and_category() -> None:
         refused(data, "Field required")
     data = amplifier_file()
     frame(data)["bandwidth"] = "2 Hz"
-    refused(data, "Extra inputs are not permitted")
+    refused(data, "no such field; here")
     data = amplifier_file()
     frame(data)["placeholders"] = {"gain": "not a frame field"}
     refused(data, "placeholders: 'gain' is not a frame field")

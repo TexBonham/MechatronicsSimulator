@@ -992,9 +992,15 @@ def _check_curve_start(entry: PartEntry, component: ComponentType, resolved: dic
     if curve is None or holding_name is None:
         return
     first = curve[0]
-    if first.speed != 0.0:
-        raise ValueError(f"part {entry.name!r}: torque_speed_curve must start at speed 0")
     holding = resolved.get(holding_name)
+    if first.speed != 0.0:
+        torque = entry.values.get(holding_name, f"<{holding_name}>")
+        if holding_name not in entry.values and isinstance(holding, float):
+            torque = f"{holding:.12g} N*m"
+        raise ValueError(
+            f"part {entry.name!r}: torque_speed_curve must start at speed 0: add {{speed: 0 rpm, torque: {torque}}} "
+            f"before its first point, the torque there being the part's {holding_name}"
+        )
     if isinstance(holding, bool) or holding is None:
         return
     if abs(first.torque - holding) > HOLDING_TORQUE_TOLERANCE * max(abs(holding), 1.0):
@@ -1087,8 +1093,7 @@ def _resolve_in_file(entry: PartEntry, component: ComponentType) -> CatalogPart:
     try:
         return CatalogPart.resolve(entry, component)
     except ValidationError as error:
-        messages = "; ".join(str(item["msg"]) for item in error.errors())
-        raise ValueError(messages) from error
+        raise ValueError("\n".join(format_errors(error))) from error
 
 
 def yaml_loader() -> YAML:
@@ -1120,7 +1125,7 @@ def stated_types(path: Path, data: Any) -> list[ComponentType]:
     try:
         return _StatedTypes.model_validate(dict(data)).types
     except ValidationError as error:
-        raise CatalogError(f"{path}: {error}") from error
+        raise CatalogError("\n".join(f"{path}: {line}" for line in format_errors(error))) from error
 
 
 def catalog_file(path: Path, data: Any, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:
@@ -1128,7 +1133,7 @@ def catalog_file(path: Path, data: Any, types: Mapping[str, ComponentType] | Non
     try:
         return CatalogFile.model_validate(data, context={"types": types or {}})
     except ValidationError as error:
-        raise CatalogError(f"{path}: {error}") from error
+        raise CatalogError("\n".join(f"{path}: {line}" for line in format_errors(error))) from error
 
 
 def load_catalog_file(path: Path, types: Mapping[str, ComponentType] | None = None) -> CatalogFile:

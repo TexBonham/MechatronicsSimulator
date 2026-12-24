@@ -287,7 +287,7 @@ def test_unknown_key_rejected(where: str) -> None:
         "fault": data["faults"][0],
     }
     targets[where]["colour"] = "red"
-    rejected(data, "colour", "Extra inputs are not permitted")
+    rejected(data, "colour", "no such field; here")
 
 
 @pytest.mark.req("TST-010")
@@ -740,7 +740,7 @@ def test_payload_change_is_instantaneous() -> None:
     assert isinstance(change, PayloadChange)
     assert change.mass == pytest.approx(2.0)
     item["duration"] = "1 s"
-    rejected(with_faults(item), "duration", "Extra inputs are not permitted")
+    rejected(with_faults(item), "duration", "no such field; here")
 
 
 @pytest.mark.req("TST-004")
