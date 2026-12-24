@@ -6,6 +6,7 @@ does not build."""
 from __future__ import annotations
 
 import io
+import platform
 import re
 import shlex
 import shutil
@@ -293,7 +294,12 @@ def test_a_tree_that_builds_the_application_in_its_own_way_passes_and_runs(
     ("mode", "wrong", "said"),
     [
         ("native", "#error not written yet\n", "firmware host build failed"),
-        ("emulated", "#ifdef __arm__\n#error not written yet\n#endif\n", "target firmware build failed"),
+        pytest.param(
+            "emulated",
+            "#ifdef __arm__\n#error not written yet\n#endif\n",
+            "target firmware build failed",
+            marks=pytest.mark.skipif(platform.system() != "Linux", reason="emulated mode: Linux only (ADR 0019)"),
+        ),
     ],
 )
 def test_firmware_that_does_not_compile_leaves_the_baseline_as_it_is(

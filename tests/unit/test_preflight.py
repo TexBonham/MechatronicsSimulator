@@ -10,6 +10,7 @@ import random
 import re
 import shutil
 import sys
+import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -65,12 +66,13 @@ def _load(data: Data, folder: Path, registry: Registry | None = None) -> Design:
 
 
 @contextmanager
-def own_builds(folder: Path) -> Iterator[None]:
-    """Firmware built in here goes under `folder` and is removed again, so that a tree or a design of a test leaves
-    nothing in the build directory every checkout shares."""
+def own_builds() -> Iterator[None]:
+    """Firmware built in here goes to a folder of its own that is removed again, so that a tree or a design of a test
+    leaves nothing in the build directory every checkout shares. Not in the test's folder: with CMake's own below it
+    the path comes near the 260 characters a Windows compiler takes."""
     from mechsim.testing import core_wiring
 
-    builds = folder / "builds"
+    builds = Path(tempfile.mkdtemp(prefix="fw-"))
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(core_wiring, "NATIVE_BUILD_DIR", builds)
         patch.setattr(core_wiring, "_LIBRARIES", {})
@@ -87,7 +89,7 @@ def _run_error(data: Data, folder: Path) -> str | None:
     shared = data["name"] in ("arm", "gantry") and data.get("firmware", {}).get("tick_rate", "1 kHz") == "1 kHz"
     if shared:
         return _run(data, folder)
-    with own_builds(folder):
+    with own_builds():
         return _run(data, folder)
 
 
@@ -948,7 +950,8 @@ def test_a_design_a_run_starts_is_never_refused(tmp_path: Path, name: str) -> No
     run that has come to refuse one, which then wants a line."""
     data = copy.deepcopy(ARM)
     PASSES[name](data)
-    assert _run_error(data, tmp_path) is None
+    error = _run_error(data, tmp_path)
+    assert error is None, error
     assert design_problems(_load(data, tmp_path), default_registry()) == []
 
 
