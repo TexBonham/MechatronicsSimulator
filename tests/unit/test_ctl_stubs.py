@@ -5,6 +5,7 @@ CTL-010's native half by the static checks here (its emulated half is that file'
 import io
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -12,8 +13,10 @@ from typing import Any, get_args
 import pytest
 
 from mechsim import _core as core
+from mechsim.builder.result import BuildError
 from mechsim.cli import EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.chip import PeripheralMode, shipped_chips
+from mechsim.facade import files
 from mechsim.testing import core_wiring
 from mechsim.testing.core_driver import core_builder, core_services
 from mechsim.testing.core_wiring import UNREFUSED_EMULATED_MODES, WiringError, emulated_refusals, target_settings
@@ -145,6 +148,23 @@ def test_validate_tells_what_emulated_mode_refuses_of_a_case_and_nothing_of_it_n
             assert len(wanted) == 1
         assert err.getvalue().splitlines() == wanted
         assert code == {False: EXIT_PASS, True: EXIT_FAIL}[said]
+
+
+@pytest.mark.req("TST-030", "CTL-009")
+def test_validate_of_an_emulated_case_whose_design_does_not_build_says_so_in_a_line() -> None:
+    """What the preflight cannot tell (DES-058), such as a flexible member that cannot be solved."""
+
+    def failing(*_: Any) -> Any:
+        raise BuildError(["flexible member 'x' cannot be solved"])
+
+    runner = replace(core_services(), builder=failing)
+    case = ROOT / "test_cases" / "arm" / "A3.yaml"
+    written = prepare(case)
+    emulated = replace(written, case=written.case.model_copy(update={"controller_mode": "emulated"}))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(files, "prepare", lambda *_, **__: emulated)
+        told = files._case_errors(case, runner.designs_root, runner, True, files.DesignLines())
+    assert told == [f"{case}: design 'arm' does not build: build failed: flexible member 'x' cannot be solved"]
 
 
 # CTL-010's native half (ADR 0011, C3: "Native mode is polled: accumulated counts, latched levels, no interrupts.

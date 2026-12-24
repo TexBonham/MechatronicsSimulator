@@ -356,7 +356,10 @@ def _case_errors(
         return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
     if prepared is not None and runner is not None and len(told) == 0:
         asked = ("emulated", prepared.case.model_dump_json(include={"controller_mode", "faults", "physics", "rates"}))
-        refused = known.of(design, asked, functools.partial(emulated_problems, prepared.case, design, runner))
+        try:
+            refused = known.of(design, asked, functools.partial(emulated_problems, prepared.case, design, runner))
+        except (RunnerError, BuildError, DesignError, MaterialError) as error:
+            return [*errors, f"{path}: design '{design.name}' does not build: {one_line(error)}"]
         errors.extend(f"{path}: {line}" for line in refused)
     return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
 
