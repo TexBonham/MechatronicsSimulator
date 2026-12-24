@@ -91,7 +91,9 @@ struct MultibodyOutputs {
     std::vector<ConstraintOutput> constraints;
     std::vector<ContactOutput> contacts;
     std::vector<TransmissionOutput> transmissions;  // at the end state, slip offset advanced by the step
-    std::vector<MemberOutput> members;  // per model.members, at the step's start state like joints (ENG-030)
+    // Per model.members, like joints at the step's start state but for a rope's force, the one the step applied
+    // (ENG-030, ENG-047).
+    std::vector<MemberOutput> members;
     std::vector<RopeOutput> ropes;      // per model.ropes, at the end state (PHY-004); joints carry the step's force
     std::vector<PayloadOutput> payloads;   // one per attachment, at the step's start state (ENG-035)
     std::vector<CarriedLoadOutput> carried;  // per carried joint, member order, the pair applied this step (ENG-052)

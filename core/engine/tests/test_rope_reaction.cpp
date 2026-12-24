@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
+#include <functional>
 #include <vector>
 
 #include "carried_helpers.hpp"
@@ -11,6 +12,7 @@
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
+#include "mechsim/engine/transmission.hpp"
 #include "rope_helpers.hpp"
 
 using mechsim::engine::Body;
@@ -48,7 +50,7 @@ using mechsim::engine::test::gravity;
 // step applied is k (e0 + h v1) + c v1 = M (g - (v1 - v0) / h). Without a damper that is k times the end stretch, never
 // a push: the tick a falling load is caught reads k e1 = k M e_S / (M + h^2 k), between 0 and k e_S. With one it can
 // push in the one step that starts taut and ends closing at or just past the rest length: e1 >= 0 gives -v1 <= e0 / h,
-// so by at most c e0 / h.
+// so by at most c e0 / h. A load that also moves across the rope can push further, below.
 
 namespace {
 
@@ -475,4 +477,383 @@ TEST_CASE("rope reaction: the second-order tier keeps the rope's start-of-step f
         worst, change);
     CHECK(worst <= bound * weight);
     CHECK(change > 0.01 * weight);
+}
+
+// Across the rope (rope.hpp, Force in the step). The step reads the taut set from the true end length and the pull from
+// the stretch along the start direction. For a load on the vertical moving across it at u_t the two part by
+// s = l - sqrt(l^2 - (h u_t)^2): it is held down to the stretch e1 = -s, where the rope pushes by (k + c / h) s more
+// than along its own line. The load is sent so that the step ends at e1 = -s / 2, inside the taut set and short of the
+// rest length on the vertical: solved backwards from the closed form, with F = k e1 + c (e1 - e0) / h the start rate is
+// v1 - h (g - F / M), v1 = (e1 - e0) / h, and the rate across falls by the tension's own turning term to
+// u_t / (1 + h^2 T0 / (l M)), T0 = k e0 + c v0.
+TEST_CASE("rope reaction: a load moving across its rope pushes by the turning's share more", "[ENG-047]") {
+    struct Start {
+        double stretch;
+        double damping;
+    };
+    for (const Start& start : {Start{0.0, 0.0}, Start{1e-5, 20.0}}) {
+        const Rig rig = vertical_rig(0.0, start.damping);
+        MultibodyProvider provider(rig.model);
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+        SemiImplicitEuler integrator(StepConfig{step_length});
+        const double h = step_length;
+        const double mass = mass_of(rig.model, rig.load);
+        const double weight = mass * gravity;
+        const double own = mass_of(rig.model, rig.hanger) * gravity;
+        const double across = 1.0;
+        const double share = 1.0 - std::sqrt(1.0 - h * across * h * across);
+        const double end = -0.5 * share;
+        const double expected = axial * end + start.damping * (end - start.stretch) / h;
+        const double rate = (end - start.stretch) / h - h * (gravity - expected / mass);
+        const double tension = axial * start.stretch + start.damping * rate;
+        const Eigen::Index q = provider.position_offset(rig.load);
+        const Eigen::Index v = provider.velocity_offset(rig.load);
+        state.q[q + 2] = -start.stretch;
+        state.v[v + 2] = -rate;
+        state.v[v] = across * (1.0 + h * h * tension / ((1.0 + start.stretch) * mass));
+        static_cast<void>(provider.step(integrator, state));
+        const double reading = joint_of(provider, rig.hanger).reaction_wrench[5] - own;
+        const double straight = start.damping * start.stretch / h;
+        const double limit = straight + (axial + start.damping / h) * share;
+        std::printf(
+            "[ENG-047] across the rope, damping %g N s, start stretch %g m: reads %.9g N, closed form %.9g N; along "
+            "the "
+            "rope at most %.6g N of push, with the turning %.6g N\n",
+            start.damping, start.stretch, reading, expected, straight, limit);
+        CHECK(std::abs(state.v[v] - across) <= bound);
+        CHECK(provider.outputs().rope_passes == 1);
+        CHECK(std::abs(reading - expected) <= bound * weight);
+        CHECK(reading < -straight);
+        CHECK(reading >= -limit);
+    }
+}
+
+namespace {
+
+// What the bodies of a run balance to. Every joint but the held ones carries along its freedoms its input alone (1),
+// and the held ones, the roots of the trees the ropes hang from among them, carry together the sum over every body of
+// m (a - g) (2): their transmissions, springs and drives are in their reactions.
+struct Watch {
+    std::vector<Eigen::Index> held;   // joints with a transmission, a spring or a drive: not read along their freedoms
+    std::vector<Eigen::Index> roots;  // joints to the world that carry everything
+};
+
+struct Balance {
+    double joint = 0.0;  // N or N m
+    double root = 0.0;   // N
+    double peak = 0.0;   // largest rope tension, N
+    int solved_again = 0;
+    int snaps = 0;
+};
+
+using Inputs = std::function<void(int, MultibodyProvider&, Eigen::VectorXd&)>;
+
+Balance watch_balance(MultibodyProvider& provider, State& state, double h, int steps, const Watch& watch,
+                      const Inputs& inputs) {
+    const MultibodyModel& model = provider.model();
+    SemiImplicitEuler integrator(StepConfig{h});
+    Balance out;
+    std::vector<Eigen::Vector3d> before = com_velocities(provider, state);
+    for (int n = 0; n < steps; ++n) {
+        Eigen::VectorXd input = Eigen::VectorXd::Zero(provider.velocity_size());
+        if (inputs) {
+            inputs(n, provider, input);
+        }
+        provider.set_generalized_forces(input);
+        static_cast<void>(provider.step(integrator, state));
+        const std::vector<Eigen::Vector3d> after = com_velocities(provider, state);
+        for (Eigen::Index i = 0; i < static_cast<Eigen::Index>(model.bodies.size()); ++i) {
+            const Eigen::VectorXd force = joint_of(provider, i).generalized_force;
+            if (force.size() == 0 || std::find(watch.held.begin(), watch.held.end(), i) != watch.held.end()) {
+                continue;
+            }
+            const Eigen::VectorXd miss = force - input.segment(provider.velocity_offset(i), force.size());
+            out.joint = std::max(out.joint, miss.cwiseAbs().maxCoeff());
+        }
+        Eigen::Vector3d held = Eigen::Vector3d::Zero();
+        for (const Eigen::Index root : watch.roots) {
+            held += joint_of(provider, root).reaction_wrench.tail<3>();
+        }
+        out.root = std::max(out.root, (held - total_load(model, before, after, h)).norm());
+        before = after;
+        out.peak = std::max(out.peak, provider.outputs().ropes[0].max_tension);
+        if (provider.outputs().rope_passes > 1) {
+            ++out.solved_again;
+        }
+        for (const mechsim::engine::ModelChangeEvent& event : provider.outputs().events) {
+            if (event.kind == mechsim::engine::ModelChange::RopeSnapped) {
+                ++out.snaps;
+            }
+        }
+    }
+    return out;
+}
+
+void check_balance(const char* what, const Balance& balance, double weight) {
+    std::printf(
+        "[ENG-047] %s: peak tension %.4g N, %d steps solved again; worst joint %.3e N or N m, roots %.3e N, bound "
+        "%.3e\n",
+        what, balance.peak, balance.solved_again, balance.joint, balance.root, bound * weight);
+    CHECK(balance.peak > weight);
+    CHECK(balance.joint <= bound * weight);
+    CHECK(balance.root <= bound * weight);
+}
+
+State start_of(const MultibodyProvider& provider) {
+    return State{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+}
+
+Body slide(const char* name, Eigen::Index parent, const Eigen::Vector3d& axis, double mass) {
+    Body body;
+    body.name = name;
+    body.parent = parent;
+    body.joint.type = JointType::Prismatic;
+    body.joint.axis = axis;
+    body.mass = mass;
+    body.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+    return body;
+}
+
+// A 1 kg load on a rope of 1 m below point on body, gap short of the rest length, 0.2 m to the side.
+Eigen::Index hang_load(MultibodyModel& model, Eigen::Index body, const Eigen::Vector3d& world, int segments,
+                       double gap) {
+    const double length = 1.0 - gap;
+    const Eigen::Vector3d end = world + Eigen::Vector3d(0.2, 0.0, -std::sqrt(length * length - 0.04));
+    const Eigen::Index load = add_bob(model, end, 1.0);
+    static_cast<void>(add_rope(model, make_rope(body, load, segments, 1.0, 20.0), world, end));
+    return load;
+}
+
+}  // namespace
+
+// A Free root that starts a step at rest is not carried to the step's end frame (ENG-011), so its center of mass, which
+// the step solved to v_1 in the start's frame R_0, moves on at R_1 v_1, R_1 = R_0 exp(h omega_1^). The reaction is the
+// step's own, sum of m (a - g) with v_1 in R_0, and the motion's is off it by m (R_1 - R_0) v_1 / h, of size
+// m |omega_1 x v_1|, in that step alone. The rope pulls 3 cm off the load's center of mass, so the load gains both.
+TEST_CASE("rope reaction: a free load that leaves rest is off its motion by its frame's turn in that step",
+          "[ENG-047][ENG-011]") {
+    for (const double friction : {0.0, 0.02}) {
+        for (const double h : {step_length, 0.1 * step_length}) {
+            const Rig rig = chain_rig({1, JointType::Fixed, 0.0, friction, -1e-4});
+            MultibodyProvider provider(rig.model);
+            State state = start_of(provider);
+            SemiImplicitEuler integrator(StepConfig{h});
+            const double weight = gravity * mass_of(rig.model, rig.load);
+            const auto load = static_cast<std::size_t>(rig.load);
+            const Eigen::Matrix3d start = provider.body_states(state.q, state.v)[load].orientation.toRotationMatrix();
+            const std::vector<Eigen::Vector3d> before = com_velocities(provider, state);
+            static_cast<void>(provider.step(integrator, state));
+            const std::vector<Eigen::Vector3d> after = com_velocities(provider, state);
+            const Eigen::Matrix3d turned = provider.outputs().bodies[load].orientation.toRotationMatrix();
+            const Eigen::Vector3d omega = provider.outputs().bodies[load].spatial_velocity.head<3>();
+            const Eigen::Vector3d solved = turned.transpose() * after[load];
+            const double mass = mass_of(rig.model, rig.load);
+            const Eigen::Vector3d turn = mass * ((turned - start) * solved) / h;
+            const Eigen::Vector3d off =
+                total_load(rig.model, before, after, h) - joint_of(provider, 0).reaction_wrench.tail<3>();
+            const double size = mass * omega.cross(after[load]).norm();
+            const double own = joint_of(provider, rig.load).generalized_force.cwiseAbs().maxCoeff();
+            const Balance later = watch_balance(provider, state, h, 200, Watch{{}, {0}}, {});
+            std::printf(
+                "[ENG-047][ENG-011] from rest, attachment friction %g N m, h %g s: the motion off the reaction by %.6e "
+                "N, m |omega x v| %.6e N, against the turn %.3e N; the load's joint %.3e N; later steps %.3e N\n",
+                friction, h, off.norm(), size, (off - turn).norm(), own, later.root);
+            CHECK(off.norm() > bound * weight);
+            CHECK((off - turn).norm() <= bound * weight);
+            CHECK(off.norm() <= size + bound * weight);
+            CHECK(own <= bound * weight);
+            CHECK(later.root <= bound * weight);
+            CHECK(later.joint <= bound * weight);
+        }
+    }
+}
+
+// A winch: the rest length set before every step, 4 cm to either side at 3 Hz, applies to the step's K, D, set and pull
+// alike. A tenth of the step: the same balance, its round-off ten times larger in m dv / h and still under the bound.
+TEST_CASE("rope reaction: the balance holds with the rest length changed every step", "[ENG-047]") {
+    for (const int segments : {1, 8}) {
+        const Rig rig = chain_rig({segments, JointType::Revolute, 0.03, 0.02, 0.01});
+        MultibodyProvider provider(rig.model);
+        State state = start_of(provider);
+        state.v.segment<3>(provider.velocity_offset(rig.load)) = Eigen::Vector3d(3.0, -2.0, 5.0);
+        const Inputs winch = [](int n, MultibodyProvider& p, Eigen::VectorXd& input) {
+            p.set_rope_rest_length(0, 1.0 + 0.04 * std::sin(18.0 * step_length * n));
+            input[0] = 4.0 * std::sin(0.02 * n);
+        };
+        const Balance balance = watch_balance(provider, state, step_length, 800, Watch{{}, {0}}, winch);
+        std::printf("  %d segments\n", segments);
+        check_balance("winch", balance, gravity * mass_of(rig.model, rig.load));
+        CHECK(balance.solved_again > 0);
+    }
+}
+
+TEST_CASE("rope reaction: the balance holds at a step of 0.1 ms", "[ENG-047]") {
+    for (const int segments : {1, 8}) {
+        const Rig rig = chain_rig({segments, JointType::Revolute, 0.03, 0.02, 0.01});
+        MultibodyProvider provider(rig.model);
+        State state = start_of(provider);
+        state.v.segment<3>(provider.velocity_offset(rig.load)) = Eigen::Vector3d(3.0, -2.0, 5.0);
+        const Inputs push = [](int n, MultibodyProvider&, Eigen::VectorXd& input) {
+            input[0] = 4.0 * std::sin(0.002 * n);
+        };
+        const Balance balance = watch_balance(provider, state, 0.1 * step_length, 3000, Watch{{}, {0}}, push);
+        std::printf("  %d segments\n", segments);
+        check_balance("0.1 ms", balance, gravity * mass_of(rig.model, rig.load));
+        CHECK(balance.solved_again > 0);
+    }
+}
+
+// The step a rope snaps in is recorded with the segment that let go still pulling, as the step was solved; from the
+// next on the load falls free and what is left of the chain hangs from the carriage.
+TEST_CASE("rope reaction: the balance holds through the step a rope snaps in", "[ENG-047][ENG-034]") {
+    for (const int segments : {1, 8}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        model.bodies.push_back(slide("carriage", -1, Eigen::Vector3d::UnitX(), 2.0));
+        const Eigen::Index load = hang_load(model, 0, Eigen::Vector3d::Zero(), segments, 0.05);
+        model.ropes[0].breaking_tension = 150.0;
+        MultibodyProvider provider(model);
+        State state = start_of(provider);
+        const double weight = gravity * mass_of(model, load);
+        Balance whole;
+        int steps = 0;
+        while (whole.snaps == 0 && steps < 400) {
+            const Balance step = watch_balance(provider, state, step_length, 1, Watch{{}, {0}}, {});
+            whole.joint = std::max(whole.joint, step.joint);
+            whole.root = std::max(whole.root, step.root);
+            whole.peak = std::max(whole.peak, step.peak);
+            whole.solved_again += step.solved_again;
+            whole.snaps += step.snaps;
+            ++steps;
+        }
+        std::printf("  %d segments, snapped in step %d\n", segments, steps);
+        check_balance("up to and in the step it snaps", whole, weight);
+        CHECK(whole.snaps == 1);
+        const Balance after = watch_balance(provider, state, step_length, 100, Watch{{}, {0}}, {});
+        std::printf("  after it: worst joint %.3e N, root %.3e N\n", after.joint, after.root);
+        CHECK_FALSE(provider.rope_attached(0));
+        CHECK(after.joint <= bound * weight);
+        CHECK(after.root <= bound * weight);
+    }
+}
+
+// A loop's force acts on both of its bodies and leaves the balance of the two trees together as it is. The loop's
+// motion is straight, so (2) holds to round-off: a carriage along x, a slide on it along z with the rope, held by a
+// third body on a spring along (1, 0, 2) through a point constraint.
+TEST_CASE("rope reaction: the balance holds beside a closed loop", "[ENG-047][ENG-012]") {
+    for (const int segments : {1, 8}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        model.bodies.push_back(slide("carriage", -1, Eigen::Vector3d::UnitX(), 2.0));
+        model.bodies.push_back(slide("lift", 0, Eigen::Vector3d::UnitZ(), 0.5));
+        Body wedge = slide("wedge", -1, Eigen::Vector3d(1.0, 0.0, 2.0).normalized(), 1.0);
+        wedge.joint.stiffness = Eigen::VectorXd::Constant(1, 2000.0);
+        wedge.joint.damping = Eigen::VectorXd::Constant(1, 5.0);
+        model.bodies.push_back(wedge);
+        mechsim::engine::LoopConstraint closure;
+        closure.body_a = 1;
+        closure.body_b = 2;
+        model.constraints.push_back(closure);
+        const Eigen::Index load = hang_load(model, 1, Eigen::Vector3d::Zero(), segments, 0.02);
+        MultibodyProvider provider(model);
+        State state = start_of(provider);
+        double closing = 0.0;
+        const Inputs push = [&closing](int n, MultibodyProvider& p, Eigen::VectorXd& input) {
+            input[0] = 4.0 * std::sin(0.02 * n);
+            if (n > 0) {
+                closing = std::max(closing, p.outputs().constraints[0].force.norm());
+            }
+        };
+        const Balance balance = watch_balance(provider, state, step_length, 800, Watch{{2}, {0, 2}}, push);
+        std::printf("  %d segments, the loop's force up to %.4g N\n", segments, closing);
+        check_balance("closed loop", balance, gravity * mass_of(model, load));
+        CHECK(closing > 1.0);
+        CHECK(balance.solved_again > 0);
+    }
+}
+
+// A carriage on a self-locking lead screw, held, then lifted by a torque on the shaft, then let go: the lock's row, the
+// screw's efficiency solved again and the rope's set in the same steps. The carriage's reaction has the thrust in it.
+TEST_CASE("rope reaction: the balance holds beside a self-locking lead screw", "[ENG-047][ENG-044]") {
+    for (const int segments : {1, 8}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        Body shaft;
+        shaft.name = "shaft";
+        shaft.joint.axis = Eigen::Vector3d::UnitZ();
+        shaft.inertia = 1e-5 * Eigen::Matrix3d::Identity();
+        model.bodies.push_back(shaft);
+        model.bodies.push_back(slide("nut", -1, Eigen::Vector3d::UnitZ(), 0.5));
+        mechsim::engine::Transmission screw;
+        screw.type = mechsim::engine::TransmissionType::LeadScrew;
+        screw.ratio = 4e-3;
+        screw.self_locking = true;
+        screw.efficiency = 0.4;
+        screw.back_efficiency = 0.3;
+        screw.stiffness = 1e5;
+        screw.damping = 50.0;
+        model.transmissions.push_back(screw);
+        const Eigen::Index load = hang_load(model, 1, Eigen::Vector3d::Zero(), segments, 0.02);
+        MultibodyProvider provider(model);
+        State state = start_of(provider);
+        int locked = 0;
+        int lifting = 0;
+        const Inputs drive = [&](int n, MultibodyProvider& p, Eigen::VectorXd& input) {
+            if (n >= 400 && n < 600) {
+                input[0] = 0.05;
+            }
+            if (n > 0 && p.outputs().transmissions[0].lock_torque != 0.0) {
+                ++locked;
+            }
+            if (n > 0 && p.outputs().bodies[0].spatial_velocity[2] > 1.0) {
+                ++lifting;
+            }
+        };
+        const Balance balance = watch_balance(provider, state, step_length, 800, Watch{{0, 1}, {0, 1}}, drive);
+        std::printf("  %d segments, %d steps on the lock, %d lifting\n", segments, locked, lifting);
+        check_balance("self-locking screw", balance, gravity * mass_of(model, load));
+        CHECK(locked > 100);
+        CHECK(lifting > 20);
+        CHECK(balance.solved_again > 0);
+    }
+}
+
+// A carriage held by a drive through a backlash (ENG-015), its rest shaken so that it leaves one flank and meets the
+// other: the drive's flank and the rope's set settle in the same step.
+TEST_CASE("rope reaction: the balance holds beside a joint backlash", "[ENG-047][ENG-015]") {
+    for (const int segments : {1, 8}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+        Body carriage = slide("carriage", -1, Eigen::Vector3d::UnitZ(), 0.5);
+        carriage.joint.backlash = Eigen::VectorXd::Constant(1, 2e-3);
+        model.bodies.push_back(carriage);
+        const Eigen::Index load = hang_load(model, 0, Eigen::Vector3d::Zero(), segments, 0.02);
+        MultibodyProvider provider(model);
+        State state = start_of(provider);
+        int up = 0;
+        int down = 0;
+        int open = 0;
+        const Inputs shake = [&](int n, MultibodyProvider& p, Eigen::VectorXd&) {
+            p.set_joint_drive(0, 0, 0.01 * std::sin(0.05 * n), 2e4, 40.0);
+            if (n == 0) {
+                return;
+            }
+            const double force = p.joint_drive_force(0, 0);
+            if (force > 0.0) {
+                ++up;
+            } else if (force < 0.0) {
+                ++down;
+            } else {
+                ++open;
+            }
+        };
+        const Balance balance = watch_balance(provider, state, step_length, 800, Watch{{0}, {0}}, shake);
+        std::printf("  %d segments, %d steps on the lower flank, %d on the upper, %d between\n", segments, up, down,
+                    open);
+        check_balance("joint backlash", balance, gravity * mass_of(model, load));
+        CHECK(up > 0);
+        CHECK(down > 0);
+        CHECK(open > 0);
+        CHECK(balance.solved_again > 0);
+    }
 }

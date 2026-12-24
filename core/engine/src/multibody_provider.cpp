@@ -1408,12 +1408,26 @@ struct RopeAttachment {
     bool active = false;
 };
 
-// omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T.
-Eigen::Vector3d swing_rate(const Eigen::Vector3d& n, double d, const Eigen::Vector3d& relative_velocity,
-                           const Eigen::Vector3d& from_angular_velocity) {
-    const Eigen::Matrix3d across = Eigen::Matrix3d::Identity() - n * n.transpose();
-    return across * (n.cross(relative_velocity) / d - from_angular_velocity);
-}
+// The relative swing rate of a segment of direction n and length d > 0,
+//   omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T,
+// from its ends' relative velocity and the holding body's angular velocity, and its Jacobian A from theirs. A leaves P
+// out before n x, which P does not change.
+struct SwingMap {
+    Eigen::Vector3d n;
+    double d;
+    Eigen::Matrix3d across;
+
+    SwingMap(const Eigen::Vector3d& direction, double length)
+        : n(direction), d(length), across(Eigen::Matrix3d::Identity() - direction * direction.transpose()) {}
+
+    [[nodiscard]] Eigen::Vector3d rate(const Eigen::Vector3d& relative_velocity,
+                                       const Eigen::Vector3d& from_angular_velocity) const {
+        return across * (n.cross(relative_velocity) / d - from_angular_velocity);
+    }
+    [[nodiscard]] Eigen::MatrixXd jacobian(const Eigen::MatrixXd& relative, const Eigen::MatrixXd& from_angular) const {
+        return spatial::skew(n) * relative / d - across * from_angular;
+    }
+};
 
 RopeAttachment attachment(const Rope& rope, const Eigen::Vector3d& n, double d,
                           const Eigen::Vector3d& relative_velocity, const Eigen::Vector3d& from_angular_velocity,
@@ -1422,7 +1436,7 @@ RopeAttachment attachment(const Rope& rope, const Eigen::Vector3d& n, double d,
     if (d <= 0.0 || (rope.attachment_damping == 0.0 && rope.attachment_friction == 0.0)) {
         return out;
     }
-    out.rate = swing_rate(n, d, relative_velocity, from_angular_velocity);
+    out.rate = SwingMap(n, d).rate(relative_velocity, from_angular_velocity);
     out.coefficient = rope.attachment_damping;
     out.coefficient += rope.attachment_friction / std::max(out.rate.norm(), slip_threshold);
     out.active = out.coefficient > 0.0;
@@ -1540,8 +1554,8 @@ void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, const SolvedSte
         }
         Eigen::Vector3d rate = joint.rate;
         if (solved != nullptr) {
-            rate = swing_rate(top.direction, top.length, at(ends, 1).velocity - at(ends, 0).velocity,
-                              at(ends, 0).angular_velocity);
+            rate = SwingMap(top.direction, top.length)
+                       .rate(at(ends, 1).velocity - at(ends, 0).velocity, at(ends, 0).angular_velocity);
         }
         const Eigen::Vector3d torque = -joint.coefficient * rate;
         const Eigen::Vector3d end_force = torque.cross(top.direction) / top.length;
@@ -1579,9 +1593,8 @@ void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& ter
         if (!joint.active) {
             continue;
         }
-        const Eigen::Matrix3d across = Eigen::Matrix3d::Identity() - top.direction * top.direction.transpose();
-        const Eigen::MatrixXd rate = spatial::skew(top.direction) * (b.jacobian - a.jacobian) / top.length -
-                                     across * a.angular_jacobian;
+        const Eigen::MatrixXd rate =
+            SwingMap(top.direction, top.length).jacobian(b.jacobian - a.jacobian, a.angular_jacobian);
         terms.damping += joint.coefficient * rate.transpose() * rate;
     }
 }

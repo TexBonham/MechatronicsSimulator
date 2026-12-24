@@ -268,7 +268,8 @@ end-of-step length is >= rest; `step()` re-solves from the start with the set re
 going taut in the step pulls k (d - l) affine, no damper until a step starts taut; a rope that stays taut: 1 pass, bit-identical;
 recorded reactions (brief M8-E1, rope.hpp "Force in the step"): `record_outputs(.., RopeReading::AsApplied)` takes each segment's
 force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the solved velocity before a Free root's carry
-(`SolvedStep`), and the attachment's torque at the solved rate, so a free joint reads 0 and a hanger m (a - g); the held step and the
+(`SolvedStep`, one kinematics pass more a step, 0.8 % of G9's engine time), and the attachment's torque at the solved rate
+(`SwingMap`: that rate and its Jacobian in D), so a free joint reads 0 and a hanger m (a - g), but for a Free load's step from rest (ENG-011); the held step and the
 second-order tier keep the start force (`AtStart`); payload weld, contact and drag are the start's; `RopeOutput::tension` is the end state's law;
 top attachment damping and friction (spherical joint torque, in D); `set_rope_rest_length(r, L)` (winch);
 `outputs().ropes` per segment tension, max, load end, `snatch_omega_h` = sqrt(EA / (L M)) h (flag above 0.2:
@@ -352,10 +353,10 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Constraints | src/multibody_provider.cpp | 1113 |
 | Members, ropes and model changes | src/multibody_provider.cpp | 1389 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3024 |
-| Inputs and outputs | src/multibody_provider.cpp | 3123 |
-| Joint backlash | src/multibody_provider.cpp | 3202 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3793 |
+| Air drag | src/multibody_provider.cpp | 3037 |
+| Inputs and outputs | src/multibody_provider.cpp | 3136 |
+| Joint backlash | src/multibody_provider.cpp | 3215 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3806 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
