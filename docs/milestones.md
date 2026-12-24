@@ -38,7 +38,7 @@ Sources: requirements doc "Instructions for the planning session" (milestone pla
 | Types | Known by what they declare (`senses`, `acts_on`, `transmission`, `plugin.cpp`), never by name; a user's copy of any shipped type runs (LIB-007, LIB-008) |
 | Checks and report | A tool's rated load (INT-039); a stepper outside its model's range (SCO-033) |
 | Engine | A recorded joint reaction carries the rope force the step applied (ENG-047): G7 and G9 read 72.6 N on the hook, not a push of 129.5 N that never acted |
-| Gate | Milestone 8 gate (round 11) 2026-12-24, Opus audit and Fable gate review: pass with owner confirmations, `docs/briefs/round-11/gate-decisions.md` |
+| Gate | Milestone 8 gate (round 11) 2026-12-24, Opus audit and Fable gate review: pass with owner confirmations; confirmed by the owner the same day, every item of `docs/briefs/round-11/gate-decisions.md` at its recommendation; PR #13 |
 
 Tier 2 split between M3 and M4: M3 yield offset and rope snap, M4 buckling collapse and fastener break (ADR 0010
 amendment 2026-11-11, round 5 ruling 3; owner confirms at the gate).
@@ -94,14 +94,14 @@ milestone 6's by round 10 and milestone 7's by round 11, but for the rows below.
 | ACC-038, a stepper at its curve's last speed | Milestone 6 gate review; round 10, P1 | Needs a motor model with electrical detail |
 | Two case files of one id in a folder suite share an archive name | Round 10, S1 review | Refused only when a baseline is in play |
 | The gantry's hook: a part with a real rating in place of the 5 kg placeholder, which INT-039 flags at `warn` | Round 10, decision 6; `docs/gantry-team-inputs.md` | From the gantry team |
-| A criterion on a tool's rated load (INT-039) | Milestone 8 gate, decision 1 | Awaits the owner |
-| `validate` warns of mistakes the files show: coils, power, a switch beyond the end stops | Milestone 8 gate, decision 2 | Awaits the owner |
-| One module for the rules `validate` and the run share, the firmware's include rule and a rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` replaced by `not_run` | Milestone 8 gate, decision 3 | Awaits the owner |
-| The report's approximation lines in plain words | Milestone 8 gate, decision 4 | Awaits the owner |
-| A digest over everything beside the design, and `integrity.yaml`, overrides, STEP files and hulls in the archive (REC-030) | Milestone 8 gate, decision 5 | Awaits the owner |
-| The forces of a weld, contacts and drag in recorded reactions, still those at the step's start (ENG-047, ENG-035) | Milestone 8 gate, decision 6 | Awaits the owner; moves stored recordings once |
-| A rope that snaps on a tension no step applied (ENG-034); the taut set that does not settle on a turning body | Milestone 8 gate, decision 7 | Awaits the owner; no shipped case meets either |
-| The impact check's threshold in one step (INT-011) | Milestone 8 gate, decision 8 | Awaits the owner |
+| A criterion on a tool's rated load (INT-039) | Milestone 8 gate, decision 1 | Ruled 2026-12-24: the next milestone |
+| `validate` warns of mistakes the files show: coils, power, a switch beyond the end stops | Milestone 8 gate, decision 2 | Ruled 2026-12-24: the next milestone |
+| One module for the rules `validate` and the run share, the firmware's include rule and a rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` replaced by `not_run` | Milestone 8 gate, decision 3 | Ruled 2026-12-24: the next milestone |
+| The report's approximation lines in plain words | Milestone 8 gate, decision 4 | Ruled 2026-12-24: the next milestone |
+| A digest over everything beside the design, and `integrity.yaml`, overrides, STEP files and hulls in the archive (REC-030) | Milestone 8 gate, decision 5 | Ruled 2026-12-24: the next milestone |
+| The forces of a weld, contacts and drag in recorded reactions, still those at the step's start (ENG-047, ENG-035) | Milestone 8 gate, decision 6 | Ruled 2026-12-24: the next milestone; moves stored recordings once |
+| A rope that snaps on a tension no step applied (ENG-034); the taut set that does not settle on a turning body | Milestone 8 gate, decision 7 | Ruled 2026-12-24: the next milestone; no shipped case meets either |
+| The impact check's threshold in one step (INT-011) | Milestone 8 gate, decision 8 | Ruled 2026-12-24: the next milestone |
 | LIB-008's renamed types through the reference tests themselves; a second user machine with a type of its own and a turning joint in ACC-055 | Round 11 gate review | The gate reviewer's turntable is there to take |
 
 ## Open values owed by the gantry team
