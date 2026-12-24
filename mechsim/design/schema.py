@@ -1557,6 +1557,10 @@ def _catalog_bytes(folder: Path) -> dict[Path, bytes]:
     return {path: path.read_bytes() for path in sorted(folder.glob("*.yaml"))}
 
 
+def _looks_like_a_catalog_file(path: Path) -> bool:
+    return path.suffix != ".yaml" and path.suffix.lower() in (".yaml", ".yml") and path.is_file()
+
+
 def _joined_catalog(catalog: str, base: Path, given: Registry) -> LoadedCatalog:
     """`given` with the `*.yaml` files of the folder `catalog` of `base`, the design file's folder. Raises DesignError,
     RegistryError or CatalogError naming the folder or the file."""
@@ -1569,6 +1573,11 @@ def _joined_catalog(catalog: str, base: Path, given: Registry) -> LoadedCatalog:
     if not folder.is_dir():
         raise DesignError(f"{catalog!r} is no folder in {root}, the design's own: make it, with the parts' files in it")
     try:
+        unread = [path.name for path in sorted(folder.iterdir()) if _looks_like_a_catalog_file(path)]
+        if len(unread) > 0:
+            advice = "rename it {!r}, or take it out of the folder"
+            lines = [f"{name!r} would not be read: {advice.format(f'{Path(name).stem}.yaml')}" for name in unread]
+            raise DesignError("\n".join(f"{catalog!r}: {line}" for line in lines))
         read = _catalog_bytes(folder)
         if len(read) == 0:
             raise DesignError(f"{catalog!r}: no catalog file (*.yaml) in {folder}: put the parts' files there")
@@ -1617,23 +1626,57 @@ def design_catalog_files(design: Design) -> tuple[tuple[str, bytes], ...]:
     return design._loaded_catalog.files
 
 
+def _named_catalog(path: Path) -> str | None:
+    """The folder the design file at `path` names under `catalog`, the rest of the file not looked at: None when there
+    is no such file or it has no such field. DesignError when the file cannot be read or the field is refused."""
+    if not os.path.exists(path):
+        return None
+    try:
+        data = yaml_loader().load(path.read_text(encoding="utf-8"))
+    except Exception as error:
+        raise DesignError(f"{path}: YAML parse error: {error}") from error
+    if not isinstance(data, Mapping):
+        raise DesignError(f"{path}: not a design file: it states no fields")
+    named = data.get("catalog")
+    if named is None:
+        return None
+    try:
+        return _own_folder(TypeAdapter(RepoPath).validate_python(named), "the parts' files")
+    except ValidationError as error:
+        raise DesignError("\n".join(f"{path}: catalog: {line}" for line in _format_errors(error))) from error
+    except ValueError as error:
+        raise DesignError(f"{path}: catalog: {error}") from error
+
+
 def catalog_beside(folder: Path, given: Registry | None = None) -> Registry:
     """The run's catalog for a file beside a design file, read without that design: `given` (the shipped one by default)
-    with the catalog folder `folder/design.yaml` names; `given` alone when there is no such file, or it cannot be read
-    or names none. DesignError when that folder does not load."""
+    with the catalog folder `folder/design.yaml` names; `given` alone when there is no such file or it names none.
+    DesignError, with the design file's path, when that file cannot be read, or its folder is refused or does not
+    load."""
     base = given
     if base is None:
         base = default_registry()
     path = folder / DESIGN_FILE
-    try:
-        data = yaml_loader().load(path.read_text(encoding="utf-8"))
-        named = TypeAdapter(RepoPath).validate_python(data["catalog"])
-    except Exception:
+    named = _named_catalog(path)
+    if named is None:
         return base
     try:
         return _joined_catalog(named, folder, base).registry
     except (DesignError, RegistryError, CatalogError) as error:
         raise DesignError("\n".join(f"{path}: catalog: {line}" for line in str(error).splitlines())) from error
+
+
+def in_a_designs_catalog(path: Path) -> bool:
+    """Whether the file at `path` lies in the catalog folder that a design file above it names (DES-060)."""
+    folder = _real(path.parent)
+    for above in folder.parents:
+        try:
+            named = _named_catalog(above / DESIGN_FILE)
+        except DesignError:
+            continue
+        if named is not None and _real(above / named) == folder:
+            return True
+    return False
 
 
 # ===== Design ==========================================================
@@ -1828,7 +1871,7 @@ def cross_check(
     instances = [component.name for component in design.components]
     _duplicates([*bodies, *joints, *instances], "body, joint or component name", errors)
     for index, body in enumerate(design.bodies):
-        _check_body(f"bodies[{index}]", body, registry, materials, errors)
+        _check_body(f"bodies[{index}]", body, design, registry, materials, errors)
     if WORLD in bodies:
         errors.append(f"bodies: {WORLD!r} is reserved")
     _check_joints(design, errors)
@@ -1846,6 +1889,13 @@ def cross_check(
     _check_ropes(design, registry, errors)
     _check_bearings(design, registry, errors)
     return errors
+
+
+def _unknown(what: str, name: str, design: Design) -> str:
+    line = f"unknown {what} {name!r}"
+    if design.catalog is None:
+        line += " (your own parts and types: `catalog: <folder>`, DES-060)"
+    return line
 
 
 def section_part_values(body: Body, registry: Registry) -> dict[str, float] | None:
@@ -1883,7 +1933,7 @@ def _check_ropes(design: Design, registry: Registry, errors: list[str]) -> None:
         if rope.name in taken:
             errors.append(f"{path}.name: {rope.name!r} is already a body, joint or component name")
         if not registry.has_part(rope.part):
-            errors.append(f"{path}.part: unknown catalog part {rope.part!r}")
+            errors.append(f"{path}.part: {_unknown('catalog part', rope.part, design)}")
         else:
             values = registry.part(rope.part).values
             missing = [name for name in ROPE_PARAMETERS if not isinstance(values.get(name), float)]
@@ -1903,7 +1953,7 @@ def _check_bearings(design: Design, registry: Registry, errors: list[str]) -> No
         for place, bearing in enumerate(joint.bearings):
             path = f"joints[{index}].bearings[{place}].part"
             if not registry.has_part(bearing.part):
-                errors.append(f"{path}: unknown catalog part {bearing.part!r}")
+                errors.append(f"{path}: {_unknown('catalog part', bearing.part, design)}")
                 continue
             kind = registry.part(bearing.part).type
             if registry.component_type(kind).category != "bearing":
@@ -1926,7 +1976,14 @@ def _check_material(path: str, material: Any, materials: dict[str, Material], er
     return materials[material]
 
 
-def _check_body(path: str, body: Body, registry: Registry, materials: dict[str, Material], errors: list[str]) -> None:
+def _check_body(
+    path: str,
+    body: Body,
+    design: Design,
+    registry: Registry,
+    materials: dict[str, Material],
+    errors: list[str],
+) -> None:
     _check_flexible(path, body, registry, errors)
     record = _check_material(f"{path}.material", body.material, materials, errors)
     if record is not None and not isinstance(body.process, OpenValue):
@@ -1939,9 +1996,9 @@ def _check_body(path: str, body: Body, registry: Registry, materials: dict[str, 
     if body.catalog_part is not None:
         reference = body.catalog_part
         if not registry.has_type(reference.type):
-            errors.append(f"{path}.catalog_part.type: unknown component type {reference.type!r}")
+            errors.append(f"{path}.catalog_part.type: {_unknown('component type', reference.type, design)}")
         elif not registry.has_part(reference.part):
-            errors.append(f"{path}.catalog_part.part: unknown catalog part {reference.part!r}")
+            errors.append(f"{path}.catalog_part.part: {_unknown('catalog part', reference.part, design)}")
         elif registry.part(reference.part).type != reference.type:
             errors.append(f"{path}.catalog_part.part: part {reference.part!r} is not of type {reference.type!r}")
 
@@ -2124,11 +2181,11 @@ def _check_component(
     errors: list[str],
 ) -> None:
     if not registry.has_type(component.type):
-        errors.append(f"{path}.type: unknown component type {component.type!r}")
+        errors.append(f"{path}.type: {_unknown('component type', component.type, design)}")
         return
     kind = registry.component_type(component.type)
     if not registry.has_part(component.part):
-        errors.append(f"{path}.part: unknown catalog part {component.part!r}")
+        errors.append(f"{path}.part: {_unknown('catalog part', component.part, design)}")
         return
     if registry.part(component.part).type != component.type:
         errors.append(f"{path}.part: part {component.part!r} is not of type {component.type!r}")

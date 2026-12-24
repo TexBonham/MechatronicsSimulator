@@ -115,7 +115,6 @@ from mechsim.testing.core_wiring import (
     RunnerParty,
     RunnerState,
     WiringError,
-    controller_files,
     controller_party,
     core_type,
     emulated_refusals,
@@ -1120,8 +1119,9 @@ class CoreDriver:
                     if refusals:
                         raise WiringError("\n".join(refusals))
                     renode = config.renode
-                controller = controller_party(build, config.control_rate, work_directory(), renode, config.seed)
-                self._firmware_files = controller_files(build, config.control_rate, renode is not None)
+                controller, self._firmware_files = controller_party(
+                    build, config.control_rate, work_directory(), renode, config.seed
+                )
                 for fault in self._freezes:
                     if fault.end_tick is None:
                         raise WiringError("fault 'controller_freeze': needs a window")

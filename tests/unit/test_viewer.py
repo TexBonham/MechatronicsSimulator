@@ -261,6 +261,16 @@ def test_body_geometry_comes_from_the_design_file_bytes() -> None:
 
 
 @pytest.mark.req("VIE-015")
+def test_a_design_that_no_longer_validates_beside_its_bodies_still_draws() -> None:
+    text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
+    shown = body_geometry(text.encode())
+    assert len(shown) > 1
+    assert text.count("type: step_dir_driver\n") > 0
+    later = text.replace("type: step_dir_driver\n", "type: a_type_of_then\n") + "a_field_of_then: 1\n"
+    assert body_geometry(later.encode()) == shown
+
+
+@pytest.mark.req("VIE-015")
 def test_box_sphere_capsule_and_open_sizes() -> None:
     text = (ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8")
     shapes = """        - shape: box

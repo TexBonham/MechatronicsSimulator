@@ -49,7 +49,7 @@ def _written(machine: Path, folder: Path, kinds: dict[str, tuple[str, str]]) -> 
     for item in design["components"]:
         if item["name"] in kinds:
             item["type"], item["part"] = kinds[item["name"]]
-    (named,) = re.findall(r"names the folder, `catalog: (\w+)`", SECTION)
+    (named,) = re.findall(r"A top-level line of `design.yaml` names it, `catalog: (\w+)`", SECTION)
     assert f"`lever/{named}/`" in SECTION
     design["catalog"] = named
     home = folder.parent / f"designs{len(kinds)}"

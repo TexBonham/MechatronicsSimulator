@@ -25,8 +25,8 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
   `controller/state` (index into `controller/state_names`), `events` (row, tick, seconds, source, kind, detail),
   `inputs/design_file`, `inputs/test_case_file` (bytes); `inputs/design_folder/<path>` (bytes; REC-030): the design's own
   catalog and firmware files as they ran, only for a design with any; `RunIdentity.design_folder` = `((path, bytes), ...)` in
-  name order, `/` between, no path that leads out of a folder. From `RunReport.firmware_files` (`core_wiring.controller_files`,
-  checked against the build's stamp) and `design_catalog_files`, joined by the runner into `RunMetadata.design_folder`.
+  name order, `/` between, no path that leads out of a folder. From `RunReport.firmware_files` (`core_wiring.controller_party`,
+  taken with the build under its lock) and `design_catalog_files`, joined by the runner into `RunMetadata.design_folder`.
 - `coupling` group attrs `names`, `kinds` (name order); series `coupling/value/<name>` (float64, NaN for none and
   payload) and `coupling/digest/<name>` (S64, SHA-256 of a payload's canonical content, empty otherwise) (REC-028).
   Transmissions also record `shaft_load_torque`, `force`, `stretch`, `power_flow` (0 static, 1 forward, 2 backward).

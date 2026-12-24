@@ -505,6 +505,20 @@ class ChannelsSummary(StrictModel):
 # ===== Helpers ==========================================================
 
 
+def catalog_errors_once(results: Sequence[ValidationResult], design: Path | None = None) -> list[ValidationResult]:
+    """What `validate` found at the paths of one command, given with this `design`: what is wrong with a catalog file is
+    told in that file's entry alone, whichever path brought it (DES-060). Done twice, it changes nothing more."""
+    entries = [(Path(file.path), file.kind, file.errors) for result in results for file in result.files]
+    folders: list[Path] = []
+    if design is not None:
+        folders.append(design.parent)
+    told = iter(told_once(entries, folders))
+    return [
+        ValidationResult(files=[file.model_copy(update={"errors": next(told)}) for file in result.files])
+        for result in results
+    ]
+
+
 @dataclass
 class _Replay:
     archive: Path
@@ -806,12 +820,8 @@ class Facade:
                 continue
             kind, errors = validate_file(file, designs_root, self._services.runner, known=known)
             results.append(FileValidation(path=str(file), kind=kind, errors=errors))
-        refused = [Path(item.path) for item in results if item.kind == "catalog" and len(item.errors) > 0]
-        if len(refused) > 0:
-            for item in results:
-                if item.kind != "catalog":
-                    item.errors = told_once(item.errors, refused)
-        return ValidationResult(files=results)
+        (result,) = catalog_errors_once([ValidationResult(files=results)], design)
+        return result
 
     def _inside(self, path: Path, requirement: str = "FAC-017", field: str = "path") -> Path:
         """`path` relative to the files root unless absolute, links resolved; outside the root, on another drive, or

@@ -22,6 +22,8 @@ import pytest
 from mechsim.cli import EXIT_ERROR, EXIT_PASS, main
 from mechsim.design.schema import (
     DesignError,
+    blob_hash,
+    blob_hash_of,
     catalog_beside,
     design_catalog_files,
     design_registry,
@@ -45,7 +47,7 @@ from mechsim.testing.runner import RunnerError, _design_folder, run_case
 from tests.unit.firmware_support import require_cross_compiler
 from tests.unit.test_design_guide import DESIGN, FILES, SOURCE
 from tests.unit.test_fea_handoff import _closed_form_member, _result
-from tests.unit.test_firmware_application import _changed, _link, _own_arm, _snapshot, numbers
+from tests.unit.test_firmware_application import BACKWARDS, _changed, _link, _own_arm, _snapshot, numbers
 from tests.unit.test_library_user_parts import user_part, write
 from tests.unit.test_preflight import own_builds
 
@@ -317,6 +319,73 @@ def test_a_folder_that_does_not_load_ends_every_command(
 
 
 @pytest.mark.req("DES-060")
+@pytest.mark.parametrize(
+    ("name", "other"), [("extra.yml", "extra.yaml"), ("my extra.YAML", "my extra.yaml"), ("a.b.Yml", "a.b.yaml")]
+)
+def test_a_file_that_only_looks_like_a_catalog_file_is_refused_with_the_name_to_give_it(
+    tmp_path: Path, name: str, other: str
+) -> None:
+    """A broken one beside a good file passed without a word. Any other file, and a folder of such a name, is let be."""
+    path, _ = machine(tmp_path)
+    folder = path.parent / "parts"
+    (folder / "notes.txt").write_text("types: [", encoding="utf-8")
+    (folder / "old.yml").mkdir()
+    assert validate_design_file(path) == []
+    (folder / name).write_text("types: [", encoding="utf-8")
+    said = f"catalog: 'parts': {name!r} would not be read: rename it {other!r}, or take it out of the folder"
+    assert validate_design_file(path) == [f"{path}: {said}"]
+    (folder / PARTS.split("/")[1]).unlink()
+    assert validate_design_file(path) == [f"{path}: {said}"]
+
+
+def _gantry(folder: Path, edit: Callable[[dict[str, Any]], None], catalog: bool) -> list[str]:
+    """The errors of the shipped gantry with this edit, with a catalog folder of its own or without."""
+    folder.mkdir()
+    text = (ROOT / "designs" / "gantry" / "design.yaml").read_text(encoding="utf-8")
+    data = json.loads(json.dumps(yaml_loader().load(text)))
+    edit(data)
+    if catalog:
+        data["catalog"] = "parts"
+        _parts(folder)
+    (folder / "design.yaml").write_text(json.dumps(data), encoding="utf-8")
+    return validate_design_file(folder / "design.yaml")
+
+
+def _bearing(data: dict[str, Any]) -> None:
+    joint = next(item for item in data["joints"] if len(item.get("bearings", [])) > 0)
+    joint["bearings"][0]["part"] = "mine"
+
+
+@pytest.mark.req("DES-060", "DES-016")
+@pytest.mark.parametrize(
+    ("edit", "words"),
+    [
+        (lambda data: data["components"][0].update(part="mine"), "components[0].part: unknown catalog part 'mine'"),
+        (lambda data: data["components"][0].update(type="mine"), "components[0].type: unknown component type 'mine'"),
+        (lambda data: data["ropes"][0].update(part="mine"), "ropes[0].part: unknown catalog part 'mine'"),
+        (_bearing, ".part: unknown catalog part 'mine'"),
+        (
+            lambda data: data["bodies"][0].update(catalog_part={"type": "mine", "part": "mine"}),
+            "bodies[0].catalog_part.type: unknown component type 'mine'",
+        ),
+        (
+            lambda data: data["bodies"][0].update(catalog_part={"type": "flexible_beam", "part": "mine"}),
+            "bodies[0].catalog_part.part: unknown catalog part 'mine'",
+        ),
+    ],
+)
+def test_an_unknown_part_is_told_where_ones_own_are_named(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None], words: str
+) -> None:
+    """In a design that names no folder; one that does has said where."""
+    without = [line for line in _gantry(tmp_path / "without", edit, False) if words in line]
+    assert len(without) == 1
+    assert without[0].endswith(f"{words} (your own parts and types: `catalog: <folder>`, DES-060)")
+    (line,) = [line for line in _gantry(tmp_path / "with", edit, True) if words in line]
+    assert line.endswith(words)
+
+
+@pytest.mark.req("DES-060")
 @pytest.mark.parametrize("value", [".", "..", "../parts", "/parts", "C:/parts", "parts\\mine", ""])
 def test_the_field_is_a_folder_below_the_designs(tmp_path: Path, value: str) -> None:
     path, _ = machine(tmp_path)
@@ -466,22 +535,79 @@ def test_validate_and_the_list_of_designs_know_the_users_parts(tmp_path: Path) -
     assert "errors" not in listed.model_dump() or listed.model_dump()["errors"] == []
 
 
+def _wrong_unit(folder: Path) -> None:
+    write(folder / PARTS, [], [user_part(MOTOR, rotor_inertia="1 furlong")])
+
+
+def _out_of_bounds(folder: Path) -> None:
+    write(folder / PARTS, [], [user_part(GEAR, efficiency="1.5")])
+
+
+def _empty(folder: Path) -> None:
+    (folder / PARTS).write_text("", encoding="utf-8")
+
+
+def _no_types(folder: Path) -> None:
+    (folder / PARTS).write_text("parts: []\n", encoding="utf-8")
+
+
+def _told(*paths: Path, design: Path | None = None) -> list[str]:
+    """The lines of `mechsim validate` on these paths about what is wrong."""
+    argv: list[object] = ["validate", *paths]
+    if design is not None:
+        argv += ["--design", design]
+    code, _, err = _call(*argv)
+    assert code != EXIT_PASS
+    return err.splitlines()
+
+
 @pytest.mark.req("DES-060", "FAC-010")
-def test_a_wrong_parts_file_is_told_of_once(tmp_path: Path) -> None:
-    """In the entry of the file itself; the design, its integrity file and its case are invalid and name the file."""
+@pytest.mark.parametrize("change", [_shipped_name, _broken, _wrong_unit, _out_of_bounds, _empty, _no_types])
+def test_what_is_wrong_with_a_parts_file_is_told_in_its_entry_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None]
+) -> None:
+    """For a folder and for paths given one by one, in any order and spelling: the file's own lines once and whole, and
+    one line for each of the others, which begins with its own path. The design alone says all of it itself."""
+    design, case = machine(tmp_path)
+    change(design.parent)
+    parts, integrity = design.parent / PARTS, design.parent / "integrity.yaml"
+    own = _told(parts)
+    assert own[0].startswith(f"{parts}: ") or own[0].startswith("duplicate ")
+    says = "does not load, as said of the file itself"
+    cut = {
+        case: f"{case}: design: the design does not load: {design}: catalog: {parts} {says}",
+        design: f"{design}: catalog: {parts} {says}",
+        integrity: f"{integrity}: {design}: catalog: {parts} {says}",
+    }
+    assert _told(tmp_path, design=design) == [*cut.values(), *own]
+    assert _told(design, case, parts, design=design) == [cut[design], cut[case], *own]
+    assert _told(parts, integrity) == [*own, cut[integrity]]
+    alone = _told(design)
+    assert [line.removeprefix(f"{design}: catalog: ") for line in alone] == own
+    monkeypatch.chdir(design.parent)
+    assert _told(Path("design.yaml"), parts) == [f"design.yaml: catalog: {parts} {says}", *own]
+
+
+@pytest.mark.req("DES-060", "FAC-010")
+def test_another_error_beside_a_wrong_parts_file_stays(tmp_path: Path) -> None:
+    """Two files of the folder, each with an error of its own, and one of the design's that is not the folder's."""
     design, _ = machine(tmp_path)
-    _shipped_name(design.parent)
-    shutil.copytree(tmp_path / "cases", design.parent / "cases")
-    result = {Path(item.path).name: item.errors for item in Facade(default_services()).validate(design.parent).files}
-    wrong = f"duplicate catalog part '{MOTOR}'"
-    assert sum(error.count(wrong) for errors in result.values() for error in errors) == 1, result
-    assert wrong in result["mine.yaml"][0]
-    (line,) = result["design.yaml"]
-    assert line == f"{design}: catalog: {design.parent / PARTS} does not load, as said of the file itself"
-    assert len(result["integrity.yaml"]) == 1
-    assert PARTS.split("/")[1] in result["integrity.yaml"][0]
-    alone = Facade(default_services()).validate(design).files
-    assert wrong in alone[0].errors[0]
+    _wrong_unit(design.parent)
+    second = design.parent / "parts" / "other.yaml"
+    write(second, [], [{**user_part(GEAR, efficiency="1.5"), "name": "other_gear"}])
+    data = json.loads(design.read_text(encoding="utf-8"))
+    design.write_text(json.dumps({**data, "materials": {"overrides": "none.yaml"}}), encoding="utf-8")
+    ((only,),) = [[line for line in validate_design_file(design) if ": materials.overrides: " in line]]
+    told = _told(design.parent)
+    parts = design.parent / PARTS
+    assert only in told
+    assert f"{design}: catalog: {parts} does not load, as said of the file itself" in told
+    for file, words in ((parts, "'1 furlong' has dimension"), (second, "value 1.5 above maximum")):
+        assert sum(words in line for line in told) == 1, told
+        assert sum(line.startswith(f"{file}: ") for line in told) == 1
+    entries = {Path(item.path).name: item.errors for item in Facade(default_services()).validate(design.parent).files}
+    assert "'1 furlong' has dimension" in "\n".join(entries["mine.yaml"])
+    assert "value 1.5 above maximum" in "\n".join(entries["other.yaml"])
 
 
 @pytest.mark.req("DES-060", "INT-034")
@@ -508,6 +634,45 @@ def test_a_file_beside_a_design_is_read_with_the_designs_parts(tmp_path: Path) -
         _part(f"user_{MOTOR}", design.parent, None)
 
 
+@pytest.mark.req("DES-060")
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("catalog: [", "YAML parse error: "),
+        ("- catalog\n", "not a design file: it states no fields"),
+        ("", "not a design file: it states no fields"),
+        ("catalog: ../lever/parts\n", "catalog: "),
+        ("catalog: .\n", "catalog: path '.' is the design file's own folder: "),
+        ("catalog: 3\n", "catalog: "),
+    ],
+)
+def test_a_design_file_that_cannot_say_its_catalog_is_the_error(tmp_path: Path, text: str, words: str) -> None:
+    """What stands beside it is not read with the shipped catalog alone instead: that said `no fastener grade '9.9'`."""
+    design, _ = machine(tmp_path)
+    integrity = design.parent / "integrity.yaml"
+    design.write_text(text, encoding="utf-8")
+    with pytest.raises(DesignError) as raised:
+        catalog_beside(design.parent)
+    assert str(raised.value).startswith(f"{design}: {words}")
+    told = _told(integrity)
+    assert told[0].startswith(f"{integrity}: {design}: {words}")
+    assert "9.9" not in "".join(told)
+    with pytest.raises(StepError, match="design"):
+        _part(MOTOR, design.parent, None)
+
+
+@pytest.mark.req("DES-060")
+@pytest.mark.parametrize("text", [None, "name: lever\n", "catalog: null\n"])
+def test_a_file_beside_no_design_or_one_without_the_field_reads_what_it_is_given(
+    tmp_path: Path, text: str | None
+) -> None:
+    if text is not None:
+        (tmp_path / "design.yaml").write_text(text, encoding="utf-8")
+    other = load_registry(CATALOG_DIR)
+    assert catalog_beside(tmp_path) is default_registry()
+    assert catalog_beside(tmp_path, other) is other
+
+
 # ===== The archive ======================================================
 
 
@@ -527,7 +692,7 @@ def _shown(archive: Path) -> dict[str, str]:
         "body": lambda: facade.probe(run, "body", "lever"),
         "joint": lambda: facade.probe(run, "joint", "motor_spin"),
         "signal": lambda: facade.probe(run, "signal", "lever_driver.enable"),
-        "pin": lambda: facade.probe(run, "pin", "PJ1"),
+        "pin": lambda: facade.probe(run, "pin", "lever_driver.dir"),
         "stress": lambda: facade.member_stress(run),
         "integrity": lambda: facade.integrity_results(run),
         "csv": lambda: facade.load_case(run, "csv"),
@@ -547,7 +712,7 @@ def test_an_archive_shows_the_same_whatever_becomes_of_the_users_files(tmp_path:
     design, case = machine(tmp_path)
     archive = _run(design, case, tmp_path / "runs")
     files, before = _files(design), _shown(archive)
-    for name in ("geometry", "body", "joint", "signal", "timeline"):
+    for name in ("geometry", "body", "joint", "signal", "pin", "timeline"):
         assert not before[name].startswith("refused"), before[name]
     _broken(design.parent)
     assert _shown(archive) == before
@@ -610,26 +775,74 @@ def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) 
     with RunArchive(tmp_path / "runs" / "L2-seed1.h5") as run:
         assert run.identity.design_folder == files
         assert run.identity.design_file == shown
+        assert run.identity.design_source_hash == blob_hash_of(shown) != blob_hash(design)
     by_hand(tmp_path / "runs" / "L2-seed1.h5", OWN)
 
 
 @pytest.mark.req("REC-030", "TST-045")
-def test_firmware_edited_since_its_build_ends_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_firmware_edited_while_it_is_built_ends_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     design, case = machine(tmp_path)
-    party = core_wiring.controller_party
+    make = core_wiring.core.build_host_firmware
 
-    def edited(*arguments: Any, **named: Any) -> Any:
-        made = party(*arguments, **named)
+    def edited(request: Any) -> Any:
+        made = make(request)
         with (tmp_path / SOURCE).open("a", encoding="utf-8") as file:
             file.write("/* later */\n")
         return made
 
-    monkeypatch.setattr(core_driver, "controller_party", edited)
+    monkeypatch.setattr(core_wiring.core, "build_host_firmware", edited)
     code, out, err = _call("run", case, "--design", design, "--out", tmp_path / "runs")
     assert code == EXIT_ERROR
-    assert "firmware load failed: the C files in " in out + err
-    assert ": they changed while the controller was built and loaded: run again" in out + err
+    assert "firmware load failed: its files changed while they were built: run again" in out + err
     assert not (tmp_path / "runs" / "L2-seed1.h5").exists()
+
+
+def _built_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: Path, design: Path, chip: bool) -> None:
+    """A run after whose controller is loaded the folder is edited, to turn the other way, and built again in its place,
+    as another process may: it is the run of the files as they were, and its archive holds those."""
+    files = _files(design)
+    party = core_wiring.controller_party
+
+    def then_built(build: Any, rate: Any, *others: Any) -> Any:
+        made = party(build, rate, *others)
+        text = (tmp_path / SOURCE).read_text(encoding="utf-8")
+        (tmp_path / SOURCE).write_text(BACKWARDS(text), encoding="utf-8", newline="\n")
+        if chip:
+            core_wiring._target_image(build, int(rate))
+        else:
+            core_wiring.power_on_state(build, rate, core_wiring.work_directory())
+        return made
+
+    monkeypatch.setattr(core_driver, "controller_party", then_built)
+    archive = _run(design, case, tmp_path / "runs")
+    assert _files(design) != files
+    with RunArchive(archive) as run:
+        assert run.identity.design_folder == files
+    with h5py.File(archive, "r") as h5:
+        names = list(h5["physics/joint_positions"].attrs["names"])
+        assert h5["physics/joint_positions"][-1, names.index("lever_joint")] > 0.0
+
+
+@pytest.mark.req("REC-030", "TST-045")
+def test_firmware_built_again_by_another_after_the_load_is_not_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    design, case = machine(tmp_path)
+    _built_again(tmp_path, monkeypatch, case, design, chip=False)
+
+
+@pytest.mark.renode
+@pytest.mark.req("REC-030", "TST-045", "CTL-008")
+def test_a_chips_image_built_again_by_another_after_the_load_is_not_the_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    require_cross_compiler()
+    design, case = machine(tmp_path)
+    data = json.loads(case.read_text(encoding="utf-8"))
+    data |= {"controller_mode": "emulated", "end": {"at": "0.1 s", "max_duration": "0.1 s"}}
+    data["criteria"][0]["limit"] = "-10 rad"
+    case.write_text(json.dumps(data), encoding="utf-8")
+    _built_again(tmp_path, monkeypatch, case, design, chip=True)
 
 
 @pytest.mark.req("REC-030")

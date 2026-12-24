@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath
 from typing import Any
 
@@ -18,6 +19,7 @@ from mechsim.design.schema import (
     catalog_beside,
     design_materials,
     design_registry,
+    in_a_designs_catalog,
     load_design,
     read_design,
     yaml_loader,
@@ -188,21 +190,73 @@ def base_registry(runner: Services | None) -> Registry:
     return runner.registry
 
 
-def told_once(errors: Sequence[str], refused: Sequence[Path]) -> list[str]:
-    """`errors` of a file, each one that repeats what is wrong with a catalog file of `refused` cut to a line that names
-    the file: in one `validate` call that file's own entry has said it (DES-060)."""
+# The words before a catalog error in the entry of a design, of its integrity file and of its cases.
+_CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
+
+
+def told_once(entries: Sequence[tuple[Path, str | None, list[str]]], folders: Sequence[Path] = ()) -> list[list[str]]:
+    """The errors of each entry (path, kind, errors) of one command, each line that a refused catalog file's own entry
+    has cut to one that names the file (DES-060); a line that entry does not have stays. The files are told by the
+    paths the entries and `folders`, those of designs named beside them, may spell them with."""
+    refused = [(path, errors) for path, kind, errors in entries if kind in ("catalog", None) and len(errors) > 0]
+    spelled: dict[str, Path] = {}
+    shown: dict[Path, str] = {}
+    for path, _ in refused:
+        place = path.parent.resolve() / path.name
+        shown.setdefault(place, str(path))
+        for spelling in (path, path.absolute(), place):
+            spelled[str(spelling)] = place
+        for folder in (*(entry[0].parent for entry in entries), *folders):
+            if place.is_relative_to(folder.resolve()):
+                spelled[str(folder / place.relative_to(folder.resolve()))] = place
+    if len(spelled) == 0:
+        return [errors for _, _, errors in entries]
+    longest_first = "|".join(re.escape(text) for text in sorted(spelled, key=len, reverse=True))
+    names = re.compile(rf"(?<![^\s'\"(])(?:{longest_first})(?!\w)")
+
+    def plain(line: str) -> str:
+        return names.sub(lambda found: str(spelled[found.group()]), line)
+
+    said: dict[Path, set[str]] = {place: set() for place in shown}
+    for path, errors in refused:
+        said[spelled[str(path)]].update(plain(line) for error in errors for line in error.splitlines())
+    return [_cut(errors, spelled.get(str(path)), names, spelled, shown, said, plain) for path, _, errors in entries]
+
+
+def _cut(
+    errors: list[str],
+    own: Path | None,
+    names: re.Pattern[str],
+    spelled: Mapping[str, Path],
+    shown: Mapping[Path, str],
+    said: Mapping[Path, set[str]],
+    plain: Callable[[str], str],
+) -> list[str]:
     told: list[str] = []
+    cut: list[str] = []
+    going_on: set[str] = set()
     for error in errors:
         lines: list[str] = []
         for line in error.splitlines():
-            head, found, _ = line.partition("catalog: ")
-            files = [str(path) for path in refused if str(path) in error or str(path.resolve()) in error]
-            if found != "" and len(files) > 0:
-                line = f"{head}catalog: {', '.join(files)} does not load, as said of the file itself"
-            if line not in lines:
+            head, text = "", line
+            found = _CATALOG_ERROR.match(line)
+            if found is not None:
+                head, text = found.groups()
+            named = dict.fromkeys(spelled[name] for name in names.findall(text))
+            there = [place for place in named if place != own and plain(text) in said[place]]
+            if len(there) > 0:
+                going_on = set().union(*(said[place] for place in there))
+                files = ", ".join(shown[place] for place in there)
+                line = f"{head}{files} does not load, as said of the file itself"
+                if line not in cut:
+                    cut.append(line)
+                    lines.append(line)
+            elif plain(text) not in going_on:
+                going_on = set()
                 lines.append(line)
-        told.append("\n".join(lines))
-    return list(dict.fromkeys(told))
+        if len(lines) > 0:
+            told.append("\n".join(lines))
+    return told
 
 
 def _case_errors(
@@ -278,6 +332,8 @@ def validate_file(
         kind = file_kind(path)
     except Exception as error:
         return None, [f"{path}: YAML parse error: {error}"]
+    if kind is None and in_a_designs_catalog(path):
+        kind = "catalog"
     if kind == "chip":
         return kind, validate_chip_file(path)
     if kind == "case":
@@ -316,8 +372,10 @@ def validate_file(
     if kind == "integrity":
         try:
             load_config(path, catalog_beside(path.parent, base_registry(runner)))
-        except (IntegrityError, DesignError) as error:
+        except IntegrityError as error:
             return kind, [str(error)]
+        except DesignError as error:
+            return kind, [f"{path}: {line}" for line in str(error).splitlines()]
         return kind, []
     if kind == "fea_result":
         try:
