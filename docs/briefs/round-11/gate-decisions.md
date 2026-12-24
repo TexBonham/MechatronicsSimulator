@@ -28,6 +28,7 @@
 | `mechsim channels` and its `--out` rules | FAC-024 |
 | `catalog`: the design's own parts folder; the archive's new entries | DES-060, REC-030 |
 | A type says what it senses (`senses`), holds (`acts_on`) and how it moves (`transmission`); a declaration nothing reads is refused | LIB-008, DES-043 |
+| A machine of the user's own, outside the repository, from the command line: the milestone's proof as a test, on the lift its first reader made (`tests/fixtures/lift/`) | ACC-055 |
 | A parts-only catalog file writes `types: []`; a copy of a shipped file no longer validates, its names being taken; `schemas/component.json` allows empty `types` | LIB-007 |
 | What `validate` refuses: everything a run would, all at once; `--design` for a case outside the repository | DES-058, FAC-010 |
 | `suite --write-baseline` writes nothing when the design is what kept a case from running | TST-027 |
