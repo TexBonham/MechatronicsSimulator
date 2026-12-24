@@ -811,7 +811,7 @@ StepHealth MultibodyProvider::hold(State& state, double h) {
     }
     State after = before;
     after.t = before.t + h;
-    record_outputs(before, after, h, RopeReading::AtStart);
+    record_outputs(before, after, h, ForceReading::AtStart);
     outputs_.transmissions = transmission_states(after.q, after.v);
     record_members_and_ropes(before, after, h);
     outputs_.rope_passes = 0;

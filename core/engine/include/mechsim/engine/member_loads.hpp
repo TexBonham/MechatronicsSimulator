@@ -208,7 +208,7 @@ inline constexpr double carried_window_periods_max = 100.0;
 [[nodiscard]] Eigen::Index carried_window_bucket(double x);
 
 // poses at the configuration the reactions were computed at: the step's start state, as record_outputs uses. The
-// reactions are that state's too, but for a rope's force, the one the step applied (rope.hpp, Force in the step).
+// reactions carry the forces the step applied there (rope.hpp and contact.hpp, Force in the step; drag.hpp).
 [[nodiscard]] MemberOutput member_end_loads(const LumpedBeam& beam, const std::vector<BodyOutput>& poses,
                                             const std::vector<JointOutput>& joints,
                                             const std::vector<ConstraintOutput>& constraints);
@@ -279,10 +279,10 @@ inline constexpr double carried_window_periods_max = 100.0;
 // rows (Moment channel) use v.
 //
 // Timing. The load applied in step n is the reaction recorded by step n - 1 (computed at step n - 1's start state
-// with its accelerations and row impulses). Before the first step there is none: the reaction is computed from the
-// first start state by Newton-Euler at zero acceleration, so a carried body at rest puts its static weight on the
-// member from the first step. The pair is explicit (lagged); it is not in K, D or the mass matrix. Its inertial
-// part for the member's own deflection is: Carried mass, next.
+// with its accelerations, row impulses and the forces it applied). Before the first step there is none: the reaction
+// is computed from the first start state by Newton-Euler at zero acceleration, so a carried body at rest puts its
+// static weight on the member from the first step. The pair is explicit (lagged); it is not in K, D or the mass
+// matrix. Its inertial part for the member's own deflection is: Carried mass, next.
 //
 // Carried mass (brief M3-E7d, ruling 70 b). A body of mass m that rode the deflected member at the foot point would
 // move with the parent plus u(p) y, u(p) = w_k u_k + w_{k+1} u_{k+1} the lever-interpolated deflection the pair

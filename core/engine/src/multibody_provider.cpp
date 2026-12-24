@@ -12,6 +12,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -786,9 +787,10 @@ Eigen::MatrixXd MultibodyProvider::point_jacobian(const Kinematics& kin, Eigen::
 }
 
 // Soft contact per detected point (ENG-020); the derivation is in contact.hpp.
-std::vector<ContactOutput> MultibodyProvider::add_contact_terms(const Kinematics& kin, const Eigen::VectorXd& v,
-                                                                DynamicsTerms& terms) const {
-    std::vector<ContactOutput> out;
+std::vector<MultibodyProvider::ContactRecord> MultibodyProvider::add_contact_terms(const Kinematics& kin,
+                                                                                  const Eigen::VectorXd& v,
+                                                                                  DynamicsTerms& terms) const {
+    std::vector<ContactRecord> out;
     const std::vector<Geometry>& geometries = contact_model_.geometries;
     if (geometries.empty()) {
         return out;
@@ -821,21 +823,24 @@ std::vector<ContactOutput> MultibodyProvider::add_contact_terms(const Kinematics
             if (!(c.depth > 0.0)) {
                 continue;
             }
-            const Eigen::MatrixXd g = point_jacobian(kin, gb.body, c.point) - point_jacobian(kin, ga.body, c.point);
-            const ContactForce f = contact_force(parameters, contact_model_.slip_velocity, c, g * v);
-            ContactOutput record;
-            record.body_a = ga.body;
-            record.body_b = gb.body;
-            record.point = c.point;
-            record.normal = c.normal;
-            record.depth = c.depth;
-            record.force = -f.force_on_b;
-            out.push_back(record);
+            ContactRecord record;
+            record.jacobian = point_jacobian(kin, gb.body, c.point) - point_jacobian(kin, ga.body, c.point);
+            const Eigen::MatrixXd& g = record.jacobian;
+            record.rate = g * v;
+            record.law = contact_force(parameters, contact_model_.slip_velocity, c, record.rate);
+            const ContactForce& f = record.law;
+            record.output.body_a = ga.body;
+            record.output.body_b = gb.body;
+            record.output.point = c.point;
+            record.output.normal = c.normal;
+            record.output.depth = c.depth;
+            record.output.force = -f.force_on_b;
             if (f.active) {
                 terms.force += g.transpose() * f.force_on_b;
                 terms.stiffness += g.transpose() * f.stiffness * g;
                 terms.damping += g.transpose() * f.damping * g;
             }
+            out.push_back(std::move(record));
         }
     }
     return out;
@@ -844,20 +849,17 @@ std::vector<ContactOutput> MultibodyProvider::add_contact_terms(const Kinematics
 // Payload weld (ENG-035): implicit 6-DOF spring-damper at the payload's com; the derivation is in contact.hpp.
 void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen::VectorXd& v,
                                              DynamicsTerms& terms) const {
-    payload_cache_.clear();
-    attachment_wrench_.clear();
-    attachment_point_.clear();
+    weld_cache_.clear();
     for (const WeldAttachment& a : attachments_) {
         const Body& payload = at(model_.bodies, a.body);
         const Transform& xp = at(kin.world, a.body);
         const Eigen::Matrix3d rp = xp.rotation.transpose();
         const Eigen::Vector3d com = world_point(xp, payload.com);
-        PayloadOutput record;
-        record.body = a.body;
+        WeldRecord record;
+        record.output.body = a.body;
+        record.point = com;
         if (!a.attached) {
-            payload_cache_.push_back(record);
-            attachment_wrench_.emplace_back(Vector6d::Zero());
-            attachment_point_.push_back(com);
+            weld_cache_.push_back(std::move(record));
             continue;
         }
         Eigen::Matrix3d rc = Eigen::Matrix3d::Identity();
@@ -876,35 +878,18 @@ void MultibodyProvider::add_attachment_terms(const Kinematics& kin, const Eigen:
             g.topRows<3>() -= world_jacobian(kin, a.carrier).topRows<3>();
         }
         g.bottomRows<3>() = point_jacobian(kin, a.body, com) - point_jacobian(kin, a.carrier, com);
-        const Vector6d rate = g * v;
-        const double w = angular_frequency(a);
-        const Eigen::Matrix3d inertia = rp * payload.inertia * rp.transpose();
-        Matrix6d k = Matrix6d::Zero();
-        Matrix6d d = Matrix6d::Zero();
-        if (a.gains.has_value()) {
-            const WeldGains& gains = *a.gains;
-            k.topLeftCorner<3, 3>() = rp * gains.rotational_stiffness * rp.transpose();
-            k.bottomRightCorner<3, 3>() = gains.stiffness * Eigen::Matrix3d::Identity();
-            d.topLeftCorner<3, 3>() = rp * gains.rotational_damping * rp.transpose();
-            d.bottomRightCorner<3, 3>() = gains.damping * Eigen::Matrix3d::Identity();
-        } else {
-            k.topLeftCorner<3, 3>() = w * w * inertia;
-            k.bottomRightCorner<3, 3>() = w * w * payload.mass * Eigen::Matrix3d::Identity();
-            d.topLeftCorner<3, 3>() = 2.0 * w * inertia;
-            d.bottomRightCorner<3, 3>() = 2.0 * w * payload.mass * Eigen::Matrix3d::Identity();
-        }
+        record.rate = g * v;
         Vector6d error;
         error << angle, offset;
-        const Vector6d wrench = -k * error - d * rate;
-        terms.force += g.transpose() * wrench;
-        terms.stiffness += g.transpose() * k * g;
-        terms.damping += g.transpose() * d * g;
-        record.carrier = a.carrier;
-        record.attached = true;
-        record.force = wrench.tail<3>();
-        payload_cache_.push_back(record);
-        attachment_wrench_.push_back(wrench);
-        attachment_point_.push_back(com);
+        record.law = weld_force(a, rp, payload.mass, payload.inertia, error, record.rate);
+        terms.force += g.transpose() * record.law.start;
+        terms.stiffness += g.transpose() * record.law.stiffness * g;
+        terms.damping += g.transpose() * record.law.damping * g;
+        record.output.carrier = a.carrier;
+        record.output.attached = true;
+        record.output.force = record.law.start.tail<3>();
+        record.jacobian = std::move(g);
+        weld_cache_.push_back(std::move(record));
     }
 }
 
@@ -1518,12 +1503,16 @@ void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, const SolvedSte
             at(wrenches, p.body) += to_body(at(kin.world, p.body), p.position, torque, force);
         }
     };
+    std::optional<Kinematics> solved_kin;
+    if (solved != nullptr && !model_.ropes.empty()) {
+        solved_kin = kinematics(solved->q, solved->v);
+    }
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const Rope& rope = at(model_.ropes, r);
         const std::vector<RopePoint> points = rope_points(kin, r, false);
         std::vector<RopePoint> ends;
-        if (solved != nullptr) {
-            ends = rope_points(solved->kin, r, false);
+        if (solved_kin.has_value()) {
+            ends = rope_points(*solved_kin, r, false);
         }
         const std::vector<RopeSegment> segments = rope_segments(points, r);
         const double l = at(rope_rest_, r) / rope.segments;
@@ -3084,8 +3073,11 @@ void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::Vecto
         }
         const Transform& x = at(kin.world, i);
         const Eigen::Vector3d point = world_point(x, body.com);
-        const Eigen::MatrixXd j = point_jacobian(kin, i, point);
-        const Eigen::Vector3d relative = (j * v) - wind;
+        DragRecord record;
+        record.jacobian = point_jacobian(kin, i, point);
+        const Eigen::MatrixXd& j = record.jacobian;
+        record.rate = j * v;
+        const Eigen::Vector3d relative = record.rate - wind;
         const double speed = relative.norm();
         if (!(speed > 0.0)) {
             continue;
@@ -3094,7 +3086,10 @@ void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::Vecto
         const double k = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
         terms.force -= k * (j.transpose() * relative);
         terms.damping += k * (j.transpose() * j);
-        drag_cache_.push_back(DragRecord{i, point, -k * relative});
+        record.law.coefficient = k;
+        record.law.wind = wind;
+        record.points.emplace_back(i, point);
+        drag_cache_.push_back(std::move(record));
     }
     const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
@@ -3115,20 +3110,26 @@ void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::Vecto
                 n.normalize();
             }
             const Eigen::Matrix3d across = identity - (n * n.transpose());
-            const Eigen::Vector3d relative = across * ((0.5 * (a.velocity + b.velocity)) - wind);
+            DragRecord record;
+            record.rate = 0.5 * (a.velocity + b.velocity);
+            const Eigen::Vector3d relative = across * (record.rate - wind);
             const double speed = relative.norm();
             if (!(speed > 0.0)) {
                 continue;
             }
             const double k = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
-            const Eigen::MatrixXd mid = 0.5 * (a.jacobian + b.jacobian);
+            record.jacobian = 0.5 * (a.jacobian + b.jacobian);
+            const Eigen::MatrixXd& mid = record.jacobian;
             terms.force -= k * (mid.transpose() * relative);
             terms.damping += k * (mid.transpose() * across * mid);
+            record.law = DragForce{k, across, wind};
+            record.share = 0.5;
             for (const RopePoint* end : {&a, &b}) {
                 if (end->body >= 0) {
-                    drag_cache_.push_back(DragRecord{end->body, end->position, -0.5 * k * relative});
+                    record.points.emplace_back(end->body, end->position);
                 }
             }
+            drag_cache_.push_back(std::move(record));
         }
     }
 }
@@ -3500,11 +3501,11 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         const Eigen::Index in_q = at(q_offset_, t.input_body);
         at(slip_offset_, i) += at(slip_, i) * output_per_input(t) * (state.q[in_q] - before.q[in_q]);
     }
-    RopeReading ropes = RopeReading::AtStart;
+    ForceReading reading = ForceReading::AtStart;
     if (backward_euler) {
-        ropes = RopeReading::AsApplied;
+        reading = ForceReading::AsApplied;
     }
-    record_outputs(before, state, h, ropes);
+    record_outputs(before, state, h, reading);
     outputs_.transmissions = transmission_states(state.q, state.v);
     for (Eigen::Index i = 0; i < transmissions; ++i) {
         if (at(loss_torque_, i).active) {
@@ -3555,21 +3556,63 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     return health;
 }
 
-void MultibodyProvider::record_outputs(const State& before, const State& after, double h, RopeReading ropes) {
+void MultibodyProvider::record_step_forces(const Kinematics& kin, const SolvedStep* solved,
+                                           std::vector<Vector6d>& external) {
+    outputs_.contacts.clear();
+    for (const ContactRecord& c : contact_cache_) {
+        ContactOutput out = c.output;
+        if (solved != nullptr && c.law.active) {
+            out.force = -c.law.applied(c.rate, c.jacobian * solved->v, solved->h);
+        }
+        if (out.body_a >= 0) {
+            at(external, out.body_a) +=
+                to_body(at(kin.world, out.body_a), out.point, Eigen::Vector3d::Zero(), out.force);
+        }
+        if (out.body_b >= 0) {
+            at(external, out.body_b) +=
+                to_body(at(kin.world, out.body_b), out.point, Eigen::Vector3d::Zero(), -out.force);
+        }
+        outputs_.contacts.push_back(out);
+    }
+    for (const DragRecord& d : drag_cache_) {
+        Eigen::Vector3d rate = d.rate;
+        if (solved != nullptr) {
+            rate = d.jacobian * solved->v;
+        }
+        const Eigen::Vector3d force = d.share * d.law.at(rate);
+        for (const auto& [body, point] : d.points) {
+            at(external, body) += to_body(at(kin.world, body), point, Eigen::Vector3d::Zero(), force);
+        }
+    }
+    outputs_.payloads.clear();
+    for (const WeldRecord& p : weld_cache_) {
+        PayloadOutput out = p.output;
+        Vector6d w = p.law.start;
+        if (solved != nullptr && out.attached) {
+            w = p.law.applied(p.rate, p.jacobian * solved->v, solved->h);
+            out.force = w.tail<3>();
+        }
+        at(external, out.body) += to_body(at(kin.world, out.body), p.point, w.head<3>(), w.tail<3>());
+        if (out.carrier >= 0) {
+            at(external, out.carrier) += to_body(at(kin.world, out.carrier), p.point, -w.head<3>(), -w.tail<3>());
+        }
+        outputs_.payloads.push_back(out);
+    }
+}
+
+void MultibodyProvider::record_outputs(const State& before, const State& after, double h, ForceReading reading) {
     const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
     const Kinematics& kin = *entry->kin;
     Eigen::VectorXd solved = after.v;
     if (free_split_ && free_carry_.size() == nv_) {
         solved = after.v - free_carry_;
     }
-    std::vector<Vector6d> external;
-    if (ropes == RopeReading::AsApplied && !model_.ropes.empty()) {
-        const Kinematics end = kinematics(before.q, solved);
-        const SolvedStep step{end, h};
-        external = applied_body_wrenches(kin, &step);
-    } else {
-        external = applied_body_wrenches(kin);
+    const SolvedStep step{before.q, solved, h};
+    const SolvedStep* applied = nullptr;
+    if (reading == ForceReading::AsApplied) {
+        applied = &step;
     }
+    std::vector<Vector6d> external = applied_body_wrenches(kin, applied);
     outputs_.constraints.clear();
     const std::vector<ConstraintRows>& rows = entry_rows(*entry);
     for (Eigen::Index c = 0; c < count(rows.size()); ++c) {
@@ -3595,26 +3638,7 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
         at(external, lc.body_b) += to_body(at(kin.world, lc.body_b), r.point_b, -torque, -force);
         outputs_.constraints.push_back(out);
     }
-    for (const ContactOutput& c : contact_cache_) {
-        if (c.body_a >= 0) {
-            at(external, c.body_a) += to_body(at(kin.world, c.body_a), c.point, Eigen::Vector3d::Zero(), c.force);
-        }
-        if (c.body_b >= 0) {
-            at(external, c.body_b) += to_body(at(kin.world, c.body_b), c.point, Eigen::Vector3d::Zero(), -c.force);
-        }
-    }
-    for (const DragRecord& d : drag_cache_) {
-        at(external, d.body) += to_body(at(kin.world, d.body), d.point, Eigen::Vector3d::Zero(), d.force);
-    }
-    for (std::size_t i = 0; i < payload_cache_.size(); ++i) {
-        const PayloadOutput& p = payload_cache_[i];
-        const Vector6d& w = attachment_wrench_[i];
-        at(external, p.body) += to_body(at(kin.world, p.body), attachment_point_[i], w.head<3>(), w.tail<3>());
-        if (p.carrier >= 0) {
-            at(external, p.carrier) +=
-                to_body(at(kin.world, p.carrier), attachment_point_[i], -w.head<3>(), -w.tail<3>());
-        }
-    }
+    record_step_forces(kin, applied, external);
     Vector6d base = Vector6d::Zero();
     base.tail<3>() = -model_.gravity;
     const Eigen::VectorXd qdd = (solved - before.v) / h;
@@ -3650,8 +3674,6 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
         at(outputs_.joints, row.body).limit_force[0] += row.sign * at(limit_impulse_, r) / h;
     }
     outputs_.bodies = body_states(after.q, after.v);
-    outputs_.contacts = contact_cache_;
-    outputs_.payloads = payload_cache_;
     outputs_.time = after.t;
 }
 
@@ -3677,7 +3699,11 @@ std::vector<ContactOutput> MultibodyProvider::contacts(const Eigen::VectorXd& q,
     scratch.force = Eigen::VectorXd::Zero(nv_);
     scratch.stiffness = Eigen::MatrixXd::Zero(nv_, nv_);
     scratch.damping = Eigen::MatrixXd::Zero(nv_, nv_);
-    return add_contact_terms(kinematics(q, v), v, scratch);
+    std::vector<ContactOutput> out;
+    for (const ContactRecord& record : add_contact_terms(kinematics(q, v), v, scratch)) {
+        out.push_back(record.output);
+    }
+    return out;
 }
 
 void MultibodyProvider::set_body_mass(Eigen::Index body, double mass) {
@@ -3834,13 +3860,11 @@ void MultibodyProvider::tier_forces(double t, const Eigen::VectorXd& q, const Ei
                 at(slip_, i) * output_per_input(transmission) * (q[in_q] - tier_step_q_[in_q]);
         }
     }
-    std::vector<ContactOutput> contacts = contact_cache_;
-    std::vector<PayloadOutput> payloads = payload_cache_;
-    std::vector<spatial::Vector6d> wrenches = attachment_wrench_;
-    std::vector<Eigen::Vector3d> points = attachment_point_;
+    std::vector<ContactRecord> contacts = std::move(contact_cache_);
+    std::vector<WeldRecord> welds = std::move(weld_cache_);
     std::vector<LockRow> locks = lock_rows_;
     std::vector<LossRow> losses = loss_rows_;
-    std::vector<DragRecord> drags = drag_cache_;
+    std::vector<DragRecord> drags = std::move(drag_cache_);
     tier_smooth_ = true;
     try {
         tier_evaluate(t, q, v, terms);
@@ -3849,9 +3873,7 @@ void MultibodyProvider::tier_forces(double t, const Eigen::VectorXd& q, const Ei
         slip_offset_ = offsets;
         drag_cache_ = std::move(drags);
         contact_cache_ = std::move(contacts);
-        payload_cache_ = std::move(payloads);
-        attachment_wrench_ = std::move(wrenches);
-        attachment_point_ = std::move(points);
+        weld_cache_ = std::move(welds);
         lock_rows_ = std::move(locks);
         loss_rows_ = std::move(losses);
         throw;
@@ -3860,9 +3882,7 @@ void MultibodyProvider::tier_forces(double t, const Eigen::VectorXd& q, const Ei
     slip_offset_ = offsets;
     drag_cache_ = std::move(drags);
     contact_cache_ = std::move(contacts);
-    payload_cache_ = std::move(payloads);
-    attachment_wrench_ = std::move(wrenches);
-    attachment_point_ = std::move(points);
+    weld_cache_ = std::move(welds);
     lock_rows_ = std::move(locks);
     loss_rows_ = std::move(losses);
     if (tangent) {
@@ -4700,10 +4720,11 @@ void MultibodyProvider::record_unilateral(const UnilateralRows& rows, const Eige
         if (used[r] == 0) {
             continue;
         }
-        ContactOutput out = tier_contacts_[r];
-        out.depth = depth[r];
-        out.force = -force[r];
-        contact_cache_.push_back(out);
+        ContactRecord record;
+        record.output = tier_contacts_[r];
+        record.output.depth = depth[r];
+        record.output.force = -force[r];
+        contact_cache_.push_back(std::move(record));
     }
 }
 

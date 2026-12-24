@@ -241,7 +241,8 @@ TEST_CASE("drag: a rope needs both a coefficient and a diameter, neither negativ
 
 TEST_CASE("drag: a body at rest in a wind feels c abs(w) w, one moving with it feels none", "[ENG-053]") {
     // Still body, wind w: u_s = -w, k = c abs(w), the end force -k (v_1 - w) gives m v_1 = h k (w - v_1), so
-    // v_1 = h k w / (m + h k) along w (exactly the frozen-magnitude form; the force at the start is c abs(w) w).
+    // v_1 = h k w / (m + h k) along w (exactly the frozen-magnitude form; the force at the start is c abs(w) w). The
+    // joint is free along all three axes, so its reaction is m v_1 / h less that end force, as recorded (M9-E2).
     // A body moving at w has u_s = 0: no drag, and with no other force it keeps w bit for bit.
     const double mass = 2.0;
     const double coefficient = 0.8;
@@ -258,10 +259,11 @@ TEST_CASE("drag: a body at rest in a wind feels c abs(w) w, one moving with it f
     const double k = c * wind.norm();
     const Eigen::Vector3d expected = h * k * wind / (mass + (h * k));
     CHECK((state.v - expected).norm() <= 1e-15 * expected.norm());
-    const Eigen::Vector3d start_force = c * wind.norm() * wind;
+    const Eigen::Vector3d end_force = k * (wind - expected);
     const Eigen::Vector3d reaction = provider.outputs().joints[0].reaction_wrench.tail<3>();
-    CAPTURE(reaction.transpose(), start_force.transpose());
-    CHECK((reaction + start_force - mass * (state.v / h)).norm() <= 1e-12 * start_force.norm());
+    CAPTURE(reaction.transpose(), end_force.transpose());
+    CHECK((reaction + end_force - mass * (state.v / h)).norm() <= 1e-12 * end_force.norm());
+    CHECK(reaction.norm() <= 1e-12 * end_force.norm());
 
     State moving{provider.neutral_positions(), wind, 0.0};
     for (int n = 0; n < 100; ++n) {

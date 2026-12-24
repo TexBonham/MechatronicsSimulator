@@ -86,4 +86,8 @@ void validate_drag(const Drag& drag, const std::string& owner) {
     }
 }
 
+Eigen::Vector3d DragForce::at(const Eigen::Vector3d& velocity) const {
+    return -coefficient * (across * (velocity - wind));
+}
+
 }  // namespace mechsim::engine

@@ -26,6 +26,8 @@ namespace mechsim::engine {
 //   (2) exact for drag alone: dv/dt = -(c / m) v^2 has v(h) = v_0 / (1 + c v_0 h / m), and the secant step
 //       m (v_1 - v_0) = -h c v_0 v_1 gives exactly that.
 // A point leaving rest (u_s = 0) gets no drag in its first step: an error of order c v_1^2 h in that step's impulse.
+// Recorded (brief M9-E2): the default tier's reactions carry the end force above, what the step applied, a rope
+// segment's likewise (`DragForce`); so a point leaving rest against the air records none in that step.
 //
 // Shapes. A is evaluated for the direction u_hat of u_s, expressed in the drag frame (the body frame turned by
 // `orientation`):
@@ -53,6 +55,17 @@ struct Drag {
     double diameter = 0.0;                                                // Cylinder: m, > 0
     double length = 0.0;                                                  // Cylinder: m, > 0
     Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();      // drag frame in the body frame
+};
+
+// The air's force at one reference point as the step holds it: k and P frozen at the step's start, so one expression
+// gives the force at the start (the start velocity) and the one the step applied (the velocity it solved).
+struct DragForce {
+    double coefficient = 0.0;                              // k = c(A(u_s)) abs(u_s), N s/m
+    Eigen::Matrix3d across = Eigen::Matrix3d::Identity();  // P: a rope segment's I - n n^T, a body's I
+    Eigen::Vector3d wind = Eigen::Vector3d::Zero();        // w, m/s
+
+    // -k P (velocity - w), N, velocity the reference point's in the world.
+    [[nodiscard]] Eigen::Vector3d at(const Eigen::Vector3d& velocity) const;
 };
 
 // "area", "sphere", "box", "cylinder"; any other name throws InvalidModelError (a shape the table does not hold).
