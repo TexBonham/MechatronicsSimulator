@@ -8,7 +8,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 |---|---|
 | `unit/` | Per-module |
 | `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py` |
-| `acceptance/` | G1-G16 plus pendulum |
+| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): the user's own lift, `fixtures/lift/`, outside the repository from the command line, about 8 s; `unit/test_design_guide.py` reads the same lift for the guide's lines and quantities |
 | `invariant/` | Import boundaries, schemas, determinism |
 
 ## Markers
