@@ -42,7 +42,8 @@ holds the same tree as that main plus the briefs.
 - The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
   push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
   by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
-  landing 2; the amendment's plan WAITS FOR THE OWNER'S GO-AHEAD.
+  landing 2; approved ("yes, start the engine fix after the merge"): dispatch it with C1 when
+  landing 2 has merged.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both

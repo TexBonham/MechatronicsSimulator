@@ -138,7 +138,8 @@ Cost: 1.3M for the two at round 10's measured rates (the 1.1M first given was to
 
 ## Amendment 2: the recorded joint reaction carries the rope force the step applied (2026-12-24)
 
-Scope approved by the owner 2026-12-24 ("Add engine fix"); the plan below with its assumptions waits for the owner's go-ahead. Found by
+Scope approved by the owner 2026-12-24 ("Add engine fix"), and the plan below with its assumptions the same day ("yes, start the engine
+fix after the merge"): dispatched when landing 2 has merged. Found by
 R1's stage review: G7 and G9 read 15.2 kg on the hook where the payload pulls 72.6 N (8.51 kg at the factor). Cause, derivation and
 measurements: `m8-e1.md`.
 
