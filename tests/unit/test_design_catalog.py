@@ -33,6 +33,7 @@ from mechsim.design.schema import (
 )
 from mechsim.design.step import StepError
 from mechsim.design.step.document import _part
+from mechsim.facade.files import Entry, told_once
 from mechsim.facade.live import Batch, Subscription
 from mechsim.facade.service import Facade, FacadeError, default_services
 from mechsim.integrity.fea_import import import_results
@@ -589,6 +590,45 @@ def test_what_is_wrong_with_a_parts_file_is_told_in_its_entry_alone(
     assert _told(case, design=design)[0] == f"{whole}{own[0]}"
     monkeypatch.chdir(design.parent)
     assert _told(Path("design.yaml"), parts) == [f"design.yaml: catalog: {parts} {says}", *own]
+
+
+@pytest.mark.req("FAC-010", "DES-058")
+def test_what_a_run_refuses_of_a_design_is_told_in_its_entry_and_not_again_in_its_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A design that loads and that no case can run: its lines once, for its file, and for each case the file's name.
+    A case alone tells them all, a line its own value causes stays with it, and so does everything of a design file
+    that the command does not name."""
+    design, case = machine(tmp_path)
+    second = case.with_name("L3.yaml")
+    second.write_text(case.read_text(encoding="utf-8").replace('"L2"', '"L3"'), encoding="utf-8")
+    data = json.loads(design.read_text(encoding="utf-8"))
+    data["firmware"] = {**data.get("firmware", {}), "path": "no_such_tree"}
+    data["firmware"].pop("state_codes", None)
+    design.write_text(json.dumps(data), encoding="utf-8")
+    own = _told(design)
+    assert len(own) >= 2
+    lines = [line.removeprefix(f"{design}: ") for line in own]
+    name = data["name"]
+    assert _told(case, design=design) == [f"{case}: design '{name}': {line}" for line in lines]
+    says = f"design: {design} is refused by a run, as said of the file itself"
+    assert _told(case, design, second, design=design) == [f"{case}: {says}", *own, f"{second}: {says}"]
+    monkeypatch.chdir(design.parent)
+    brief = "design: design.yaml is refused by a run, as said of the file itself"
+    assert _told(case, Path("design.yaml"), design=design)[0] == f"{case}: {brief}"
+    entries: list[Entry] = [
+        (design, "design", own),
+        (
+            case,
+            "case",
+            [f"{case}: design '{name}': {lines[0]}", f"{case}: design '{name}': another", f"{case}: end: x"],
+        ),
+        (second, "case", [f"{second}: design 'else': {lines[0]}"]),
+    ]
+    assert told_once(entries)[1:] == [
+        [f"{case}: {says}", f"{case}: design '{name}': another", f"{case}: end: x"],
+        [f"{second}: design 'else': {lines[0]}"],
+    ]
 
 
 @pytest.mark.req("FAC-010")

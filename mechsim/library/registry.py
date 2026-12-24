@@ -10,7 +10,7 @@ reference names exactly one thing.
 from __future__ import annotations
 
 import functools
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,6 +19,8 @@ from pydantic import ValidationError
 
 from mechsim.library.schema import (
     CATALOG_DIR,
+    DECLARING_CATEGORY,
+    REQUIRED_BY_CATEGORY,
     CatalogError,
     CatalogPart,
     ComponentType,
@@ -26,8 +28,11 @@ from mechsim.library.schema import (
     PartEntry,
     QuantityParameter,
     TransmissionForm,
+    TypeForm,
     catalog_file,
+    may_hold,
     read_catalog,
+    refused_types,
     stated_types,
 )
 from mechsim.schema_base import format_errors
@@ -232,14 +237,14 @@ FORMS: Mapping[TransmissionForm, BuiltIn] = {
 }
 
 
-def built_in_of(kind: ComponentType) -> BuiltIn | None:
+def built_in_of(kind: TypeForm) -> BuiltIn | None:
     """What the signal-layer built-in `kind` names reads; None for a type that names none of them."""
     if kind.plugin.cpp is None:
         return None
     return BUILT_INS.get(kind.plugin.cpp)
 
 
-def _built_on(kind: ComponentType) -> tuple[str, BuiltIn] | None:
+def _built_on(kind: TypeForm) -> tuple[str, BuiltIn] | None:
     """What a type is built on, in words, and what that reads of it."""
     if kind.transmission is not None:
         return f"transmission form {kind.transmission!r}", FORMS[kind.transmission]
@@ -249,7 +254,7 @@ def _built_on(kind: ComponentType) -> tuple[str, BuiltIn] | None:
     return f"C++ built-in {kind.plugin.cpp!r}", built_in
 
 
-def _mislabelled(kind: ComponentType) -> str | None:
+def _mislabelled(kind: TypeForm) -> str | None:
     """What `plugin.cpp` of a type that declares a transmission form names, where that is another model. No run reads it
     of such a type, but `validate` would ask for the pins of the built-in it names."""
     named = kind.plugin.cpp
@@ -262,16 +267,16 @@ def _mislabelled(kind: ComponentType) -> str | None:
     return None
 
 
-def _undeclared(kind: ComponentType, built_in: BuiltIn) -> tuple[list[str], list[str]]:
+def _undeclared(kind: TypeForm, built_in: BuiltIn, refused: Collection[str]) -> tuple[list[str], list[str]]:
     """The declarations `kind` lacks of those its built-in needs, and those its file states that the built-in does not
     read, which an instance would then write to no effect."""
     missing: list[str] = []
     unread: list[str] = []
-    if built_in.acts_on and kind.acts_on is None:
+    if built_in.acts_on and kind.acts_on is None and "acts_on" not in refused:
         missing.append("'acts_on: joint'")
-    if kind.acts_on is not None and not built_in.acts_on:
+    if kind.acts_on is not None and not built_in.acts_on and kind.category == DECLARING_CATEGORY["acts_on"]:
         unread.append("'acts_on'")
-    if len(built_in.targets) == 0:
+    if len(built_in.targets) == 0 or "senses" in refused:
         return missing, unread
     senses = kind.sensing()
     if set(senses.targets).isdisjoint(built_in.targets):
@@ -291,21 +296,25 @@ def _undeclared(kind: ComponentType, built_in: BuiltIn) -> tuple[list[str], list
     return missing, unread
 
 
-def built_in_problem(kind: ComponentType) -> str | None:
+def built_in_problem(kind: TypeForm, unread: Collection[str] = ()) -> str | None:
     """What a type lacks of what the built-in it names, or the transmission form it declares, reads of it, and what it
-    states that is not read or names another model (LIB-008), in one line."""
+    states that is not read or names another model (LIB-008), in one line. `unread` as of `type_problems`."""
     found_on = _built_on(kind)
-    if found_on is None:
+    if found_on is None or "transmission" in unread:
         return None
     base, built_in = found_on
     missing: list[str] = []
-    if kind.category != built_in.category:
+    # What `type_problems` has a line for, a declaration or a parameter of the type's category, is not said again.
+    misplaced = [name for name, category in DECLARING_CATEGORY.items() if getattr(kind, name) is not None]
+    told = any(DECLARING_CATEGORY[name] == built_in.category for name in misplaced)
+    required = REQUIRED_BY_CATEGORY.get(kind.category, ())
+    if kind.category != built_in.category and not told and "category" not in unread:
         missing.append(f"category {built_in.category!r} (it has {kind.category!r})")
     declared = {parameter.name: parameter for parameter in kind.parameters}
     readings: list[str] = []
     for name, dimensions in built_in.reads().items():
         if name not in declared:
-            if name not in built_in.optional:
+            if name not in (*built_in.optional, *required) and not may_hold(unread, "parameters", name):
                 missing.append(f"parameter {name!r} ({' or '.join(dimensions)})")
             continue
         parameter = declared[name]
@@ -324,14 +333,15 @@ def built_in_problem(kind: ComponentType) -> str | None:
     pins = {pin.name: pin.direction for pin in kind.electrical.pins}
     for name, direction in built_in.ports.items():
         if name not in pins:
-            missing.append(f"pin {name!r} ({direction})")
+            if not may_hold(unread, "pins", name):
+                missing.append(f"pin {name!r} ({direction})")
         elif pins[name] != direction:
             missing.append(f"pin {name!r} as {direction} (it has {pins[name]})")
-    unread: list[str] = []
+    ignored: list[str] = []
     if kind.category == built_in.category:
-        undeclared, unread = _undeclared(kind, built_in)
+        undeclared, ignored = _undeclared(kind, built_in, unread)
         missing += undeclared
-    problems = [f"the file states {item}, which the built-in does not read: remove it" for item in unread]
+    problems = [f"the file states {item}, which the built-in does not read: remove it" for item in ignored]
     mislabelled = _mislabelled(kind)
     if mislabelled is not None:
         problems.append(mislabelled)
@@ -481,17 +491,34 @@ class Registry:
         sources = dict(self._files)
         read = [(path, read_catalog(path)) for path in files]
         for path, data in read:
-            for kind in stated_types(path, data, {**(elsewhere or {}), **types}):
+            others_types = {**(elsewhere or {}), **types}
+            try:
+                kinds = stated_types(path, data, others_types)
+            except CatalogError as error:
+                lines = [str(error)]
+                for item in refused_types(data):
+                    problem = built_in_problem(item.kind, item.unread)
+                    if problem is not None:
+                        lines.append(f"{path}: {problem}")
+                raise CatalogError("\n".join(lines)) from error
+            refused: list[str] = []
+            for kind in kinds:
                 key = ("type", kind.name)
                 if kind.name in types or key in others:
-                    raise RegistryError(
-                        _duplicate("component type", kind.name, sources.get(key, others.get(key)), path)
-                    )
+                    first = sources.get(key, others.get(key))
+                    refused.append(_duplicate("component type", kind.name, first, path))
+                    continue
                 problem = built_in_problem(kind)
                 if problem is not None:
-                    raise RegistryError(f"{path}: {problem}")
+                    refused.append(f"{path}: {problem}")
                 types[kind.name] = kind
                 sources[("type", kind.name)] = path
+            if len(refused) > 0:
+                try:
+                    catalog_file(path, data, others_types)
+                except CatalogError as error:
+                    refused.append(str(error))
+                raise RegistryError("\n".join(refused))
         known = {**(elsewhere or {}), **types}
         for path, data in read:
             catalog = catalog_file(path, data, known)

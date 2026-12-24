@@ -120,7 +120,7 @@ def test_brake_on_the_lift_motor_shaft_reflects_the_lifted_mass(built: object) -
     assert params["joint"] == places["lift_motor_spin"].body
     assert params["brake_torque"] == pytest.approx(0.5, rel=1e-12)
     assert params["inverse_inertia"] == pytest.approx(expected, rel=1e-12)
-    assert core_wiring.undrivable_brake(brake, model) is None  # type: ignore[arg-type]
+    assert core_wiring.undrivable_brake(brake, places, model) is None  # type: ignore[arg-type]
 
 
 @pytest.mark.req("BLD-035")
@@ -133,11 +133,11 @@ def test_a_brake_off_a_revolute_shaft_joint_is_a_wiring_error(built: object) -> 
     brake = _instances(built)["lift_brake"].model_copy(update={"acts_on": "lift_axis"})  # type: ignore[attr-defined]
     with pytest.raises(core_wiring.WiringError, match="brake 'lift_brake': cannot be applied on joint 'lift_axis'"):
         core_wiring.brake_parameters(brake, places, model)
-    line = core_wiring.undrivable_brake(brake, model)
+    line = core_wiring.undrivable_brake(brake, places, model)
     assert line is not None
     assert "lift_belt" in line
     assert "the lift" not in line
-    assert core_wiring.undrivable_brake(_instances(built)["x_motor"], model) is None  # type: ignore[arg-type]
+    assert core_wiring.undrivable_brake(_instances(built)["x_motor"], places, model) is None  # type: ignore[arg-type]
     undriven = model.model_copy(update={"transmissions": ()})
     with pytest.raises(core_wiring.WiringError, match="acts on prismatic joint 'lift_axis'; a brake acts on"):
         core_wiring.brake_parameters(brake, places, undriven)

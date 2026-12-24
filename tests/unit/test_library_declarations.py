@@ -668,7 +668,9 @@ def test_a_transmission_that_names_no_form_is_refused_with_the_field_to_add(tmp_
         model_of(data, registry)
     assert raised.value.failures == [said]
     design = Design.model_validate(data, context={"registry": registry})
-    assert said in design_problems(design, registry)
+    told = [line for line in design_problems(design, registry) if "'mine'" in line]
+    assert len(told) == 1
+    assert told[0].startswith("transmission 'drive': its type 'mine' has no 'transmission' in its catalog file")
 
 
 # ===== Open values of a rope (BLD-025) ======================================

@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from mechsim.builder.run_rules import SIGNIFICANT_DIGITS, rate_fraction
 from mechsim.builder.wiring import core_type
 from mechsim.design.schema import (
     CHOICE,
@@ -113,7 +114,6 @@ from mechsim.units import (
 )
 
 DEFAULT_PHYSICS_STEP = 0.001
-SIGNIFICANT_DIGITS = 12
 BASELINE_FILE = "baseline.yaml"
 # The design of a case or suite that did not load far enough to name one.
 UNKNOWN_DESIGN = DesignRef(name="unknown", version="0.0.0")
@@ -146,10 +146,6 @@ class RunnerError(ValueError):
 
 def seconds_fraction(seconds: float) -> Fraction:
     return Fraction(f"{seconds:.{SIGNIFICANT_DIGITS}g}")
-
-
-def rate_fraction(hertz: float) -> Fraction:
-    return Fraction(f"{hertz:.{SIGNIFICANT_DIGITS}g}")
 
 
 def rational_lcm(first: Fraction, second: Fraction) -> Fraction:
@@ -776,7 +772,8 @@ class RunResult:
 class Services:
     """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, the
     integrity check that attaches the per-member table to each run (brief I1; none until it lands), the design rules,
-    and what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039)."""
+    what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039), and why
+    the driver runs no case of a design, given with its open values closed and the case (DES-058)."""
 
     driver: DriverFactory
     builder: Builder
@@ -786,6 +783,7 @@ class Services:
     integrity: IntegrityCheck | None = None
     rules: Callable[[Any, Path], RulesReport | None] | None = None
     emulated: Callable[[Any, Sequence[ScheduledFault]], list[str]] | None = None
+    problems: Callable[[Design, Case], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -918,8 +916,15 @@ def run_case(
     if variant.seed is not None:
         case = case.model_copy(update={"seed": variant.seed})
     rules: RulesReport | None = None
+    problems: list[str] = []
+    if services.problems is not None:
+        problems = services.problems(prepared.design, case)
     try:
+        # Asked although the design is refused: `suite --write-baseline` tells a design that does not build from one a
+        # driver cannot run by which of the two refuses it (TST-027). The builder's refusal has the same lines.
         build = services.builder(prepared.design, case.physics.adapter)
+        if len(problems) > 0:
+            raise RunnerError("\n".join(problems))
         rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)

@@ -49,6 +49,7 @@ from mechsim.testing.runner import (
 from mechsim.testing.schema import (
     DESIGN_REFUSED,
     ROOT,
+    Case,
     CaseError,
     load_test_case,
     validate_suite_file,
@@ -210,14 +211,15 @@ def base_registry(runner: Services | None) -> Registry:
 type Entry = tuple[Path, str | None, list[str]]
 
 AS_SAID = "does not load, as said of the file itself"
+REFUSED_AS_SAID = "is refused by a run, as said of the file itself"
 
 # The words before a catalog error in the entry of a design, of its integrity file and of its cases.
 _CATALOG_ERROR = re.compile(r"((?:.*?: )?catalog: )(.*)")
 
 
 def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
-    """The entries, a case's error that its design does not load cut to one that names the design's file, when that
-    file's own entry has it (FAC-010)."""
+    """The entries, a case's error that its design does not load, or that a run refuses it, cut to one that names the
+    design's file, when that file's own entry has it (FAC-010, DES-058)."""
     refused = {
         path.parent.resolve() / path.name: (path, kind, errors)
         for path, kind, errors in entries
@@ -226,7 +228,7 @@ def _designs_told_once(entries: Sequence[Entry]) -> list[Entry]:
     out: list[Entry] = []
     for path, kind, errors in entries:
         if kind == "case":
-            errors = _without_its_design(path, errors, refused)
+            errors = _without_its_problems(path, _without_its_design(path, errors, refused), refused)
         out.append((path, kind, errors))
     return out
 
@@ -262,6 +264,41 @@ def _design_told_elsewhere(case: Path, said: list[str], refused: Mapping[Path, E
     if kind != "design" and not own.issuperset(line.removeprefix(f"{design}: ") for line in said):
         return whole
     return [f"{case}: design: {shown} {AS_SAID}"]
+
+
+def _without_its_problems(case: Path, lines: list[str], refused: Mapping[Path, Entry]) -> list[str]:
+    """What a run refuses of the design whatever the case is told of the design's file; a line that file does not have,
+    from a value the case gives, stays the case's."""
+    head = re.compile(rf"{re.escape(str(case))}: design '([^']+)': (.*)")
+    told: list[str] = []
+    for line in lines:
+        found = head.fullmatch(line)
+        if found is not None:
+            design = _design_with(found.group(1), found.group(2), refused)
+            if design is not None:
+                line = f"{case}: design: {design} {REFUSED_AS_SAID}"
+        if line not in told:
+            told.append(line)
+    return told
+
+
+def _design_with(name: str, said: str, refused: Mapping[Path, Entry]) -> Path | None:
+    """The one design file of the command for design `name` whose own entry has the line `said`."""
+    found: list[Path] = []
+    for place, (shown, kind, lines) in refused.items():
+        if kind != "design" or place.parent.name != name:
+            continue
+        # A line may name the file, spelled from the current folder for its entry and from the designs folder here.
+        spelled = re.compile("|".join(re.escape(str(path)) for path in (shown.absolute(), shown)))
+
+        def plain(line: str, spelled: re.Pattern[str] = spelled, place: Path = place) -> str:
+            return spelled.sub(lambda _: str(place), line)
+
+        if plain(said) in {plain(line.removeprefix(f"{shown}: ")) for line in lines}:
+            found.append(shown)
+    if len(found) == 1:
+        return found[0]
+    return None
 
 
 def told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
@@ -340,8 +377,8 @@ def _case_errors(
     prepared: Prepared | None = None
     try:
         prepared = prepare(path, designs_root=designs_root, registry=registry)
-        design = prepared.design
-        told = start_problems(prepared.case, design)
+        written, design = prepared.case, prepared.design
+        told = start_problems(written, design)
         told.extend(variant_problems(prepared, designs_root, registry, told))
     except (RunnerError, DesignError) as error:
         refused = [line for line in str(error).splitlines() if ": unresolved " not in line]
@@ -351,7 +388,7 @@ def _case_errors(
         design = load_design(designs_root / written.design.name / DESIGN_FILE, registry)
         told = start_problems(written, design)
     errors = [f"{path}: {line}" for line in told]
-    lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
+    lines = _run_problems(written, design, registry, known)
     if len(lines) > 0:
         return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
     if prepared is not None and runner is not None and len(told) == 0:
@@ -362,6 +399,18 @@ def _case_errors(
             return [*errors, f"{path}: design '{design.name}' does not build: {one_line(error)}"]
         errors.extend(f"{path}: {line}" for line in refused)
     return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
+
+
+def _run_problems(case: Case, design: Design, registry: Registry, known: DesignLines) -> list[str]:
+    """What a run of the case refuses of its design, as the run asks it (`core_driver.run_problems`)."""
+    if case.rates is None or not isinstance(case.rates.control_rate, float):
+        return known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
+    rate = case.rates.control_rate
+    return known.of(
+        design,
+        ("problems", repr(rate)),
+        lambda: design_problems(design, design_registry(design, registry), control_rate=rate),
+    )
 
 
 def _with_design_option(path: Path, errors: list[str]) -> list[str]:
