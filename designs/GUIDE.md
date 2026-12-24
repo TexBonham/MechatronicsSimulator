@@ -308,5 +308,86 @@ A baseline is not written when the design is what kept a case from running.
 
 ## Parts and types of your own
 
-A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`.
-<!-- Coordinator: the text of this section follows briefs M8-U1 and M8-U2. -->
+A part or a component type of your own is a catalog file like those under `mechsim/library/catalog/`, in a folder of your own. You
+edit no shipped file and write no code. `uv run mechsim validate <file>` checks it.
+
+The design will name the folder (brief C1). Until then a run takes it from Python only: `core_services(designs, load_registry(CATALOG_DIR, folder))`.
+
+**A part** of a shipped type is that type's values with your datasheet's numbers. The file states no type:
+
+```yaml
+types: []
+parts:
+  - name: my_nema17
+    type: stepper_behavioral
+    tier: behavioral
+    description: The lever's motor.
+    source: example values; name your datasheet here
+    values:
+      mass: 0.35 kg
+      step_angle: 1.8 deg
+      holding_torque: 0.45 N*m
+      rotor_inertia: 68 g*cm**2
+      viscous_damping: 2e-3 N*m*s
+      rated_current: 1.7 A
+      max_voltage: 24 V
+      phase_resistance: 1.65 ohm
+      phase_inductance: 3.2 mH
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 0.45 N*m}
+      - {speed: 300 rpm, torque: 0.40 N*m}
+      - {speed: 900 rpm, torque: 0.25 N*m}
+      - {speed: 1800 rpm, torque: 0.11 N*m}
+```
+
+In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`.
+
+**A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
+
+```yaml
+types:
+  - name: planetary_gearbox
+    version: 1.0.0
+    category: transmission
+    description: Planetary reduction; ratio is the input's angle over the output's.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: ratio, dimension: dimensionless, minimum: "1", maximum: "100"}
+      - {name: efficiency, dimension: dimensionless, minimum: "0.01", maximum: "1"}
+      - {name: stiffness, dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]", minimum: 0 N*m/rad}
+      - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
+      - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+      - {name: self_locking, kind: flag, default: false}
+    tiers:
+      - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
+      - {name: compliant, parameters: [stiffness, backlash]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: input, kind: shaft, offset: [0 mm, 0 mm, 0 mm]}
+        - {name: output, kind: clamp, offset: [0 mm, 0 mm, 0 mm]}
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical: {pins: []}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    transmission: gear_pair
+    plugin: {cpp: gear_pair}
+parts:
+  - name: planetary_20to1
+    type: planetary_gearbox
+    tier: compliant
+    description: Two stages, 20 to 1.
+    source: example values; name your datasheet here
+    values: {mass: 0.2 kg, ratio: "20", efficiency: "0.8", stiffness: 1500 N*m/rad}
+```
+
+Nothing goes by a type's name, only by what its file says:
+
+- **`plugin.cpp`** is the built-in that runs a motor, a driver, a sensor or another part with pins: copy the shipped type on it and
+  change what differs. A type that lacks a value, a pin or a declaration its built-in needs is refused with what to add. For a
+  transmission it is a label no run reads: write the same word as under `transmission`.
+- **`transmission`** is how a transmission moves: `gear_pair` an angle per angle, `belt_pulley` and `lead_screw` a length per angle.
+  Only a `lead_screw` can hold its load by itself: a gear, such as a worm, or a belt with `self_locking: true` is refused.
+- **`senses`** is what a sensor can be put on, `targets`: `joint`, `body`, `payload`, `joint_reaction`; and which of `position`,
+  `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
+- **`acts_on: joint`** is a brake's: its component names the joint it holds.

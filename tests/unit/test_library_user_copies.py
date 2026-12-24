@@ -1,7 +1,7 @@
-"""Every shipped component type copied under a user's name, the same plugin, tiers and values, in place of the shipped
-one (LIB-008). A copy that reached the simulator through one interface would run as the
-type it copies; `REFUSED` is what does not, by what refuses it. Each type is tried in every scene that uses it, and once
-per `senses` target or field that belongs to a type."""
+"""Every shipped component type copied under a user's name, the same declarations, plugin, tiers and values, in place of
+the shipped one (LIB-008): it reaches the simulator through the one interface and runs as the type it copies. A type
+that declares what it senses, what it acts on or its transmission form is tried in every scene that uses it, and once
+per target and field it declares."""
 
 from __future__ import annotations
 
@@ -15,9 +15,9 @@ from typing import Any, get_args
 import pytest
 from ruamel.yaml import YAML
 
-from mechsim.design.schema import ACTS_ON_TYPES, SENSES_FIELDS, SENSES_REQUIRED, SENSES_TARGETS, Design
+from mechsim.design.schema import Design
 from mechsim.library.registry import BUILT_INS, Registry, default_registry, load_registry
-from mechsim.library.schema import CATALOG_DIR, Category
+from mechsim.library.schema import CATALOG_DIR, DECLARING_CATEGORY, Category, TransmissionForm
 from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.driver import BuildResult, RecordView
 from mechsim.testing.runner import run_case
@@ -110,6 +110,31 @@ def lead_screw() -> Scene:
     return Scene({**design, "components": screw}, _cut(case, "pose:carriage.x"))
 
 
+def geared_with_play() -> Scene:
+    """The arm with free play in both gears, which leave it no exact static start."""
+    scene = arm()
+    gears = [item for item in scene.design["components"] if item["type"] == "gear_pair"]
+    assert len(gears) == 2
+    for item in gears:
+        item["overrides"] = {**item.get("overrides", {}), "backlash": "0.5 deg"}
+    return replace(scene, case={**scene.case, "physics": {}})
+
+
+def geared_four_bar() -> Scene:
+    """The four-bar linkage with a gear on its crank, from a shaft of its own: a transmission inside a closed loop."""
+    design = _load(ROOT / "designs" / "four_bar" / "design.yaml")
+    case = _cut(_load(ROOT / "test_cases" / "four_bar" / "F1_release.yaml"), "pose:rocker.x")
+    crank, pivot = design["bodies"][0], design["joints"][0]
+    disc = {"shape": "cylinder", "position": ["0 m", "0 m", "0 m"], "radius": "5 mm", "length": "10 mm"}
+    shaft = {**crank, "name": "shaft", "geometry": {"kind": "primitives", "shapes": [disc]}}
+    placed = {"position": ["0 m", "0 m", "0.2 m"]}
+    spin = {**pivot, "name": "shaft_spin", "child": "shaft", "placement": placed}
+    mounts = [{"mount": "input", "joint": "shaft_spin"}, {"mount": "output", "body": "crank"}]
+    gear = {"name": "gear", "type": "gear_pair", "part": "gear_pair_generic_20to1", "mechanical": mounts}
+    bodies, joints = [*design["bodies"], shaft], [*design["joints"], spin]
+    return Scene({**design, "bodies": bodies, "joints": joints, "components": [gear]}, case)
+
+
 def _loaded_case() -> dict[str, Any]:
     text = LOADED_CASE.replace("@joints@", "").replace("@mass@", "2.0").replace("@end@", "1")
     case: dict[str, Any] = YAML(typ="safe").load(text)
@@ -189,8 +214,9 @@ def copied(kind: str, scene: Scene, folder: Path) -> tuple[Registry, Scene]:
     return registry, changed
 
 
-def outcome(scene: Scene, registry: Registry, folder: Path) -> str:
-    """What a run of the scene gives: its neutral model, recorded series, integrity, scores and report lines."""
+def outcome(scene: Scene, registry: Registry, folder: Path, wired: bool = False) -> str:
+    """What a run of the scene gives: its neutral model, recorded series, integrity, scores and report lines; `wired`
+    adds the wiring, which carries every value of a part, those no run reads too."""
     home = folder / "designs" / scene.design["name"]
     home.mkdir(parents=True)
     (home / "design.yaml").write_text(json.dumps(scene.design), encoding="utf-8")
@@ -205,8 +231,10 @@ def outcome(scene: Scene, registry: Registry, folder: Path) -> str:
 
     def build(design: Design, adapter: str = "native") -> BuildResult:
         built = services.builder(design, adapter)
-        physics: Any = built
-        held.append(physics.physics)
+        whole: Any = built
+        held.append(whole.physics)
+        if wired:
+            held.append(whole.wiring)
         return built
 
     def integrity(build: BuildResult, case: Case, recording: RecordView) -> Any:
@@ -228,8 +256,8 @@ def outcome(scene: Scene, registry: Registry, folder: Path) -> str:
 
 @dataclass(frozen=True)
 class Trial:
-    """A scene and the types copied in it: those given, else every type its components use that no earlier trial
-    copied."""
+    """A scene and the types copied in it: those given, else each its components use that declares something, and each
+    other that no earlier trial copied."""
 
     scene: Callable[[], Scene]
     kinds: tuple[str, ...] = ()
@@ -240,6 +268,8 @@ TRIALS = (
     Trial(gantry),
     Trial(arm),
     Trial(lead_screw),
+    Trial(geared_with_play, ("gear_pair",)),
+    Trial(geared_four_bar, ("gear_pair",)),
     Trial(_mounted("hook", "hook_5kg_generic")),
     Trial(_mounted("payload", "payload_2kg_generic")),
     Trial(flexible_beam, ("flexible_beam",)),
@@ -251,6 +281,12 @@ TRIALS = (
 )
 
 
+def declaring() -> set[str]:
+    """The shipped types that declare what they sense, what they act on or their transmission form."""
+    kinds = [default_registry().component_type(name) for name in default_registry().type_names()]
+    return {kind.name for kind in kinds if any(getattr(kind, field) is not None for field in DECLARING_CATEGORY)}
+
+
 def trials() -> list[tuple[Scene, tuple[str, ...]]]:
     """Each trial's scene and the types it copies."""
     found: list[tuple[Scene, tuple[str, ...]]] = []
@@ -259,7 +295,7 @@ def trials() -> list[tuple[Scene, tuple[str, ...]]]:
         scene = trial.scene()
         kinds = trial.kinds
         if len(kinds) == 0:
-            kinds = tuple(sorted({item["type"] for item in scene.design["components"]} - seen))
+            kinds = tuple(sorted({item["type"] for item in scene.design["components"]} - (seen - declaring())))
         assert len(kinds) > 0
         seen.update(kinds)
         found.append((scene, kinds))
@@ -273,168 +309,79 @@ def copies(folder: Path, only: Collection[str] | None = None) -> Iterator[tuple[
         tried = [kind for kind in kinds if only is None or kind in only]
         if len(tried) == 0:
             continue
-        shipped = outcome(scene, default_registry(), folder / str(number) / "shipped")
+        shipped = outcome(scene, default_registry(), folder / str(number) / "shipped", wired=True)
         for kind in tried:
             place = folder / str(number) / kind
             registry, changed = copied(kind, scene, place / "catalog")
             why = ""
             try:
-                if outcome(changed, registry, place) != shipped:
+                if outcome(changed, registry, place, wired=True) != shipped:
                     why = "another result"
             except RefusedError as error:
                 why = str(error)
             yield kind, why
 
 
-# What refuses a copy, by the words it says so in, and the shipped types whose copies it refuses.
-#
-# - "design": the design does not load. `mechsim/design/schema.py` gives `senses` its targets and fields
-#   (`SENSES_TARGETS`, `SENSES_FIELDS`, `SENSES_REQUIRED`) and `acts_on` (`ACTS_ON_TYPES`) by the type's name; the two
-#   encoders only when an instance sets `reversed`.
-# - "transmission": `mechsim/builder/physics.py` (`TRANSMISSION_TYPES`) and the neutral model's three transmission
-#   types (`mechsim/physics/neutral.py`).
-REASONS = {
-    "design": "the design does not load",
-    "transmission": "has no neutral transmission model",
-}
-REFUSED: dict[str, set[str]] = {
-    "design": {
-        "brake",
-        "incremental_encoder",
-        "limit_switch",
-        "linear_encoder",
-        "load_cell",
-        "rotary_limit_switch",
-        "serial_imu",
-    },
-    "transmission": {"belt_pulley", "gear_pair", "lead_screw"},
-}
-RAN = {
-    "bearing",
-    "end_effector",
-    "estop_relay",
-    "fastener_grade",
-    "flexible_beam",
-    "hook",
-    "incremental_encoder",
-    "linear_encoder",
-    "load_cell",
-    "load_cell_amplifier",
-    "payload",
-    "power_supply",
-    "rope",
-    "step_dir_driver",
-    "stepper_behavioral",
-    "uart_link",
-    "watchdog",
-}
-
-
-def reason(why: str) -> str:
-    for name, words in REASONS.items():
-        if words in why:
-            return name
-    return why
+# ===== LIB-008 ==============================================================
 
 
 @pytest.mark.req("LIB-008")
-def test_every_shipped_type_and_every_field_tied_to_a_types_name_is_tried() -> None:
-    """A type or a by-name field added to the shipped ones is in no trial until one is written for it."""
+def test_every_shipped_type_and_every_target_field_and_form_it_declares_is_tried() -> None:
+    """A type, or a declaration of one, added to the shipped ones is in no trial until one is written for it."""
     tried: set[str] = set()
-    fields: set[tuple[str, str]] = set()
+    used: set[tuple[str, str]] = set()
     for scene, kinds in trials():
         tried.update(kinds)
         for item in scene.design["components"]:
             if item["type"] in kinds:
-                fields.update((item["type"], name) for name in item.get("senses", {}))
-                if "acts_on" in item:
-                    fields.add((item["type"], "acts_on"))
-    assert tried == set(default_registry().type_names())
-    tied = {
-        (kind, name)
-        for table in (SENSES_TARGETS, SENSES_FIELDS, SENSES_REQUIRED)
-        for kind in table
-        for name in table[kind]
-    }
-    tied.update((kind, "acts_on") for kind in ACTS_ON_TYPES)
-    assert len(tied) > 0
-    assert sorted(tied - fields) == []
+                used.update((item["type"], name) for name in item.get("senses", {}))
+                used.update((item["type"], name) for name in ("acts_on",) if name in item)
+    registry = default_registry()
+    assert tried == set(registry.type_names())
+    declared: set[tuple[str, str]] = set()
+    for name in declaring():
+        kind = registry.component_type(name)
+        if kind.category == "sensor":
+            declared.update((name, item) for item in (*kind.sensing().targets, *kind.sensing().fields()))
+        if kind.acts_on is not None:
+            declared.add((name, "acts_on"))
+    assert len(declared) > 0
+    assert sorted(declared - used) == []
 
 
-@pytest.mark.req("LIB-008")
-def test_a_users_copy_is_refused_for_exactly_the_types_known_by_name(tmp_path: Path) -> None:
-    """The others run as the type they copy, the two encoders unless `reversed` is set and the load cell where it senses
-    a joint; of `end_effector`, `hook` and `payload` a run reads nothing."""
-    refused: dict[str, set[str]] = {name: set() for name in REASONS}
-    ran: set[str] = set()
-    for kind, why in copies(tmp_path):
-        if why == "":
-            ran.add(kind)
-        else:
-            refused.setdefault(reason(why), set()).add(kind)
-    assert refused == REFUSED
-    assert ran == RAN
-
-
-@pytest.mark.req("LIB-008")
-def test_a_copy_the_designs_tables_know_runs_in_the_signal_layer_as_the_type_it_copies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """What stops the copies refused by "design" is the design's own tables alone: told the user's name there, each
-    runs, its model found by the C++ built-in it declares."""
-    for table in (SENSES_TARGETS, SENSES_FIELDS, SENSES_REQUIRED):
-        for kind in REFUSED["design"] & set(table):
-            monkeypatch.setitem(table, f"{USER}{kind}", table[kind])  # type: ignore[arg-type]
-    monkeypatch.setattr(
-        "mechsim.design.schema.ACTS_ON_TYPES", (*ACTS_ON_TYPES, *(f"{USER}{kind}" for kind in ACTS_ON_TYPES))
-    )
-    tried = list(copies(tmp_path, REFUSED["design"]))
-    assert {kind for kind, _ in tried} == REFUSED["design"]
-    assert [(kind, why) for kind, why in tried if why != ""] == []
-
-
-@pytest.mark.req("LIB-008")
-@pytest.mark.xfail(strict=True, reason="a user's copy of the types of REFUSED does not run", raises=AssertionError)
+@pytest.mark.req("LIB-008", "DES-043")
 def test_lib_008(tmp_path: Path) -> None:
     """A built-in component type and a user-added component type shall implement the same plugin interface and shall be
-    checked by the same reference tests. With one interface a user's copy of a shipped type, the same plugin and values
-    under another name, runs as the type it copies; it does not for the types of `REFUSED`, and this stops at the
-    first. No reference test takes a user's type."""
+    checked by the same reference tests. One interface: a user's copy of each shipped type, the same declarations,
+    plugin and values under another name, gives the neutral model and the wiring of the type it copies, bit for bit but
+    for the name itself, in every scene, and the same recording, integrity results and scores in a short run of it (5
+    ms, no commands). So a reference test's numbers for the shipped type are the copy's: what a run reads of a type is
+    in that model and that wiring, where its name is a label that nothing compares
+    (`tests/invariant/test_known_by_built_in.py`)."""
+    ran: set[str] = set()
     for kind, why in copies(tmp_path):
         assert why == "", kind
+        ran.add(kind)
+    assert ran == set(default_registry().type_names())
 
 
 # ===== Where the code names a type ==========================================
 
 # Every module of `mechsim/` that names a shipped type in a string, and the types it names. A name that is also a
 # category (`bearing`, `end_effector`, `payload`, `rope`) is left out: the code means the category. The registry names
-# the C++ built-ins, whose names are those of the shipped types on them, and `validate`'s checks go by those and word
-# their advice with them; the slow path's three names label its own error messages. What compares a type with one is
-# `tests/invariant/test_known_by_built_in.py`.
+# the C++ built-ins, whose names are those of the shipped types on them; the slow path's three names label its own error
+# messages, and `validate` calls a brake and a watchdog that; every other name is a transmission form's, which the
+# shipped type of that form carries as well. `tests/invariant/test_known_by_built_in.py` finds what compares a type
+# with one.
+FORM_NAMES = set(get_args(TransmissionForm))
 PLACES: dict[str, set[str]] = {
-    "builder/preflight.py": {
-        "belt_pulley",
-        "brake",
-        "estop_relay",
-        "gear_pair",
-        "incremental_encoder",
-        "lead_screw",
-        "limit_switch",
-        "load_cell",
-        "load_cell_amplifier",
-        "power_supply",
-        "serial_imu",
-        "step_dir_driver",
-        "stepper_behavioral",
-        "uart_link",
-        "watchdog",
-    },
-    "builder/physics.py": REFUSED["transmission"],
-    "design/schema.py": REFUSED["design"],
-    "library/registry.py": set(BUILT_INS),
+    "builder/physics.py": {"belt_pulley", "gear_pair"},
+    "builder/preflight.py": {*FORM_NAMES, "brake", "watchdog"},
+    "library/registry.py": {*BUILT_INS, *FORM_NAMES},
+    "library/schema.py": FORM_NAMES,
     "library/slow_path/sensors.py": {"incremental_encoder", "limit_switch", "load_cell"},
-    "physics/neutral.py": REFUSED["transmission"],
-    "testing/core_wiring.py": REFUSED["transmission"],
+    "physics/neutral.py": FORM_NAMES,
+    "testing/core_wiring.py": FORM_NAMES,
 }
 
 

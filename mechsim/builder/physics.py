@@ -11,7 +11,7 @@ import math
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from pydantic import ValidationError
 
@@ -41,7 +41,7 @@ from mechsim.design.schema import (
 from mechsim.design.step import HULL_COUNT_LIMIT, StepError
 from mechsim.design.step.obj import read_hull
 from mechsim.library.registry import Registry, RegistryError
-from mechsim.library.schema import ComponentType
+from mechsim.library.schema import ComponentType, TransmissionForm
 from mechsim.materials.schema import Material
 from mechsim.physics.driven import driven_inertia, driven_mass
 from mechsim.physics.neutral import BACKLASH_JOINT_TYPES, LumpedMember, PhysicsModel, Rope, StructuralMember
@@ -49,7 +49,6 @@ from mechsim.schema_base import format_errors
 
 FLOOR_MATERIAL = "floor"
 LUMPED_SUFFIX = "_beam"
-TRANSMISSION_TYPES = ("belt_pulley", "lead_screw", "gear_pair")
 LUMPED_ROOTS = ("clamped", "pinned")
 
 
@@ -125,6 +124,9 @@ def _scan_pending(design: Design, registry: Registry, rigid_members: bool, colle
         ("environment.wind", design.environment.wind),
     ]
     for index, rope in enumerate(design.ropes):
+        sections.append((f"ropes[{index}].from.point", rope.from_end.point))
+        sections.append((f"ropes[{index}].to.point", rope.to_end.point))
+        sections.append((f"ropes[{index}].rest_length", rope.rest_length))
         sections.append((f"ropes[{index}].drag", rope.drag))
     for index, body in enumerate(design.bodies):
         sections.append((f"bodies[{index}]", body))
@@ -135,9 +137,10 @@ def _scan_pending(design: Design, registry: Registry, rigid_members: bool, colle
     for index, component in enumerate(design.components):
         if not registry.has_type(component.type):
             continue
-        if registry.component_type(component.type).category in PHYSICS_CATEGORIES:
+        category = registry.component_type(component.type).category
+        if category in PHYSICS_CATEGORIES:
             sections.append((f"components[{index}].mechanical", component.mechanical))
-        if component.type in TRANSMISSION_TYPES:
+        if category == "transmission":
             for key, value in component.overrides.items():
                 if open_name(value) is not None:
                     collector.pending.append(f"components[{index}].overrides.{key}")
@@ -967,6 +970,13 @@ def _no_stiffness(part: str, kind: ComponentType, registry: Registry) -> str:
     return reason
 
 
+# The forms without a self-locking row in the engine: what a refusal calls each, and the rows that say so.
+UNLOCKED: dict[str, tuple[str, str]] = {
+    "belt_pulley": ("a belt", "BLD-005"),
+    "gear_pair": ("a gear pair", "LIB-040, BLD-045"),
+}
+
+
 def _transmission(
     component: ComponentInstance,
     registry: Registry,
@@ -1002,7 +1012,7 @@ def _transmission(
         return None
     ratio = float(values["ratio"])
     entry: dict[str, Any] = {
-        "type": component.type,
+        "type": kind.transmission,
         "name": component.name,
         "shaft_joint": shaft,
         "driven_joint": driven,
@@ -1017,17 +1027,18 @@ def _transmission(
             f"{label}: damping_ratio {ratio_value!r}: a modal damping ratio in [0, 1) (LIB-035, BLD-041)"
         )
         return None
-    if component.type == "gear_pair":
-        if bool(values["self_locking"]):
-            collector.failures.append(
-                f"{label}: part '{component.part}' is self-locking, which a gear pair cannot be: the engine's "
-                "self-locking row is the lead screw's (LIB-040, BLD-045)"
-            )
-            return None
+    if kind.transmission in UNLOCKED and bool(values["self_locking"]):
+        what, rows = UNLOCKED[kind.transmission]
+        collector.failures.append(
+            f"{label}: part '{component.part}' is self-locking, which {what} cannot be: the engine's self-locking row "
+            f"is the lead screw's ({rows})"
+        )
+        return None
+    if kind.transmission == "gear_pair":
         entry["ratio"] = ratio
         entry["stiffness"] = _q(float(values["stiffness"]), "N*m/rad")
         entry["backlash"] = _q(float(values.get("backlash", 0.0)), "rad")
-    elif component.type == "belt_pulley":
+    elif kind.transmission == "belt_pulley":
         entry["pulley_radius"] = _q(ratio, "m")
     else:
         entry["lead"] = _q(ratio * 2.0 * math.pi, "m")
@@ -1294,9 +1305,10 @@ def build_physics(
     stated: list[tuple[float, str]] = []
     for component in design.components:
         if registry.has_type(component.type) and registry.component_type(component.type).category == "transmission":
-            if component.type not in TRANSMISSION_TYPES:
+            if registry.component_type(component.type).transmission is None:
                 collector.failures.append(
-                    f"transmission '{component.name}': type '{component.type}' has no neutral transmission model"
+                    f"transmission '{component.name}': type '{component.type}' has no neutral transmission model: its "
+                    f"catalog entry names none under 'transmission' ({', '.join(get_args(TransmissionForm))})"
                 )
                 continue
             transmission = _transmission(component, registry, child_joints, collector)

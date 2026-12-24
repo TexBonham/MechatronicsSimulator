@@ -575,8 +575,8 @@ def shipped_on(built_in: str) -> list[str]:
 
 @pytest.mark.req("LIB-008")
 def test_every_signal_layer_built_in_is_a_shipped_types_and_has_its_ports_from_the_core() -> None:
-    """The ports are the ones the C++ component takes in, less the motor's, which its driver's coil wires carry; the
-    operator link is no component."""
+    """The ports are the ones the C++ component takes in, less the motor's, which its driver's coil wires carry, and the
+    pins it drives are its outputs of the names of a shipped type's pins; the operator link is no component."""
     joint = core.JointCoordinate(core.CoordinateKind.angular, 0, None, [0.0, 0.0, 1.0], 0, 0.0)
     stepper = {"step_angle": 0.03, "holding_torque": 0.4, "rotor_inertia": 1e-5, "damping": 0.0, "joint": 0}
     parameters: dict[str, dict[str, Any]] = {
@@ -600,11 +600,17 @@ def test_every_signal_layer_built_in_is_a_shipped_types_and_has_its_ports_from_t
     }
     assert set(parameters) == set(BUILT_INS) - {UART_LINK}
     for name, values in parameters.items():
-        taken = {port.removeprefix("x.") for port in core.make_signal_component(name, "x", values).inputs()}
+        component = core.make_signal_component(name, "x", values)
+        taken = {port.removeprefix("x.") for port in component.inputs()}
         if name == STEPPER:
             assert taken == set(DRIVER_TO_MOTOR)
             taken = set()
         assert set(BUILT_INS[name].ports) == taken, name
+        kinds = [default_registry().component_type(shipped) for shipped in shipped_on(name)]
+        for kind in kinds:
+            pins = {pin.name for pin in kind.electrical.pins if pin.direction == "output" and pin.signal_kind != "coil"}
+            driven = {port.removeprefix("x.") for port in component.outputs()} & pins
+            assert set(BUILT_INS[name].driven()) == driven, kind.name
     for name in BUILT_INS:
         assert len(shipped_on(name)) > 0, name
 
