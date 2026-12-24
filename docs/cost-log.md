@@ -29,3 +29,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Stage review of M8-R1 | Fable (general-purpose) | 213K | 38 calls; accept with fixes; a slack rope pushes for one tick (engine) |
 | 2026-12-24 | Stage review of M8-U2 | Fable (general-purpose) | 215K | 39 calls; accept with fixes, no silent wrong result |
 | 2026-12-24 | Stage review of M8-F1 | Fable (general-purpose) | 215K | 39 calls; accept with fixes; a stale header in a subfolder passes |
+| 2026-12-24 | M8-R1 fix round | module-writer (resumed) | 134K | 24 calls; 4d1b8ee, nine items |

@@ -39,3 +39,12 @@ of its rest length and ends taut records a push that never acted. The motion is 
 Rules as in the brief: stay in `/home/user/MechatronicsSimulator-09-s1` on `wip/11-r1`; spec edits in the same commit; INT-039 and SCO-033 stay
 marked proposed; filtered tests while iterating, one run of the changed files' tests with the invariant tier at the end (`-n 2`), the full
 tier is CI's. Commit as Tex Bonham, no trailers, push. Report: what changed per item, the numbers, what you could not do.
+
+## One item more (2026-12-24, after 4d1b8ee)
+
+The brief's 25 / w was the continuous weld's. At one engine step a tick, the default, the first counted sample of a payload at rest still reads
+0.41 % high, so a payload of exactly the tool's capacity is flagged: the first thing a user checks. The settle time becomes the engine's own,
+25 h / ln(1 + w h), h the run's engine step (backward Euler lets the critically damped weld die by 1 / (1 + w h) a step): 12.6 ms at 1 ms,
+5.1 ms at 0.1 ms, 25 / w in the limit. h from the recording (`physics/steps` per tick and the tick's length), so nothing new is handed in.
+Edit INT-039's cell and rule: what is lost is now a real peak in those milliseconds. Tests: a released payload of exactly the capacity, at
+rest, no `evaluate_from`, is not flagged at one step a tick and at ten; one 1 % above it is, at both.
