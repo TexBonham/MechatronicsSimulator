@@ -96,13 +96,13 @@ Clamped-clamped calibration layout; loops through flexible bodies, and limits, f
 
 | Section | File | Line |
 |---|---|---|
-| Checks | physics.py | 112 |
-| Bodies and joints | physics.py | 339 |
-| Loop closures | physics.py | 540 |
-| Overlap | physics.py | 587 |
-| Lumped members | physics.py | 645 |
-| Transmissions and signals | physics.py | 930 |
-| Physics model | physics.py | 1143 |
+| Checks | physics.py | 111 |
+| Bodies and joints | physics.py | 342 |
+| Loop closures | physics.py | 543 |
+| Overlap | physics.py | 590 |
+| Lumped members | physics.py | 648 |
+| Transmissions and signals | physics.py | 933 |
+| Physics model | physics.py | 1154 |
 | Structural damping | structure.py | 162 |
 | Instances | wiring.py | 45 |
 | Pin bindings | wiring.py | 156 |

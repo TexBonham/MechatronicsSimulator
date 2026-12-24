@@ -75,16 +75,16 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Driver | core_driver.py | 471 |
 | Archives | core_driver.py | 1208 |
 | Services | core_driver.py | 1354 |
-| Errors and runner state | core_wiring.py | 158 |
-| Runner party | core_wiring.py | 212 |
-| Joint places and inertia | core_wiring.py | 313 |
-| Component parameters | core_wiring.py | 412 |
-| Fault injection and ticks | core_wiring.py | 724 |
-| Buses and frame devices | core_wiring.py | 751 |
-| Assembly | core_wiring.py | 880 |
-| Controller build | core_wiring.py | 903 |
-| Signal layer | core_wiring.py | 1409 |
-| Event and operator wiring | core_wiring.py | 1636 |
+| Errors and runner state | core_wiring.py | 166 |
+| Runner party | core_wiring.py | 220 |
+| Joint places and inertia | core_wiring.py | 321 |
+| Component parameters | core_wiring.py | 420 |
+| Fault injection and ticks | core_wiring.py | 732 |
+| Buses and frame devices | core_wiring.py | 759 |
+| Assembly | core_wiring.py | 888 |
+| Controller build | core_wiring.py | 911 |
+| Signal layer | core_wiring.py | 1530 |
+| Event and operator wiring | core_wiring.py | 1757 |
 | Structural results | driver.py | 243 |
 | Timing | runner.py | 135 |
 | Loading and resolution | runner.py | 163 |
@@ -92,14 +92,14 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Runs | runner.py | 658 |
 | Variations | runner.py | 1032 |
 | Suites | runner.py | 1167 |
-| Quantities of any dimension | schema.py | 124 |
-| Header | schema.py | 210 |
-| Initial state | schema.py | 384 |
-| Commands and faults | schema.py | 465 |
-| End condition | schema.py | 636 |
-| Pass criteria | schema.py | 668 |
-| Sweeps and variations | schema.py | 953 |
-| Test case | schema.py | 1000 |
-| Cross-check against the design | schema.py | 1070 |
-| Suite file | schema.py | 1395 |
-| Files and schema | schema.py | 1471 |
+| Quantities of any dimension | schema.py | 125 |
+| Header | schema.py | 211 |
+| Initial state | schema.py | 385 |
+| Commands and faults | schema.py | 466 |
+| End condition | schema.py | 637 |
+| Pass criteria | schema.py | 669 |
+| Sweeps and variations | schema.py | 954 |
+| Test case | schema.py | 1001 |
+| Cross-check against the design | schema.py | 1071 |
+| Suite file | schema.py | 1396 |
+| Files and schema | schema.py | 1472 |

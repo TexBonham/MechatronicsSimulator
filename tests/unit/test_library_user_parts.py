@@ -345,8 +345,9 @@ def weighing() -> Scene:
     return _until(gantry(), "20 ms", [])
 
 
-# One part per category that has parts, with one value changed, in a scene on the shipped part. A run reads nothing of a
-# hook, an end effector or a payload type (LIB-008's open-parameter row), so there the change shows nowhere.
+# One part per category that has parts, with one value changed, in a scene on the shipped part. Of a tool only the
+# rating check reads anything (INT-039), which these scenes do not list, and of a payload type a run reads nothing, so
+# there the change shows nowhere.
 CHANGED: dict[str, tuple[Callable[[], Scene], str, dict[str, str]]] = {
     "actuator": (arm, "stepperonline_23hs22_2804s", {"rotor_inertia": "60 g*cm^2"}),
     "bearing": (gantry, "ooznest_vslot_wheel_625_2rs", {"static_load_rating": "400 N"}),

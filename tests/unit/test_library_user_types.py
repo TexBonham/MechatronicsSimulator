@@ -72,9 +72,9 @@ def test_a_new_type_of_each_signal_layer_category_runs(user_package: Path, categ
     works on its part's values and its input ports. It does not hold for one that needs more than those: a sensor is
     not told what it senses, nor a safety type which joint it holds, whatever its type declares; an actuator's torque
     reaches a joint only through the C++ built-in `stepper_behavioral`.
-    Outside the signal layer it holds for a structural part (`flexible_beam`'s copy) and for a tool or payload, of
-    which a run reads nothing, and not for a transmission, a bearing, a rope or a fastener grade
-    (`test_library_user_copies.py`)."""
+    Outside the signal layer it holds for a structural part (`flexible_beam`'s copy), for a tool, of which the rating
+    check alone reads the capacity (INT-039), and for a payload, of which a run reads nothing, and not for a
+    transmission, a bearing, a rope or a fastener grade (`test_library_user_copies.py`)."""
     catalog = user_types._user_catalog(user_package, f"{PLUGIN}:Ramp", f"{PLUGIN}:Threshold")
     data = json.loads((catalog / "user.yaml").read_text(encoding="utf-8"))
     data["types"][1]["category"] = category

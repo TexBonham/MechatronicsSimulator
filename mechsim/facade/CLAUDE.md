@@ -127,6 +127,6 @@ column first, float64 little-endian; one sample means `t_start == t_end` (FAC-01
 | Facade server | server.py | 233 |
 | Static files | server.py | 481 |
 | Serve entry point | server.py | 533 |
-| Result models | service.py | 155 |
-| Helpers | service.py | 475 |
-| Facade | service.py | 634 |
+| Result models | service.py | 160 |
+| Helpers | service.py | 488 |
+| Facade | service.py | 722 |

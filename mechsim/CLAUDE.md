@@ -66,7 +66,7 @@ Checked by the invariant tier's import-boundary test.
 
 | Section | File | Line |
 |---|---|---|
-| validate | cli.py | 48 |
-| run, suite, replay | cli.py | 73 |
-| imports | cli.py | 137 |
-| serve | cli.py | 183 |
+| validate | cli.py | 49 |
+| run, suite, replay | cli.py | 76 |
+| imports | cli.py | 140 |
+| serve | cli.py | 194 |

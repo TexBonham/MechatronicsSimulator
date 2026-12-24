@@ -64,7 +64,8 @@ class IntegrityService:
         if case is not None and case.integrity is not None:
             carried = case.integrity.design_load_carried
             start = case.integrity.start_seconds()
-        inputs = run_inputs(build, recording, views, design_load_carried=carried, registry=self.registry)
+        tools = any(check.reads_tools for check, _, _ in config.entries())
+        inputs = run_inputs(build, recording, views, design_load_carried=carried, registry=self.registry, tools=tools)
         lines: list[str] = []
         if carried and design.structural is not None:
             lines.append(CARRIED_NOTE)

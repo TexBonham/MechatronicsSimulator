@@ -304,6 +304,9 @@ A baseline is not written when the design is what kept a case from running.
   still counts. `validate` does not name these.
 - **Native firmware takes no time.** A tick is over the moment it starts. `controller_mode: emulated` runs the target's own code on an
   emulated chip.
+- **A tool's rated load is checked only where you ask**, by an `integrity.yaml` beside the design with `schema_version: 1` and
+  `checks: [{check: rating}]`. The report then names a payload that pulls more than the tool's `capacity`; the case can still pass. The
+  payload must be on the body the tool is mounted on, not on one fixed to it.
 - **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.
 
 ## Parts and types of your own
