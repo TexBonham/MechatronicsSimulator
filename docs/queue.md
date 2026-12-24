@@ -75,6 +75,9 @@ holds the same tree as that main plus the briefs.
   runs from the resolved case, which 3ddc40c empties of sweeps (the product right, the test not; the fix round ran no long tier). Review (Fable, 212K, `/home/user/coord-tools/review-round11-gate.md`):
   pass with owner confirmations once both are done. All repaired on `wip/11-land5` (`10-land`; re-checked by the gate reviewer: accept with one guard, added in its last commit; four workflows running). It holds landing 4: merge it, not
   fbc3eee. Then the validator on its logs, the Haiku close sweep, `gate-decisions.md` (reworked) to the owner.
+- Landing 5 = `wip/11-land5`, 4333123 (landing 4 and the gate's repairs), every job of the four workflows green, MERGED 2026-12-24. Reference tier (Sonnet, 92K): no miss.
+- MILESTONE 8 GATE 2026-12-24: pass with owner confirmations. For the owner: `docs/briefs/round-11/gate-decisions.md`, eight decisions with recommendations, contracts, tolerances. The close is a candidate on
+  `wip/11-close` (tables, front page, Decisions row 60, contracts swept, cost log archived): merged, and the PR opened, only on the owner's word.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).

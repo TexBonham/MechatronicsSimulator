@@ -1,6 +1,6 @@
 # Milestone 8 gate: decisions for the owner
 
-**Put to the owner 2026-12-24.** "Defaults" takes every recommendation. Reviewed by the gate review; its report and the audit's are summarised under "The gate" below.
+**Put to the owner 2026-12-24, on the round branch with every CI job green.** "Defaults" takes every recommendation. Reviewed by the gate review; its report and the audit's are summarised under "The gate" below.
 
 ## Needs your choice
 
