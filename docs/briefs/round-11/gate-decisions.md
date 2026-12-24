@@ -1,59 +1,62 @@
 # Milestone 8 gate: decisions for the owner
 
-**Draft, 2026-12-24.** Filled in as the round's last pieces come in; put to the owner at the gate.
-
-"Defaults" takes every recommendation.
+**Put to the owner 2026-12-24.** "Defaults" takes every recommendation. Reviewed by the gate review; its report and the audit's are summarised under "The gate" below.
 
 ## Needs your choice
 
 | # | Decision | Choices | Recommendation |
 |---|---|---|---|
-| 1 | A tool loaded above its rating (INT-039) at severity `fail`: the report names it, the case still passes and the command ends with 0, as with every other check that runs after the run (a safety factor below the minimum too) unless a criterion asks for it; no criterion can ask for the rating. The trial's reader: "a script would ship that machine" | (a) keep the rule, and add a quantity a criterion can read, `rated_load:<tool>`, next milestone; (b) `fail` fails the case, for this check; (c) for all of them; (d) leave | (a) |
-| 2 | The recorded forces of a payload held by a weld, of contacts and of air drag are still those at the step's start, as a rope's were before E1. On a 2 kg load at 1 ms: a weld made at 0.1 m/s records 2513 N where 196 N acted, for a step; a first contact 166 N where 201.5 N acted; drag 0.2 % to 1 % of itself. At rest all are right. Correcting them moves the stored recordings, G1's too | (a) one engine brief next milestone, stored values re-recorded once; (b) leave, as `eng.md` states | (a) |
-| 3 | A case that passed in the baseline and no longer fits its edited design is written as `not_run` over the `pass` when a baseline is written | (a) never replace a `pass` or `fail` by `not_run`; (b) leave | (a) |
-| 4 | `validate` restates rules the run also holds, in a module of its own, and tests keep the two equal | (a) one module both use, a small brief of the next milestone; (b) leave | (a) |
-| 5 | Mistakes that validate and run without a word: one motor coil wired, two coils crossed, a step signal on a plain digital output, an encoder without power, an IMU on no bus, no ground wires; and from the trial a switch below the joint's end stop (both numbers are in the file) and a switch on its wrong side | (a) `validate` warns of those it can read from the files and does not refuse, next milestone; (b) refuses; (c) leave, as the guide says | (a) |
-| 6 | A wrong rope part passes `validate` while another value of the design is still open; every run refuses it | (a) with 4; (b) leave | (a) |
-| 7 | Two runs of one design file with different parts files have one `design_hash`, so a suite's report and its baseline call them the same design (the archives differ). The firmware folder and `integrity.yaml` behave alike. An archive also lacks `integrity.yaml`, a materials override, STEP files and hulls | (a) next milestone, one small brief: a second digest over everything beside the design, in the report and the baseline, and those files in the archive; (b) leave, as REC-030 states | (a) |
-| 8 | A rope can snap on a tension no step applied (found by E1's review; older than this round): the snap test reads the law's tension at the step's end, damper included, on the step a light node of a slack chain goes taut. Eight segments, 50 N s, 600 N breaking load: snapped while the payload had never been pulled | (a) one small engine brief, with 2; (b) leave | (a) |
-| 9 | With the false peak gone, the impact check finds no event in G7 and G9 any more: the real catch rises 8 N a step to 72.6 N, 3.7 times the payload's weight, and the check's step threshold is a placeholder of 50 N in one step (`integrity.yaml`) | (a) the threshold by the rise over a time, not over one step, with 2; (b) a lower placeholder now; (c) leave | (a) |
-| 10 | A rope whose end hangs on a turning body can stop a run: "taut set did not settle within 50 passes". Seen on a four-bar's coupler (8 of 8 rigs tried), on a free load hung off its centre and dropped 0.35 m, and on one driven rod (1 of 12). It is an error with a report, never a wrong result, and older than this round; none of the shipped cases meets it | (a) one engine brief next milestone, with 8; (b) leave | (a) |
-| 11 | The report's `approximation:` lines are written for the simulator's authors (requirement numbers, formulas): the trial's reader could use one of nine | (a) next milestone, each line in plain words with what to do, the detail kept in the archive; (b) leave | (a) |
+| 1 | A tool loaded above its rating (INT-039), at `fail`: the report flags it, the case still passes and the command ends with 0, as with every check that runs after the run (a safety factor below the minimum too) unless a criterion asks for it. No criterion can ask for the rating. The trial's reader: "a script would ship that machine" | (a) keep the one rule, and add a quantity a criterion can read, `rated_load:<tool>`; (b) `fail` fails the case, for this check; (c) for every such check; (d) leave | (a), next milestone |
+| 2 | Mistakes that validate and run without a word: one motor coil wired, two coils crossed, a step signal on a plain digital output, an encoder without power, an IMU on no bus, no ground wires, a switch beyond the joint's end stops, a switch on its wrong side | (a) `validate` warns of those the files show, and does not refuse; (b) refuses; (c) leave, as the guide says | (a), next milestone |
+| 3 | Small repairs of `validate` and the baseline, one brief: the rules `validate` and the run both state go into one module; with it the firmware's include rule and a wrong rope part beside an open value, which only the run refuses today; a type's mistakes told in one pass, not three; a baseline entry `pass` or `fail` never replaced by `not_run` when a case no longer fits its edited design | (a) do it; (b) leave | (a), next milestone |
+| 4 | The report's `approximation:` lines are written for the simulator's authors (requirement numbers, formulas). The trial's reader could use one of nine | (a) each in plain words with what to do, the detail kept in the archive; (b) leave | (a), next milestone |
+| 5 | Two runs of one design file with different parts files have one `design_hash`, so a suite's report and its baseline call them the same design; the archives differ. The firmware folder and `integrity.yaml` behave alike. An archive also lacks `integrity.yaml`, a materials override, STEP files and hulls | (a) a second digest over everything beside the design, in report and baseline, and those files in the archive; (b) leave, as REC-030 states | (a), next milestone |
+| 6 | The recorded forces of a payload held by a weld, of contacts and of air drag are still those at the step's start, as a rope's were before E1. On a 2 kg load at 1 ms: a weld made at 0.1 m/s records 2513 N where 196 N acted, for one step; a first contact 166 N where 202 N acted; drag is off by about 0.2 % of itself. At rest all are right. Correcting them moves stored recordings, G1's too | (a) one engine brief, stored values re-recorded once; (b) leave, as `eng.md` states | (a), next milestone |
+| 7 | Two older faults of ropes, found by E1's review. One can snap on a tension that no step applied (eight segments, 50 N s of damping, 600 N breaking load: snapped while the payload had never been pulled). And one that hangs on a turning body can stop a run with "taut set did not settle" (a four-bar's coupler, 8 of 8 tries; a load hung off its centre and dropped 0.35 m): an error, never a wrong result. No shipped case meets either | (a) one engine brief, beside 6; (b) leave | (a), next milestone |
+| 8 | The impact check finds no event in G7 and G9 any more. Its only ones came from the false peak; the real catch rises 8 N a step to 72.6 N, 3.7 times the payload's weight, and the check's threshold is a placeholder of 50 N in one step. Until it changes, the gantry's only two catches are not judged for impact | (a) a threshold on the rise over a time, not over one step; (b) a lower placeholder now; (c) leave | (a), with 6 |
 
 ## Confirm: contracts
 
 | What | Where |
 |---|---|
+| A machine of the user's own, outside the repository, from the command line: the milestone's proof as a test, on the lift its first reader made (`tests/fixtures/lift/`) | ACC-055 |
 | `firmware.application`: the design's C files in its own folder; a pin header that is not what the design makes now is refused, a version bump included; other firmware trees are not judged by `validate` | DES-059, FW-072, DES-040, FW-006, TST-045 |
 | `mechsim channels` and its `--out` rules | FAC-024 |
-| `catalog`: the design's own parts folder; the archive's new entries | DES-060, REC-030 |
+| `catalog`: the design's own parts folder. The archive holds those files and the design's firmware; design, case, parts and firmware are the bytes that ran | DES-060, REC-030 |
 | A type says what it senses (`senses`), holds (`acts_on`) and how it moves (`transmission`); a declaration nothing reads is refused | LIB-008, DES-043 |
-| A machine of the user's own, outside the repository, from the command line: the milestone's proof as a test, on the lift its first reader made (`tests/fixtures/lift/`) | ACC-055 |
 | A parts-only catalog file writes `types: []`; a copy of a shipped file no longer validates, its names being taken; `schemas/component.json` allows empty `types` | LIB-007 |
-| What `validate` refuses: everything a run would, all at once; `--design` for a case outside the repository | DES-058, FAC-010 |
+| `validate` says of a design what a run would refuse before it starts, all at once, with the exceptions its row lists; of a case the same, an emulated one included; `--design` for a case outside the repository | DES-058, TST-030, FAC-010 |
+| A criterion that reads a state as a number is refused before the run, where it used to run and end in error | TST-009 |
+| A refused file is told one line an error, once a command; a field that does not exist names those that do | FAC-010, SCO-008, LIB-034 |
 | `suite --write-baseline` writes nothing when the design is what kept a case from running | TST-027 |
-| `validate` on a case also says what the run would refuse of the case itself; a criterion that reads a state as a number is refused before the run, where it used to run and end in error | TST-030, TST-009 |
-| A refused file is told one line an error, once per command; a field that does not exist names those that do | FAC-010, SCO-008, LIB-034 |
 
 ## Confirm: behaviour that changed
 
 | What | Where |
 |---|---|
+| A recorded joint reaction carries a rope's force as the step applied it: G7 and G9 read 72.6 N on the hook in place of 129.5 N. The gantry's baseline was regenerated: six measured values of G15 moved (`safety_factor_rail_x` 37.83 to 37.48, `safety_factor_rail_y` 21.75 to 21.50, peak deflections up by about 1 %), no status | ENG-047, `test_cases/gantry/README.md` |
 | A belt part marked self-locking is refused; until now the flag was ignored | BLD-005 |
-| A recorded joint reaction carries a rope's force as the step applied it: G7 and G9 read 72.6 N on the hook in place of 129.5 N | E1, `eng.md` |
-| The report names a stepper driven coarser than 16 microsteps or run to its curve's last speed | SCO-033 |
+| The report names a stepper driven coarser than 16 microsteps or run to its curve's last speed, and says how near a tool came to its rating | SCO-033, INT-039 |
 | A tier whose added values the built-in does not read is said so | SIG-031 |
+| A sweep or a variation over a value the case leaves open runs; it never could | TST-026 |
+| The guide is one page of 480 lines | `designs/GUIDE.md` |
 
 ## Confirm: tolerances
 
 | # | Row | Proposed |
 |---|---|---|
-| C1 | INT-039 rated load | 1e-8 relative; a weld's first 25 h / ln(1 + w h) of each hold not counted (12.6 ms at 1 ms), a real peak in them not seen, and the row says so |
+| C1 | INT-039, rated load | 1e-8 relative; a weld's first 25 h / ln(1 + w h) of each hold not counted (12.6 ms at 1 ms): a real peak in them is not seen, and the row says so |
+| C2 | ENG-047, a rope's part of the recorded reactions | 1e-9 of the load's weight, the peak in the closed form |
+| C3 | ACC-055, the lift against hand numbers | holding torque 1e-3, belt stretch and grip 1e-6 relative; end height 0.5 mm |
+
+## The gate
+
+Filled in when the last repairs are green: reference tier, audit, review, cost.
 
 ## For information, nothing to decide
 
-- INT-039 does not judge a payload on a body fixed to the tool's body (a note says so), a design whose `integrity.yaml` does not list `rating`, nor a second tool
-  without a payload.
+- INT-039 does not judge a payload on a body fixed to the tool's body (a note says so), a design whose `integrity.yaml` does not list `rating`, nor a second tool without a payload.
 - On the opt-in second-order solver at one step a tick a released payload of exactly the rating reads 1.0e-5 high and is flagged; at ten it is not.
 - LIB-008's second half rests on equality with the shipped type, not on its reference tests run again under the new name.
+- INV-022's digest takes a design's own parts and firmware files in (they are numbers by type), where S1 took the design's and the case's text out. No stored case has any.
 - The gantry's placeholder hook (5 kg) stays flagged at `warn` until the gantry team names one.

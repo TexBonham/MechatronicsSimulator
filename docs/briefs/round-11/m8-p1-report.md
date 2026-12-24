@@ -19,10 +19,10 @@ guide or by a file it names.
 | G | What to take for values a data sheet lacks; `viscous_damping` taken for drag | P3 |
 | H | `missed_steps` while moving reads up to 0.6 without a lost step (SCO-031 says so, the guide does not) | P3 |
 | I | No list of what a criterion can read | P3 |
-| J | "unresolved at this step" without what to do; `physics.step: Extra inputs are not permitted` without what is permitted; the approximation lines are written for the authors | P2, P3, the owner (gate decision 11) |
+| J | "unresolved at this step" without what to do; `physics.step: Extra inputs are not permitted` without what is permitted; the approximation lines are written for the authors | P2, P3, the owner (gate decision 4) |
 
 Six mistakes, three told by `validate`. Not told: the switch on its wrong side, the switch below the end stop (both numbers are in the file), the driver at 8 microsteps with firmware
-for 16 (gate decision 5). Told, with noise: every catalog error in pydantic's wrapping, twice in `validate`, ten times in `run`. "Torque curve must start at speed 0" does
+for 16 (gate decision 2). Told, with noise: every catalog error in pydantic's wrapping, twice in `validate`, ten times in `run`. "Torque curve must start at speed 0" does
 not say what to put there; "unknown body 'gripper'" does not say that it is a part on `carriage`.
 
 One correction of its report: two wrong names in two criteria are told together; only a quantity that is not written right hides the checks of the names.

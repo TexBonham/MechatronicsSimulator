@@ -71,6 +71,10 @@ holds the same tree as that main plus the briefs.
 - P2 (415a213; 367K) and P3 (9c65b16; 349K) written and joined on `wip/11-land4` (`10-b1`, 36dcf77; four workflows running). Audit (Sonnet, 104K): no major finding. Review (Fable, 224K): accept
   with fixes, three medium; fix round 3ddc40c (`m8-p2-fix.md`), re-checked: accept. Landing 4 = `wip/11-land4`, fbc3eee, four workflows running. Beside them the gate has begun on that
   head: Opus audit (`gate-invariant-audit.md`), then the Fable gate review (`review-round11-gate.md`), the reference tier from CI's logs (`gate-reference-validator.md`).
+- The gate so far. Audit (Opus, 332K): no blocker, F1 (`validate` on emulated cases), F2 (the case file archived as it read after the run) and six texts. fbc3eee is RED: `python-long`, `test_acc_036` counted
+  runs from the resolved case, which 3ddc40c empties of sweeps (the product right, the test not; the fix round ran no long tier). Review (Fable, 212K, `/home/user/coord-tools/review-round11-gate.md`):
+  pass with owner confirmations once both are done. All repaired on `wip/11-land5` (`10-land`, f838d5e, four workflows running; narrow re-check by the gate reviewer). It holds landing 4: merge it, not
+  fbc3eee. Then the validator on its logs, the Haiku close sweep, `gate-decisions.md` (reworked) to the owner.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
