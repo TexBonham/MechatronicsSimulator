@@ -18,7 +18,7 @@ from typing import Annotated, Any, Literal, Union, cast
 
 from pydantic import Field, JsonValue, ValidationError, create_model, model_validator
 
-from mechsim.integrity.plugin import ForceQuantity, IntegrityCheck, IntegrityError
+from mechsim.integrity.plugin import ForceQuantity, IntegrityCheck, IntegrityError, Severity
 from mechsim.integrity.registry import discover
 from mechsim.integrity.rules.plugin import DesignRule
 from mechsim.integrity.rules.registry import discover as discover_rules
@@ -50,6 +50,16 @@ def _entry_model(check: IntegrityCheck) -> type[StrictModel]:
         parameters = (check.parameters, Field(default_factory=check.parameters))
     except ValidationError:
         parameters = (check.parameters, ...)
+    severity: dict[str, Any] = {}
+    if check.takes_severity:
+        severity["severity"] = (
+            Severity,
+            Field(
+                default="fail",
+                description="fail: a flagged row counts as any other check's flagged row does; warn: it is a "
+                "warning. Either way a line in the run's report (INT-039).",
+            ),
+        )
     title = "".join(part.capitalize() for part in check.name.split("_"))
     model: type[StrictModel] = create_model(
         f"{title}CheckEntry",
@@ -57,6 +67,7 @@ def _entry_model(check: IntegrityCheck) -> type[StrictModel]:
         check=(literal[check.name], ...),
         tier=(tier_type, Field(default=check.tiers[0], description="Fidelity tier (INT-003).")),
         parameters=parameters,
+        **severity,
     )
     return model
 
@@ -191,7 +202,8 @@ class IntegrityConfig(StrictModel):
 
     def entries(self) -> list[tuple[IntegrityCheck, int, StrictModel]]:
         """(check, tier, parameters) to evaluate: the listed checks, and the table checks (strength, deflection) at
-        their first tier with default parameters when not listed (INT-022 needs them)."""
+        their first tier with default parameters when not listed (INT-022 needs them). A check that takes a severity
+        comes at its entry's."""
         listed: dict[str, Any] = {
             str(entry.check): entry for entry in self.checks if str(entry.check) not in TIER2_ENTRIES
         }
@@ -201,7 +213,10 @@ class IntegrityConfig(StrictModel):
                 check = REGISTRY[name]
                 out.append((check, check.tiers[0], check.parameters()))
         for name, entry in listed.items():
-            out.append((REGISTRY[name], int(entry.tier), entry.parameters))
+            check = REGISTRY[name]
+            if check.takes_severity:
+                check = check.at(entry.severity)
+            out.append((check, int(entry.tier), entry.parameters))
         return out
 
     def rope_snap(self) -> bool:

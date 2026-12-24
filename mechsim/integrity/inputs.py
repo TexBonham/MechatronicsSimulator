@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 
+from mechsim.design.schema import open_name
 from mechsim.integrity.plugin import (
     BearingPart,
     BearingSet,
@@ -23,6 +24,7 @@ from mechsim.integrity.plugin import (
     RopeLoads,
     RunInputs,
     SectionProperties,
+    ToolLoad,
     Wrenches,
     magnitude,
 )
@@ -41,6 +43,8 @@ ROPE_MAX_TENSION = "physics/ropes/max_tension"
 BODY_POSITION = "physics/bodies/position"
 BODY_ORIENTATION = "physics/bodies/orientation"
 JOINT_POSITIONS = "physics/joint_positions"
+PAYLOAD_FORCE = "physics/payloads/force"
+PAYLOAD_CARRIER = "physics/payloads/carrier"
 
 
 # ===== Section and series readers ===========================================
@@ -410,6 +414,7 @@ def run_inputs(
             )
         )
     joints = _joints(build, series, holder, rows)
+    payload = payload_loads(build, recording, series, rows)
     design = build.design
     load_factor = 1.0
     minimum: float | None = None
@@ -440,6 +445,8 @@ def run_inputs(
         bodies=_bodies(series, rows, model, chains, names),
         gravity=magnitude(design.environment.gravity),
         bearings=bearing_sets(build, series, rows, names, registry),
+        tools=tool_loads(build, payload, registry),
+        payload_carriers=tuple(payload),
     )
 
 
@@ -550,6 +557,91 @@ def _joints(build: Any, series: Mapping[str, Any], holder: Mapping[str, str], ro
                 member=holder.get(str(fastening.joint)),
             )
         )
+    return tuple(out)
+
+
+# ===== Tools and the case payload ===========================================
+def payload_loads(build: Any, recording: RecordView, series: Mapping[str, Any], rows: int) -> dict[str, FloatArray]:
+    """Per design body carrying the case payload, the force (rows, 3) N its attachment carries, world-aligned (INT-039).
+
+    The run's own bodies are those its kinematics name and the build's model does not (BLD-036): the payload and, on a
+    rope, the shackle at the rope's top. One held by a fixed joint gives that joint's recorded reaction: a payload
+    fixed to its carrier, or the shackle, whose joint carries the end fitting, the rope and the payload. A welded one
+    (a payload the run releases) gives the weld's recorded force while the body is its carrier, 0 once released. Two on
+    one body add as vectors."""
+    out: dict[str, FloatArray] = {}
+    model = getattr(build, "physics", None)
+    kinematics = getattr(recording, "kinematics", None)
+    if model is None or kinematics is None:
+        return out
+    known = {str(body.name) for body in model.bodies}
+    added = [name for name in kinematics.bodies if name not in known]
+    if len(added) == 0:
+        return out
+
+    def add(carrier: str, force: FloatArray) -> None:
+        out[carrier] = out.get(carrier, np.zeros((rows, 3))) + force
+
+    for index, joint in enumerate(kinematics.joints):
+        if kinematics.bodies[joint.child] not in added or joint.kind != "fixed" or joint.parent is None:
+            continue
+        reactions = _reactions(series, rows)
+        if reactions.shape[1] != len(kinematics.joints):
+            raise IntegrityError(
+                f"the recording has {reactions.shape[1]} joint reactions per sample, its model "
+                f"{len(kinematics.joints)} joints: the case payload's load cannot be read (INT-039)"
+            )
+        add(str(kinematics.bodies[joint.parent]), reactions[:, index, :])
+    if PAYLOAD_FORCE not in series or PAYLOAD_CARRIER not in series:
+        return out
+    welded = tuple(str(name) for name in series[PAYLOAD_FORCE].names)
+    forces = np.asarray(series[PAYLOAD_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
+    carriers = np.asarray(series[PAYLOAD_CARRIER].values).reshape(rows, -1)
+    for column, name in enumerate(welded):
+        if name not in added:
+            continue
+        for carrier in sorted({int(value) for value in carriers[:, column]}):
+            if carrier >= 0:
+                held = carriers[:, column : column + 1] == carrier
+                add(str(kinematics.bodies[carrier]), np.where(held, forces[:, column, :], 0.0))
+    return out
+
+
+def _reactions(series: Mapping[str, Any], rows: int) -> FloatArray:
+    if REACTION_FORCE not in series:
+        raise IntegrityError("the recording has no joint reactions for the case payload (INT-039)")
+    return np.asarray(series[REACTION_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
+
+
+def tool_loads(build: Any, payload: Mapping[str, FloatArray], registry: Registry | None = None) -> tuple[ToolLoad, ...]:
+    """The design's end effectors (category `end_effector`, LIB-031), each on the body its `attach` mount is bound to
+    (else the first mount bound to a body), with its capacity after the design's overrides and that body's payload
+    force."""
+    out: list[ToolLoad] = []
+    if registry is None:
+        registry = default_registry()
+    for item in getattr(build.design, "components", ()):
+        kind = str(item.type)
+        if not registry.has_type(kind) or registry.component_type(kind).category != "end_effector":
+            continue
+        bound = {str(binding.mount): str(binding.body) for binding in item.mechanical if binding.body is not None}
+        body = bound.get("attach", next(iter(bound.values()), None))
+        given = {name: value for name, value in item.overrides.items() if open_name(value) is None}
+        try:
+            part = registry.resolve_part(str(item.part), given)
+        except RegistryError as error:
+            raise IntegrityError(f"end effector {item.name!r}: {error}") from error
+        capacity: float | None = None
+        if "capacity" in given or "capacity" not in item.overrides:
+            value = part.values.get("capacity")
+            if not isinstance(value, float) or not math.isfinite(value) or value <= 0.0:
+                raise IntegrityError(f"end effector {item.name!r}: part {part.name!r} gives no capacity (INT-039)")
+            capacity = value
+        placeholder = "capacity" in part.placeholders and "capacity" not in item.overrides
+        force: FloatArray | None = None
+        if body is not None:
+            force = payload.get(body)
+        out.append(ToolLoad(str(item.name), str(item.part), body, capacity, placeholder, force))
     return tuple(out)
 
 

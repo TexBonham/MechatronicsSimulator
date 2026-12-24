@@ -12,6 +12,7 @@ internal axial force is -F_start.x at the start and +F_end.x at the end (tension
 
 from __future__ import annotations
 
+import copy
 import math
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
@@ -337,6 +338,22 @@ class BearingSet:
     coordinate: FloatArray
 
 
+@dataclass(frozen=True)
+class ToolLoad:
+    """An end effector instance (LIB-031) and what the case payload puts on it (INT-039). `body` is the design body its
+    mount is bound to (None: no mount is bound to one), `capacity` its rated mass (kg; None: the design holds the value
+    open), `placeholder` whether that is the catalog part's placeholder. `force` (rows, 3) N, world-aligned, is what
+    the payload's attachment to that body carries at each sample, 0 once released; None when the body carries no
+    payload in the run."""
+
+    name: str
+    part: str
+    body: str | None
+    capacity: float | None
+    placeholder: bool = False
+    force: FloatArray | None = None
+
+
 Excitation = Callable[[str], tuple[FloatArray, FloatArray]]
 
 
@@ -349,7 +366,8 @@ class RunInputs:
     """Everything a check reads from one run. `load_factor` is the design-load rule's factor from the design file
     (INT-019; 1 when the design states none); `temperature` the run's ambient temperature (K); `series` reads a
     recorded scalar series by case quantity reference (times, values); `gravity` abs(g) of the design's environment
-    (m/s^2; 0 when not given), for the own-weight line of ruling 79."""
+    (m/s^2; 0 when not given), for the own-weight line of ruling 79 and the rated load of a tool (INT-039);
+    `tools` the design's end effectors, `payload_carriers` the bodies the case payload is attached to in the run."""
 
     times: FloatArray
     members: tuple[MemberInputs, ...]
@@ -365,6 +383,8 @@ class RunInputs:
     bodies: BodyPoses | None = None
     gravity: float = 0.0
     bearings: tuple[BearingSet, ...] = ()
+    tools: tuple[ToolLoad, ...] = ()
+    payload_carriers: tuple[str, ...] = ()
 
     def windowed(self, start: float) -> RunInputs:
         """These inputs from the first sample at or after `start` (s) on (TST-044): every per-sample array and the
@@ -416,6 +436,12 @@ class RunInputs:
             replace(item, force=cut(item.force), moment=cut(item.moment), coordinate=cut(item.coordinate))
             for item in self.bearings
         )
+        tools: list[ToolLoad] = []
+        for tool in self.tools:
+            force = tool.force
+            if force is not None:
+                force = cut(force)
+            tools.append(replace(tool, force=force))
         reader = self.series
 
         def series(reference: str) -> tuple[FloatArray, FloatArray]:
@@ -432,6 +458,7 @@ class RunInputs:
             bodies=bodies,
             series=series,
             bearings=bearings,
+            tools=tuple(tools),
         )
 
     def material(self, name: str) -> MaterialView:
@@ -463,7 +490,8 @@ def rigid_note(member: str, checks: Sequence[str]) -> str:
 class CheckRow:
     """One result: the subject (member, mount, fastener), the quantity, its governing value (SI) and when it
     occurred, the limit it is judged against, the safety factor or margin with its material spread (None when the
-    row carries no margin), the fidelity tier that produced it, and flags."""
+    row carries no margin), the fidelity tier that produced it, flags, `detail` numbers and `labels` texts (INT-039;
+    in the JSON only when a row has some)."""
 
     subject: str
     quantity: str
@@ -474,6 +502,7 @@ class CheckRow:
     margin: Spread | None = None
     flags: tuple[str, ...] = ()
     detail: tuple[tuple[str, float], ...] = ()
+    labels: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
@@ -486,6 +515,8 @@ class CheckRow:
             "time": self.time,
             "value": self.value,
         }
+        if len(self.labels) > 0:
+            out["labels"] = dict(self.labels)
         if self.margin is None:
             out["margin"] = None
         else:
@@ -515,12 +546,23 @@ def not_evaluated(subject: str, quantity: str, tier: int, limit: float | None = 
     return CheckRow(subject, quantity, math.nan, 0.0, tier, limit, None, (LOADS_NOT_EVALUATED,))
 
 
+Severity = Literal["fail", "warn"]
+
+
 class IntegrityCheck(ABC):
-    """An integrity check plugin (INT-001)."""
+    """An integrity check plugin (INT-001). A check with `takes_severity` has a `severity` in its configuration entry
+    (INT-039) and evaluates at the one `at` gives it."""
 
     name: ClassVar[str]
     tiers: ClassVar[tuple[int, ...]] = (1,)
     parameters: ClassVar[type[StrictModel]] = NoParameters
+    takes_severity: ClassVar[bool] = False
+    severity: Severity = "fail"
+
+    def at(self, severity: Severity) -> IntegrityCheck:
+        found = copy.copy(self)
+        found.severity = severity
+        return found
 
     @abstractmethod
     def evaluate(self, inputs: RunInputs, parameters: StrictModel, tier: int) -> CheckResult: ...
@@ -545,7 +587,9 @@ __all__ = [
     "RopeLoads",
     "RunInputs",
     "SectionProperties",
+    "Severity",
     "Spread",
     "TimeQuantity",
+    "ToolLoad",
     "Wrenches",
 ]
