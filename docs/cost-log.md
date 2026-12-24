@@ -56,3 +56,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Gate review of round 11 | Fable (general-purpose) | 212K | 33 calls; pass with owner confirmations after two items; a turntable by hand |
 | 2026-12-24 | Re-check of the gate repairs | Fable (resumed) | 247K | 13 calls (whole transcript); accept with one guard, added |
 | 2026-12-24 | Round 11 close sweep | docs-indexer (Haiku) | 192K | 31 calls; five contracts trimmed, 27 index paths corrected |
+| 2026-12-24 | Reference tier of the round 11 gate | reference-validator (Sonnet) | 92K | 14 calls; no miss; g++, clang, renode logs |

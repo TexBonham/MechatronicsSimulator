@@ -51,7 +51,14 @@
 
 ## The gate
 
-Filled in when the last repairs are green: reference tier, audit, review, cost.
+| Check | Result |
+|---|---|
+| The proof (plan, decision 5) | Holds, twice. A fresh reader with only the guide and the command line: a belt-driven lift, its own motor, belt, gripper and firmware; hold 0.1062 N m, stretch 0.185 mm, grip 4.905 N by hand and by the simulator. The gate reviewer: a geared turntable with part types of its own, native and emulated, the same printed values. No file of the repository touched |
+| Reference tier (Sonnet, from CI's logs) | No miss. C++ 925 of 925 entries on g++ and on clang, in two builds each; Python 408 passed; the emulator's 35 and 23 passed |
+| Audit of the nine invariants (Opus, whole round) | No blocker. Two gaps, both repaired with tests: an archive held the case file as it read after the run; `validate` passed emulated cases that the run refuses. Six stale texts corrected |
+| Review (Fable, whole round) | Pass with owner confirmations, after two items: a long test that counted runs wrongly (the product was right) and the audit's repairs. Both done and re-checked |
+| Expected failures left | Eight, none new: PHY-024, ACC-025, ACC-026, ACC-038, three of the viewer, one of the controller |
+| Cost | About 7.8M tokens of work against 5.15M planned with both amendments (11.3M as logged: a resumed run's row counts its whole transcript). What the trial found took about 1.4M that the plan had not named |
 
 ## For information, nothing to decide
 
