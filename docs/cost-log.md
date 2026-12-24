@@ -22,3 +22,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Landing 1 merged, briefs F1, U2, R1 written and started, a ruling on `acts_on` | inline | ~120K | `docs/briefs/round-11/` |
 | 2026-12-24 | M8-R1: rated load, stepper range | module-writer | 250K | 79 calls; `wip/11-r1` |
 | 2026-12-24 | Invariant audit of M8-R1 | invariant-auditor (Sonnet) | 80K | 14 calls; two silent paths, one constant not tied to the spec |
+| 2026-12-24 | M8-F1: firmware beside the design | module-writer | 225K | 84 calls; `wip/11-f1` |
