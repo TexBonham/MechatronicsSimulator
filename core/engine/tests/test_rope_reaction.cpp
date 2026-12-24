@@ -491,7 +491,7 @@ TEST_CASE("rope reaction: a load moving across its rope pushes by the turning's 
         double stretch;
         double damping;
     };
-    for (const Start& start : {Start{0.0, 0.0}, Start{1e-5, 20.0}}) {
+    for (const Start& start : {Start{0.0, 0.0}, Start{1e-5, 20.0}, Start{-1e-5, 20.0}}) {
         const Rig rig = vertical_rig(0.0, start.damping);
         MultibodyProvider provider(rig.model);
         State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
@@ -503,9 +503,17 @@ TEST_CASE("rope reaction: a load moving across its rope pushes by the turning's 
         const double across = 1.0;
         const double share = 1.0 - std::sqrt(1.0 - h * across * h * across);
         const double end = -0.5 * share;
-        const double expected = axial * end + start.damping * (end - start.stretch) / h;
+        const bool taut = start.stretch >= 0.0;
+        double damping = 0.0;
+        if (taut) {
+            damping = start.damping;
+        }
+        const double expected = axial * end + damping * (end - start.stretch) / h;
         const double rate = (end - start.stretch) / h - h * (gravity - expected / mass);
-        const double tension = axial * start.stretch + start.damping * rate;
+        double tension = 0.0;
+        if (taut) {
+            tension = axial * start.stretch + damping * rate;
+        }
         const Eigen::Index q = provider.position_offset(rig.load);
         const Eigen::Index v = provider.velocity_offset(rig.load);
         state.q[q + 2] = -start.stretch;
@@ -513,15 +521,17 @@ TEST_CASE("rope reaction: a load moving across its rope pushes by the turning's 
         state.v[v] = across * (1.0 + h * h * tension / ((1.0 + start.stretch) * mass));
         static_cast<void>(provider.step(integrator, state));
         const double reading = joint_of(provider, rig.hanger).reaction_wrench[5] - own;
-        const double straight = start.damping * start.stretch / h;
-        const double limit = straight + (axial + start.damping / h) * share;
+        const double straight = damping * start.stretch / h;
+        const double limit = straight + (axial + damping / h) * share;
         std::printf(
             "[ENG-047] across the rope, damping %g N s, start stretch %g m: reads %.9g N, closed form %.9g N; along "
             "the "
             "rope at most %.6g N of push, with the turning %.6g N\n",
             start.damping, start.stretch, reading, expected, straight, limit);
         CHECK(std::abs(state.v[v] - across) <= bound);
-        CHECK(provider.outputs().rope_passes == 1);
+        if (taut) {
+            CHECK(provider.outputs().rope_passes == 1);
+        }
         CHECK(std::abs(reading - expected) <= bound * weight);
         CHECK(reading < -straight);
         CHECK(reading >= -limit);
