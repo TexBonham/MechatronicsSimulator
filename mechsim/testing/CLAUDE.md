@@ -83,8 +83,8 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Buses and frame devices | core_wiring.py | 760 |
 | Assembly | core_wiring.py | 889 |
 | Controller build | core_wiring.py | 912 |
-| Signal layer | core_wiring.py | 1600 |
-| Event and operator wiring | core_wiring.py | 1825 |
+| Signal layer | core_wiring.py | 1601 |
+| Event and operator wiring | core_wiring.py | 1826 |
 | Structural results | driver.py | 249 |
 | Timing | runner.py | 141 |
 | Loading and resolution | runner.py | 169 |
