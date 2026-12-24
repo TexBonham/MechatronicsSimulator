@@ -32,6 +32,8 @@
 | A parts-only catalog file writes `types: []`; a copy of a shipped file no longer validates, its names being taken; `schemas/component.json` allows empty `types` | LIB-007 |
 | What `validate` refuses: everything a run would, all at once; `--design` for a case outside the repository | DES-058, FAC-010 |
 | `suite --write-baseline` writes nothing when the design is what kept a case from running | TST-027 |
+| `validate` on a case also says what the run would refuse of the case itself; a criterion that reads a state as a number is refused before the run, where it used to run and end in error | TST-030, TST-009 |
+| A refused file is told one line an error, once per command; a field that does not exist names those that do | FAC-010, SCO-008, LIB-034 |
 
 ## Confirm: behaviour that changed
 
