@@ -26,7 +26,7 @@ holds the same tree as that main plus the briefs.
   35 calls): accept with fixes, no silent wrong result found; the guard test misses the table form the code uses. Fix
   round (`m8-u1-fix.md`) done at 9a3f673. For the owner at the gate: `types` left out of a parts-only file; a copy of a shipped
   catalog file no longer validates (its names are taken).
-- Landing 1 (`wip/11-land1`, 6a13871: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
+- Landing 1 MERGED 2026-12-24 (`wip/11-land1`, 11a3c0c, every job of the four workflows green: S1, V1 and U1 together; `review-land1.md`). The coordinator's own changes: `validate`,
   the run id and the seed and mode check read the run's catalog, so a case whose design names a user's part validates as it
   runs; the guard against a type's name learnt V1's `built_in(name)`. U1's re-check (Fable): closed, a user's part in each of the 12
   categories validated and ran alike. V1's: two items open, fixed there: a firmware tree that builds was refused when a
@@ -37,7 +37,8 @@ holds the same tree as that main plus the briefs.
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in
-turn"): F1 after V1 lands, C1 after U1, U2 and F1. Wave 2's briefs are written: `m8-f1.md`, `m8-u2.md`, `m8-r1.md`; C1's
+turn"): F1 after V1 lands, C1 after U1, U2 and F1. Wave 2 runs from the merge of landing 1: F1 (`m8-f1.md`, `wip/11-f1`), U2 (`m8-u2.md`, `wip/11-u2`), R1
+(`m8-r1.md`, `wip/11-r1`), started on the owner's word "merge when green, then start the next three pieces"; C1's brief
 waits for what F1 leaves it. (1) `firmware.path` is relative to the repository and an application needs a line in
 `firmware/CMakeLists.txt`; (2) no command takes a user's catalog folder and the archive does not record one. Both go in the design's
 own folder, named by optional fields of the design file.

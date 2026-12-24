@@ -25,7 +25,7 @@ Sources: requirements doc "Instructions for the planning session" (milestone pla
 | Data rules | Unit kinds told apart, a part read at its tier (V5); the CPU feature level recorded (V1); component masses reported (BLD-047) |
 | Measured | Engine speed (ENG-029), stepper pull-out torque (LIB-022) |
 | Test runner | A brake follows a payload's mass change; baselines and output folders refused before a run (S1) |
-| Gate | Milestone 7 gate (round 10) 2026-12-23, Fable gate review at `a723669`: pass with owner confirmations; confirmed by the owner 2026-12-23, every item of `docs/briefs/round-10/gate-decisions.md` at its recommendation; PR #12 |
+| Gate | Milestone 7 gate (round 10) 2026-12-23, Fable gate review at `a723669`: pass with owner confirmations; confirmed by the owner 2026-12-23, every item of `docs/briefs/round-10/gate-decisions.md` at its recommendation; merged to main (PR #12) |
 
 Tier 2 split between M3 and M4: M3 yield offset and rope snap, M4 buckling collapse and fastener break (ADR 0010
 amendment 2026-11-11, round 5 ruling 3; owner confirms at the gate).
