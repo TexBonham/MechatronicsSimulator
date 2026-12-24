@@ -644,14 +644,14 @@ Eigen::VectorXd MultibodyProvider::inverse_dynamics(const Kinematics& kin, const
     return tau;
 }
 
-std::vector<Vector6d> MultibodyProvider::applied_body_wrenches(const Kinematics& kin) const {
+std::vector<Vector6d> MultibodyProvider::applied_body_wrenches(const Kinematics& kin, const SolvedStep* solved) const {
     std::vector<Vector6d> out;
     for (Eigen::Index i = 0; i < count(model_.bodies.size()); ++i) {
         const Transform& x = at(kin.world, i);
         const Vector6d& w = at(wrench_, i);
         out.push_back(to_body(x, world_point(x, at(model_.bodies, i).com), w.head<3>(), w.tail<3>()));
     }
-    add_rope_wrenches(kin, out);
+    add_rope_wrenches(kin, solved, out);
     add_carried_wrenches(kin, carried_load_, out);
     return out;
 }
@@ -1408,6 +1408,13 @@ struct RopeAttachment {
     bool active = false;
 };
 
+// omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T.
+Eigen::Vector3d swing_rate(const Eigen::Vector3d& n, double d, const Eigen::Vector3d& relative_velocity,
+                           const Eigen::Vector3d& from_angular_velocity) {
+    const Eigen::Matrix3d across = Eigen::Matrix3d::Identity() - n * n.transpose();
+    return across * (n.cross(relative_velocity) / d - from_angular_velocity);
+}
+
 RopeAttachment attachment(const Rope& rope, const Eigen::Vector3d& n, double d,
                           const Eigen::Vector3d& relative_velocity, const Eigen::Vector3d& from_angular_velocity,
                           double slip_threshold) {
@@ -1415,22 +1422,11 @@ RopeAttachment attachment(const Rope& rope, const Eigen::Vector3d& n, double d,
     if (d <= 0.0 || (rope.attachment_damping == 0.0 && rope.attachment_friction == 0.0)) {
         return out;
     }
-    const Eigen::Matrix3d across = Eigen::Matrix3d::Identity() - n * n.transpose();
-    out.rate = across * (n.cross(relative_velocity) / d - from_angular_velocity);
+    out.rate = swing_rate(n, d, relative_velocity, from_angular_velocity);
     out.coefficient = rope.attachment_damping;
     out.coefficient += rope.attachment_friction / std::max(out.rate.norm(), slip_threshold);
     out.active = out.coefficient > 0.0;
     return out;
-}
-
-// Rope.hpp, Taut set: a segment in the step's set pulls with its law's tension (spring and damper) when it is taut by
-// that law at the step's start, else with its spring alone from rest length, affine in the stretch (negative while
-// it starts short of rest length, so the step's end force is k times the end stretch).
-double in_step_tension(const RopeSegment& seg, double rest, double stiffness) {
-    if (seg.taut) {
-        return seg.tension;
-    }
-    return stiffness * (seg.length - rest);
 }
 
 ModelChangeEvent change_event(ModelChange kind, Eigen::Index target, Eigen::Index index, double value, double time) {
@@ -1501,50 +1497,20 @@ std::vector<RopeSegment> MultibodyProvider::rope_segments(const std::vector<Rope
     return segments;
 }
 
-void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, std::vector<Vector6d>& wrenches) const {
+void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
+                                          std::vector<Vector6d>& wrenches) const {
     const auto apply = [&](const RopePoint& p, const Eigen::Vector3d& torque, const Eigen::Vector3d& force) {
         if (p.body >= 0) {
             at(wrenches, p.body) += to_body(at(kin.world, p.body), p.position, torque, force);
         }
     };
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
-        const std::vector<RopePoint> points = rope_points(kin, r, false);
-        const std::vector<RopeSegment> segments = rope_segments(points, r);
-        const double l = at(rope_rest_, r) / at(model_.ropes, r).segments;
-        const double k = at(model_.ropes, r).axial_rigidity / l;
-        for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
-            const RopeSegment& seg = at(segments, s);
-            if (!rope_segment_in_set(r, s, seg)) {
-                continue;
-            }
-            const Eigen::Vector3d force = in_step_tension(seg, l, k) * seg.direction;
-            apply(at(points, s), Eigen::Vector3d::Zero(), force);
-            apply(at(points, s + 1), Eigen::Vector3d::Zero(), -force);
-        }
-        if (at(model_.ropes, r).segments == 1 && at(rope_attached_, r) == 0) {
-            continue;
-        }
-        const RopePoint& a = at(points, 0);
-        const RopePoint& b = at(points, 1);
-        const RopeSegment& top = at(segments, 0);
-        const RopeAttachment joint = attachment(at(model_.ropes, r), top.direction, top.length,
-                                                b.velocity - a.velocity, a.angular_velocity,
-                                                config_.friction_slip_threshold);
-        if (!joint.active) {
-            continue;
-        }
-        const Eigen::Vector3d torque = -joint.coefficient * joint.rate;
-        const Eigen::Vector3d end_force = torque.cross(top.direction) / top.length;
-        apply(b, Eigen::Vector3d::Zero(), end_force);
-        apply(a, -torque, -end_force);
-    }
-}
-
-void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const {
-    const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
-    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const Rope& rope = at(model_.ropes, r);
-        const std::vector<RopePoint> points = rope_points(kin, r, true);
+        const std::vector<RopePoint> points = rope_points(kin, r, false);
+        std::vector<RopePoint> ends;
+        if (solved != nullptr) {
+            ends = rope_points(solved->kin, r, false);
+        }
         const std::vector<RopeSegment> segments = rope_segments(points, r);
         const double l = at(rope_rest_, r) / rope.segments;
         for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
@@ -1552,21 +1518,14 @@ void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& ter
             if (!rope_segment_in_set(r, s, seg)) {
                 continue;
             }
-            const Eigen::Vector3d& n = seg.direction;
-            const Eigen::Matrix3d axial = n * n.transpose();
-            const Eigen::MatrixXd relative = at(points, s + 1).jacobian - at(points, s).jacobian;
-            if (seg.taut) {
-                const Eigen::Matrix3d stiffness =
-                    (rope.axial_rigidity / l) * axial + (seg.tension / seg.length) * (identity - axial);
-                terms.stiffness += relative.transpose() * stiffness * relative;
-                terms.damping += (rope.damping / l) * relative.transpose() * axial * relative;
-                continue;
+            const RopeStepForce pull = rope_step_force(seg, l, rope.axial_rigidity / l, rope.damping / l);
+            Eigen::Vector3d force = pull.start;
+            if (solved != nullptr) {
+                force = pull.applied(at(points, s + 1).velocity - at(points, s).velocity,
+                                     at(ends, s + 1).velocity - at(ends, s).velocity, solved->h);
             }
-            Eigen::Matrix3d stiffness = (rope.axial_rigidity / l) * axial;
-            if (seg.length > l) {
-                stiffness += ((rope.axial_rigidity / l) * (seg.length - l) / seg.length) * (identity - axial);
-            }
-            terms.stiffness += relative.transpose() * stiffness * relative;
+            apply(at(points, s), Eigen::Vector3d::Zero(), force);
+            apply(at(points, s + 1), Eigen::Vector3d::Zero(), -force);
         }
         if (rope.segments == 1 && at(rope_attached_, r) == 0) {
             continue;
@@ -1579,7 +1538,48 @@ void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& ter
         if (!joint.active) {
             continue;
         }
-        const Eigen::Matrix3d across = identity - top.direction * top.direction.transpose();
+        Eigen::Vector3d rate = joint.rate;
+        if (solved != nullptr) {
+            rate = swing_rate(top.direction, top.length, at(ends, 1).velocity - at(ends, 0).velocity,
+                              at(ends, 0).angular_velocity);
+        }
+        const Eigen::Vector3d torque = -joint.coefficient * rate;
+        const Eigen::Vector3d end_force = torque.cross(top.direction) / top.length;
+        apply(b, Eigen::Vector3d::Zero(), end_force);
+        apply(a, -torque, -end_force);
+    }
+}
+
+void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const {
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const Rope& rope = at(model_.ropes, r);
+        const std::vector<RopePoint> points = rope_points(kin, r, true);
+        const std::vector<RopeSegment> segments = rope_segments(points, r);
+        const double l = at(rope_rest_, r) / rope.segments;
+        for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
+            const RopeSegment& seg = at(segments, s);
+            if (!rope_segment_in_set(r, s, seg)) {
+                continue;
+            }
+            const RopeStepForce pull = rope_step_force(seg, l, rope.axial_rigidity / l, rope.damping / l);
+            const Eigen::MatrixXd relative = at(points, s + 1).jacobian - at(points, s).jacobian;
+            terms.stiffness += relative.transpose() * pull.stiffness * relative;
+            if (pull.damping > 0.0) {
+                terms.damping += pull.damping * relative.transpose() * pull.axial * relative;
+            }
+        }
+        if (rope.segments == 1 && at(rope_attached_, r) == 0) {
+            continue;
+        }
+        const RopePoint& a = at(points, 0);
+        const RopePoint& b = at(points, 1);
+        const RopeSegment& top = at(segments, 0);
+        const RopeAttachment joint = attachment(rope, top.direction, top.length, b.velocity - a.velocity,
+                                                a.angular_velocity, config_.friction_slip_threshold);
+        if (!joint.active) {
+            continue;
+        }
+        const Eigen::Matrix3d across = Eigen::Matrix3d::Identity() - top.direction * top.direction.transpose();
         const Eigen::MatrixXd rate = spatial::skew(top.direction) * (b.jacobian - a.jacobian) / top.length -
                                      across * a.angular_jacobian;
         terms.damping += joint.coefficient * rate.transpose() * rate;
@@ -1762,7 +1762,7 @@ std::vector<Vector6d> MultibodyProvider::static_carried_loads(const Kinematics& 
         const Vector6d& w = at(wrench_, i);
         external.push_back(to_body(x, world_point(x, at(model_.bodies, i).com), w.head<3>(), w.tail<3>()));
     }
-    add_rope_wrenches(kin, external);
+    add_rope_wrenches(kin, nullptr, external);
     std::vector<Vector6d> forces;
     static_cast<void>(inverse_dynamics(kin, Eigen::VectorXd::Zero(nv_), base, external, true, forces));
     std::vector<Vector6d> loads;
@@ -3383,7 +3383,8 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     std::vector<std::uint8_t> efficiency_damped(model_.transmissions.size(), 0);
     std::vector<double> start_lossless(model_.transmissions.size(), 0.0);
     int restarts = 0;
-    const bool cuts = !backlash_dofs_.empty() && integrator.config().scheme == IntegratorScheme::BackwardEuler;
+    const bool backward_euler = integrator.config().scheme == IntegratorScheme::BackwardEuler;
+    const bool cuts = !backlash_dofs_.empty() && backward_euler;
     // The rope's taut set settles within each solve of the step (rope.hpp); the efficiency re-solve (ENG-056,
     // transmission.hpp (iv)) is one more such solve, from the same start, with the set the first one settled on.
     const auto settle = [&]() {
@@ -3486,7 +3487,11 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         const Eigen::Index in_q = at(q_offset_, t.input_body);
         at(slip_offset_, i) += at(slip_, i) * output_per_input(t) * (state.q[in_q] - before.q[in_q]);
     }
-    record_outputs(before, state, h);
+    RopeReading ropes = RopeReading::AtStart;
+    if (backward_euler) {
+        ropes = RopeReading::AsApplied;
+    }
+    record_outputs(before, state, h, ropes);
     outputs_.transmissions = transmission_states(state.q, state.v);
     for (Eigen::Index i = 0; i < transmissions; ++i) {
         if (at(loss_torque_, i).active) {
@@ -3537,10 +3542,21 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     return health;
 }
 
-void MultibodyProvider::record_outputs(const State& before, const State& after, double h) {
+void MultibodyProvider::record_outputs(const State& before, const State& after, double h, RopeReading ropes) {
     const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
     const Kinematics& kin = *entry->kin;
-    std::vector<Vector6d> external = applied_body_wrenches(kin);
+    Eigen::VectorXd solved = after.v;
+    if (free_split_ && free_carry_.size() == nv_) {
+        solved = after.v - free_carry_;
+    }
+    std::vector<Vector6d> external;
+    if (ropes == RopeReading::AsApplied && !model_.ropes.empty()) {
+        const Kinematics end = kinematics(before.q, solved);
+        const SolvedStep step{end, h};
+        external = applied_body_wrenches(kin, &step);
+    } else {
+        external = applied_body_wrenches(kin);
+    }
     outputs_.constraints.clear();
     const std::vector<ConstraintRows>& rows = entry_rows(*entry);
     for (Eigen::Index c = 0; c < count(rows.size()); ++c) {
@@ -3588,10 +3604,7 @@ void MultibodyProvider::record_outputs(const State& before, const State& after, 
     }
     Vector6d base = Vector6d::Zero();
     base.tail<3>() = -model_.gravity;
-    Eigen::VectorXd qdd = (after.v - before.v) / h;
-    if (free_split_ && free_carry_.size() == nv_) {
-        qdd = ((after.v - free_carry_) - before.v) / h;
-    }
+    const Eigen::VectorXd qdd = (solved - before.v) / h;
     add_carried_inertia_wrenches(kin, qdd, before.v, h, external);
     std::vector<Vector6d> forces;
     static_cast<void>(inverse_dynamics(kin, qdd, base, external, true, forces));
