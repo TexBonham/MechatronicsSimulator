@@ -15,3 +15,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Stage review of M9-V2 | Fable (general-purpose) | 233K | accept with fixes; 440 edited designs, none that ran is refused; the property test had become blind |
 | 2026-12-24 | M9-R2 fix round | module-writer (resumed) | 509K | 26 calls (whole transcript); 48f3c61; five items, 19 gantry runs on the final code |
 | 2026-12-24 | Narrow re-check of M9-R2 | Fable (general-purpose, fresh) | 171K | 17 calls; accept, own runs of G7, G12, G13, G14; a dip in the recorded force as the lift lands on its stop |
+| 2026-12-24 | M9-T2: a second user machine, reference tests on user copies | module-writer | 320K | 40 calls; 2ba7499 |
