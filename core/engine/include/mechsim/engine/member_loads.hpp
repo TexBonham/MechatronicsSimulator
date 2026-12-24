@@ -207,7 +207,8 @@ inline constexpr double carried_window_periods_max = 100.0;
 // b, the steps per bucket: max(1, floor(pi / (2 x))).
 [[nodiscard]] Eigen::Index carried_window_bucket(double x);
 
-// poses at the configuration the reactions were computed at (the step's start state, as record_outputs uses).
+// poses at the configuration the reactions were computed at: the step's start state, as record_outputs uses. The
+// reactions are that state's too, but for a rope's force, the one the step applied (rope.hpp, Force in the step).
 [[nodiscard]] MemberOutput member_end_loads(const LumpedBeam& beam, const std::vector<BodyOutput>& poses,
                                             const std::vector<JointOutput>& joints,
                                             const std::vector<ConstraintOutput>& constraints);

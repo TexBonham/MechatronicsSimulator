@@ -60,8 +60,16 @@ struct MultibodyModel;
 // T its start pull above, S and c its blocks in K and D, and -F to b: the start pull alone is the force one step late,
 // and for a segment that starts short of its rest length a push that never acted. The top attachment applied its torque
 // at the solved swing rate. A step's recorded joint reactions carry these (`rope_step_force`, one place for f, K, D and
-// F). A segment that starts taut and ends the step closing at or just past its rest length can push for that one step,
-// by the damper: its end stretch is not negative, so its closing rate is at most e0 / h and the push at most c e0 / h.
+// F). A segment can push for one step. Along n, with e0 = d - l, k = EA / l and e' = e0 + h n . u_1 the end stretch
+// read along the start direction,
+//   F . n = k e' + c (e' - e0) / h
+// (c = 0 for a segment that does not start taut). The set is read from the true end length, at least l, and that is
+// longer than l + e' by the rate u_t across n: (l + e')^2 + (h u_t)^2 >= l^2, so, while h u_t < l,
+//   e' >= -s, s = l - sqrt(l^2 - (h u_t)^2), about (h u_t)^2 / (2 l),
+// and the push is at most c e0 / h + (k + c / h) s: the damper's share, for a segment that starts taut and ends the
+// step closing on its rest length, and the turning's, which a segment without a damper has too. Along its own line,
+// u_t = 0, the push is at most c e0 / h, and none without a damper. (An end at the arm r of a body turning at omega
+// leaves the straight path by up to (h omega)^2 r / 2, which adds to s.)
 //
 // Attachment (round 5 ruling 14): the top segment hangs from from_body through a damped spherical joint. With
 // omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T, the joint torque on the segment is
