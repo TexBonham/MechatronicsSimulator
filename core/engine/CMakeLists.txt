@@ -51,6 +51,7 @@ add_executable(mechsim_engine_tests
     tests/test_model_changes.cpp
     tests/test_multibody_errors.cpp
     tests/test_rope.cpp
+    tests/test_rope_reaction.cpp
     tests/test_rope_taut.cpp
     tests/test_static_start.cpp
     tests/test_generalized_alpha.cpp
