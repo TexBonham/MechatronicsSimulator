@@ -14,6 +14,7 @@ import pytest
 from mechsim.builder import build
 from mechsim.design import schema as design_schema
 from mechsim.design.schema import load_design, shipped_materials, yaml_loader
+from mechsim.facade.files import validate_file
 from mechsim.integrity.table import IntegrityReport
 from mechsim.library.registry import Registry, default_registry, load_registry
 from mechsim.library.schema import CATALOG_DIR
@@ -1341,3 +1342,116 @@ def test_noise_on_a_sensor_of_two_quantities_states_either() -> None:
             "duration": "1 s",
         }
         assert len(runner_module._noise_problems(minimal_case(faults=[fault]), design, default_registry())) == count
+
+
+# ===== What `validate` tells of a case (TST-030) ========================
+
+FREEZE = "  - {kind: controller_freeze, start: %s, end: %s}\n"
+REFUSED = {
+    "static start": (
+        "physics: {static_start: true}\n",
+        [
+            "physics.static_start: true needs integrity.evaluate_from at or after two physics steps (0.002 s), the "
+            "first step being held at the start pose; it is 0 s"
+        ],
+    ),
+    "faults": (
+        "faults:\n" + FREEZE % ("0.1 ms", "0.9 ms") + FREEZE % ("1 ms", "2 ms") + FREEZE % ("3.2 ms", "3.4 ms"),
+        [
+            f"faults[{index}]: the fault window covers no base tick of 1/1000 s: start it on one or lengthen it"
+            for index in (0, 2)
+        ],
+    ),
+    "end": (
+        "",
+        [
+            f"end.{name}: {value} s is not on the base tick of 1/1000 s: give a whole number of ticks"
+            for name, value in (("max_duration", 0.0205), ("at", 0.0105))
+        ],
+    ),
+}
+
+
+def _start_case(*reasons: str) -> str:
+    text = MACHINE_CASE
+    if "end" in reasons:
+        text = text.replace("at: 10 ms", "at: 10.5 ms").replace("max_duration: 20 ms", "max_duration: 20.5 ms")
+    return text + "".join(REFUSED[reason][0] for reason in reasons)
+
+
+def _case_lines(case: Path, designs: Path) -> list[str]:
+    """What `validate` says of the case itself, without the lines of its design (DES-058)."""
+    kind, errors = validate_file(case, designs)
+    assert kind == "case"
+    assert all(line.startswith(f"{case}: ") for line in errors)
+    lines = [line.removeprefix(f"{case}: ") for line in errors]
+    return [line for line in lines if not line.startswith("design 'machine': ")]
+
+
+@pytest.mark.req("TST-030", "TST-048")
+def test_validate_tells_all_of_a_case_that_its_run_would_refuse_one_after_another(tmp_path: Path) -> None:
+    """In the run's own words, each reason alone and all of them at once; a case without one has no line."""
+    values = f"parameters: {json.dumps(BIND)}\n"
+    designs, case = machine(tmp_path, _start_case() + values)
+    assert _case_lines(case, designs) == []
+    for reason, (_, lines) in REFUSED.items():
+        write_case(case.parent, _start_case(reason) + values)
+        assert _case_lines(case, designs) == lines
+        result = run_case(case, services(designs, fake()))
+        assert (result.score.ran, result.score.error) == (False, "\n".join(lines))
+    write_case(case.parent, _start_case(*REFUSED) + values)
+    everything = [line for _, lines in REFUSED.values() for line in lines]
+    assert _case_lines(case, designs) == everything
+    write_case(case.parent, _start_case(*REFUSED))
+    assert _case_lines(case, designs) == everything, "link_mass left to --set"
+    still_open = _start_case(*REFUSED).replace("at: 10.5 ms", 'at: "${stop}"')
+    declared = 'open_parameters:\n  - {name: stop, dimension: "[time]", owed_by: test, note: left open}\n'
+    write_case(case.parent, still_open + declared)
+    assert _case_lines(case, designs) == everything[:-1]
+
+
+@pytest.mark.req("TST-030", "TST-025")
+def test_validate_tells_the_values_of_a_sweep_that_a_run_would_refuse(tmp_path: Path) -> None:
+    damping = "joints.pivot.angular.damping"
+    sweeps = (
+        f"sweeps:\n  - parameter: {damping}\n    values: [0.01 N*m*s/rad, -1 N*m*s/rad]\n"
+        '  - parameter: "${link_mass}"\n    values: [2 kg, 0.3 m]\n'
+    )
+    text = _start_case("end") + f"parameters: {json.dumps(BIND)}\n" + sweeps
+    designs, case = machine(tmp_path, text)
+    nominal = REFUSED["end"][1]
+    lines = _case_lines(case, designs)
+    assert lines[: len(nominal)] == nominal
+    told = lines[len(nominal) :]
+    assert [line.partition(": ")[0] for line in told] == [
+        f"sweeps[0], {damping} = -1 N*m*s/rad",
+        "sweeps[1], ${link_mass} = 0.3 m",
+    ]
+    write_case(case.parent, text.replace("10.5 ms", "10 ms").replace("20.5 ms", "20 ms"))
+    assert _case_lines(case, designs) == told
+    refused = [run for run in sweep_runs(case, services(designs, fake()), None, None) if not run.score.ran]
+    said = [str(run.score.error).removeprefix(f"{case}: ") for run in refused]
+    assert [line.partition(": ")[2] for line in told] == said
+
+
+@pytest.mark.req("TST-030", "TST-026")
+def test_validate_tells_the_variations_that_a_run_would_refuse(tmp_path: Path) -> None:
+    """A spread five times the nominal mass draws masses below zero: the lowest of the eight is told with its seed, and
+    the highest is not. What no variation can draw is told once."""
+    wide = VARIATIONS.replace("count: 3", "count: 8").replace("0.1 kg", "5 kg")
+    values = f"parameters: {json.dumps(BIND)}\n"
+    designs, case = machine(tmp_path, MACHINE_CASE + values + wide)
+    seeds = [_expected_seed(7, index) for index in range(8)]
+    masses = {seed: 1.0 + 5.0 * float(np.random.default_rng(seed).standard_normal()) for seed in seeds}
+    lowest = min(masses, key=lambda seed: masses[seed])
+    assert masses[lowest] < 0.0 < max(masses.values())
+    (line,) = _case_lines(case, designs)
+    head, _, rest = line.partition(": ")
+    assert head == f"variation with seed {lowest}"
+    assert rest == str(run_variation(case, services(designs, fake()), lowest).score.error).removeprefix(f"{case}: ")
+    write_case(case.parent, MACHINE_CASE + values + VARIATIONS)
+    assert _case_lines(case, designs) == []
+    write_case(case.parent, MACHINE_CASE + values + VARIATIONS.replace("0.1 kg", "0.1 m"))
+    assert _case_lines(case, designs) == [
+        "variation ${link_mass}: spread '0.1 m' does not match nominal '1 kg'",
+    ]

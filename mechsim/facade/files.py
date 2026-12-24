@@ -36,7 +36,14 @@ from mechsim.materials.schema import MaterialError, load_material_file
 from mechsim.physics.neutral import from_yaml
 from mechsim.schema_base import format_errors
 from mechsim.testing.baseline import validate_baseline_file
-from mechsim.testing.runner import Prepared, RunnerError, Services, prepare
+from mechsim.testing.runner import (
+    Prepared,
+    RunnerError,
+    Services,
+    prepare,
+    start_problems,
+    variant_problems,
+)
 from mechsim.testing.schema import (
     DESIGN_REFUSED,
     ROOT,
@@ -307,9 +314,10 @@ def _cut(
 def _case_errors(
     path: Path, designs_root: Path, runner: Services | None, preflight: bool, known: DesignLines
 ) -> list[str]:
-    """What a run would refuse in the design a valid test case names (DES-058), its open values closed by the case: a
-    closed value the design cannot take, else the design's problems, else its design rules (INT-038). A case that
-    leaves a value to `--set` has its design checked as written."""
+    """What a run would refuse of a valid test case (TST-030) and of the design it names (DES-058), its open values
+    closed by the case: a closed value the design cannot take, else what the case's own run, sweeps and variations are
+    refused for, with the design's problems, else its design rules (INT-038). A case that leaves a value to `--set` is
+    checked as written, with its design, but for its sweeps and variations."""
     if not preflight:
         return design_rule_errors(path, designs_root, runner)
     registry = base_registry(runner)
@@ -317,16 +325,20 @@ def _case_errors(
     try:
         prepared = prepare(path, designs_root=designs_root, registry=registry)
         design = prepared.design
+        told = start_problems(prepared.case, design)
+        told.extend(variant_problems(prepared, designs_root, registry, told))
     except (RunnerError, DesignError) as error:
         refused = [line for line in str(error).splitlines() if ": unresolved " not in line]
         if len(refused) > 0:
             return [f"{path}: its values do not fit the design: {line.removeprefix(f'{path}: ')}" for line in refused]
-        name = load_test_case(path, designs_root, registry).design.name
-        design = load_design(designs_root / name / DESIGN_FILE, registry)
+        written = load_test_case(path, designs_root, registry)
+        design = load_design(designs_root / written.design.name / DESIGN_FILE, registry)
+        told = start_problems(written, design)
+    errors = [f"{path}: {line}" for line in told]
     lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
     if len(lines) > 0:
-        return [f"{path}: design '{design.name}': {line}" for line in lines]
-    return design_rule_errors(path, designs_root, runner, prepared, known)
+        return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
+    return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
 
 
 def _with_design_option(path: Path, errors: list[str]) -> list[str]:

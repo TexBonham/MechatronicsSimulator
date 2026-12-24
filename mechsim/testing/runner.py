@@ -163,7 +163,9 @@ def next_tick(seconds: float, base_rate: Fraction) -> int:
 def exact_tick(seconds: float, base_rate: Fraction, what: str) -> int:
     ticks = seconds_fraction(seconds) * base_rate
     if ticks.denominator != 1:
-        raise RunnerError(f"{what}: {seconds:g} s is not on the base tick of 1/{base_rate} s")
+        raise RunnerError(
+            f"{what}: {seconds:g} s is not on the base tick of 1/{base_rate} s: give a whole number of ticks"
+        )
     return ticks.numerator
 
 
@@ -521,8 +523,9 @@ def _si(value: Any, what: str) -> float:
     raise RunnerError(f"{what}: unresolved {value}")
 
 
-def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False) -> RunConfig:
-    """Rates from the case, else the design (firmware tick) and the 1 ms default step; seeds per D1 (TST-028)."""
+def run_rates(case: Case, design: Design) -> tuple[Fraction, Fraction | None, Fraction]:
+    """Physics, control (None without one) and base rate: from the case, else the design (firmware tick) and the 1 ms
+    default step."""
     step = DEFAULT_PHYSICS_STEP
     control: Fraction | None = None
     if design.firmware is not None:
@@ -533,11 +536,15 @@ def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False
         if case.rates.control_rate is not None:
             control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
     physics = 1 / seconds_fraction(step)
-    if case.physics.static_start:
-        _check_static_start_window(case, physics)
-    base = physics
-    if control is not None:
-        base = rational_lcm(physics, control)
+    if control is None:
+        return physics, None, physics
+    return physics, control, rational_lcm(physics, control)
+
+
+def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False) -> RunConfig:
+    """The run's rates (`run_rates`), settings and seeds per D1 (TST-028)."""
+    physics, control, base = run_rates(case, design)
+    _check_static_start_window(case, physics)
     return RunConfig(
         physics_rate=physics,
         control_rate=control,
@@ -575,9 +582,11 @@ def _check_static_start_window(case: Case, physics: Fraction) -> None:
     """TST-048: with a static start the first recorded row holds the start pose at rest and the solve precedes the
     second step, so the case's evaluation start (TST-044, absent: 0 s) must be at or after two physics steps for the
     judged state to be the solved one; earlier is a validation error naming both fields."""
+    if not case.physics.static_start:
+        return
     start = 0.0
     if case.integrity is not None:
-        start = case.integrity.start_seconds()
+        start = _seconds(case.integrity.evaluate_from, "integrity.evaluate_from")
     earliest = 2 / physics
     if Fraction(repr(start)) < earliest:
         raise RunnerError(
@@ -611,6 +620,7 @@ def command_timeline(case: Case, base_rate: Fraction) -> list[ScheduledCommand]:
 def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
     """Each fault routed to the module that owns the thing it breaks (TST-014 to TST-020, TST-037)."""
     faults: list[ScheduledFault] = []
+    problems: list[str] = []
     for index, fault in enumerate(case.faults):
         path = f"faults[{index}]"
         start = _seconds(fault.start, f"{path}.start")
@@ -628,7 +638,9 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
                 end = seconds_fraction(start) + seconds_fraction(_seconds(fault.duration, f"{path}.duration"))
             end_tick = math.ceil(end * base_rate)
             if end_tick <= start_tick:
-                raise RunnerError(f"{path}: the fault window covers no base tick of 1/{base_rate} s")
+                problems.append(
+                    f"{path}: the fault window covers no base tick of 1/{base_rate} s: start it on one or lengthen it"
+                )
             if fault.kind == "power_loss":
                 target = fault.rail
             elif fault.kind != "controller_freeze":
@@ -646,15 +658,45 @@ def fault_timeline(case: Case, base_rate: Fraction) -> list[ScheduledFault]:
         faults.append(
             ScheduledFault(FAULT_OWNERS[fault.kind], fault.kind, target, start_tick, end_tick, tuple(parameters))
         )
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
     return faults
 
 
 def end_spec(case: Case, base_rate: Fraction) -> EndSpec:
-    max_tick = exact_tick(_seconds(case.end.max_duration, "end.max_duration"), base_rate, "end.max_duration")
-    at_tick: int | None = None
-    if case.end.at is not None:
-        at_tick = exact_tick(_seconds(case.end.at, "end.at"), base_rate, "end.at")
-    return EndSpec(max_tick, at_tick, case.end.message, case.end.controller_state)
+    ticks: dict[str, int] = {}
+    problems: list[str] = []
+    for name, value in (("end.max_duration", case.end.max_duration), ("end.at", case.end.at)):
+        if value is None:
+            continue
+        try:
+            ticks[name] = exact_tick(_seconds(value, name), base_rate, name)
+        except RunnerError as error:
+            problems.append(str(error))
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
+    return EndSpec(ticks["end.max_duration"], ticks.get("end.at"), case.end.message, case.end.controller_state)
+
+
+def start_problems(case: Case, design: Design) -> list[str]:
+    """Every reason in the case itself for which `run_case` refuses it between `prepare` and the driver, all at once
+    (TST-030): the run's own functions say them. A value left open is not one: what closes it may be."""
+    checks: list[Callable[[Fraction, Fraction], object]] = [
+        lambda physics, base: _check_static_start_window(case, physics),
+        lambda physics, base: fault_timeline(case, base),
+        lambda physics, base: end_spec(case, base),
+    ]
+    problems: list[str] = []
+    try:
+        physics, _, base = run_rates(case, design)
+    except RunnerError:
+        return problems
+    for check in checks:
+        try:
+            check(physics, base)
+        except RunnerError as error:
+            problems.extend(line for line in str(error).splitlines() if ": unresolved " not in line)
+    return problems
 
 
 def check_precondition(case: Case, reported: Mapping[str, bool | str]) -> None:
@@ -748,6 +790,23 @@ def _assign(parameter: str, value: str, values: dict[str, str], design_values: d
         design_values[parameter] = value
 
 
+def prepare_variant(
+    case_path: Path,
+    variant: Variant,
+    designs_root: Path,
+    registry: Registry | None,
+    bindings: Mapping[str, str] | None = None,
+) -> Prepared:
+    """The case with the values of one of its sweep or variation runs (TST-025, TST-026)."""
+    values = dict(bindings or {})
+    design_values: dict[str, str] = {}
+    if variant.sweep is not None:
+        _assign(variant.sweep[0], variant.sweep[1], values, design_values)
+    for parameter, value in variant.variation or ():
+        _assign(parameter, value, values, design_values)
+    return prepare(case_path, values, designs_root, design_values, registry)
+
+
 def member_sections(build: BuildResult) -> tuple[MemberSection, ...]:
     """The build's structural member list (BLD-008) as the archive records it; empty for a build without one."""
     members: list[MemberSection] = []
@@ -804,14 +863,8 @@ def run_case(
     `sweep`, `sweep_index`) sets the sweep value or the variation's seed and values for this run."""
     if variant is None:
         variant = Variant(sweep, sweep_index)
-    values = dict(bindings or {})
-    design_values: dict[str, str] = {}
-    if variant.sweep is not None:
-        _assign(variant.sweep[0], variant.sweep[1], values, design_values)
-    for parameter, value in variant.variation or ():
-        _assign(parameter, value, values, design_values)
     try:
-        prepared = prepare(case_path, values, services.designs_root, design_values, services.registry)
+        prepared = prepare_variant(case_path, variant, services.designs_root, services.registry, bindings)
         overrides = material_overrides(prepared.design_path)
     except (RunnerError, DesignError) as error:
         return RunResult(_unrun(case_path, str(error), variant))
@@ -1108,7 +1161,10 @@ def draw_variation(variations: Variations, seed: int, nominals: Mapping[str, str
 def nominal_values(case_path: Path, services: Services, bindings: Mapping[str, str] | None) -> dict[str, str]:
     """The nominal value of every parameter a variation may name: resolved open parameters (`${name}`), `instance:`
     entries the case or `--set` gives, and design fields read from the design file (`<section>.<item>.<field>`)."""
-    prepared = prepare(case_path, dict(bindings or {}), services.designs_root, None, services.registry)
+    return _nominals(prepare(case_path, dict(bindings or {}), services.designs_root, None, services.registry))
+
+
+def _nominals(prepared: Prepared) -> dict[str, str]:
     nominals: dict[str, str] = {}
     for name, value in prepared.bindings:
         if name.startswith(INSTANCE_PREFIX):
@@ -1122,6 +1178,47 @@ def nominal_values(case_path: Path, services: Services, bindings: Mapping[str, s
             if isinstance(found, str):
                 nominals[item] = found
     return nominals
+
+
+def variant_problems(
+    prepared: Prepared, designs_root: Path, registry: Registry | None = None, nominal: Sequence[str] = ()
+) -> list[str]:
+    """What the case's own sweep and variation runs are refused for and its nominal run, whose problems are `nominal`,
+    is not (TST-030): one line for each value or seed, by what prepares and starts those runs. Of the variations, those
+    that draw the least and the most of each parameter: a value's bounds hold for all when they hold for these."""
+    case = prepared.written
+    problems: list[str] = []
+    runs = [
+        (f"sweeps[{index}], {sweep.parameter} = {value}", Variant(sweep=(sweep.parameter, value)))
+        for index, sweep in enumerate(case.sweeps)
+        for value in sweep.values
+    ]
+    if case.variations is not None:
+        try:
+            for variant in _widest_variations(case.variations, case.seed, _nominals(prepared)):
+                runs.append((f"variation with seed {variant.seed}", variant))
+        except RunnerError as error:
+            problems.extend(str(error).splitlines())
+    for label, variant in runs:
+        try:
+            varied = prepare_variant(prepared.case_path, variant, designs_root, registry)
+            lines = start_problems(varied.case, varied.design)
+        except (RunnerError, DesignError) as error:
+            lines = [line.removeprefix(f"{prepared.case_path}: ") for line in str(error).splitlines()]
+        problems.extend(f"{label}: {line}" for line in lines if line not in nominal)
+    return problems
+
+
+def _widest_variations(variations: Variations, case_seed: int, nominals: Mapping[str, str]) -> list[Variant]:
+    drawn: list[Variant] = []
+    for index in range(variations.count):
+        seed = variation_seed(case_seed, index)
+        drawn.append(Variant(seed=seed, variation=draw_variation(variations, seed, nominals)))
+    values = [[parse_any_quantity(value).value for _, value in variant.variation or ()] for variant in drawn]
+    chosen: set[int] = set()
+    for column in zip(*values, strict=True):
+        chosen.update((column.index(min(column)), column.index(max(column))))
+    return [drawn[index] for index in sorted(chosen)]
 
 
 def _variation_parameters(case: Case) -> list[str]:
