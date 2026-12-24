@@ -2,6 +2,7 @@
 core/controller/renode/tests/test_renode_runtime.cpp, label renode), CTL-009's refusals by the wiring here, and
 CTL-010's native half by the static checks here (its emulated half is that file's [CTL-010] case)."""
 
+import io
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,6 +12,7 @@ from typing import Any, get_args
 import pytest
 
 from mechsim import _core as core
+from mechsim.cli import EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.chip import PeripheralMode, shipped_chips
 from mechsim.testing import core_wiring
 from mechsim.testing.core_driver import core_builder, core_services
@@ -121,6 +123,28 @@ def test_ctl_009_every_refusal_is_listed_and_a_design_without_a_chip_is_refused(
     problems = emulated_refusals(build, [_fault("bus_stuck", "flash_bus"), _fault("bus_corrupt", "imu")])
     assert len(problems) == 6
     assert emulated_refusals(SimpleNamespace(chip=None), []) == ["emulated mode: the design binds no chip"]
+
+
+@pytest.mark.req("TST-030", "CTL-009")
+def test_validate_tells_what_emulated_mode_refuses_of_a_case_and_nothing_of_it_natively(tmp_path: Path) -> None:
+    """The gantry's G1 with its sensor bus stuck: a fault native mode serves, and the driver refuses in emulated mode
+    before it starts the emulator, in the same words."""
+    path = tmp_path / "G1.yaml"
+    text = (ROOT / "test_cases" / "gantry" / "G1.yaml").read_text(encoding="utf-8")
+    text = text.replace("\nbaseline: baseline.yaml\n", "\n")
+    fault = "faults:\n  - {kind: %s, target: %s, start: 100 ms, duration: 100 ms}\n"
+    stuck, nack = text + fault % ("bus_stuck", "sensor_i2c"), text + fault % ("bus_nack", "imu")
+    for written, mode, said in ((stuck, "native", False), (nack, "emulated", False), (stuck, "emulated", True)):
+        path.write_text(written.replace("controller_mode: native", f"controller_mode: {mode}"), encoding="utf-8")
+        err = io.StringIO()
+        code = main(["validate", str(path)], None, io.StringIO(), err)
+        wanted: list[str] = []
+        if said:
+            build = core_builder(prepare(path).design)
+            wanted = [f"{path}: {line}" for line in emulated_refusals(build, [_fault("bus_stuck", "sensor_i2c")])]
+            assert len(wanted) == 1
+        assert err.getvalue().splitlines() == wanted
+        assert code == {False: EXIT_PASS, True: EXIT_FAIL}[said]
 
 
 # CTL-010's native half (ADR 0011, C3: "Native mode is polled: accumulated counts, latched levels, no interrupts.

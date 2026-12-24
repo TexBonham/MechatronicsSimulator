@@ -811,11 +811,12 @@ def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path
 @pytest.mark.req("REC-030", "TST-045")
 def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) -> None:
     design, case = machine(tmp_path)
-    files, shown = _files(design), design.read_bytes()
+    files, shown, ran = _files(design), design.read_bytes(), case.read_bytes()
 
     class Edited(CoreDriver):
         def run(self, end: Any) -> Any:
             report = super().run(end)
+            case.write_bytes(ran + b"\n")
             for name, content in (("design.yaml", shown), *files):
                 (design.parent / name).write_bytes(content + b"\n")
             return report
@@ -827,6 +828,8 @@ def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) 
         assert run.identity.design_folder == files
         assert run.identity.design_file == shown
         assert run.identity.design_source_hash == blob_hash_of(shown) != blob_hash(design)
+        assert run.identity.test_case_file == ran
+        assert run.identity.test_case_hash == blob_hash_of(ran) != blob_hash(case)
     by_hand(tmp_path / "runs" / "L2-seed1.h5", OWN)
 
 

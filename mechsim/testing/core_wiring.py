@@ -66,6 +66,7 @@ from mechsim.builder.application import (
     application_sources,
     sources_digest,
 )
+from mechsim.builder.preflight import FRAME_BITS, FRAME_PULSES
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.wiring import core_type as core_type
@@ -145,8 +146,6 @@ BUS_FAULTS: dict[str, Any] = {
     "bus_corrupt": core.FailureMode.bus_corrupt,
 }
 WIRED_FAULTS: tuple[str, ...] = (*LAYER_FAULTS, *BUS_FAULTS, "estop_press")
-# The native frame channel's selections, its words 24-bit two's complement (ADR 0018 "HX711 representation").
-FRAME_SELECTIONS = (25, 26, 27)
 DRIVER_TO_MOTOR = ("full_steps", "direction", "enabled", "supply")
 # By C++ built-in, as every table below: a type is known by the built-in it declares (`core_type`), never by its name.
 RAIL_INPUTS = {
@@ -859,10 +858,10 @@ def bus_bindings(
         instance = instances[frame.component]
         part = registry.part(instance.part)
         facet = part.frame_device
-        if facet is None or facet.word_bits != 24 or not facet.signed:
+        if facet is None or facet.word_bits != FRAME_BITS or not facet.signed:
             raise WiringError(f"frame device '{frame.component}': the native frame channel carries 24-bit signed words")
         by_pulses = {item.pulses: item for item in facet.selections}
-        if set(by_pulses) != set(FRAME_SELECTIONS):
+        if set(by_pulses) != set(FRAME_PULSES):
             raise WiringError(f"frame device '{frame.component}': selections must be 25, 26 and 27 pulses")
         rate = Fraction(frame.data_rate).limit_denominator(1_000_000)
         binding = core.FrameBinding()
@@ -877,8 +876,8 @@ def bus_bindings(
         spec.component = frame.component
         spec.part = instance.part
         spec.avdd = float(_value(instance, "supply_voltage"))
-        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_SELECTIONS]
-        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_SELECTIONS]
+        spec.gains = [float(by_pulses[pulses].gain) for pulses in FRAME_PULSES]
+        spec.channel_a = [by_pulses[pulses].channel == "A" for pulses in FRAME_PULSES]
         spec.power_up_selection = facet.power_up_selection
         spec.settling_conversions = facet.settling_conversions
         spec.rail = _device_rail(instance)

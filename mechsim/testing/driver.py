@@ -206,8 +206,9 @@ class RunMetadata:
     configuration's control rate (None without a controller: the archive records the base rate). `members` is the
     build's structural member list (BLD-008), `material_overrides` the design's overrides file (MAT), `variation` the
     drawn values of a seeded variation run (its seed is `seed`, TST-026), `integrity` the per-member table (INT-022).
-    `design_file` is the design file's bytes as the run read them, `design_folder` the design's own catalog and firmware
-    files (path below the design's folder, bytes; REC-030); `ArchiveReader` leaves both to `RunArchive.identity`."""
+    `design_file` and `case_file` are those files' bytes as the run read them, `design_folder` the design's own catalog
+    and firmware files (path below the design's folder, bytes; REC-030); `ArchiveReader` leaves all three to
+    `RunArchive.identity`."""
 
     run_id: str
     case_id: str
@@ -231,6 +232,7 @@ class RunMetadata:
     physics_integrator: str = "backward_euler"
     physics_rho_inf: float | None = None
     design_file: bytes = b""
+    case_file: bytes = b""
     design_folder: tuple[tuple[str, bytes], ...] = ()
 
 

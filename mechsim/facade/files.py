@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePath
@@ -40,6 +41,7 @@ from mechsim.testing.runner import (
     Prepared,
     RunnerError,
     Services,
+    emulated_problems,
     prepare,
     start_problems,
     variant_problems,
@@ -352,6 +354,10 @@ def _case_errors(
     lines = known.of(design, ("problems",), lambda: design_problems(design, design_registry(design, registry)))
     if len(lines) > 0:
         return [*errors, *(f"{path}: design '{design.name}': {line}" for line in lines)]
+    if prepared is not None and runner is not None and len(told) == 0:
+        asked = ("emulated", prepared.case.model_dump_json(include={"controller_mode", "faults", "physics", "rates"}))
+        refused = known.of(design, asked, functools.partial(emulated_problems, prepared.case, design, runner))
+        errors.extend(f"{path}: {line}" for line in refused)
     return [*errors, *design_rule_errors(path, designs_root, runner, prepared, known)]
 
 

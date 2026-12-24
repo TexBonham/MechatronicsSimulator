@@ -25,7 +25,8 @@ uv run mechsim validate <folder>/<name>/design.yaml
 uv run mechsim run <case>.yaml --design <folder>/<name>/design.yaml --out <runs folder>
 ```
 
-`validate` names every reason a run would refuse the design. Its firmware lies beside it, in the folder that
+`validate` names what a run would refuse of the design before it starts; what only the compiler, the emulator or the machine in
+motion can show, the run says (DES-058). Its firmware lies beside it, in the folder that
 `firmware.application` names. A case of such a design is checked with
 `mechsim validate <case>.yaml --design <folder>/<name>/design.yaml`. A body's stated mass is all it carries: components
 are not added to it, and the report names their masses.

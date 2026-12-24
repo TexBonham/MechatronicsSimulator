@@ -31,7 +31,6 @@ from mechsim.design.schema import (
     DesignError,
     LoadedCatalog,
     OpenParameter,
-    blob_hash,
     blob_hash_of,
     design_catalog_files,
     design_registry,
@@ -178,7 +177,7 @@ def exact_tick(seconds: float, base_rate: Fraction, what: str) -> int:
 @dataclass(frozen=True)
 class Prepared:
     """A case ready to run: the case as written, the resolved case and design, the limit texts as written; and the
-    design file's bytes, read once."""
+    design file's and the case file's bytes, each read once."""
 
     case_path: Path
     design_path: Path
@@ -188,6 +187,7 @@ class Prepared:
     limits: dict[str, str]
     bindings: tuple[tuple[str, str], ...]
     design_file: bytes = b""
+    case_file: bytes = b""
 
 
 def _plain(path: Path, what: str) -> Any:
@@ -387,7 +387,7 @@ def prepare(
     static_start = given_all.pop(STATIC_START_SETTING, None)
     slow_path = given_all.pop(SLOW_PATH_SETTING, None)
     given, given_instances = split_instance_values(given_all)
-    raw_case = _plain(case_path, "test case")
+    raw_case, case_file = _read(case_path, "test case")
     written = _validate_case(raw_case, case_path)
     if adapter is not None:
         physics = raw_case.get("physics")
@@ -481,7 +481,7 @@ def prepare(
         raise RunnerError("\n".join(f"{case_path}: {message}" for message in errors))
     limits = {criterion.name: criterion.limit_text() for criterion in written.criteria}
     bound = tuple(sorted(given.items()))
-    return Prepared(case_path, design_path, written, case, design, limits, bound, design_file)
+    return Prepared(case_path, design_path, written, case, design, limits, bound, design_file, case_file)
 
 
 def _noise_problems(case: Case, design: Design, registry: Registry) -> list[str]:
@@ -735,6 +735,14 @@ def start_problems(case: Case, design: Design) -> list[str]:
     return problems
 
 
+def emulated_problems(case: Case, design: Design, services: Services) -> list[str]:
+    """What the driver refuses of an emulated case before it starts the emulator, for one `start_problems` takes."""
+    if case.controller_mode != "emulated" or design.firmware is None or services.emulated is None:
+        return []
+    _, _, base = run_rates(case, design)
+    return services.emulated(services.builder(design, case.physics.adapter), fault_timeline(case, base))
+
+
 def check_precondition(case: Case, reported: Mapping[str, bool | str]) -> None:
     """`initial_state.controller` is a precondition on the firmware's reported state before t = 0, not a state the
     runner sets; any mismatch is an error (owner ruling 2026-11-04)."""
@@ -766,8 +774,9 @@ class RunResult:
 
 @dataclass(frozen=True)
 class Services:
-    """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, and the
-    integrity check that attaches the per-member table to each run (brief I1; none until it lands)."""
+    """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, the
+    integrity check that attaches the per-member table to each run (brief I1; none until it lands), the design rules,
+    and what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039)."""
 
     driver: DriverFactory
     builder: Builder
@@ -776,6 +785,7 @@ class Services:
     registry: Registry | None = None
     integrity: IntegrityCheck | None = None
     rules: Callable[[Any, Path], RulesReport | None] | None = None
+    emulated: Callable[[Any, Sequence[ScheduledFault]], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -961,7 +971,7 @@ def run_case(
         design_name=case.design.name,
         design_version=case.design.version,
         design_hash=blob_hash_of(prepared.design_file),
-        case_hash=blob_hash(case_path),
+        case_hash=blob_hash_of(prepared.case_file),
         seed=case.seed,
         controller_mode=case.controller_mode,
         sweep=variant.sweep,
@@ -978,6 +988,7 @@ def run_case(
         physics_integrator=case.physics.integrator,
         physics_rho_inf=case.physics.tier_rho_inf(),
         design_file=prepared.design_file,
+        case_file=prepared.case_file,
         design_folder=design_folder,
     )
     archive: Path | None = None
