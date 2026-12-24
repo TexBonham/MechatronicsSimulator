@@ -1,0 +1,52 @@
+# Milestone 8 gate: decisions for the owner
+
+**Draft, 2026-12-24.** Filled in as the round's last pieces come in; put to the owner at the gate.
+
+"Defaults" takes every recommendation.
+
+## Needs your choice
+
+| # | Decision | Choices | Recommendation |
+|---|---|---|---|
+| 1 | A tool loaded above its rating (INT-039) at severity `fail`: the report names it, the case still passes, as with every other check that runs after the run (a safety factor below the minimum too) unless a criterion asks for it | (a) keep, one rule for all checks; (b) `fail` fails the case, for this check; (c) for all of them | (a) |
+| 2 | The forces of a payload held by a weld, of contacts and of air drag are recorded at the step's start, as a rope's were before E1. Correcting them moves the stored recording of G1 | open: E1 measures | open |
+| 3 | A case that passed in the baseline and no longer fits its edited design is written as `not_run` over the `pass` when a baseline is written | (a) never replace a `pass` or `fail` by `not_run`; (b) leave | (a) |
+| 4 | `validate` restates rules the run also holds, in a module of its own, and tests keep the two equal | (a) one module both use, a small brief of the next milestone; (b) leave | (a) |
+| 5 | Mistakes that validate and run without a word: one motor coil wired, two coils crossed, a step signal on a plain digital output, an encoder without power, an IMU on no bus, no ground wires | (a) `validate` warns and does not refuse; (b) refuses; (c) leave, as the guide says | open: P1 |
+| 6 | A wrong rope part passes `validate` while another value of the design is still open; every run refuses it | (a) with 4; (b) leave | (a) |
+| 7 | What an archive of a user's design does not hold: `integrity.yaml`, STEP files and hulls; and `design_hash` does not cover the parts files | open: C1 | open |
+
+## Confirm: contracts
+
+| What | Where |
+|---|---|
+| `firmware.application`: the design's C files in its own folder; a pin header that is not what the design makes now is refused, a version bump included; other firmware trees are not judged by `validate` | DES-059, FW-072, DES-040, FW-006, TST-045 |
+| `mechsim channels` and its `--out` rules | FAC-024 |
+| `catalog`: the design's own parts folder; the archive's new entries | DES-060, REC-030 |
+| A type says what it senses (`senses`), holds (`acts_on`) and how it moves (`transmission`); a declaration nothing reads is refused | LIB-008, DES-043 |
+| A parts-only catalog file writes `types: []`; a copy of a shipped file no longer validates, its names being taken; `schemas/component.json` allows empty `types` | LIB-007 |
+| What `validate` refuses: everything a run would, all at once; `--design` for a case outside the repository | DES-058, FAC-010 |
+| `suite --write-baseline` writes nothing when the design is what kept a case from running | TST-027 |
+
+## Confirm: behaviour that changed
+
+| What | Where |
+|---|---|
+| A belt part marked self-locking is refused; until now the flag was ignored | BLD-005 |
+| A recorded joint reaction carries a rope's force as the step applied it: G7 and G9 read 72.6 N on the hook in place of 129.5 N | E1, `eng.md` |
+| The report names a stepper driven coarser than 16 microsteps or run to its curve's last speed | SCO-033 |
+| A tier whose added values the built-in does not read is said so | SIG-031 |
+
+## Confirm: tolerances
+
+| # | Row | Proposed |
+|---|---|---|
+| C1 | INT-039 rated load | 1e-8 relative; a weld's first 25 h / ln(1 + w h) of each hold not counted (12.6 ms at 1 ms), a real peak in them not seen, and the row says so |
+
+## For information, nothing to decide
+
+- INT-039 does not judge a payload on a body fixed to the tool's body (a note says so), a design whose `integrity.yaml` does not list `rating`, nor a second tool
+  without a payload.
+- On the opt-in second-order solver at one step a tick a released payload of exactly the rating reads 1.0e-5 high and is flagged; at ten it is not.
+- LIB-008's second half rests on equality with the shipped type, not on its reference tests run again under the new name.
+- The gantry's placeholder hook (5 kg) stays flagged at `warn` until the gantry team names one.
