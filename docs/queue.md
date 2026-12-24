@@ -779,6 +779,24 @@ Fresh writers cost what was planned (median 217K against 247K); the overrun is r
 against 181K), fix rounds (about 100K against 54K) and Sonnet audits (96K against 43K), plus V5, V6 and the second review of
 B1, none of them in the plan.
 
+### Owner answers, milestone 8 gate (2026-12-24)
+
+"Defaults, close and PR": every recommendation of `docs/briefs/round-11/gate-decisions.md` taken, every item to confirm confirmed.
+
+| # | Ruling | Where it is applied |
+|---|---|---|
+| 1 | One rule for post-run checks stays; a criterion can read a tool's rated load (`rated_load:<tool>`) | Next milestone |
+| 2 | `validate` warns of the silent mistakes the files show, and does not refuse | Next milestone |
+| 3 | One module for the rules `validate` and the run share, the include rule and the rope beside an open value with it; a type's mistakes in one pass; no baseline `pass` or `fail` replaced by `not_run` | Next milestone, one brief |
+| 4 | The report's approximation lines in plain words, the detail kept in the archive | Next milestone |
+| 5 | A second digest over everything beside the design, in report and baseline; `integrity.yaml`, overrides, STEP files and hulls in the archive | Next milestone |
+| 6 | The forces of welds, contacts and drag in recorded reactions corrected, stored recordings re-recorded once | Next milestone, engine |
+| 7 | The false rope snap, and the taut set on a turning body | Next milestone, engine, beside 6 |
+| 8 | The impact check judges the rise over a time, not over one step | Next milestone, with 6; until then G7's and G9's catches are not judged for impact |
+
+The contracts (ACC-055, DES-058 to DES-060, FAC-010, FAC-024, FW-072, LIB-007, LIB-008, LIB-034, REC-030, SCO-008, TST-009, TST-027, TST-030, TST-045), the changed behaviours
+and the tolerances C1 to C3 are accepted. The marks "proposed, brief M8-..." carry the owner's date from landing 6. A tolerance is a current value, changeable by a reviewed spec edit.
+
 ### Owner answers, milestone 7 gate (2026-12-23)
 
 "Defaults, close and PR": every recommendation of `gate-decisions.md` taken, every item to confirm confirmed.
