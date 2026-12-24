@@ -32,6 +32,7 @@ import json
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -41,7 +42,9 @@ import numpy as np
 import pytest
 
 from mechsim.builder.payload import with_payload
+from mechsim.design.schema import yaml_loader
 from mechsim.integrity.checks.rating import FLAG, STANDARD_GRAVITY, Rating
+from mechsim.integrity.config import parse_config
 from mechsim.integrity.inputs import payload_loads, tool_loads
 from mechsim.integrity.plugin import (
     WELD_DECAYS,
@@ -54,18 +57,25 @@ from mechsim.integrity.plugin import (
     weld_settle,
 )
 from mechsim.integrity.service import IntegrityService
+from mechsim.integrity.table import evaluate
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel, Rope
 from mechsim.record.archive import RunArchive
 from mechsim.record.reader import Kinematics
-from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder
+from mechsim.scoring.score import score_run
+from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder, core_services
+from mechsim.testing.driver import RunReport
 from mechsim.testing.runner import Services, run_case
+from mechsim.testing.schema import Case
 from tests.reference.screw_axis_support import value
 from tests.reference.spec_tolerances import INT_039
 from tests.reference.test_integrity_checks import inputs
 from tests.reference.test_shipped_load_types import CASE, DESIGN
+from tests.unit.test_runner_fakes import recording_from
 
+ROOT = Path(__file__).resolve().parents[2]
+ENDED = RunReport("end_time", 1, Fraction(1))
 G = 9.81
 STEP = 1e-3
 CARRIAGE = 3.0
@@ -348,6 +358,7 @@ class Rated:
         if done.report is None or done.report.errored:
             raise RuntimeError(f"the case did not run: {done.score.error}")
         self.status = str(done.score.status)
+        self.criteria = {item.name: item for item in done.score.criteria}
         self.notes = [note for note in done.score.notes if "INT-039" in note]
         self.checks = done.metadata.integrity.checks
         (written,) = (folder / "runs").glob("*.integrity.json")
@@ -545,6 +556,126 @@ def test_a_flagged_tool_is_a_report_line_and_a_row_and_leaves_the_case_as_every_
         (row,) = written["rows"]
         assert row["labels"] == {"part": "hook_5kg_generic", "severity": severity}
         assert row["flags"] == [FLAG]
+
+
+# ===== A criterion on it (SCO-014) ============================================
+#
+# The criterion reads the row's number, so its closed form is the row's: m |a - g| / |g|, plus the rope's m_f + mu L.
+
+
+def bounded(tool: str, limit: str, name: str = "rated") -> str:
+    return (
+        f'  - {{name: {name}, check: value, quantity: "rated_load:{tool}", statistic: maximum, comparison: at_most, '
+        f"limit: {limit}}}\n"
+    )
+
+
+@pytest.mark.req("INT-004", "INT-039", "SCO-014")
+@pytest.mark.parametrize("attachment", ["fixed", "weld", "rope"])
+def test_a_criterion_reads_what_a_payload_that_is_lifted_off_pulls(attachment: str) -> None:
+    mass, acceleration = 2.0, 3.0
+    phases = [(acceleration, 1.0)]
+    given = lifted(attachment, mass, phases).windowed(SETTLED[attachment] + 0.5 * STEP)
+    config = parse_config({"schema_version": 1, "checks": [{"check": "rating"}]}, "integrity.yaml")
+    report = evaluate(config, given)
+    target = hung(attachment, mass) * (G + acceleration) / G
+    seen = {}
+    for name, limit in (("over", target * (1.0 - 1e-6)), ("under", target * (1.0 + 1e-6))):
+        case = Case.model_validate(
+            {
+                "id": "L1",
+                "title": "A payload lifted off",
+                "design": {"name": "lift", "version": "1.0.0"},
+                "seed": 0,
+                "initial_state": {},
+                "end": {"at": "1 s", "max_duration": "1 s"},
+                "criteria": yaml_loader().load(bounded("tool", f"{limit!r} kg", name)),
+            }
+        )
+        recording = recording_from([float(time) for time in given.times], {}, "")
+        (seen[name],) = score_run(case, recording, ENDED, integrity=report).criteria
+    (row,) = report.checks[-1].rows
+    print(f"{attachment}: closed form {target!r} kg, criterion {seen['over'].measured!r} kg, row {row.value!r} kg")
+    assert seen["over"].measured == row.value == seen["under"].measured
+    assert row.value == pytest.approx(target, rel=INT_039, abs=0.0)
+    assert (seen["over"].status, seen["under"].status) == ("fail", "pass")
+
+
+@pytest.mark.req("INT-039", "SCO-014")
+@pytest.mark.parametrize("severity", ["fail", "warn"])
+def test_the_flag_fails_no_case_and_the_criterion_does_at_either_severity(tmp_path: Path, severity: str) -> None:
+    # 4 kg at rest on a tool of 3 kg; the criteria are the case's own limits, the capacity or not.
+    extra = tooled("hook", "hook_5kg_generic", {"capacity": "3 kg"})
+    case = bounded("tool", "3 kg", "capacity") + bounded("tool", "4.5 kg", "own")
+    run = Rated(tmp_path, extra, 4.0, severity=severity, case=case)
+    assert run.row.flags == (FLAG,)
+    assert run.status == "fail"
+    assert {name: item.status for name, item in run.criteria.items()} == {
+        "reported": "pass",
+        "capacity": "fail",
+        "own": "pass",
+    }
+    (written,) = [item["rows"][0] for item in run.written["checks"] if item["check"] == "rating"]
+    for name in ("capacity", "own"):
+        found = run.criteria[name]
+        assert (found.measured, found.unit, found.worst_time) == (written["value"], "kg", written["time"])
+
+
+@pytest.mark.req("INT-039", "SCO-014")
+def test_a_criterion_reads_each_tool_and_a_payload_on_a_rope(tmp_path: Path) -> None:
+    # Two tools on the payload's body are each judged with all of it, the rope's fitting and mass included; settled as
+    # in test_a_released_and_a_hanging_payload_load_the_tool_through_a_case.
+    second = tooled("end_effector", "hook_generic").partition("components:\n")[2].replace("name: tool", "name: spare")
+    extra = tooled("hook", "hook_5kg_generic") + second + LINE
+    case = bounded("tool", "5 kg", "tool") + bounded("spare", "1 kg", "spare")
+    case += f"integrity: {{evaluate_from: {SETTLED_ROPE} s}}\n"
+    run = Rated(tmp_path, extra, 2.0, SETTLED_ROPE + 0.05, case)
+    target = 2.0 + value(LINE_PART, "mass_per_length") * value(LINE_PART, "rest_length")
+    target += value(LINE_PART, "end_fitting_mass")
+    print(f"closed form {target!r} kg, criterion {run.criteria['tool'].measured!r} kg")
+    assert (run.criteria["tool"].status, run.criteria["spare"].status) == ("pass", "fail")
+    for found in run.criteria["tool"], run.criteria["spare"]:
+        assert found.measured == pytest.approx(target, rel=INT_039, abs=0.0)
+
+
+@pytest.mark.req("INT-039", "SCO-014", "TST-044")
+def test_a_criterion_on_a_tool_that_was_not_judged_is_an_error_with_the_checks_reason(tmp_path: Path) -> None:
+    case = f"{bounded('tool', '5 kg')}integrity: {{evaluate_from: 0.08 s}}\n{RELEASED}"
+    run = Rated(tmp_path, tooled("hook", "hook_5kg_generic"), 2.0, end=0.1, case=case)
+    assert run.status == "error"
+    note = "rated_load:tool: not judged, no sample is left in which it holds the payload"
+    assert (run.criteria["rated"].status, run.criteria["rated"].note) == ("error", note)
+
+
+@pytest.mark.req("INT-039", "SCO-014", "TST-001")
+def test_a_run_refuses_a_criterion_whose_design_does_not_list_the_rating_check(tmp_path: Path) -> None:
+    config = "schema_version: 1\nchecks: [{check: strength}]\n"
+    with pytest.raises(RuntimeError, match=r"needs `checks: \[\{check: rating\}\]` in integrity.yaml"):
+        Rated(tmp_path, tooled("hook", "hook_5kg_generic"), 2.0, case=bounded("tool", "5 kg"), config=config)
+
+
+@pytest.mark.req("INT-039", "SCO-014")
+def test_a_criterion_on_the_gantrys_hook_reads_the_design_load_on_its_rope(tmp_path: Path) -> None:
+    """G6 without its commands: the rated 4.536 kg, the rope and its fitting, at rest from the static start, times
+    1.15, over the 5 kg of the placeholder hook, which is at `warn`."""
+    case = yaml_loader().load((ROOT / "test_cases" / "gantry" / "G6.yaml").read_text(encoding="utf-8"))
+    del case["baseline"]
+    case |= {"commands": [], "faults": [], "open_parameters": [], "end": {"at": "20 ms", "max_duration": "20 ms"}}
+    case["criteria"] = yaml_loader().load(bounded("hook_effector", "5 kg", "a") + bounded("hook_effector", "6 kg", "b"))
+    path = tmp_path / "G6.yaml"
+    with path.open("w", encoding="utf-8") as handle:
+        yaml_loader().dump(case, handle)
+    done: Any = run_case(path, core_services(), None, tmp_path / "runs")
+    assert done.score.error is None
+    over, under = done.score.criteria
+    (check,) = [item for item in done.metadata.integrity.checks if item.check == "rating"]
+    (row,) = check.rows
+    rope = "rope_1_16in_7x19_304"
+    hanging = 4.536 + value(rope, "mass_per_length") * value(rope, "rest_length") + value(rope, "end_fitting_mass")
+    print(f"closed form {hanging * 1.15!r} kg, criterion {over.measured!r} kg at {over.worst_time} s")
+    assert (over.status, under.status, done.score.status) == ("fail", "pass", "fail")
+    assert over.measured == under.measured == row.value
+    assert over.measured == pytest.approx(hanging * 1.15, rel=INT_039, abs=0.0)
 
 
 @pytest.mark.req("INT-039")

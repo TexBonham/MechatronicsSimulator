@@ -19,13 +19,14 @@ from mechsim.integrity.checks.buckling import Buckling, BucklingParameters
 from mechsim.integrity.checks.deflection import Deflection
 from mechsim.integrity.checks.fastener import Fastener, FastenerParameters
 from mechsim.integrity.checks.fatigue import Fatigue, FatigueParameters
-from mechsim.integrity.checks.impact import Impact, ImpactParameters
+from mechsim.integrity.checks.impact import Impact, ImpactParameters, events
 from mechsim.integrity.checks.resonance import Resonance, ResonanceParameters
 from mechsim.integrity.checks.strength import Strength
 from mechsim.integrity.plugin import (
     BodyPoses,
     CarriedLoad,
     CheckResult,
+    FloatArray,
     JointLoads,
     MemberInputs,
     NodeChain,
@@ -1076,6 +1077,163 @@ def test_impact_step_load_peak_is_factor_times_static_stress() -> None:
     assert dict(row.detail)["event_time"] == pytest.approx(step * 1e-3)
     assert row.margin is not None
     assert row.margin.min == pytest.approx(45e6 / target, rel=INT_011)
+
+
+# ===== What is an impact event (INT-011, rise over a time) ===================
+#
+# With `rise_time` R a sample is an event when its load is more than S above the least load of the R before it; after
+# an event at t_e the next one only after its window W, its least load from the window's last sample on. The loads
+# below are broken lines with their corners on the coarser grid (1 ms), so both grids hold them, and R and W are
+# multiples of both steps.
+#   Ramp of height F over T from t0: a sample at t0 + x sees the rise (F / T) min(x, R) on the ramp and less after it,
+#     so at most F min(R, T) / T. There is an event exactly when F min(R, T) / T > S, whatever h, and it is the first
+#     sample with (F / T) x > S: at most one h after t0 + S T / F.
+#   A ramp that goes on past the window has risen by S again S T / F after the window's end: the next event is there.
+# Sample times are k h rounded, so k h - (k - n) h is n h to a few ulp of the time, 2e-13 s at 1000 s: the sample
+# exactly R back must count at every k (the check's slack is 1e-6 R).
+_R = 0.02
+_S = 50.0
+
+
+def _corners(points: Sequence[tuple[float, float]], end: float, h: float) -> tuple[FloatArray, FloatArray]:
+    times = np.arange(round(end / h) + 1, dtype=np.float64) * h
+    return np.interp(times, [time for time, _ in points], [load for _, load in points]), times
+
+
+@pytest.mark.req("INT-004", "INT-011")
+@pytest.mark.parametrize("h", [1e-3, 1e-4])
+@pytest.mark.parametrize("rise", [0.001, 0.005, 0.02, 0.04])
+def test_a_ramp_is_an_event_exactly_when_its_rise_within_the_rise_time_passes_the_threshold(
+    rise: float, h: float
+) -> None:
+    limit = _S * max(rise, _R) / _R
+    for side, count in ((1.0 - 1e-6, 0), (1.0 + 1e-6, 1)):
+        height = limit * side
+        load, times = _corners([(0.05, 10.0), (0.05 + rise, 10.0 + height)], 0.2, h)
+        found = [float(times[index]) for index in events(load, times, _S, _R, _R)]
+        print(f"h {h} s, {height:.6f} N over {rise} s: rise within {_R} s {_S * side:.6f} N, events at {found}")
+        assert len(found) == count
+        if count > 0:
+            passed = 0.05 + _S * rise / height
+            assert passed < found[0] <= passed + h * (1.0 + 1e-9)
+
+
+@pytest.mark.req("INT-011")
+def test_without_a_rise_time_the_same_ramp_is_an_event_or_none_by_its_step() -> None:
+    # 60 N over 1 ms: one step of 60 N at h = 1 ms, ten of 6 N at 0.1 ms.
+    seen = {}
+    for h in (1e-3, 1e-4):
+        load, times = _corners([(0.05, 0.0), (0.051, 60.0)], 0.1, h)
+        seen[h] = (len(events(load, times, _S, _R)), len(events(load, times, _S, _R, _R)))
+    assert seen == {1e-3: (1, 1), 1e-4: (0, 1)}
+
+
+@pytest.mark.req("INT-011")
+@pytest.mark.parametrize("h", [1e-3, 1e-4])
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        # Two rises of 60 N in 1 ms, the second 15 ms after the first, in its window: one event. 25 ms after it: two.
+        ([(0.049, 0.0), (0.05, 60.0), (0.064, 60.0), (0.065, 120.0)], [0.05]),
+        ([(0.049, 0.0), (0.05, 60.0), (0.074, 60.0), (0.075, 120.0)], [0.05, 0.075]),
+        # Each below the threshold, both together above it within 20 ms: an event, at the second; 25 ms apart none.
+        ([(0.049, 0.0), (0.05, 30.0), (0.064, 30.0), (0.065, 60.0)], [0.065]),
+        ([(0.049, 0.0), (0.05, 30.0), (0.074, 30.0), (0.075, 60.0)], []),
+        # A load that falls is no event; coming back it is one, at once or 100 ms later, but not over 30 ms.
+        ([(0.049, 60.0), (0.05, 0.0), (0.055, 0.0), (0.056, 60.0)], [0.056]),
+        ([(0.049, 60.0), (0.05, 0.0), (0.15, 0.0), (0.151, 60.0)], [0.151]),
+        ([(0.049, 60.0), (0.05, 0.0), (0.055, 0.0), (0.085, 60.0)], []),
+        # Back within the window of the rise before the fall: the same event.
+        ([(0.049, 0.0), (0.05, 60.0), (0.055, 60.0), (0.056, 0.0), (0.06, 0.0), (0.061, 60.0)], [0.05]),
+        # High from the first sample on: nothing rose.
+        ([(0.0, 500.0), (0.1, 500.0)], []),
+    ],
+)
+def test_rises_and_falls_give_the_same_events_whatever_the_step(
+    points: list[tuple[float, float]], expected: list[float], h: float
+) -> None:
+    load, times = _corners(points, 0.2, h)
+    found = [float(times[index]) for index in events(load, times, _S, _R, _R)]
+    # Each rise passes 50 N in the last 0.17 ms of its 1 ms, or, 30 N on 30 N, 20 N, in its last 0.34 ms.
+    assert len(found) == len(expected), found
+    for time, corner in zip(found, expected, strict=True):
+        assert corner - 1e-3 / 3.0 - 1e-9 <= time <= corner + 1e-9
+
+
+@pytest.mark.req("INT-011")
+@pytest.mark.parametrize("h", [1e-3, 1e-4])
+def test_a_rise_that_goes_on_past_the_window_is_an_event_again_only_with_what_it_rises_after_it(h: float) -> None:
+    # 5.05 N/ms: 50 N passed 9.90099 ms after the start and again after the window's end, 10 ms on either grid; the ramp
+    # lasts 60 ms, so the second window ends with it. A ramp of 38 ms leaves 8 ms, 40.4 N, after the window: no event.
+    for lasts, expected in ((0.06, [0.01, 0.04]), (0.038, [0.01])):
+        load, times = _corners([(0.05, 0.0), (0.05 + lasts, 5050.0 * lasts)], 0.3, h)
+        found = [float(times[index]) - 0.05 for index in events(load, times, _S, _R, _R)]
+        # A sample exactly at the window's end is in it or not by the rounding of its time: one h either way.
+        assert len(found) == len(expected), found
+        for time, target in zip(found, expected, strict=True):
+            assert time == pytest.approx(target, abs=1.001 * h)
+
+
+@pytest.mark.req("INT-011")
+@pytest.mark.parametrize("h", [1e-3, 1e-4])
+@pytest.mark.parametrize("first", [0.0, 35.0, 1000.0])
+def test_the_events_are_those_of_the_plain_rule_by_sample_count(h: float, first: float) -> None:
+    # The rule written out over sample counts, n = R / h samples back and W / h samples on, for a random load; the
+    # rise time of one step, or below it, against the rule without one.
+    rng = np.random.default_rng(11)
+    count = round(_R / h)
+    load = rng.normal(size=6 * count)
+    times = (round(first / h) + np.arange(len(load), dtype=np.float64)) * h
+
+    def plain(back: int, on: int, threshold: float) -> list[int]:
+        found: list[int] = []
+        start = 0
+        for index in range(1, len(load)):
+            if index <= start:
+                continue
+            if load[index] - load[max(start, index - back) : index].min() > threshold:
+                found.append(index)
+                start = index + on
+        return found
+
+    # Windows half a step past a sample, so that none ends on one.
+    for on in (0, 3, 2 * count):
+        window = (on + 0.5) * h
+        for threshold in (1.0, 3.0):
+            expected = plain(count, on, threshold)
+            assert events(load, times, threshold, window, _R) == expected
+            for short in (h, 0.3 * h, None):
+                assert events(load, times, threshold, window, short) == plain(1, on, threshold)
+        assert len(plain(count, on, 3.0)) > 0
+
+
+@pytest.mark.req("INT-004", "INT-011")
+@pytest.mark.parametrize("h", [1e-3, 1e-4])
+def test_the_peak_of_an_event_is_the_largest_stress_of_its_window(h: float) -> None:
+    # A tip load that rises to P1 = 60 N in 5 ms, then slower, 0.4 N/ms, past the window: a cantilever's root stress is
+    # factor P L c / I, so the row reads the slower rise up to the window's end, t_e + W, and no further. 50 N are
+    # passed at 4.17 ms: t_e is 5 ms after the start at h = 1 ms, 4.2 ms at 0.1 ms.
+    factor, first, slower = 2.0, 60.0, 400.0
+    load, times = _corners([(0.05, 0.0), (0.055, first), (0.105, first + 0.05 * slower)], 0.2, h)
+    rows = len(times)
+    unit = cantilever(1.0, rows)
+    loads = Wrenches(
+        *(
+            array * load[:, np.newaxis]
+            for array in (unit.start_force, unit.start_moment, unit.end_force, unit.end_moment)
+        )
+    )
+    parameters = ImpactParameters.model_validate(
+        {"impact_factor": factor, "step_threshold": "50 N", "window": "20 ms", "rise_time": "20 ms"}
+    )
+    (row,) = Impact().evaluate(inputs([member(loads)], rows, dt=h), parameters, 1).rows
+    event = {1e-3: 0.055, 1e-4: 0.0542}[h]
+    assert dict(row.detail)["event_time"] == pytest.approx(event, abs=1e-9)
+    # The sample at t_e + W is in the window or one h outside it by the rounding of its time; read which from the row.
+    assert row.time == pytest.approx(event + _R, abs=1.001 * h)
+    target = factor * (first + (row.time - 0.055) * slower) * LENGTH * C_Y / I_Z
+    report("peak of a rise that goes on slower", target, row.value)
+    assert row.value == pytest.approx(target, rel=INT_011)
 
 
 # ===== Fatigue and impact along the member (INT-008, INT-011, ruling 72) =====

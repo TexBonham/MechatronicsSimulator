@@ -22,6 +22,9 @@ nothing.
   time) through `_StructuralView`; never recomputed; missing results or member is an error. A deflection history
   (`deflection_series(member)` on the integrity report, `_DeflectionHistory` protocol) is read whole (SCO-028: maximum
   = peak, mean over a final window = settled). A NaN table value or sample is unevaluable: error with the reason (SCO-029).
+- Rated load (SCO-014, INT-039): `rated_load:<tool>` (kg) is the rating check's row, one sample at its time, through
+  `_StructuralView` and the `_RatedLoads` protocol (`rated_load(tool) -> (value, time) | None`, `unrated(tool)` the
+  reason; the integrity report); compared without the flag's 1e-8 room; no row is an error with the reason.
 - Swing (SCO-030): `swing:<a>.<b>` angle from gravity of the line a to b (unsigned), `swing:<a>.<b>.<axis>` signed in
   the vertical plane through that world axis (`_SwingView`, `score_run(..., gravity=)`, the runner passes
   `runner.design_gravity(build.design)`); body origins are the view's `kinematics.reference` origin plus the `pose:`
@@ -52,8 +55,8 @@ nothing.
 | Errors and result types | score.py | 51 |
 | Criteria | score.py | 117 |
 | Structural and swing views | score.py | 220 |
-| Steppers | score.py | 414 |
-| Not valid, crossings and approximations | score.py | 705 |
-| Case scoring | score.py | 772 |
-| Criterion evaluation | score.py | 815 |
-| Suite, baseline and report | score.py | 1097 |
+| Steppers | score.py | 438 |
+| Not valid, crossings and approximations | score.py | 729 |
+| Case scoring | score.py | 796 |
+| Criterion evaluation | score.py | 839 |
+| Suite, baseline and report | score.py | 1121 |

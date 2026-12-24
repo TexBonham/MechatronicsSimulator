@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from fractions import Fraction
 from typing import Any
 
+import numpy as np
 import pytest
 
+from mechsim.integrity.checks.rating import FLAG
+from mechsim.integrity.config import parse_config
+from mechsim.integrity.plugin import PayloadLoad, ToolLoad
+from mechsim.integrity.table import IntegrityReport, evaluate
 from mechsim.scoring.score import (
     CaseScore,
     ScoringError,
@@ -42,6 +48,7 @@ from mechsim.testing.driver import (
     RunReport,
 )
 from mechsim.testing.schema import Case, DesignRef
+from tests.reference.test_integrity_checks import inputs
 from tests.unit.test_runner_fakes import FakeRecording, Row, recording_from
 
 ENDED = RunReport("end_time", 3, Fraction(1))
@@ -939,6 +946,87 @@ def test_structural_criteria_without_integrity_results_or_the_member_are_errors(
     unknown = case_with(_structural("deflection:rail_z", "maximum", "at_most", "1 cm"))
     result = score_run(unknown, _structural_recording(), ENDED, integrity=INTEGRITY).criteria[0]
     assert (result.status, result.note) == ("error", "deflection:rail_z: integrity reports no member 'rail_z'")
+
+
+def _rated(*tools: ToolLoad, carriers: tuple[str, ...] = ("carriage",), listed: bool = True) -> IntegrityReport:
+    """The integrity report of a run in which `tools` held the payload, the rating check listed or not."""
+    checks: list[dict[str, Any]] = [{"check": "strength"}]
+    if listed:
+        checks.append({"check": "rating", "severity": "warn"})
+    config = parse_config({"schema_version": 1, "checks": checks}, "integrity.yaml")
+    return evaluate(config, inputs([], 4, dt=1.0, gravity=10.0, tools=tools, payload_carriers=carriers))
+
+
+def _tool(name: str, *pulls: float, body: str | None = "carriage", capacity: float | None = 1.0) -> ToolLoad:
+    payload = None
+    if len(pulls) > 0:
+        rows = len(pulls)
+        force = np.array([[0.0, 0.0, pull] for pull in pulls])
+        payload = PayloadLoad(force, np.ones(rows, dtype=np.bool_), np.zeros(rows, dtype=np.bool_))
+    return ToolLoad(name, "a_part", body, capacity, False, payload)
+
+
+@pytest.mark.req("SCO-014", "INT-039")
+def test_a_rated_load_criterion_reads_the_rating_checks_row() -> None:
+    # Pulls of 5, 8, 6, 5 N at |g| = 10: the row says 0.8 kg at the second sample, 1 s, whatever the capacity and the
+    # severity say; the statistics of one number are that number.
+    report = _rated(_tool("gripper", 5.0, 8.0, 6.0, 5.0, capacity=0.7), _tool("other", 5.0, 5.0, 5.0, 9.0))
+    (row, second) = [row for result in report.checks for row in result.rows if result.check == "rating"]
+    assert (row.value, row.time, row.flags) == (0.8, 1.0, (FLAG,))
+    for name in ("maximum", "minimum", "final", "peak_absolute"):
+        for comparison, limit, status in (
+            ("at_most", "1 kg", "pass"),
+            ("at_most", "800 g", "pass"),
+            ("below", "0.8 kg", "fail"),
+            ("at_most", "0.799 kg", "fail"),
+        ):
+            case = case_with(_structural("rated_load:gripper", name, comparison, limit))
+            scored = score_run(case, _structural_recording(), ENDED, integrity=report)
+            (result,) = scored.criteria
+            assert (result.status, scored.status) == (status, status), (name, comparison, limit)
+            assert (result.measured, result.unit, result.worst_time) == (row.value, "kg", row.time)
+    case = case_with(_structural("rated_load:other", "maximum", "at_most", "0.8 kg"))
+    scored = score_run(case, _structural_recording(), ENDED, integrity=report)
+    assert (scored.criteria[0].status, scored.criteria[0].measured) == ("fail", second.value)
+    assert "rated_load" not in report.to_json()
+
+
+@pytest.mark.req("SCO-014", "INT-039")
+def test_a_rated_load_without_a_row_is_an_error_with_the_checks_reason() -> None:
+    whole = {"start": "2 s", "end": "3 s"}
+    tool = _tool("gripper", 5.0, 8.0, 6.0, 5.0)
+    empty = _tool("gripper", 5.0, 5.0, 5.0, 5.0)
+    assert empty.payload is not None
+    released = replace(empty, payload=replace(empty.payload, held=np.zeros(4, dtype=np.bool_)))
+    held = "not judged, 'nobody' is no end effector on a body that carries the payload"
+    for name, integrity, window, reason in (
+        ("gripper", None, None, "the run has no integrity results"),
+        ("gripper", INTEGRITY, None, "the run's integrity results hold no rated loads"),
+        ("gripper", _rated(tool, listed=False), None, "the design's integrity.yaml does not list the check 'rating'"),
+        ("gripper", _rated(), None, "the design has no end effector"),
+        ("gripper", _rated(_tool("gripper"), carriers=()), None, "the run has no payload on any body, so no end "),
+        ("gripper", _rated(_tool("gripper", body=None)), None, "not judged, no mount of it is bound to a body"),
+        ("gripper", _rated(_tool("gripper", capacity=None)), None, "not judged, the design holds its capacity open"),
+        ("gripper", _rated(released), None, "not judged, no sample is left in which it holds the payload"),
+        (
+            "gripper",
+            _rated(_tool("gripper"), carriers=("slide",)),
+            None,
+            "not judged, the payload is on body 'slide', which has no end effector",
+        ),
+        ("nobody", _rated(tool), None, held),
+        # Of two tools the one whose body carries nothing, which has no note of its own.
+        ("nobody", _rated(tool, _tool("nobody", body="table")), None, held),
+        ("gripper", _rated(tool), whole, "no samples in the window"),
+    ):
+        criterion = _structural(f"rated_load:{name}", "maximum", "at_most", "1 kg")
+        if window is not None:
+            criterion["window"] = window
+        scored = score_run(case_with(criterion), _structural_recording(), ENDED, integrity=integrity)
+        (result,) = scored.criteria
+        assert (result.status, result.measured, scored.status) == ("error", None, "error")
+        assert result.note is not None
+        assert result.note.removeprefix(f"rated_load:{name}: ").startswith(reason), result.note
 
 
 @pytest.mark.req("SCO-014")

@@ -7,6 +7,7 @@ with the lift of ACC-055, `tests/fixtures/lift/`, and the schema."""
 from __future__ import annotations
 
 import io
+import json
 import platform
 import re
 import shlex
@@ -53,6 +54,10 @@ def _write_case(path: Path, case: Any) -> None:
 
 def _blocks(language: str) -> list[str]:
     return [text for kind, text in FENCED.findall(GUIDE) if kind == language]
+
+
+def _blocks_of(title: str, language: str = "yaml") -> list[str]:
+    return [text for kind, text in FENCED.findall(_section(title)) if kind == language]
 
 
 def _commands() -> list[list[str]]:
@@ -218,10 +223,7 @@ def test_the_pins_the_guide_names_have_the_mode_it_says() -> None:
 
 @pytest.mark.req("DES-058")
 def test_the_lines_of_the_sliding_joint_and_the_held_part_are_the_lifts() -> None:
-    (block,) = [
-        text for kind, text in FENCED.findall(_section("A joint that slides, and a part to hold")) if kind == "yaml"
-    ]
-    told = yaml_loader().load(block)
+    told = yaml_loader().load(_blocks_of("A joint that slides, and a part to hold")[0])
     design = yaml_loader().load((LIFT / "design.yaml").read_text(encoding="utf-8"))
     case = yaml_loader().load((LIFT / "cases" / "M1.yaml").read_text(encoding="utf-8"))
     assert sorted(told) == ["components", "initial_state", "joints"]
@@ -229,6 +231,37 @@ def test_the_lines_of_the_sliding_joint_and_the_held_part_are_the_lifts() -> Non
         assert len(told[part]) == 1
         assert told[part][0] in design[part]
     assert told["initial_state"]["payload"] == case["initial_state"]["payload"]
+
+
+@pytest.mark.req("DES-058", "SCO-014", "INT-039", "TST-005")
+def test_the_guides_line_for_a_tools_load_fails_the_lift_with_a_part_too_heavy_for_its_gripper(tmp_path: Path) -> None:
+    """The line as the page has it, beside the lift's own criteria: 0.5 kg passes at the gripper's 1 kg, 1.5 kg fails by
+    the number `<run>.integrity.json` holds, and `validate` refuses it once `integrity.yaml` does not list the check."""
+    shutil.copytree(LIFT, tmp_path / "lift")
+    path = tmp_path / "lift" / "cases" / "M1.yaml"
+    config = tmp_path / "lift" / "integrity.yaml"
+    case = yaml_loader().load(path.read_text(encoding="utf-8"))
+    (_, line) = _blocks_of("A joint that slides, and a part to hold")
+    # The load is largest 13 ms after the start, before the belt carries it.
+    case["end"] = {"at": "0.1 s", "max_duration": "0.1 s"}
+    design = ["--design", str(tmp_path / "lift" / "design.yaml")]
+    for mass, status, code in ((0.5, "pass", EXIT_PASS), (1.5, "fail", EXIT_FAIL)):
+        case["initial_state"]["payload"]["mass"] = f"{mass} kg"
+        case["criteria"] = yaml_loader().load(line)
+        _write_case(path, case)
+        assert _call(["validate", str(path), *design])[0] == EXIT_PASS
+        runs = tmp_path / f"runs{mass}"
+        found, out, _ = _call(["run", str(path), *design, "--out", str(runs)])
+        assert found == code, out
+        written = json.loads((runs / "M1-seed1.integrity.json").read_text(encoding="utf-8"))
+        ((row,),) = [check["rows"] for check in written["checks"] if check["check"] == "rating"]
+        print(f"{mass} kg: {row['value']!r} kg at {row['time']} s")
+        assert f"  {status}  gripper_holds_it: measured {row['value']:.12g} kg; limit maximum at_most 1 kg" in out, out
+        assert mass < row["value"]
+    config.write_text("schema_version: 1\nchecks: [{check: strength}]\n", encoding="utf-8")
+    refused, _, told = _call(["validate", str(path), *design])
+    assert refused == EXIT_FAIL
+    assert "criteria[0].quantity: 'rated_load:gripper' needs `checks: [{check: rating}]` in integrity.yaml" in told
 
 
 @pytest.mark.req("DES-058", "TST-005")

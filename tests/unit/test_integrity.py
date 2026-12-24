@@ -226,6 +226,24 @@ def test_an_invalid_configuration_is_an_error_naming_the_field(data: dict[str, A
         parse_config(data, "integrity.yaml")
 
 
+@pytest.mark.req("INT-002", "INT-011")
+def test_the_impact_checks_rise_time_is_optional_and_a_time_above_zero() -> None:
+    given = {"impact_factor": 2.0, "step_threshold": "50 N", "window": "20 ms"}
+    assert ImpactParameters.model_validate(given).rise_time is None
+    for text, seconds in (("20 ms", 0.02), ("0.5 ms", 0.0005), ("1 s", 1.0)):
+        assert ImpactParameters.model_validate({**given, "rise_time": text}).rise_time == pytest.approx(seconds)
+    for text, message in (
+        ("0 s", "rise_time must be above 0 s, got 0 s"),
+        ("-1 ms", "rise_time must be above 0 s, got -0.001 s"),
+        ("20", "rise_time"),
+        (0.02, "must be a string with a unit"),
+        ("1 N", "rise_time"),
+    ):
+        entry = {"check": "impact", "parameters": {**given, "rise_time": text}}
+        with pytest.raises(IntegrityError, match=message):
+            parse_config({"schema_version": 1, "checks": [entry]}, "integrity.yaml")
+
+
 @pytest.mark.req("INT-002")
 def test_an_unreadable_configuration_is_an_error(tmp_path: Path) -> None:
     path = tmp_path / "integrity.yaml"

@@ -29,8 +29,7 @@ A motor moves nothing by itself. Each motorised joint needs this whole chain:
 The motor's shaft is a small body on a revolute joint of its own. The transmission ties that joint to the body it moves, and
 is the only thing that does: a motor put straight on the lever's joint is refused.
 
-- **Its state.** `status: draft` is a machine still in work; a `release` may leave no value open. `source_hash` is the commit the
-  numbers were taken from, or `unset`.
+- **Its state.** `status: draft` is still in work; a `release` leaves no value open. `source_hash`: its numbers' commit, or `unset`.
 - **Bodies and joints.** A tree from `world`: each body hangs on its parent by one joint. `position` is in the parent's frame,
   a shape's in its own body's. Bodies may not overlap.
 - **Parts.** `type` says what a component is and `part` which one. One file per type under `mechsim/library/catalog/`: its pins and
@@ -155,12 +154,10 @@ provides without a library (`stdint.h` and the like).
 The design's `application` names the folder of the C files, beside `design.yaml`; all are compiled, and a warning is an error.
 `path` names what builds them, the simulator's own `firmware`.
 
-`state_code` is what the case and the report call the controller's state; the design's `state_codes` names each value, the one at
-power on included.
+`state_code` is the controller's state in the case and the report; the design's `state_codes` names each value, the one at power on too.
 
-A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the motor turns 20 times for one turn of
-the lever, so 200 x 16 x 20 = 64000 pulses a turn and 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a
-ramp; `firmware/app/arm/arm.c` has one.
+A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the gear by 20: 200 x 16 x 20 = 64000 pulses a
+turn, 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a ramp; `firmware/app/arm/arm.c` has one.
 
 `dir` high turns the shaft joint to plus: counter-clockwise when its `axis` points at you. The joint that a belt, screw or gear moves
 then goes to plus along or about its own `axis`; a gear with a negative `ratio` turns it to minus. If that is the wrong way for the
@@ -252,27 +249,31 @@ initial_state:
 
 - **`limits`** are the end stops, measured along `axis` from the joint's `placement`; without them the joint has no end. The body stops
   dead there and no line of the report says so: let a criterion keep it away, as the lift's `minimum` above -9 mm does.
-- **`friction`** is a constant force against the motion, **`damping`** a force per speed, **`backlash`** the play between the drive and
-  the body: 0.2 mm is 0.1 mm to each side.
+- **`friction`** is a constant force against the motion, **`damping`** a force per speed, **`backlash`** the drive's play, half to a side.
 - **The tool** is a part with a `mass` and a `capacity`, on the body that carries it. **The `payload`** names that body, not the tool.
   It becomes a solid box of 100 mm on every side, fixed below the body: its centre is 60 mm further below the body's origin
   than the farthest reach of the body's shapes from it, in whichever direction: 120 mm on the lift. No field states another size or
   place: if it matters, make the part a body of your own on a `fixed` joint, held for the whole run and seen by no tool's rating.
 
 **Is it too heavy for the tool?** The run asks only if there is an `integrity.yaml` beside the design with `schema_version: 1` and
-`checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity. Read it yourself: a
-flagged load does not fail the case, and no criterion can ask for it.
+`checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity:
 
 ```text
 rated load of 'gripper' (INT-039): at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
+```
+
+A flagged load does not fail the case by itself. This line under the case's `criteria` does it, by the number the report prints:
+
+```yaml
+- {name: gripper_holds_it, check: value, quantity: "rated_load:gripper", statistic: maximum, comparison: at_most, limit: 1 kg}
 ```
 
 **A hanging load drops when the run starts.** Every belt, screw and gear starts without stretch, and an enabled driver holds its motor
 from the third tick on. The load falls until the belt carries it, and swings: after 13 ms the lift's part pulls 1.6 times its weight,
 and one of 0.7 kg is flagged on the 1 kg gripper. The case has two ways round it:
 
-- `integrity: {evaluate_from: 500 ms}`: the checks of `integrity.yaml`, `deflection` and `safety_factor` count from then on,
-  `missed_steps` and `torque_margin` from the motor's last standstill before it, every other criterion from 0 or its own `window`.
+- `integrity: {evaluate_from: 500 ms}`: the checks of `integrity.yaml`, `rated_load`, `deflection` and `safety_factor` count from then
+  on, `missed_steps` and `torque_margin` from the motor's last standstill before it, the other criteria from 0 or their own `window`.
 - `physics: {static_start: true}`, with an `evaluate_from` of two physics steps or more, `2 ms` at the default step: the run starts at
   rest, the belt stretched. A `brake` on the motor's shaft must hold the joint before the firmware does, or it falls to its stop at once.
 
@@ -326,6 +327,7 @@ A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum
 | `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
 | `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
 | `safety_factor` | `safety_factor:rail_x` | none | The least over the run, of a body with `flexible` |
+| `rated_load` | `rated_load:gripper` | kg | The most a tool carried, once `integrity.yaml` lists `rating`: at rest its load's mass, more while it lifts off |
 | `state` | `state:holding` | none | Not for a `value`, and `validate` refuses it there: for `check: event`, which asks whether the controller was in it |
 
 ## Check, run, read
@@ -371,10 +373,8 @@ uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever
 
 ## What is not simulated
 
-- **A component weighs nothing in the motion.** Its mass is not added to the body it is mounted on; the report names it. State
-  a body's `mass_properties` with the parts included where it matters.
-- **Wires are ideal, and half a mistake can pass.** A motor runs with one of its two coils wired, and an encoder without power
-  still counts. `validate` does not name these.
+- **A component weighs nothing in the motion**; the report names its mass. Where it matters, put it into the body's `mass_properties`.
+- **Wires are ideal.** A motor with one of its coils wired runs, an encoder without power counts, and `validate` names neither.
 - **Native firmware takes no time.** `controller_mode: emulated` runs the target's own code on an emulated chip.
 - **A motor runs at any voltage, a belt holds any pull.** Of the parts' own ratings the run only looks at a tool's, where you ask.
 - **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.

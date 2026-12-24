@@ -6,6 +6,7 @@ import copy
 import functools
 import io
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,7 @@ G3 = ROOT / "test_cases" / "gantry" / "G3.yaml"
 P1 = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
 GANTRY = ROOT / "designs" / "gantry" / "design.yaml"
 PENDULUM = ROOT / "designs" / "pendulum" / "design.yaml"
+LIFT = ROOT / "tests" / "fixtures" / "lift"
 
 
 @functools.cache
@@ -548,6 +550,49 @@ def test_a_component_named_for_a_body_is_told_with_the_body_it_is_mounted_on() -
     assert several.endswith("that is a component, mounted on bodies 'hook', 'trolley': name one of them")
 
 
+@pytest.mark.req("TST-005", "SCO-014")
+def test_a_rated_load_is_one_number_and_settles_at_nothing() -> None:
+    settle = {"name": "c", "check": "settle_time", "band": "1 kg", "comparison": "at_most", "limit": "2 s"}
+    rejected(
+        with_criterion({**settle, "quantity": "rated_load:hook_effector"}),
+        "check 'settle_time' needs a series, not 'rated_load:hook_effector'",
+    )
+
+
+@pytest.mark.req("TST-005", "SCO-014", "INT-039")
+def test_a_rated_load_needs_an_end_effector_and_the_rating_check_beside_the_design(tmp_path: Path) -> None:
+    """The file read is the one a run reads, beside the design wherever that lies."""
+    home = tmp_path / "designs" / "lift"
+    shutil.copytree(LIFT, home)
+    data = _raw(LIFT / "cases" / "M1.yaml")
+    config = home / "integrity.yaml"
+
+    def errors(tool: str) -> list[str]:
+        item = value_criterion(quantity=f"rated_load:{tool}", limit="1 kg")
+        case = accepted({**data, "criteria": [item]})
+        return cross_check(case, load_design(home / "design.yaml"))
+
+    assert errors("gripper") == []
+    for name in ("lift_belt", "carriage", "nobody"):
+        said = f"criteria[0].quantity: {name!r} is not an end effector of the design (here: gripper)"
+        assert errors(name) == [said]
+    needed = "criteria[0].quantity: 'rated_load:gripper' needs `checks: [{check: rating}]` in integrity.yaml beside "
+    config.write_text("schema_version: 1\nchecks: [{check: strength}]\n", encoding="utf-8")
+    assert errors("gripper") == [f"{needed}the design: it does not list `rating`"]
+    config.write_text("schema_version: 1\nchecks: [{check: ratings}]\n", encoding="utf-8")
+    (broken,) = errors("gripper")
+    assert "'rated_load:gripper' reads integrity.yaml, which does not load: " in broken
+    config.unlink()
+    assert errors("gripper") == [f"{needed}the design: there is no such file"]
+    # A name that is no end effector is told first, and alone.
+    assert len(errors("nobody")) == 1
+    config.write_text("schema_version: 1\nchecks: [{check: rating}]\n", encoding="utf-8")
+    design = copy.deepcopy(_raw(home / "design.yaml"))
+    design["components"] = [item for item in design["components"] if item["name"] != "gripper"]
+    (home / "design.yaml").write_text(json.dumps(design), encoding="utf-8")
+    assert errors("gripper") == ["criteria[0].quantity: 'gripper' is not an end effector of the design (it has none)"]
+
+
 @pytest.mark.req("TST-009", "SCO-020", "SCO-024")
 def test_a_state_is_an_event_and_no_series_for_a_criterion() -> None:
     settle = {"check": "settle_time", "band": "1", "comparison": "at_most", "limit": "2 s"}
@@ -911,6 +956,8 @@ def test_value_criterion_field_missing_rejected(field: str) -> None:
         {"quantity": "count:fault.limit_trip", "statistic": "final", "comparison": "at_least", "limit": "1"},
         {"quantity": "rail:motor_power", "limit": "0"},
         {"quantity": "rail:logic.voltage", "limit": "2 V"},
+        {"quantity": "rated_load:hook_effector", "limit": "5 kg"},
+        {"quantity": "rated_load:hook_effector", "statistic": "peak_absolute", "comparison": "below", "limit": "11 lb"},
         {"quantity": "joint:x_axis.position", "statistic": "period", "limit": "2 s"},
         {"statistic": "peak_absolute", "window": {"start": "1 s", "end": "2 s"}},
         {"statistic": "minimum", "window": {"end": "2 s"}},
@@ -944,6 +991,23 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
         ({"statistic": "period", "limit": "1 m"}, "expected [time]"),
         ({"quantity": "state:ready", "statistic": "period", "limit": "1 s"}, "statistic 'period' needs a series"),
         ({"quantity": "fault:overload", "statistic": "period", "limit": "1 s"}, "statistic 'period' needs a series"),
+        *(
+            (
+                {"quantity": "rated_load:hook_effector", "statistic": name, "limit": limit, "window": {"start": "1 s"}},
+                f"statistic '{name}' needs a series, not 'rated_load:hook_effector'",
+            )
+            for name, limit in (
+                ("period", "1 s"),
+                ("mean", "1 kg"),
+                ("amplitude", "1 kg"),
+                ("period_about_mean", "1 s"),
+                ("frequency_about_mean", "1 Hz"),
+            )
+        ),
+        ({"quantity": "rated_load:hook_effector", "limit": "5 N"}, "limit '5 N' has dimension"),
+        ({"quantity": "rated_load:hook_effector", "limit": "5"}, "expected [mass]"),
+        ({"quantity": "rated_load:hook_effector.mass", "limit": "5 kg"}, "quantity"),
+        ({"quantity": "rated_load:", "limit": "5 kg"}, "quantity"),
         ({"quantity": "fault:overload", "limit": "1 m"}, "expected a ratio"),
         ({"quantity": "fault:Overload"}, "quantity"),
         (
@@ -960,6 +1024,18 @@ def test_value_criterion_forms_accepted(fields: dict[str, Any]) -> None:
         ({"quantity": "rail:motor_power", "limit": "1 V"}, "expected a ratio"),
         ({"quantity": "rail:motor_power.voltage", "limit": "1 m"}, "expected [mass] * [length] ** 2"),
         ({"limit": 1.0}, "must be a string with a unit"),
+        (
+            {"quantity": "missed_steps:lift_motor", "limit": 0.5},
+            "limit\n  Value error, quantity must be a string with a unit, got 0.5; for a quantity without a unit write "
+            '"0.5", in quotes',
+        ),
+        (
+            {"quantity": "count:state.ready", "statistic": "final", "limit": 1},
+            'got 1; for a quantity without a unit write "1"',
+        ),
+        ({"comparison": "within", "target": 2, "limit": "1 m"}, 'got 2; for a quantity without a unit write "2"'),
+        ({"limit": True}, "must be a string with a unit, got True"),
+        ({"limit": float("inf")}, "must be a string with a unit, got inf"),
         ({"limit": "m"}, "must start with a number"),
         ({"name": "Final"}, "name"),
     ],
