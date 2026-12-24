@@ -127,6 +127,10 @@ Round 10 (rows in the archive; a resumed run's row there is its whole transcript
 re-check 24K; Sonnet invariant audit median 96K (81K-144K, twice round 9's: landings bundled two or three briefs); gate:
 Opus audit 187K, Fable gate review 193K with a hand trial; Haiku close sweep 211K. The one brief whose rule was wrong
 (joint backlash, the damper's sign) cost a fix round and a second review, about 300K.
+Round 11 (51 rows; the archive): writer brief median 258K (131K-367K, 8 runs); Fable stage review median 217K (124K-246K); a resumed fix round's
+or re-check's row is the whole transcript (194K-493K, 236K-288K), so a narrow re-check is better fresh with the first review's text; Sonnet invariant audit
+median 93K; gate: Sonnet reference 92K, Opus audit 332K (it found what fell between briefs), Fable gate review 212K; Haiku close sweep 192K.
+A fix round runs the `long_run` tests of what it touches: one that did not reached the gate red.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
