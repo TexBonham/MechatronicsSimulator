@@ -78,6 +78,8 @@ holds the same tree as that main plus the briefs.
 - Landing 5 = `wip/11-land5`, 4333123 (landing 4 and the gate's repairs), every job of the four workflows green, MERGED 2026-12-24. Reference tier (Sonnet, 92K): no miss.
 - MILESTONE 8 GATE 2026-12-24: pass with owner confirmations. For the owner: `docs/briefs/round-11/gate-decisions.md`, eight decisions with recommendations, contracts, tolerances. The close is a candidate on
   `wip/11-close` (tables, front page, Decisions row 60, contracts swept, cost log archived): merged, and the PR opened, only on the owner's word.
+- "Defaults, close and PR" (owner, 2026-12-24): close merged, PR #13 to main open, the rulings in the specs (landing 6, e1e1ee9, every job green). The merge to main is the owner's word, a merge commit.
+  Next: the plan of round 12 (milestone 9) from the eight rulings below and `docs/milestones.md`, "After milestone 8"; no agent before its sign-off.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 - For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
   flagged (INT-039's row states it).
