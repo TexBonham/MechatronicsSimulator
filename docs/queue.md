@@ -42,13 +42,16 @@ holds the same tree as that main plus the briefs.
   Fix rounds: U2 8d2d836, F1 16861e5 (its contract rows written by the coordinator on the landing), R1 4d1b8ee with one item more (the
   weld's settle time at the run's own step; at 25 / w a payload of exactly the capacity was flagged). done at a1d563f (`physics/steps` counts
   ticks, so finer substeps leave out 12.6 ms too: safe side, in the row). `wip/11-land2` in `10-b1`, b9799bb: all three merged, four
-  workflows running; narrow re-checks by the same reviewers (F1's: accept, a byte order mark that hid a stale header fixed there).
+  workflows running; narrow re-checks by the same reviewers: all three accepted (F1's with a byte order mark that hid a stale
+  header, fixed there). For landing 3: LIB-008's clause on `plugin.cpp` gets its own mark "proposed".
 - The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
   push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
   by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
   landing 2; approved ("yes, start the engine fix after the merge"): dispatch it with C1 when
   landing 2 has merged. The trial changed no criterion's status in G5, G6, G7, G9, G12, G15, G16 (table in `m8-e1.md`).
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
+- For the gate: on the opt-in second-order tier at one step a tick a released payload of exactly the capacity still reads 1.0e-5 high and is
+  flagged (INT-039's row states it).
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both
 pieces". Written up as amendment 1 of the plan (briefs F1 and C1, 1.3M, central 4.7M) and approved ("Start both in

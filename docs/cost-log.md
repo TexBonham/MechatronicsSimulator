@@ -34,3 +34,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M8-F1 fix round | module-writer (resumed) | 298K | 15 calls (whole transcript); 16861e5, ten of eleven items |
 | 2026-12-24 | Re-check of M8-F1's fixes | Fable (resumed) | 236K | 5 calls (whole transcript); accept with one fix, a byte order mark hid a stale header |
 | 2026-12-24 | Re-check of M8-U2's fixes | Fable (resumed) | 248K | 8 calls (whole transcript); accept |
+| 2026-12-24 | Re-check of M8-R1's fixes | Fable (resumed) | 246K | 8 calls (whole transcript); accept |
