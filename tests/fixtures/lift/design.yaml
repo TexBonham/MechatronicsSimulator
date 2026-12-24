@@ -1,0 +1,122 @@
+# Vertical lift for small parts. slide = 0 is where the home switch changes; the bottom end stop is 10 mm below it, the
+# top one 290 mm above it: 300 mm of travel.
+name: lift
+version: 0.1.0
+source_hash: unset
+status: draft
+description: A belt-driven carriage on a vertical rail, homed on a micro switch, with a gripper under it.
+catalog: parts
+environment:
+  gravity: [0 m/s**2, 0 m/s**2, -9.81 m/s**2]
+  ambient_temperature: 293.15 K
+bodies:
+  - name: column
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 mm, 50 mm, 300 mm], size: [40 mm, 40 mm, 600 mm]}
+  - name: motor_shaft
+    material: bearing_steel_52100
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 mm, 0 mm, 0 mm], radius: 3.175 mm, length: 20 mm}
+  - name: carriage
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    # 1.2 kg with the gripper; the inertia is a solid box's of the size below.
+    mass_properties:
+      mass: 1.2 kg
+      com: [0 mm, 0 mm, 0 mm]
+      inertia: {ixx: 8.0e-4 kg*m**2, iyy: 1.28e-3 kg*m**2, izz: 8.0e-4 kg*m**2}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 mm, 0 mm, 0 mm], size: [80 mm, 40 mm, 80 mm]}
+joints:
+  - name: column_mount
+    type: fixed
+    parent: world
+    child: column
+    placement: {position: [0 mm, 0 mm, 0 mm]}
+  - name: motor_spin
+    type: revolute
+    parent: column
+    child: motor_shaft
+    # Turned 90 degrees about y: the shaft lies along world x, above the carriage.
+    placement: {position: [0 mm, 0 mm, 640 mm], orientation: [0.7071067811865476, 0.0, 0.7071067811865476, 0.0]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: slide
+    type: prismatic
+    parent: column
+    child: carriage
+    placement: {position: [0 mm, 0 mm, 250 mm]}
+    axis: [0.0, 0.0, 1.0]
+    linear:
+      - {limits: {lower: -10 mm, upper: 290 mm}, friction: 0 N, damping: 0 N*s/m, backlash: 0 mm}
+components:
+  - name: lift_motor
+    type: stepper_behavioral
+    part: my_stepper_1n9
+    mechanical:
+      - {mount: face, body: column}
+      - {mount: shaft, joint: motor_spin}
+  - name: lift_belt
+    type: belt_pulley
+    part: my_belt_40mm
+    mechanical:
+      - {mount: pulley_bore, joint: motor_spin}
+      - {mount: belt_clamp, body: carriage}
+  - name: lift_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - {name: lift_driver.step, pin: step, direction: consumes}
+      - {name: lift_driver.dir, pin: dir, direction: consumes}
+      - {name: lift_driver.enable, pin: enable, direction: consumes}
+  - name: home_switch
+    type: limit_switch
+    part: microswitch_generic
+    mechanical:
+      - {mount: body, body: column}
+    signals:
+      - {name: home_switch.out, pin: out, direction: emits}
+    senses: {joint: slide, position: 0 mm, actuate_above: false}
+  - name: gripper
+    type: end_effector
+    part: my_gripper_1kg
+    mechanical:
+      - {mount: attach, body: carriage}
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides: {output_voltage: 3.3 V, max_current: 1 A}
+wiring:
+  - {source: motor_supply.v_out, destination: lift_driver.vmot}
+  - {source: motor_supply.gnd, destination: lift_driver.gnd}
+  - {source: lift_driver.coil_a, destination: lift_motor.coil_a}
+  - {source: lift_driver.coil_b, destination: lift_motor.coil_b}
+pin_bindings:
+  - {signal: lift_driver.step, pin: PK0, mode: pulse_output}
+  - {signal: lift_driver.dir, pin: PJ0, mode: digital_output}
+  - {signal: lift_driver.enable, pin: PJ1, mode: digital_output}
+  - {signal: home_switch.out, pin: PF0, mode: digital_input}
+power:
+  rails:
+    - {name: motor_power, supply: motor_supply, consumers: [lift_driver]}
+    - {name: logic, supply: logic_supply, consumers: []}
+  controller_rail: logic
+firmware:
+  path: firmware
+  application: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes: {1: homing, 2: lifting, 3: holding}
