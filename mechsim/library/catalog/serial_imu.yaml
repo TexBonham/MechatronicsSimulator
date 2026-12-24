@@ -120,6 +120,8 @@ types:
           dimension: "[angle] / [time]"
         - name: gyro_z
           dimension: "[angle] / [time]"
+    senses:
+      targets: [body]
     plugin:
       cpp: serial_imu
 parts:

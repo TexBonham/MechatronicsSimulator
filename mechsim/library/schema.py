@@ -25,13 +25,14 @@ from pydantic import (
     Tag,
     ValidationError,
     ValidationInfo,
+    ValidatorFunctionWrapHandler,
     WithJsonSchema,
     field_validator,
     model_validator,
 )
 from ruamel.yaml import YAML
 
-from mechsim.schema_base import StrictModel
+from mechsim.schema_base import StrictModel, format_errors
 from mechsim.textfiles import write_fresh
 from mechsim.units import ANGULAR_SPEED, FREQUENCY, UnitError, dimensionality, dimensions_equal, parse_quantity
 
@@ -81,6 +82,11 @@ Category = Literal[
 EndEffectorEvent = Literal["attach", "release"]
 FailureMode = Literal["stuck", "noisy", "dropped", "forced_level"]
 PinDirection = Literal["input", "output", "bidirectional", "power_in", "power_out", "ground"]
+# What a sensor type's instances may name as the thing they read, and the fields that say how (DES-043).
+SenseTarget = Literal["joint", "payload", "joint_reaction", "body"]
+SenseField = Literal["position", "actuate_above", "reversed"]
+# The neutral model's transmission forms (`mechsim/physics/neutral.py`): a form, not a component type.
+TransmissionForm = Literal["belt_pulley", "lead_screw", "gear_pair"]
 SignalKind = Literal["digital", "analog", "pwm", "step", "direction", "enable", "quadrature", "power", "ground", "coil"]
 
 REQUIRED_BY_CATEGORY: dict[str, tuple[str, ...]] = {
@@ -108,6 +114,8 @@ ROPE_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["rope"]
 BEARING_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["bearing"]
 # A fastener grade part's loads (LIB-039, INT-010).
 FASTENER_GRADE_PARAMETERS: tuple[str, ...] = REQUIRED_BY_CATEGORY["fastener"]
+# The one category whose types may make each declaration (LIB-008).
+DECLARING_CATEGORY: dict[str, str] = {"senses": "sensor", "acts_on": "safety", "transmission": "transmission"}
 ATTACH_MOUNT = "attach"
 ATTACH_CATEGORIES: tuple[str, ...] = ("payload", "end_effector")
 END_EFFECTOR_EVENTS: tuple[str, ...] = ("attach", "release")
@@ -312,6 +320,26 @@ class SerialFacet(StrictModel):
         return self
 
 
+class SensesFacet(StrictModel):
+    """What an instance of a sensor type says under `senses` (LIB-008, DES-043): which targets it may name, of which it
+    names one, and the fields it takes, those it must give and those it may."""
+
+    targets: list[SenseTarget] = Field(min_length=1, description="What an instance may name, exactly one of them")
+    required: list[SenseField] = Field(default_factory=list, description="Fields every instance gives")
+    optional: list[SenseField] = Field(default_factory=list, description="Fields an instance may give")
+
+    def fields(self) -> tuple[SenseField, ...]:
+        return (*self.required, *self.optional)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> SensesFacet:
+        _unique(list(self.targets), "target")
+        _unique(list(self.fields()), "field")
+        if "position" in self.fields() and "joint" not in self.targets:
+            raise ValueError("field 'position' is a place along a joint, and 'joint' is not among the targets")
+        return self
+
+
 # ===== ComponentType ===================================================
 
 
@@ -329,7 +357,32 @@ class ComponentType(StrictModel):
     failure_modes: list[FailureMode] = Field(default_factory=list)
     events: list[EndEffectorEvent] = Field(default_factory=list)
     serial: SerialFacet | None = None
+    senses: SensesFacet | None = Field(
+        default=None, description="Sensor types: what an instance senses. Absent: a joint, and no field"
+    )
+    acts_on: Literal["joint"] | None = Field(
+        default=None, description="Safety types: 'joint' when an instance names the joint it holds. Absent: none"
+    )
+    transmission: TransmissionForm | None = Field(
+        default=None, description="Transmission types: the neutral model's form a run builds. Absent: no run builds it"
+    )
     plugin: PluginReference
+
+    @field_validator("senses", "acts_on", "transmission", mode="wrap")
+    @classmethod
+    def _declared(cls, value: Any, handler: ValidatorFunctionWrapHandler, info: ValidationInfo) -> Any:
+        """A declaration's error names its type: the field's place in the file alone does not."""
+        try:
+            return handler(value)
+        except ValidationError as error:
+            problems = "; ".join(format_errors(error))
+            raise ValueError(f"type {info.data.get('name')!r} {info.field_name}: {problems}") from error
+
+    def sensing(self) -> SensesFacet:
+        """What an instance of this sensor type may say under `senses`; without a declaration a joint, and no field."""
+        if self.senses is None:
+            return SensesFacet(targets=["joint"])
+        return self.senses
 
     def parameter(self, name: str) -> QuantityParameter | FlagParameter:
         for candidate in self.parameters:
@@ -394,6 +447,12 @@ class ComponentType(StrictModel):
         for required in REQUIRED_BY_CATEGORY.get(self.category, ()):
             if required not in names:
                 raise ValueError(f"{self.category} type {self.name!r} must carry parameter {required!r}")
+        for field, category in DECLARING_CATEGORY.items():
+            if getattr(self, field) is not None and self.category != category:
+                raise ValueError(
+                    f"type {self.name!r} declares {field!r}, which only a type of category {category!r} does; its "
+                    f"category is {self.category!r} (LIB-008)"
+                )
         _unique(list(self.events), f"type {self.name!r} event")
         if self.category in ATTACH_CATEGORIES and ATTACH_MOUNT not in [m.name for m in self.mechanical.mounts]:
             raise ValueError(f"{self.category} type {self.name!r} must carry an {ATTACH_MOUNT!r} mount (LIB-031)")

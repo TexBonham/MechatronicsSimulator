@@ -68,6 +68,7 @@ types:
     thermal:
       held_constant: true
       temperature: "298.15 K"
+    transmission: lead_screw
     plugin:
       cpp: lead_screw
 parts:

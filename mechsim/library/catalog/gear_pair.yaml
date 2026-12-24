@@ -61,6 +61,7 @@ types:
     thermal:
       held_constant: true
       temperature: "298.15 K"
+    transmission: gear_pair
     plugin:
       cpp: gear_pair
 parts:

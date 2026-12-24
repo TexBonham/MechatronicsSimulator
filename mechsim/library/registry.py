@@ -1,5 +1,6 @@
 """One registry of every component type and catalog part of a run (LIB), the lookup design files resolve against, and
-what each C++ built-in of the signal layer reads of a type that names it (`BUILT_INS`).
+what a run reads of a type by what the type is built on: the C++ built-in of the signal layer it names (`BUILT_INS`) or
+the transmission form it declares (`FORMS`).
 
 The registry merges the shipped files under `mechsim/library/catalog/` and a user's folders beside them: a part may be
 of a type any of the files states (LIB-007), and a type or part name declared in two files is refused, so a design
@@ -24,18 +25,27 @@ from mechsim.library.schema import (
     FlagParameter,
     PartEntry,
     QuantityParameter,
+    TransmissionForm,
     catalog_file,
     read_catalog,
     stated_types,
 )
-from mechsim.units import ANGULAR_SPEED, FREQUENCY, UnitError, dimensions_equal, parse_quantity
+from mechsim.units import (
+    ANGULAR_SPEED,
+    FREQUENCY,
+    ROTATIONAL_STIFFNESS,
+    TRAVEL_PER_ANGLE,
+    UnitError,
+    dimensions_equal,
+    parse_quantity,
+)
 
 
 class RegistryError(ValueError):
     """The catalog files could not be merged into one registry, or a lookup failed."""
 
 
-# ===== C++ built-ins ====================================================
+# ===== What a type is built on ==========================================
 
 BRAKE = "brake"
 ESTOP_RELAY = "estop_relay"
@@ -65,20 +75,42 @@ READING = ("[length]", "[angle]")
 
 @dataclass(frozen=True)
 class BuiltIn:
-    """What the simulator reads of a type whose `plugin.cpp` names one C++ built-in: the category whose stage of the
-    signal layer it steps in; the part values it `needs`, which a part must give at its tier; those it `takes`, an
-    effect that is off for a part below the parameter's tier (invariant 6); the `optional` ones, read where the type
-    has them; each with its dimension, or the choice of dimensions; and the `ports` known by name, with their
-    direction."""
+    """What a run reads of a type built on one C++ built-in, or on one transmission form.
+
+    `category`: the type's, whose stage of the signal layer a built-in steps in. Parameters, each with its dimension or
+    the choice of dimensions: those it `needs`, which a part must give at its tier; those it `takes`, an effect that is
+    off for a part below the parameter's tier (invariant 6); the `optional` ones, read where the type has them.
+    Pins: the `ports` a type must have, with their direction; the `outputs` it drives besides, which a type need not
+    have; the `runner`'s, inputs of `ports` the run itself works, never wired and never bound. Declarations: the
+    `targets` it can read, of which a type names at least one and no other; the fields each instance must give
+    (`required`) and may (`fields`); whether it `acts_on` a joint."""
 
     category: str
     needs: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     takes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     optional: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     ports: Mapping[str, str] = field(default_factory=dict)
+    outputs: tuple[str, ...] = ()
+    runner: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    required: tuple[str, ...] = ()
+    fields: tuple[str, ...] = ()
+    acts_on: bool = False
 
     def reads(self) -> dict[str, tuple[str, ...]]:
         return {**self.needs, **self.takes, **self.optional}
+
+    def inputs(self) -> tuple[str, ...]:
+        """The pins that each need exactly one source: the firmware through a pin binding, or a wire."""
+        return tuple(name for name, way in self.ports.items() if way == "input" and name not in self.runner)
+
+    def driven(self) -> tuple[str, ...]:
+        """The pins a wire or a pin binding may read."""
+        return (*(name for name, way in self.ports.items() if way == "output"), *self.outputs)
+
+    def rail(self) -> str | None:
+        """The pin the power rail that lists the instance feeds, for a built-in that has one."""
+        return next((name for name, way in self.ports.items() if way == "power_in"), None)
 
 
 BUILT_INS: Mapping[str, BuiltIn] = {
@@ -86,22 +118,31 @@ BUILT_INS: Mapping[str, BuiltIn] = {
         "safety",
         needs={"brake_torque": TORQUE, "engage_delay": TIME, "release_delay": TIME, "power_off_engaged": FLAG},
         ports={"release": "input", "vcc": "power_in"},
+        acts_on=True,
     ),
     ESTOP_RELAY: BuiltIn(
         "safety",
         needs={"cutoff_delay": TIME, "manual_reset": FLAG},
         ports={"estop_loop": "input", "reset": "input"},
+        outputs=("status",),
+        runner=("estop_loop", "reset"),
     ),
     INCREMENTAL_ENCODER: BuiltIn(
         "sensor",
         needs={"resolution": READING},
         takes={"noise": READING, "delay": TIME, "sample_rate": PER_SECOND},
+        outputs=("channel_a", "channel_b"),
+        targets=("joint",),
+        fields=("reversed",),
     ),
     LIMIT_SWITCH: BuiltIn(
         "sensor",
         needs={"resolution": READING, "normally_open": FLAG},
         takes={"noise": READING, "delay": TIME, "sample_rate": PER_SECOND, "debounce_time": TIME},
         optional={"hysteresis": READING},
+        outputs=("out",),
+        targets=("joint",),
+        required=("position", "actuate_above"),
     ),
     LOAD_CELL: BuiltIn(
         "sensor",
@@ -113,6 +154,8 @@ BUILT_INS: Mapping[str, BuiltIn] = {
             "overload_limit": FORCE,
         },
         takes={"nonlinearity": RATIO, "noise": FORCE, "delay": TIME, "sample_rate": PER_SECOND},
+        outputs=("signal",),
+        targets=("joint", "payload", "joint_reaction"),
     ),
     LOAD_CELL_AMPLIFIER: BuiltIn(
         "front_end",
@@ -120,6 +163,7 @@ BUILT_INS: Mapping[str, BuiltIn] = {
         takes={"offset": VOLTAGE},
         optional={"supply_voltage": VOLTAGE},
         ports={"signal_in": "input"},
+        outputs=("out",),
     ),
     POWER_SUPPLY: BuiltIn("power", needs={"output_voltage": VOLTAGE}),
     SERIAL_IMU: BuiltIn(
@@ -133,6 +177,7 @@ BUILT_INS: Mapping[str, BuiltIn] = {
             "gyro_offset_z": TURN_RATE,
             "delay": TIME,
         },
+        targets=("body",),
     ),
     STEP_DIR_DRIVER: BuiltIn(
         "driver",
@@ -153,6 +198,35 @@ BUILT_INS: Mapping[str, BuiltIn] = {
         "safety",
         needs={"timeout": TIME, "cutoff_delay": TIME, "manual_reset": FLAG},
         ports={"heartbeat": "input"},
+        outputs=("tripped",),
+    ),
+}
+
+# What `mechsim/builder/physics.py` reads of a transmission by its form. A part below the tier of `stiffness` is refused
+# by the build, which names the tier to choose (BLD-005); a belt has no self-locking row, so its flag is not read.
+_TRAVEL: Mapping[str, tuple[str, ...]] = {
+    "stiffness": ("[mass] / [time] ** 2",),
+    "backlash": ("[length]",),
+    "slip": RATIO,
+}
+FORMS: Mapping[TransmissionForm, BuiltIn] = {
+    "belt_pulley": BuiltIn(
+        "transmission",
+        needs={"ratio": (TRAVEL_PER_ANGLE,), "efficiency": RATIO},
+        takes=_TRAVEL,
+        optional={"damping_ratio": RATIO},
+    ),
+    "lead_screw": BuiltIn(
+        "transmission",
+        needs={"ratio": (TRAVEL_PER_ANGLE,), "efficiency": RATIO, "self_locking": FLAG},
+        takes=_TRAVEL,
+        optional={"damping_ratio": RATIO},
+    ),
+    "gear_pair": BuiltIn(
+        "transmission",
+        needs={"ratio": RATIO, "efficiency": RATIO, "self_locking": FLAG},
+        takes={"stiffness": (ROTATIONAL_STIFFNESS,), "backlash": ANGLE, "slip": RATIO},
+        optional={"damping_ratio": RATIO},
     ),
 }
 
@@ -164,11 +238,49 @@ def built_in_of(kind: ComponentType) -> BuiltIn | None:
     return BUILT_INS.get(kind.plugin.cpp)
 
 
-def built_in_problem(kind: ComponentType) -> str | None:
-    """What a type that names a signal-layer built-in lacks of what the built-in reads (LIB-008), in one line."""
+def _built_on(kind: ComponentType) -> tuple[str, BuiltIn] | None:
+    """What a type is built on, in words, and what that reads of it."""
+    if kind.transmission is not None:
+        return f"transmission form {kind.transmission!r}", FORMS[kind.transmission]
     built_in = built_in_of(kind)
     if built_in is None:
         return None
+    return f"C++ built-in {kind.plugin.cpp!r}", built_in
+
+
+def _undeclared(kind: ComponentType, built_in: BuiltIn) -> list[str]:
+    """The declarations `kind` lacks of those its built-in needs, and those it makes that the built-in cannot read,
+    which an instance would then write to no effect."""
+    missing: list[str] = []
+    if built_in.acts_on and kind.acts_on is None:
+        missing.append("'acts_on: joint'")
+    if kind.acts_on is not None and not built_in.acts_on:
+        missing.append("no 'acts_on', which it does not read")
+    if len(built_in.targets) == 0:
+        return missing
+    senses = kind.sensing()
+    if set(senses.targets).isdisjoint(built_in.targets):
+        missing.append(f"target {' or '.join(map(repr, built_in.targets))} under 'senses'")
+    for target in senses.targets:
+        if target not in built_in.targets:
+            missing.append(f"no target {target!r} under 'senses', which it does not read")
+    given: set[str] = set(senses.required)
+    for field_name in built_in.required:
+        if field_name not in given:
+            missing.append(f"field {field_name!r} among 'required' under 'senses'")
+    for declared in senses.fields():
+        if declared not in (*built_in.required, *built_in.fields):
+            missing.append(f"no field {declared!r} under 'senses', which it does not read")
+    return missing
+
+
+def built_in_problem(kind: ComponentType) -> str | None:
+    """What a type lacks of what the built-in it names, or the transmission form it declares, reads of it (LIB-008), in
+    one line."""
+    found_on = _built_on(kind)
+    if found_on is None:
+        return None
+    base, built_in = found_on
     missing: list[str] = []
     if kind.category != built_in.category:
         missing.append(f"category {built_in.category!r} (it has {kind.category!r})")
@@ -198,23 +310,27 @@ def built_in_problem(kind: ComponentType) -> str | None:
             missing.append(f"pin {name!r} ({direction})")
         elif pins[name] != direction:
             missing.append(f"pin {name!r} as {direction} (it has {pins[name]})")
+    if kind.category == built_in.category:
+        missing += _undeclared(kind, built_in)
     if len(missing) == 0:
         return None
-    return f"type {kind.name!r} names the C++ built-in {kind.plugin.cpp!r}, which needs {', '.join(missing)}"
+    return f"type {kind.name!r} names the {base}, which needs {', '.join(missing)}"
 
 
 def tier_problem(kind: ComponentType, part: CatalogPart) -> str | None:
-    """The values a part's built-in needs that the part does not give, being above its tier (LIB-006, LIB-008)."""
-    built_in = built_in_of(kind)
-    if built_in is None:
+    """The values a part's built-in or transmission form needs that the part does not give, being above its tier
+    (LIB-006, LIB-008)."""
+    found_on = _built_on(kind)
+    if found_on is None:
         return None
+    base, built_in = found_on
     missing = [name for name in built_in.needs if name not in part.values]
     if len(missing) == 0:
         return None
     named = ", ".join(f"{name!r} (tier {kind.parameter_tier(name)!r})" for name in missing)
     return (
-        f"part {part.name!r} is at tier {part.tier!r} of type {kind.name!r}, whose C++ built-in "
-        f"{kind.plugin.cpp!r} needs {named}: choose that tier"
+        f"part {part.name!r} is at tier {part.tier!r} of type {kind.name!r}, whose {base} needs {named}: choose that "
+        "tier"
     )
 
 

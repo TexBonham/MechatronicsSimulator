@@ -1115,24 +1115,8 @@ class Senses(_Strict):
     reversed: bool | None = None
 
 
-SENSES_FIELDS: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-    "incremental_encoder": ("reversed",),
-    "linear_encoder": ("reversed",),
-}
-SENSES_REQUIRED: dict[str, tuple[str, ...]] = {
-    "limit_switch": ("position", "actuate_above"),
-    "rotary_limit_switch": ("position", "actuate_above"),
-}
 # The joint type a switch position's dimension belongs to (DES-043, round 8 ruling 1).
 SWITCH_JOINT_DIMENSIONS: dict[str, str] = {"prismatic": "[length]", "revolute": ANGLE}
-SENSES_TARGETS: dict[str, tuple[str, ...]] = {
-    "load_cell": ("joint", "payload", "joint_reaction"),
-    "serial_imu": ("body",),
-}
-SENSES_DEFAULT_TARGETS: tuple[str, ...] = ("joint",)
-ACTS_ON_TYPES: tuple[str, ...] = ("brake",)
 
 
 class ActsOn(_Strict):
@@ -2022,7 +2006,7 @@ def _check_component(
             errors.append(f"{where}.joint: unknown joint {binding.joint!r}")
     joint_types = {joint.name: joint.type for joint in design.joints}
     _check_senses(path, component, kind, joint_types, bodies, errors)
-    _check_acts_on(path, component, joints, errors)
+    _check_acts_on(path, component, kind, registry, joints, errors)
     pins = {pin.name: pin for pin in kind.electrical.pins}
     used_pins: set[str] = set()
     for signal_index, signal in enumerate(component.signals):
@@ -2058,7 +2042,8 @@ def _check_senses(
         if senses is not None:
             errors.append(f"{path}.senses: only sensor instances carry senses; {component.type!r} is a {category}")
         return
-    targets = SENSES_TARGETS.get(component.type, SENSES_DEFAULT_TARGETS)
+    declared = kind.sensing()
+    targets = declared.targets
     if senses is None:
         errors.append(
             f"{path}.senses: sensor instance {component.name!r} must name the {' or '.join(targets)} it senses"
@@ -2076,12 +2061,12 @@ def _check_senses(
         errors.append(f"{path}.senses.joint: unknown joint {senses.joint!r}")
     if isinstance(senses.body, str) and senses.body not in bodies:
         errors.append(f"{path}.senses.body: unknown body {senses.body!r}")
-    allowed = SENSES_FIELDS.get(component.type, ())
+    allowed = declared.fields()
     for field in ("position", "actuate_above", "reversed"):
         value = getattr(senses, field)
         if value is not None and field not in allowed:
             errors.append(f"{path}.senses.{field}: type {component.type!r} takes no {field}")
-    for field in SENSES_REQUIRED.get(component.type, ()):
+    for field in declared.required:
         if getattr(senses, field) is None:
             errors.append(f"{path}.senses.{field}: required for type {component.type!r}")
     if "position" in allowed and isinstance(senses.joint, str) and senses.joint in joints:
@@ -2124,11 +2109,19 @@ def _check_switch_dimension(
         )
 
 
-def _check_acts_on(path: str, component: ComponentInstance, joints: set[str], errors: list[str]) -> None:
+def _check_acts_on(
+    path: str,
+    component: ComponentInstance,
+    kind: ComponentType,
+    registry: Registry,
+    joints: set[str],
+    errors: list[str],
+) -> None:
     acts_on = component.acts_on
-    if component.type not in ACTS_ON_TYPES:
+    if kind.acts_on is None:
         if acts_on is not None:
-            errors.append(f"{path}.acts_on: only {', '.join(ACTS_ON_TYPES)} instances act on a joint")
+            acting = [name for name in registry.type_names() if registry.component_type(name).acts_on is not None]
+            errors.append(f"{path}.acts_on: only {', '.join(acting)} instances act on a joint")
         return
     if acts_on is None:
         errors.append(f"{path}.acts_on: {component.type} instance {component.name!r} must name the joint it acts on")

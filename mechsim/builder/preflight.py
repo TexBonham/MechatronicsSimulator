@@ -2,8 +2,8 @@
 
 Every line names the instance or the field, says what is missing and what to add, in the words of the design file. The
 check needs no compiled core, no CMake and no firmware build. An open value is never a problem: a case closes it. What
-the core's signal layer asks of a built-in (one source per input) stands here as data (`PORTS`), since the core may not
-be built; `tests/unit/test_preflight.py` compares it with the core's own components."""
+the core's signal layer asks of a built-in (one source per input) is data, `BUILT_INS` in `mechsim/library/registry.py`,
+since the core may not be built; `tests/unit/test_preflight.py` compares it with the core's own components."""
 
 from __future__ import annotations
 
@@ -24,55 +24,42 @@ from mechsim.design.schema import (
     DesignError,
     OpenValue,
     design_materials,
-    iter_open_values,
     open_name,
 )
 from mechsim.library.plugin import SIGNAL_CATEGORIES
-from mechsim.library.registry import Registry
-from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter
+from mechsim.library.registry import (
+    BRAKE,
+    BUILT_INS,
+    ESTOP_RELAY,
+    INCREMENTAL_ENCODER,
+    LIMIT_SWITCH,
+    LOAD_CELL,
+    LOAD_CELL_AMPLIFIER,
+    POWER_SUPPLY,
+    SERIAL_IMU,
+    STEP_DIR_DRIVER,
+    STEPPER,
+    UART_LINK,
+    WATCHDOG,
+    BuiltIn,
+    Registry,
+)
+from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter, TransmissionForm
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.neutral import DRIVEN_JOINT_TYPES
 from mechsim.units import dimensions_equal
 
 ROOT = Path(__file__).resolve().parents[2]
 
-MOTOR = "stepper_behavioral"
-DRIVER = "step_dir_driver"
-BRAKE = "brake"
-LINK = "uart_link"
-IMU = "serial_imu"
-LOAD_CELL = "load_cell"
-AMPLIFIER = "load_cell_amplifier"
-ENCODER = "incremental_encoder"
+MOTOR = STEPPER
+DRIVER = STEP_DIR_DRIVER
+LINK = UART_LINK
+IMU = SERIAL_IMU
+AMPLIFIER = LOAD_CELL_AMPLIFIER
+ENCODER = INCREMENTAL_ENCODER
 POWER_KINDS = ("power", "ground")
 
 
-@dataclass(frozen=True)
-class Ports:
-    """The pins of a core built-in that the signal layer resolves. Each input needs exactly one source: `inputs` from
-    the firmware through a pin binding or from a wire, `rail` from the power rail that lists the instance, `runner`
-    from the run itself (never wired, never bound). `outputs` are the pins a wire or a binding may read."""
-
-    inputs: tuple[str, ...] = ()
-    outputs: tuple[str, ...] = ()
-    rail: str | None = None
-    runner: tuple[str, ...] = ()
-
-
-PORTS: dict[str, Ports] = {
-    MOTOR: Ports(),
-    DRIVER: Ports(inputs=("step", "dir", "enable"), rail="vmot"),
-    BRAKE: Ports(inputs=("release",), rail="vcc"),
-    "watchdog": Ports(inputs=("heartbeat",), outputs=("tripped",)),
-    "estop_relay": Ports(outputs=("status",), runner=("estop_loop", "reset")),
-    AMPLIFIER: Ports(inputs=("signal_in",), outputs=("out",)),
-    LOAD_CELL: Ports(outputs=("signal",)),
-    "limit_switch": Ports(outputs=("out",)),
-    ENCODER: Ports(outputs=("channel_a", "channel_b")),
-    IMU: Ports(),
-    "power_supply": Ports(),
-    LINK: Ports(inputs=("uart_tx",), outputs=("uart_rx",)),
-}
 # Channels per pin mode of the board interface (`board_interface/mechsim_board.h`).
 CHANNELS: dict[str, int] = {
     "digital_input": 32,
@@ -86,19 +73,17 @@ WORDS: dict[str, str] = {
     MOTOR: "motor",
     DRIVER: "driver",
     BRAKE: "brake",
-    "watchdog": "watchdog",
-    "estop_relay": "e-stop relay",
+    WATCHDOG: "watchdog",
+    ESTOP_RELAY: "e-stop relay",
     AMPLIFIER: "amplifier",
     LOAD_CELL: "load cell",
-    "limit_switch": "limit switch",
+    LIMIT_SWITCH: "limit switch",
     ENCODER: "encoder",
     IMU: "IMU",
-    "power_supply": "supply",
+    POWER_SUPPLY: "supply",
     LINK: "operator link",
-    "belt_pulley": "belt",
-    "lead_screw": "lead screw",
-    "gear_pair": "gear",
 }
+FORM_WORDS: dict[TransmissionForm, str] = {"belt_pulley": "belt", "lead_screw": "lead screw", "gear_pair": "gear"}
 BIND_MODES: dict[str, str] = {"step": "pulse_output", "uart_tx": "uart_tx", "uart_rx": "uart_rx"}
 # The native frame channel's words and selections (ADR 0018), as `mechsim/testing/core_wiring.py` refuses others.
 FRAME_BITS = 24
@@ -133,7 +118,7 @@ class _Drive:
     value."""
 
     name: str
-    built_in: str | None
+    transmission: TransmissionForm | None
     shaft: str | None
     driven: str | None
     shaft_mounts: tuple[str, ...]
@@ -166,12 +151,20 @@ class _View:
     def built_in(self, name: str) -> str | None:
         return self.kinds[name].plugin.cpp
 
+    def pins(self, name: str) -> BuiltIn | None:
+        """What the signal layer asks of the instance's pins, where its type names a built-in."""
+        return BUILT_INS.get(self.built_in(name) or "")
+
     def of(self, built_in: str) -> list[ComponentInstance]:
         return [component for component in self.design.components if self.built_in(component.name) == built_in]
 
     def label(self, name: str) -> str:
-        """The instance as a reader knows it: `motor 'x'`, by its type's built-in, else by its category."""
+        """The instance as a reader knows it: `motor 'x'`, by its type's built-in or transmission form, else by its
+        category."""
         word = WORDS.get(self.built_in(name) or "", self.category(name))
+        transmission = self.kinds[name].transmission
+        if transmission is not None:
+            word = FORM_WORDS[transmission]
         return f"{word} '{name}'"
 
     def labels(self, names: Iterable[str]) -> str:
@@ -205,7 +198,7 @@ class _View:
                 driven = self.child_joints.get(binding.body, driven)
         return _Drive(
             component.name,
-            self.built_in(component.name),
+            self.kinds[component.name].transmission,
             shaft,
             driven,
             tuple(name for name, kind in mounts.items() if kind == "shaft"),
@@ -617,10 +610,10 @@ def _check_rails(view: _View, found: _Found) -> None:
 
 def _power_pin(view: _View, name: str) -> str | None:
     """The pin a rail must feed for the instance to run, where its built-in has one."""
-    ports = PORTS.get(view.built_in(name) or "")
-    if ports is None:
+    pins = view.pins(name)
+    if pins is None:
         return None
-    return ports.rail
+    return pins.rail()
 
 
 def _agree(count: int, one: str, more: str) -> str:
@@ -669,11 +662,11 @@ def _check_transmissions(view: _View, found: _Found) -> None:
                 f"{builder}: needs a shaft joint",
             )
             continue
-        expected = DRIVEN_JOINT_TYPES.get(drive.built_in or "")
-        if expected is not None and view.joints[drive.driven] != expected:
+        if drive.transmission is not None and view.joints[drive.driven] != DRIVEN_JOINT_TYPES[drive.transmission]:
+            expected = DRIVEN_JOINT_TYPES[drive.transmission]
             found.add(
                 f"{label}: it moves joint '{drive.driven}', which is {view.joints[drive.driven]}, and a "
-                f"{WORDS[drive.built_in or '']} moves a {expected} one: make that joint {expected}, or use a "
+                f"{FORM_WORDS[drive.transmission]} moves a {expected} one: make that joint {expected}, or use a "
                 "transmission for the joint it has (a gear for a revolute joint, a belt or lead screw for a "
                 "prismatic one)",
                 f"{builder}: driven joint",
@@ -800,7 +793,7 @@ def _check_sensors(view: _View, found: _Found) -> None:
         built_in = view.built_in(name)
         if built_in == IMU:
             _check_imu(view, component, found)
-        if built_in not in (ENCODER, "limit_switch") or component.senses is None:
+        if built_in not in (ENCODER, LIMIT_SWITCH) or component.senses is None:
             continue
         joint = component.senses.joint
         if not isinstance(joint, str) or joint not in view.joints:
@@ -878,10 +871,10 @@ def _check_signals(view: _View, found: _Found) -> None:
     """A controller-facing signal is named after its pin and sits on a pin the run carries; a wire between signal pins
     joins two of those; no pin mode is bound more often than the controller has channels."""
     for name, component in view.components.items():
-        ports = PORTS.get(view.built_in(name) or "")
-        if ports is None:
+        pins = view.pins(name)
+        if pins is None:
             continue
-        carried = (*ports.inputs, *ports.outputs, *ports.runner)
+        carried = (*pins.inputs(), *pins.driven(), *pins.runner)
         for signal in component.signals:
             if signal.pin not in carried:
                 found.add(
@@ -898,11 +891,11 @@ def _check_signals(view: _View, found: _Found) -> None:
         out_pin, into_pin = view.pin(source, out), view.pin(target, into)
         if out_pin is None or into_pin is None or not _signal_wire(view, source, out_pin, target, into_pin):
             continue
-        sending, taking = PORTS.get(view.built_in(source) or ""), PORTS.get(view.built_in(target) or "")
+        sending, taking = view.pins(source), view.pins(target)
         ends: list[tuple[str, str]] = []
-        if sending is not None and out not in sending.outputs:
+        if sending is not None and out not in sending.driven():
             ends.append((source, out))
-        if taking is not None and into not in (*taking.inputs, *taking.runner):
+        if taking is not None and into not in (*taking.inputs(), *taking.runner):
             ends.append((target, into))
         for name, port in ends[:1]:
             found.add(
@@ -955,11 +948,11 @@ def _check_inputs(view: _View, found: _Found) -> None:
             sources.setdefault(wire.destination, []).append(f"'{wire.source}'")
     extra_links = [link.name for link in view.of(LINK)[1:]]
     for name in view.components:
-        ports = PORTS.get(view.built_in(name) or "")
-        if ports is None or name in extra_links:
+        pins = view.pins(name)
+        if pins is None or name in extra_links:
             continue
         label = view.label(name)
-        for port in ports.inputs:
+        for port in pins.inputs():
             if len(sources.get(f"{name}.{port}", [])) == 0:
                 found.add(f"{label}: {_unfed(view, name, port)}", f"operator link '{name}'")
         if view.built_in(name) == LINK:
@@ -969,7 +962,7 @@ def _check_inputs(view: _View, found: _Found) -> None:
                     f"{label}: the controller does not hear it: {_bind_advice(name, 'uart_rx', 'emits')}",
                     f"operator link '{name}'",
                 )
-        for port in ports.runner:
+        for port in pins.runner:
             if len(sources.get(f"{name}.{port}", [])) > 0:
                 found.add(
                     f"{label}: its pin '{port}' is worked by the run itself (a case's 'estop_press' fault): remove "
@@ -990,11 +983,7 @@ def _unfed(view: _View, name: str, port: str) -> str:
 
 
 def _check_builder(view: _View, found: _Found) -> None:
-    """What the model builder refuses (BLD-025), but for what a line above already says. Nothing for a design with an
-    open coordinate in a rope's end: the builder takes every other open value, and ends on that one."""
-    points = [end.point for rope in view.design.ropes for end in (rope.from_end, rope.to_end)]
-    if any(True for _ in iter_open_values(points, "ropes")):
-        return
+    """What the model builder refuses (BLD-025), but for what a line above already says."""
     try:
         build(view.design, view.registry, design_materials(view.design), rigid_members=True)
     except BuildError as error:

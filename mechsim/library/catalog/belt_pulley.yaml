@@ -65,6 +65,7 @@ types:
     thermal:
       held_constant: true
       temperature: "298.15 K"
+    transmission: belt_pulley
     plugin:
       cpp: belt_pulley
 parts:

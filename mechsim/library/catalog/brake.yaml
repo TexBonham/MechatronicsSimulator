@@ -62,6 +62,7 @@ types:
     thermal:
       held_constant: true
       temperature: "298.15 K"
+    acts_on: joint
     plugin:
       cpp: brake
 parts:

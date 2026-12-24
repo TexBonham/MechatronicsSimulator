@@ -21,11 +21,12 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.builder import build, preflight
-from mechsim.builder.preflight import CHANNELS, PORTS, builds_application, design_problems
+from mechsim.builder.preflight import CHANNELS, builds_application, design_problems
 from mechsim.design.chip import shipped_chips
 from mechsim.design.schema import Design, DesignError, design_materials, load_design
 from mechsim.facade.service import Facade, default_services
-from mechsim.library.registry import Registry, default_registry
+from mechsim.library.registry import BUILT_INS, Registry, default_registry, load_registry
+from mechsim.library.schema import CATALOG_DIR
 from mechsim.units import UnitError, read_quantity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -641,22 +642,38 @@ def test_an_open_value_is_never_a_problem(tmp_path: Path) -> None:
 
 @pytest.mark.req("DES-058")
 def test_a_type_is_known_by_its_built_in_and_not_by_its_name(tmp_path: Path) -> None:
-    """The catalog and the arm with every type under another name: the same mistakes in the same words, but for the
-    type names a line quotes."""
-    registry = default_registry()
-    names = sorted(registry.type_names(), key=len, reverse=True)
-    types = {f"own_{name}": registry.component_type(name).model_copy(update={"name": f"own_{name}"}) for name in names}
-    parts = {
-        name: registry.part(name).model_copy(update={"type": f"own_{registry.part(name).type}"})
-        for name in registry.part_names()
-    }
-    renamed = Registry(types, {}, parts)
-    for plant in ("no_driver", "no_gear", "brake_on_the_moved_joint", "encoder_on_a_fixed_joint", "step_not_bound"):
-        design = _load(_planted(plant), tmp_path / plant)
-        own = design.model_copy(
-            update={"components": [item.model_copy(update={"type": f"own_{item.type}"}) for item in design.components]}
-        )
-        assert design_problems(own, renamed)[:1] == design_problems(design, registry)[:1]
+    """The catalog and each design with every type under a user's name, none of the shipped names left: every planted
+    mistake in the same words, all its lines, but for the type names a line quotes, and no line for a design that runs,
+    a belt and a screw on a slide among them."""
+    folder = tmp_path / "catalog"
+    folder.mkdir()
+    for path in CATALOG_DIR.glob("*.yaml"):
+        text = path.read_text(encoding="utf-8")
+        data = YAML(typ="safe").load(text)
+        for item in data["types"]:
+            item["name"] = f"own_{item['name']}"
+        for item in data["parts"]:
+            item["type"] = f"own_{item['type']}"
+        with (folder / path.name).open("w", encoding="utf-8") as handle:
+            YAML(typ="safe").dump(data, handle)
+    renamed = load_registry(folder)
+    assert set(renamed.type_names()).isdisjoint(default_registry().type_names())
+    designs = {name: _planted(name) for name in PLANTS}
+    for name, edit in PASSES.items():
+        designs[name] = copy.deepcopy(ARM)
+        edit(designs[name])
+    told = 0
+    for name, data in designs.items():
+        said = design_problems(_load(data, tmp_path / name), default_registry())
+        for item in data["components"]:
+            item["type"] = f"own_{item['type']}"
+        for body in data["bodies"]:
+            if "catalog_part" in body:
+                body["catalog_part"]["type"] = f"own_{body['catalog_part']['type']}"
+        lines = design_problems(_load(data, tmp_path / f"own_{name}", renamed), renamed)
+        assert [line.replace("own_", "") for line in lines] == said, name
+        told += len(said)
+    assert told > len(PLANTS)
 
 
 # ===== An open value in every field =====================================
@@ -960,9 +977,9 @@ def test_a_design_a_run_starts_is_never_refused(tmp_path: Path, name: str) -> No
 
 @pytest.mark.req("DES-058")
 def test_the_ports_are_those_of_the_cores_components(tmp_path: Path) -> None:
-    """`PORTS` restates what the signal layer asks of a built-in, since the check runs without the core: compared here
-    with every component the arm and the gantry make. A driver's outputs to its motor, and a sensor's reading of the
-    plant, are the layer's own and no pin of the design."""
+    """`BUILT_INS` restates what the signal layer asks of a built-in, since the check runs without the core: compared
+    here with every component the arm and the gantry make. A driver's outputs to its motor, and a sensor's reading of
+    the plant, are the layer's own and no pin of the design."""
     core = pytest.importorskip("mechsim._core")
     from mechsim.testing import core_wiring
 
@@ -977,7 +994,7 @@ def test_the_ports_are_those_of_the_cores_components(tmp_path: Path) -> None:
         places, _ = core_wiring.joint_places(built.physics)
         for instance in built.wiring.instances:
             kind = registry.component_type(instance.type).plugin.cpp
-            if kind not in PORTS or kind in seen:
+            if kind not in BUILT_INS or kind in seen:
                 continue
             seen.add(kind)
             if kind == preflight.LINK:
@@ -988,12 +1005,14 @@ def test_the_ports_are_those_of_the_cores_components(tmp_path: Path) -> None:
             component = core.make_signal_component(core_wiring.core_type(instance), instance.name, parameters)
             pins = {pin.name for pin in registry.component_type(instance.type).electrical.pins}
             inputs = {item.split(".")[-1] for item in component.inputs()}
-            ports = PORTS[kind]
-            stated = {*ports.inputs, *ports.runner}
-            if ports.rail is not None:
-                stated.add(ports.rail)
+            asked = BUILT_INS[kind]
+            stated = {*asked.inputs(), *asked.runner}
+            rail = asked.rail()
+            if rail is not None:
+                stated.add(rail)
             assert {item for item in inputs if item in pins or item == "estop_loop"} == stated, kind
-    assert seen == set(PORTS)
+            assert {item.split(".")[-1] for item in component.outputs()} >= set(asked.driven()), kind
+    assert seen == set(BUILT_INS)
 
 
 def _refused(design: Design, registry: Registry, instance: str) -> bool:
