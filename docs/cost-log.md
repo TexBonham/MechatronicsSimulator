@@ -12,4 +12,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Stage review of M9-R2 | Fable (general-purpose) | 196K | accept with fixes; G12's new impact flag, which the writer had missed |
 | 2026-12-24 | M9-V2: one set of rules for validate and the run | module-writer | 499K | 76 calls; 36b624c, twice a median writer |
 | 2026-12-24 | Invariant audit of M9-V2 | invariant-auditor (Sonnet) | 108K | no invariant broken; two texts stronger than the code, one corner where run and validate differ |
-| 2026-12-24 | Stage review of M9-V2 | Fable (general-purpose) | see its notice | accept with fixes; 440 edited designs, none that ran is refused; the property test had become blind |
+| 2026-12-24 | Stage review of M9-V2 | Fable (general-purpose) | 233K | accept with fixes; 440 edited designs, none that ran is refused; the property test had become blind |
+| 2026-12-24 | M9-R2 fix round | module-writer (resumed) | see its notice | 48f3c61; five items, 19 gantry runs on the final code |
