@@ -657,7 +657,8 @@ def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
     """The report line of a motor that left the range in which the stepper model reproduces its part's published curve
     (SCO-033, LIB-022): driven coarser than 16 microsteps, or its shaft's peak recorded speed at or above 99 % of the
     curve's last speed. None within the range. A motor without a step and direction driver has no microsteps to
-    judge; one whose shaft speed the run did not record gets a line saying so."""
+    judge, and a run that broke off before its first sample no speed; one whose shaft speed the run did not record
+    gets a line saying so."""
     left: list[str] = []
     unread = False
     if stepper.driver is not None and stepper.microsteps < COARSEST_MICROSTEPS:
@@ -665,7 +666,7 @@ def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
             f"it is driven at {stepper.microsteps} microsteps, coarser than {COARSEST_MICROSTEPS}, where its torque at "
             "low speed reads up to a fifth too low, and at full step it cannot run at all"
         )
-    if len(stepper.torque_speed) > 0:
+    if len(stepper.torque_speed) > 0 and len(recording.times()) > 0:
         last = stepper.torque_speed[-1][0]
         limit = LAST_SPEED_SHARE * last
         try:
@@ -674,7 +675,7 @@ def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
             unread = True
         else:
             sizes = [abs(value) for value in speed.values]
-            if len(sizes) > 0 and max(sizes) >= limit:
+            if max(sizes) >= limit:
                 left.append(
                     f"its shaft reached {max(sizes):.6g} rad/s at {speed.times[sizes.index(max(sizes))]:.6g} s, at or "
                     f"above {limit:.6g} rad/s, {LAST_SPEED_SHARE * 100.0:g} % of its torque-speed curve's last speed, "

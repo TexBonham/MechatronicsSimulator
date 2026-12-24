@@ -36,11 +36,13 @@ def coarse(microsteps: int) -> str:
 
 
 class _NoSamples(FakeRecording):
+    """A run that broke off in its first step, as the reader gives it: a series has no column to read."""
+
     def __init__(self) -> None:
         super().__init__([], [], {})
 
     def series(self, reference: str) -> Series:
-        return Series((), (), "")
+        raise IndexError(reference)
 
 
 def run_at(*speeds: float) -> Any:
@@ -110,8 +112,8 @@ def test_what_the_run_does_not_have_is_not_judged_and_an_unread_speed_is_said() 
     # No step and direction driver: no microsteps to judge (the description's 1 is a default).
     assert notes([replace(FINE, driver=None, microsteps=1)], run_at(0.0, 10.0)) == ()
     assert notes([replace(FINE, torque_speed=())], run_at(0.0, 500.0)) == ()
-    assert range_line(FINE, recording_from([], {})) is not None
     assert range_line(FINE, _NoSamples()) is None
+    assert range_line(replace(FINE, microsteps=8), _NoSamples()) == f"{HEAD}{coarse(8)}. {MEANS}"
     bare = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
     unread = "its shaft speed is not recorded, so it is not checked against its torque-speed curve's last speed"
     assert notes([FINE], bare) == (f"motor 'm' (part small_part): {unread} (SCO-033)",)

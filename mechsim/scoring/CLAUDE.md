@@ -53,7 +53,7 @@ nothing.
 | Criteria | score.py | 117 |
 | Structural and swing views | score.py | 218 |
 | Steppers | score.py | 412 |
-| Not valid, crossings and approximations | score.py | 697 |
-| Case scoring | score.py | 764 |
-| Criterion evaluation | score.py | 807 |
-| Suite, baseline and report | score.py | 1089 |
+| Not valid, crossings and approximations | score.py | 698 |
+| Case scoring | score.py | 765 |
+| Criterion evaluation | score.py | 808 |
+| Suite, baseline and report | score.py | 1090 |
