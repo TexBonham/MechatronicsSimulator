@@ -16,8 +16,11 @@ w = 2 pi 1000 1/s, so one unit of rounding of a coordinate y (2.2e-16 y) is a fo
 weight at y = 1 m. A coordinate is the sum of a few rounded terms: with y up to 2 m and up to 4 units, 7e-9, below 1e-8.
 A fixed joint's reaction is a Newton-Euler sum of a few products (1e-15); a rope's stiffness is smaller by orders.
 
-What is read. A fixed payload is right from the first step. The weld starts unstretched and rings: critically damped
-at w, it is within 1e-9 after 25 / w = 4 ms, read from SETTLED_WELD. The rope starts at its static stretch and a step
+What is read. A fixed payload is right from the first step. The weld starts unstretched and rings, critically damped at
+w. The check leaves out the first 25 / w = 3.98 ms of a hold, after which the continuous weld's force is within
+24 e^-25 = 3e-10 of the weight. The engine's backward Euler lets it die slower, by 1 / (1 + w h) a step h (`ring`): the
+first counted sample, at 4 ms, is still 4.1e-3 high at h = 1 ms and 7.8e-8 at 0.1 ms. The closed forms at 1e-8 are read
+from SETTLED_WELD, 200 steps of 0.1 ms, 1e-42. The rope starts at its static stretch and a step
 to the acceleration a makes it bounce; that is a real load and the check counts it, but it has no simple closed form,
 so the settled part is compared: the payload's axial mode decays at (D / L) / (2 m_r), m_r = M m / (M + m) < m, faster
 than 50 / 0.3 / (2 x 2) = 41.7 1/s, and the start's departure is at most a / g + EXCESS / (m g) < 0.5
@@ -27,6 +30,7 @@ than 50 / 0.3 / (2 x 2) = 41.7 1/s, and the start's departure is at most a / g +
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -40,7 +44,7 @@ import pytest
 from mechsim.builder.payload import with_payload
 from mechsim.integrity.checks.rating import FLAG, STANDARD_GRAVITY, Rating
 from mechsim.integrity.inputs import payload_loads, tool_loads
-from mechsim.integrity.plugin import CheckResult, CheckRow, NoParameters, RunInputs
+from mechsim.integrity.plugin import CheckResult, CheckRow, IntegrityError, NoParameters, RunInputs
 from mechsim.integrity.service import IntegrityService
 from mechsim.library.registry import default_registry
 from mechsim.physics.native.prepare import prepare_model
@@ -57,6 +61,9 @@ G = 9.81
 STEP = 1e-3
 CARRIAGE = 3.0
 ROPE = {"length": 0.3, "stiffness": 5e5, "damping": 50.0, "density": 0.035, "fitting": 0.001}
+# The adapter's carrier of a released payload, which the recorder writes as -1.
+WORLD_BODY = 2**64 - 1
+CARRIER = {WORLD_BODY: -1}
 SETTLED_WELD = 0.02
 SETTLED_ROPE = 0.6
 SETTLED = {"fixed": 0.0, "weld": SETTLED_WELD, "rope": SETTLED_ROPE}
@@ -76,10 +83,16 @@ class Series:
 
 
 def lifted(
-    attachment: str, mass: float, phases: Sequence[tuple[float, float]], capacity: float = 5.0, gravity: float = G
+    attachment: str,
+    mass: float,
+    phases: Sequence[tuple[float, float]],
+    capacity: float = 5.0,
+    gravity: float = G,
+    released: Sequence[int] = (),
+    substeps: int = 10,
 ) -> RunInputs:
     """The carriage with a tool of `capacity`, pushed to each acceleration of `phases` (acceleration, seconds) in turn;
-    the check's inputs, read from the recorded series the way a run's are."""
+    the check's inputs, read from the recorded series the way a run's are. A weld is off in the steps `released`."""
     model = PhysicsModel.model_validate(
         {
             "schema_version": 1,
@@ -128,12 +141,13 @@ def lifted(
     welds: dict[str, str] = {}
     if attachment == "weld":
         welds["payload"] = "carriage"
-    prepared = prepare_model(loaded, {}, STEP, welds, 10)
+    prepared = prepare_model(loaded, {}, STEP, welds, substeps)
     adapter = core.make_physics_adapter("native")
     adapter.load(core.PreparedModel(prepared.model_json, "", prepared.version), core.Rate(1000))
     reactions: list[list[Any]] = []
     forces: list[list[Any]] = []
     carriers: list[list[int]] = []
+    held = [body.name for body in loaded.bodies].index("payload")
     others = 6 * sum(1 for body in loaded.bodies if body.joint is not None and body.joint.type == "free")
     for acceleration, seconds in phases:
         push = core.PhysicsInputs()
@@ -142,12 +156,17 @@ def lifted(
             *([0.0] * others),
         ]
         for _ in range(round(seconds / STEP)):
+            step = len(reactions)
+            if step in released and step - 1 not in released:
+                adapter.set_payload_attachment(held, WORLD_BODY)
+            if step not in released and step - 1 in released:
+                adapter.set_payload_attachment(held, 0)
             adapter.set_inputs(push)
             adapter.step()
             out = adapter.outputs()
             reactions.append([list(joint.reaction.force) for joint in out.joints])
             forces.append([list(item.force) for item in out.payloads])
-            carriers.append([int(item.carrier) for item in out.payloads])
+            carriers.append([CARRIER.get(int(item.carrier), int(item.carrier)) for item in out.payloads])
     rows = len(reactions)
     series = {
         "physics/joints/reaction_force": Series(np.asarray(reactions)),
@@ -163,9 +182,10 @@ def lifted(
     )
     build = SimpleNamespace(physics=model, design=SimpleNamespace(components=[tool]))
     view = SimpleNamespace(kinematics=Kinematics.of(loaded))
-    payload = payload_loads(build, view, series, rows)  # type: ignore[arg-type]
+    times = (np.arange(rows, dtype=np.float64) + 1.0) * STEP
+    payload = payload_loads(build, view, series, times)  # type: ignore[arg-type]
     found = inputs([], rows, gravity=gravity, tools=tool_loads(build, payload), payload_carriers=tuple(payload))
-    return replace(found, times=(np.arange(rows, dtype=np.float64) + 1.0) * STEP)
+    return replace(found, times=times)
 
 
 def judged(given: RunInputs) -> CheckRow:
@@ -222,6 +242,37 @@ def test_without_gravity_the_standard_one_is_used_and_the_row_says_so() -> None:
     assert "gravity" not in dict(judged(lifted("fixed", 2.0, [(3.0, 0.01)])).labels)
 
 
+@pytest.mark.req("INT-039")
+def test_the_settle_time_starts_again_when_a_payload_is_picked_up_again() -> None:
+    # 4.9 kg on a 5 kg tool at rest, let go for two steps (20, 21) and held again from step 22 on, one step a tick.
+    # The payload fell and the carriage, freed of it, rose, so they part at v = 2 h (g + m g / M) = 0.05 m/s. The
+    # weld, critically damped at w, stops that with about 2 m w v = 3 kN, 300 kg: the three samples after the start of
+    # the second hold are over the capacity and are not counted, as the first three of the run are not. The samples
+    # after them are back within the 2 % that is left.
+    run = lifted("weld", 4.9, [(0.0, 0.06)], released=(20, 21), substeps=1)
+    (tool,) = run.tools
+    assert tool.payload is not None
+    assert np.flatnonzero(tool.payload.settling).tolist() == [0, 1, 2, 22, 23, 24]
+    assert np.flatnonzero(~tool.payload.held).tolist() == [20, 21]
+    pulls = np.linalg.norm(tool.payload.force, axis=1) / G
+    row = judged(run)
+    print(f"start {pulls[:4]!r} kg, second hold {pulls[20:28]!r} kg, row {row.value!r} kg at {row.time} s")
+    assert min(pulls[22:25]) > 5.0
+    assert pulls[22] > 100.0
+    assert row.flags == ()
+    assert "weld" in dict(row.labels)
+
+
+@pytest.mark.req("INT-039")
+def test_a_welded_load_above_the_capacity_after_the_settle_time_is_flagged() -> None:
+    # 4.5 kg at rest, then lifted at 3 m/s^2 from 20 ms on: 5.88 kg.
+    row = judged(lifted("weld", 4.5, [(0.0, 0.02), (3.0, 0.02)]))
+    print(f"{row.value!r} kg at {row.time} s")
+    assert row.flags == (FLAG,)
+    assert row.time > 0.02
+    assert row.value >= 4.5 * (G + 3.0) / G * (1.0 - INT_039)
+
+
 # ===== Through a user's case ================================================
 
 ALLOWANCE = 0.15
@@ -230,7 +281,7 @@ STRUCTURAL = """structural:
   accuracy_target: 1 cm
   deflection_target: static
 """
-RATING = "schema_version: 1\nchecks:\n  - {check: rating, severity: %s}\n"
+RATING = "schema_version: 1\nchecks:\n  - {check: rating, severity: @severity@}\n"
 RELEASED = "faults:\n  - {kind: payload_change, start: 0.05 s, target: arm, mass: 0 kg}\n"
 LINE_PART = "rope_3mm_steel_generic"
 LINE = f"""ropes:
@@ -254,14 +305,23 @@ class Rated:
     """One case at rest on the light arm of test_shipped_load_types.py, its integrity configuration the rating check."""
 
     def __init__(
-        self, folder: Path, extra: str, mass: float, end: float = 0.01, case: str = "", severity: str = "fail"
+        self,
+        folder: Path,
+        extra: str,
+        mass: float,
+        end: float = 0.01,
+        case: str = "",
+        severity: str = "fail",
+        substeps: int = 10,
+        config: str = RATING,
     ) -> None:
         home = folder / "designs" / "loaded_arm"
         home.mkdir(parents=True)
         (home / "design.yaml").write_text(DESIGN + extra, encoding="utf-8")
-        (home / "integrity.yaml").write_text(RATING % severity, encoding="utf-8")
+        (home / "integrity.yaml").write_text(config.replace("@severity@", severity), encoding="utf-8")
         path = folder / "L1.yaml"
         text = CASE.replace("@joints@", "").replace("@mass@", repr(mass)).replace("@end@", repr(end))
+        text = text.replace("substeps: 10", f"substeps: {substeps}")
         path.write_text(text + case, encoding="utf-8")
         designs = folder / "designs"
         services = Services(
@@ -276,13 +336,14 @@ class Rated:
             raise RuntimeError(f"the case did not run: {done.score.error}")
         self.status = str(done.score.status)
         self.notes = [note for note in done.score.notes if "INT-039" in note]
-        (self.check,) = [item for item in done.metadata.integrity.checks if item.check == "rating"]
+        self.checks = done.metadata.integrity.checks
         (written,) = (folder / "runs").glob("*.integrity.json")
         self.written = json.loads(written.read_text(encoding="utf-8"))
 
     @property
     def row(self) -> CheckRow:
-        check: CheckResult = self.check
+        check: CheckResult
+        (check,) = [item for item in self.checks if item.check == "rating"]
         (row,) = check.rows
         return row
 
@@ -333,6 +394,86 @@ def test_a_released_and_a_hanging_payload_load_the_tool_through_a_case(tmp_path:
     assert start <= run.row.time <= end
     if attachment == "weld":
         assert run.row.time <= 0.05 + 2.0 * STEP
+
+
+def ring(steps: int, h: float) -> float:
+    """How far a weld's force is off the weight, over the weight, `steps` engine steps after it takes hold of a payload
+    at rest: backward Euler on x'' = g - w^2 x - 2 w x' from x = 0 (ENG-035), force w^2 x + 2 w x'."""
+    w = 2.0 * math.pi * 1000.0
+    x = v = 0.0
+    for _ in range(steps):
+        v = (v + h * (1.0 - w * w * x)) / (1.0 + 2.0 * w * h + w * w * h * h)
+        x += h * v
+    return w * w * x + 2.0 * w * v - 1.0
+
+
+@pytest.mark.req("INT-039")
+@pytest.mark.parametrize("substeps", [1, 10])
+def test_a_released_payload_within_the_capacity_is_not_flagged_for_its_welds_start(
+    tmp_path: Path, substeps: int
+) -> None:
+    # 98 % of the capacity at rest, no evaluation start. The arm is fixed to the world, so the weld alone moves. The
+    # first counted sample is the highest left, at 4 ms; a recorded force is the one the engine's last step began
+    # with, so it is the ring after 4 x substeps - 1 steps: 4.1e-3 of the weight at one step a tick (the default), more
+    # than the tolerance and less than the 2 % left, and 7.8e-8 at ten. The samples before it reach 1.4 and 3.1 %.
+    mass = 0.98 * 5.0
+    run = Rated(tmp_path / "under", tooled("hook", "hook_5kg_generic"), mass, 0.08, RELEASED, substeps=substeps)
+    left = ring(4 * substeps - 1, STEP / substeps)
+    skipped = [ring(k * substeps - 1, STEP / substeps) for k in (1, 2, 3)]
+    print(f"{substeps} steps a tick: {run.row.value!r} kg, closed form {mass * (1.0 + left)!r} kg; skipped {skipped}")
+    assert run.row.value == pytest.approx(mass * (1.0 + left), rel=INT_039, abs=0.0)
+    assert run.row.time == pytest.approx(4.0 * STEP, rel=1e-12)
+    assert run.row.flags == ()
+    assert max(skipped) > left
+    assert dict(run.row.labels)["weld"] == "the first 3.98 ms of each hold not counted, a real peak in them not seen"
+    over = Rated(tmp_path / "over", tooled("hook", "hook_5kg_generic"), 5.1, 0.08, RELEASED, substeps=substeps)
+    assert over.row.flags == (FLAG,)
+
+
+@pytest.mark.req("INT-039", "TST-044")
+def test_a_tool_that_holds_its_payload_in_no_counted_sample_gives_a_note_and_no_row(tmp_path: Path) -> None:
+    # Let go at 3 ms, the weld has held it for three samples, all within its settle time. Let go at 50 ms and judged
+    # from 60 ms on, nothing hangs on the tool any more.
+    hook = tooled("hook", "hook_5kg_generic")
+    short = Rated(tmp_path / "short", hook, 2.0, 0.08, RELEASED.replace("0.05 s", "0.003 s"))
+    later = Rated(tmp_path / "later", hook, 2.0, 0.08, RELEASED + "integrity: {evaluate_from: 0.06 s}\n")
+    head = "rated load of 'tool' (INT-039): not judged, no sample is left in which it holds the payload"
+    assert short.notes == [f"{head} longer than the 3.98 ms in which its weld settles"]
+    assert later.notes == [head]
+    for run in (short, later):
+        assert [item.rows for item in run.checks if item.check == "rating"] == [()]
+
+
+@pytest.mark.req("INT-039", "ENG-034")
+def test_a_rope_whose_snatch_the_step_does_not_resolve_is_named_on_the_row_and_in_the_line(tmp_path: Path) -> None:
+    # omega_s h = sqrt(EA / (L m)) h of this rope with 2 kg is 0.913 at one engine step a tick, above the engine's 0.2,
+    # and 0.0913 at ten. The run says the first of them in its approximation lines, which the check reads.
+    extra = LINE + tooled("hook", "hook_5kg_generic", {"capacity": "1 kg"})
+    root = math.sqrt(value(LINE_PART, "axial_stiffness") / (value(LINE_PART, "rest_length") * 2.0))
+    clause = "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
+    for substeps, said in ((1, True), (10, False)):
+        assert (root * STEP / substeps > 0.2) == said
+        run = Rated(tmp_path / str(substeps), extra, 2.0, substeps=substeps)
+        (line,) = run.notes
+        assert ("snatch" in dict(run.row.labels)) == said
+        assert line.endswith(clause) == said
+
+
+@pytest.mark.req("INT-039")
+def test_a_design_that_does_not_list_the_check_never_reads_its_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreadable(*_: Any) -> Any:
+        raise IntegrityError("no capacity")
+
+    monkeypatch.setattr("mechsim.integrity.inputs.tool_loads", unreadable)
+    monkeypatch.setattr("mechsim.integrity.inputs.payload_loads", unreadable)
+    hook = tooled("hook", "hook_5kg_generic")
+    other = Rated(tmp_path / "other", hook, 2.0, config="schema_version: 1\nchecks:\n  - {check: buckling}\n")
+    assert other.status == "pass"
+    assert other.notes == []
+    with pytest.raises(RuntimeError, match="no capacity"):
+        Rated(tmp_path / "listed", hook, 2.0)
 
 
 @pytest.mark.req("INT-039", "INT-019", "TST-043")

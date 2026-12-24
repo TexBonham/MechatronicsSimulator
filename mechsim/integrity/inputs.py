@@ -11,9 +11,11 @@ import numpy as np
 
 from mechsim.design.schema import open_name
 from mechsim.integrity.plugin import (
+    WELD_SETTLE,
     BearingPart,
     BearingSet,
     BodyPoses,
+    BoolArray,
     CarriedLoad,
     FloatArray,
     IntegrityError,
@@ -21,6 +23,7 @@ from mechsim.integrity.plugin import (
     MaterialView,
     MemberInputs,
     NodeChain,
+    PayloadLoad,
     RopeLoads,
     RunInputs,
     SectionProperties,
@@ -360,11 +363,13 @@ def run_inputs(
     materials: Mapping[str, MaterialView],
     design_load_carried: bool = False,
     registry: Registry | None = None,
+    tools: bool = True,
 ) -> RunInputs:
     """`build` is the builder's `BuildResult`; `recording` the run's `RecordView` (a `RecordingView` carries the raw
     recording the end-loads come from). The load factor is the design's rule 1 + allowance (INT-019), or 1 when the
     case states that the run carries the design load (`design_load_carried`, TST-043, ruling 52). `registry` is the
-    run's catalog, default the shipped one."""
+    run's catalog, default the shipped one. `tools` False leaves the end effectors and the case payload unread, for a
+    run whose configuration lists no check that reads them (INT-039)."""
     times = np.asarray(recording.times(), dtype=np.float64)
     rows = times.shape[0]
     raw = getattr(recording, "recording", None)
@@ -414,7 +419,11 @@ def run_inputs(
             )
         )
     joints = _joints(build, series, holder, rows)
-    payload = payload_loads(build, recording, series, rows)
+    payload: dict[str, PayloadLoad] = {}
+    effectors: tuple[ToolLoad, ...] = ()
+    if tools:
+        payload = payload_loads(build, recording, series, times)
+        effectors = tool_loads(build, payload, registry)
     design = build.design
     load_factor = 1.0
     minimum: float | None = None
@@ -445,7 +454,7 @@ def run_inputs(
         bodies=_bodies(series, rows, model, chains, names),
         gravity=magnitude(design.environment.gravity),
         bearings=bearing_sets(build, series, rows, names, registry),
-        tools=tool_loads(build, payload, registry),
+        tools=effectors,
         payload_carriers=tuple(payload),
     )
 
@@ -561,15 +570,17 @@ def _joints(build: Any, series: Mapping[str, Any], holder: Mapping[str, str], ro
 
 
 # ===== Tools and the case payload ===========================================
-def payload_loads(build: Any, recording: RecordView, series: Mapping[str, Any], rows: int) -> dict[str, FloatArray]:
-    """Per design body carrying the case payload, the force (rows, 3) N its attachment carries, world-aligned (INT-039).
+def payload_loads(
+    build: Any, recording: RecordView, series: Mapping[str, Any], times: FloatArray
+) -> dict[str, PayloadLoad]:
+    """Per design body carrying the case payload, what its attachment to it carries (INT-039).
 
     The run's own bodies are those its kinematics name and the build's model does not (BLD-036): the payload and, on a
     rope, the shackle at the rope's top. One held by a fixed joint gives that joint's recorded reaction: a payload
     fixed to its carrier, or the shackle, whose joint carries the end fitting, the rope and the payload. A welded one
     (a payload the run releases) gives the weld's recorded force while the body is its carrier, 0 once released. Two on
-    one body add as vectors."""
-    out: dict[str, FloatArray] = {}
+    one body add as vectors, and are settling while one of them is. A payload that neither holds is an error."""
+    out: dict[str, PayloadLoad] = {}
     model = getattr(build, "physics", None)
     kinematics = getattr(recording, "kinematics", None)
     if model is None or kinematics is None:
@@ -578,45 +589,90 @@ def payload_loads(build: Any, recording: RecordView, series: Mapping[str, Any], 
     added = [name for name in kinematics.bodies if name not in known]
     if len(added) == 0:
         return out
+    rows = len(times)
 
-    def add(carrier: str, force: FloatArray) -> None:
-        out[carrier] = out.get(carrier, np.zeros((rows, 3))) + force
+    def add(carrier: str, load: PayloadLoad) -> None:
+        if carrier in out:
+            other = out[carrier]
+            load = PayloadLoad(
+                other.force + load.force,
+                other.held | load.held,
+                other.settling | load.settling,
+                other.snatch or load.snatch,
+            )
+        out[carrier] = load
 
+    free: list[str] = []
     for index, joint in enumerate(kinematics.joints):
-        if kinematics.bodies[joint.child] not in added or joint.kind != "fixed" or joint.parent is None:
+        name = str(kinematics.bodies[joint.child])
+        if name not in added:
             continue
-        reactions = _reactions(series, rows)
+        if joint.kind != "fixed" or joint.parent is None:
+            free.append(name)
+            continue
+        if REACTION_FORCE not in series:
+            raise IntegrityError("the recording has no joint reactions for the case payload (INT-039)")
+        reactions = np.asarray(series[REACTION_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
         if reactions.shape[1] != len(kinematics.joints):
             raise IntegrityError(
                 f"the recording has {reactions.shape[1]} joint reactions per sample, its model "
                 f"{len(kinematics.joints)} joints: the case payload's load cannot be read (INT-039)"
             )
-        add(str(kinematics.bodies[joint.parent]), reactions[:, index, :])
-    if PAYLOAD_FORCE not in series or PAYLOAD_CARRIER not in series:
+        always = np.ones(rows, dtype=np.bool_)
+        snatch = _snatch_unresolved(build, recording, name)
+        add(
+            str(kinematics.bodies[joint.parent]),
+            PayloadLoad(reactions[:, index, :], always, np.zeros(rows, dtype=np.bool_), snatch),
+        )
+    welds = [name for name in free if f"{name}_shackle" not in added]
+    if len(welds) == 0:
         return out
-    welded = tuple(str(name) for name in series[PAYLOAD_FORCE].names)
-    forces = np.asarray(series[PAYLOAD_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
-    carriers = np.asarray(series[PAYLOAD_CARRIER].values).reshape(rows, -1)
-    for column, name in enumerate(welded):
-        if name not in added:
-            continue
-        for carrier in sorted({int(value) for value in carriers[:, column]}):
+    welded: tuple[str, ...] = ()
+    if PAYLOAD_FORCE in series and PAYLOAD_CARRIER in series:
+        welded = tuple(str(name) for name in series[PAYLOAD_FORCE].names)
+    for name in welds:
+        if name not in welded:
+            raise IntegrityError(
+                f"the recording has no weld force and carrier for the case payload {name!r}: its load cannot be read "
+                "(INT-039)"
+            )
+        column = welded.index(name)
+        force = np.asarray(series[PAYLOAD_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)[:, column, :]
+        carriers = np.asarray(series[PAYLOAD_CARRIER].values).reshape(rows, -1)[:, column]
+        for carrier in sorted({int(value) for value in carriers}):
             if carrier >= 0:
-                held = carriers[:, column : column + 1] == carrier
-                add(str(kinematics.bodies[carrier]), np.where(held, forces[:, column, :], 0.0))
+                held = carriers == carrier
+                kept = np.where(held[:, np.newaxis], force, 0.0)
+                add(str(kinematics.bodies[carrier]), PayloadLoad(kept, held, _settling(held, times)))
     return out
 
 
-def _reactions(series: Mapping[str, Any], rows: int) -> FloatArray:
-    if REACTION_FORCE not in series:
-        raise IntegrityError("the recording has no joint reactions for the case payload (INT-039)")
-    return np.asarray(series[REACTION_FORCE].values, dtype=np.float64).reshape(rows, -1, 3)
+def _settling(held: BoolArray, times: FloatArray) -> BoolArray:
+    """The samples within `WELD_SETTLE` of the start of a weld's hold. A hold starts at the sample before its first
+    one, where the step that first carried the payload began; the first at the run's start, t = 0."""
+    out = np.zeros(len(held), dtype=np.bool_)
+    start = 0.0
+    for row, holds in enumerate(held):
+        if row > 0 and holds and not held[row - 1]:
+            start = float(times[row - 1])
+        out[row] = holds and float(times[row]) - start < WELD_SETTLE
+    return out
 
 
-def tool_loads(build: Any, payload: Mapping[str, FloatArray], registry: Registry | None = None) -> tuple[ToolLoad, ...]:
+def _snatch_unresolved(build: Any, recording: RecordView, shackle: str) -> bool:
+    """Whether the run's report says that the first snatch peak of the rope hanging from `shackle` reads low (the
+    native adapter's line, ADR 0016, ruling 22)."""
+    names = [str(rope.name) for rope in getattr(build, "payload_ropes", ()) if f"{rope.to_body}_shackle" == shackle]
+    lines = tuple(str(line) for line in getattr(recording, "approximations", ()))
+    return any(line.startswith(f"rope '{name}': snatch omega_s h = ") for name in names for line in lines)
+
+
+def tool_loads(
+    build: Any, payload: Mapping[str, PayloadLoad], registry: Registry | None = None
+) -> tuple[ToolLoad, ...]:
     """The design's end effectors (category `end_effector`, LIB-031), each on the body its `attach` mount is bound to
     (else the first mount bound to a body), with its capacity after the design's overrides and that body's payload
-    force."""
+    load."""
     out: list[ToolLoad] = []
     if registry is None:
         registry = default_registry()
@@ -638,10 +694,10 @@ def tool_loads(build: Any, payload: Mapping[str, FloatArray], registry: Registry
                 raise IntegrityError(f"end effector {item.name!r}: part {part.name!r} gives no capacity (INT-039)")
             capacity = value
         placeholder = "capacity" in part.placeholders and "capacity" not in item.overrides
-        force: FloatArray | None = None
+        load: PayloadLoad | None = None
         if body is not None:
-            force = payload.get(body)
-        out.append(ToolLoad(str(item.name), str(item.part), body, capacity, placeholder, force))
+            load = payload.get(body)
+        out.append(ToolLoad(str(item.name), str(item.part), body, capacity, placeholder, load))
     return tuple(out)
 
 

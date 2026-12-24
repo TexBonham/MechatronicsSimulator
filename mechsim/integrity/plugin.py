@@ -27,6 +27,7 @@ from mechsim.schema_base import StrictModel
 from mechsim.units import UnitError, parse_quantity
 
 FloatArray = NDArray[np.float64]
+BoolArray = NDArray[np.bool_]
 
 QUANTITY_PATTERN = r"^\s*[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?(\s+\S.*)?$"
 
@@ -338,12 +339,39 @@ class BearingSet:
     coordinate: FloatArray
 
 
+# The weld that holds a payload the run can release: its frequency (ENG-035's default, `translate.WELD_FREQUENCY`) and
+# the time after a hold begins in which its force is its own start's and not the payload's, 25 / w (INT-039).
+WELD_FREQUENCY = 1000.0
+WELD_DECAYS = 25.0
+WELD_SETTLE = WELD_DECAYS / (2.0 * math.pi * WELD_FREQUENCY)
+
+
+@dataclass(frozen=True)
+class PayloadLoad:
+    """What the case payload's attachment to one body carries (INT-039): `force` (rows, 3) N, world-aligned, 0 while
+    nothing holds the payload there; `held` whether something does at each sample; `settling` whether a weld that does
+    is within `WELD_SETTLE` of the start of its hold; `snatch` whether the run reported that the first snatch peak of
+    the rope the payload hangs on is not resolved."""
+
+    force: FloatArray
+    held: BoolArray
+    settling: BoolArray
+    snatch: bool = False
+
+    @property
+    def counted(self) -> BoolArray:
+        result: BoolArray = self.held & ~self.settling
+        return result
+
+    def cut(self, rows: slice) -> PayloadLoad:
+        return PayloadLoad(self.force[rows], self.held[rows], self.settling[rows], self.snatch)
+
+
 @dataclass(frozen=True)
 class ToolLoad:
     """An end effector instance (LIB-031) and what the case payload puts on it (INT-039). `body` is the design body its
     mount is bound to (None: no mount is bound to one), `capacity` its rated mass (kg; None: the design holds the value
-    open), `placeholder` whether that is the catalog part's placeholder. `force` (rows, 3) N, world-aligned, is what
-    the payload's attachment to that body carries at each sample, 0 once released; None when the body carries no
+    open), `placeholder` whether that is the catalog part's placeholder. `payload` is None when the body carries no
     payload in the run."""
 
     name: str
@@ -351,7 +379,7 @@ class ToolLoad:
     body: str | None
     capacity: float | None
     placeholder: bool = False
-    force: FloatArray | None = None
+    payload: PayloadLoad | None = None
 
 
 Excitation = Callable[[str], tuple[FloatArray, FloatArray]]
@@ -438,10 +466,10 @@ class RunInputs:
         )
         tools: list[ToolLoad] = []
         for tool in self.tools:
-            force = tool.force
-            if force is not None:
-                force = cut(force)
-            tools.append(replace(tool, force=force))
+            payload = tool.payload
+            if payload is not None:
+                payload = payload.cut(rows)
+            tools.append(replace(tool, payload=payload))
         reader = self.series
 
         def series(reference: str) -> tuple[FloatArray, FloatArray]:
@@ -551,12 +579,14 @@ Severity = Literal["fail", "warn"]
 
 class IntegrityCheck(ABC):
     """An integrity check plugin (INT-001). A check with `takes_severity` has a `severity` in its configuration entry
-    (INT-039) and evaluates at the one `at` gives it."""
+    (INT-039) and evaluates at the one `at` gives it. `RunInputs.tools` and `payload_carriers` are read from the run
+    only when a listed check has `reads_tools`."""
 
     name: ClassVar[str]
     tiers: ClassVar[tuple[int, ...]] = (1,)
     parameters: ClassVar[type[StrictModel]] = NoParameters
     takes_severity: ClassVar[bool] = False
+    reads_tools: ClassVar[bool] = False
     severity: Severity = "fail"
 
     def at(self, severity: Severity) -> IntegrityCheck:
@@ -584,6 +614,7 @@ __all__ = [
     "MaterialView",
     "MemberInputs",
     "NoParameters",
+    "PayloadLoad",
     "RopeLoads",
     "RunInputs",
     "SectionProperties",

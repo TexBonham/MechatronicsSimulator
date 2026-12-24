@@ -5,6 +5,7 @@ Closed forms: tests/reference/test_rated_load.py."""
 from __future__ import annotations
 
 import math
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,21 +13,40 @@ from typing import Any
 import numpy as np
 import pytest
 
-from mechsim.integrity.checks.rating import FLAG, Rating
+from mechsim.integrity.checks.rating import FLAG, ROUND_OFF, Rating
 from mechsim.integrity.config import load_config, parse_config
 from mechsim.integrity.inputs import payload_loads, tool_loads
-from mechsim.integrity.plugin import CheckRow, IntegrityError, NoParameters, RunInputs, ToolLoad
+from mechsim.integrity.plugin import (
+    WELD_DECAYS,
+    WELD_FREQUENCY,
+    WELD_SETTLE,
+    CheckRow,
+    IntegrityError,
+    NoParameters,
+    PayloadLoad,
+    RunInputs,
+    ToolLoad,
+)
+from mechsim.physics.native import translate
+from tests.reference.spec_tolerances import INT_039
 from tests.reference.test_integrity_checks import inputs
+from traceability import split_row
 
 ROOT = Path(__file__).resolve().parents[2]
 G = 10.0
 
 
+def held(force: Any) -> PayloadLoad:
+    """A payload held all run long by something that needs no time to settle."""
+    rows = len(force)
+    return PayloadLoad(force, np.ones(rows, dtype=np.bool_), np.zeros(rows, dtype=np.bool_))
+
+
 def tool(name: str = "tool", body: str | None = "hook", capacity: float | None = 5.0, *loads: float) -> ToolLoad:
-    force = None
+    payload = None
     if len(loads) > 0:
-        force = np.array([[0.0, load, 0.0] for load in loads])
-    return ToolLoad(name, "a_part", body, capacity, False, force)
+        payload = held(np.array([[0.0, load, 0.0] for load in loads]))
+    return ToolLoad(name, "a_part", body, capacity, False, payload)
 
 
 def run(*tools: ToolLoad, carriers: tuple[str, ...] = ("hook",), rows: int = 3, **extra: Any) -> RunInputs:
@@ -45,7 +65,7 @@ def judge(given: RunInputs) -> tuple[tuple[CheckRow, ...], tuple[str, ...]]:
 def test_the_row_holds_the_first_peak_of_the_forces_size_times_the_load_factor() -> None:
     # Force (3, 4, 0) has size 5 and is the peak, twice; first at 1 ms. 5 N x 1.2 / 10 m/s^2 = 0.6 kg on 0.5 kg.
     force = np.array([[1.0, 0.0, 0.0], [3.0, 4.0, 0.0], [-3.0, 0.0, -4.0], [0.0, 0.0, 0.0]])
-    rows, notes = judge(run(ToolLoad("tool", "a_part", "hook", 0.5, True, force), rows=4, load_factor=1.2))
+    rows, notes = judge(run(ToolLoad("tool", "a_part", "hook", 0.5, True, held(force)), rows=4, load_factor=1.2))
     (row,) = rows
     assert (row.subject, row.quantity, row.time, row.tier, row.limit) == ("tool", "rated_load", 1e-3, 1, 0.5)
     assert row.value == pytest.approx(0.6, rel=1e-15)
@@ -65,7 +85,7 @@ def test_the_row_holds_the_first_peak_of_the_forces_size_times_the_load_factor()
 
 
 @pytest.mark.req("INT-039")
-def test_a_payload_let_go_all_run_long_reads_zero_with_no_end_to_the_margin() -> None:
+def test_a_payload_in_free_fall_all_run_long_reads_zero_with_no_end_to_the_margin() -> None:
     ((row,), notes) = judge(run(tool("tool", "hook", 5.0, 0.0, 0.0, 0.0)))
     assert (row.value, row.flags, notes) == (0.0, (), ())
     assert row.margin is not None
@@ -112,6 +132,58 @@ def test_a_force_that_is_no_number_is_an_error_and_so_is_an_unknown_tier() -> No
 def test_the_samples_before_the_evaluation_start_do_not_count() -> None:
     ((row,), _) = judge(run(tool("tool", "hook", 5.0, 90.0, 20.0, 30.0)).windowed(1e-3))
     assert (row.value, row.time) == (3.0, 2e-3)
+
+
+@pytest.mark.req("INT-039")
+def test_a_load_is_over_the_capacity_only_past_the_rows_tolerance() -> None:
+    # The flag's margin is the round-off the Tolerance cell allows. With |g| and the factor 1 the value is the force
+    # itself (the root of a square is exact), so the last number within the margin and the next one tell them apart.
+    assert ROUND_OFF == INT_039
+    edge = 5.0 * (1.0 + INT_039)
+    for load, flags in ((edge, ()), (math.nextafter(edge, math.inf), (FLAG,))):
+        given = inputs([], 1, gravity=1.0, tools=(tool("tool", "hook", 5.0, load),), payload_carriers=("hook",))
+        ((row,), _) = judge(given)
+        assert (row.value, row.flags) == (load, flags)
+
+
+@pytest.mark.req("INT-039")
+def test_the_welds_settle_time_is_the_rows() -> None:
+    text = (ROOT / "docs" / "spec" / "int.md").read_text(encoding="utf-8").splitlines()
+    (row,) = [line for line in text if line.startswith("| INT-039 |")]
+    cell = split_row(row)[-1]
+    assert [float(number) for number in re.findall(r"within (\d+) / w of", cell)] == [WELD_DECAYS]
+    assert [float(number) for number in re.findall(r"w = 2 pi (\d+) 1/s", cell)] == [WELD_FREQUENCY]
+    assert WELD_FREQUENCY == translate.WELD_FREQUENCY
+    assert pytest.approx(WELD_DECAYS / (2.0 * math.pi * WELD_FREQUENCY), rel=1e-15) == WELD_SETTLE
+
+
+@pytest.mark.req("INT-039")
+def test_without_a_sample_to_judge_there_is_a_note_and_no_row() -> None:
+    head = "rated load of 'tool' (INT-039): not judged, no sample is left in which it holds the payload"
+    given = run(tool("tool", "hook", 5.0, 90.0, 90.0, 90.0))
+    assert judge(given.until(-1.0)) == ((), (head,))
+    empty = inputs([], 0, gravity=G, tools=(tool("tool", "hook", 5.0, 90.0),), payload_carriers=("hook",))
+    assert judge(empty.until(-1.0)) == ((), (head,))
+    always, never = np.ones(3, dtype=np.bool_), np.zeros(3, dtype=np.bool_)
+    force = np.full((3, 3), 90.0)
+    for load, note in (
+        (PayloadLoad(force, always, always), f"{head} longer than the 3.98 ms in which its weld settles"),
+        (PayloadLoad(force, never, never), head),
+    ):
+        assert judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load))) == ((), (note,))
+
+
+@pytest.mark.req("INT-039")
+def test_a_welds_settling_samples_do_not_count_and_the_row_says_so() -> None:
+    force = np.array([[0.0, 90.0, 0.0], [0.0, 20.0, 0.0], [0.0, 30.0, 0.0]])
+    settling = np.array([True, False, False])
+    load = PayloadLoad(force, np.ones(3, dtype=np.bool_), settling)
+    ((row,), notes) = judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load)))
+    assert (row.value, row.time, row.flags, notes) == (3.0, 2e-3, (), ())
+    said = "the first 3.98 ms of each hold not counted, a real peak in them not seen"
+    assert dict(row.labels)["weld"] == said
+    ((later,), _) = judge(run(ToolLoad("tool", "a_part", "hook", 5.0, False, load)).windowed(1e-3))
+    assert "weld" not in dict(later.labels)
 
 
 # ===== Severity =============================================================
@@ -182,10 +254,73 @@ def test_the_payloads_force_is_its_carriers_and_two_on_one_body_add_as_vectors()
         "physics/payloads/force": stored(force, "hook", "welded"),
         "physics/payloads/carrier": stored([[0, 1], [0, 0], [0, -1]], "hook", "welded"),
     }
-    found = payload_loads(BUILD, view, series, 3)
+    found = payload_loads(BUILD, view, series, np.array([0.01, 0.02, 0.03]))
     assert set(found) == {"base", "hook"}
-    np.testing.assert_array_equal(found["hook"], [[3.0, 4.0, 0.0], [0.0, 4.0, 0.0], [0.0, 4.0, 0.0]])
-    np.testing.assert_array_equal(found["base"], [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    np.testing.assert_array_equal(found["hook"].force, [[3.0, 4.0, 0.0], [0.0, 4.0, 0.0], [0.0, 4.0, 0.0]])
+    np.testing.assert_array_equal(found["base"].force, [[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+    assert found["hook"].held.tolist() == [True, True, True]
+    assert found["base"].held.tolist() == [False, True, False]
+
+
+@pytest.mark.req("INT-039")
+def test_a_weld_settles_anew_after_each_start_of_its_hold() -> None:
+    # Held from the run's start, let go at 6 ms, held again from 8 ms on: the second hold starts at the sample before
+    # it, 7 ms. A sample is left out while it is less than 3.98 ms from the start.
+    view = recorded(
+        ["base", "hook", "payload"], [joint("fixed", None, 0), joint("fixed", 0, 1), joint("free", None, 2)]
+    )
+    times = np.arange(1, 14) * 1e-3
+    carriers = np.array([[1]] * 5 + [[-1]] * 2 + [[1]] * 6)
+    series = {
+        "physics/payloads/force": stored(np.ones((13, 1, 3)), "payload"),
+        "physics/payloads/carrier": stored(carriers, "payload"),
+    }
+    (load,) = payload_loads(BUILD, view, series, times).values()
+    assert np.flatnonzero(load.settling).tolist() == [0, 1, 2, 7, 8, 9]
+    assert np.flatnonzero(load.counted).tolist() == [3, 4, 10, 11, 12]
+    np.testing.assert_array_equal(load.force[5:7], np.zeros((2, 3)))
+
+
+@pytest.mark.req("INT-039")
+def test_a_released_payloads_missing_weld_series_is_an_error_not_a_run_without_a_payload() -> None:
+    view = recorded(
+        ["base", "hook", "payload"], [joint("fixed", None, 0), joint("fixed", 0, 1), joint("free", None, 2)]
+    )
+    force = stored(np.ones((1, 1, 3)), "payload")
+    carrier = stored([[1]], "payload")
+    other = stored(np.ones((1, 1, 3)), "hook")
+    for series in (
+        {},
+        {"physics/payloads/force": force},
+        {"physics/payloads/carrier": carrier},
+        {"physics/payloads/force": other, "physics/payloads/carrier": stored([[0]], "hook")},
+    ):
+        with pytest.raises(IntegrityError, match="no weld force and carrier for the case payload 'payload'"):
+            payload_loads(BUILD, view, series, np.array([1e-3]))
+    let_go = {"physics/payloads/force": force, "physics/payloads/carrier": stored([[-1]], "payload")}
+    assert payload_loads(BUILD, view, let_go, np.array([1e-3])) == {}
+
+
+@pytest.mark.req("INT-039")
+def test_only_the_payloads_own_rope_brings_its_unresolved_snatch() -> None:
+    view = recorded(
+        ["base", "hook", "payload_shackle", "payload"],
+        [joint("fixed", None, 0), joint("fixed", 0, 1), joint("fixed", 1, 2), joint("free", None, 3)],
+    )
+    series = {"physics/joints/reaction_force": stored(np.ones((1, 4, 3)))}
+    ropes = [SimpleNamespace(name="line", to_body="payload"), SimpleNamespace(name="stay", to_body="ballast")]
+    build = SimpleNamespace(physics=BUILD.physics, payload_ropes=ropes)
+    low = "snatch omega_s h = 0.913 above 0.2: the first snatch peak reads about 15 percent low (ruling 22)"
+    for lines, snatch in (
+        ((f"rope 'line': {low}",), True),
+        ((f"rope 'stay': {low}",), False),
+        ((f"rope 'line_2': {low}",), False),
+        (("rope 'line': lumped chain of 8 segments",), False),
+        ((), False),
+    ):
+        view.approximations = lines
+        (load,) = payload_loads(build, view, series, np.array([1e-3])).values()
+        assert load.snatch == snatch, lines
 
 
 @pytest.mark.req("INT-039")
@@ -193,12 +328,12 @@ def test_a_recording_that_cannot_show_the_payloads_force_is_an_error_and_one_wit
     joints = [joint("fixed", None, 0), joint("fixed", 0, 1), joint("fixed", 1, 2)]
     held = recorded(["base", "hook", "payload"], joints)
     with pytest.raises(IntegrityError, match="no joint reactions"):
-        payload_loads(BUILD, held, {}, 1)
+        payload_loads(BUILD, held, {}, np.array([1e-3]))
     with pytest.raises(IntegrityError, match="2 joint reactions per sample, its model 3 joints"):
-        payload_loads(BUILD, held, {"physics/joints/reaction_force": stored(np.zeros((1, 2, 3)))}, 1)
-    assert payload_loads(BUILD, recorded(["base", "hook"], joints[:2]), {}, 1) == {}
-    assert payload_loads(SimpleNamespace(physics=None), held, {}, 1) == {}
-    assert payload_loads(BUILD, SimpleNamespace(), {}, 1) == {}
+        payload_loads(BUILD, held, {"physics/joints/reaction_force": stored(np.zeros((1, 2, 3)))}, np.array([1e-3]))
+    assert payload_loads(BUILD, recorded(["base", "hook"], joints[:2]), {}, np.array([1e-3])) == {}
+    assert payload_loads(SimpleNamespace(physics=None), held, {}, np.array([1e-3])) == {}
+    assert payload_loads(BUILD, SimpleNamespace(), {}, np.array([1e-3])) == {}
 
 
 def bound(*mounts: tuple[str, str | None]) -> list[Any]:
@@ -219,7 +354,7 @@ def placed(mechanical: list[Any], overrides: dict[str, str] | None = None, part:
 
 @pytest.mark.req("INT-039", "LIB-031")
 def test_a_tool_is_on_the_body_of_its_attach_mount_with_its_capacity_after_overrides() -> None:
-    force = np.ones((1, 3))
+    force = held(np.ones((1, 3)))
     (found,) = tool_loads(placed(bound(("rope", "base"), ("attach", "hook"))), {"hook": force})
     assert (found.name, found.part, found.body, found.capacity, found.placeholder) == (
         "tool",
@@ -228,9 +363,9 @@ def test_a_tool_is_on_the_body_of_its_attach_mount_with_its_capacity_after_overr
         5.0,
         True,
     )
-    assert found.force is force
+    assert found.payload is force
     (other,) = tool_loads(placed(bound(("attach", None), ("rope", "base")), {"capacity": "2 kg"}), {"hook": force})
-    assert (other.body, other.capacity, other.placeholder, other.force) == ("base", 2.0, False, None)
+    assert (other.body, other.capacity, other.placeholder, other.payload) == ("base", 2.0, False, None)
     assert tool_loads(placed(bound(("attach", None))), {})[0].body is None
     (open_one,) = tool_loads(placed(bound(("attach", "hook")), {"capacity": "${hook_capacity}"}), {})
     assert (open_one.capacity, open_one.placeholder) == (None, False)

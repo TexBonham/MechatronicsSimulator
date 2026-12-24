@@ -657,8 +657,8 @@ def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
     """The report line of a motor that left the range in which the stepper model reproduces its part's published curve
     (SCO-033, LIB-022): driven coarser than 16 microsteps, or its shaft's peak recorded speed at or above 99 % of the
     curve's last speed. None within the range. A motor without a step and direction driver has no microsteps to
-    judge, and a run that broke off before its first sample no speed; one whose shaft speed the run did not record
-    gets a line saying so."""
+    judge, and a run that broke off before its first sample no speed; one whose shaft speed the run did not record,
+    or recorded no finite value of, gets a line saying so."""
     left: list[str] = []
     unread = False
     if stepper.driver is not None and stepper.microsteps < COARSEST_MICROSTEPS:
@@ -674,15 +674,20 @@ def range_line(stepper: StepperDrive, recording: RecordView) -> str | None:
         except KeyError:
             unread = True
         else:
-            sizes = [abs(value) for value in speed.values]
-            if max(sizes) >= limit:
-                left.append(
-                    f"its shaft reached {max(sizes):.6g} rad/s at {speed.times[sizes.index(max(sizes))]:.6g} s, at or "
-                    f"above {limit:.6g} rad/s, {LAST_SPEED_SHARE * 100.0:g} % of its torque-speed curve's last speed, "
-                    f"{last:.6g} rad/s, where the model loses the motor at any load"
-                )
+            sizes = [(abs(value), time) for time, value in zip(speed.times, speed.values, strict=True)]
+            finite = [item for item in sizes if math.isfinite(item[0])]
+            if len(finite) == 0:
+                unread = True
+            else:
+                top, when = max(finite, key=lambda item: item[0])
+                if top >= limit:
+                    left.append(
+                        f"its shaft reached {top:.6g} rad/s at {when:.6g} s, at or above {limit:.6g} rad/s, "
+                        f"{LAST_SPEED_SHARE * 100.0:g} % of its torque-speed curve's last speed, {last:.6g} rad/s, "
+                        "above which the model gives the motor no torque: one that is driven is lost there at any load"
+                    )
     label = f"motor '{stepper.motor}' (part {stepper.part})"
-    missing = "its shaft speed is not recorded, so it is not checked against its torque-speed curve's last speed"
+    missing = "the run recorded no shaft speed of it to check against its torque-speed curve's last speed"
     if len(left) == 0:
         if unread:
             return f"{label}: {missing} (SCO-033)"

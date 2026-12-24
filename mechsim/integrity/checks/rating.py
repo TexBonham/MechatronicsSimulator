@@ -8,6 +8,9 @@ lifted off. The tool's own weight is not in it.
 
 A capacity rates a mass hanging at rest, so the load is stated as the mass that would pull as hard at rest: peak
 force x load factor / |g|, |g| the design's own. A design without gravity uses standard gravity, and its row says so.
+
+Samples: those in which something holds the payload to the tool's body, but for a weld's first `WELD_SETTLE` of each
+hold, where it rings from its own start. A real peak in that time is not seen, and the row says so.
 """
 
 from __future__ import annotations
@@ -18,10 +21,12 @@ import numpy as np
 
 from mechsim.integrity.beam import peak
 from mechsim.integrity.plugin import (
+    WELD_SETTLE,
     CheckResult,
     CheckRow,
     IntegrityCheck,
     IntegrityError,
+    PayloadLoad,
     RunInputs,
     Spread,
     ToolLoad,
@@ -33,11 +38,13 @@ STANDARD_GRAVITY = 9.80665
 # A payload of exactly the capacity, at rest, is within it: its recorded force is m |g| to the round-off of a weld
 # (INT-039's tolerance), so only more than that above the capacity is over it.
 ROUND_OFF = 1e-8
+_SETTLE = f"{WELD_SETTLE * 1e3:.3g} ms"
 
 
 class Rating(IntegrityCheck):
     name = "rating"
     takes_severity = True
+    reads_tools = True
 
     def evaluate(self, inputs: RunInputs, parameters: StrictModel, tier: int) -> CheckResult:
         self.check_tier(tier)
@@ -53,8 +60,10 @@ class Rating(IntegrityCheck):
                 notes.append(f"rated load of {tool.name!r} (INT-039): not judged, no mount of it is bound to a body")
             elif tool.capacity is None:
                 notes.append(f"rated load of {tool.name!r} (INT-039): not judged, the design holds its capacity open")
-            elif tool.force is not None:
-                row = self._row(tool, tool.capacity, inputs)
+            elif tool.payload is not None and not np.any(tool.payload.counted):
+                notes.append(self._unjudged(tool, tool.payload))
+            elif tool.payload is not None:
+                row = self._row(tool, tool.payload, tool.capacity, inputs)
                 rows.append(row)
                 if FLAG in row.flags:
                     notes.append(self._line(tool, row))
@@ -66,11 +75,17 @@ class Rating(IntegrityCheck):
                 )
         return CheckResult(self.name, tier, tuple(rows), notes=tuple(notes))
 
-    def _row(self, tool: ToolLoad, capacity: float, inputs: RunInputs) -> CheckRow:
-        force = np.asarray(tool.force, dtype=np.float64)
-        if not np.all(np.isfinite(force)):
+    def _unjudged(self, tool: ToolLoad, payload: PayloadLoad) -> str:
+        reason = "no sample is left in which it holds the payload"
+        if np.any(payload.settling):
+            reason = f"{reason} longer than the {_SETTLE} in which its weld settles"
+        return f"rated load of {tool.name!r} (INT-039): not judged, {reason}"
+
+    def _row(self, tool: ToolLoad, payload: PayloadLoad, capacity: float, inputs: RunInputs) -> CheckRow:
+        if not np.all(np.isfinite(payload.force)):
             raise IntegrityError(f"end effector {tool.name!r}: non-finite payload force (INT-039)")
-        pull, time = peak(np.linalg.norm(force, axis=1), inputs.times)
+        counted = payload.counted
+        pull, time = peak(np.linalg.norm(payload.force[counted], axis=1), inputs.times[counted])
         gravity = inputs.gravity
         labels = [("part", tool.part), ("severity", self.severity)]
         if tool.placeholder:
@@ -78,6 +93,12 @@ class Rating(IntegrityCheck):
         if gravity == 0.0:
             gravity = STANDARD_GRAVITY
             labels.append(("gravity", f"standard, {STANDARD_GRAVITY} m/s^2: the design states none"))
+        if np.any(payload.settling):
+            labels.append(("weld", f"the first {_SETTLE} of each hold not counted, a real peak in them not seen"))
+        if payload.snatch:
+            labels.append(
+                ("snatch", "the first peak of a snatch of the payload's rope reads about 15 % low at this step")
+            )
         value = pull * inputs.load_factor / gravity
         ratio = math.inf
         if value > 0.0:
@@ -97,10 +118,15 @@ class Rating(IntegrityCheck):
         gravity = ""
         if "gravity" in dict(row.labels):
             gravity = ", standard gravity: the design states none"
+        snatch = ""
+        if "snatch" in dict(row.labels):
+            snatch = (
+                "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
+            )
         return (
             f"rated load of {tool.name!r} (INT-039): FLAGGED ({self.severity}): at {row.time:.6g} s the payload pulls "
             f"as hard as {row.value:.5g} kg at rest ({detail['peak_force']:.5g} N, load factor "
-            f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source})"
+            f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}"
         )
 
 

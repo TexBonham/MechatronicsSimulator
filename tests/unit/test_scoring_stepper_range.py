@@ -87,7 +87,9 @@ def test_a_shaft_at_99_percent_of_the_last_speed_or_above_is_named_with_its_peak
     fast = notes([FINE], run_at(0.0, sign * 79.6, 10.0, sign * 79.6))
     assert fast == (
         f"{HEAD}its shaft reached 79.6 rad/s at 0.5 s, at or above 79.2 rad/s, 99 % of its torque-speed curve's last "
-        f"speed, 80 rad/s, where the model loses the motor at any load. {MEANS}",
+        "speed, 80 rad/s, above which the model gives the motor no torque: one that is driven is lost there at any "
+        "load. "
+        f"{MEANS}",
     )
     assert notes([FINE], run_at(0.0, sign * 78.4)) == ()
     limit = LAST_SPEED_SHARE * LAST
@@ -115,9 +117,22 @@ def test_what_the_run_does_not_have_is_not_judged_and_an_unread_speed_is_said() 
     assert range_line(FINE, _NoSamples()) is None
     assert range_line(replace(FINE, microsteps=8), _NoSamples()) == f"{HEAD}{coarse(8)}. {MEANS}"
     bare = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
-    unread = "its shaft speed is not recorded, so it is not checked against its torque-speed curve's last speed"
+    unread = "the run recorded no shaft speed of it to check against its torque-speed curve's last speed"
     assert notes([FINE], bare) == (f"motor 'm' (part small_part): {unread} (SCO-033)",)
     assert notes([replace(FINE, microsteps=8)], bare) == (f"{HEAD}{coarse(8)}; {unread}. {MEANS}",)
+
+
+@pytest.mark.req("SCO-033")
+def test_a_sample_that_is_no_number_hides_no_peak() -> None:
+    nan, inf = math.nan, math.inf
+    peak = "its shaft reached 79.6 rad/s at "
+    for speeds, when in (((nan, 79.6, 10.0), "0.5"), ((79.6, 10.0, nan), "0"), ((10.0, nan, -79.6, inf), "1")):
+        (line,) = notes([FINE], run_at(*speeds))
+        assert f"{peak}{when} s" in line, speeds
+    assert notes([FINE], run_at(nan, 10.0)) == ()
+    for speeds in ((nan,), (nan, nan)):
+        (line,) = notes([FINE], run_at(*speeds))
+        assert "the run recorded no shaft speed of it to check" in line
 
 
 @pytest.mark.req("SCO-033")
