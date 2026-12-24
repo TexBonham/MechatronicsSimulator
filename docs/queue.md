@@ -40,8 +40,9 @@ holds the same tree as that main plus the briefs.
   goes, two tests that rest on gcc's words fail on Windows), U2 (`wip/11-u2`, a52e72f; 205K, 85 calls; `m8-u2-fix.md`: a self-locking belt is
   refused), R1 (`wip/11-r1`, 7ad834b; 250K, 79 calls; `m8-r1-fix.md`). Then landing 2 (`wip/11-land2`): the three together, four workflows.
 - The engine, found by R1's review: a joint's recorded reaction takes a rope's force at the step's start, so a rope that catches records a
-  push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; brief drafted
-  (`m8-e1.md`), outside the plan, WAITS FOR THE OWNER.
+  push for one tick (G7: 129.5 N where the payload pulls nothing; the true peak 72.6 N, 8.51 kg). Traced and tried; added
+  by the owner 2026-12-24 ("Add engine fix") as amendment 2 of the plan (brief E1, `m8-e1.md`, ropes only, 0.45M), beside C1 after
+  landing 2; the amendment's plan WAITS FOR THE OWNER'S GO-AHEAD.
 - For the gate: `validate` passes a wrong rope beside an open value that every run refuses (U2's review, N2).
 
 Two pieces the plan missed, without which the goal's "no shipped file edited" cannot hold; the owner 2026-12-23: "Add both

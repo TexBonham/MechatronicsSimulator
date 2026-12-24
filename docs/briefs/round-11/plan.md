@@ -135,3 +135,40 @@ Cost: 1.3M for the two at round 10's measured rates (the 1.1M first given was to
 6. A chip of the user's own, a user's Python plugin packaged beside the design, and saving firmware or catalog files through the
    browser are not in it.
 7. The new design fields and archive entries are contracts: they come to the owner at the gate.
+
+## Amendment 2: the recorded joint reaction carries the rope force the step applied (2026-12-24)
+
+Scope approved by the owner 2026-12-24 ("Add engine fix"); the plan below with its assumptions waits for the owner's go-ahead. Found by
+R1's stage review: G7 and G9 read 15.2 kg on the hook where the payload pulls 72.6 N (8.51 kg at the factor). Cause, derivation and
+measurements: `m8-e1.md`.
+
+| Brief | Agent, model | Owns | What it changes | Cap | Filtered command while iterating | Estimate all in |
+|---|---|---|---|---|---|---|
+| E1 the rope's force in recorded reactions | module-writer, Opus | `core/engine/src/multibody_provider.cpp` and its header, `rope.cpp`, `rope.hpp`, `core/engine/tests/`, `core/engine/CLAUDE.md`, `docs/spec/eng.md` | The force of a rope in a step's recorded joint reactions is the one the step applied, not the one at its start | 120 | `MECHSIM_JOBS=2 tools/locked_build.sh core debug -LE reference -R 'rope\|taut\|carried\|static'` | 0.45M |
+
+Wave 3, beside C1 after landing 2: no file in common, each in its own worktree. Then a Fable stage review with a balance oracle of its own, the
+Sonnet audit, four green workflows, and landing 3 with C1.
+
+Tried on the engine with a trial change (patch kept, not in any branch):
+
+| Case | Payload joint, largest: before, after | Criteria that change status | Bodies move by at most |
+|---|---|---|---|
+| G5 | 55.85 N, 55.85 N | none of 3 | 3.0e-7 m |
+| G6 | 63.00 N, 63.00 N | none of 2 | 9.0e-7 m |
+| G7 | 129.48 N, 72.58 N | none | 3.1e-5 m |
+| G9 | 129.63 N, 72.58 N | none of 7 | 3.1e-5 m |
+
+G12, G15 and G16 were running when this was written. The round's central figure goes from 4.7M to 5.15M.
+
+### Assumptions of the amendment
+
+1. Ropes only. A payload held by a weld, contacts and air drag are recorded the same way; E1 measures them and reports, and changes none of
+   them: the gantry has air drag in every case, so its stored digest would move. The owner decides at the gate.
+2. The motion of a run with a rope changes a little too, because the recorded reaction bends the rails in the next step (ENG-052).
+3. The load cell reads the corrected force, so firmware sees it. No design or firmware file changes for it.
+4. Runs without a rope record bit for bit as before.
+5. No tolerance is loosened and no criterion may change its status; either one stops the work and comes to the owner.
+6. A push of 2.4 N for one tick stays (G7, 12.061 s): it comes from the rope's damper as accepted in ENG-047, and acts in the motion too. The spec states it.
+7. G7 and G9 stay flagged at about 8.5 kg against the 5 kg placeholder.
+8. `test_cases/gantry/bridge_baselines/` is a record of its date and is not edited.
+9. The new sentence in the engine spec is marked proposed and comes to the owner at the gate.
