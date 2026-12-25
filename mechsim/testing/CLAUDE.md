@@ -78,16 +78,16 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Driver | core_driver.py | 470 |
 | Archives | core_driver.py | 1237 |
 | Services | core_driver.py | 1411 |
-| Errors and runner state | core_wiring.py | 186 |
-| Runner party | core_wiring.py | 240 |
-| Joint places and inertia | core_wiring.py | 341 |
-| Component parameters | core_wiring.py | 439 |
-| Fault injection and ticks | core_wiring.py | 749 |
-| Buses and frame devices | core_wiring.py | 776 |
-| Assembly | core_wiring.py | 902 |
-| Controller build | core_wiring.py | 925 |
-| Signal layer | core_wiring.py | 1614 |
-| Event and operator wiring | core_wiring.py | 1885 |
+| Errors and runner state | core_wiring.py | 187 |
+| Runner party | core_wiring.py | 241 |
+| Joint places and inertia | core_wiring.py | 342 |
+| Component parameters | core_wiring.py | 440 |
+| Fault injection and ticks | core_wiring.py | 750 |
+| Buses and frame devices | core_wiring.py | 777 |
+| Assembly | core_wiring.py | 903 |
+| Controller build | core_wiring.py | 926 |
+| Signal layer | core_wiring.py | 1615 |
+| Event and operator wiring | core_wiring.py | 1899 |
 | Structural results | driver.py | 254 |
 | Timing | runner.py | 158 |
 | Loading and resolution | runner.py | 184 |
