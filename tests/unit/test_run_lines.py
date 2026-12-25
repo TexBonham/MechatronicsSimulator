@@ -25,6 +25,7 @@ from mechsim.library.registry import default_registry
 from mechsim.physics.native import prepare, translate
 from mechsim.physics.native.translate import (
     CONTACT_ACTIVATION_LIMIT,
+    COUNTS_ASKED,
     GONE,
     KEPT_GOAL,
     LARGEST_ADVISED,
@@ -700,6 +701,13 @@ def test_the_most_is_below_the_first_number_refused_even_where_a_greater_one_is_
         assert len(asked) <= 100 + 14
         assert translate.largest_substeps(far, 7000, 9000) == most
     assert translate.largest_substeps(_up_to(170), 150, 6000) == 170
+
+
+@pytest.mark.req("PHY-035", "ENG-052")
+def test_the_report_and_the_error_ask_about_the_same_counts() -> None:
+    """Each count up to it is asked one by one, by the report in Python and by the refusal in the adapter."""
+    source = (ROOT / "core" / "physics" / "native" / "src" / "native_adapter.cpp").read_text(encoding="utf-8")
+    assert re.findall(r"constexpr int counts_asked = (\d+);", source) == [str(COUNTS_ASKED)]
 
 
 @pytest.mark.req("PHY-035", "PHY-031")

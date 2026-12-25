@@ -163,7 +163,7 @@ namespace mechsim::engine {
 // outcome is within the floor's effect, inside the tolerance. Measured exits: the ENG-054 row. A residual still above
 // the tolerance at the exit is a SolverNonConvergenceError, the state unchanged (invariant 7): "unsupported", naming
 // the coordinate, what acts on it and its tangent stiffness, when the worst coordinate lies on a loaded neutral
-// direction l (the coordinate named is the one with the largest share of it, the stiffness l^T T l) that is one as
+// direction l (the coordinate named is the one with the largest share of it, the stiffness printed l^T D l) that is one as
 // measured too, l^T D l at most the residual per metre or radian (brief M9-P1: a stiffer one would balance what is left
 // within 1 m or 1 rad, so a nu that is no noise called it neutral), or its T(i, i) is at most the
 // tolerance times the scale per metre or radian (no stiffness holds it: a free body under gravity keeps lowering its

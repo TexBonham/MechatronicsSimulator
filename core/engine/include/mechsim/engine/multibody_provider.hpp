@@ -394,6 +394,10 @@ private:
     [[nodiscard]] Eigen::VectorXd static_residual(double t, const Eigen::VectorXd& q) const;
     [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q, bool hold_ropes);
     StaticStartResult solve_static_start(State& state, bool hold_ropes);
+    // What the start's errors call a coordinate: `coordinate_label`, a rope's node by the rope's name.
+    [[nodiscard]] std::string start_label(Eigen::Index dof) const;
+    // Each rope that ends on the coordinate's body and is slack at q, for the start's error; empty for none.
+    [[nodiscard]] std::string slack_ropes_at(const Eigen::VectorXd& q, Eigen::Index dof) const;
     [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;
     [[nodiscard]] RopePoint rope_point(const Kinematics& kin, Eigen::Index body, const Eigen::Vector3d& local,
                                        bool jacobian) const;

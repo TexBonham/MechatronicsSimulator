@@ -205,6 +205,40 @@ TEST_CASE("static_start: a load on a rope too stiff for the tangent's difference
     REQUIRE(result.noise < 1.0);
 }
 
+TEST_CASE("static_start: a load on a rope that is slack at the start is an error that says so", "[ENG-054][ENG-047]") {
+    // A ball of 0.5 kg, 1.4 m below the hold and 0.09 m beside it, so 1.4029 m from it, on a rope of eight segments,
+    // 1.45 m long: nothing holds it at the start pose, where the rope would a few cm lower, and the solve does not get
+    // there. Of a rope of 1.4 m, taut from the start, the words are not said.
+    const double mass = 0.5;
+    const Eigen::Vector3d top(0.0, 0.0, 1.4);
+    const Eigen::Vector3d end(0.09, 0.0, 0.0);
+    for (const double rest_length : {1.45, 1.4}) {
+        MultibodyModel model;
+        model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+        model.bodies.push_back(free_body("ball", mass, solid_sphere_inertia(mass, 0.05)));
+        model.bodies.back().joint.position = end;
+        Rope rope = single_segment(top, 0, rest_length, 170e3, 0.01);
+        rope.name = "hoist";
+        rope.segments = 8;
+        static_cast<void>(mechsim::engine::add_rope(model, rope, top, end));
+        MultibodyProvider provider(model);
+        State state = rest(provider);
+        std::string cause;
+        try {
+            static_cast<void>(provider.static_start(state));
+        } catch (const SolverNonConvergenceError& error) {
+            cause = error.cause();
+        }
+        std::printf("  rope of %g m: %s\n", rest_length, cause.c_str());
+        const bool said =
+            cause.find(
+                "no stiffness, support or limit holds it at the start pose; rope 'hoist', "
+                "1.450e+00 m long, is slack there with its ends 1.403e+00 m apart (ENG-054)") != std::string::npos;
+        CHECK(said == (rest_length > 1.41));
+        CHECK((cause.find("slack there") != std::string::npos) == said);
+    }
+}
+
 TEST_CASE("static_start: a free body under gravity is an error naming it, the state unchanged", "[ENG-054]") {
     // Oracle 6. Nothing holds the body: r = -M g along z whatever q, so the residual never falls and the solve runs
     // to its cap of solves: an error naming the body's coordinate, raised in a bounded number of solves, the state

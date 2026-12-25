@@ -315,6 +315,8 @@ NONE_RUNS = "Not even `substeps: 1` runs: the error says what to do."
 KEPT_GOAL = 0.9
 GONE = 0.01
 LARGEST_ADVISED = 100
+# Up to this number the engine is asked about each count of `substeps` (`counts_asked` of native_adapter.cpp).
+COUNTS_ASKED = 100
 COMPARISON_FACTOR = 5
 TOO_FAST_FACTOR = 10
 FRICTION_CREEP = {"m": "0.1 mm", "rad": "0.006 degrees"}
@@ -421,14 +423,14 @@ def raised_until(substeps: int) -> int:
 def largest_substeps(takes: Callable[[int], bool], substeps: int, refused: int) -> int:
     """The most engine steps per physics step below the first number from `substeps` up that `takes` refuses; from 1 up
     where it refuses `substeps`, and 0 where it refuses 1. `refused` is one that it refuses. Each number up to
-    `LARGEST_ADVISED` is asked, for the engine's check (ENG-052) can take one above one that it refuses; past that
+    `COUNTS_ASKED` is asked, for the engine's check (ENG-052) can take one above one that it refuses; past that
     halving finds one whose next is refused, for a single answer can cost a tenth of a second."""
     count = 0
     if takes(substeps):
         count = substeps
     else:
         refused = substeps
-    while count < min(LARGEST_ADVISED, refused - 1):
+    while count < min(COUNTS_ASKED, refused - 1):
         if not takes(count + 1):
             return count
         count += 1

@@ -1947,7 +1947,7 @@ TEST_CASE("native adapter: a static start that finds no static state says why an
     const std::string advice =
         ". Leave `static_start` out of the case and set `evaluate_from`, under its `integrity`, to a time when the "
         "machine has come to rest";
-    const std::string unheld = "no stiffness, support or limit holds it (ENG-054)";
+    const std::string unheld = "no stiffness, support or limit holds it at the start pose (ENG-054)";
     for (const auto& [doc, held] : {std::pair{slider(1.0), false}, std::pair{weak, true}}) {
         NativeAdapter adapter;
         Doc asked = doc;

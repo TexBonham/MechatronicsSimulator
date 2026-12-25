@@ -202,7 +202,7 @@ dependency order (a balanced, undriven block takes no step), per block Z = null(
 of Z^T T Z within nu (JacobiSVD of K_r; one nu for all entry kinds, the limit in the header): unloaded ones take a zero step, a loaded one keeps H / s^2 and is "unsupported" at the exit;
 accepted when the trapezoid energy change is negative (s doubles, or jumps to 1e3 s), else s quarters; carried loads
 at each iterate's static value while `carried_ready_` is false; dampers, friction and the efficiency loss absent (zero at v = 0); a residual left at the cap or below the floor throws
-`SolverNonConvergenceError` naming `coordinate_label(dof)` ("body b (name) dof d (velocity index i)"), state unchanged.
+`SolverNonConvergenceError` naming `start_label(dof)` ("body b (name) dof d (velocity index i)", a rope's node by the rope's name) and `slack_ropes_at` the start pose, state unchanged.
 Across platforms: agreement within the tolerance, not bit identity; == only where no step reaches a coordinate (header Determinism).
 Not called by `step()`: a run without it is bit-identical. Active limit rows at the converged point set their coordinate
 to the bound exactly. `hold(state, h)`: the held first step of a static start (v = 0, pose kept, t += h, outputs the

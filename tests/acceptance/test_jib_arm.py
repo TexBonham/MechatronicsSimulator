@@ -66,16 +66,17 @@ def _run(folder: Path, case: str) -> tuple[int, str]:
     return _call("run", folder / "cases" / f"{case}.yaml", "--design", folder / DESIGN, "--out", folder / "runs")
 
 
-def _at(folder: Path, substeps: int, short: bool = False) -> tuple[int, str]:
-    """J1 run at this number of `substeps`, `short` for its first 5 ms only."""
-    text = (folder / "cases" / "J1.yaml").read_text(encoding="utf-8")
-    for right, wrong in (("substeps: 10}", f"substeps: {substeps}}}"), ("id: J1\n", f"id: J1S{substeps}\n")):
+def _at(folder: Path, substeps: int, short: bool = False, case: str = "J1") -> tuple[int, str]:
+    """The case run at this number of `substeps`, `short` for its first 5 ms only."""
+    name = f"{case}S{substeps}"
+    text = (folder / "cases" / f"{case}.yaml").read_text(encoding="utf-8")
+    for right, wrong in (("substeps: 10}", f"substeps: {substeps}}}"), (f"id: {case}\n", f"id: {name}\n")):
         assert text.count(right) == 1
         text = text.replace(right, wrong)
     if short:
         text = text.partition("end: ")[0] + SHORT
-    (folder / "cases" / f"J1S{substeps}.yaml").write_text(text, encoding="utf-8")
-    return _run(folder, f"J1S{substeps}")
+    (folder / "cases" / f"{name}.yaml").write_text(text, encoding="utf-8")
+    return _run(folder, name)
 
 
 def _line(said: str, start: str) -> str:
@@ -101,9 +102,10 @@ def test_the_jib_arm_is_valid_and_passes_and_passes_at_the_most_substeps_its_rep
         assert [(status, name) for status, name, _ in CRITERION.findall(told[case])] == [("pass", n) for n in found]
     advice = _line(told["J1"], "approximation: Flexible body 'tube' (75 %): ringing dies out too soon: ")
     assert "Run again with `physics: {substeps: 13}`, the most that runs: " in advice
-    code, said = _at(jib, 13)
-    assert code == EXIT_PASS, said
-    assert [(status, name) for status, name, _ in CRITERION.findall(said)] == [("pass", name) for name in names["J1"]]
+    for case in ("J2", "J1"):
+        code, said = _at(jib, 13, case=case)
+        assert code == EXIT_PASS, said
+        assert [(status, name) for status, name, _ in CRITERION.findall(said)] == [("pass", n) for n in names[case]]
     # At the most there is no further to go, and the line says that.
     line = _line(said, "approximation: Flexible body 'tube' (80 %): ringing dies out too soon: ")
     assert "More `substeps` end the run, so this is as fine as it goes: " in line
