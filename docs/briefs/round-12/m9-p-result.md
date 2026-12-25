@@ -17,3 +17,22 @@ A fresh reader with only the guide built the jib arm (`/home/user/my-arm/jib/`: 
 | 11 | Limits of -20 to 60 rad, a switch wired the other way than the code reads it, a hook too short: silent | a design cannot know | not taken |
 
 Numbers that hang on the time step: the hook's peak at the power cut 3.93, 3.27, 3.12 kg at 1, 5, 10 `substeps`.
+
+## The second reader (2026-12-25, `wip/12-land5` 5a3ecc0, `m9-p-repeat.md`)
+
+Given the first reader's arm and the guide. No line led into an error on the arm; every line was followed until none asked for more but the masses line; the guide's rule (take the largest number) led to a run that stands. **The proof still does not hold:** lines were followed that are not true, and three notes were not understood.
+
+| # | Found by the reader | Checked by the coordinator | Where it goes |
+|---|---|---|---|
+| 1 | On the wire (power failure) "14, the most that runs" is false: 28, 56 and 82 run, 83 ends with "the most that runs is 14" | yes: taken 1 to 14, 16, 19 to 82, then mixed; one number refused (460, the shaft's) took the tube's 28, which runs, down to 14 | P3 |
+| 2 | The snatch "about 15 % low" was 45 and 61 % low; at the 4 `substeps` its line asks for still 37 % and both lines gone | by the reader's runs (3.63, 4.08, 6.91, 6.79, 6.44 kg at 1, 4, 14, 28, 56); 15 % holds for a rope on something stiff | P3, the words |
+| 3 | "No sign of that. Nothing to do" at a dynamic ratio of 2.0089 against a limit of 2.04 that only the archive has | yes; J1 1.13, W1 1.06, the gantry's G15 under 0.7 | P3 |
+| 4 | The tube's stress in the power failure is about twice what the gear carries (23.8 against 13.0 N m) | follows from 3: the carried load acts as a force, the tube rings alone, a real one swings with its load | P3 the line; the coupling: owner, gate item 22 |
+| 5 | "May still peak too low" beside a hook load and a drop that were too high | yes (3.93 to 3.09 kg, 0.71 to 0.34 degrees) | P3, the guide |
+| 6 | "Not valid after that, and nothing judges them": no word what to do; the case is ERROR, which the guide calls "could not run" | yes | P3 |
+| 7 | The masses line asks again after it was done | yes | P3 |
+| 8 | Notes not understood: the own-weight note (as the first reader), "m or rad", "dof 0", the motor's before its rest, "load factor 1", "measured 0 1" | yes | P3 |
+| 9 | A `pass` on a hook load in a run whose rope the report calls wrong | yes, by design (E3) | owner, gate item 23 |
+| 10 | The report does not name the fault or the lost steps' event, `replay` does; a tube loaded past yield has no line of its own without a criterion | yes | owner, gate item 24 |
+| 11 | `validate` tells the errors alone and the warnings only once they are repaired; not in the guide | as the row says (DES-061) | P3, the guide |
+| 12 | The motor's peak pull goes on rising with `substeps` | known, gate item 14 | - |
