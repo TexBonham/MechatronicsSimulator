@@ -79,3 +79,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Re-check of M9-P5 | Fable (general-purpose) | 228K, 35 calls | blocker closed; one false pass left (an undamped belt, 0.025 N m to spare) |
 | 2026-12-25 | M9-P5, after its re-check | inline | ~120K | f1914a3 |
 | 2026-12-25 | Second pass of the re-check of M9-P5 | Fable, resumed | 268K whole transcript, 10 calls | blocker and false pass closed; 15 machines followed to the end |
+| 2026-12-25 | Invariant audit of M9-P5 | invariant-auditor (Sonnet) | 82K, 14 calls | one major: 0.2 ms is refused beside a tick of 2 kHz or 400 Hz; fixed in d45f9a1 |
