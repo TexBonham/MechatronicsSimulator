@@ -43,3 +43,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Invariant audit of M9-E3 | invariant-auditor (Sonnet) | 106K | no user told of a settled step; a test's bound wider than its row |
 | 2026-12-25 | Stage review of M9-E3 | Fable (general-purpose) | 311K | 43 calls; part 1 accepted; part 2: runs that ended in an error now pass with energy from nothing |
 | 2026-12-25 | M9-E3 fix round: a rope's energy from nothing weighed, the run ended or the line written | module-writer (resumed) | 747K, 49 calls (whole transcript) | 23b3997; the stop reaches ordinary steps of a run whose set came back |
+| 2026-12-25 | M9-L2: the approximation lines in plain words, the detail in the archive | module-writer | 468K, 90 calls | e5f48a8; G1 from 38 lines to 23; table `docs/briefs/round-12/m9-l2-lines.md` |
