@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import h5py
 import pytest
 
 from mechsim.record.archive import RunArchive, archived_design_files, design_files_hash
@@ -23,7 +25,7 @@ from mechsim.testing.baseline import Baseline, baseline_text, load_baseline, wri
 from mechsim.testing.core_driver import CoreDriver, RecordArchiveReader, core_services
 from mechsim.testing.runner import FILE_CHANGED as CHANGED
 from mechsim.testing.runner import RunResult, Services, SuiteRun, _path_within, run_case, run_suite
-from tests.unit.test_design_catalog import OWN, PARTS, _parts, machine
+from tests.unit.test_design_catalog import OWN, PARTS, _files, _parts, machine
 from tests.unit.test_preflight import own_builds
 
 STEP, HULL, MATERIALS, INTEGRITY = "cad/base.step", "cad/base_hull_0.obj", "materials.yaml", "integrity.yaml"
@@ -230,6 +232,52 @@ def test_a_file_changed_and_changed_back_or_new_during_the_run_ends_it(tmp_path:
 
 
 @pytest.mark.req("REC-030")
+def test_a_file_saved_unchanged_ends_the_run_where_its_time_is_asked_alone(tmp_path: Path) -> None:
+    """The build holds a STEP file and a hull to the SHA-256 the design records, so of these the bytes say all.
+    `integrity.yaml` and the override are opened by their names until the integrity results: of them the time counts."""
+    design, case = whole(tmp_path)
+    home = design.parent
+    for name in (STEP, HULL, INTEGRITY, MATERIALS):
+        path, before = home / name, (home / name).stat().st_mtime_ns
+
+        def saved(path: Path = path) -> None:
+            path.write_bytes(path.read_bytes())
+
+        out = tmp_path / name.replace("/", "_")
+        result = run_case(case, _Editing(tmp_path, saved, "build").services, None, out)
+        assert path.stat().st_mtime_ns != before
+        if name in (STEP, HULL):
+            assert archived_design_files(ran(result)) == held(home)
+        else:
+            assert result.archive is None
+            assert f"{path}: {CHANGED}" in str(result.score.error)
+
+
+@pytest.mark.req("REC-030")
+@pytest.mark.parametrize("when", ["run", "end"])
+@pytest.mark.parametrize("name", [MATERIALS, INTEGRITY])
+def test_a_file_that_its_reader_refuses_once_the_steps_run_is_the_cases_error(
+    tmp_path: Path, name: str, when: str
+) -> None:
+    """The override is taken away, `integrity.yaml` broken: the reader's words, and that the file is not the run's."""
+    design, case = whole(tmp_path)
+    path = design.parent / name
+
+    def edit() -> None:
+        path.unlink()
+        if name == INTEGRITY:
+            path.write_bytes(b"checks: [")
+
+    result = run_case(case, _Editing(tmp_path, edit, when).services, None, tmp_path / "runs")
+    assert (result.score.status, result.score.ran, result.archive) == ("error", False, None)
+    lines = str(result.score.error).splitlines()
+    assert lines[0].startswith("run error: ")
+    assert f"{path}: " in lines[0]
+    assert lines[-1] == f"{path}: {CHANGED}"
+    assert not (tmp_path / "runs").exists()
+
+
+@pytest.mark.req("REC-030")
 def test_a_run_that_fails_and_whose_file_changed_tells_both(tmp_path: Path) -> None:
     design, case = whole(tmp_path)
     path = design.parent / INTEGRITY
@@ -286,19 +334,93 @@ def test_files_of_more_than_fifty_megabytes_are_archived_and_the_report_says_so(
     assert f"the largest is {largest[0]}, " in notes[0]
 
 
-@pytest.mark.req("REC-030", "MAT-016")
-def test_an_override_file_outside_the_designs_folder_is_in_the_metadata_alone(tmp_path: Path) -> None:
-    """The path would lead out of a folder the files are written to; the report says where the text is."""
-    design, case = whole(tmp_path, "../shared.yaml")
-    archive = ran(run_case(case, core_services(tmp_path), None, tmp_path / "runs"))
-    assert archived_design_files(archive) == held(design.parent, tuple(name for name in EVERY if name != MATERIALS))
+def _told(archive: Path) -> tuple[list[str], str]:
+    """The report's notes on the files, and all else the archive says in words but for the design file's own text."""
+    said: list[str] = []
+    with h5py.File(archive, "r") as h5:
+
+        def visit(name: str, item: Any) -> None:
+            said.extend([name, *(f"{key}={value!r}" for key, value in item.attrs.items())])
+            if isinstance(item, h5py.Dataset) and item.dtype.kind in "OSu" and name != "inputs/design_file":
+                said.append(repr(item[()].tobytes()))
+
+        visit("", h5)
+        h5.visititems(visit)
     metadata, _ = RecordArchiveReader().open(archive)
     assert metadata.material_overrides is not None
     assert metadata.material_overrides.text == OVERRIDE
-    (note,) = [line for line in metadata.report.notes if line.startswith("materials.overrides: '../shared.yaml'")]
-    assert "among the run's metadata" in note
+    return [line for line in metadata.report.notes if "(REC-030)" in line], "\n".join(said)
+
+
+@pytest.mark.req("REC-030", "MAT-016")
+@pytest.mark.parametrize("absolute", [False, True])
+def test_an_override_file_outside_the_designs_folder_is_in_the_metadata_alone(tmp_path: Path, absolute: bool) -> None:
+    """The path would lead out of a folder the files are written to; the report says where the text is."""
+    name = "../shared.yaml"
+    if absolute:
+        name = str(tmp_path / "shared.yaml")
+    design, case = whole(tmp_path, name)
+    archive = ran(run_case(case, core_services(tmp_path), None, tmp_path / "runs"))
+    assert archived_design_files(archive) == held(design.parent, tuple(name for name in EVERY if name != MATERIALS))
+    notes, said = _told(archive)
+    assert notes == [
+        "materials.overrides names a file that is not in the design's folder: the archive holds its text among the "
+        "run's metadata, not with the design's files (REC-030)"
+    ]
+    assert str(tmp_path) not in said
     edit = _Editing(tmp_path, _edited(tmp_path / "shared.yaml"), "run").services
     assert CHANGED in str(run_case(case, edit, None, tmp_path / "edited").score.error)
+
+
+@pytest.mark.req("REC-030", "SCO-011")
+@pytest.mark.parametrize("way", ["absolute", "firmware/../materials.yaml", "../lever/materials.yaml"])
+def test_an_override_file_in_the_designs_folder_is_held_however_it_is_named(tmp_path: Path, way: str) -> None:
+    name = way
+    if way == "absolute":
+        name = str(tmp_path / "lever" / MATERIALS)
+    design, case = whole(tmp_path, name)
+    result = run_case(case, core_services(tmp_path), None, tmp_path / "runs")
+    files = held(design.parent)
+    assert archived_design_files(ran(result)) == files
+    assert result.score.run is not None
+    assert result.score.run.design_files_hash == design_files_hash(files)
+    notes, said = _told(ran(result))
+    assert notes == []
+    assert str(tmp_path) not in said
+
+
+UNHELD = "no file of a name with a backslash or a colon, which may lead out of a folder on another system"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file of such a name in a folder")
+@pytest.mark.req("REC-030", "SCO-011")
+@pytest.mark.parametrize("name", ["C:mat.yaml", "D:/mat.yaml", "x:stream", "mat.yaml:stream", "cad\\mat.yaml"])
+def test_an_override_of_a_name_the_archive_cannot_hold_is_told_as_that(tmp_path: Path, name: str) -> None:
+    """The run is as good as another, and two that differ in that file alone have one digest."""
+    (tmp_path / "lever" / name).parent.mkdir(parents=True)
+    design, case = whole(tmp_path, name)
+    result = run_case(case, core_services(tmp_path), None, tmp_path / "runs")
+    files = held(design.parent, tuple(held for held in EVERY if held != MATERIALS))
+    assert archived_design_files(ran(result)) == files
+    assert result.score.run is not None
+    assert result.score.run.design_files_hash == design_files_hash(files)
+    notes, _ = _told(ran(result))
+    assert notes == [f"'{name}': the archive holds {UNHELD}; its text is among the run's metadata (REC-030)"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file of such a name in a folder")
+@pytest.mark.req("REC-030")
+def test_a_source_or_a_part_of_such_a_name_is_left_out_and_told(tmp_path: Path) -> None:
+    """The rule is for every entry, and none of them may end a run whose steps are done."""
+    design, case = whole(tmp_path)
+    (design.parent / "firmware/a:b.txt").write_bytes(b"of the compiler's no concern\n")
+    (design.parent / PARTS).rename(design.parent / "parts/c:d.yaml")
+    archive = ran(run_case(case, core_services(tmp_path), None, tmp_path / "runs"))
+    assert archived_design_files(archive) == held(design.parent, tuple(name for name in EVERY if name != PARTS))
+    notes, _ = _told(archive)
+    assert notes == [
+        f"'{name}': the archive holds {UNHELD} (REC-030)" for name in ("firmware/a:b.txt", "parts/c:d.yaml")
+    ]
 
 
 @pytest.mark.req("REC-030")
@@ -309,13 +431,36 @@ def test_an_override_file_outside_the_designs_folder_is_in_the_metadata_alone(tm
         ("./cad/a.step", "cad/a.step"),
         ("cad/./a.step", "cad/a.step"),
         ("cad//a.step", "cad/a.step"),
+        ("cad/../a.yaml", "a.yaml"),
+        ("../lever/a.yaml", "a.yaml"),
         ("../a.yaml", None),
-        ("cad/../a.yaml", None),
+        ("../lever_two/a.yaml", None),
+        ("cad/../../a.yaml", None),
         ("/a.yaml", None),
     ],
 )
-def test_a_name_is_archived_as_a_path_below_the_folder_or_not_at_all(name: str, path: str | None) -> None:
-    assert _path_within(name) == path
+def test_a_name_is_archived_as_a_path_below_the_folder_or_not_at_all(
+    tmp_path: Path, name: str, path: str | None
+) -> None:
+    (tmp_path / "lever" / "cad").mkdir(parents=True)
+    assert _path_within(tmp_path / "lever", name) == path
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows")
+@pytest.mark.req("REC-030")
+def test_a_link_is_the_file_of_its_place_and_a_step_back_out_of_one_leads_where_the_system_goes(tmp_path: Path) -> None:
+    home, other = tmp_path / "lever", tmp_path / "other" / "deep"
+    for folder in (home, other):
+        folder.mkdir(parents=True)
+    (home / "linked").symlink_to(other, target_is_directory=True)
+    (home / "a.yaml").symlink_to(other / "a.yaml")
+    (tmp_path / "way").symlink_to(home, target_is_directory=True)
+    assert _path_within(home, "a.yaml") == "a.yaml"
+    assert _path_within(home, "linked/a.yaml") == "linked/a.yaml"
+    assert _path_within(home, "linked/../a.yaml") is None
+    assert _path_within(home, str(home / "linked" / "a.yaml")) == "linked/a.yaml"
+    assert _path_within(home, str(tmp_path / "way" / "a.yaml")) == "a.yaml"
+    assert _path_within(tmp_path / "way", str(home / "a.yaml")) == "a.yaml"
 
 
 # ===== Two runs of one design file ======================================
@@ -386,6 +531,31 @@ def test_the_diff_names_the_files_that_are_not_those_of_the_baselines_run(tmp_pa
     target.write_bytes(committed)
     (home / PARTS).write_bytes(dict(originals)[PARTS])
     assert _line(with_archive()) is None
+
+
+@pytest.mark.req("SCO-011", "TST-027", "REC-030")
+def test_a_suite_goes_on_over_a_damaged_archive_in_its_runs_folder(tmp_path: Path) -> None:
+    """It is read to name the files that changed alone, and the run's own takes its place."""
+    design, _ = machine(tmp_path)
+    write_baseline(tmp_path / "cases" / "baseline.yaml", suite_baseline(_suite(tmp_path).score))
+    (archive,) = (tmp_path / "runs").glob("*.h5")
+    sound = archive.read_bytes()
+    with h5py.File(archive, "r") as h5:
+        address = h5py.h5o.get_info(h5["inputs/design_folder"].id).addr
+    with h5py.File(archive, "r+") as h5:
+        del h5["inputs/design_folder"]
+    without = archive.read_bytes()
+    damaged = bytearray(sound)
+    damaged[address + 6 : address + 22] = bytes(16)
+    _edited(design.parent / INTEGRITY)()
+    for content in (sound[: len(sound) // 2], b"a text\n" * 1000, without, bytes(damaged)):
+        archive.write_bytes(content)
+        line = _line(_suite(tmp_path))
+        assert line is not None
+        assert "which of them is not known" in line
+        assert archived_design_files(archive) == _files(design)
+    archive.write_bytes(sound)
+    assert _line(_suite(tmp_path)) == SINCE + INTEGRITY
 
 
 def _without_digest(target: Path, baseline: Baseline) -> None:

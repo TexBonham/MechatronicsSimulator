@@ -317,10 +317,13 @@ LIFT_SWITCHES: dict[str, tuple[str, bool, bool]] = {
 @pytest.mark.req("DES-061")
 @pytest.mark.parametrize("name", list(LIFT_SWITCHES))
 def test_a_flag_a_zone_and_an_inverted_switch_have_no_line(tmp_path: Path, name: str) -> None:
+    """Nor of the case, which starts at 20 mm: on the flags."""
     position, above, normally_open = LIFT_SWITCHES[name]
-    design, _ = _lift(tmp_path, lambda data: _lift_switch(data, position, above, normally_open))
+    design, case = _lift(tmp_path, lambda data: _lift_switch(data, position, above, normally_open))
     (told,) = Facade(default_services()).validate(design).files
     assert (told.kind, told.errors, told.warnings) == ("design", [], [])
+    (told,) = Facade(default_services()).validate(case, design).files
+    assert (told.kind, told.errors, told.warnings) == ("case", [], [])
 
 
 @pytest.mark.req("DES-061")

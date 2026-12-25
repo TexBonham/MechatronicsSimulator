@@ -213,6 +213,12 @@ class _Switch:
             return reading >= self.position + self.offset
         return reading <= self.position + self.offset
 
+    def share(self, lower: float, upper: float) -> float:
+        """The part of the travel over which a switch placed inside it reads pressed."""
+        if self.above:
+            return (upper - self.position) / (upper - lower)
+        return (self.position - lower) / (upper - lower)
+
     def text(self, value: float) -> str:
         return f"{value:.6g} {self.unit}"
 
@@ -296,7 +302,7 @@ def _misplaced(view: _View, name: str, switch: _Switch) -> str | None:
             f"{label}: {place}, so it reads pressed in a run wherever the joint is: put its 'position' inside the "
             "limits, and see that 'actuate_above' names the side that is to press it"
         )
-    pressed = abs(far - switch.position) / (upper - lower)
+    pressed = switch.share(lower, upper)
     # One that is open while pressed is read by its other level: the files do not tell it from one turned round.
     if switch.normally_open and pressed >= TURNED_ROUND:
         return (
@@ -320,10 +326,20 @@ def _switches(view: _View) -> Iterator[str]:
             yield line
 
 
+def _stands_between(switch: _Switch) -> bool:
+    """A flag or a zone switch: no end of the travel is its place, and a machine may well start on it."""
+    if switch.limits is None:
+        return False
+    lower, upper = switch.limits
+    if upper - lower <= 2.0 * AT_THE_STOP:
+        return False
+    return 1.0 - TURNED_ROUND < switch.share(lower, upper) < TURNED_ROUND
+
+
 def _started_on(view: _View, starts: Mapping[str, float | None]) -> Iterator[str]:
     for component in view.of(LIMIT_SWITCH):
         switch = _switch(view, component)
-        if switch is None or not switch.normally_open:
+        if switch is None or not switch.normally_open or _stands_between(switch):
             continue
         # A joint of a loop that the case does not name starts where the others put it.
         if switch.joint not in starts and len(view.design.closures) > 0:

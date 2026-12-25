@@ -32,7 +32,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | faults | sensor_*, motor_stall, power_loss (target = rail), estop_press, bus_nack, bus_stuck, bus_corrupt (fraction) -> signals; slip, payload_change -> physics; controller_freeze -> controller |
 | variations | variation k: seed `variation_seed(case seed, k)` (SeedSequence child, 64 bits) is the run seed and draws each parameter from `default_rng(seed)` about its nominal; run id `<case>-variation-seed<seed>`; `RunMetadata.variation`, `CaseScore.variation`; suite file `sweeps` run after each case's, suite `variations` for a case without its own |
 | results | every run scored (`CaseScore`; `stepper_drives(build)` gives scoring each stepper's part, catalog data, driver and transmission, SCO-031, SCO-032; scoring judges them from the last rest at or before the case's `integrity.evaluate_from`, rulings 91, 93, the one evaluation start a case states; `core_services(root, registry)` builds and checks the run against `design_registry(design, registry)`, LIB-016, BLD-027, DES-060); `Services.integrity` attaches `IntegrityResults` to metadata and scoring; metadata `members` from `BuildResult.members`, `material_overrides` from the design's `materials.overrides`; pre-t0 errors `ran=False`; a `RunnerError`/`DriverError` from `driver.run` -> `run_failed` (TST-023; `CoreDriver.run` types every binding, translation and wiring error as `DriverError`, cause kept); `RunReport.approximations` = the translation report (SCO-013); `RunMetadata.control_rate` = the run config's, archived (base rate without a controller); archive `<out>/<run_id>.h5` when an `Archiver` and `out_dir` are given |
-| files beside the design (REC-030) | `_beside(design, folder)` takes `integrity.yaml`, the materials override, STEP files and hulls after `prepare`, before the build; `_Beside.check` before `driver.run` (all four, a case not run) and after the integrity results (the first two, `run_failed`): bytes, `st_mtime_ns` and `st_ctime_ns` as taken, else an error naming the file. `_design_folder` joins them with the catalog's and the firmware's. `RunResult.metadata.design_folder` is empty once an archive is written; `RunResult.design_files` = the digests of this run's files and of the archive it replaced (`Archiver.design_files`), which `run_suite` joins for `regression_diff` |
+| files beside the design (REC-030) | `_beside(design, folder)` takes `integrity.yaml`, the materials override, STEP files and hulls after `prepare`, before the build; `_Beside.changes` before `driver.run` (all four, a case not run) and after the integrity results or the reader's error (the first two, `run_failed`; `_with_changes`): bytes as taken, and `st_mtime_ns` and `st_ctime_ns` of the first two, else an error naming the file (`FILE_CHANGED`). `_path_within(folder, name)` is the place in the folder of an override named by an absolute path or with `..`. `_design_folder` joins them with the catalog's and the firmware's; a name `record.archive.stays_in_a_folder` refuses gets a note and no entry. `RunResult.metadata.design_folder` is empty once an archive is written; `RunResult.design_files` = the digests of this run's files and of the archive it replaced (`Archiver.design_files`), which `run_suite` joins for `regression_diff` |
 | integrity | `core_services` wires the driver with its `designs_root` (INT-023, INT-031) and `Services.integrity = IntegrityService(designs_root, registry=registry)` (INT-022), the driver's `Tier1Service` and `rules_for_build` with the same registry (LIB-007): `integrity.yaml` beside the design file the run loaded, wherever it lies (`design_folder`, ruling 27); absent, the hook returns None and the run carries no table; an `IntegrityError` fails the run (`run_failed`); report and load case written beside the archive |
 | suites | `run_suite(path)`: a `suite.yaml` (or a folder holding one) gives name, cases in its order, design (each case must match) and baseline (a case naming another is an error, TST-008); a folder without one: `case_files` (YAML with `criteria`, natural order), the baseline the cases name, else the folder's `baseline.yaml`. Nominal run plus each sweep value (`instance:` sweeps bind as overrides); `SuiteRun.baseline` = next baseline, `.diff` = `regression_diff` (TST-027); a baseline that fails to load or names another suite is a `SuiteRun.errors` line |
 
@@ -87,12 +87,12 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Signal layer | core_wiring.py | 1613 |
 | Event and operator wiring | core_wiring.py | 1838 |
 | Structural results | driver.py | 254 |
-| Timing | runner.py | 156 |
-| Loading and resolution | runner.py | 182 |
-| Timelines | runner.py | 538 |
-| Runs | runner.py | 811 |
-| Variations | runner.py | 1361 |
-| Suites | runner.py | 1569 |
+| Timing | runner.py | 158 |
+| Loading and resolution | runner.py | 184 |
+| Timelines | runner.py | 540 |
+| Runs | runner.py | 848 |
+| Variations | runner.py | 1437 |
+| Suites | runner.py | 1645 |
 | Quantities of any dimension | schema.py | 130 |
 | Header | schema.py | 221 |
 | Initial state | schema.py | 400 |

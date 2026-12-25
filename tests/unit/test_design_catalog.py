@@ -994,9 +994,14 @@ def test_the_group_is_there_for_a_design_with_files_of_its_own_alone(tmp_path: P
 
 @pytest.mark.req("REC-030")
 @pytest.mark.parametrize(
-    "names", [["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]]
+    "names",
+    [
+        *(["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]),
+        *(["C:x"], ["D:/x"], ["x:stream"], ["a/x.yaml:stream"]),
+    ],
 )
 def test_the_archive_takes_paths_below_the_folder_alone(tmp_path: Path, names: list[str]) -> None:
+    """Below it on every system: Windows takes what is before a colon for a drive, and after it for a file's stream."""
     archive = _run(*machine(tmp_path, own=False, integrity=False), tmp_path / "runs")
     with RunArchive(archive) as run:
         identity = run.identity

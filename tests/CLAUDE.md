@@ -171,13 +171,13 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Sweeps, variations, baseline | unit/test_test_case_schema.py | 1267 |
 | Suite file | unit/test_test_case_schema.py | 1389 |
 | Files | unit/test_test_case_schema.py | 1459 |
-| Fixtures and helpers | unit/test_record.py | 57 |
-| Body, joint and contact channels | unit/test_record.py | 83 |
-| Named signal checks | unit/test_record.py | 145 |
-| Actuators, joints and payloads | unit/test_record.py | 174 |
-| Index columns and writer labels | unit/test_record.py | 264 |
-| Archive format version | unit/test_record.py | 347 |
-| Controller state and fault log | unit/test_record.py | 384 |
+| Fixtures and helpers | unit/test_record.py | 66 |
+| Body, joint and contact channels | unit/test_record.py | 92 |
+| Named signal checks | unit/test_record.py | 154 |
+| Actuators, joints and payloads | unit/test_record.py | 183 |
+| Index columns and writer labels | unit/test_record.py | 273 |
+| Archive format version | unit/test_record.py | 356 |
+| Controller state and fault log | unit/test_record.py | 393 |
 | Stepper and estop catalog entries | unit/test_library_catalog.py | 26 |
 | Milestone 2 catalog types (LIB-019, LIB-025, LIB-026, LIB-027) | unit/test_library_catalog.py | 47 |
 | Parametrized case builders | unit/test_library_catalog.py | 184 |

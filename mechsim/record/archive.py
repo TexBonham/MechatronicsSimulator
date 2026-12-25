@@ -183,11 +183,19 @@ def design_files_hash(files: Iterable[tuple[str, bytes]]) -> str:
     return digest.hexdigest()
 
 
+def stays_in_a_folder(name: str) -> bool:
+    """Whether a file written under this name to a folder lies in it, on every system: Windows parts a path at a
+    backslash too, and takes what is before a colon for a drive or what is after it for a stream of the file."""
+    if "\\" in name or ":" in name:
+        return False
+    return not any(part in ("", ".", "..") for part in name.split("/"))
+
+
 def _check_folder(names: list[str]) -> None:
     """Paths below a folder, each once and in order, so that writing them to another folder stays inside it."""
     for name in names:
         check_text(name, "design folder file")
-        if any(part in ("", ".", "..") for part in name.split("/")) or "\\" in name:
+        if not stays_in_a_folder(name):
             raise RecordError(f"design folder file {name!r} is not a path below the design's folder")
     if names != sorted(set(names)):
         raise RecordError("the design folder's files are not in name order, each once")
@@ -676,7 +684,7 @@ def _design_folder(h5: h5py.File) -> tuple[tuple[str, bytes], ...]:
 
     def visit(name: str, item: Any) -> None:
         if isinstance(item, h5py.Dataset):
-            found[name] = item[...].tobytes()
+            found[_text(name)] = item[...].tobytes()
 
     h5[_DESIGN_FOLDER].visititems(visit)
     return tuple(sorted(found.items()))
@@ -684,13 +692,14 @@ def _design_folder(h5: h5py.File) -> tuple[tuple[str, bytes], ...]:
 
 def archived_design_files(path: Path) -> tuple[tuple[str, bytes], ...] | None:
     """The design's own files that the archive at `path` holds, the rest of it unread; None where there is no archive or
-    it does not open."""
+    it is damaged: a run asks this of the one it is about to replace, to say more of what changed, and never fails on
+    it."""
     try:
         with h5py.File(path, "r") as h5:
             if _text(h5.attrs.get("format", "")) != FORMAT:
                 return None
             return _design_folder(h5)
-    except OSError:
+    except Exception:
         return None
 
 

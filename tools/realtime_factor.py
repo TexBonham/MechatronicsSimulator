@@ -169,6 +169,10 @@ class MarkedArchiver:
         self._inner = inner
         self._marks = marks
 
+    def design_files(self, path: Path) -> tuple[tuple[str, bytes], ...] | None:
+        files: tuple[tuple[str, bytes], ...] | None = self._inner.design_files(path)
+        return files
+
     def write(self, path: Path, recording: Any, metadata: Any) -> str:
         self._marks.archiving = time.perf_counter()
         digest = str(self._inner.write(path, recording, metadata))
