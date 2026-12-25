@@ -76,3 +76,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Gate: invariant audit of round 12 | invariant-auditor (Opus) | 228K, 25 calls | no blocker, no major, six minor |
 | 2026-12-25 | Gate: review of round 12 | Fable (general-purpose) | 235K, 37 calls | FAIL on one item, the reader's proof on a screw carriage; `review-round12-gate.md` |
 | 2026-12-25 | M9-P5: a motor's report leads to the right answer; the pulses of a tick even | inline | ~350K | 108 random screw drives; `m9-p5.md`, 0e75c22 |
+| 2026-12-25 | Re-check of M9-P5 | Fable (general-purpose) | 228K, 35 calls | blocker closed; one false pass left (an undamped belt, 0.025 N m to spare) |
+| 2026-12-25 | M9-P5, after its re-check | inline | ~120K | f1914a3 |
