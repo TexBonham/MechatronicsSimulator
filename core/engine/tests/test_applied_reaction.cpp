@@ -55,10 +55,11 @@ using mechsim::engine::test::watch_balance;
 // The oracles are the balance of test_rope_reaction.cpp, (1) and (2) there, and closed forms of one backward Euler
 // step.
 //
-// Round-off. The balance is the step's own equation, so what is left is the solve's residual and the recording's
-// arithmetic: a few 2^-53 of the largest numbers in it. For the 2 kg weld at 1 kHz (w = 6283 1/s, h = 1 ms) those are
-// d v = 2 m w v = 2.5e4 N and m (1 + w h)^2 v / h = 1.1e5 N at 1 m/s: 1.2e-11 N each, against 1e-9 of 19.62 N. The pose
-// error's own rounding (1e-16 m times 7.9e7 N/m) is in the force the step applied and in the record alike.
+// Round-off. The balance is an identity of the step's own equation, and solving that leaves at most about 3 n eps T of
+// it (LU's backward error; n the velocity DOFs, eps = 2^-53, T the equation's largest term). The 1e-9 of the peak is a
+// margin over that, with T and n in the tolerance cells of ENG-013, ENG-020, ENG-035 and ENG-053: the narrowest is the
+// air's, 5.2e-11 N against 9.8e-9 N; the 2 kg weld at 1 kHz made at 1 m/s has T = m (1 + w h)^2 v / h = 1.1e5 N. The
+// pose error's own rounding (1e-16 m times 7.9e7 N/m) is in the force the step applied and in the record alike.
 //
 // Closed forms, one degree of freedom, load M, h the step.
 // (a) Weld (k = M w^2, d = 2 M w, no error at the start) made at relative speed v on a payload under the pull M a:
@@ -540,7 +541,7 @@ TEST_CASE("applied reaction: one step in the air is backward Euler's closed form
                 (mass * start_speed + h * (k * wind - spring * 0.01)) / (mass + h * k + h * h * spring);
             const double force = -spring * (0.01 + h * solved);
             const double reading = joint_of(provider, 0).generalized_force[0];
-            const double load = std::max(std::abs(force), 2.0 * mass * std::abs(start_speed));
+            const double load = std::abs(force);
             std::printf(
                 "[ENG-053] one step in the air, wind %g m/s, start %g m/s: the spring reads %.9g N, closed form %.9g "
                 "N; "
@@ -887,7 +888,7 @@ TEST_CASE("applied reaction: a landing on a carried carriage balances, the membe
     CHECK(least < weight - 1.0);
 }
 
-// ===== What does not change ==============================================
+// ===== Idle weld, contact and drag =======================================
 
 namespace {
 
@@ -926,8 +927,10 @@ MultibodyModel quiet_model(int segments) {
 
 }  // namespace
 
-// Terms that apply nothing leave every output as the model without them, bit for bit: shapes that never touch, a weld
-// that was released before the first step, an air density with no drag data.
+// Two models on one build: terms that apply nothing (shapes that never touch, a weld that was released before the first
+// step, an air density with no drag data) leave every output as the model without them, bit for bit. That a model
+// without them records what it did before brief M9-E2 is not tested here; it rests on the stored digests of G1 and P1
+// (INV-022).
 TEST_CASE("applied reaction: a model without weld, contact or drag records bit for bit as one that has them idle",
           "[ENG-020][ENG-035][ENG-053]") {
     for (const int segments : {0, 1, 8}) {

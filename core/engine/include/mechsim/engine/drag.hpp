@@ -3,6 +3,7 @@
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -57,15 +58,20 @@ struct Drag {
     Eigen::Quaterniond orientation = Eigen::Quaterniond::Identity();      // drag frame in the body frame
 };
 
-// The air's force at one reference point as the step holds it: k and P frozen at the step's start, so one expression
-// gives the force at the start (the start velocity) and the one the step applied (the velocity it solved).
+// The air's force at one reference point as the step holds it, k and P frozen at the step's start, and what it puts in
+// the step: one place for f, D and the force applied. `at` gives the force at the start (the start velocity) and the
+// one the step applied (the velocity it solved). Velocities are the reference point's in the world, J its Jacobian.
 struct DragForce {
-    double coefficient = 0.0;                              // k = c(A(u_s)) abs(u_s), N s/m
-    Eigen::Matrix3d across = Eigen::Matrix3d::Identity();  // P: a rope segment's I - n n^T, a body's I
-    Eigen::Vector3d wind = Eigen::Vector3d::Zero();        // w, m/s
+    double coefficient = 0.0;                        // k = c(A(u_s)) abs(u_s), N s/m
+    std::optional<Eigen::Matrix3d> across;           // P: a rope segment's I - n n^T; empty for a body, whose P is I
+                                                     // (a product with I would round k J^T J otherwise)
+    Eigen::Vector3d wind = Eigen::Vector3d::Zero();  // w, m/s
 
-    // -k P (velocity - w), N, velocity the reference point's in the world.
-    [[nodiscard]] Eigen::Vector3d at(const Eigen::Vector3d& velocity) const;
+    [[nodiscard]] Eigen::Vector3d relative(const Eigen::Vector3d& velocity) const;  // u = P (velocity - w), m/s
+    [[nodiscard]] Eigen::Vector3d at(const Eigen::Vector3d& velocity) const;        // -k u, N
+    // -k J^T u, for f, and k J^T P J, for D.
+    [[nodiscard]] Eigen::VectorXd generalized(const Eigen::MatrixXd& jacobian, const Eigen::Vector3d& velocity) const;
+    [[nodiscard]] Eigen::MatrixXd damping(const Eigen::MatrixXd& jacobian) const;
 };
 
 // "area", "sphere", "box", "cylinder"; any other name throws InvalidModelError (a shape the table does not hold).

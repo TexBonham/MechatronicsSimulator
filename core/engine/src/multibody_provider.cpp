@@ -3075,19 +3075,17 @@ void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::Vecto
         const Eigen::Vector3d point = world_point(x, body.com);
         DragRecord record;
         record.jacobian = point_jacobian(kin, i, point);
-        const Eigen::MatrixXd& j = record.jacobian;
-        record.rate = j * v;
-        const Eigen::Vector3d relative = record.rate - wind;
+        record.rate = record.jacobian * v;
+        record.law.wind = wind;
+        const Eigen::Vector3d relative = record.law.relative(record.rate);
         const double speed = relative.norm();
         if (!(speed > 0.0)) {
             continue;
         }
         const Eigen::Vector3d direction = body.drag.orientation.conjugate() * (x.rotation * (relative / speed));
-        const double k = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
-        terms.force -= k * (j.transpose() * relative);
-        terms.damping += k * (j.transpose() * j);
-        record.law.coefficient = k;
-        record.law.wind = wind;
+        record.law.coefficient = 0.5 * rho * body.drag.coefficient * projected_area(body.drag, direction) * speed;
+        terms.force += record.law.generalized(record.jacobian, record.rate);
+        terms.damping += record.law.damping(record.jacobian);
         record.points.emplace_back(i, point);
         drag_cache_.push_back(std::move(record));
     }
@@ -3109,20 +3107,18 @@ void MultibodyProvider::add_drag_terms(const Kinematics& kin, const Eigen::Vecto
             if (n.norm() > 0.0) {
                 n.normalize();
             }
-            const Eigen::Matrix3d across = identity - (n * n.transpose());
             DragRecord record;
+            record.law.across = identity - (n * n.transpose());
+            record.law.wind = wind;
             record.rate = 0.5 * (a.velocity + b.velocity);
-            const Eigen::Vector3d relative = across * (record.rate - wind);
-            const double speed = relative.norm();
+            const double speed = record.law.relative(record.rate).norm();
             if (!(speed > 0.0)) {
                 continue;
             }
-            const double k = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
+            record.law.coefficient = 0.5 * rho * rope.drag_coefficient * rope.diameter * l * speed;
             record.jacobian = 0.5 * (a.jacobian + b.jacobian);
-            const Eigen::MatrixXd& mid = record.jacobian;
-            terms.force -= k * (mid.transpose() * relative);
-            terms.damping += k * (mid.transpose() * across * mid);
-            record.law = DragForce{k, across, wind};
+            terms.force += record.law.generalized(record.jacobian, record.rate);
+            terms.damping += record.law.damping(record.jacobian);
             record.share = 0.5;
             for (const RopePoint* end : {&a, &b}) {
                 if (end->body >= 0) {

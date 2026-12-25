@@ -22,7 +22,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
 | `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `rope_step_force` (`RopeStepForce`: a segment's start pull, K and D blocks and the force the step applied, one place for all four), `validate_rope_parameters` (ENG-047, ADR 0016) |
-| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag`, `DragForce` (k, P, wind; `at(velocity)`: the start's force or the applied one) (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
+| `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag`, `DragForce` (k, P, wind; `at(velocity)`: the start's force or the applied one; `generalized` and `damping`: what it puts in f and D) (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
 | `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, weight_scale, moment_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s; gravity scales W, M per kind from the subtrees, a kind at or below 1e4 eps of its own has nothing acting, scales floored at 1e-4 of it); derivation in the header (ENG-054; neutrality in the constrained tangent) |
 
 ## DynamicsProvider hooks
@@ -149,7 +149,7 @@ cap `iteration_cap` (50) else `SolverNonConvergenceError`; then `projection_iter
 min-norm steps; drift > `drift_threshold_m/_rad` (1e-6) throws `DriftError(t, cause, index)`.
 `step(integrator, state)`: steps, records `outputs()` (body pose and twists; joint `S^T f` and wrench; constraint
 impulse, force, errors; `contacts`; `payloads`), clears inputs. `record_step_forces` puts contacts, drag and welds into the balance and the outputs as the step
-applied them: `ContactRecord`, `DragRecord`, `WeldRecord` hold each term's law, its map from v and its start rate from the last `evaluate`, read at the solved velocity (`SolvedStep`; brief M9-E2).
+applied them: `ContactRecord`, `DragRecord`, `WeldRecord` hold each term's law, its map from v and its start rate from the last `evaluate`, read at the solved velocity (`SolvedStep`; brief M9-E2). G1 and P1, whose digests INV-022 stores, have no weld, contact or drag, so that brief moved neither.
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
@@ -355,9 +355,9 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Members, ropes and model changes | src/multibody_provider.cpp | 1374 |
 | Static start | src/static_start.cpp | 168 |
 | Air drag | src/multibody_provider.cpp | 3026 |
-| Inputs and outputs | src/multibody_provider.cpp | 3137 |
-| Joint backlash | src/multibody_provider.cpp | 3216 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3832 |
+| Inputs and outputs | src/multibody_provider.cpp | 3133 |
+| Joint backlash | src/multibody_provider.cpp | 3212 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3828 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -383,12 +383,12 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Snap evaluation start by step count | tests/test_rope.cpp | 459 |
 | Release and payload mass | tests/test_rope.cpp | 502 |
 | Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 31 |
-| Applied weld force (brief M9-E2) | tests/test_applied_reaction.cpp | 119 |
-| Applied contact force | tests/test_applied_reaction.cpp | 290 |
-| Applied drag | tests/test_applied_reaction.cpp | 463 |
-| Applied forces together | tests/test_applied_reaction.cpp | 555 |
-| Landing on a travel limit | tests/test_applied_reaction.cpp | 676 |
-| What brief M9-E2 leaves as it was | tests/test_applied_reaction.cpp | 890 |
+| Applied weld force (brief M9-E2) | tests/test_applied_reaction.cpp | 120 |
+| Applied contact force | tests/test_applied_reaction.cpp | 291 |
+| Applied drag | tests/test_applied_reaction.cpp | 464 |
+| Applied forces together | tests/test_applied_reaction.cpp | 556 |
+| Landing on a travel limit | tests/test_applied_reaction.cpp | 677 |
+| Idle weld, contact and drag | tests/test_applied_reaction.cpp | 891 |
 | Rest on a flank | tests/test_joint_backlash.cpp | 98 |
 | Crossing the gap | tests/test_joint_backlash.cpp | 153 |
 | The flank pushes and cannot pull | tests/test_joint_backlash.cpp | 295 |
