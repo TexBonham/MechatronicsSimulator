@@ -53,3 +53,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-E3 second fix round: the share is of the rope's own motion and stretch | module-writer | 400K, 66 calls | 7229132; 143 of 360 random ropes end at 1 ms, one at 0.1 ms |
 | 2026-12-25 | E3 and L2 joined, the rope lines' plain texts, the fixes of the check before landing 4 | inline | ~150K | `wip/12-land4` c068863 |
 | 2026-12-25 | Check before landing 4: E3's second fix round, L2's, the join | Fable (general-purpose) | 243K, 34 calls | accept, accept with fixes, accept with fixes; no run of before moved by a bit |
+| 2026-12-25 | M9-P: the reader trial, a jib arm | general-purpose (Opus) | 298K, 44 calls | both cases pass; the report's advice ends the run: `m9-p-result.md` |
