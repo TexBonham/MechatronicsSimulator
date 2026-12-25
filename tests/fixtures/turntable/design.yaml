@@ -1,0 +1,109 @@
+name: turntable
+version: 0.1.0
+source_hash: unset
+status: draft
+description: A geared stepper homes a turntable on a hall sensor and indexes it by a third of a turn.
+catalog: parts
+environment:
+  gravity: [0 m/s**2, 0 m/s**2, -9.81 m/s**2]
+  ambient_temperature: 293.15 K
+bodies:
+  - name: base
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 m, 0 m, -30 mm], size: [100 mm, 100 mm, 20 mm]}
+  - name: motor_shaft
+    material: bearing_steel_52100
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 m, 0 m, 0 m], radius: 2.5 mm, length: 20 mm}
+  - name: table
+    material: aluminium_6063_t5_extrusion
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 m, 0 m, 0 m], radius: 80 mm, length: 10 mm}
+joints:
+  - name: base_mount
+    type: fixed
+    parent: world
+    child: base
+    placement: {position: [0 m, 0 m, 100 mm]}
+  - name: motor_spin
+    type: revolute
+    parent: base
+    child: motor_shaft
+    placement: {position: [0 m, 0 m, -58 mm]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: table_joint
+    type: revolute
+    parent: base
+    child: table
+    placement: {position: [0 m, 0 m, 0 m]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {limits: {lower: -0.5 rad, upper: 3 rad}, friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+components:
+  - name: table_motor
+    type: stepper_behavioral
+    part: my_nema17
+    mechanical:
+      - {mount: face, body: base}
+      - {mount: shaft, joint: motor_spin}
+  - name: table_gear
+    type: planetary_gearbox
+    part: planetary_10to1
+    mechanical:
+      - {mount: input, joint: motor_spin}
+      - {mount: output, body: table}
+  - name: table_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - {name: table_driver.step, pin: step, direction: consumes}
+      - {name: table_driver.dir, pin: dir, direction: consumes}
+      - {name: table_driver.enable, pin: enable, direction: consumes}
+  - name: home_sensor
+    type: hall_home_sensor
+    part: hall_a3144
+    mechanical:
+      - {mount: body, body: base}
+    signals:
+      - {name: home_sensor.out, pin: out, direction: emits}
+    senses: {joint: table_joint, position: -0.3 rad, actuate_above: false}
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides: {output_voltage: 3.3 V, max_current: 1 A}
+wiring:
+  - {source: motor_supply.v_out, destination: table_driver.vmot}
+  - {source: motor_supply.gnd, destination: table_driver.gnd}
+  - {source: table_driver.coil_a, destination: table_motor.coil_a}
+  - {source: table_driver.coil_b, destination: table_motor.coil_b}
+pin_bindings:
+  - {signal: table_driver.step, pin: PK0, mode: pulse_output}
+  - {signal: table_driver.dir, pin: PJ0, mode: digital_output}
+  - {signal: table_driver.enable, pin: PJ1, mode: digital_output}
+  - {signal: home_sensor.out, pin: PF0, mode: digital_input}
+power:
+  rails:
+    - {name: motor_power, supply: motor_supply, consumers: [table_driver]}
+    - {name: logic, supply: logic_supply, consumers: []}
+  controller_rail: logic
+firmware:
+  path: firmware
+  application: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes: {1: homing, 2: indexing, 3: done}
