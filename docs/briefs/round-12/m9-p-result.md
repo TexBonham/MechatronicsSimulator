@@ -36,3 +36,20 @@ Given the first reader's arm and the guide. No line led into an error on the arm
 | 10 | The report does not name the fault or the lost steps' event, `replay` does; a tube loaded past yield has no line of its own without a criterion | yes | owner, gate item 24 |
 | 11 | `validate` tells the errors alone and the warnings only once they are repaired; not in the guide | as the row says (DES-061) | P3, the guide |
 | 12 | The motor's peak pull goes on rising with `substeps` | known, gate item 14 | - |
+
+## The third reader and the re-check of P3 (2026-12-25, `wip/12-land5` f499a0e, `m9-p-third.md`)
+
+Five variants of the arm, eight cases, with the reader's own calculation beside them (`/home/user/my-arm-3/`). Most lines came true to the digit. What did not:
+
+| # | Found | Cause | Where it went |
+|---|---|---|---|
+| 1 | "Run again with 11, the most that is sure to run" ends the run at its first step (also the re-check, on a machine of its own) | **The engine's check itself.** Its eigenvalues were taken on (u, v, a), whose entries span 1e10, and came out as round-off: 1.21 where 60 digits give 0.99995, another answer for a step that differs in its last bit. Every refusal the readers met, 13, 14 and 11, and every gap was a false alarm | the engine, computed in one unit (`lag_spectral_radius`), held to 60 digits; the arm, its wire and the re-check's machine now run at 1 to 1000 |
+| 2 | `long` J2 passes "drops 3 degrees at most" at 1.2 degrees where the reader's calculation gives 4.1 and the rigid tube on a softened gear 4.5 | the load does not swing with the flexible body (ENG-052, one way) | the line on the bend and the guide say it; the coupling: owner, gate item 22 |
+| 3 | More `substeps` take the tube's stress after a blow away from the truth | as 2: the chain rings alone | no finer step is advised for it after a blow |
+| 4 | "Divide by the section's modulus" holds only for a cantilever on the joint that turns it (the re-check, on the gantry's rails) | the text | said of such a member alone |
+| 5 | `static_start`: "Nothing to do", and the firmware reports a lost position at once | the encoder counts the sag | the note says so |
+| 6 | "Peaks may stay too low" where they were too high; "the bending follows the load" where it read 26 % above | the texts | reworded |
+| 7 | `torque_margin` above 0 and 23 steps lost | the guide | the guide |
+| 8 | Not named in the report: which fault, that the rope went slack and when, units on a crossing; two files of one case id write one recording | - | owner, gate item 24 |
+
+**The coordinator's miss:** the first reader's refusal was taken for a property of the machine. Brief P1 asked whether the check is monotone in the count, its writer found that it is not, and two briefs (P1, P3) were spent on advice around the gaps before anybody asked why a finer step should be refused at all.

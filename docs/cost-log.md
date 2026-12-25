@@ -65,3 +65,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Re-check before landing 5: the coordinator's fixes and the join | Fable (general-purpose) | 208K, 40 calls | accept with fixes; a supply at exactly half or double was not told |
 | 2026-12-25 | M9-P repeat: a second reader acts on the report | general-purpose (Opus) | 225K, 23 calls | no error on the way, but lines that are not true: `m9-p-result.md`, second table |
 | 2026-12-25 | M9-P3: report lines that are true and can be used | module-writer | 510K, 124 calls | d261967; the brief's reading of the shaking factor was wrong, found by it |
+| 2026-12-25 | Invariant audit of landing 5's last part | invariant-auditor (Sonnet) | 81K, 13 calls | no blocker |
+| 2026-12-25 | Re-check of M9-P3 | Fable (general-purpose) | 262K, 34 calls | accept with fixes; a count called sure is refused: led to the engine's round-off |
+| 2026-12-25 | M9-P, the third reader | general-purpose (Opus) | 256K, 21 calls | `m9-p-result.md`, third table |
+| 2026-12-25 | M9-P4: the check of a carried load in one unit, the lines the third reader proved false | inline | ~300K | `lag_spectral_radius`; two briefs had worked around it |
