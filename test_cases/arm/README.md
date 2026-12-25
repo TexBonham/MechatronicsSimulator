@@ -28,3 +28,6 @@ within 2 %; the reference tier reads the load itself.
 The baseline (brief M5-A2, 2026-12-18): written by `mechsim suite test_cases/arm --write-baseline`; a suite file needs
 its baseline to exist, so the first was written from the folder without `suite.yaml` and the cases' baseline lines,
 then rewritten by the suite with both (every case hash the committed file's).
+Regenerated whole on landing 3 of round 12 (2026-12-25): each entry's `run` gains `design_files_hash` (SCO-011, brief M9-D1), `unset` since
+no file of the arm's own lies beside its `design.yaml`; 57 entries, no status, value, limit or time moved, design and case hashes from edits
+of those files' text since it was written.
