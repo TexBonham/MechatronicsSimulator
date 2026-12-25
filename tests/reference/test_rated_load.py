@@ -296,7 +296,7 @@ def test_the_settle_time_starts_again_when_a_payload_is_picked_up_again() -> Non
     c = STEP * mass * w * (w * STEP + 2.0) / reduced
     first = reduced * (parted / STEP + G * (1.0 + mass / CARRIAGE)) * c / (1.0 + c) / G
     print(f"start {pulls[:4]!r} kg, second hold {pulls[20:28]!r} kg, row {row.value!r} kg at {row.time} s")
-    print(f"second hold's first step {float(pulls[22])!r} kg, closed form {first!r} kg ({pulls[22] / first - 1.0:+.2e})")
+    print(f"first step {float(pulls[22])!r} kg, closed form {first!r} kg ({pulls[22] / first - 1.0:+.2e})")
     assert pulls[22] == pytest.approx(first, rel=INT_039, abs=0.0)
     assert min(pulls[22:24]) > 5.0
     assert row.flags == ()
