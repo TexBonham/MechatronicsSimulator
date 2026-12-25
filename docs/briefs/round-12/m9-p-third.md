@@ -2,7 +2,7 @@
 
 After P3 (`m9-p3.md`). Agent: general-purpose (Opus), fresh. Call cap 30. The section "What the agent is told" goes to it word for word, nothing else of this file.
 
-For the coordinator: five folders in `/home/user/my-arm-3/`, the second reader's machines without their notes, runs and counts of `substeps`; the worktree's `git status` clean before and after. **The proof holds** when of every kind of line the reader can say what it means for the machine and what to do, and no line they followed proves false or leads to an error. A line that is right and could be better is a finding for a later round.
+For the coordinator: folders in `/home/user/my-arm-3/` (the fourth reader: `/home/user/my-arm-4/`), the second reader's machines without their notes, runs and counts of `substeps`; the worktree's `git status` clean before and after. **The proof holds** when of every kind of line the reader can say what it means for the machine and what to do, and no line they followed proves false or leads to an error. A line that is right and could be better is a finding for a later round.
 
 ## What the agent is told
 
