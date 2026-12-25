@@ -67,8 +67,8 @@ def _by_hand() -> tuple[float, float]:
 
 
 def test_by_hand_the_motor_keeps_every_step() -> None:
-    """Half a step behind and 1.36 N m: under the 2 steps at which it pulls out and under what the curve leaves at twice
-    the pace, 1.4 N m at 300 rpm, which the rotor reaches when it swings past its command."""
+    """Half a step behind and 1.353 N m: under the 2 steps at which it pulls out and under what the curve leaves at
+    twice the pace, 1.4 N m at 300 rpm, which the rotor reaches when it swings past its command."""
     behind, torque = _by_hand()
     print(f"{behind:.4f} steps behind, {torque:.4f} N m")
     assert behind == pytest.approx(0.504, abs=0.002)

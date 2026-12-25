@@ -75,6 +75,7 @@ from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.run_rules import (
     FRAME_BITS,
     FRAME_PULSES,
+    SIGNIFICANT_DIGITS,
     brake_fault,
     carried_selections,
     carried_words,
@@ -1810,18 +1811,31 @@ def undamped_motors(build: CoreBuild | None) -> frozenset[str]:
 MOTOR_STEP = 2e-4
 
 
-def stepper_step_lines(build: CoreBuild, step: float, static_start: bool = False) -> tuple[Approximation, ...]:
+def motor_step(step: Fraction) -> str:
+    """The longest physics step up to `MOTOR_STEP`, in ms, that is a whole part of `step` (s) and can be written out: a
+    run takes only whole parts of the firmware's tick (`rate_refusal`), and `step` is one. A step of a case has at most
+    `SIGNIFICANT_DIGITS` digits, so a tenth, a hundredth and so on of it always can."""
+    parts = math.ceil(step / Fraction(repr(MOTOR_STEP)))
+    while True:
+        part = 1000 * step / parts
+        text = f"{float(part):.{SIGNIFICANT_DIGITS}g}"
+        if Fraction(text) == part:
+            return text
+        parts += 1
+
+
+def stepper_step_lines(build: CoreBuild, step: Fraction, static_start: bool = False) -> tuple[Approximation, ...]:
     """One line per stepper in a run whose physics step (s) is longer than `MOTOR_STEP`: its drive, the detent's tangent
     at the angle predicted for the step's end, is renewed once per physics step however many engine steps follow it
     (SIG-033, PHY-034). `static_start` whether the run starts at rest, which a finer step can refuse (ENG-054)."""
-    if step <= MOTOR_STEP * (1.0 + 1e-9):
+    if step <= Fraction(repr(MOTOR_STEP)):
         return ()
     end = "."
     if static_start:
         end = "; if `static_start` fails, do as the error says."
     text = (
         "lost steps and `torque_margin` can be wrong at this time step. Judge both with "
-        f"`rates: {{physics_step: {1e3 * MOTOR_STEP:g} ms}}`, not more `substeps`{end}"
+        f"`rates: {{physics_step: {motor_step(step)} ms}}`, not more `substeps`{end}"
     )
     lines: list[Approximation] = []
     for instance in build.wiring.instances:
@@ -1829,9 +1843,9 @@ def stepper_step_lines(build: CoreBuild, step: float, static_start: bool = False
             continue
         detail = (
             f"motor '{instance.name}': the detent tangent (K, rest) at the angle predicted for the step's end is "
-            f"renewed once per physics step of {step:.6g} s (SIG-033, PHY-034): what the rotor does within the step is "
-            "not in the torque margin nor in the loss of synchronism, and with more engine steps per physics step the "
-            "held tangent can feed the rotor's swing until steps are lost that the machine keeps; judged at "
+            f"renewed once per physics step of {float(step):.6g} s (SIG-033, PHY-034): what the rotor does within the "
+            "step is not in the torque margin nor in the loss of synchronism, and with more engine steps per physics "
+            "step the held tangent can feed the rotor's swing until steps are lost that the machine keeps; judged at "
             f"{MOTOR_STEP:g} s or less"
         )
         lines.append(Approximation(detail, Plain(text, "Motor", ((instance.name, ""),))))
