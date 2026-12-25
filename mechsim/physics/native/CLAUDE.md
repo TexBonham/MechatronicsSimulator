@@ -13,6 +13,8 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | `element_kinds(model)` | Kinds present, written as `elements` |
 | `efficiency_damping_lines(model, values)` | One line per transmission in `NativeAdapter.efficiency_damping_record()` (summed loss-energy bound B and loss energy E from the evaluation start, J): a line when B > `EFFICIENCY_LOSS_ERROR_LIMIT` 0.05 E (ENG-056); `CoreDriver` appends them at the end of a native run |
 | `driven_mode_lines(model, decays, scheme=None)` | One line per driven joint from the run's largest scheme decay pi x (`NativeAdapter.driven_scheme_decay()`), `mode_text(x)`; `CoreDriver` appends them at the end of a native run (rulings 44, 45); on the tier `Scheme.mode(x)` (PHY-039) |
+| `motor_step_first(lines)` | The run's lines with the advice to raise `substeps` replaced by the later text, for a physics step too long for its steppers (SIG-033, SCO-013) |
+| `without_ringing_advice(lines, model, values)` | Drops the advice to follow a carrying member's ringing closer where the run rang beyond `SHAKEN` (PHY-035, SCO-013) |
 | `within_reach(lines, substeps, takes)`, `Advice`, `advised(...)` | A plain text that names a number of `substeps`, or says to raise them, is an `Advice`: `wants` the number, and what it says instead where the engine refuses it (`most`, `finest`, `none`; ENG-052, SCO-013). `CoreDriver` passes the run's lines through `within_reach` at the end with `CarriedRecord.takes_substeps`: a line whose own number is taken stays, a refused one names `sure_substeps(takes)`, the count up to which every number is taken, asked from 1 up to `COUNTS_ASKED` |
 | Ropes (PHY-041, PHY-036) | `rope_lines(model, NativeAdapter.rope_record().values(), substeps)`: per rope a line where its set came back, one for steps over the limit of the energy of the rope's own motion and stretch; `held_tensions(values)` per rope for `held_rope_lines` (`core_driver.py`) |
 | Tier (PHY-039, TST-051) | `translate(..., integrator, rho_inf)`: keys `integrator`/`rho_inf` only on the tier (rho_inf 0.5 when not given); `Scheme(integrator, rho_inf)` (`mode`, `integrates`, `source`) threads every mode line; `tier_matrix(x, rho, bias_jacobian)` the 3 x 3 amplification over (u, h v, h^2 a), `tier_mode` (kept r^(2 pi / theta), ratio theta / x of the principal complex eigenvalue, from the characteristic cubic in closed form, not LAPACK, INV-023), `tier_mode_text` (flag below `TIER_RESOLUTION` 0.99 in either: x above 0.286 at 0.5), `tier_bias_loss` (pi [(1 - af) beta + ((1 - rho)/(1 + rho))^3] x^3), `tier_bias_bound` (0.65465 at 0.5), `tier_lines(values)` (bias parts above `BIAS_LOSS_LIMIT` 1e-3, class changes) from `NativeAdapter.tier_record()`; on the tier a rope finding line (U37) and the unilateral contact line, and no snatch line (ruling 22's figure is backward Euler's; a snatch ends a tier run); on the default tier `contact_activation_lines(model, values)` from `NativeAdapter.contact_activation_record().values()` (h, K_n, [(body, own mass, engine m_eff)]): bodies with K_n h^2 / m_eff above `CONTACT_ACTIVATION_LIMIT` 0.1, written by `CoreDriver` after load |
@@ -43,9 +45,9 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Section | File | Line |
 |---|---|---|
-| Plain texts | translate.py | 306 |
-| Joints | translate.py | 584 |
-| Shapes and contacts | translate.py | 745 |
-| Members, ropes and transmissions | translate.py | 936 |
-| Loop closures | translate.py | 1831 |
-| Model | translate.py | 1931 |
+| Plain texts | translate.py | 305 |
+| Joints | translate.py | 617 |
+| Shapes and contacts | translate.py | 778 |
+| Members, ropes and transmissions | translate.py | 969 |
+| Loop closures | translate.py | 1874 |
+| Model | translate.py | 1974 |

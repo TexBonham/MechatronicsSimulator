@@ -108,8 +108,8 @@ after that stage).
 | Brake | tests/test_m2_components.cpp | 523 |
 | Power loss | tests/test_m2_components.cpp | 744 |
 | Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 784 |
-| Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 434 |
-| Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 530 |
+| Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 433 |
+| Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 529 |
 | Encoders and limit switch | tests/test_sensors.cpp | 39 |
 | Linear encoder | tests/test_sensors.cpp | 299 |
 | Sensor pipeline | tests/test_sensors.cpp | 399 |

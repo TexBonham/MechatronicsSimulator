@@ -131,6 +131,10 @@ Round 11 (51 rows; the archive): writer brief median 258K (131K-367K, 8 runs); F
 or re-check's row is the whole transcript (194K-493K, 236K-288K), so a narrow re-check is better fresh with the first review's text; Sonnet invariant audit
 median 93K; gate: Sonnet reference 92K, Opus audit 332K (it found what fell between briefs), Fable gate review 212K; Haiku close sweep 192K.
 A fix round runs the `long_run` tests of what it touches: one that did not reached the gate red.
+Round 12 (rows in the archive): writer brief median 476K (320K-555K, 11 runs, 40-124 calls: twice round 11's; briefs of texts and of the engine alike); Fable
+stage review median 225K (185K-311K, 10 runs), a fresh narrow re-check median 222K (171K-262K, 10 runs); Sonnet invariant audit median 86K; a reader of the guide (Opus)
+median 248K; gate: Opus audit 228K, Fable gate review 235K; Haiku close sweep 122K. A machine nobody had built yet found what reviews of the diff did not: the
+reader trial and the gate reviewer's own machines caught five faults older than the round.
 
 | Agent | Model | Purpose | Reference run (tokens / calls) |
 |---|---|---|---|
@@ -161,7 +165,7 @@ Detail: `docs/milestones.md`.
 | M6 | Gate passed 2026-12-22, confirmed by the owner 2026-12-23; merged to main (PR #11): round 9, hardening: recordings off numpy's CPU-dependent kernels (INV-023), the H7's facts in `chip.yaml`, hulls hashed, native and emulated pins equal on G1 to G4 (CTL-015); plan `docs/briefs/round-09/plan.md` |
 | M7 | Gate passed 2026-12-23, confirmed by the owner the same day (`docs/briefs/round-10/gate-decisions.md`); merged to main (PR #12): round 10, version 1 finished: closed loops (ADR 0021), joint backlash (ADR 0003 amendment), the last stubs, unit kinds and part tiers, engine speed measured; plan `docs/briefs/round-10/plan.md` |
 | M8 | Gate passed 2026-12-24, confirmed by the owner the same day (`docs/briefs/round-11/gate-decisions.md`); merged to main (PR #13): round 11 (`round/11-milestone-8`), bring your own machine: `validate` names what a run refuses (DES-058, TST-030), the guide `designs/GUIDE.md`, a user's parts and firmware beside the design (DES-059, DES-060), the proof kept as ACC-055; the rope force in recorded reactions (ENG-047); plan `docs/briefs/round-11/plan.md` |
-| M9 | Running since 2026-12-24: round 12 (`round/12-milestone-9`), what is recorded is what acted (welds, contacts, drag: ENG-047; the rope snap), and what is said can be acted on (one set of rules for `validate` and the run, warnings, plain report lines); plan `docs/briefs/round-12/plan.md` |
+| M9 | Gate run 2026-12-25, for the owner (`docs/briefs/round-12/gate-decisions.md`): round 12 (`round/12-milestone-9`), what is recorded is what acted (welds ENG-035, contacts ENG-020, drag ENG-053, the rope snap ENG-047), and what is said can be acted on (one set of rules for `validate` and the run, warnings DES-061, plain report lines SCO-013); four readers of the guide, the jib and the screw carriage kept as ACC-056 and ACC-057; plan `docs/briefs/round-12/plan.md` |
 
 ## Decisions
 

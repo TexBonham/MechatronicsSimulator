@@ -1,5 +1,10 @@
 # core/engine: history
 
+## Round 12 close (2026-12-25)
+
+- Moved from `CLAUDE.md` (round diary): "G1 and P1, whose digests INV-022 stores, have no weld, contact or drag, so that brief moved neither." (brief M9-E2, recorded forces).
+- Moved from `CLAUDE.md` (measured run cost): "0.8 % of G9's engine time" on the `SolvedStep` kinematics pass (recorded reactions, ENG-047).
+
 ## Round 11 close (2026-12-24)
 
 - Moved from `CLAUDE.md` (provenance only): brief M8-E1, in the recorded-reactions sentence of the rope section.
