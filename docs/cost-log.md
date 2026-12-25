@@ -51,3 +51,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-L2 fix round | module-writer (resumed) | 599K, 32 calls (whole transcript) | 7ad28c1; the coordinator's cause for the turntable's lost steps was wrong, found by it |
 | 2026-12-25 | Own check of M9-L2's fix round; every shipped case at the substeps its report advises | inline | ~60K | A6 fails at 7, no gantry verdict moves: gate item 16 |
 | 2026-12-25 | M9-E3 second fix round: the share is of the rope's own motion and stretch | module-writer | 400K, 66 calls | 7229132; 143 of 360 random ropes end at 1 ms, one at 0.1 ms |
+| 2026-12-25 | E3 and L2 joined, the rope lines' plain texts, the fixes of the check before landing 4 | inline | ~150K | `wip/12-land4` c068863 |
+| 2026-12-25 | Check before landing 4: E3's second fix round, L2's, the join | Fable (general-purpose) | 243K, 34 calls | accept, accept with fixes, accept with fixes; no run of before moved by a bit |
