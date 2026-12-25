@@ -38,3 +38,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Stage review of M9-V3 | Fable (general-purpose) | 252K | 31 calls; accept with fixes; two warnings on sound designs |
 | 2026-12-25 | M9-D1 fix round | schema-author (resumed) | 474K | 22 calls (whole transcript); 09a6446, f5a044b; the real-time step of CI had failed on a stand-in |
 | 2026-12-25 | M9-V3 fix round | module-writer (resumed) | 600K | 30 calls (whole transcript); cae5eeb, 9f6a7f3; seven items |
+| 2026-12-25 | Narrow re-check of M9-V3 and M9-D1 together | Fable (general-purpose, fresh) | 205K | 24 calls; both accepted; 60 edits through `suite --write-baseline`, no result lost |
