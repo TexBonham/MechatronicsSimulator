@@ -56,7 +56,7 @@ def hogging_note(member: str, bound: float, read: float, largest: float | None =
         beside += f", {number_text(largest)} N m"
     text = (
         f"beside a joint it carries the bending moment may read up to {number_text(bound)} N m too low, more while it "
-        f"rings. Nothing to do unless that is much against {beside}."
+        f"rings. If that is much against {beside}, take more `segments`."
     )
     return Approximation(detail, Plain(text, "Flexible body", ((member, ""),)))
 

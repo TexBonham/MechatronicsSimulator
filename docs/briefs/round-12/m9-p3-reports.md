@@ -1,5 +1,7 @@
 # M9-P3: the reports as a reader gets them
 
+As of d261967. The counts of 13 and 14 `substeps` below were the engine's round-off (brief M9-P4, `m9-p-result.md`, third table): the arm runs at any number since, and the lines on bending, ringing and the start read otherwise.
+
 The second reader's machines (`my-arm-2/jib`, `my-arm-2/wire/jib`), copied; the changed sentences first, each with the run it stands in, then J1,
 J2, W1 and W2 at the count their lines lead to, in full.
 

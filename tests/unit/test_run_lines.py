@@ -503,7 +503,7 @@ def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_dampin
     assert undamped.plain.printed().endswith("State that if you know it: `viscous_damping`.")
     (early,) = translate.driven_mode_lines(model, [(shaft, math.pi * 0.7)])
     assert_plain(early)
-    assert "the peak torque reads too low" in early.plain.printed()
+    assert "peak torque reads low, after a blow high" in early.plain.printed()
     (beyond,) = translate.driven_mode_lines(model, [(shaft, math.pi * 5.0)], substeps=50)
     assert_plain(beyond)
 

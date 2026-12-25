@@ -1809,7 +1809,9 @@ def test_strength_says_where_own_weight_can_make_a_carried_couples_read_low(
         stress = member_normal_stress(loads, section, member_inputs, bodies).max()
         axial = max(np.abs(loads.start_force[:, 0]).max(), np.abs(loads.end_force[:, 0]).max()) / section.area
         anywhere = float(stress - axial) * section.i_z / section.c_y
-        assert note_text(lines[0]).endswith(f"against the largest in the body, {number_text(anywhere)} N m.")
+        assert note_text(lines[0]).endswith(
+            f"against the largest in the body, {number_text(anywhere)} N m, take more `segments`."
+        )
     else:
         assert lines == []
     record = node_record(member_inputs.nodes, member_inputs, _CARRIED_GRAVITY)

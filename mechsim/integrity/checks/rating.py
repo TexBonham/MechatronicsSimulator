@@ -38,8 +38,9 @@ FLAG = "load_above_capacity"
 # What a line of the check about the whole run starts with; one about a tool names it (`_lead`).
 RUN_LEAD = "rated load (INT-039): "
 STANDARD_GRAVITY = 9.80665
-# A payload's rope whose snatch the step does not resolve (`PayloadLoad.snatch`): on the row, in the stored note and in
-# its plain text. The 15 percent (ruling 22) is of a rope between stiff ends and no bound: on an arm it was 45.
+# A payload's rope whose snatch the step does not resolve (`PayloadLoad.snatch`): on the row, in the stored note, which
+# keeps its words, and in that note's plain text. The 15 percent (ruling 22) is of a rope between stiff ends and no
+# bound: on an arm it was 45 (INT-039).
 SNATCH_LABEL = (
     "the first pull of the payload's rope after slack reads too low at this step, by 15 % on a stiff machine and far "
     "more on one that gives"

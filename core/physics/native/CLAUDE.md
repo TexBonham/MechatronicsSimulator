@@ -55,7 +55,7 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 | Adapter | src/native_adapter.cpp | 631 |
 | Inputs | src/native_adapter.cpp | 1203 |
 | Step and outputs | src/native_adapter.cpp | 1428 |
-| Mid-run changes | src/native_adapter.cpp | 1855 |
+| Mid-run changes | src/native_adapter.cpp | 1860 |
 | Fixtures and helpers | tests/test_native_adapter.cpp | 37 |
 | Load and step | tests/test_native_adapter.cpp | 167 |
 | Joint drives (PHY-034) | tests/test_native_adapter.cpp | 246 |
