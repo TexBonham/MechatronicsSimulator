@@ -40,4 +40,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-V3 fix round | module-writer (resumed) | 600K | 30 calls (whole transcript); cae5eeb, 9f6a7f3; seven items |
 | 2026-12-25 | Narrow re-check of M9-V3 and M9-D1 together | Fable (general-purpose, fresh) | 205K | 24 calls; both accepted; 60 edits through `suite --write-baseline`, no result lost |
 | 2026-12-25 | M9-E3 part 2: a taut set that always settles | module-writer (resumed) | 531K, 58 calls (whole transcript) | cdd5187; 224 of 400 random rigs stopped before, none now |
-| 2026-12-25 | Invariant audit of M9-E3 | invariant-auditor (Sonnet) | see its notice | no user told of a settled step; a test's bound wider than its row |
+| 2026-12-25 | Invariant audit of M9-E3 | invariant-auditor (Sonnet) | 106K | no user told of a settled step; a test's bound wider than its row |
