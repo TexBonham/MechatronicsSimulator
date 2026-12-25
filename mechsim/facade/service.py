@@ -66,6 +66,7 @@ from mechsim.scoring.score import (
     report_markdown,
     report_text,
     suite_baseline,
+    values_text,
 )
 from mechsim.testing.baseline import (
     Baseline,
@@ -253,7 +254,8 @@ class RunResultSummary(StrictModel):
 
 
 class DiffEntry(StrictModel):
-    """`files`: what changed of the design's own files, at the last entry of its case in a section (SCO-010)."""
+    """`files`: what changed of the design's own files, at the last entry of its case in a section; `values`: `<then> ->
+    <now>` of an entry whose status stayed and whose measured value moved (SCO-010)."""
 
     section: str
     case: str
@@ -261,6 +263,7 @@ class DiffEntry(StrictModel):
     old: str | None
     new: str | None
     files: str | None = None
+    values: str | None = None
 
 
 class SuiteResultSummary(StrictModel):
@@ -638,6 +641,7 @@ def _diff_entries(diff: BaselineDiff | None) -> list[DiffEntry]:
                     old=change.old,
                     new=change.new,
                     files=change.files,
+                    values=change.values,
                 )
             )
     return entries
@@ -647,7 +651,8 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
     """Newly passing and newly failing first, then unchanged, missing, added (SCO-010)."""
     lines = ["Regression diff against the baseline:"]
     for entry in entries:
-        lines.append(f"  {entry.section}: {entry.case}/{entry.criterion} ({entry.old} -> {entry.new})")
+        said = f"  {entry.section}: {entry.case}/{entry.criterion} ({entry.old} -> {entry.new})"
+        lines.append(f"{said}{values_text(entry.values)}")
         if entry.files is not None:
             lines.append(f"    {entry.case}: {entry.files}")
     return "\n".join(lines) + "\n"

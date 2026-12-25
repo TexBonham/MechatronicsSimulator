@@ -328,11 +328,13 @@ def test_the_plain_texts_of_lines_made_elsewhere_carry_their_numbers() -> None:
     _, _, host, _, everything = next(lower_and_higher(registry.component_type("belt_pulley")))
     (unused,) = unused_value_lines(host, _registry_with(everything))
     layer = [f"signals: {note}" for note in _notes_of_the_signal_layer()]
-    flexible = [line for line in damping if line.startswith("flexible body")]
+    weighed = [line for line in damping if "': weighs " in line]
+    flexible = [line for line in damping if line.startswith("flexible body") and line not in weighed]
+    assert len(weighed) == len(built.physics.lumped_members)
     turned = [line for line in damping if line.startswith("transmission")]
     assert len(flexible) > 0
     assert len(turned) > 0
-    samples = [masses, unused, window_note(0.002), flexible[0], turned[0], *layer]
+    samples = [masses, unused, window_note(0.002), weighed[0], flexible[0], turned[0], *layer]
     hit: set[int] = set()
     printed: list[str] = []
     for detail in samples:
@@ -352,8 +354,9 @@ def test_the_plain_texts_of_lines_made_elsewhere_carry_their_numbers() -> None:
     assert printed[2].startswith("Strength, bending and loads are judged from 0.002 s on; ")
     here = re.search(r"realised in this run (\S+) ", turned[0])
     assert here is not None
-    assert printed[4].startswith("Belt '")
-    assert f", {float(here.group(1)):.2g}): in brackets the damping ratio you stated" in printed[4]
+    assert printed[3].startswith("Flexible body 'rail_x' (0.7545 kg: 0.3708 and 0.3837): in brackets the weight, ")
+    assert printed[5].startswith("Belt '")
+    assert f", {float(here.group(1)):.2g}): in brackets the damping ratio you stated" in printed[5]
     many = ", ".join(f"value_number_{n} (tier 'fine')" for n in range(9))
     listed = known(unused.split("not used: ")[0] + f"not used: {many}")
     assert isinstance(listed, Approximation)

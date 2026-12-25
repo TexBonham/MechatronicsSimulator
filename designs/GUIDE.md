@@ -253,6 +253,9 @@ initial_state:
   It becomes a solid box of 100 mm on every side, fixed below the body: its centre is 60 mm further below the body's origin
   than the farthest reach of the body's shapes from it, in whichever direction: 120 mm on the lift. No field states another size or
   place: if it matters, make the part a body of your own on a `fixed` joint, held for the whole run and seen by no tool's rating.
+  It is fixed to its body: what is to hang and swing needs a hook, a body on a joint of its own, as in the next section.
+- **Nothing touches anything** in a design without `contact` under its `environment` (the gantry has it): a payload or a body that
+  stands in another at some point of the motion goes through it, and no line says so.
 
 **Is it too heavy for the tool?** The run asks only if there is an `integrity.yaml` beside the design with `schema_version: 1` and
 `checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity:
@@ -275,6 +278,38 @@ and one of 0.7 kg is flagged on the 1 kg gripper. The case has two ways round it
   on, `missed_steps` and `torque_margin` from the motor's last standstill before it, the other criteria from 0 or their own `window`.
 - `physics: {static_start: true}`, with an `evaluate_from` of two physics steps or more, `2 ms` at the default step: the run starts at
   rest, the belt stretched. A `brake` on the motor's shaft must hold the joint before the firmware does, or it falls to its stop at once.
+
+## A body that bends
+
+A tube clamped at its joint, with a hook at its end, for a lever that turns in the vertical plane, with
+`gravity: [0 m/s**2, -9.81 m/s**2, 0 m/s**2]`. The hook is a body as any other, its origin at `hook_joint`:
+
+```yaml
+bodies:
+  - name: lever
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    mass_properties:
+      {mass: 1 g, com: [200 mm, 0 mm, 0 mm], inertia: {ixx: 1e-7 kg*m**2, iyy: 1e-7 kg*m**2, izz: 1e-7 kg*m**2}}
+    geometry: {kind: primitives, shapes: [{shape: box, position: [200 mm, 0 mm, 0 mm], size: [400 mm, 25 mm, 25 mm]}]}
+    flexible:
+      section: {length: 400 mm, shape: {kind: tube, outer_diameter: 25 mm, inner_diameter: 21 mm}}
+      supports: [clamped, free]
+      segments: 8
+      carries: [hook_joint]
+      damping_ratio: "0.02"
+joints:
+  - {name: hook_joint, type: revolute, parent: lever, child: hook, placement: {position: [400 mm, 0 mm, 0 mm]},
+     axis: [0.0, 0.0, 1.0], angular: [{friction: 0 N*m, damping: 0.02 N*m*s/rad, backlash: 0 rad}]}
+```
+
+- **It runs along the body's x** from the origin and bends in the plane of its x and y alone. `supports` are its two ends: `clamped`
+  or `pinned` at the origin, then `free`, `roller` or `clamped`. `segments` are the stiff pieces it is made of.
+- **`carries`** names every joint that hangs on it: the load of one left out does not bend it, and no line says so.
+- **It weighs its section and the body's own mass**, and the report gives both. State in `mass_properties` only what the section
+  leaves out, here next to nothing. Half a segment at a clamped origin weighs nothing: of the tube's 155 g the run has 146 g.
+- **Judge** `deflection:lever` and `safety_factor:lever`, `minimum` `at_least` your factor. Both need an `integrity.yaml` beside the
+  design, with `schema_version: 1` and `checks: [{check: strength}, {check: deflection}]`.
 
 ## The case
 
@@ -309,9 +344,11 @@ criteria:
     limit: 91 deg
 ```
 
-A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum`, `maximum`, `peak_absolute`, or `mean` over a
-`window: {start: 6 s, end: 7 s}`, which each of them can have. `test_cases/` shows the other checks: `event`, `interval`, `settle_time`,
-`hold_band`, `no_motion`, `no_overlap`. These are the quantities there are:
+An `id` is capitals, digits and `_`, a capital first and a digit last, and the file is `L1.yaml` or opens with `L1_`. Angles are
+printed in `rad`: 1 rad is 57.3 degrees. A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum`,
+`maximum`, `peak_absolute`, `amplitude` (half of highest less lowest), or `mean` over a `window: {start: 6 s, end: 7 s}`, which each
+of them can have. `test_cases/` shows the other checks: `event`, `interval`, `settle_time`, `hold_band`, `no_motion`, and
+`no_overlap`, which is of commands the firmware logs, not of bodies. These are the quantities there are:
 
 | Kind | Example | Unit | What it reads |
 |---|---|---|---|
@@ -327,7 +364,11 @@ A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum
 | `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
 | `safety_factor` | `safety_factor:rail_x` | none | The least over the run, of a body with `flexible` |
 | `rated_load` | `rated_load:gripper` | kg | The most a tool carried, once `integrity.yaml` lists `rating`: at rest its load's mass, more while it lifts off |
-| `state` | `state:holding` | none | Not for a `value`, and `validate` refuses it there: for `check: event`, which asks whether the controller was in it |
+| `state` | `state:holding` | none | Not for a `value`, and `validate` refuses it there: for `check: event`, which asks whether the controller entered it within the `window`, not whether it was in it |
+
+**A power failure** is a line of the case: `faults: [{kind: power_loss, rail: motor_power, start: 1 s, end: 1.5 s}]`. In between, a
+driver on that rail lets its motor go and a brake on it closes. A controller whose own rail fails stops, and starts anew when it is
+back. How far the load fell is the `amplitude` of its joint over that window, times two.
 
 ## Check, run, read
 
@@ -361,7 +402,8 @@ times the `substeps`.
 1 ms can follow, and its swings come out too small. On the lift with 5 `substeps` the end height moved by 0.001 mm and the least torque
 margin from 1.405 to 1.399 N m, but the part's pull at the start from 7.8 to 8.8 N (9.0 N with 10).
 
-When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed.
+When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed:
+a verdict, a value that moved, with both, and a file of the design.
 
 ```sh
 uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever/runs --write-baseline ../lever/cases/baseline.yaml
@@ -388,6 +430,9 @@ uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever
 | `motor 'lever_motor': no wire reaches its 'coil_b'` | It turns the motor as if one did; so with a part whose ground pin has none | The wire |
 | `driver 'lever_driver': its 'lever_driver.step' is bound in mode digital_output` | The firmware's pulses never arrive | A pin with `pulse_output` |
 | `encoder 'lever_encoder': no supply reaches its pin 'vcc'` | It counts as if one did | Wires for `vcc` and `gnd`, and the rail's `consumers` |
+| `encoder 'lever_encoder': 'lever_encoder.channel_a' is bound to PB3` | It counts the right way, the real one backwards | The two pins changed over |
+| `driver 'lever_driver': its pin 'vmot' gets 3.3 V` | It works at any voltage; so does every part with a supply pin | The supply its part asks for |
+| `motor 'lever_motor': it is rated for 2.8 A` | It has the torque of its rated current, though the driver gives less | A driver for that current |
 | `limit switch 'home_switch': it changes at` | Nothing presses it: the machine drives into its stop and loses steps | A `position` well inside `limits` |
 | `limit switch 'home_switch': it reads pressed over` | It is pressed wherever the machine starts but at that end: home is where it stood | `actuate_above` the other way round |
 
@@ -395,7 +440,7 @@ uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever
 
 - **A component weighs nothing in the motion**; the report names its mass. Where it matters, put it into the body's `mass_properties`.
 - **Native firmware takes no time.** `controller_mode: emulated` runs the target's own code on an emulated chip.
-- **A motor runs at any voltage, a belt holds any pull.** Of the parts' own ratings the run only looks at a tool's, where you ask.
+- **A belt holds any pull.** Of the parts' own ratings the run only looks at a tool's, where you ask.
 - **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.
 - **`validate` does not run the firmware.** Other `microsteps` than it counts with make every move wrong by that factor: let a criterion tell.
 
@@ -442,7 +487,7 @@ In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`. W
 | Belt: `stiffness` | Stretch is pull over stiffness, and the load rings on it | `100 N/mm` for a GT2 belt of 6 mm, less for a long one |
 | Belt: `efficiency` | A moving motor needs the torque divided by it to lift; one that holds does not | `"0.95"` |
 | Belt, gear: `damping_ratio` | How soon the ringing ends, nothing else; left out it is 0, and only the time step ends it | `"0.02"` |
-| Motor: `rated_current`, `max_voltage`; belt: `max_tension`; `mass` | Nothing, and `validate` warns of an override of one but the mass, which the report names. The curve holds for the voltage and current it was measured at | Those of the curve; what you know |
+| Motor: `rated_current`, `max_voltage`; belt: `max_tension`; `mass` | Nothing in a run. `validate` warns of a driver that gives less than `rated_current`, and of an override of one but the mass, which the report names. The curve holds for the voltage and current it was measured at | Those of the curve; what you know |
 
 **A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
 

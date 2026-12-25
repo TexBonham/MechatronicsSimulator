@@ -50,6 +50,16 @@ def _damping(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(text, kind, ((found["name"], f"{stated}, {here}"),))
 
 
+def _member_mass(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
+    whole, section, own = [number_text(float(found[name])) for name in ("whole", "section", "own")]
+    return Plain(
+        "in brackets the weight, the `section`'s part and that of `mass_properties` or shapes. Count the section "
+        "once: state there only what it leaves out.",
+        "Flexible body",
+        ((found["name"], f"{whole} kg: {section} and {own}"),),
+    )
+
+
 def _saturated(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(
         "loaded past the overload limit, in brackets, the cell read that limit and no more, while the real load went "
@@ -93,6 +103,13 @@ KINDS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], Mapping[str, str]],
             r"realised in this run (?P<here>\S+) "
         ),
         _damping,
+    ),
+    (
+        re.compile(
+            r"flexible body '(?P<name>[^']+)': weighs (?P<whole>\S+) kg in all, (?P<section>\S+) kg of it its "
+            r"section's and (?P<own>\S+) kg the body's own"
+        ),
+        _member_mass,
     ),
     (
         re.compile(r"(?:.*: )?load cell '(?P<name>[^']+)' saturated at its overload limit (?P<limit>\S+) N "),

@@ -139,8 +139,8 @@ def test_the_run_line_of_a_member_with_no_mode_is_a_build_error_naming_it() -> N
     """A build refuses such a member, so only a model made elsewhere reaches the run's line with one."""
     model = _build(_bar(["clamped", "clamped"], segments=3, damping_ratio="0.01")).physics
     assert model is not None
-    (line,) = run_damping_lines(model, model, None, {"bar": 0.01})
-    assert "flexible body 'bar'" in line
+    (_, line) = run_damping_lines(model, model, None, {"bar": 0.01})
+    assert "flexible body 'bar': damping ratio stated 0.01" in line
     single = model.model_copy(
         update={"lumped_members": tuple(member.model_copy(update={"segments": 1}) for member in model.lumped_members)}
     )

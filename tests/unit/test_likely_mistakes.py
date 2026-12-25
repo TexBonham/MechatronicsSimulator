@@ -27,8 +27,12 @@ from mechsim.library.registry import default_registry
 from mechsim.record.reader import RecordArchiveReader
 from mechsim.testing.runner import joint_starts, prepare
 from tests.unit.test_preflight import (
-    ARM,
-    GANTRY,
+    ARM as SHIPPED_ARM,
+)
+from tests.unit.test_preflight import (
+    GANTRY as SHIPPED_GANTRY,
+)
+from tests.unit.test_preflight import (
     PASSES,
     Data,
     _cases_of,
@@ -51,6 +55,21 @@ LIFT_CASE: Data = YAML(typ="safe").load((LIFT / "cases" / "M1.yaml").read_text(e
 PLACED = "it changes at {} rad, and joint 'shoulder' goes from -1.75 rad to 1.75 rad"
 
 Edit = Callable[[Data], None]
+
+
+def without_shipped_lines(data: Data) -> Data:
+    """A shipped machine whose drivers give their motors' current and whose parts ask for the voltage they get, so that
+    a test sees the lines of its own mistake alone."""
+    data = copy.deepcopy(data)
+    for item in data["components"]:
+        if item["type"] == "step_dir_driver":
+            item.setdefault("overrides", {})["max_output_current"] = "3 A"
+        if item["type"] in ("incremental_encoder", "linear_encoder", "load_cell_amplifier"):
+            item.setdefault("overrides", {})["supply_voltage"] = "3.3 V"
+    return data
+
+
+ARM, GANTRY = without_shipped_lines(SHIPPED_ARM), without_shipped_lines(SHIPPED_GANTRY)
 
 
 def _warnings(data: Data, folder: Path) -> list[str]:
@@ -235,12 +254,12 @@ def _switch_of_the_wrong_side(data: Data) -> None:
     "motor 'shoulder_motor': its 'overrides' set 'max_voltage', 'rated_current', which no run reads, so nothing the "
     "machine does changes with it: what a run reads of it is 'step_angle', 'holding_torque', 'rotor_inertia', "
     "'viscous_damping', the part's 'torque_speed_curve'",
-    "driver 'shoulder_driver': its 'overrides' set 'max_output_current', which no run reads, so nothing the machine "
-    "does changes with it: what a run reads of it is 'microsteps'",
+    "driver 'shoulder_driver': its 'overrides' set 'logic_voltage', which no run reads, so nothing the machine does "
+    "changes with it: what a run reads of it is 'microsteps'",
 )
 def _currents_no_run_reads(data: Data) -> None:
     _component(data, "shoulder_motor")["overrides"] = {"rated_current": "1 A", "max_voltage": "12 V"}
-    _component(data, "shoulder_driver")["overrides"] = {"max_output_current": "1 A"}
+    _component(data, "shoulder_driver")["overrides"] = {"max_output_current": "1 A", "logic_voltage": "5 V"}
 
 
 @_planted(
@@ -506,12 +525,33 @@ SHIPPED_CASES = sorted([*ROOT.glob("test_cases/*/*.yaml"), *LIFT.glob("cases/*.y
 
 @pytest.mark.req("DES-061")
 @pytest.mark.parametrize("path", SHIPPED, ids=lambda path: path.parent.name)
-def test_a_shipped_design_has_no_line_but_the_gantrys_three(path: Path) -> None:
+def test_a_shipped_design_has_no_line_but_those_it_is_known_for(path: Path) -> None:
+    """The arm's shoulder and the gantry's three motors are for 2.8 A on the driver of 2 A, and the parts that ask for 5
+    V are on the logic supply of 3.3 V."""
     design = load_design(path, default_registry())
     expected: list[str] = []
+    for motor in {"arm": ("shoulder",), "gantry": ("x", "y", "lift")}.get(path.parent.name, ()):
+        expected.append(
+            f"motor '{motor}_motor': it is rated for 2.8 A ('rated_current') and its driver '{motor}_driver' gives 2 A "
+            "at most ('max_output_current'): a run gives it the torque of its whole 'torque_speed_curve', which holds "
+            "for the rated current, where a real one has about 71 percent of it at low speed: 'torque_margin' reads "
+            "too high, and steps it would lose may not show: take a driver for 2.8 A, or give the motor a part whose "
+            "curve was measured at 2 A"
+        )
+    sensors = {
+        "arm": ("encoder 'shoulder_encoder'", "encoder 'elbow_encoder'"),
+        "gantry": ("encoder 'x_encoder'", "encoder 'y_encoder'", "encoder 'lift_encoder'", "amplifier 'load_amp'"),
+    }
+    for sensor in sensors.get(path.parent.name, ()):
+        expected.append(
+            f"{sensor}: its pin 'vcc' gets 3.3 V from 'logic_psu', and its part asks for 5 V ('supply_voltage'): it "
+            "works in a run as if it had that, where a real one may not work: take a supply of 5 V and wire the pin to "
+            "it, and list the part under the 'consumers' of that supply's rail, or, if its data sheet allows 3.3 V, "
+            "set its 'supply_voltage' to that under 'overrides'"
+        )
     if path.parent.name == "gantry":
         # Known, for the gantry team's CAD to settle: each axis's far switch stands at the very end of its travel.
-        expected = [
+        expected += [
             f"limit switch '{axis}_max_switch': it changes at 0.5 m, and joint '{axis}_axis' goes from 0 m to 0.5 m, "
             "so the joint may stop before a run reads it pressed: put its 'position' inside the upper limit by more "
             "than its resolution, 0.0001 m"
@@ -1072,8 +1112,9 @@ def test_the_warning_names_a_value_when_and_only_when_no_run_reads_it(
 ) -> None:
     """Found out from the runs: an override with another value either gives the very same recording and is warned of, or
     another recording and is not. A value a type gains wants a line here. `mass` is no part of it: no run moves it, and
-    the report names it. An override of `holding_torque` alone and a belt or a gear with `self_locking: true` are
-    refused, each with its own words; the first is shown with the curve that starts at it (below)."""
+    the report names it. Nor are a driver's highest voltage and current: its supply's and its motor's lines read them.
+    An override of `holding_torque` alone and a belt or a gear with `self_locking: true` are refused, each with its own
+    words; the first is shown with the curve that starts at it (below)."""
     component, change, others, refused = READ[name]
     kind = default_registry().component_type(name)
     assert sorted([*others, *refused, "mass"]) == sorted(item.name for item in kind.parameters)
@@ -1083,7 +1124,11 @@ def test_the_warning_names_a_value_when_and_only_when_no_run_reads_it(
     for value, other in others.items():
         run = _short_run(tmp_path / value, change, component, {value: other})
         assert not isinstance(run, str), run
-        told = [line for line in run[1] if f"its 'overrides' set '{value}', which no run reads" in line]
+        words = {
+            "max_output_current": "its driver 'lift_driver' gives 0.1 A at most",
+            "max_supply_voltage": "gets 24 V from 'motor_supply', and its part takes 5 V at most",
+        }.get(value, f"its 'overrides' set '{value}', which no run reads")
+        told = [line for line in run[1] if words in line]
         assert (len(told), len(run[1])) == (int(run[0] == base[0]),) * 2, (value, run[1])
     for value, words in refused.items():
         run = _short_run(tmp_path / value, change, component, {value: UNSHOWN[value]})

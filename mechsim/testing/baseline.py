@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -23,9 +24,9 @@ from pydantic import ConfigDict, Field, ValidationError, WithJsonSchema, field_s
 from mechsim.design.schema import Name, yaml_loader
 from mechsim.record.archive import UNSET
 from mechsim.schema_base import StrictModel, format_errors, one_line
-from mechsim.testing.schema import ROOT, Case, CaseId, DesignRef, Measured
+from mechsim.testing.schema import ROOT, Case, CaseId, DesignRef, Measured, Quantity
 from mechsim.textfiles import write_back, write_fresh
-from mechsim.units import Time
+from mechsim.units import Time, read_quantity
 
 SCHEMA_PATH = ROOT / "schemas" / "baseline.json"
 
@@ -41,7 +42,8 @@ class BaselineError(ValueError):
 class RunIdentity(StrictModel):
     """Which archive produced an entry: its run id and hashes (L8, D3). `design_files_hash` is
     `record.archive.design_files_hash` of the files the run read beside the design file; None in a baseline written
-    before it was."""
+    before it was. `design_files` is the SHA-256 of each of those files by its path below the design's folder; None in a
+    baseline written before it was and for a design with none."""
 
     run_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")]
     archive_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -51,6 +53,11 @@ class RunIdentity(StrictModel):
         default=None,
         description="SHA-256 over the path and the bytes of every file of the design's own that the run was made of, "
         "'unset' for a design with none (SCO-011)",
+    )
+    design_files: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] | None = Field(
+        default=None,
+        min_length=1,
+        description="the SHA-256 of each of these files by its path below the design's folder (SCO-011)",
     )
 
 
@@ -142,9 +149,13 @@ def baseline_text(baseline: Baseline) -> str:
 
 
 FileDigests = Mapping[str, tuple[str, str]]
-"""A design's own files: the path of each, and the SHA-256 of its bytes and of its bytes with LF line endings."""
+"""A design's own files: the path of each, and the SHA-256 of its bytes and of its bytes with LF line endings, which of
+a file known by a baseline alone is that of its bytes."""
 # A design imported again changes every hull file it has: a line names this many files and counts the rest.
 NAMED_FILES = 10
+# The share of the larger of two measured values by which they must differ for the diff to show both. Chosen: far below
+# what anybody designs by, far above the last digits in which two computers may differ (INV-023).
+MOVED = 1e-6
 
 
 def file_digests(files: Iterable[tuple[str, bytes]]) -> dict[str, tuple[str, str]]:
@@ -158,13 +169,15 @@ def file_digests(files: Iterable[tuple[str, bytes]]) -> dict[str, tuple[str, str
 @dataclass(frozen=True)
 class Change:
     """`files`, on the last change of its case in a group, is the line that says the design's own files are not those of
-    the baseline's run, and which (SCO-011); None when they are, or when one of the two runs does not say."""
+    the baseline's run, and which (SCO-011); None when they are, or when one of the two runs does not say. `values` is
+    `<then> -> <now>`, the measured values of a criterion whose status stayed and whose value moved (SCO-010)."""
 
     case: str
     criterion: str
     old: Status | None
     new: Status | None
     files: str | None = None
+    values: str | None = None
 
 
 @dataclass(frozen=True)
@@ -179,14 +192,26 @@ class BaselineDiff:
     added: tuple[Change, ...]
 
 
-def _files_line(old: str, new: str, held: Mapping[str, FileDigests]) -> str:
-    known: dict[str, FileDigests] = {**held, UNSET: {}}
-    if old not in known or new not in known:
+def _files_of(run: RunIdentity, held: Mapping[str, FileDigests]) -> FileDigests | None:
+    """The design's own files of the run: of an archive in the runs folder, else as its baseline names them."""
+    joint = str(run.design_files_hash)
+    if joint == UNSET:
+        return {}
+    if joint in held:
+        return held[joint]
+    if run.design_files is None:
+        return None
+    return {name: (digest, digest) for name, digest in run.design_files.items()}
+
+
+def _files_line(old: RunIdentity, new: RunIdentity, held: Mapping[str, FileDigests]) -> str:
+    before, after = _files_of(old, held), _files_of(new, held)
+    if before is None or after is None:
         return (
             "the design's files beside design.yaml are not those of the baseline's run; which of them is not known: no "
-            f"archive with the baseline's was in the runs folder (design_files_hash {old[:12]} then, {new[:12]} now)"
+            f"archive with the baseline's was in the runs folder (design_files_hash {str(old.design_files_hash)[:12]} "
+            f"then, {str(new.design_files_hash)[:12]} now)"
         )
-    before, after = known[old], known[new]
     names: list[str] = []
     for name in sorted({*before, *after}):
         if name not in before:
@@ -206,14 +231,35 @@ def _files_line(old: str, new: str, held: Mapping[str, FileDigests]) -> str:
 def _files_lines(old: Baseline, new: Baseline, held: Mapping[str, FileDigests]) -> dict[str, str]:
     """Per case both baselines have a run of, the line of `Change.files`."""
     lines: dict[str, str] = {}
-    before = {entry.case: entry.run.design_files_hash for entry in old.entries if entry.run is not None}
+    before = {entry.case: entry.run for entry in old.entries if entry.run is not None}
     for entry in new.entries:
         if entry.run is None:
             continue
-        was, now = before.get(entry.case), entry.run.design_files_hash
-        if was is not None and now is not None and was != now:
+        was, now = before.get(entry.case), entry.run
+        if was is None or was.design_files_hash is None or now.design_files_hash is None:
+            continue
+        if was.design_files_hash != now.design_files_hash:
             lines[entry.case] = _files_line(was, now, held)
     return lines
+
+
+def _values(old: Measured | None, new: Measured | None) -> str | None:
+    """`0.609 -> 0.556 N m`, in three digits or as many more as tell the two apart: the last of 1 + n digits is worth
+    at most 10^-n of the larger value; None where the value stayed."""
+    if not isinstance(old, Quantity) or not isinstance(new, Quantity) or old.text == new.text:
+        return None
+    was, now = read_quantity(old.text), read_quantity(new.text)
+    unit = new.text.partition(" ")[2]
+    if old.text.partition(" ")[2] != unit:
+        return f"{old.text} -> {new.text}"
+    larger = max(abs(was.magnitude), abs(now.magnitude))
+    if abs(now.magnitude - was.magnitude) <= MOVED * larger:
+        return None
+    digits = max(3, 1 + math.ceil(-math.log10(abs(now.magnitude - was.magnitude) / larger)))
+    # The unit of a rail's and a signal's own number, on and off.
+    if unit == "1":
+        unit = ""
+    return f"{was.magnitude:.{digits}g} -> {now.magnitude:.{digits}g} {unit}".strip()
 
 
 def _with_files(changes: list[Change], lines: Mapping[str, str]) -> tuple[Change, ...]:
@@ -228,8 +274,8 @@ def _with_files(changes: list[Change], lines: Mapping[str, str]) -> tuple[Change
 
 def diff_baselines(old: Baseline, new: Baseline, held: Mapping[str, FileDigests] | None = None) -> BaselineDiff:
     """Diff a suite's new results against its baseline (SCO-009, SCO-010); both must be for the same suite. `held` is
-    what is known of the designs' own files, by their `design_files_hash`: from it `Change.files` names those that
-    changed."""
+    what the runs folder's archives say of the designs' own files, by their `design_files_hash`: from it, or from what
+    the baseline says of them, `Change.files` names those that changed."""
     if old.suite != new.suite:
         raise ValueError(f"cannot diff suite {new.suite!r} against a baseline of suite {old.suite!r}")
     before = {entry_key(entry): entry for entry in old.entries}
@@ -253,7 +299,7 @@ def diff_baselines(old: Baseline, new: Baseline, held: Mapping[str, FileDigests]
             elif old_entry.status == "pass" and new_entry.status != "pass":
                 failing.append(change)
             else:
-                unchanged.append(change)
+                unchanged.append(replace(change, values=_values(old_entry.measured, new_entry.measured)))
     lines = _files_lines(old, new, held or {})
     groups = [_with_files(changes, lines) for changes in (passing, failing, unchanged, missing, added)]
     return BaselineDiff(*groups)

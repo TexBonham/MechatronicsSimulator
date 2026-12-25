@@ -19,7 +19,7 @@ import pytest
 from mechsim.facade.decimate import bucket_select, decimate
 from mechsim.facade.files import confine
 from mechsim.facade.live import Batch, LiveDriver, Subscription
-from mechsim.facade.service import Facade, FacadeError, FacadeServices
+from mechsim.facade.service import DiffEntry, Facade, FacadeError, FacadeServices
 from mechsim.record.archive import write_archive
 from mechsim.record.layout import PINS, Recording
 from mechsim.record.stream import Recorder
@@ -419,6 +419,9 @@ def test_suite_report_and_diff_are_served_by_suite_id(tmp_path: Path) -> None:
     assert [(e.section, e.case, e.criterion, e.old, e.new) for e in diff.entries] == [
         ("unchanged", "M1", "final_angle", "not_run", "fail")
     ]
+    assert [(e.files, e.values) for e in diff.entries] == [(None, None)]
+    # A client of before the two fields were builds and reads an entry without them.
+    assert DiffEntry(section="added", case="M1", criterion="a", old=None, new="pass").values is None
     assert diff.text == "Regression diff against the baseline:\n  unchanged: M1/final_angle (not_run -> fail)\n"
     with pytest.raises(FacadeError) as raised:
         facade.report("nope")

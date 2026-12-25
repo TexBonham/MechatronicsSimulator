@@ -11,11 +11,15 @@ import math
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from mechsim.builder.preflight import _first, _listed, _View
+from mechsim.builder.preflight import _first, _is_open, _listed, _View
+from mechsim.design.chip import shipped_chips
 from mechsim.design.schema import AngularDof, ComponentInstance, Design, Joint, LinearDof, OpenValue
 from mechsim.library.registry import (
+    BRAKE,
     FORMS,
+    INCREMENTAL_ENCODER,
     LIMIT_SWITCH,
+    LOAD_CELL,
     SERIAL_IMU,
     STEP_DIR_DRIVER,
     STEPPER,
@@ -32,11 +36,30 @@ PULSES = "pulse_output"
 # home or an end switch takes the last tenth of the travel at most, so one that is turned round leaves no more than
 # that; a flag and a zone switch, sound on either side, stand between.
 TURNED_ROUND = 0.9
+# How far a supply may be from the voltage a part asks for, and a driver's current below its motor's, as a share of the
+# part's own number, before a line says so. Chosen: data sheets allow a coil and a logic supply about a tenth either
+# way, and a motor's curve is no better known than that. A part's highest voltage allows nothing above it.
+OFF_BY = 0.1
+# A step driver states its highest voltage and no lowest. Chosen: under this part of the highest no motor supply is
+# meant: common drivers' data sheets allow from about an eighth of it on.
+LEAST_OF_HIGHEST = 0.1
 
 
 def design_warnings(design: Design, registry: Registry) -> list[str]:
     """Every likely mistake of `design`, a line each; empty for one that shows none. `registry` is the run's catalog."""
-    return _told(design, registry, (_coils, _steps, _supplies, _unread, _grounds, _switches, _unused_overrides))
+    looks = (
+        _coils,
+        _currents,
+        _steps,
+        _supplies,
+        _voltages,
+        _unread,
+        _grounds,
+        _encoder_lines,
+        _switches,
+        _unused_overrides,
+    )
+    return _told(design, registry, looks)
 
 
 def start_warnings(design: Design, registry: Registry, starts: Mapping[str, float | None]) -> list[str]:
@@ -102,6 +125,55 @@ def _coils(view: _View) -> Iterator[str]:
             )
 
 
+def _stated(view: _View, name: str, parameter: str | None) -> float | None:
+    """The value a run gives the instance's parameter; None where there is none above zero or the design holds it
+    open."""
+    component = view.components[name]
+    if parameter is None or _is_open(component.part) or _is_open(component.overrides.get(parameter)):
+        return None
+    overrides = {key: value for key, value in component.overrides.items() if not _is_open(value)}
+    try:
+        value = view.registry.resolve_part(component.part, overrides).values.get(parameter)
+    except RegistryError:
+        return None
+    if not isinstance(value, float) or value <= 0.0:
+        return None
+    return value
+
+
+def _coil_current(view: _View, name: str) -> tuple[str, float] | None:
+    """The parameter the instance's coil pins name as their current's rating, and its value."""
+    for pin in view.kinds[name].electrical.pins:
+        if pin.signal_kind == "coil" and pin.current_rating is not None:
+            value = _stated(view, name, pin.current_rating)
+            if value is not None:
+                return pin.current_rating, value
+    return None
+
+
+def _currents(view: _View) -> Iterator[str]:
+    """A motor on a driver that cannot give it the current its curve was measured at."""
+    for motor in view.of(STEPPER):
+        sources = [_ends(wire.source)[0] for wire in view.design.wiring if _ends(wire.destination)[0] == motor.name]
+        drivers = [name for name in sources if view.built_in(name) == STEP_DIR_DRIVER]
+        rated = _coil_current(view, motor.name)
+        if len(drivers) == 0 or rated is None:
+            continue
+        given = _coil_current(view, drivers[0])
+        if given is None:
+            continue
+        share = round(given[1] / rated[1], 9)
+        if share < 1.0 - OFF_BY:
+            yield (
+                f"{view.label(motor.name)}: it is rated for {rated[1]:.6g} A ('{rated[0]}') and its driver "
+                f"'{drivers[0]}' gives {given[1]:.6g} A at most ('{given[0]}'): a run gives it the torque of its whole "
+                f"'torque_speed_curve', which holds for the rated current, where a real one has about "
+                f"{100.0 * share:.0f} percent of it at low speed: 'torque_margin' reads too high, and steps it would "
+                f"lose may not show: take a driver for {rated[1]:.6g} A, or give the motor a part whose curve was "
+                f"measured at {given[1]:.6g} A"
+            )
+
+
 def _steps(view: _View) -> Iterator[str]:
     modes = {binding.signal: binding.mode for binding in view.design.pin_bindings}
     for driver in view.of(STEP_DIR_DRIVER):
@@ -143,6 +215,76 @@ def _supplies(view: _View) -> Iterator[str]:
                 )
 
 
+def _given(view: _View, supply: str) -> float | None:
+    for pin in view.kinds[supply].electrical.pins:
+        if pin.direction == "power_out":
+            return _stated(view, supply, pin.voltage_rating)
+    return None
+
+
+def _voltages(view: _View) -> Iterator[str]:
+    """A supply pin on a voltage its part does not work at, by the value the pin names as its rating: what the part asks
+    for, or, by a name that opens with `max_` or on a contact that passes power on, the highest it takes."""
+    for name in view.components:
+        passes = len(_pins(view, name, "power_out")) > 0
+        for pin in view.kinds[name].electrical.pins:
+            if pin.direction != "power_in" or pin.voltage_rating is None:
+                continue
+            supply = _source_of(view, name, pin.name)
+            stated = _stated(view, name, pin.voltage_rating)
+            if supply is None or stated is None:
+                continue
+            given = _given(view, supply)
+            if given is None:
+                continue
+            highest = passes or pin.voltage_rating.startswith("max_")
+            line = _voltage(view, name, highest, round(given / stated, 9))
+            if line is None:
+                continue
+            said, advice = line
+            yield (
+                f"{view.label(name)}: its pin '{pin.name}' gets {given:.6g} V from '{supply}', and its part "
+                f"{said.format(stated=stated, rating=pin.voltage_rating)}: "
+                f"{advice.format(stated=stated, given=given, rating=pin.voltage_rating)}"
+            )
+
+
+MOVE = "wire the pin to it, and list the part under the 'consumers' of that supply's rail"
+STATE = "or, if its data sheet allows {given:.6g} V, set its '{rating}' to that under 'overrides'"
+
+
+def _voltage(view: _View, name: str, highest: bool, share: float) -> tuple[str, str] | None:
+    """What the part has against `share` of its rating, and what to do; None for nothing."""
+    if highest:
+        if share > 1.0:
+            return (
+                "takes {stated:.6g} V at most ('{rating}'), which a run does not look at, where a real one may burn",
+                f"take a supply of {{stated:.6g}} V or less and {MOVE}, or a part for {{given:.6g}} V",
+            )
+        if share < LEAST_OF_HIGHEST and view.built_in(name) == STEP_DIR_DRIVER:
+            return (
+                "takes up to {stated:.6g} V ('{rating}'): a run drives the motor as if this were enough, where a real "
+                "driver does not work at so little",
+                f"take the motor's supply and {MOVE}",
+            )
+        return None
+    if share > 1.0 + OFF_BY:
+        return (
+            "asks for {stated:.6g} V ('{rating}'), which a run does not look at, where a real one may burn",
+            f"take a supply of {{stated:.6g}} V and {MOVE}, {STATE}",
+        )
+    # A load cell is a passive bridge: at less it reads less, and works.
+    if share < 1.0 - OFF_BY and view.built_in(name) != LOAD_CELL:
+        does = "it works in a run as if it had that, where a real one may not work"
+        if view.built_in(name) == BRAKE:
+            does = "a run releases it as if it had that, where a real one may stay shut"
+        return (
+            f"asks for {{stated:.6g}} V ('{{rating}}'): {does}",
+            f"take a supply of {{stated:.6g}} V and {MOVE}, {STATE}",
+        )
+    return None
+
+
 def _ground(view: _View, name: str) -> str:
     return _first(_pins(view, name, "ground"))
 
@@ -158,6 +300,34 @@ def _grounds(view: _View) -> Iterator[str]:
         yield (
             f"{view.label(name)}: no wire on its ground pin '{grounds[0]}', and a run powers it all the same: wire "
             f"'{supply}.{_ground(view, supply)}' to '{name}.{grounds[0]}' under 'wiring'"
+        )
+
+
+def _encoder_lines(view: _View) -> Iterator[str]:
+    """An encoder's two lines the wrong way round on one of the chip's encoder timers: a run adds up what the two
+    channels count, whichever comes first."""
+    firmware = view.design.firmware
+    if firmware is None or not isinstance(firmware.chip, str):
+        return
+    chip = shipped_chips().get(firmware.chip)
+    if chip is None or chip.emulation is None:
+        return
+    pins = chip.emulation.channels.get("counter_input", [])
+    line_b = {pins[timer.a]: pins[timer.b] for timer in chip.emulation.encoders}
+    bound = {binding.signal: binding.pin for binding in view.design.pin_bindings}
+    for encoder in view.of(INCREMENTAL_ENCODER):
+        signals = {signal.pin: signal.name for signal in encoder.signals}
+        first, second = signals.get("channel_a"), signals.get("channel_b")
+        if first is None or second is None:
+            continue
+        on_first, on_second = bound.get(first), bound.get(second)
+        if on_first is None or not isinstance(on_second, str) or line_b.get(on_second) != on_first:
+            continue
+        yield (
+            f"{view.label(encoder.name)}: '{first}' is bound to {on_first}, where the chip's timer takes line B, and "
+            f"'{second}' to {on_second}, where it takes line A: a run counts as if they were not changed over, where "
+            f"the real counter runs the other way: bind '{first}' to {on_second} and '{second}' to {on_first} under "
+            "'pin_bindings', then write 'channels.h' again, which alone does not cure it"
         )
 
 
@@ -377,7 +547,13 @@ def _unused_overrides(view: _View) -> Iterator[str]:
         # A class of the type's own may read what the built-in does not.
         if kind.plugin.python is not None:
             continue
-        idle = [value for value in component.overrides if value not in read and value != "mass"]
+        # The two ratings of a driver are held against its supply and its motor (`_voltages`, `_currents`): one that is
+        # set to state the driver there is, is no mistake.
+        held = {"mass"}
+        if view.built_in(name) == STEP_DIR_DRIVER:
+            held |= {str(pin.voltage_rating) for pin in kind.electrical.pins if pin.direction == "power_in"}
+            held |= {str(pin.current_rating) for pin in kind.electrical.pins if pin.signal_kind == "coil"}
+        idle = [value for value in component.overrides if value not in read and value not in held]
         if len(idle) == 0:
             continue
         known = [item.name for item in kind.parameters if item.name in read]

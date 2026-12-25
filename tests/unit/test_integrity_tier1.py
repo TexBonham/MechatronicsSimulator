@@ -599,7 +599,7 @@ def printed_warnings() -> tuple[str, ...]:
     """What the gantry likely has wrong (DES-061), told after the run's own notes and stored nowhere."""
     design = load_design(DESIGNS_ROOT / "gantry" / "design.yaml", default_registry())
     lines = tuple(f"{WARNING}{line}" for line in design_warnings(design, default_registry()))
-    assert len(lines) == 3
+    assert len(lines) == 10
     return lines
 
 
