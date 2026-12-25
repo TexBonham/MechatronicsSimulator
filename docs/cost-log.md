@@ -69,3 +69,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Re-check of M9-P3 | Fable (general-purpose) | 262K, 34 calls | accept with fixes; a count called sure is refused: led to the engine's round-off |
 | 2026-12-25 | M9-P, the third reader | general-purpose (Opus) | 256K, 21 calls | `m9-p-result.md`, third table |
 | 2026-12-25 | M9-P4: the check of a carried load in one unit, the lines the third reader proved false | inline | ~300K | `lag_spectral_radius`; two briefs had worked around it |
+| 2026-12-25 | Invariant audit of M9-P4 | invariant-auditor (Sonnet) | 75K, 13 calls | no blocker; two sentences claimed more than was checked |
+| 2026-12-25 | Re-check of M9-P4 | Fable (general-purpose) | 189K, 36 calls | accept with fixes; the engine's number right on 394 matrices, 143 wrong before |
+| 2026-12-25 | M9-P, the fourth reader | general-purpose (Opus) | 241K, 19 calls | 19 of 22 lines followed came true; `m9-p-result.md` |

@@ -53,3 +53,21 @@ Five variants of the arm, eight cases, with the reader's own calculation beside 
 | 8 | Not named in the report: which fault, that the rope went slack and when, units on a crossing; two files of one case id write one recording | - | owner, gate item 24 |
 
 **The coordinator's miss:** the first reader's refusal was taken for a property of the machine. Brief P1 asked whether the check is monotone in the count, its writer found that it is not, and two briefs (P1, P3) were spent on advice around the gaps before anybody asked why a finer step should be refused at all.
+
+## The fourth reader (2026-12-25, `wip/12-land5` 12255c5) and the re-check of P4
+
+The same five machines and the same words to them, another fresh reader, again with a calculation of their own. Every kind of line understood but seven understood by half ("(fail)" under PASS, "LIB-020", whether the rope went slack, "tier 1" and no unit on a crossing, the motor's range line while the power is off, "vibration", the hook's encoder). No count of `substeps` was refused. Of 22 lines followed 19 came true, most within a few percent of the reader's own numbers, among them the hand rule for the stress (J2 21.2, J3 23.3, long J2 90.6 MPa) and the bend put into the gear (long J2 falls 4.36 degrees, not 0.94).
+
+| Found | What was done |
+|---|---|
+| The archive's own text still said the snatch reads "about 15 % low" | reworded in the archive too |
+| "Nothing to do" of a gear that is followed, while other numbers move with the step | "Nothing to do for the ringing" |
+| J3 at the 3 `substeps` its gear asks for ends in ERROR | the line on the tube says that more may lead there; the cause is gate item 22 |
+| "FLAGGED (fail)" under PASS | the printed line drops the severity and says which criterion makes the case fail |
+| The motor shaft's line reads "too quick" at one step a tick and "94 %" at two | traced: right both times, the shaft alone in the gear's play against the shaft with the arm on it |
+| Fault and stall stand only in `replay` | the report's last line and the guide say so; the report itself: gate item 24 |
+| A verdict on the tube's stress (J3 fails at 2.7 where 4.7 is right) and the crossing beside it are wrong, though the report says how far to trust them | gate item 22 |
+
+The re-check (Fable): the engine's number right to 1.9e-12 on 394 matrices against its own derivation at 60 digits, no stable machine refused, 143 wrong before; the old refusals false in whole runs; G15 and B1 bit for bit. Two lines that claimed more than was checked (the joint's torque for the stress where another axis or a counterweight takes it; an encoder where there is none) were corrected.
+
+**The proof, as the coordinator reads it:** it holds for what the report says: a reader with the guide alone could say of every kind of line what it means and act on it, and the lines that led wrong are corrected. It does not hold for two verdicts of a machine whose flexible body takes a blow, which the report now warns of and gate item 22 would cure.
