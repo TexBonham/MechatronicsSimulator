@@ -267,21 +267,38 @@ def test_without_gravity_the_standard_one_is_used_and_the_row_says_so() -> None:
 @pytest.mark.req("INT-039")
 def test_the_settle_time_starts_again_when_a_payload_is_picked_up_again() -> None:
     # 4.9 kg on a 5 kg tool at rest, let go for two steps (20, 21) and held again from step 22 on, one step a tick.
-    # The payload fell and the carriage, freed of it, rose, so they part at v = 2 h (g + m g / M) = 0.05 m/s. The
-    # weld, critically damped at w, stops that with about 2 m w v = 3 kN, 300 kg: the samples in the 12.6 ms after
-    # the start of the second hold are not counted, as those of the first are not, and the first three of them are over
-    # the capacity. The samples
-    # after them are back within the 2 % that is left.
-    run = lifted("weld", 4.9, [(0.0, 0.06)], released=(20, 21), substeps=1)
+    # The payload fell and the carriage, freed of it, rose, so they part at v = 2 h g (1 + m / M) = 0.052 m/s.
+    #
+    # The second hold's first step, by backward Euler. The weld (k = m w^2, d = 2 m w) starts without an offset. With r
+    # the payload's rate up relative to the carriage, r_0 = -v, it applies W = -(d + h k) r_1, up on the payload and
+    # down on the carriage. The push is (m + M) g, so the payload gains h (W - m g) and the carriage h (m g - W):
+    #   r_1 = -v - h g (1 + m / M) + h W / mu,  mu = m M / (m + M),
+    #   W = mu (v / h + g (1 + m / M)) c / (1 + c),  c = h (d + h k) / mu = h m w (w h + 2) / mu,
+    # which is 14.6 kg. The weld's law at the step's start is d v, 324 kg; it never acted.
+    #
+    # Two samples are over the capacity. The excess E_n = W_n - m g goes by (1 + c) E_(n+1) = E_n - h k r_n, for
+    # r_(n+1) = r_n + h E_(n+1) / mu. After the first step r_1 = -W / (d + h k) is still closing, so E_2 is above 0,
+    # 0.15 kg over the 4.9 where the capacity leaves 0.1; r_2 = r_1 + h E_2 / mu has turned round, so E_3 is below 0.
+    #
+    # The samples in the 12.6 ms after the start of the second hold are not counted, as those of the first are not, so
+    # these two raise no flag.
+    mass = 4.9
+    run = lifted("weld", mass, [(0.0, 0.06)], released=(20, 21), substeps=1)
     (tool,) = run.tools
     assert tool.payload is not None
     assert np.flatnonzero(tool.payload.settling).tolist() == [*range(12), *range(22, 34)]
     assert np.flatnonzero(~tool.payload.held).tolist() == [20, 21]
     pulls = np.linalg.norm(tool.payload.force, axis=1) / G
     row = judged(run)
+    w = 2.0 * math.pi * WELD_FREQUENCY
+    reduced = mass * CARRIAGE / (mass + CARRIAGE)
+    parted = 2.0 * STEP * G * (1.0 + mass / CARRIAGE)
+    c = STEP * mass * w * (w * STEP + 2.0) / reduced
+    first = reduced * (parted / STEP + G * (1.0 + mass / CARRIAGE)) * c / (1.0 + c) / G
     print(f"start {pulls[:4]!r} kg, second hold {pulls[20:28]!r} kg, row {row.value!r} kg at {row.time} s")
-    assert min(pulls[22:25]) > 5.0
-    assert pulls[22] > 100.0
+    print(f"first step of the second hold {float(pulls[22])!r} kg, closed form {first!r} kg ({pulls[22] / first - 1.0:+.2e})")
+    assert pulls[22] == pytest.approx(first, rel=INT_039, abs=0.0)
+    assert min(pulls[22:24]) > 5.0
     assert row.flags == ()
     assert "weld" in dict(row.labels)
 

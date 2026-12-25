@@ -126,6 +126,37 @@ ContactForce contact_force(const ContactParameters& parameters, double slip_velo
     return out;
 }
 
+Eigen::Vector3d ContactForce::applied(const Eigen::Vector3d& start_rate, const Eigen::Vector3d& solved_rate,
+                                      double h) const {
+    return force_on_b - damping * (solved_rate - start_rate) - h * (stiffness * solved_rate);
+}
+
 double angular_frequency(const WeldAttachment& attachment) { return 2.0 * std::numbers::pi * attachment.frequency; }
+
+WeldForce weld_force(const WeldAttachment& attachment, const Eigen::Matrix3d& rotation, double mass,
+                     const Eigen::Matrix3d& inertia, const spatial::Vector6d& error, const spatial::Vector6d& rate) {
+    WeldForce out;
+    if (attachment.gains.has_value()) {
+        const WeldGains& gains = *attachment.gains;
+        out.stiffness.topLeftCorner<3, 3>() = rotation * gains.rotational_stiffness * rotation.transpose();
+        out.stiffness.bottomRightCorner<3, 3>() = gains.stiffness * Eigen::Matrix3d::Identity();
+        out.damping.topLeftCorner<3, 3>() = rotation * gains.rotational_damping * rotation.transpose();
+        out.damping.bottomRightCorner<3, 3>() = gains.damping * Eigen::Matrix3d::Identity();
+    } else {
+        const double w = angular_frequency(attachment);
+        const Eigen::Matrix3d world_inertia = rotation * inertia * rotation.transpose();
+        out.stiffness.topLeftCorner<3, 3>() = w * w * world_inertia;
+        out.stiffness.bottomRightCorner<3, 3>() = w * w * mass * Eigen::Matrix3d::Identity();
+        out.damping.topLeftCorner<3, 3>() = 2.0 * w * world_inertia;
+        out.damping.bottomRightCorner<3, 3>() = 2.0 * w * mass * Eigen::Matrix3d::Identity();
+    }
+    out.start = -out.stiffness * error - out.damping * rate;
+    return out;
+}
+
+spatial::Vector6d WeldForce::applied(const spatial::Vector6d& start_rate, const spatial::Vector6d& solved_rate,
+                                     double h) const {
+    return start - damping * (solved_rate - start_rate) - h * (stiffness * solved_rate);
+}
 
 }  // namespace mechsim::engine
