@@ -19,7 +19,9 @@ from mechsim.physics.native import _engine as engine
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.native.translate import held_tensions, rope_lines
 from mechsim.physics.neutral import PhysicsModel, from_yaml
+from mechsim.run_lines import report_lines
 from mechsim.testing.core_driver import held_rope_lines
+from tests.unit.run_lines_support import assert_plain
 
 ROOT = Path(__file__).resolve().parents[2]
 PENDULUM = ROOT / "schemas" / "examples" / "physics_model.pendulum.yaml"
@@ -89,18 +91,48 @@ def test_a_returned_set_and_a_step_over_the_limit_have_a_line_each() -> None:
     came_back = (12, 0.25, 0.034, 0.5, 0.02, 0, 0.0)
     over = (0, 0.0, 0.42, 0.75, 0.31, 7, 0.0)
     (first,) = rope_lines(model, (2000, 5e-4, 0.1, [came_back, ENTRY]))
-    assert "rope 'sling' in 12 of 2000 engine steps, the first at 0.25 s" in first
+    assert first.startswith("rope 'sling': taut segments settled by the stretch their pull is made of")
+    assert "in 12 of 2000 engine steps, the first at 0.25 s" in first
     assert "at most 3.4 % of the energy of the rope's own motion and stretch made from nothing in one step" in first
     assert "limit 10 %" in first
     assert "stay" not in first
     (second,) = rope_lines(model, (2000, 5e-4, 0.1, [ENTRY, over]))
     assert "the step of 0.0005 s is too long" in second
-    assert "more than 10 % of the energy of the rope's own motion and stretch from nothing" in second
-    assert "rope 'stay' in 7 of 2000 engine steps, the worst at 0.75 s (42 %, a segment turning by 0.31 rad)" in second
+    assert second.startswith("rope 'stay': ")
+    assert "more than 10 % of the energy of the rope's own motion and stretch made from nothing in 7 of 2000" in second
+    assert "the worst at 0.75 s (42 %, a segment turning by 0.31 rad)" in second
     assert "smaller physics step or fewer segments" in second
     assert "sling" not in second
     both = rope_lines(model, (2000, 5e-4, 0.1, [came_back, over]))
     assert both == (first, second)
+
+
+@pytest.mark.req("PHY-041", "SCO-013")
+def test_the_plain_texts_name_every_rope_with_its_own_share_and_a_count_above_the_runs() -> None:
+    """The number in brackets is each rope's own; the advised `substeps` go with the run's, and none is above 100."""
+    one = _model(8, 2e5, 0.3, 1.0, 1.5)
+    model = one.model_copy(update={"ropes": [one.ropes[0], one.ropes[0].model_copy(update={"name": "stay"})]})
+    came_back = [(12, 0.25, 0.034, 0.5, 0.02, 0, 0.0), (3, 0.5, 0.0021, 0.75, 0.02, 0, 0.0)]
+    over = [(0, 0.0, 0.42, 0.75, 0.31, 7, 0.0), (0, 0.0, 1.25, 12.3456, 0.31, 2, 0.0)]
+    first = rope_lines(model, (2000, 5e-4, 0.1, came_back), 2)
+    second = rope_lines(model, (2000, 5e-4, 0.1, over), 2)
+    beyond = rope_lines(model, (2000, 5e-4, 0.1, over), 12)
+    assert (len(first), len(second), len(beyond)) == (2, 2, 2)
+    for line in (*first, *second, *beyond):
+        assert_plain(line)
+    printed = [[line.text for line in report_lines(lines)] for lines in (first, second, beyond)]
+    for texts, name, shares in zip(
+        printed,
+        ("slack and taut", "too fast", "too fast"),
+        (("3.4 %", "0.21 %"), *2 * (("42 % at 0.75 s", "125 % at 12.3 s"),)),
+        strict=True,
+    ):
+        assert all(name in text for text in texts)
+        for rope, share in zip(("sling", "stay"), shares, strict=True):
+            assert sum(f"'{rope}' ({share})" in text for text in texts) == 1
+    assert "until that is under 0.1 %" in printed[0][0]
+    assert "`physics: {substeps: 20}`" in printed[1][0]
+    assert "takes about 120 `substeps`" in printed[2][0]
 
 
 @pytest.mark.req("PHY-041")
@@ -119,7 +151,10 @@ def test_the_adapter_counts_the_steps_a_set_came_back_in() -> None:
     assert 0.0 < turn < 0.5
     assert (above, held) == (0, 0.0)
     (line,) = rope_lines(model, adapter.rope_record().values())
-    assert f"rope 'sling' in {returned} of 600 engine steps" in line
+    assert f"in {returned} of 600 engine steps" in line
+    assert "(under 0.1 %)" not in line.plain.printed()
+    (finer,) = rope_lines(model, _run(model, 1.5, 600, substeps=5).rope_record().values(), 5)
+    assert "(under 0.1 %)" in finer.plain.printed()
     record = adapter.rope_record()
     adapter.reset()
     joint = model.bodies[0].joint
@@ -188,7 +223,7 @@ def test_the_engines_error_reaches_python_with_its_time_and_cause() -> None:
 def test_a_rope_that_no_set_came_back_in_runs_on_over_the_limit_with_its_line() -> None:
     """Three soft segments (20 kN) on 0.1 m, laid 9 cm short under a 1 kg bob: the rope is caught at 0.16 s with its
     light nodes turning a quarter of a radian in a step. No set comes back, so the run goes on, as it did before, and
-    the line names the rope, the step and what helps."""
+    the line names the rope, the step and what helps: at the `substeps` its plain text advises the line is gone."""
     model = _model(3, 2e4, 0.1, 1.0, 1.0, gap=0.09)
     values = _run(model, 1.0, 700).rope_record().values()
     steps, _h, limit, ((returned, _first, share, at, turn, above, _held),) = values
@@ -196,8 +231,13 @@ def test_a_rope_that_no_set_came_back_in_runs_on_over_the_limit_with_its_line() 
     assert share > limit
     assert above > 0
     (line,) = rope_lines(model, values)
-    assert f"rope 'sling' in {above} of 700 engine steps, the worst at {at:.6g} s" in line
+    assert f"in {above} of 700 engine steps, the worst at {at:.6g} s" in line
     assert f"turning by {turn:.3g} rad" in line
+    advised = line.plain.substeps
+    assert f"substeps: {advised}" in line.plain.printed()
+    finer = _run(model, 1.0, 700, substeps=advised).rope_record().values()
+    assert finer[0] == 700 * advised
+    assert finer[3][0][5] == 0
 
 
 @pytest.mark.req("PHY-036", "INT-031")

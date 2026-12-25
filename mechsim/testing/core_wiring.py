@@ -119,6 +119,7 @@ from mechsim.library.schema import (
 )
 from mechsim.physics.driven import driven_inertia
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
+from mechsim.run_lines import Approximation, Plain
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT as ROOT
@@ -1768,11 +1769,11 @@ def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
     return tuple(tier.name for tier in kind.tiers[1:] if set(tier.parameters).isdisjoint(built_in.reads()))
 
 
-def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
+def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[Approximation]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
     registry = design_registry(build.design, registry)
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for instance in build.wiring.instances:
         if instance.category not in STAGES or not registry.has_part(instance.part):
             continue
@@ -1787,8 +1788,51 @@ def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> l
                 break
             if candidate.name not in skipped:
                 lower = candidate.name
-        lines.append(f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s")
+        detail = f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s"
+        text = f"the part states `tier: {tier}`, which is not simulated: results are those of `{lower}`. Nothing to do."
+        lines.append(Approximation(detail, Plain(text, "Component", ((instance.name, ""),))))
     return lines
+
+
+def undamped_motors(build: CoreBuild | None) -> frozenset[str]:
+    """The shaft joints of the steppers whose part states no damping."""
+    if build is None:
+        return frozenset()
+    return frozenset(
+        _shaft_joint(instance)
+        for instance in build.wiring.instances
+        if core_type(instance) == STEPPER and not float(_value(instance, "viscous_damping")) > 0.0
+    )
+
+
+def stepper_renewal_lines(
+    build: CoreBuild, model: PhysicsModel, step: float, substeps: int
+) -> tuple[Approximation, ...]:
+    """One line per stepper that turns an undamped transmission in a run of several engine steps per physics step
+    (`step`, s): its drive, the detent's tangent at the angle predicted for the step's end (SIG-033), is renewed once
+    per physics step however many engine steps follow it (PHY-034), and with little of the engine's own loss left that
+    can feed the ringing of its load until it loses steps. Seen on the turntable of ACC-055, 10 us an engine step both:
+    1 ms with 100 substeps loses 8 full steps, 0.1 ms with 10 none, and none at 280 with a damping ratio of 0.02."""
+    if substeps <= 1:
+        return ()
+    lines: list[Approximation] = []
+    undamped = {item.shaft_joint: item for item in model.transmissions if not float(item.damping) > 0.0}
+    for instance in build.wiring.instances:
+        if core_type(instance) != STEPPER or _shaft_joint(instance) not in undamped:
+            continue
+        transmission = undamped[_shaft_joint(instance)].name
+        detail = (
+            f"motor '{instance.name}': the detent tangent (K, rest) is renewed once per physics step of {step:.6g} s, "
+            f"for {substeps} engine steps (SIG-033, PHY-034), and transmission '{transmission}' has no damping: with "
+            "more engine steps than its driven mode needs the held tangent can feed that mode, and missed steps and "
+            "torque peaks are then the drive's, not the machine's"
+        )
+        text = (
+            f"the pull is renewed only once every {1e3 * step:.6g} ms. More `substeps` than a line advised can shake a "
+            "motor on a gear or belt without `damping_ratio` until steps are lost that a real one keeps."
+        )
+        lines.append(Approximation(detail, Plain(text, "Motor", ((instance.name, ""),))))
+    return tuple(lines)
 
 
 @dataclass(frozen=True)

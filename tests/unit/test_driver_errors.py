@@ -15,12 +15,14 @@ from mechsim.builder.result import BuildResult
 from mechsim.design.schema import Design
 from mechsim.library.registry import default_registry
 from mechsim.record.archive import RunArchive
+from mechsim.run_lines import report_lines
 from mechsim.scoring.score import SuiteScore, report_text
 from mechsim.testing import core_driver, core_wiring
 from mechsim.testing.core_driver import CoreDriver, DriverError, RecordArchiver, RecordArchiveReader, core_builder
 from mechsim.testing.driver import EndSpec, RunReport
 from mechsim.testing.runner import RunResult, Services, prepare, run_case
 from mechsim.testing.schema import DESIGNS_ROOT, ROOT
+from tests.unit.run_lines_support import assert_plain
 
 G3 = ROOT / "test_cases" / "gantry" / "G3.yaml"
 P1 = ROOT / "test_cases" / "pendulum" / "P1_period.yaml"
@@ -197,11 +199,22 @@ def test_approximations_reach_the_report_the_score_and_the_suite_text(tmp_path: 
         "signals: load_amp (avia_hx711_class): the settling after power-up or a gain or channel change"
     )
     text = report_text(SuiteScore("G3", result.score.design, (result.score,)))
-    for line in lines:
-        assert f"  approximation: {line}\n" in text
+    printed = report_lines(result.score.approximations)
+    for line in printed:
+        prefix = "  approximation: "
+        if line.always:
+            prefix = "    "
+        assert f"{prefix}{line.text}\n" in text
+    # No detail is dropped, and none is printed (brief M9-L2).
+    assert sorted(detail for line in printed for detail in line.details) == sorted(result.score.approximations)
+    for detail in result.score.approximations:
+        assert_plain(detail)
+        assert detail not in text
+    assert max(len(line) for line in text.splitlines() if "approximation: " in line or line.startswith("    ")) <= 240
     assert result.archive is not None
     read, _ = RecordArchiveReader().open(result.archive)
     assert read.report.approximations == lines
+    assert report_lines(read.report.approximations) == report_lines(lines)
 
 
 @pytest.mark.req("TST-033")
