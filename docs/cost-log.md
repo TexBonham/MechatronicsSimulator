@@ -62,3 +62,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Invariant audit of M9-P1 and M9-P2 | invariant-auditor (Sonnet) | 123K, 21 calls | no blocker; the guide's sentence on the largest number, at the join |
 | 2026-12-25 | Stage review of M9-P1 | Fable (general-purpose) | 222K, 40 calls | accept with fixes; every number named runs on 12 machines, 200 hangings |
 | 2026-12-25 | M9-P1's fixes after its review: the start's error says what is left, names ropes and slack ones | inline | ~90K | `wip/12-land5` |
+| 2026-12-25 | Re-check before landing 5: the coordinator's fixes and the join | Fable (general-purpose) | 208K, 40 calls | accept with fixes; a supply at exactly half or double was not told |
