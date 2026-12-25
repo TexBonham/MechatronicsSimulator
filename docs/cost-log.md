@@ -54,3 +54,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | E3 and L2 joined, the rope lines' plain texts, the fixes of the check before landing 4 | inline | ~150K | `wip/12-land4` c068863 |
 | 2026-12-25 | Check before landing 4: E3's second fix round, L2's, the join | Fable (general-purpose) | 243K, 34 calls | accept, accept with fixes, accept with fixes; no run of before moved by a bit |
 | 2026-12-25 | M9-P: the reader trial, a jib arm | general-purpose (Opus) | 298K, 44 calls | both cases pass; the report's advice ends the run: `m9-p-result.md` |
+| 2026-12-25 | Trial follow-up: the jib at 1 to 28 substeps, the rails' weight, the gantry with lighter rails; landing 4 merged | inline | ~80K | two briefs, gate items 17 and 18 |
