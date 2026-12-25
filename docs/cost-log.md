@@ -35,4 +35,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-V3: validate warns; a baseline keeps its results | module-writer | 490K, 93 calls | 5abb334; twelve kinds of mistake, three warnings on shipped files (the gantry's upper switches) |
 | 2026-12-25 | Stage review of M9-D1 | Fable (general-purpose) | 219K | 26 calls; accept with fixes; 104 edits at six moments of a run, no archive that is not what ran |
 | 2026-12-25 | Invariant audit of M9-V3 | invariant-auditor (Sonnet) | 82K | no invariant broken; the list of what no run reads can fall behind |
-| 2026-12-25 | Stage review of M9-V3 | Fable (general-purpose) | see its notice | 30 calls; accept with fixes; two warnings on sound designs |
+| 2026-12-25 | Stage review of M9-V3 | Fable (general-purpose) | 252K | 31 calls; accept with fixes; two warnings on sound designs |
+| 2026-12-25 | M9-D1 fix round | schema-author (resumed) | 474K | 22 calls (whole transcript); 09a6446, f5a044b; the real-time step of CI had failed on a stand-in |
