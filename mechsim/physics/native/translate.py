@@ -319,6 +319,9 @@ MOTOR_FIRST = "Run at the `physics_step` of the motor's line first, and do what 
 # see, and the most `substeps` a plain text advises: the time a run takes grows with them.
 KEPT_GOAL = 0.9
 GONE = 0.01
+# The share below which a mode that no damping of the part ends is not taken for followed: a motor meets what is left of
+# it at the next start or stop.
+KEPT_ALONE = 0.99
 LARGEST_ADVISED = 100
 # Up to this number the engine is asked about each count of `substeps` (`counts_asked` of native_adapter.cpp).
 COUNTS_ASKED = 100
@@ -355,13 +358,13 @@ def share_text(share: float) -> str:
     return f"{percent:.0f} %"
 
 
-def substeps_for(x: float, scheme: Scheme, substeps: int) -> int:
-    """The fewest engine steps per physics step at which a mode of x = omega h at `substeps` keeps `KEPT_GOAL` of each
-    swing and its detail is not flagged unresolved, x going as the step: `substeps` itself where it does so already."""
+def substeps_for(x: float, scheme: Scheme, substeps: int, goal: float = KEPT_GOAL) -> int:
+    """The fewest engine steps per physics step at which a mode of x = omega h at `substeps` keeps `goal` of each swing
+    and its detail is not flagged unresolved, x going as the step: `substeps` itself where it does so already."""
 
     def follows(count: int) -> bool:
         finer = x * substeps / count
-        return scheme.resolved(finer) and scheme.kept(finer)[0] >= KEPT_GOAL
+        return scheme.resolved(finer) and scheme.kept(finer)[0] >= goal
 
     if follows(substeps):
         return substeps
@@ -497,18 +500,29 @@ def without_ringing_advice(
 
 
 def mode_plain(
-    kind: str, name: str, x: float, scheme: Scheme, substeps: int, motion: str = "ringing", damped: bool = True
+    kind: str,
+    name: str,
+    x: float,
+    scheme: Scheme,
+    substeps: int,
+    motion: str = "ringing",
+    damped: bool = True,
+    beside: str = "",
 ) -> Plain:
     """The plain text of an oscillatory mode's line: what the step leaves of each full swing, and from which `substeps`
     on it leaves nearly all. `motion` is "ringing", of a part on its own stiffness, "drive", of a joint against what
     drives or holds it, or "swing", of a load on a rope, whose rope brakes nothing (ADR 0016); `damped` whether the
-    part has damping of its own, without which the step alone ends the motion, however fine."""
+    part has damping of its own, without which the step alone ends the motion, however fine; `beside` the transmission
+    without damping that a motor's shaft turns."""
     kept, pace = scheme.kept(x)
     needed = substeps_for(x, scheme, substeps)
     again, count = advice(needed)
     subject = ((name, share_text(kept)),)
     if needed == substeps:
-        return Plain(_followed(motion, damped), kind, subject)
+        alone = substeps_for(x, scheme, substeps, KEPT_ALONE)
+        if alone > substeps and not damped and motion != "swing" and kind != FLEXIBLE:
+            return _ended_by_the_step(kind, subject, motion, alone)
+        return Plain(_followed(motion, damped, beside), kind, subject)
     left = "dies out too soon: at this time step a full swing keeps the share in brackets."
     text = f"ringing {left}"
     short = "ringing dies out too soon: a full swing keeps the share in brackets."
@@ -548,23 +562,43 @@ def mode_plain(
     return advised(text, ending, most, finest, count, kind, subject, short=short)
 
 
-def _followed(motion: str, damped: bool) -> str:
+def _ended_by_the_step(kind: str, subject: tuple[tuple[str, str], ...], motion: str, needed: int) -> Advice:
+    """Of a part that states no damping: what the step takes of its ringing the real one may keep, and a motor with
+    little to spare loses steps over it, so one run that leaves it nearly all is asked for."""
+    head = "no damping is stated, so only this time step ends the ringing, keeping the share in brackets a swing."
+    last = f"State {_damping_field(motion)} if you know it."
+    again, count = advice(needed)
+    ending = last
+    if again == RUN_AGAIN:
+        ending = f"State {_damping_field(motion)}, or {RUN_AGAIN}."
+    return advised(head, ending, last, last, count, kind, subject)
+
+
+def _damping_field(motion: str) -> str:
+    if motion == "drive":
+        return "`viscous_damping`"
+    return "`damping_ratio`"
+
+
+def _followed(motion: str, damped: bool, beside: str) -> str:
     if motion == "swing":
         return (
             "nothing in the rope brakes a load's swing, and this time step leaves the share in brackets of each full "
             "one. Nothing to do unless the case asks how long the load swings."
+        )
+    if damped and beside != "":
+        return (
+            "this time step leaves the share in brackets of each full swing, besides what the motor's own damping "
+            f"takes. What to do about the ringing says the line on '{beside}'."
         )
     if damped:
         return (
             "this time step leaves the share in brackets of each full swing of the ringing, besides what the part's "
             "own damping takes. Nothing to do for the ringing."
         )
-    field = "`damping_ratio`"
-    if motion == "drive":
-        field = "`viscous_damping`"
     return (
         "only this time step ends the ringing, by leaving the share in brackets of each full swing: no damping is "
-        f"stated for the part. State that if you know it: {field}."
+        f"stated for the part. State that if you know it: {_damping_field(motion)}."
     )
 
 
@@ -1353,6 +1387,7 @@ def driven_mode_lines(
     if scheme is None:
         scheme = Scheme()
     lines: list[Approximation] = []
+    loose = {item.shaft_joint: item.name for item in model.transmissions if not float(item.damping) > 0.0}
     for joint, decay in decays:
         name = model.bodies[joint].name
         found = model.bodies[joint].joint
@@ -1366,7 +1401,16 @@ def driven_mode_lines(
             Approximation(
                 f"driven joint '{name}': drive mode at run time, largest over the run "
                 f"{own.mode(x)} ({_scheme_label(own)}, {_driven_source(own)})",
-                mode_plain(_drive_kind(model, name), name, x, own, substeps, "drive", name not in undamped),
+                mode_plain(
+                    _drive_kind(model, name),
+                    name,
+                    x,
+                    own,
+                    substeps,
+                    "drive",
+                    name not in undamped,
+                    loose.get(name, ""),
+                ),
             )
         )
     return tuple(lines)

@@ -713,7 +713,7 @@ class CoreDriver:
         first = Approximation(f"physics adapter: {NATIVE_ADAPTER}", prepared_native.report[0].plain)
         motors: tuple[Approximation, ...] = ()
         if self._build is not None:
-            motors = stepper_step_lines(self._build, step, config.physics_static_start)
+            motors = stepper_step_lines(self._build, 1 / config.physics_rate, config.physics_static_start)
         self.approximations = (first, *motors, *prepared_native.report)
         if self._build is not None:
             self.approximations = (

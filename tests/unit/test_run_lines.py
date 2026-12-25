@@ -12,6 +12,7 @@ import re
 import typing
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -28,6 +29,7 @@ from mechsim.physics.native.translate import (
     CONTACT_ACTIVATION_LIMIT,
     COUNTS_ASKED,
     GONE,
+    KEPT_ALONE,
     KEPT_GOAL,
     LARGEST_ADVISED,
     Scheme,
@@ -50,7 +52,7 @@ from mechsim.run_lines import (
 from mechsim.testing import core_driver, core_wiring
 from mechsim.testing.core_driver import core_builder, held_rope_lines
 from mechsim.testing.foreign_lines import KINDS, known, own_lines
-from mechsim.testing.runner import case_files
+from mechsim.testing.runner import case_files, rate_refusal, rational_lcm
 from mechsim.testing.runner import prepare as prepare_case
 from mechsim.testing.schema import DESIGNS_ROOT
 from tests.invariant.test_tiers_additive import _registry_with, lower_and_higher
@@ -443,19 +445,34 @@ def test_the_substeps_a_ringing_line_advises_are_enough_and_no_fewer_are(scheme:
     wanted = {"advised", "followed", "beyond"}
     if substeps > LARGEST_ADVISED:
         wanted = {"followed", "beyond"}
-    for x in (0.01, 0.1, 0.3, 0.5, 2.0, 20.0, 500.0):
+    if not scheme.tier:
+        # What the tier follows it leaves above `KEPT_ALONE` (PHY-039).
+        wanted.add("ended by the step")
+    for x in (0.001, 0.01, 0.1, 0.3, 0.5, 2.0, 20.0, 500.0):
         step = x * substeps / omega
         line, kept = mode(substeps, step)
         assert_plain(line)
         printed = line.plain.printed()
         needed = substeps_for(x, scheme, substeps)
         if needed == substeps:
-            # The belt states no damping: no "Nothing to do", but what would end the ringing (F1).
+            # The belt states no damping: no "Nothing to do", but what would end the ringing (F1), and up to
+            # `KEPT_ALONE` the run that leaves it nearly all, for a motor that has little to spare.
             assert "unresolved" not in line
             assert kept >= KEPT_GOAL
             assert "Nothing to do" not in printed
-            assert "State that if you know it: `damping_ratio`." in printed
-            seen.add("followed")
+            alone = substeps_for(x, scheme, substeps, KEPT_ALONE)
+            if alone == substeps:
+                assert kept >= KEPT_ALONE
+                assert "State that if you know it: `damping_ratio`." in printed
+                seen.add("followed")
+                continue
+            seen.add("ended by the step")
+            if alone > LARGEST_ADVISED:
+                assert printed.endswith("a swing. State `damping_ratio` if you know it.")
+                continue
+            assert printed.endswith(f"State `damping_ratio`, or run again with `physics: {{substeps: {alone}}}`.")
+            assert mode(alone, step)[1] >= KEPT_ALONE
+            assert mode(alone - 1, step)[1] <= KEPT_ALONE
             continue
         finer, finer_kept = mode(needed, step)
         assert "unresolved" not in finer
@@ -491,16 +508,25 @@ def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_dampin
     assert "no damping is stated for the part. State that if you know it: `damping_ratio`." in printed[0]
     assert "Nothing to do" not in printed[0]
     assert "besides what the part's own damping takes. Nothing to do for the ringing." in printed[1]
+    (coarser,) = [i for i in prepare.prepare_model(model, step=1e-4).report if i.startswith("transmission '")]
+    assert_plain(coarser)
+    assert "(93 %): no damping is stated, so only this time step ends the ringing, " in coarser.plain.printed()
+    assert coarser.plain.printed().endswith(" State `damping_ratio`, or run again with `physics: {substeps: 7}`.")
     shaft = [body.name for body in model.bodies].index("motor")
     followed = [(shaft, math.pi * 0.01)]
+    (beside,) = translate.driven_mode_lines(model, followed)
+    assert_plain(beside)
+    belt = model.transmissions[0].name
+    assert beside.plain.printed().endswith(f"What to do about the ringing says the line on '{belt}'.")
+    model = PhysicsModel.model_validate(data)
     (damped,) = translate.driven_mode_lines(model, followed)
     (undamped,) = translate.driven_mode_lines(model, followed, undamped=("motor_joint",))
     assert_plain(damped)
     assert_plain(undamped)
-    assert damped == undamped
+    assert beside == damped == undamped
     assert damped.plain.printed().startswith("Motor shaft 'motor_joint' (97 %): ")
     assert damped.plain.printed().endswith("Nothing to do for the ringing.")
-    assert undamped.plain.printed().endswith("State that if you know it: `viscous_damping`.")
+    assert undamped.plain.printed().endswith("State `viscous_damping`, or run again with `physics: {substeps: 4}`.")
     (early,) = translate.driven_mode_lines(model, [(shaft, math.pi * 0.7)])
     assert_plain(early)
     assert "peak torque reads low, after a blow high" in early.plain.printed()
@@ -528,22 +554,49 @@ def test_a_share_below_the_whole_is_never_printed_as_the_whole() -> None:
 @pytest.mark.req("SCO-013", "SIG-033", "PHY-034")
 def test_a_steppers_line_asks_for_the_physics_step_it_can_be_judged_at() -> None:
     built = core_builder(prepare_case(case_files(ROOT / "test_cases" / "arm")[0]).design)
-    longest = core_wiring.MOTOR_STEP
-    assert longest == 2e-4
-    for step in (longest, 1e-4):
+    longest = Fraction("0.0002")
+    assert float(longest) == core_wiring.MOTOR_STEP
+    for step in (longest, longest / 2):
         assert core_wiring.stepper_step_lines(built, step) == ()
     for static_start, end in ((False, "."), (True, "; if `static_start` fails, do as the error says.")):
-        for step in (1e-3, 1.01 * longest):
+        for step, asked in ((Fraction(1, 1000), "0.2"), (Fraction("0.000202"), "0.101"), (Fraction(1, 400), "0.15625")):
             lines = core_wiring.stepper_step_lines(built, step, static_start)
             assert [line.plain.subjects for line in lines] == [(("shoulder_motor", ""),), (("elbow_motor", ""),)]
             for line in lines:
                 assert_plain(line)
-                assert f"once per physics step of {step:.6g} s" in line
+                assert f"once per physics step of {float(step):.6g} s" in line
             (joined,) = report_lines(lines)
             assert joined.text == (
                 "Motors 'shoulder_motor', 'elbow_motor': lost steps and `torque_margin` can be wrong at this time "
-                f"step. Judge both with `rates: {{physics_step: 0.2 ms}}`, not more `substeps`{end}"
+                f"step. Judge both with `rates: {{physics_step: {asked} ms}}`, not more `substeps`{end}"
             )
+
+
+@pytest.mark.req("SCO-013", "SIG-033")
+@pytest.mark.parametrize(
+    ("tick", "step", "asked"),
+    [
+        ("1000", "1", "0.2"),
+        ("2000", "0.5", "0.125"),
+        ("400", "2.5", "0.15625"),
+        ("400", "0.5", "0.125"),
+        ("5000", "0.2", "0.2"),
+        ("50", "20", "0.2"),
+        (None, "0.333333333333", "0.111111111111"),
+        ("3200", "0.3125", "0.15625"),
+    ],
+)
+def test_the_step_asked_for_is_one_that_the_run_takes(tick: str | None, step: str, asked: str) -> None:
+    """By hand: the fewest parts of the run's step, itself a whole part of the tick, that are 0.2 ms at most and end in
+    a finite number of digits: 0.5 ms in 4, for a third of it does not; 2.5 ms in 16, for 13 to 15 do not."""
+    seconds = Fraction(step) / 1000
+    assert core_wiring.motor_step(seconds) == asked
+    parts = seconds / (Fraction(asked) / 1000)
+    assert parts.denominator == 1
+    assert Fraction(asked) <= Fraction("0.2")
+    if tick is not None:
+        rate, control = 1000 / Fraction(asked), Fraction(tick)
+        assert rate_refusal(rate, control, rational_lcm(rate, control)) is None
 
 
 @pytest.mark.req("SCO-013", "SIG-033")

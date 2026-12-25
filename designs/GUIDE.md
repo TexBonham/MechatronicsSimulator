@@ -367,7 +367,7 @@ of them can have. `test_cases/` shows the other checks: `event`, `interval`, `se
 | `signal` | `signal:home_switch.out` | none | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
 | `rail` | `rail:motor_power.voltage` | V | A power rail; without `.voltage` 1 for on and 0 for off |
 | `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`, `within` 0.25 of 0: steps lost the other way read below 0. While the motor turns it reads up to about 0.6 with none lost |
-| `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough where `missed_steps` stays 0 too. Leave a share to spare: a rotor that swings about its step asks for more than the load |
+| `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough where `missed_steps` stays 0 too. Leave a quarter of `holding_torque` to spare: a rotor that swings about its step asks for more than the load |
 | `count` | `count:state.lifting` | none | How often so far: a `state`, a `fault` or an operator's `message` |
 | `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
 | `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
@@ -402,11 +402,15 @@ sensor or an amplifier wrote on the way, and what happened when: the fault the f
 uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
 ```
 
-**First the motor's line.** The simulator goes in steps of 1 ms, the firmware's tick, and works out a stepper's pull once in each. That
-is coarse for a motor: one that loses steps can seem to keep them, and one that keeps them can lose some, the more so with more
-`substeps`: a carriage on a screw lost none at 1 ms, a step at 1 ms with 30 `substeps`, and none in all finer steps. So the line asks for
-`rates: {physics_step: 0.2 ms}` in the case. Do that before what the other lines ask; the recording grows five times. If a case with
-`static_start` then ends at its first step, leave that out and judge once the machine has settled: `integrity: {evaluate_from: 1 s}`.
+**First the motor's line.** The simulator goes in steps of 1 ms, the firmware's tick, and works out a stepper's pull once in each. That is
+coarse for a motor: one that loses steps can seem to keep them, and with more `substeps` one that keeps them can lose some: a carriage on
+a screw lost none at 1 ms, a step at 1 ms with 30 `substeps`, and none in all finer steps. So the line asks for
+`rates: {physics_step: 0.2 ms}` in the case. Do that before what the other lines ask; the recording grows five times. Of 108 machines
+drawn at random none that kept its steps in such a run, with a quarter of `holding_torque` to spare, lost one in a run with a time step
+two to four times finer. With less to spare do what the lines of that run ask until none does: a gear or belt without `damping_ratio`
+rings on from a start to the next stop, and a shuttle that passed at 0.2 ms with 0.025 N m to spare lost five steps with the ten
+`substeps` its line asked for. If a case with `static_start` ends there at its first step, leave that out and judge once the machine has
+settled: `integrity: {evaluate_from: 1 s}`.
 
 **`substeps`** are how many steps the simulator takes within each of those: a `physics: {substeps: 7}` in the case. The run takes up to
 that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and trust what

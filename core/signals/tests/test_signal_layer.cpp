@@ -399,8 +399,7 @@ TEST_CASE("At a 4 kHz layer and a 1 kHz controller every counter delta, UART byt
 
 TEST_CASE("The pulses of a controller step leave evenly over the layer's steps in it", "[SIG-038]") {
     // By hand, floor((j + 1) N / R) - floor(j N / R): 8 pulses over 5 layer steps are 1, 2, 1, 2, 2; 3 over 4 are 0, 1,
-    // 1, 1; 1 over 4 is the last. At one layer step a controller step all of them come at once. A controller that stops
-    // (its last outputs stay) sends no pulse twice.
+    // 1, 1; 1 over 4 is the last. At one layer step a controller step all of them come at once.
     const std::vector<std::pair<std::pair<std::int64_t, std::uint32_t>, std::vector<double>>> cases{
         {{5, 8U}, {1.0, 2.0, 1.0, 2.0, 2.0}}, {{4, 3U}, {0.0, 1.0, 1.0, 1.0}}, {{4, 1U}, {0.0, 0.0, 0.0, 1.0}},
         {{4, 0U}, {0.0, 0.0, 0.0, 0.0}},      {{1, 8U}, {8.0}},
