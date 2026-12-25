@@ -29,6 +29,16 @@ FIXTURES = ROOT / "tests" / "fixtures"
 DESIGN, HEADER = "design.yaml", "firmware/channels.h"
 CRITERION = re.compile(r"^  (pass|fail|error) +(\w+): (.*)$", re.MULTILINE)
 
+# The tolerances of ACC-055's row (docs/spec/acc.md): a change of one is an edit there and here. Relative, but for the
+# window. The limits of the machines' own criteria are in their case files.
+ACC_055_LIFT_TORQUE = 1e-3
+ACC_055_LIFT_STRETCH = 1e-6
+ACC_055_LIFT_PULL = 1e-6
+ACC_055_TURNTABLE_HOMING_TICKS = (381, 383)
+ACC_055_TURNTABLE_HOME = 1e-9
+ACC_055_TURNTABLE_END = 1e-9
+ACC_055_TURNTABLE_TORQUE = 1e-9
+
 pytestmark = pytest.mark.req("ACC-055")
 
 
@@ -90,46 +100,68 @@ def _check_the_lifts_numbers(archive: RunArchive) -> None:
     measured = (float(torque), float(stretch), pull)
     targets = (moving * gravity * radius, moving * gravity / stiffness, held * gravity)
     names = ("holding torque, N m", "belt stretch, m", "pull on the grip, N")
-    for name, target, value, bound in zip(names, targets, measured, (1e-3, 1e-6, 1e-6), strict=True):
+    bounds = (ACC_055_LIFT_TORQUE, ACC_055_LIFT_STRETCH, ACC_055_LIFT_PULL)
+    for name, target, value, bound in zip(names, targets, measured, bounds, strict=True):
         _compare(name, target, value, bound)
+
+
+# What `turntable.c` sends: pulses a tick while it homes and while it indexes, and the pulses of the index.
+HOMING, INDEXING, INDEX = 4, 8, 10664
+
+
+def _homing_ticks(archive: RunArchive) -> int:
+    """How many ticks the turntable homed for, every tick's pulses and direction held to the firmware's: `HOMING` down
+    in each until it reads the switch, none in that one, `INDEXING` up in each until `INDEX` are out, then none. The
+    first row is before its first tick, and the direction falls a tick after the last pulse."""
+    step, up = (archive.series(f"signals/pins/table_driver.{pin}").values for pin in ("step", "dir"))
+    sent = [(float(count), float(level)) for count, level in zip(step, up, strict=True)]
+    ticks = next(row for row, pins in enumerate(sent[1:]) if pins != (HOMING, 0.0))
+    right = [(0.0, 0.0), *[(HOMING, 0.0)] * ticks, (0.0, 0.0), *[(INDEXING, 1.0)] * (INDEX // INDEXING), (0.0, 1.0)]
+    right += [(0.0, 0.0)] * (len(sent) - len(right))
+    wrong = [(row, pins) for row, (pins, due) in enumerate(zip(sent, right, strict=True)) if pins != due]
+    assert wrong == [], f"{len(wrong)} ticks send other pulses than the firmware's, the first {wrong[0]}"
+    return ticks
 
 
 def _check_the_turntables_numbers(archive: RunArchive) -> None:
     """A pulse is 1.8 deg / 16 at the motor and a tenth of that at the table, d = 2 pi / 32000 rad. The firmware homes
     down at 4 pulses a tick, steps of 0.045 deg, until it reads the switch, then sends 10664 pulses up at 8 a tick.
 
-    Home angle, the end angle less 10664 d, against the switch at -0.3 rad = -17.189 deg. The switch reads the angle
-    rounded down to 0.1 deg, so it closes below -17.1 deg, 380 steps. The table trails its command by the motor's drag
-    over its detent, 2e-3 N m s x 7.85 rad/s / 22.5 N m/rad = 0.09 of a step, so it passes there within the 381st; the
-    firmware hears of it 0 to 2 ticks later (`tests/reference/test_shipped_signal_types.py`) and has sent as many steps
-    more: 381 to 383 steps, -0.29924 to -0.30081 rad.
+    Homing ticks, by the switch at -0.3 rad = -17.189 deg. The switch reads the angle rounded down to 0.1 deg, so it
+    closes below -17.1 deg, 380 steps. The table trails its command by the motor's drag over its detent, 2e-3 N m s x
+    7.85 rad/s / 22.5 N m/rad = 0.09 of a step, so it passes there within the 381st; the firmware hears of it 0 to 2
+    ticks later (`tests/reference/test_shipped_signal_types.py`) and has sent as many steps more: 381 to 383. A switch
+    that closes a step or two elsewhere may still stand in the window: one that reads to 0.05 deg does, with 383.
 
     End angle: the pulses sent up less those sent down, times d, for nothing loads the table about its upright axis. Its
     slowest mode, 697 rad/s on the detent, keeps 1 / sqrt(1 + 0.697^2) = 0.82 of its swing a step: nothing is left of it
-    1.28 s after the last pulse, and the rounding of 1700 additions is within 1e-12 of it: ACC-055 asks 1e-9.
+    1.28 s after the last pulse, and the rounding of 1700 additions is within 1e-12 of it: ACC-055 asks 1e-9. The home
+    angle is the end angle less 10664 d, four pulses a homing tick, and is asked the same.
 
-    Torque of the motor. This firmware has no ramp: it turns from 4 pulses a tick down to 8 up in two ticks, and the
-    torque is largest there. With J = 68 g cm^2 the rotor's, I = m r^2 / 2 the table's (r = 80 mm, 10 mm thick, 2690
-    kg/m^3), n = 1 / 10 and eta = 0.85 it is J a_m + n I a_t, and the gearbox's loss n (1 / eta - 1) I a_t', a_t' the
-    table's acceleration a step earlier, for the engine takes the loss of a step from the force it starts with
-    (ENG-056, an approximation line of the run). The accelerations are the second differences of the recorded angles,
-    exact for backward Euler. An angle below 4 rad is rounded by at most 2.2e-16, four of them over (1 ms)^2 are 9e-10
-    rad/s^2, 1e-13 of the torque: ACC-055 asks 1e-9."""
+    Torque of the motor, at the shaft: the recorded one is net of the motor's own drag. This firmware has no ramp: it
+    turns from 4 pulses a tick down to 8 up, and the torque is largest in the first step with pulses up, which the motor
+    takes a tick after they are sent. With J = 68 g cm^2 the rotor's, I = m r^2 / 2 the table's (r = 80 mm, 10 mm thick,
+    2690 kg/m^3), n = 1 / 10 and eta = 0.85 it is J a_m + n I a_t, and the gearbox's loss n (1 / eta - 1) I a_t', a_t'
+    the table's acceleration a step earlier, for the engine takes the loss of a step from the force it starts with
+    (ENG-056, an approximation line of the run). The accelerations are the run's own, second differences of the recorded
+    angles, exact for backward Euler. An angle below 4 rad is rounded by at most 2.2e-16, four of them over (1 ms)^2 are
+    9e-10 rad/s^2, 1e-13 of the torque: ACC-055 asks 1e-9. So the inertias and the loss are held, and not the torque's
+    size: a gearbox or a motor's drag that gives other accelerations gives another torque that fits them."""
     ratio, pulse, step = 10.0, 2.0 * math.pi / 32000.0, 1e-3
-    down, up = archive.series("signals/pins/table_driver.dir").values, archive.series("signals/pins/table_driver.step")
-    sent_down = float(sum(count for level, count in zip(down, up.values, strict=True) if level == 0))
-    sent_up = float(sum(count for level, count in zip(down, up.values, strict=True) if level == 1))
-    assert sent_up == 10664.0
+    ticks = _homing_ticks(archive)
+    first, last = ACC_055_TURNTABLE_HOMING_TICKS
+    print(f"homing ticks {ticks}, window {first} to {last}")
+    assert first <= ticks <= last
     angles = archive.series("physics/joint_positions")
     motor, table = (angles.values[:, angles.names.index(name)] for name in ("motor_spin", "table_joint"))
     end = float(table[-1])
-    home = (end - sent_up * pulse) / (4.0 * pulse)
-    print(f"home angle {home * 4.0 * pulse:.9g} rad, {home:.9g} steps, window -383 to -381 steps, the switch -0.3 rad")
-    assert home == pytest.approx(-sent_down / 4.0, rel=1e-9, abs=0.0)
-    assert -383.0 <= round(home) <= -381.0
-    _compare("end angle, rad", (sent_up - sent_down) * pulse, end, 1e-9)
+    _compare("home angle, rad", -HOMING * ticks * pulse, end - INDEX * pulse, ACC_055_TURNTABLE_HOME)
+    _compare("end angle, rad", (INDEX - HOMING * ticks) * pulse, end, ACC_055_TURNTABLE_END)
     torque = archive.series("signals/actuator_efforts/table_motor.torque").values
     at = int(np.argmax(np.abs(torque)))
+    sent_up = ticks + 2
+    print(f"torque largest in row {at}, the first pulses up in row {sent_up}")
+    assert at == sent_up + 1
 
     def acceleration(angle: Any, row: int) -> float:
         return float(angle[row] - 2.0 * angle[row - 1] + angle[row - 2]) / step**2
@@ -138,8 +170,8 @@ def _check_the_turntables_numbers(archive: RunArchive) -> None:
     rotor = 68e-7 * acceleration(motor, at)
     load = inertia * acceleration(table, at) / ratio
     loss = (1.0 / 0.85 - 1.0) * inertia * acceleration(table, at - 1) / ratio
-    print(f"torque at {at + 1} ms: rotor {rotor:.6g}, table {load:.6g}, loss {loss:.6g} N m")
-    _compare("largest torque, N m", rotor + load + loss, float(torque[at]), 1e-9)
+    print(f"torque: rotor {rotor:.6g}, table {load:.6g}, loss {loss:.6g} N m")
+    _compare("largest torque, N m", rotor + load + loss, float(torque[at]), ACC_055_TURNTABLE_TORQUE)
 
 
 LIFT = Machine(
@@ -287,10 +319,32 @@ def test_the_turntable_on_the_emulated_chip_prints_the_native_runs_values(tmp_pa
     assert printed[1] == printed[0]
 
 
-PINS = (
-    "  - {signal: table_driver.dir, pin: PJ0, mode: digital_output}\n",
-    "  - {signal: table_driver.enable, pin: PJ1, mode: digital_output}\n",
+def test_a_firmware_that_homes_at_five_pulses_a_tick_is_noticed(tmp_path: Path) -> None:
+    """Its case passes: the pulses in the run's recording are what tells it from the turntable's own."""
+    folder = _copy(TURNTABLE, tmp_path)
+    source = folder / TURNTABLE.source
+    text = source.read_text(encoding="utf-8")
+    right = "#define HOME_PULSES_PER_TICK 4u\n"
+    assert text.count(right) == 1
+    source.write_text(text.replace(right, "#define HOME_PULSES_PER_TICK 5u\n"), encoding="utf-8")
+    with _own_builds():
+        code, said = _call("run", folder / TURNTABLE.case, "--design", folder / DESIGN, "--out", folder / "runs")
+    assert code == EXIT_PASS, said
+    with (
+        RunArchive(folder / "runs" / "T1-seed1.h5") as archive,
+        pytest.raises(
+            AssertionError, match=r"ticks send other pulses than the firmware's, the first \(1, \(5.0, 0.0\)\)"
+        ),
+    ):
+        TURNTABLE.numbers(archive)
+
+
+DIR, ENABLE = (
+    "  - {{signal: table_driver.dir, pin: {}, mode: digital_output}}\n",
+    "  - {{signal: table_driver.enable, pin: {}, mode: digital_output}}\n",
 )
+PINS = DIR.format("PJ0") + ENABLE.format("PJ1")
+OLD_HEADER = ("channels.h", "a pin", "mechsim channels")
 SENSES = "    senses:\n      targets: [joint]\n      required: [position, actuate_above]\n"
 SENSED = "    senses: {joint: table_joint, position: -0.3 rad, actuate_above: false}\n"
 
@@ -298,44 +352,40 @@ SENSED = "    senses: {joint: table_joint, position: -0.3 rad, actuate_above: fa
 @pytest.mark.parametrize(
     ("machine", "file", "right", "wrong", "said"),
     [
-        (LIFT, LIFT.parts, "ratio: 40 mm/turn", "ratio: 40 mm", ("lift_parts.yaml", "my_belt_40mm", "ratio")),
+        (LIFT, LIFT.parts, "ratio: 40 mm/turn", "ratio: 40 mm", ("my_belt_40mm", "ratio")),
         (
             LIFT,
             LIFT.parts,
             "- {speed: 0 rpm, torque: 1.9 N*m}",
             "",
-            ("lift_parts.yaml", "my_stepper_1n9", "torque_speed_curve"),
+            ("my_stepper_1n9", "torque_speed_curve"),
         ),
-        (LIFT, LIFT.case, "body: carriage", "body: gripper", ("M1.yaml", "payload", "gripper")),
+        (LIFT, LIFT.case, "body: carriage", "body: gripper", ("payload", "gripper")),
         (
             TURNTABLE,
             TURNTABLE.parts,
             "transmission: gear_pair",
             "transmission: belt_pulley",
-            ("table_parts.yaml", "planetary_gearbox", "transmission form 'belt_pulley'", "'ratio'", "'gear_pair'"),
+            ("planetary_gearbox", "transmission form 'belt_pulley'", "'ratio'", "'gear_pair'"),
         ),
-        (
-            TURNTABLE,
-            DESIGN,
-            "".join(PINS),
-            "".join(reversed(PINS)),
-            ("design.yaml", "channels.h", "a pin", "mechsim channels"),
-        ),
+        (TURNTABLE, DESIGN, PINS, DIR.format("PJ1") + ENABLE.format("PJ0"), OLD_HEADER),
+        (TURNTABLE, DESIGN, PINS, ENABLE.format("PJ1") + DIR.format("PJ0"), OLD_HEADER),
         (
             TURNTABLE,
             TURNTABLE.parts,
             SENSES,
             "",
-            ("table_parts.yaml", "hall_home_sensor", "'position'", "'actuate_above'", "'senses'"),
+            ("hall_home_sensor", "'position'", "'actuate_above'", "'senses'"),
         ),
-        (TURNTABLE, DESIGN, SENSED, "", ("design.yaml", "home_sensor", "must name the joint it senses")),
+        (TURNTABLE, DESIGN, SENSED, "", ("home_sensor", "must name the joint it senses")),
     ],
     ids=[
         "a belt's ratio without its angle",
         "a torque curve from 60 rpm",
         "the part held by the tool",
         "a gearbox that moves as a belt",
-        "two pins swapped under an old header",
+        "two pins swapped under the old header",
+        "two bindings exchanged under the old header",
         "a sensor type that says of nothing it senses",
         "a sensor that names no joint",
     ],
@@ -351,4 +401,5 @@ def test_a_mistake_is_refused_by_name(
     code, answer = _call(*_validation(machine, folder))
     assert code == EXIT_FAIL, answer
     assert f"{path.name}: valid" not in answer
-    assert [word for word in said if word not in answer] == [], answer
+    lines = [line for line in answer.splitlines() if line.startswith(f"{path}: ")]
+    assert any(all(word in line for word in said) for line in lines), answer

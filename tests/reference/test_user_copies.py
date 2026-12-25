@@ -22,6 +22,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -33,7 +34,8 @@ from tests.unit.test_library_user_copies import USER, part_names, shipped_files,
 HERE = Path(__file__).resolve().parent
 TESTED_IN_CPP = {"brake", "incremental_encoder", "load_cell", "load_cell_amplifier", "serial_imu"}
 READ_BY_NO_RUN = {"payload"}
-# These read the shipped part's numbers for the closed form, and build nothing with the catalog they read.
+# These read a part's numbers for the closed form, the shipped part's, or the copy's where a case names it (the rope's),
+# and build nothing with the catalog they read.
 CLOSED_FORMS = {
     "tests.reference.screw_axis_support",
     "tests.reference.test_integrity_bearing",
@@ -45,24 +47,49 @@ Reference = Callable[..., None]
 # ===== The reference tests ==================================================
 
 
-def _marks(function: Reference, name: str) -> list[Any]:
-    return [mark for mark in getattr(function, "pytestmark", []) if mark.name == name]
+def _marks(holder: Any, name: str) -> list[Any]:
+    marks = getattr(holder, "pytestmark", [])
+    if not isinstance(marks, list):
+        marks = [marks]
+    return [mark for mark in marks if mark.name == name]
+
+
+def modules() -> list[ModuleType]:
+    paths = [path for path in sorted(HERE.glob("test_*.py")) if path.name != Path(__file__).name]
+    return [importlib.import_module(f"tests.reference.{path.stem}") for path in paths]
+
+
+def citing(module: ModuleType) -> dict[str, Reference]:
+    """Each test that cites LIB-021 by its own mark, its class's or the module's."""
+    found: dict[str, Reference] = {}
+    for name, held in vars(module).items():
+        holders: list[Any] = [module]
+        tests = {name: held}
+        if inspect.isclass(held):
+            holders, tests = [module, held], {f"{name}.{item}": value for item, value in vars(held).items()}
+        for test, function in tests.items():
+            marks = [mark for holder in (*holders, function) for mark in _marks(holder, "req")]
+            if test.rpartition(".")[2].startswith("test_") and any("LIB-021" in mark.args for mark in marks):
+                found[test] = function
+    return found
+
+
+def types_of(function: Reference) -> list[str]:
+    listed = re.search(r"LIB-021: ((?:`\w+`(?:,\s+)?)+)", function.__doc__ or "")
+    if listed is None:
+        return []
+    return re.findall(r"`(\w+)`", listed.group(1))
 
 
 def references() -> list[tuple[str, Reference]]:
-    """Each reference test in Python that cites LIB-021, once for each type its docstring says it is of."""
-    found: list[tuple[str, Reference]] = []
-    for path in sorted(HERE.glob("test_*.py")):
-        if path.name == Path(__file__).name:
-            continue
-        module = importlib.import_module(f"tests.reference.{path.stem}")
-        for name, function in vars(module).items():
-            if not name.startswith("test_") or not any("LIB-021" in mark.args for mark in _marks(function, "req")):
-                continue
-            listed = re.search(r"LIB-021: ((?:`\w+`(?:,\s+)?)+)", function.__doc__ or "")
-            assert listed is not None, name
-            found.extend((kind, function) for kind in re.findall(r"`(\w+)`", listed.group(1)))
-    return found
+    """Each test function that cites LIB-021, once for each type its docstring says it is of."""
+    tests = [item for module in modules() for item in citing(module).items() if "." not in item[0]]
+    return [(kind, function) for _, function in tests for kind in types_of(function)]
+
+
+def not_found(module: ModuleType) -> list[str]:
+    """The tests of the module that cite LIB-021 and are not run on a copy: a method, or no type in the docstring."""
+    return [name for name, function in citing(module).items() if "." in name or len(types_of(function)) == 0]
 
 
 def calls(kind: str, function: Reference) -> list[dict[str, Any]]:
@@ -166,6 +193,35 @@ def test_every_shipped_type_with_a_reference_test_in_python_is_tried() -> None:
     assert found.isdisjoint(TESTED_IN_CPP | READ_BY_NO_RUN)
     assert found | TESTED_IN_CPP | READ_BY_NO_RUN == set(default_registry().type_names())
     assert all(len(calls(kind, function)) > 0 for kind, function in references())
+    assert [f"{module.__name__}: {name}" for module in modules() for name in not_found(module)] == []
+
+
+def _made(docstring: str | None = None) -> Reference:
+    def function() -> None:
+        pass
+
+    function.__doc__ = docstring
+    return function
+
+
+@pytest.mark.req("LIB-008")
+def test_a_reference_test_that_is_not_run_on_a_copy_is_named() -> None:
+    of_a_type, cited = "LIB-021: `hook`.", pytest.mark.req("LIB-021")
+    module = ModuleType("test_made")
+    held = {
+        "test_found": cited(_made(of_a_type)),
+        "test_of_no_type": cited(_made()),
+        "test_of_another_row": _made(of_a_type),
+        "TestMarked": cited(type("TestMarked", (), {"test_method": _made(of_a_type)})),
+        "TestOne": type("TestOne", (), {"test_method": cited(_made(of_a_type)), "test_other": _made(of_a_type)}),
+    }
+    vars(module).update(held)
+    missed = ["test_of_no_type", "TestMarked.test_method", "TestOne.test_method"]
+    assert not_found(module) == missed
+    assert set(citing(module)) == {"test_found", *missed}
+    vars(module).update(pytestmark=cited, test_unmarked=_made())
+    assert not_found(module) == [*missed, "TestOne.test_other", "test_unmarked"]
+    assert "test_of_another_row" in citing(module)
 
 
 @pytest.mark.req("LIB-008")
@@ -177,8 +233,9 @@ def test_a_users_copy_of_a_type_passes_the_types_reference_test(tmp_path: Path, 
     missing = f"{USER}|no fastener grade"
     with pytest.MonkeyPatch.context() as patch:
         copy.put(patch, copy.without)
-        with pytest.raises(Exception, match=missing):
-            copy.run(function, cases[0], tmp_path / "missing")
+        for number, arguments in enumerate(cases):
+            with pytest.raises(Exception, match=missing):
+                copy.run(function, arguments, tmp_path / f"missing-{number}")
     with pytest.MonkeyPatch.context() as patch:
         copy.put(patch, copy.registry)
         for number, arguments in enumerate(cases):
