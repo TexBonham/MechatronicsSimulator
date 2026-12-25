@@ -192,10 +192,14 @@ Eigen::VectorXd MultibodyProvider::static_residual(double t, const Eigen::Vector
     return terms.force - terms.bias;
 }
 
-Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorXd& q) {
+Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorXd& q, bool hold_ropes) {
     // The carried pairs' loads stay those of q: the one-way carried load is no potential force (ENG-052).
     if (!carried_.empty()) {
         carried_load_ = static_carried_loads_at(q);
+    }
+    if (hold_ropes) {
+        rope_set_ = rope_length_set(q, Eigen::VectorXd::Zero(nv_));
+        rope_set_active_ = true;
     }
     Eigen::MatrixXd tangent(nv_, nv_);
     const double d = static_start_difference_step;
@@ -206,6 +210,7 @@ Eigen::MatrixXd MultibodyProvider::static_tangent(double t, const Eigen::VectorX
         const Eigen::VectorXd minus = static_residual(t, integrate_positions(q, -unit, d));
         tangent.col(i) = (minus - plus) / (2.0 * d);
     }
+    rope_set_active_ = false;
     return tangent;
 }
 
@@ -506,7 +511,20 @@ MultibodyProvider::StaticTrial MultibodyProvider::static_trial(double t, const E
     return trial;
 }
 
+// static_start.hpp, Ropes: the tangent over each iterate's own taut set only where the tangent as it is measured finds
+// no static state, so a start it does find is the same to the bit.
 StaticStartResult MultibodyProvider::static_start(State& state) {
+    try {
+        return solve_static_start(state, false);
+    } catch (const EngineError&) {
+        if (model_.ropes.empty()) {
+            throw;
+        }
+    }
+    return solve_static_start(state, true);
+}
+
+StaticStartResult MultibodyProvider::solve_static_start(State& state, bool hold_ropes) {
     const double t = state.t;
     StaticStartResult result;
     if (state.q.size() != nq_ || state.v.size() != nv_) {
@@ -633,7 +651,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         Eigen::VectorXd q = state.q;
         Eigen::VectorXd change = Eigen::VectorXd::Zero(nv_);
         double step = static_start_initial_step;
-        StaticTrial current = static_trial(t, q, step, static_tangent(t, q), setup);
+        StaticTrial current = static_trial(t, q, step, static_tangent(t, q, hold_ropes), setup);
         result.evaluations = static_cast<int>(tangent_cost) + 1;
         result.noise = current.noise;
         result.iterations = 1;
@@ -666,7 +684,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                 ++result.iterations;
                 result.evaluations += static_cast<int>(tangent_cost) + 1;
                 try {
-                    next = static_trial(t, candidate, step, static_tangent(t, candidate), setup);
+                    next = static_trial(t, candidate, step, static_tangent(t, candidate, hold_ropes), setup);
                 } catch (const NonFiniteStateError&) {
                     accepted = false;
                 }
@@ -722,16 +740,17 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         result.residual = std::abs(current.balanced[worst_index]);
         if (result.relative_residual > static_start_tolerance) {
             Eigen::Index named = worst_index;
-            bool unsupported = false;
+            double held = current.tangent(worst_index, worst_index);
+            bool unsupported = held <= static_start_tolerance * scale[worst_index];
             for (const Eigen::VectorXd& line : current.loaded) {
-                if (line[worst_index] != 0.0) {
+                // A direction whose stiffness, as measured, balances what is left within 1 m or 1 rad is held: it was
+                // taken for neutral by a noise that is none (static_start.hpp, Neutrality (a)).
+                if (line[worst_index] != 0.0 && line.dot(current.raw * line) <= result.residual) {
                     static_cast<void>(line.cwiseAbs().maxCoeff(&named));
+                    held = line.dot(current.tangent * line);
                     unsupported = true;
                     break;
                 }
-            }
-            if (current.tangent(worst_index, worst_index) <= static_start_tolerance * scale[worst_index]) {
-                unsupported = true;
             }
             const auto worst = static_cast<std::size_t>(named);
             std::string unit = "N";
@@ -748,7 +767,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
                            " of gravity and bias act on it at the start pose, and after " +
                            std::to_string(result.iterations) + " solves it still carries " +
                            scientific(current.balanced[named]) + " " + unit + " with a tangent stiffness of " +
-                           scientific(current.tangent(named, named)) + " " + unit + "/" + per +
+                           scientific(held) + " " + unit + "/" + per +
                            ": no stiffness, support or limit holds it (ENG-054)");
             }
             throw SolverNonConvergenceError(
@@ -779,6 +798,7 @@ StaticStartResult MultibodyProvider::static_start(State& state) {
         state.v = Eigen::VectorXd::Zero(nv_);
     } catch (...) {
         carried_load_ = saved_carried;
+        rope_set_active_ = false;
         throw;
     }
     return result;

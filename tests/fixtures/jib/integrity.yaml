@@ -1,0 +1,5 @@
+schema_version: 1
+checks:
+  - check: rating
+  - check: strength
+  - check: deflection

@@ -26,6 +26,8 @@ struct LumpedBeam {
     // Carried joints (ENG-052, ruling 63): child bodies whose joint to the member's parent the member carries; each
     // is a child of `parent`, carried by at most one member, never a member's own body or roller.
     std::vector<Eigen::Index> carried;
+    std::string name;                         // the flexible body as the design calls it, for errors; empty: none
+    std::vector<std::string> carried_joints;  // the joints of `carried`, the same; empty: none
 };
 
 // Spring nodes of a member, root to tip: the bodies whose joint carries E I / l (a SimplySupported pin carries none).
