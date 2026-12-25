@@ -16,10 +16,14 @@ from typing import Any
 
 import pytest
 
-from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, CliServices, file_kind, main
+from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, CliServices, default_services, file_kind, main
 from mechsim.facade import service as facade_service
+from mechsim.facade.service import Facade
 from mechsim.testing.baseline import load_baseline
-from mechsim.testing.runner import RunnerError, Services
+from mechsim.testing.core_driver import core_services
+from mechsim.testing.runner import FILE_CHANGED, RunnerError, Services
+from tests.unit.test_design_files import INTEGRITY, SINCE, _edited, _Editing, whole
+from tests.unit.test_preflight import own_builds
 from tests.unit.test_runner_fakes import (
     MACHINE_CASE,
     FakeArchiver,
@@ -551,6 +555,57 @@ def test_a_result_the_baseline_has_is_never_replaced_by_not_run(
     code, _, err = call(writing, fitting)
     assert (code, err) == (EXIT_ERROR, "")
     assert {entry.case: entry.status for entry in load_baseline(baseline).entries} == {"M1": "pass", "M3": "not_run"}
+
+
+@pytest.mark.req("TST-027", "REC-030")
+@pytest.mark.parametrize("when", ["build", "end"])
+@pytest.mark.parametrize(("limit", "status"), [("0.1 rad", "pass"), ("100 rad", "fail")])
+def test_a_run_ended_by_a_changed_file_replaces_no_result(tmp_path: Path, when: str, limit: str, status: str) -> None:
+    """`integrity.yaml` saved again while the run is made of it: found before the driver starts, or once the integrity
+    results are there."""
+    design, case = whole(tmp_path)
+    case.write_text(case.read_text(encoding="utf-8").replace("0.1 rad", limit), encoding="utf-8")
+    baseline = tmp_path / "next.yaml"
+    argv = ["suite", str(case.parent), "--out", str(tmp_path / "runs"), "--write-baseline", str(baseline)]
+    sound = replace(default_services(), runner=core_services(tmp_path), designs_root=tmp_path)
+    with own_builds():
+        call(argv, sound)
+        assert [entry.status for entry in load_baseline(baseline).entries] == [status]
+        good = baseline.read_bytes()
+        path = design.parent / INTEGRITY
+        editing = _Editing(tmp_path, _edited(path), when)
+        code, out, err = call(argv, replace(sound, runner=editing.services))
+    assert f"{path}: {FILE_CHANGED}" in out
+    reason = "its error in the report says why, and the file keeps the result it has of it"
+    assert (code, err) == (EXIT_ERROR, f"--write-baseline: nothing written: L2 did not run: {reason}\n")
+    assert baseline.read_bytes() == good
+
+
+@pytest.mark.req("FAC-012", "SCO-010", "SCO-011")
+def test_the_printed_diff_names_the_design_file_that_changed(tmp_path: Path) -> None:
+    """As `--report` does, under the case's line; the facade's entry has the line as `files`."""
+    design, case = whole(tmp_path)
+    services = replace(default_services(), runner=core_services(tmp_path), designs_root=tmp_path)
+    argv = ["suite", str(case.parent), "--out", str(tmp_path / "runs")]
+    unchanged = "  unchanged: L2/angle (pass -> pass)\n"
+    with own_builds():
+        assert call([*argv, "--write-baseline", str(case.parent / "baseline.yaml")], services)[0] == EXIT_PASS
+        code, out, _ = call(argv, services)
+        assert code == EXIT_PASS
+        assert unchanged in out
+        assert "the design's files" not in out
+        _edited(design.parent / INTEGRITY)()
+        report = tmp_path / "report.md"
+        code, out, _ = call([*argv, "--report", str(report)], services)
+        assert code == EXIT_PASS
+        line = f"{SINCE}{INTEGRITY}"
+        assert f"{unchanged}    L2: {line}\n" in out
+        assert f"  - L2: {line}\n" in report.read_text(encoding="utf-8")
+        _edited(design.parent / INTEGRITY)()
+        summary = Facade(services).run_suite(case.parent, out_dir=tmp_path / "runs")
+    (entry,) = summary.diff
+    assert entry.files is not None
+    assert entry.files.startswith("the design's files beside design.yaml are not those of the baseline's run")
 
 
 @pytest.mark.req("TST-027", "TST-032")

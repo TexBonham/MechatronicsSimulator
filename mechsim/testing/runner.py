@@ -796,12 +796,29 @@ def joint_starts(case: Case) -> dict[str, float | None]:
     return starts
 
 
-def run_remarks(case: Case, design: Design, registry: Registry | None) -> tuple[str, ...]:
-    """The likely mistakes of the design as the case runs it and of where the case starts it, for the printed report
-    alone (DES-061)."""
+def run_warnings(case: Case, design: Design, registry: Registry | None) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The likely mistakes of the design as the case runs it, and those of where the case starts it, for the printed
+    report alone (DES-061)."""
     known = design_registry(design, registry)
-    lines = [*design_warnings(design, known), *start_warnings(design, known, joint_starts(case))]
-    return tuple(f"{WARNING}{line}" for line in lines)
+    lines = (design_warnings(design, known), start_warnings(design, known, joint_starts(case)))
+    of_design, of_start = (tuple(f"{WARNING}{line}" for line in told) for told in lines)
+    return of_design, of_start
+
+
+def _warned_once(runs: Sequence[RunResult]) -> list[RunResult]:
+    """The runs of a suite, each warning of a design left in the report of the first that has it (DES-061)."""
+    told: set[tuple[str, str, str]] = set()
+    out: list[RunResult] = []
+    for run in runs:
+        design = run.score.design
+        found = {(design.name, design.version, line) for line in run.design_warnings}
+        repeated = {line for _, _, line in found & told}
+        told |= found
+        if len(repeated) > 0:
+            notes = tuple(note for note in run.score.notes if note not in repeated)
+            run = replace(run, score=replace(run.score, notes=notes))
+        out.append(run)
+    return out
 
 
 def emulated_problems(case: Case, design: Design, services: Services) -> list[str]:
@@ -833,7 +850,7 @@ def check_precondition(case: Case, reported: Mapping[str, bool | str]) -> None:
 @dataclass(frozen=True)
 class RunResult:
     """`design_files` holds the design's own files of the run archived, and those of the archive it took the place of,
-    as `regression_diff` takes them."""
+    as `regression_diff` takes them; `design_warnings` the likely mistakes of the design among its score's notes."""
 
     score: CaseScore
     report: RunReport | None = None
@@ -843,6 +860,7 @@ class RunResult:
     commands: tuple[ScheduledCommand, ...] = ()
     faults: tuple[ScheduledFault, ...] = ()
     design_files: Mapping[str, FileDigests] = field(default_factory=dict)
+    design_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1127,7 +1145,8 @@ def run_case(
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
     report = replace(report, notes=(*report.notes, *beside.notes(design_folder)))
-    remarks = run_remarks(case, prepared.design, services.registry)
+    of_design, of_start = run_warnings(case, prepared.design, services.registry)
+    remarks = (*of_design, *of_start)
     if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
         remarks = (*remarks, *integrity.remarks)
@@ -1194,7 +1213,17 @@ def run_case(
         stepper_drives(build),
         remarks,
     )
-    return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults), held)
+    return RunResult(
+        _scored(score, variant),
+        report,
+        metadata,
+        archive,
+        config,
+        tuple(commands),
+        tuple(faults),
+        held,
+        of_design,
+    )
 
 
 def _built(services: Services, case: Case, design: Design) -> BuildResult:
@@ -1657,6 +1686,7 @@ def run_suite(
         runs.append(run_case(case_path, services, bindings, out_dir))
         runs.extend(sweep_runs(case_path, services, bindings, out_dir, suite_sweeps))
         runs.extend(variation_runs(case_path, services, bindings, out_dir, suite_variations))
+    runs = _warned_once(runs)
     errors: list[str] = []
     read = [run.score.design for run in runs if run.score.design != UNKNOWN_DESIGN]
     designs = sorted({(design.name, design.version) for design in read})

@@ -79,10 +79,11 @@ async function listDesigns() {
       errors.textContent = design.errors.join("; ");
       row.appendChild(errors);
     }
-    if (design.warnings.length > 0) {
+    const likely = design.warnings || [];
+    if (likely.length > 0) {
       const warnings = document.createElement("ul");
       warnings.className = "warned";
-      for (const line of design.warnings) {
+      for (const line of likely) {
         const item = document.createElement("li");
         item.textContent = `warning: ${line}`;
         warnings.appendChild(item);

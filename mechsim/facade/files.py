@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from mechsim.builder import BuildError, build
+from mechsim.builder.likely_mistakes import CHECK_FAILED as LOOK_FAILED
 from mechsim.builder.likely_mistakes import WARNING, design_warnings, start_warnings
 from mechsim.builder.preflight import CHECK_FAILED, design_problems
 from mechsim.design.chip import validate_chip_file
@@ -324,19 +325,20 @@ def likely_mistakes(design: Design, registry: Registry) -> list[str]:
 def warnings_told_once(entries: Sequence[Entry], folders: Sequence[Path] = ()) -> list[list[str]]:
     """The warnings of each entry (path, kind, warnings) of one command: what the design's file alone brings is told of
     that file, and not again of its cases, or without an entry of it of the first case that has it (DES-061)."""
+    # A look that failed takes an entry's kind, not the lines of the others: the file's name tells a design.
     designs = {
-        path.parent.resolve() / path.name: (path, kind, warnings)
-        for path, kind, warnings in entries
-        if kind == "design" and len(warnings) > 0
+        path.parent.resolve() / path.name: (path, "design", warnings)
+        for path, _, warnings in entries
+        if path.name == DESIGN_FILE and len(warnings) > 0
     }
     of_cases: set[str] = set()
     out: list[list[str]] = []
-    for path, kind, warnings in entries:
+    for path, _, warnings in entries:
         told: list[str] = []
         for line in warnings:
             said = line.removeprefix(f"{path}: {WARNING}")
             found = _OF_A_DESIGN.fullmatch(said)
-            if kind == "case" and found is not None:
+            if found is not None:
                 if said in of_cases or _design_with(found.group(1), WARNING + found.group(2), designs, folders):
                     continue
                 of_cases.add(said)
@@ -539,11 +541,16 @@ def validate_file(
     for a file that cannot be read: the command then ends with an error and not with a refusal. `preflight`: a design
     that passes its schema, and the design of a case, is checked for what a run would refuse (DES-058); a file about to
     be written is checked against its schema alone (FAC-017). `known` carries what one call has found from file to
-    file. `warned` takes what is likely wrong in a design or a case without an error (DES-061), one line an item."""
+    file. `warned` takes what is likely wrong in a design or a case without an error (DES-061), one line an item; a look
+    for it that failed itself is an error of the check as well, and the others' lines stand beside it."""
     likely: list[str] = []
     kind, errors = _errors_of(path, designs_root, runner, preflight, known or DesignLines(), likely)
-    if warned is not None and len(errors) == 0:
-        warned.extend(lines_of(likely))
+    if len(errors) == 0:
+        failed = [line for line in likely if LOOK_FAILED in line]
+        if len(failed) > 0:
+            kind, errors = None, [f"{path}: {line.removeprefix(f'{path}: {WARNING}')}" for line in failed]
+        if warned is not None:
+            warned.extend(lines_of([line for line in likely if line not in failed]))
     return kind, lines_of(errors)
 
 

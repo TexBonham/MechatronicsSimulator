@@ -2,7 +2,8 @@
 `design_problems` has nothing against, `start_warnings` of where a case puts its joints.
 
 A line names the instance, says what is odd and what a run makes of it, and what to do. It refuses nothing: `mechsim
-validate` tells it before `valid`, a run's report as a note that is not stored. An open value is no mistake."""
+validate` tells it before `valid`, a run's report as a note that neither the recording nor the baseline has. An open
+value is no mistake."""
 
 from __future__ import annotations
 
@@ -27,6 +28,10 @@ WARNING = "warning: "
 CHECK_FAILED = "the look for likely mistakes failed: "
 READING_CATEGORIES = ("sensor", "front_end")
 PULSES = "pulse_output"
+# The part of its joint's travel from which on a switch that reads pressed is taken for one of the wrong side. Chosen: a
+# home or an end switch takes the last tenth of the travel at most, so one that is turned round leaves no more than
+# that; a flag and a zone switch, sound on either side, stand between.
+TURNED_ROUND = 0.9
 
 
 def design_warnings(design: Design, registry: Registry) -> list[str]:
@@ -36,7 +41,7 @@ def design_warnings(design: Design, registry: Registry) -> list[str]:
 
 def start_warnings(design: Design, registry: Registry, starts: Mapping[str, float | None]) -> list[str]:
     """The switches a case starts on, `starts` its joints' positions (None for an open one, 0 for one it does not
-    name), but for those `design_warnings` tells of."""
+    name)."""
     return _told(design, registry, (lambda view: _started_on(view, starts),))
 
 
@@ -89,13 +94,11 @@ def _coils(view: _View) -> Iterator[str]:
                 f"{view.label(motor.name)}: no wire reaches its {_listed(missing)}, and a run turns it as if one did: "
                 f"{advice}"
             )
-        elif set(given) == set(taken) and any(out != into for (_, out), into in wired):
-            real = ""
-            if len(taken) == 2:
-                real = ", where the real motor turns the other way"
+        # Of a pin a coil the names tell the order; of two pins a coil more than one order turns the motor as it should.
+        elif len(taken) == 2 and set(given) == set(taken) and any(out != into for (_, out), into in wired):
             yield (
-                f"{view.label(motor.name)}: its coils are crossed, and a run turns it as if they were not{real}: "
-                f"{advice}"
+                f"{view.label(motor.name)}: its coils are crossed, and a run turns it as if they were not, where the "
+                f"real motor turns the other way: {advice}"
             )
 
 
@@ -198,6 +201,7 @@ class _Switch:
     above: bool
     resolution: float
     offset: float
+    normally_open: bool
     unit: str
     limits: tuple[float, float] | None
 
@@ -262,6 +266,7 @@ def _switch(view: _View, component: ComponentInstance) -> _Switch | None:
         above=senses.actuate_above is True,
         resolution=float(values.get("resolution", 0.0)),
         offset=offset,
+        normally_open=values.get("normally_open") is True,
         unit=unit,
         limits=_limits(joint),
     )
@@ -292,7 +297,8 @@ def _misplaced(view: _View, name: str, switch: _Switch) -> str | None:
             "limits, and see that 'actuate_above' names the side that is to press it"
         )
     pressed = abs(far - switch.position) / (upper - lower)
-    if pressed > 0.5:
+    # One that is open while pressed is read by its other level: the files do not tell it from one turned round.
+    if switch.normally_open and pressed >= TURNED_ROUND:
         return (
             f"{label}: it reads pressed over {100.0 * pressed:.0f} percent of the travel, since {place}: write "
             f"'actuate_above: {_flag(not switch.above)}' if the other side is to press it"
@@ -317,7 +323,7 @@ def _switches(view: _View) -> Iterator[str]:
 def _started_on(view: _View, starts: Mapping[str, float | None]) -> Iterator[str]:
     for component in view.of(LIMIT_SWITCH):
         switch = _switch(view, component)
-        if switch is None or _misplaced(view, component.name, switch) is not None:
+        if switch is None or not switch.normally_open:
             continue
         # A joint of a loop that the case does not name starts where the others put it.
         if switch.joint not in starts and len(view.design.closures) > 0:
@@ -329,9 +335,9 @@ def _started_on(view: _View, starts: Mapping[str, float | None]) -> Iterator[str
                 side = "above"
             yield (
                 f"{view.label(component.name)}: it reads pressed from the start, with joint '{switch.joint}' at "
-                f"{switch.text(start)}, since it is pressed {side} {switch.text(switch.position)}: firmware that looks "
-                "for it takes the place it starts from for the switch's: start the joint on the other side of it "
-                "under 'initial_state.joints', or turn its 'actuate_above' round in the design"
+                f"{switch.text(start)}, since it is pressed {side} {switch.text(switch.position)}: firmware that takes "
+                "the first pressed reading for home takes the place it starts from: start the joint on the other side "
+                "of the switch under 'initial_state.joints', or turn its 'actuate_above' round in the design"
             )
 
 

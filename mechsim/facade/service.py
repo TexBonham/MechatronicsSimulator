@@ -252,11 +252,14 @@ class RunResultSummary(StrictModel):
 
 
 class DiffEntry(StrictModel):
+    """`files`: what changed of the design's own files, at the last entry of its case in a section (SCO-010)."""
+
     section: str
     case: str
     criterion: str
     old: str | None
     new: str | None
+    files: str | None = None
 
 
 class SuiteResultSummary(StrictModel):
@@ -627,7 +630,14 @@ def _diff_entries(diff: BaselineDiff | None) -> list[DiffEntry]:
     for title, changes in diff_sections(diff):
         for change in changes:
             entries.append(
-                DiffEntry(section=title, case=change.case, criterion=change.criterion, old=change.old, new=change.new)
+                DiffEntry(
+                    section=title,
+                    case=change.case,
+                    criterion=change.criterion,
+                    old=change.old,
+                    new=change.new,
+                    files=change.files,
+                )
             )
     return entries
 
@@ -637,6 +647,8 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
     lines = ["Regression diff against the baseline:"]
     for entry in entries:
         lines.append(f"  {entry.section}: {entry.case}/{entry.criterion} ({entry.old} -> {entry.new})")
+        if entry.files is not None:
+            lines.append(f"    {entry.case}: {entry.files}")
     return "\n".join(lines) + "\n"
 
 

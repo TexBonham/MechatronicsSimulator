@@ -435,6 +435,37 @@ def test_the_list_of_designs_shows_what_is_wrong_and_what_is_likely_wrong(sessio
             page.close()
 
 
+def _without_warnings(message: str | bytes) -> str | bytes:
+    if isinstance(message, bytes):
+        return message
+    data = json.loads(message)
+    for design in data["payload"].get("result", {}).get("designs", []):
+        del design["warnings"]
+    return json.dumps(data)
+
+
+@pytest.mark.req("VIE-012", "FAC-010")
+def test_an_answer_without_warnings_lists_the_designs_all_the_same(session: Session) -> None:
+    """As a service of before the field gives it: the field is taken out on the way to the page."""
+
+    def forward(socket: WebSocketRoute) -> None:
+        server = socket.connect_to_server()
+        server.on_message(lambda message: socket.send(_without_warnings(message)))
+
+    page = session.browser.new_page()
+    try:
+        page.route_web_socket(re.compile(r"/ws\?"), forward)
+        page.goto(f"{session.served.line}&debug=1")
+        expect(page.locator("#status")).to_have_text("connected", timeout=STEP_TIMEOUT_MS)
+        _settle(page)
+        listed = session.served.ask("list_designs", {})["designs"]
+        assert any(len(design["warnings"]) > 0 for design in listed)
+        assert page.locator("#designs > li").count() == len(listed)
+        assert page.locator("#designs .warned").count() == 0
+    finally:
+        page.close()
+
+
 # ===== 2, 3: run P1, bodies drawn, run list ===============================
 
 

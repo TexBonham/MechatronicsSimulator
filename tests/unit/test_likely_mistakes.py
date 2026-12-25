@@ -7,7 +7,7 @@ import copy
 import hashlib
 import io
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from ruamel.yaml import YAML
 from mechsim.builder import build, likely_mistakes
 from mechsim.builder.likely_mistakes import CHECK_FAILED, WARNING, design_warnings, start_warnings
 from mechsim.builder.preflight import design_problems
-from mechsim.cli import EXIT_FAIL, EXIT_PASS, main
+from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.schema import design_materials, design_registry, load_design
 from mechsim.facade.service import Facade, RunResultSummary, default_services
 from mechsim.library.registry import default_registry
@@ -295,6 +295,49 @@ def _a_switch_in_the_middle(data: Data) -> None:
     _switch(data, "0 rad", True)
 
 
+def _lift_switch(data: Data, position: str, above: bool, normally_open: bool = True) -> None:
+    switch = _component(data, "home_switch")
+    switch["senses"].update(position=position, actuate_above=above)
+    if not normally_open:
+        switch["overrides"] = {"normally_open": False}
+
+
+# Sound switches that read pressed over half of the lift's travel or more, from -10 mm to 290 mm (the stage review of
+# this change): flags near the middle, zones, and a home switch that is read by its other level.
+LIFT_SWITCHES: dict[str, tuple[str, bool, bool]] = {
+    "a flag at the middle": ("140 mm", False, True),
+    "a flag past the middle": ("150 mm", False, True),
+    "a zone": ("100 mm", True, True),
+    "a zone near the middle": ("139 mm", True, True),
+    "just under nine tenths": ("20.1 mm", True, True),
+    "an inverted home switch": ("0 mm", True, False),
+}
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize("name", list(LIFT_SWITCHES))
+def test_a_flag_a_zone_and_an_inverted_switch_have_no_line(tmp_path: Path, name: str) -> None:
+    position, above, normally_open = LIFT_SWITCHES[name]
+    design, _ = _lift(tmp_path, lambda data: _lift_switch(data, position, above, normally_open))
+    (told,) = Facade(default_services()).validate(design).files
+    assert (told.kind, told.errors, told.warnings) == ("design", [], [])
+
+
+@pytest.mark.req("DES-061")
+def test_a_switch_pressed_over_nine_tenths_of_the_travel_has_a_line(tmp_path: Path) -> None:
+    """From 19.9 mm to the stop at 290 mm of 300 mm."""
+    design, _ = _lift(tmp_path, lambda data: _lift_switch(data, "19.9 mm", True))
+    (told,) = Facade(default_services()).validate(design).files
+    (line,) = told.warnings
+    assert f"{design}: warning: limit switch 'home_switch': it reads pressed over 90 percent of the travel" in line
+
+
+@_sound()
+def _an_index_near_the_middle_of_many_turns(data: Data) -> None:
+    _joint(data, "shoulder")["angular"][0]["limits"] = {"lower": "-20 rad", "upper": "20 rad"}
+    _switch(data, "0.3 rad", False)
+
+
 @_sound()
 def _a_switch_on_a_joint_without_stops(data: Data) -> None:
     del _joint(data, "shoulder")["angular"][0]["limits"]
@@ -336,19 +379,16 @@ def test_a_design_without_a_likely_mistake_has_no_line(tmp_path: Path, name: str
     assert _warnings(data, tmp_path) == []
 
 
-@pytest.mark.req("DES-061")
-@pytest.mark.parametrize("named", ["both", "the motor", "four"])
-def test_coils_of_other_names_are_told_missing_and_crossed_only_where_the_names_tell(
-    tmp_path: Path, named: str
-) -> None:
-    """Of a type of the user's own: with the same new names on both sides crossed coils show, with the motor's alone no
-    name says which belongs to which, and of four coils no direction is claimed."""
-    renamed = {"coil_a": "red", "coil_b": "blue"}
+def _with_coils(folder: Path, motor: Sequence[str], driver: Sequence[str]) -> Data:
+    """The arm, its shoulder's motor and driver of types of the user's own with these coil pins, none of them wired."""
     data = copy.deepcopy(ARM)
     data["catalog"] = "parts"
-    parts = tmp_path / "arm" / "parts"
+    parts = folder / "arm" / "parts"
     parts.mkdir(parents=True)
-    for kind, name in (("stepper_behavioral", "shoulder_motor"), ("step_dir_driver", "shoulder_driver")):
+    for kind, name, coils in (
+        ("stepper_behavioral", "shoulder_motor", motor),
+        ("step_dir_driver", "shoulder_driver", driver),
+    ):
         text = (ROOT / "mechsim" / "library" / "catalog" / f"{kind}.yaml").read_text(encoding="utf-8")
         own = YAML(typ="safe").load(text)
         own["types"][0]["name"] = f"my_{kind}"
@@ -356,38 +396,74 @@ def test_coils_of_other_names_are_told_missing_and_crossed_only_where_the_names_
         part.update(name=f"my_{part['name']}", type=f"my_{kind}")
         own["parts"] = [part]
         pins = own["types"][0]["electrical"]["pins"]
-        for pin in list(pins):
-            if pin["name"] in renamed and not (named == "the motor" and kind == "step_dir_driver"):
-                pin["name"] = renamed[pin["name"]]
-                if named == "four":
-                    pins.append({**pin, "name": f"{pin['name']}_back"})
+        shipped = next(pin for pin in pins if pin["signal_kind"] == "coil")
+        own["types"][0]["electrical"]["pins"] = [pin for pin in pins if pin["signal_kind"] != "coil"]
+        own["types"][0]["electrical"]["pins"] += [{**shipped, "name": coil} for coil in coils]
         with (parts / f"{kind}.yaml").open("w", encoding="utf-8") as handle:
             YAML(typ="safe").dump(own, handle)
         _component(data, name).update(type=f"my_{kind}", part=part["name"])
-    for coil in renamed:
+    for coil in ("coil_a", "coil_b"):
         _without_wire(data, f"shoulder_driver.{coil}", f"shoulder_motor.{coil}")
-    given = ["red", "blue"]
-    if named == "the motor":
-        given = ["coil_a", "coil_b"]
-    wires = list(zip(given, ["blue", "red"], strict=True))
-    right = list(zip(given, ["red", "blue"], strict=True))
-    real = ", where the real motor turns the other way"
-    if named == "four":
-        wires += [("red_back", "red_back"), ("blue_back", "blue_back")]
-        right += [("red_back", "red_back"), ("blue_back", "blue_back")]
-        real = ""
-    for source, target in wires:
+    return data
+
+
+def _coil_wires(data: Data, order: Mapping[str, str]) -> None:
+    for source, target in order.items():
         _wire(data, f"shoulder_driver.{source}", f"shoulder_motor.{target}")
-    advice = " and ".join(f"'shoulder_driver.{out}' to 'shoulder_motor.{into}'" for out, into in right)
-    crossed = [
-        f"motor 'shoulder_motor': its coils are crossed, and a run turns it as if they were not{real}: wire {advice}"
+
+
+def _wires(given: Sequence[str], taken: Sequence[str]) -> str:
+    pairs = zip(given, taken, strict=True)
+    return "wire " + " and ".join(f"'shoulder_driver.{out}' to 'shoulder_motor.{into}'" for out, into in pairs)
+
+
+TWO, FOUR = ("red", "blue"), ("a1", "a2", "b1", "b2")
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize("driver", [TWO, ("coil_a", "coil_b")], ids=["the same names", "other names"])
+def test_two_coils_are_told_crossed_where_the_names_tell(tmp_path: Path, driver: Sequence[str]) -> None:
+    """With other names on the driver nothing says which of its coils belongs to which."""
+    data = _with_coils(tmp_path, TWO, driver)
+    _coil_wires(data, dict(zip(driver, reversed(TWO), strict=True)))
+    expected = [
+        "motor 'shoulder_motor': its coils are crossed, and a run turns it as if they were not, where the real motor "
+        f"turns the other way: {_wires(TWO, TWO)}"
     ]
-    if named == "the motor":
-        crossed = []
-    assert _told_of(data, tmp_path) == crossed
-    _without_wire(data, *(f"shoulder_{part}.{pin}" for part, pin in zip(("driver", "motor"), wires[0], strict=True)))
-    missing = f"motor 'shoulder_motor': no wire reaches its 'blue', and a run turns it as if one did: wire {advice}"
-    assert _told_of(data, tmp_path) == [missing]
+    if driver != TWO:
+        expected = []
+    assert _told_of(data, tmp_path) == expected
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize(
+    "order",
+    [("a2", "a1", "b2", "b1"), ("b1", "b2", "a2", "a1"), ("b1", "b2", "a1", "a2")],
+    ids=["both coils reversed", "changed over and one reversed", "changed over"],
+)
+def test_of_two_pins_a_coil_no_order_is_judged(tmp_path: Path, order: Sequence[str]) -> None:
+    """The first two turn a real motor as the straight wires do: a coil reversed turns it round, and so do the coils
+    changed over."""
+    data = _with_coils(tmp_path, FOUR, FOUR)
+    _coil_wires(data, dict(zip(FOUR, order, strict=True)))
+    assert _told_of(data, tmp_path) == []
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize(
+    ("motor", "driver"),
+    [(TWO, TWO), (TWO, ("coil_a", "coil_b")), (FOUR, FOUR)],
+    ids=["two", "two of other names", "four"],
+)
+def test_a_missing_wire_is_told_of_any_number_of_coils(
+    tmp_path: Path, motor: Sequence[str], driver: Sequence[str]
+) -> None:
+    data = _with_coils(tmp_path, motor, driver)
+    _coil_wires(data, dict(zip(driver[:-1], motor[:-1], strict=True)))
+    assert _told_of(data, tmp_path) == [
+        f"motor 'shoulder_motor': no wire reaches its '{motor[-1]}', and a run turns it as if one did: "
+        + _wires(driver, motor)
+    ]
 
 
 def _told_of(data: Data, folder: Path) -> list[str]:
@@ -432,8 +508,11 @@ def test_no_shipped_case_starts_on_a_switch() -> None:
 
 
 @pytest.mark.req("DES-061")
-def test_a_look_that_fails_is_a_line_beside_the_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """It refuses nothing: `validate` ends as for a valid design."""
+def test_a_look_that_fails_ends_validate_with_an_error_and_stops_no_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The program is what is broken: `validate` ends as when the check of the design fails (TST-030), the lines of the
+    other looks told once beside it; a run and a suite keep their result and say it."""
 
     def broken(view: Any) -> Any:
         raise TypeError("a look of the test")
@@ -448,9 +527,21 @@ def test_a_look_that_fails_is_a_line_beside_the_others(tmp_path: Path, monkeypat
     (_, _, (power,)) = PLANTED["encoder_without_power"]
     assert _warnings(data, tmp_path) == [failed, failed, power]
     path = _write(data, tmp_path)
-    code, out, err = _call("validate", path)
+    (case, other) = _cases_of(data, tmp_path, ["", ""])
+    code, out, err = _call("validate", path, case, "--design", path)
+    assert code == EXIT_ERROR
+    assert out == f"{path}: {WARNING}{power}\n"
+    assert err == f"{path}: {failed}\n" * 2 + f"{case}: design 'arm': {failed}\n" * 2
+    folder = tmp_path / "cases"
+    folder.mkdir()
+    for item in (case, other):
+        item.rename(folder / item.name)
+    code, out, err = _call("run", folder / case.name, "--design", path, "--out", tmp_path / "runs")
     assert (code, err) == (EXIT_PASS, "")
-    assert out == "".join(f"{path}: {WARNING}{line}\n" for line in (failed, failed, power)) + f"{path}: valid design\n"
+    assert out.count(f"  note: {WARNING}{failed}\n") == 2
+    code, out, err = _call("suite", folder, "--design", path, "--out", tmp_path / "runs")
+    assert (code, err) == (EXIT_PASS, "")
+    assert out.count(f"{WARNING}{failed}\n") == 2
 
 
 def _call(*argv: object) -> tuple[int, str, str]:
@@ -530,9 +621,9 @@ def test_a_warning_a_case_brings_names_the_value(tmp_path: Path) -> None:
 
 
 STARTED = (
-    "limit switch 'home_switch': it reads pressed from the start, with joint 'slide' at {}, since it is pressed below "
-    "0 m: firmware that looks for it takes the place it starts from for the switch's: start the joint on the other "
-    "side of it under 'initial_state.joints', or turn its 'actuate_above' round in the design"
+    "limit switch 'home_switch': it reads pressed from the start, with joint 'slide' at {}, since it is pressed {} "
+    "0 m: firmware that takes the first pressed reading for home takes the place it starts from: start the joint on "
+    "the other side of the switch under 'initial_state.joints', or turn its 'actuate_above' round in the design"
 )
 
 
@@ -575,23 +666,26 @@ def test_a_case_that_starts_on_a_switch_has_a_line(tmp_path: Path, start: str | 
     expected: list[str] = []
     if pressed:
         shown = {"0 mm": "0 m", "-5 mm": "-0.005 m", None: "0 m"}[start]
-        expected.append(f"{case}: warning: {STARTED.format(shown)}")
+        expected.append(f"{case}: warning: {STARTED.format(shown, 'below')}")
     assert found == expected
 
 
 @pytest.mark.req("DES-061")
-def test_a_switch_of_the_wrong_side_is_one_mistake_and_one_line(tmp_path: Path) -> None:
-    """It is pressed from the start as well, which its place on the travel says already."""
-
-    def turn(data: Data) -> None:
-        _component(data, "home_switch")["senses"]["actuate_above"] = True
-
-    design, case = _lift(tmp_path, turn)
+@pytest.mark.parametrize("normally_open", [True, False])
+def test_a_switch_of_the_wrong_side_is_told_of_the_design_and_of_the_start(tmp_path: Path, normally_open: bool) -> None:
+    """The first reader's own mistake. A switch that is open while pressed gives the firmware the level of one that is
+    not pressed: neither line is right of it."""
+    design, case = _lift(tmp_path, lambda data: _lift_switch(data, "0 mm", True, normally_open))
     (told,) = Facade(default_services()).validate(case, design).files
-    assert len(told.warnings) == 1
-    assert told.warnings[0].startswith(
+    assert told.errors == []
+    if not normally_open:
+        assert told.warnings == []
+        return
+    (of_design, of_start) = told.warnings
+    assert of_design.startswith(
         f"{case}: warning: design 'lift': limit switch 'home_switch': it reads pressed over 97 percent of the travel"
     )
+    assert of_start == f"{case}: warning: {STARTED.format('0.02 m', 'above')}"
 
 
 # ===== What a run makes of it ===========================================
@@ -620,16 +714,21 @@ def _lift_run(
     with own_builds():
         result = Facade(default_services()).run_case(case, design, out_dir=folder / "runs")
     assert result.archive is not None, result.report_text
+    return result.status, _digests(Path(result.archive)), result
+
+
+def _digests(path: Path) -> dict[str, str]:
+    """Of each recorded series of numbers, by its name."""
     found: dict[str, str] = {}
 
     def keep(name: str, item: Any) -> None:
         if isinstance(item, h5py.Dataset) and not name.startswith("inputs/") and np.issubdtype(item.dtype, np.number):
             found[name] = hashlib.sha256(np.asarray(item[()]).tobytes()).hexdigest()
 
-    with h5py.File(result.archive) as archive:
+    with h5py.File(path) as archive:
         archive.visititems(keep)
     assert len(found) > 40
-    return result.status, found, result
+    return found
 
 
 def _crossed_lift(data: Data) -> None:
@@ -767,6 +866,226 @@ def test_the_report_repeats_each_warning_and_nothing_stores_it(tmp_path: Path, a
     assert not any("warning" in note for note in metadata.report.notes)
     beside = Path(result.archive).with_suffix(".integrity.json").read_text(encoding="utf-8")
     assert "warning" not in beside
+
+
+@pytest.mark.req("DES-061", "SCO-008")
+def test_a_suites_report_has_a_designs_warning_at_its_first_case_and_a_starts_at_each(tmp_path: Path) -> None:
+    """As `validate` tells them. The report file has the lines; the recordings and the baseline do not."""
+
+    def parked(case: Data) -> None:
+        case["initial_state"]["joints"][0]["position"] = "0 mm"
+        case["end"] = {"at": "20 ms", "max_duration": "20 ms"}
+
+    design, case = _lift(tmp_path, _crossed_lift, parked)
+    text = case.read_text(encoding="utf-8")
+    assert "id: M1" in text
+    case.with_name("M2.yaml").write_text(text.replace("id: M1", "id: M2"), encoding="utf-8")
+    assert _call("channels", design)[0] == EXIT_PASS
+    runs, baseline, markdown = tmp_path / "runs", tmp_path / "baseline.yaml", tmp_path / "report.md"
+    with own_builds():
+        code, out, err = _call(
+            *("suite", case.parent, "--design", design, "--out", runs),
+            *("--write-baseline", baseline, "--report", markdown),
+        )
+    assert (code, err) == (EXIT_PASS, ""), out
+    (_, first, second) = out.split("\nCase ")
+    assert (first[:2], second[:2]) == ("M1", "M2")
+    crossed, started = "motor 'lift_motor': its coils are crossed", "'home_switch': it reads pressed from the start"
+    assert (first.count(crossed), second.count(crossed)) == (1, 0)
+    assert (first.count(started), second.count(started)) == (1, 1)
+    for report in (runs / "cases_report.txt", markdown):
+        written = report.read_text(encoding="utf-8")
+        assert (written.count(crossed), written.count(started)) == (1, 2), report
+    assert "warning" not in baseline.read_text(encoding="utf-8")
+    for name in ("M1", "M2"):
+        metadata, _ = RecordArchiveReader().open(runs / f"{name}-seed1.h5")
+        assert not any("warning" in note for note in metadata.report.notes)
+
+
+# ===== What a run reads of a part =======================================
+
+
+LIFT_PARTS: Data = YAML(typ="safe").load((LIFT / "parts" / "lift_parts.yaml").read_text(encoding="utf-8"))
+MY_DRIVER = {"mass": "10 g", "microsteps": "16", "max_output_current": "2 A", "max_supply_voltage": "35 V"} | {
+    "logic_voltage": "3.3 V",
+    "min_step_pulse": "1 us",
+    "step_delay": "0 s",
+}
+MY_SCREW = {"mass": "0.4 kg", "ratio": "40 mm/turn", "efficiency": "0.9", "stiffness": "90 N/mm", "slip": "0"} | {
+    "backlash": "0 mm",
+    "damping_ratio": "0.02",
+    "self_locking": False,
+    "length": "500 mm",
+    "max_axial_load": "300 N",
+}
+MY_GEAR = {"mass": "0.1 kg", "ratio": "20", "efficiency": "0.9", "stiffness": "500 N*m/rad", "slip": "0"} | {
+    "backlash": "0 rad",
+    "damping_ratio": "0.02",
+    "self_locking": False,
+}
+
+
+def _on_a_screw(data: Data, case: Data) -> None:
+    ends = [{"mount": "drive_end", "joint": "motor_spin"}, {"mount": "nut", "body": "carriage"}]
+    _component(data, "lift_belt").update(type="lead_screw", part="my_screw", mechanical=ends)
+
+
+def _on_a_gear(data: Data, case: Data) -> None:
+    """The carriage turns about its rail's foot instead of sliding along it."""
+    ends = [{"mount": "input", "joint": "motor_spin"}, {"mount": "output", "body": "carriage"}]
+    _component(data, "lift_belt").update(type="gear_pair", part="my_gear", mechanical=ends)
+    slide = _joint(data, "slide")
+    del slide["linear"]
+    limits = {"lower": "-1 rad", "upper": "3 rad"}
+    free = {"limits": limits, "friction": "0 N*m", "damping": "0 N*m*s/rad", "backlash": "0 rad"}
+    slide.update(type="revolute", axis=[1.0, 0.0, 0.0], angular=[free])
+    senses = {"joint": "slide", "position": "0 rad", "actuate_above": False}
+    _component(data, "home_switch").update(type="rotary_limit_switch", part="rotary_microswitch_generic", senses=senses)
+    case["initial_state"]["joints"][0].update(position="0.5 rad", velocity="0 rad/s")
+    case["criteria"][0]["limit"] = "10 rad"
+
+
+MOTOR_VALUES = {"step_angle": "0.9 deg", "rotor_inertia": "300 g*cm**2", "viscous_damping": "4e-3 N*m*s"} | {
+    "rated_current": "1 A",
+    "max_voltage": "12 V",
+    "phase_resistance": "5 ohm",
+    "phase_inductance": "9 mH",
+    "detent_torque": "0.1 N*m",
+}
+DRIVER_VALUES = {"microsteps": "8", "max_output_current": "0.1 A", "max_supply_voltage": "5 V"} | {
+    "logic_voltage": "1 V",
+    "min_step_pulse": "10 ms",
+    "step_delay": "50 ms",
+}
+DRIVE_VALUES = {"efficiency": "0.5", "damping_ratio": "0.2", "slip": "0.2"}
+LINEAR_VALUES = {**DRIVE_VALUES, "ratio": "30 mm/turn", "stiffness": "50 N/mm", "backlash": "1 mm"}
+# Per type: the lift's component of it, the edit that puts one there, another value of each of its values, and those
+# that no run of an override can show, with why.
+Change = Callable[[Data, Data], None]
+READ: dict[str, tuple[str, Change | None, dict[str, Any], dict[str, str]]] = {
+    "stepper_behavioral": ("lift_motor", None, MOTOR_VALUES, {"holding_torque": "not the holding torque"}),
+    "step_dir_driver": ("lift_driver", None, DRIVER_VALUES, {}),
+    "belt_pulley": (
+        "lift_belt",
+        None,
+        {**LINEAR_VALUES, "max_tension": "1 N"},
+        {"self_locking": "is self-locking, which a belt cannot be"},
+    ),
+    "lead_screw": (
+        "lift_belt",
+        _on_a_screw,
+        {**LINEAR_VALUES, "self_locking": True, "length": "1 mm", "max_axial_load": "1 N"},
+        {},
+    ),
+    "gear_pair": (
+        "lift_belt",
+        _on_a_gear,
+        {**DRIVE_VALUES, "ratio": "10", "stiffness": "200 N*m/rad", "backlash": "0.05 rad"},
+        {"self_locking": "is self-locking, which a gear pair cannot be"},
+    ),
+}
+UNSHOWN = {"holding_torque": "1.8 N*m", "self_locking": True}
+
+
+@pytest.fixture(scope="module")
+def one_build() -> Iterator[None]:
+    """One build of the lift's firmware for all the runs that change none of it."""
+    with own_builds():
+        yield
+
+
+def _short_run(
+    folder: Path, change: Change | None, component: str, overrides: Data, parts: Edit | None = None
+) -> tuple[dict[str, str], list[str]] | str:
+    """What 0.3 s of the lift record, each of its drive's parts at the highest tier of its type, and the warnings of an
+    override; or why there is no run."""
+    data, case, own = copy.deepcopy(LIFT_DATA), copy.deepcopy(LIFT_CASE), copy.deepcopy(LIFT_PARTS)
+    case.update(end={"at": "0.3 s", "max_duration": "0.3 s"}, criteria=case["criteria"][1:2])
+    motor = next(part for part in own["parts"] if part["name"] == "my_stepper_1n9")
+    motor["tier"] = "electrical"
+    motor["values"].update(phase_resistance="1 ohm", phase_inductance="3 mH", detent_torque="0 N*m")
+    for name, kind, tier, values in (
+        ("my_driver", "step_dir_driver", "timing", MY_DRIVER),
+        ("my_screw", "lead_screw", "compliant", MY_SCREW),
+        ("my_gear", "gear_pair", "compliant", MY_GEAR),
+    ):
+        own["parts"].append(
+            {"name": name, "type": kind, "tier": tier, "description": "test", "source": "test", "values": values}
+        )
+    if parts is not None:
+        parts(own)
+    _component(data, "lift_driver")["part"] = "my_driver"
+    if change is not None:
+        change(data, case)
+    if len(overrides) > 0:
+        _component(data, component)["overrides"] = overrides
+    root = folder / "lift"
+    shutil.copytree(LIFT, root)
+    files = {"design.yaml": data, "cases/M1.yaml": case, "parts/lift_parts.yaml": own}
+    for name, value in files.items():
+        with (root / name).open("w", encoding="utf-8") as handle:
+            YAML(typ="safe").dump(value, handle)
+    code, _, err = _call("channels", root / "design.yaml")
+    if code != EXIT_PASS:
+        return err
+    result = Facade(default_services()).run_case(
+        root / "cases" / "M1.yaml", root / "design.yaml", out_dir=folder / "runs"
+    )
+    if result.archive is None:
+        return result.report_text
+    return _digests(Path(result.archive)), [note for note in result.notes if note.startswith(WARNING)]
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize("name", list(READ))
+def test_the_warning_names_a_value_when_and_only_when_no_run_reads_it(
+    tmp_path: Path, one_build: None, name: str
+) -> None:
+    """Found out from the runs: an override with another value either gives the very same recording and is warned of, or
+    another recording and is not. A value a type gains wants a line here. `mass` is no part of it: no run moves it, and
+    the report names it. An override of `holding_torque` alone and a belt or a gear with `self_locking: true` are
+    refused, each with its own words; the first is shown with the curve that starts at it (below)."""
+    component, change, others, refused = READ[name]
+    kind = default_registry().component_type(name)
+    assert sorted([*others, *refused, "mass"]) == sorted(item.name for item in kind.parameters)
+    base = _short_run(tmp_path / "base", change, component, {})
+    assert not isinstance(base, str), base
+    assert base[1] == []
+    for value, other in others.items():
+        run = _short_run(tmp_path / value, change, component, {value: other})
+        assert not isinstance(run, str), run
+        told = [line for line in run[1] if f"its 'overrides' set '{value}', which no run reads" in line]
+        assert (len(told), len(run[1])) == (int(run[0] == base[0]),) * 2, (value, run[1])
+    for value, words in refused.items():
+        run = _short_run(tmp_path / value, change, component, {value: UNSHOWN[value]})
+        assert isinstance(run, str), value
+        assert words in run
+
+
+@pytest.mark.req("DES-061")
+def test_a_run_reads_the_curve_and_the_holding_torque_it_starts_at(tmp_path: Path, one_build: None) -> None:
+    """The rest of what the motor's warning says a run reads: values of a part, which no override can give."""
+
+    def motor_of(own: Data) -> Data:
+        motor: Data = next(part for part in own["parts"] if part["name"] == "my_stepper_1n9")
+        return motor
+
+    def weaker(own: Data) -> None:
+        motor_of(own)["torque_speed_curve"][0]["torque"] = motor_of(own)["values"]["holding_torque"] = "1.7 N*m"
+
+    def weak_once_it_turns(own: Data) -> None:
+        """The lift homes at 30 rpm."""
+        first = motor_of(own)["torque_speed_curve"][0]
+        motor_of(own)["torque_speed_curve"] = [first, {"speed": "5 rpm", "torque": "0.01 N*m"}]
+
+    base = _short_run(tmp_path / "base", None, "lift_motor", {})
+    holding = _short_run(tmp_path / "holding", None, "lift_motor", {}, weaker)
+    curve = _short_run(tmp_path / "curve", None, "lift_motor", {}, weak_once_it_turns)
+    assert not isinstance(base, str)
+    assert not isinstance(holding, str)
+    assert not isinstance(curve, str)
+    assert base[0] != holding[0]
+    assert base[0] != curve[0]
 
 
 # ===== The switch as the core reads it ==================================

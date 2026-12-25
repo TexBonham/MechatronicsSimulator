@@ -374,7 +374,7 @@ uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever
 | `driver 'lever_driver': its 'lever_driver.step' is bound in mode digital_output` | The firmware's pulses never arrive | A pin with `pulse_output` |
 | `encoder 'lever_encoder': no supply reaches its pin 'vcc'` | It counts as if one did | Wires for `vcc` and `gnd`, and the rail's `consumers` |
 | `limit switch 'home_switch': it changes at` | Nothing presses it: the machine drives into its stop and loses steps | A `position` well inside `limits` |
-| `limit switch 'home_switch': it reads pressed over` | It is pressed at the start: home is wherever the machine stood | `actuate_above` the other way round |
+| `limit switch 'home_switch': it reads pressed over` | It is pressed wherever the machine starts but at that end: home is where it stood | `actuate_above` the other way round |
 
 ## What is not simulated
 

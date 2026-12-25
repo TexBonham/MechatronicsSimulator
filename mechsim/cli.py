@@ -63,6 +63,7 @@ def _validate(paths: Sequence[Path], design: Path | None, facade: Facade, out: T
             status = EXIT_ERROR
     for result in catalog_errors_once(results, design):
         for file in result.files:
+            out.write("".join(f"{line}\n" for line in file.warnings))
             if file.kind is None:
                 err.write("\n".join(file.errors) + "\n")
                 status = EXIT_ERROR
@@ -70,7 +71,6 @@ def _validate(paths: Sequence[Path], design: Path | None, facade: Facade, out: T
                 err.write("\n".join(file.errors) + "\n")
                 status = max(status, EXIT_FAIL)
             else:
-                out.write("".join(f"{line}\n" for line in file.warnings))
                 out.write(f"{file.path}: valid {file.kind}\n")
     return status
 

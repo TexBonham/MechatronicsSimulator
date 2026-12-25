@@ -257,7 +257,11 @@ def test_every_line_of_the_table_of_warnings_is_what_validate_prints_and_a_run_r
         if "lever_driver.step" in row:
             expected = EXIT_FAIL
         assert code == expected, out
-        assert out.count("note: warning: ") == 1
+        # The lever starts at 0, where a switch of the wrong side is pressed: the case's own line.
+        warned = 1
+        if "reads pressed over" in row:
+            warned = 2
+        assert out.count("note: warning: ") == warned
         assert f"  note: {line.removeprefix(f'{path}: ')}\n" in out
 
 
