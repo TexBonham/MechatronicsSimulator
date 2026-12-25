@@ -17,6 +17,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from mechsim.design.schema import OpenValue
 from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
+from mechsim.run_lines import report_lines
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
 from mechsim.testing.baseline import (
     Baseline,
@@ -40,6 +41,7 @@ from mechsim.testing.driver import (
     Series,
     StructuralError,
 )
+from mechsim.testing.foreign_lines import with_known
 from mechsim.testing.schema import (
     Case,
     DesignRef,
@@ -793,14 +795,14 @@ def _not_valid_crossings(recording: RecordView, not_valid: dict[str, CarriedVali
 
 def _layer_approximations(recording: RecordView) -> tuple[str, ...]:
     """Recorded `approximation` events (the signal layer's component notes, such as a load cell saturating; ruling
-    20) as `<source>: <detail>` lines, each once, in record order (SCO-013)."""
+    20) as `<source>: <detail>` lines, each once, in record order, with the plain text of its kind (SCO-013)."""
     lines: list[str] = []
     for event in recording.events():
         if event.kind == "approximation":
             line = f"{event.source}: {event.detail}"
             if line not in lines:
                 lines.append(line)
-    return tuple(lines)
+    return with_known(lines)
 
 
 # ===== Case scoring =========================================================
@@ -1242,6 +1244,26 @@ def _cell_text(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+ALWAYS_SO = "so in every run of a machine with these parts:"
+IN_FULL = (
+    "these lines in full, with formulas: the archive's attribute `meta_approximations`; those of a sensor or "
+    "amplifier: `mechsim replay` (designs/GUIDE.md)"
+)
+
+
+def _approximation_text(case: CaseScore, prefix: str, head: str, nested: str) -> list[str]:
+    """The run's approximation lines in their plain texts (SCO-013), what is so in every run last under one heading,
+    then where the details are; a line that has its detail alone as that."""
+    printed = report_lines(case.approximations)
+    lines = [f"{prefix}{line.text}" for line in printed if not line.always]
+    always = [f"{nested}{line.text}" for line in printed if line.always]
+    if len(always) > 0:
+        lines.extend([f"{head}{ALWAYS_SO}", *always])
+    if any(line.plain for line in printed):
+        lines.append(f"{head}{IN_FULL}")
+    return lines
+
+
 def _case_markdown(case: CaseScore) -> list[str]:
     mode = "none"
     if case.controller_mode is not None:
@@ -1272,8 +1294,7 @@ def _case_markdown(case: CaseScore) -> list[str]:
         lines.append(f"- Error: {_cell_text(case.error)}")
     for line in case.notes:
         lines.append(f"- Note: {_cell_text(line)}")
-    for line in case.approximations:
-        lines.append(f"- Approximation: {line}")
+    lines.extend(_approximation_text(case, "- Approximation: ", "- ", "  - "))
     for line in case.crossings:
         lines.append(f"- Integrity crossing: {line}")
     if len(case.criteria) == 0:
@@ -1334,8 +1355,7 @@ def _case_lines(case: CaseScore) -> list[str]:
         lines.append(first + case.error.replace("\n", "\n" + " " * len(first)))
     for line in case.notes:
         lines.append(f"  note: {line}")
-    for line in case.approximations:
-        lines.append(f"  approximation: {line}")
+    lines.extend(_approximation_text(case, "  approximation: ", "  ", "    "))
     for line in case.crossings:
         lines.append(f"  integrity crossing: {line}")
     for result in case.criteria:

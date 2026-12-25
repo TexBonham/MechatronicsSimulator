@@ -119,6 +119,7 @@ from mechsim.library.schema import (
 )
 from mechsim.physics.driven import driven_inertia
 from mechsim.physics.neutral import DOF_COUNTS, Body, PhysicsModel
+from mechsim.run_lines import Approximation, Plain
 from mechsim.testing.driver import FAULT_KIND, RenodeRunSettings, ScheduledCommand, ScheduledFault
 from mechsim.testing.runner import RunnerError
 from mechsim.testing.schema import ROOT as ROOT
@@ -1768,11 +1769,11 @@ def unevaluated_tiers(kind: ComponentType) -> tuple[str, ...]:
     return tuple(tier.name for tier in kind.tiers[1:] if set(tier.parameters).isdisjoint(built_in.reads()))
 
 
-def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[str]:
+def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> list[Approximation]:
     """One line per signal-layer instance whose part selects a tier its component does not evaluate
     (`unevaluated_tiers`, SIG-031): the results are those of the highest evaluated tier below it."""
     registry = design_registry(build.design, registry)
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for instance in build.wiring.instances:
         if instance.category not in STAGES or not registry.has_part(instance.part):
             continue
@@ -1787,7 +1788,9 @@ def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> l
                 break
             if candidate.name not in skipped:
                 lower = candidate.name
-        lines.append(f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s")
+        detail = f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s"
+        text = f"its part states `tier: {tier}`, which is not simulated: it acts as at `{lower}`. Nothing to do."
+        lines.append(Approximation(detail, Plain(text, "Component", ((instance.name, ""),))))
     return lines
 
 

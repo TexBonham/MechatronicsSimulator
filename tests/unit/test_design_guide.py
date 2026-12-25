@@ -12,6 +12,8 @@ import platform
 import re
 import shlex
 import shutil
+import subprocess
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -24,6 +26,7 @@ from mechsim.cli import EXIT_ERROR, EXIT_FAIL, EXIT_PASS, main
 from mechsim.design.chip import load_chip
 from mechsim.design.schema import load_design, yaml_loader
 from mechsim.library.registry import default_registry
+from mechsim.record.reader import RecordArchiveReader
 from mechsim.testing import core_wiring
 from mechsim.testing.schema import QUANTITY_REF_PATTERN
 from tests.unit.firmware_support import copy_tree
@@ -116,11 +119,28 @@ def test_the_guides_files_and_commands_take_an_empty_folder_to_a_pass(machine: P
         assert (code, err) == (EXIT_PASS, ""), f"{words}\n{out}{err}"
         said += out
     assert "Case L1: PASS" in said
+    _in_full(machine, said)
     assert (machine / "lever" / "runs" / "L1-seed1.h5").is_file()
     assert "status: pass" in (machine / "lever" / "cases" / "baseline.yaml").read_text(encoding="utf-8")
     after = _files_of(*(ROOT / name for name in ("firmware", "board_interface", "designs", "test_cases")))
     assert after == before
     assert list((machine / "simulator").iterdir()) == []
+
+
+def _in_full(machine: Path, said: str) -> None:
+    """What the page says of the `approximation:` lines, on the lever's own report (SCO-013, brief M9-L2)."""
+    assert "ringing dies out too soon" in said
+    assert "compare a run with `physics: {substeps: " in said
+    assert "\n  so in every run of a machine with these parts:\n" in said
+    (command,) = [shlex.split(line) for block in _blocks("bash") for line in block.splitlines()]
+    assert command[:4] == ["uv", "run", "python", "-c"]
+    full = subprocess.run([sys.executable, *command[3:]], cwd=machine / "simulator", capture_output=True, text=True)
+    assert full.returncode == 0, full.stderr
+    read, _ = RecordArchiveReader().open(machine / "lever" / "runs" / "L1-seed1.h5")
+    assert full.stdout.splitlines() == list(read.report.approximations)
+    assert "unresolved at this step" in full.stdout
+    (replay,) = re.findall(r"`uv run mechsim (replay [^`]+)`", GUIDE)
+    assert _call(shlex.split(replay))[0] == EXIT_PASS
 
 
 def _dropped(*lines: str) -> Callable[[str], str]:

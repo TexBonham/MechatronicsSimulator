@@ -47,6 +47,7 @@ from mechsim.testing.core_wiring import (
 )
 from mechsim.testing.runner import prepare, run_case, stepper_drives
 from mechsim.testing.schema import ROOT
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_library_user_copies import (
     USER,
     RefusedError,
@@ -970,6 +971,8 @@ def test_a_users_tier_its_built_in_reads_nothing_of_is_said_not_to_be_evaluated(
     wiring = built.wiring.model_copy(update={"instances": (mine,)})
     lines = tier_approximations(built.model_copy(update={"wiring": wiring}), registry)
     assert lines == [f"{motor.name}: tier windings of mine is not evaluated; results are tier behavioral's"]
+    assert_plain(lines[0])
+    assert "`tier: windings`, which is not simulated: it acts as at `behavioral`" in lines[0].plain.printed()
 
 
 def test_the_helper_leaves_a_shipped_type_as_it_is() -> None:

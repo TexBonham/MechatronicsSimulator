@@ -44,6 +44,7 @@ from mechsim.record import Recorder, RecordError, RunArchive
 from mechsim.testing.core_driver import core_builder
 from mechsim.testing.runner import RunnerError, prepare, run_config
 from mechsim.testing.schema import DESIGNS_ROOT, ROOT
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_carried_members import _design_data, _physics
 from tests.unit.test_native_translation import free_body, model_of, pendulum_data, slider
 from tests.unit.test_record_support import BASE_RATE, finished, identity, synthetic_rows
@@ -664,6 +665,10 @@ def test_the_snatch_line_is_the_default_tiers_only() -> None:
     assert snatch > SNATCH_LIMIT
     (line,) = [line for line in translate(model, step=1e-3).report if "snatch" in line]
     assert f"rope 'line': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}" in line
+    # The substeps its plain text advises take the product to the limit or below (SCO-013), one fewer do not.
+    advised = line.plain.substeps
+    assert snatch / advised <= SNATCH_LIMIT < snatch / (advised - 1)
+    assert not [line for line in translate(model, step=1e-3, substeps=advised).report if "snatch" in line]
     assert [line for line in translate(model, step=1e-3, integrator=TIER).report if "snatch" in line] == []
 
 
@@ -722,6 +727,9 @@ def test_a_damped_contact_on_the_tier_is_stated_as_a_known_limit(default: float,
     other = {"materials": ["steel", "timber"], "stiffness": "1e5 N/m", "damping": f"{pair} N*s/m", "friction": 0.1}
     data["contacts"]["pairs"] = [other]
     model = model_of(data)
+    for integrator in ("backward_euler", TIER):
+        for line in translate(model, step=1e-3, integrator=integrator).report:
+            assert_plain(line)
     said = "contact damping on the second-order tier"
     assert len([line for line in translate(model, step=1e-3, integrator=TIER).report if said in line]) == lines
     assert not any(said in line for line in translate(model, step=1e-3).report)

@@ -24,7 +24,9 @@ from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.record.layout import Recording
 from mechsim.record.stream import Recorder
+from mechsim.run_lines import report_lines
 from mechsim.testing.core_driver import model_columns, tick_record
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_builder_support import MATERIAL
 
 AREA = 4e-4
@@ -335,6 +337,8 @@ def test_a_run_reports_each_carrying_member_s_deflection_and_lag_after_the_run()
     assert lines[0].startswith("lumped member 'bar_beam': largest deflection at a carried joint over the run")
     assert f"{deflection:.6g} m" in lines[0]
     assert "parent fixed across the member" in lines[0]
+    assert_plain(lines[0])
+    assert f"Flexible body 'bar' ({1e3 * deflection:.2g} mm): " in lines[0].plain.printed()
     assert translate.carried_member_lines(_physics(_design([])), [(0.0,) * 10]) == ()
     free = translate.carried_member_lines(model, [(1e-4, 0.25, 0.1, 0.999)])
     assert "lag ratio r 0.25 against its boundary (1 + x^2) / 2 = 0.505 at omega h 0.1" in free[0]
@@ -396,6 +400,14 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
         model, [(1e-3, 0.0, 0.0, 0.0, 10.7, 50.0, 1e-3, 13.5, True, 2.125, 0.25, 1e-4, 2e-5, 1.35e-3)]
     )
     assert len(flagged) == 2
+    assert_plain(lines[0])
+    assert "no sign of that in this run" in lines[0].plain.printed()
+    # Where the result is not valid no line says it is, and both lines are one printed line (SCO-013).
+    for line in flagged:
+        assert_plain(line)
+    (printed,) = report_lines(flagged)
+    assert printed.text.startswith("Flexible body 'bar' (14): from 2.125 s on ")
+    assert "not valid" in printed.text
     assert "static deflection over its travel) 13.5 against" in flagged[0]
     assert "the foot at 0.25 m, the largest nodal relative deflection 0.00135 m" in flagged[0]
     assert "the window peak 2e-05 m and the floor 0.0001 m" in flagged[0]

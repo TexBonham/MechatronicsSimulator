@@ -39,6 +39,7 @@ from mechsim.physics.neutral import (
     Rope,
     Sphere,
 )
+from mechsim.run_lines import Approximation, Plain
 
 FORMAT = "mechsim-native-1"
 SUPPORTED_ELEMENTS: tuple[str, ...] = (
@@ -98,7 +99,7 @@ class StartStateError(ValueError):
 @dataclass(frozen=True)
 class Translation:
     document: dict[str, Any]
-    report: tuple[str, ...]
+    report: tuple[Approximation, ...]
 
     @property
     def text(self) -> str:
@@ -275,6 +276,18 @@ class Scheme:
             return tier_mode_text(x, self.rho_inf)
         return mode_text(x)
 
+    def kept(self, x: float) -> tuple[float, float]:
+        """The amplitude kept per period and the frequency ratio of a mode with x = omega h."""
+        if self.rho_inf is not None and self.tier:
+            return tier_mode(x, self.rho_inf)
+        return scheme_mode(x)
+
+    def resolved(self, x: float) -> bool:
+        """False where `mode` says unresolved."""
+        if self.rho_inf is not None and self.tier:
+            return min(self.kept(x)) >= TIER_RESOLUTION
+        return x <= MODE_RESOLUTION
+
     def integrates(self) -> str:
         if self.rho_inf is not None and self.tier:
             return f"integrates on the second-order tier (generalized-alpha, rho_inf {self.rho_inf:g}, ADR 0017)"
@@ -284,6 +297,87 @@ class Scheme:
         if self.tier:
             return "ADR 0017, PHY-039"
         return "rulings 21, 45"
+
+
+# ===== Plain texts ======================================================
+# A line's plain text (SCO-013) stands beside its detail; what several lines share is here.
+COMPARE = "compare a run with `physics: {substeps: {substeps}}`"
+# The share of each full swing that a step advised in a plain text leaves, the share below which nothing is left to
+# see, and the most `substeps` a plain text advises: the time a run takes grows with them.
+KEPT_GOAL = 0.9
+GONE = 0.01
+LARGEST_ADVISED = 100
+COMPARISON_FACTOR = 5
+FRICTION_CREEP = {"m": "0.1 mm", "rad": "0.006 degrees"}
+TRANSMISSION_KINDS = {"belt_pulley": "Belt", "lead_screw": "Screw", "gear_pair": "Gear"}
+
+
+def length_text(length: float) -> str:
+    """A small length (m) in millimetres."""
+    return f"{1e3 * length:.2g} mm"
+
+
+def share_text(share: float) -> str:
+    """A share of one in percent, two digits below ten."""
+    percent = 100.0 * share
+    if percent < 0.1:
+        return "under 0.1 %"
+    if percent < 9.95:
+        return f"{percent:.2g} %"
+    return f"{percent:.0f} %"
+
+
+def substeps_for(x: float, scheme: Scheme, substeps: int) -> int | None:
+    """The fewest engine steps per physics step at which a mode of x = omega h at `substeps` keeps `KEPT_GOAL` of each
+    swing and its detail is not flagged unresolved, x going as the step: `substeps` itself where it does so already,
+    None where only more than `LARGEST_ADVISED` would."""
+    for count in range(substeps, max(substeps, LARGEST_ADVISED) + 1):
+        finer = x * substeps / count
+        if scheme.resolved(finer) and scheme.kept(finer)[0] >= KEPT_GOAL:
+            return count
+    return None
+
+
+def mode_plain(kind: str, name: str, x: float, scheme: Scheme, substeps: int, swings: bool = False) -> Plain:
+    """The plain text of an oscillatory mode's line: what the step leaves of each full swing, and from which `substeps`
+    on it leaves nearly all. `swings` for a load that swings on a rope, whose rope brakes nothing (ADR 0016)."""
+    kept, pace = scheme.kept(x)
+    needed = substeps_for(x, scheme, substeps)
+    subject = ((name, share_text(kept)),)
+    if needed == substeps:
+        text = "the time step is fine enough for its ringing: a full swing keeps the share in brackets. Nothing to do."
+        if swings:
+            text = (
+                "nothing in the rope brakes a load's swing, and the time step leaves the share in brackets of each "
+                "full one. Nothing to do unless the case asks how long it swings."
+            )
+        return Plain(text, kind, subject)
+    if needed is None and kept < GONE:
+        return Plain(
+            "any ringing is too quick for this time step and dies at once. Nothing to do unless vibration matters; "
+            f"to see it takes more than {LARGEST_ADVISED} `substeps`, and a run many times as long.",
+            kind,
+            ((name, ""),),
+        )
+    if needed is not None and kept >= KEPT_GOAL:
+        text = f"ringing is slower than the real one, at the share of its pace in brackets. If that matters, {COMPARE}."
+        return Plain(text, kind, ((name, share_text(pace)),), needed)
+    motion = "ringing"
+    if swings:
+        motion = "a load's swing"
+    if needed is None:
+        text = (
+            f"{motion} dies out too soon: the time step leaves the share in brackets of each full swing. To keep "
+            f"nearly all takes more than {LARGEST_ADVISED} `substeps`, and a run many times as long."
+        )
+        return Plain(text, kind, subject)
+    return Plain(
+        f"{motion} dies out too soon: the time step leaves the share in brackets of each full swing. If that matters, "
+        f"{COMPARE}.",
+        kind,
+        subject,
+        needed,
+    )
 
 
 def _floats(values: Sequence[float]) -> list[float]:
@@ -401,24 +495,35 @@ def _drag(drag: Drag) -> dict[str, Any]:
     return out
 
 
-def _drag_lines(model: PhysicsModel) -> list[str]:
+def _drag_lines(model: PhysicsModel) -> list[Approximation]:
     """One approximation line per element with drag data (SCO-013, ENG-053)."""
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for body in model.bodies:
         if body.drag is not None:
-            lines.append(
+            detail = (
                 f"air drag on body '{body.name}': F = -(1/2) rho C_d A abs(u) u at the centre of mass, C_d = "
                 f"{float(body.drag.coefficient):.3g} constant ({body.drag.shape}); the magnitude is frozen at the "
                 "step's start (exact for drag alone); a step starting at rest relative to the air applies none "
                 "(ENG-053)"
             )
+            text = (
+                "air resistance uses one drag number, in brackets, at every speed. Nothing to do if it fits the part."
+            )
+            subject = ((body.name, f"{float(body.drag.coefficient):.3g}"),)
+            lines.append(Approximation(detail, Plain(text, "Body", subject, always=True)))
     for rope in model.ropes:
         if rope.drag_coefficient is not None:
-            lines.append(
+            detail = (
                 f"air drag on rope '{rope.name}': each segment a cylinder of diameter {float(rope.diameter or 0.0):.3g}"
                 f" m in cross flow, C_d = {float(rope.drag_coefficient):.3g} constant, half at each end; axial flow "
                 "along the rope neglected (ENG-053)"
             )
+            text = (
+                "air resistance uses one drag number, in brackets, at every speed; wind along the rope does nothing. "
+                "Nothing to do."
+            )
+            subject = ((rope.name, f"{float(rope.drag_coefficient):.3g}"),)
+            lines.append(Approximation(detail, Plain(text, "Rope", subject, always=True)))
     return lines
 
 
@@ -473,7 +578,7 @@ def _geometry(shape: Any, body: int) -> dict[str, Any]:
     return geometry
 
 
-def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...]) -> list[str]:
+def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...], substeps: int = 1) -> list[Approximation]:
     """PHY-039 (6), the default tier's first-order contact activation (the E12b review; round 7 ruling 30, brief
     M5-E17): a point entering contact within a step carries no force that step, so the step's energy rises by at most
     w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff of the approach energy m_eff u^2 / 2 (w <= 1); one line
@@ -482,6 +587,8 @@ def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...]) -> li
     m_eff)]), m_eff the engine's 1 / lambda_max(J W J^T) at the start pose (`MultibodyProvider::effective_mass`)."""
     h, stiffness, bodies = values
     light: list[str] = []
+    subjects: list[tuple[str, str]] = []
+    largest = 0.0
     for body, mass, effective in bodies:
         if not math.isfinite(float(effective)):
             continue
@@ -491,21 +598,37 @@ def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...]) -> li
                 f"'{model.bodies[int(body)].name}' (m_eff {float(effective):.6g} kg, own mass {float(mass):.6g} kg, "
                 f"{share:.3g})"
             )
+            subjects.append((model.bodies[int(body)].name, share_text(share)))
+            largest = max(largest, share)
     if len(light) == 0:
         return []
     limit_mass = float(stiffness) * float(h) ** 2 / CONTACT_ACTIVATION_LIMIT
-    return [
+    detail = (
         "contact: first-order activation (backward Euler, PHY-039): a point entering contact within a step carries no "
         "force that step, so the step's energy rises by at most w K_n (h u)^2 / 2 at approach speed u, K_n h^2 / m_eff "
         f"of the approach energy (K_n = {float(stiffness):.6g} N/m, h = {float(h):.6g} s); bodies whose K_n h^2 / "
         f"m_eff exceeds {CONTACT_ACTIVATION_LIMIT:g} (m_eff below {limit_mass:.6g} kg; "
         "m_eff the engine's 1 / lambda_max(J W J^T) at the shape frame's origin in the start pose, loop "
         "constraints and transmissions held rigid, the lowest over the body's shapes): " + ", ".join(light)
-    ]
+    )
+    text = (
+        f"striking something, so light a part can come away with more energy than it brought, by up to the share in "
+        f"brackets. If one does strike, {COMPARE}."
+    )
+    # The share goes as the step squared.
+    needed = math.ceil(substeps * math.sqrt(largest / CONTACT_ACTIVATION_LIMIT))
+    return [Approximation(detail, Plain(text, "Light body", tuple(subjects), needed))]
+
+
+JOINED_PARTS = Plain(
+    "Two parts joined by a joint or a closure never touch: one can pass right through the other. Nothing to do if the "
+    "joint's `limits` keep them apart.",
+    always=True,
+)
 
 
 def _contact(
-    model: PhysicsModel, index: Mapping[str, int], report: list[str], h: float, scheme: Scheme
+    model: PhysicsModel, index: Mapping[str, int], report: list[Approximation], h: float, scheme: Scheme
 ) -> dict[str, Any] | None:
     contacts = model.contacts
     if contacts is None:
@@ -531,31 +654,66 @@ def _contact(
             exclusions.append(pair)
             closed.append(f"{constraint.body_a}-{constraint.body_b}")
     if len(closed) > 0:
-        report.append("contact: pairs on bodies joined by a loop closure are excluded: " + ", ".join(closed))
+        report.append(
+            Approximation(
+                "contact: pairs on bodies joined by a loop closure are excluded: " + ", ".join(closed), JOINED_PARTS
+            )
+        )
     if len(joined) > 0:
         report.append(
-            "contact: pairs on bodies joined by a non-free joint are excluded, as on the bridge: " + ", ".join(joined)
+            Approximation(
+                "contact: pairs on bodies joined by a non-free joint are excluded, as on the bridge: "
+                + ", ".join(joined),
+                JOINED_PARTS,
+            )
         )
     kinds = {geometry["kind"] for geometry in geometries}
     if len(kinds & {"box", "convex_hull"}) > 0:
         report.append(
-            "contact: box-box and hull-hull pairs carry one witness point (ruling 23; a box on a box tips; shapes on "
-            "a plane use one contact per corner or vertex)"
+            Approximation(
+                "contact: box-box and hull-hull pairs carry one witness point (ruling 23; a box on a box tips; shapes "
+                "on a plane use one contact per corner or vertex)",
+                Plain(
+                    "Two boxes touch in a single point, so a box set down on another box tips over; on the `floor` it "
+                    "stands on its corners. Nothing to do unless a box must stand on a box.",
+                    always=True,
+                ),
+            )
         )
     report.append(
-        f"contact: penalty spring-damper per pair (K_n, C_n, mu), friction regularised below {SLIP_VELOCITY} m/s"
+        Approximation(
+            f"contact: penalty spring-damper per pair (K_n, C_n, mu), friction regularised below {SLIP_VELOCITY} m/s",
+            Plain(
+                "Parts that touch sink into each other a little, as if on stiff springs, and a part lying still under "
+                "a sideways push creeps by at most 0.1 mm each second. Nothing to do.",
+                always=True,
+            ),
+        )
     )
     if scheme.tier:
         report.append(
-            "contact, joint limits, lock rows and friction on the second-order tier: unilateral elements, first order "
-            "(backward Euler) at the step's end, their active set read from the end state (ADR 0017; PHY-031's line "
-            "stands for them)"
+            Approximation(
+                "contact, joint limits, lock rows and friction on the second-order tier: unilateral elements, first "
+                "order (backward Euler) at the step's end, their active set read from the end state (ADR 0017; "
+                "PHY-031's line stands for them)",
+                Plain(
+                    "Where parts touch, rub or stand at the end of their travel, `generalized_alpha` is no finer than "
+                    "the usual method. Nothing to do.",
+                    always=True,
+                ),
+            )
         )
         if any(float(pair.damping) > 0.0 for pair in (contacts.default, *contacts.pairs)):
             report.append(
-                "contact damping on the second-order tier: a point's damper acts only while it pushes at the step's "
-                "start, so a damped rebound leaves too fast, by up to about sqrt(1 + 4 zeta^2), at any step (ENG-055, "
-                "known limit); backward_euler has the damped rebound"
+                Approximation(
+                    "contact damping on the second-order tier: a point's damper acts only while it pushes at the "
+                    "step's start, so a damped rebound leaves too fast, by up to about sqrt(1 + 4 zeta^2), at any step "
+                    "(ENG-055, known limit); backward_euler has the damped rebound",
+                    Plain(
+                        "A part that strikes another bounces off too fast with `integrator: generalized_alpha`, at any "
+                        "step. If a bounce matters, leave `integrator` out of the case."
+                    ),
+                )
             )
     return {
         "default": {
@@ -580,6 +738,16 @@ def _contact(
 
 
 # ===== Members, ropes and transmissions =================================
+
+
+FLEXIBLE = "Flexible body"
+
+
+def member_title(member: LumpedMember) -> str:
+    """The design's body a lumped member stands for, which a reader of the report knows by that name."""
+    if member.structural_member is not None:
+        return member.structural_member
+    return member.name
 
 
 def _ends(member: LumpedMember) -> str:
@@ -611,7 +779,12 @@ def member_node_names(model: PhysicsModel) -> tuple[str, ...]:
 
 
 def _member(
-    member: LumpedMember, index: Mapping[str, int], h: float, report: list[str], scheme: Scheme
+    member: LumpedMember,
+    index: Mapping[str, int],
+    h: float,
+    report: list[Approximation],
+    scheme: Scheme,
+    substeps: int,
 ) -> dict[str, Any]:
     section = member.section
     ends = _ends(member)
@@ -624,17 +797,29 @@ def _member(
         beta = 4.730041
     omega = (beta / float(section.length)) ** 2 * math.sqrt(flexural / mass_per_length)
     x = omega * h
+    title = member_title(member)
     report.append(
-        f"lumped member '{member.name}': {member.segments} segments, {ends}; first mode {omega / (2 * math.pi):.6g} Hz "
-        f"{scheme.integrates()}: {scheme.mode(x)} ({scheme.source()})"
+        Approximation(
+            f"lumped member '{member.name}': {member.segments} segments, {ends}; first mode "
+            f"{omega / (2 * math.pi):.6g} Hz {scheme.integrates()}: {scheme.mode(x)} ({scheme.source()})",
+            mode_plain(FLEXIBLE, title, x, scheme, substeps),
+        )
     )
     report.append(
-        f"lumped member '{member.name}': bends in one plane only, about its frame z; out-of-plane bending and "
-        "torsion are rigid (ruling 65)"
+        Approximation(
+            f"lumped member '{member.name}': bends in one plane only, about its frame z; out-of-plane bending and "
+            "torsion are rigid (ruling 65)",
+            Plain(
+                "bending is simulated in one plane, twist and bending sideways are not and read as none. If a load "
+                "pushes sideways or twists, check that by hand.",
+                FLEXIBLE,
+                ((title, ""),),
+            ),
+        )
     )
     if len(member.carries) > 0:
         carried = ", ".join(f"'{name}'" for name in member.carries)
-        report.append(
+        detail = (
             f"lumped member '{member.name}': carries {carried} by load-path coupling (ENG-052, ruling 63): their "
             "in-plane transverse force and bending moment reach the parent through the member's nodes, one step "
             "lagged: the force by the lever rule between the load nodes, the moment by its share between the "
@@ -648,6 +833,11 @@ def _member(
             "against its stability boundary (refused above it, ruling 67); the run's largest deflection and the lag's "
             "ratio and per-step factor are recorded after the run"
         )
+        text = (
+            "what rides on a flexible body bends it, but does not move with the bend. Nothing to do: a line above says "
+            "how far it bent, and so how wrong the load's position is."
+        )
+        report.append(Approximation(detail, Plain(text, FLEXIBLE, ((title, ""),), always=True)))
     entry: dict[str, Any] = {
         "parent": index.get(member.parent, -1),
         "position": _floats(member.position),
@@ -668,30 +858,53 @@ def _member(
 
 
 def _rope(
-    rope: Rope, index: Mapping[str, int], model: PhysicsModel, h: float, report: list[str], scheme: Scheme
+    rope: Rope,
+    index: Mapping[str, int],
+    model: PhysicsModel,
+    h: float,
+    report: list[Approximation],
+    scheme: Scheme,
+    substeps: int,
 ) -> dict[str, Any]:
     gravity = _gravity(model)
     length = float(rope.rest_length)
     swing = math.sqrt(gravity / length) * h
     report.append(
-        f"rope '{rope.name}': lumped chain of {rope.segments} segments (ADR 0016); swing mode omega = sqrt(g / L), "
-        f"{scheme.mode(swing)} ({scheme.source()}); the neutral rope carries no attachment damping or friction: 0"
+        Approximation(
+            f"rope '{rope.name}': lumped chain of {rope.segments} segments (ADR 0016); swing mode omega = sqrt(g / L), "
+            f"{scheme.mode(swing)} ({scheme.source()}); the neutral rope carries no attachment damping or friction: 0",
+            mode_plain("Rope", rope.name, swing, scheme, substeps, swings=True),
+        )
     )
     if scheme.tier:
-        report.append(
+        detail = (
             f"rope '{rope.name}' on the second-order tier: segments taut throughout are smooth (second order), the "
             "smooth step iterated to convergence at its end (Newton, ENG-055 U37: within ADR 0017's elastic energy "
             "class, 1e-9 of E_0, when a light node turns within a step; round 7 ruling 21), an iteration that does not "
             "converge within its cap and a segment changing class (slack to taut or back) each end the run naming the "
             "rope (invariant 7)"
         )
+        text = (
+            "`integrator: generalized_alpha` follows it only while it hangs taut: if a piece goes slack the run ends "
+            "and says so. For a rope that must go slack leave `integrator` out of the case."
+        )
+        report.append(Approximation(detail, Plain(text, "Rope", ((rope.name, ""),))))
     if rope.to_body != WORLD and not scheme.tier:
         load = next(body.mass for body in model.bodies if body.name == rope.to_body)
         snatch = math.sqrt(float(rope.axial_stiffness) / (length * float(load))) * h
         if snatch > SNATCH_LIMIT:
+            text = (
+                "if it falls slack and snaps taut, the first jerk reads about 15 % too low and later ones may be "
+                f"further off. If it does, {COMPARE}."
+            )
+            # The product goes as the step.
+            needed = math.ceil(substeps * snatch / SNATCH_LIMIT)
             report.append(
-                f"rope '{rope.name}': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}: the first snatch peak "
-                "reads about 15 percent low (ruling 22)"
+                Approximation(
+                    f"rope '{rope.name}': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}: the first snatch peak "
+                    "reads about 15 percent low (ruling 22)",
+                    Plain(text, "Rope", ((rope.name, ""),), needed),
+                )
             )
     breaking: float | None = None
     if rope.breaking_tension is not None:
@@ -782,11 +995,11 @@ def _creep_line(transmission: Any, model: PhysicsModel, driven: Body) -> str | N
     return text
 
 
-def carried_member_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]]) -> tuple[str, ...]:
+def carried_member_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]]) -> tuple[Approximation, ...]:
     """One line per carrying member at the end of a native run (ENG-052, PHY-035): the run's largest deflection at a
     carried joint (the position error the carried bodies ignore) and the lag's stability at load, (deflection, r,
     omega h, factor, ...) per member in document order (`CarriedRecord.values()`)."""
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for member, value in zip(model.lumped_members, values, strict=True):
         if len(member.carries) == 0:
             continue
@@ -798,28 +1011,50 @@ def carried_member_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]
                 f"lag ratio r {ratio:.6g} against its boundary (1 + x^2) / 2 = {boundary:.6g} at omega h "
                 f"{omega_h:.6g}, largest per-step factor {factor:.9g}"
             )
+        text = (
+            "in brackets how far it bent at most where its load rides on it; the load's own position leaves that out. "
+            "If it is too much to leave out, reckon it in by hand."
+        )
         lines.append(
-            f"lumped member '{member.name}': largest deflection at a carried joint over the run {deflection:.6g} m, "
-            f"the position error load-path coupling ignores; {lag} (ENG-052, PHY-035)"
+            Approximation(
+                f"lumped member '{member.name}': largest deflection at a carried joint over the run {deflection:.6g} "
+                f"m, the position error load-path coupling ignores; {lag} (ENG-052, PHY-035)",
+                Plain(text, FLEXIBLE, ((member_title(member), length_text(deflection)),)),
+            )
         )
     return tuple(lines)
 
 
-def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]]) -> tuple[str, ...]:
+def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]]) -> tuple[Approximation, ...]:
     """Per carrying member at the end of a native run (ENG-052, PHY-035, brief M3-E7c, ruling 69): the pair's net work
     on the member and the largest dynamic ratio against the limit with what it was formed from, and, when the engine
     flagged the member, a line that the one-way carried-load result is not valid for it from the flagged time and why.
     `CarriedRecord.values()` per member in document order: (..., work J, largest force N, largest quasi-static
     deflection m, largest ratio, unresolved, unresolved from s, at the largest ratio: foot position m, floor m, window
     peak m, largest nodal deflection relative to the own-weight shape m)."""
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for member, value in zip(model.lumped_members, values, strict=True):
         if len(member.carries) == 0:
             continue
         work, force, quasi_static, ratio = value[4], value[5], value[6], value[7]
         unresolved, since = bool(value[8]), value[9]
         position, floor, window, sample = value[10], value[11], value[12], value[13]
-        lines.append(
+        subject = ((member_title(member), f"{ratio:.2g}"),)
+        plain = Plain(
+            "a load that shakes it at its own frequency would make its bending wrong; no sign of that in this run, "
+            f"where the measure in brackets stays below {CARRIED_RATIO_LIMIT:.3g}. Nothing to do.",
+            FLEXIBLE,
+            subject,
+        )
+        if unresolved:
+            plain = Plain(
+                f"from {since:.4g} s on its load shakes it near its own frequency: how far it bends and how strong it "
+                f"is are not valid after that, and nothing judges them (measure in brackets, at most "
+                f"{CARRIED_RATIO_LIMIT:.3g}).",
+                FLEXIBLE,
+                subject,
+            )
+        detail = (
             f"lumped member '{member.name}': the carried load-path pair did {work:.6g} J of net work on the member "
             f"over the run (energy the carried bodies never lose: they do not ride the deflection); largest rerouted "
             f"force {force:.6g} N, largest quasi-static deflection {quasi_static:.6g} m, largest dynamic ratio "
@@ -832,8 +1067,9 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
             f"relative to its own-weight shape stayed within {CARRIED_RATIO_LIMIT:.6g} times that base (ENG-052, "
             f"PHY-035, rulings 74, 76, 77)"
         )
+        lines.append(Approximation(detail, plain))
         if unresolved:
-            lines.append(
+            detail = (
                 f"lumped member '{member.name}': the one-way carried-load result is not valid from t = {since:.6g} s: "
                 f"relative to its own-weight shape the member deflects somewhere more than {CARRIED_RATIO_LIMIT:.6g} "
                 f"times the larger of the largest nodal quasi-static deflection of its carried loads within the "
@@ -842,6 +1078,7 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
                 f"where the missing back-reaction of the one-way coupling matters; full coupling is milestone 4 "
                 f"(ruling 69, ENG-052)"
             )
+            lines.append(Approximation(detail, plain))
     return tuple(lines)
 
 
@@ -860,14 +1097,14 @@ def steps_before(start: float, rate: Fraction, substeps: int) -> int:
 
 
 def driven_mode_lines(
-    model: PhysicsModel, decays: Sequence[tuple[int, float]], scheme: Scheme | None = None
-) -> tuple[str, ...]:
+    model: PhysicsModel, decays: Sequence[tuple[int, float]], scheme: Scheme | None = None, substeps: int = 1
+) -> tuple[Approximation, ...]:
     """One line per driven joint from the largest scheme decay pi x the engine published over the run (rulings 44,
     45): the drive stiffness is the controller's, so the driven mode is known only at run time; on the tier x = decay
     / pi takes the tier's amplification (PHY-039)."""
     if scheme is None:
         scheme = Scheme()
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for joint, decay in decays:
         name = model.bodies[joint].name
         found = model.bodies[joint].joint
@@ -876,9 +1113,13 @@ def driven_mode_lines(
         own = scheme
         if name in _joints_with_backlash(model):
             own = Scheme()
+        x = float(decay) / math.pi
         lines.append(
-            f"driven joint '{name}': drive mode at run time, largest over the run "
-            f"{own.mode(float(decay) / math.pi)} ({_scheme_label(own)}, {_driven_source(own)})"
+            Approximation(
+                f"driven joint '{name}': drive mode at run time, largest over the run "
+                f"{own.mode(x)} ({_scheme_label(own)}, {_driven_source(own)})",
+                mode_plain("Driven joint", name, x, own, substeps),
+            )
         )
     return tuple(lines)
 
@@ -891,12 +1132,12 @@ def _joints_with_backlash(model: PhysicsModel) -> frozenset[str]:
     )
 
 
-def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> list[str]:
+def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> list[Approximation]:
     """One line per joint DOF with a backlash (ENG-015, PHY-040): what it acts in series with, or that nothing drives or
     holds the joint and it has no effect. A joint drive acts on a joint's first DOF only."""
     driven = {transmission.driven_joint: transmission for transmission in model.transmissions}
     shafts = {transmission.shaft_joint for transmission in model.transmissions}
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for body in model.bodies:
         joint = body.joint
         if joint is None:
@@ -909,25 +1150,40 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                 unit = "m"
             play = float(dof.backlash)
             label = f"joint '{joint.name}' DOF {index}: backlash {play:.6g} {unit}"
+            shown = _play_text(play, unit)
+            subject = ((joint.name, shown),)
             transmission = driven.get(joint.name)
             if transmission is not None:
                 band = float(transmission.backlash)
-                lines.append(
+                detail = (
                     f"{label} in series with transmission '{transmission.name}' (its own dead band {band:.6g} {unit}): "
                     f"one dead band of {band + play:.6g} {unit} at the joint, the part between them without mass "
                     "(ENG-015)"
                 )
+                text = (
+                    f"its play and that of '{transmission.name}' work as one gap of {_play_text(band + play, unit)}. "
+                    "Nothing to do."
+                )
+                lines.append(Approximation(detail, Plain(text, "Joint", subject)))
             elif joint.name in drivable and index == 0:
                 flanks = "contact read at the step's start, the push at its end (backward Euler)"
                 if scheme.tier:
                     flanks = "each flank a unilateral row of the second-order tier, first order in contact"
                 where = ""
+                text = (
+                    "in its play, in brackets, nothing pushes the part; leaving a side fast, it runs ahead of the real "
+                    "one. Nothing to do unless its moves are as small as the play."
+                )
                 if joint.name in shafts:
+                    text = (
+                        "its play, in brackets, lies between the motor and its own shaft, not between the shaft and "
+                        "the load. For play in the gear or belt, give it to that or to the joint it drives."
+                    )
                     where = (
                         "; a transmission's reaction acts on the shaft body itself, so a play between the shaft and "
                         "its load belongs on the transmission or the driven joint"
                     )
-                lines.append(
+                detail = (
                     f"{label} between the joint's drive and its body: no force while the body is within "
                     f"{0.5 * play:.6g} {unit} of the drive's rest, beyond it the drive's spring and damper from the "
                     "flank while they push the body, 0 where they would pull it; the driving part without mass and, "
@@ -936,12 +1192,24 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     f"which matters when that is not small against {play:.6g} {unit} "
                     f"(ENG-015){where}"
                 )
+                lines.append(Approximation(detail, Plain(text, "Joint", subject)))
             else:
-                lines.append(
+                detail = (
                     f"{label} has no effect: nothing drives or holds the joint, and its own spring, damping, friction "
                     "and limits act on the body directly (ENG-015)"
                 )
+                text = (
+                    "its play, in brackets, changes nothing, for no motor, gear or belt moves this joint. Take it out, "
+                    "or give it to the joint that one does move."
+                )
+                lines.append(Approximation(detail, Plain(text, "Joint", subject)))
     return lines
+
+
+def _play_text(play: float, unit: str) -> str:
+    if unit == "rad":
+        return f"{math.degrees(play):.3g} degrees"
+    return f"{1e3 * play:.3g} mm"
 
 
 def _driven_source(scheme: Scheme) -> str:
@@ -950,7 +1218,9 @@ def _driven_source(scheme: Scheme) -> str:
     return "rulings 44, 45"
 
 
-def tier_lines(values: tuple[str, float, int, int, int, float, float, float, float, bool]) -> tuple[str, ...]:
+def tier_lines(
+    values: tuple[str, float, int, int, int, float, float, float, float, bool], substeps: int = 1
+) -> tuple[Approximation, ...]:
     """The tier's run lines (PHY-039 (3), (4)) from `NativeAdapter.tier_record().values()`: (integrator, rho_inf,
     engine steps, summed class changes, summed restarts, gravity mode omega_b at the start pose (rad/s), largest
     neutral joint angular rate over the run (rad/s), engine step h (s), the refusal bound on x_b, balanced start). The
@@ -960,23 +1230,38 @@ def tier_lines(values: tuple[str, float, int, int, int, float, float, float, flo
     integrator, rho_inf, steps, class_changes, _restarts, gravity, rate, h, _bound, _balanced = values
     if integrator != GENERALIZED_ALPHA:
         return ()
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for part, omega in (("gravity mode at the start pose", gravity), ("largest joint angular rate", rate)):
         x = float(omega) * float(h)
         loss = tier_bias_loss(x, float(rho_inf))
         if loss > BIAS_LOSS_LIMIT:
-            lines.append(
+            # The loss goes as the step cubed.
+            needed = math.ceil(substeps * (loss / BIAS_LOSS_LIMIT) ** (1.0 / 3.0))
+            motion = "Swinging under its own weight"
+            if part != "gravity mode at the start pose":
+                motion = "Where a joint turns fastest"
+            text = (
+                f"{motion} the machine moves so fast for this time step that a full swing loses {share_text(loss)} to "
+                f"it. If that matters, {COMPARE}."
+            )
+            detail = (
                 f"bias without a Jacobian on the second-order tier ({part}): omega_b = {float(omega):.6g} rad/s, "
                 f"x_b = {x:.3g}, loss per period pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3] x_b^3 = "
                 f"{loss:.3g}, above {BIAS_LOSS_LIMIT:g} (ADR 0017, PHY-039)"
             )
+            lines.append(Approximation(detail, Plain(text, substeps=needed)))
     if int(class_changes) > 0:
         share = int(class_changes) / max(int(steps), 1)
-        lines.append(
+        text = (
+            f"In {share_text(share)} of the time steps something let go or stopped, a rope's piece or a shaft; those "
+            "steps are no finer with `integrator: generalized_alpha` than without it. Nothing to do."
+        )
+        detail = (
             f"second-order tier: {int(class_changes)} of {int(steps)} engine steps ({share:.3g}) changed an element's "
             "class (a slack chain, a stopping lossy shaft) and took the start rule's acceleration, first order on "
             "those steps (ENG-055, round 7 ruling 17, PHY-039)"
         )
+        lines.append(Approximation(detail, Plain(text)))
     return tuple(lines)
 
 
@@ -1004,29 +1289,50 @@ def static_start_lines(
     )
 
 
-def efficiency_damping_lines(model: PhysicsModel, values: Sequence[tuple[int, float, float]]) -> tuple[str, ...]:
+def efficiency_damping_lines(
+    model: PhysicsModel, values: Sequence[tuple[int, float, float]], substeps: int = 1
+) -> tuple[Approximation, ...]:
     """One line per transmission in `NativeAdapter.efficiency_damping_record()` whose summed loss-energy bound B
     exceeds `EFFICIENCY_LOSS_ERROR_LIMIT` times the loss energy E applied, both from the case's evaluation start (E9,
     ENG-056, brief M4-E10; engine transmission.hpp (iv)): the engine takes the loss at the step's start coupling force,
     so B bounds how wrong the loss energy can be."""
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for index, error, energy in values:
         if not float(error) > EFFICIENCY_LOSS_ERROR_LIMIT * float(energy):
             continue
         name = model.transmissions[int(index)].name
         share = "unbounded"
+        shown = "without a bound"
         if float(energy) > 0.0:
             share = f"{float(error) / float(energy):.4g} of it"
-        lines.append(
+            shown = share_text(float(error) / float(energy))
+        text = (
+            "the energy lost to its friction may be wrong by up to the share in brackets, for its load changes within "
+            f"a time step. If that matters, {COMPARE}."
+        )
+        plain = Plain(
+            text,
+            TRANSMISSION_KINDS[model.transmissions[int(index)].type],
+            ((name, shown),),
+            COMPARISON_FACTOR * substeps,
+        )
+        detail = (
             f"transmission '{name}': efficiency loss taken at each step's start coupling force: loss energy "
             f"{float(energy):.6g} J from the evaluation start, wrong by at most {float(error):.6g} J ({share}; "
             f"stated above {EFFICIENCY_LOSS_ERROR_LIMIT:g}; ENG-056, PHY-031)"
         )
+        lines.append(Approximation(detail, plain))
     return tuple(lines)
 
 
 def _transmission(
-    transmission: Any, model: PhysicsModel, joints: Mapping[str, int], h: float, report: list[str], scheme: Scheme
+    transmission: Any,
+    model: PhysicsModel,
+    joints: Mapping[str, int],
+    h: float,
+    report: list[Approximation],
+    scheme: Scheme,
+    substeps: int,
 ) -> dict[str, Any]:
     ratio = 0.0
     reverses = False
@@ -1069,14 +1375,25 @@ def _transmission(
                 f"driven mass m = {mass:.6g} kg (its bodies and member chains), time constant 2 m / D = "
                 f"{2.0 * mass / damping:.6g} s"
             )
-    report.append(
+    kind = TRANSMISSION_KINDS[transmission.type]
+    detail = (
         f"transmission '{transmission.name}': compliant, stiffness {stiffness:.6g} at the output, {loss}; "
         f"efficiency {float(transmission.efficiency):.6g} both directions; mode on {mode} "
         f"({_scheme_label(scheme)}, {scheme.source()})"
     )
+    report.append(Approximation(detail, mode_plain(kind, transmission.name, omega * h, scheme, substeps)))
     creep = _creep_line(transmission, model, driven)
     if creep is not None:
-        report.append(creep)
+        text = (
+            "friction does not grip while the motor holds a load: the load settles slowly onto its place, where a real "
+            "one may stick just short of it. Nothing to do."
+        )
+        if self_locking:
+            text = (
+                "it holds its load by itself, and where that comes to rest depends on how it got there, by no more "
+                "than the motor gives under the load. Nothing to do."
+            )
+        report.append(Approximation(creep, Plain(text, kind, ((transmission.name, ""),), always=True)))
     return {
         "type": transmission.type,
         "input_body": joints[transmission.shaft_joint],
@@ -1195,11 +1512,15 @@ def _check_closed(model: PhysicsModel, starts: Mapping[str, float]) -> None:
         )
 
 
-def _closure_line(constraint: Any, model: PhysicsModel) -> str:
+def _closure_line(constraint: Any, model: PhysicsModel) -> Approximation:
     held = "two axis rows"
     if not isinstance(constraint, HingeConstraint):
         held = "no axis row"
-    return (
+    text = (
+        "its load is recorded, but no check of strength looks at it, and those of tip-over and clearance also try "
+        "poses the loop cannot reach. Check this joint by hand."
+    )
+    detail = (
         f"closure '{constraint.name}' ({constraint.type}) between '{constraint.body_a}' and '{constraint.body_b}': "
         f"three point rows and {held} per step, then {int(model.run.projection_iterations)} position projections "
         f"(ENG-012, drift at most {float(model.run.drift_threshold_linear):g} m, ENG-024); a direction the tree's "
@@ -1210,6 +1531,7 @@ def _closure_line(constraint: Any, model: PhysicsModel) -> str:
         "own range, poses the loop cannot reach included (INT-016, INT-018); driven-mass and damping-ratio figures and "
         "a brake's inverse inertia count the tree only, not the bodies coupled through the loop (BLD-004)"
     )
+    return Approximation(detail, Plain(text, "Closure", ((constraint.name, ""),)))
 
 
 # ===== Model ============================================================
@@ -1248,15 +1570,22 @@ def translate(
     if step is not None:
         h = float(step)
     h /= substeps
-    report: list[str] = [
+    detail = (
         f"native adapter: own engine, backward Euler on springs, dampers and contact (SemiImplicitEuler, ADR 0013) "
         f"at {h:.6g} s"
-    ]
+    )
     if scheme.tier:
-        report = [
+        detail = (
             f"native adapter: own engine, second-order tier (generalized-alpha, rho_inf {rho_inf:g}, ADR 0017) on the "
             f"smooth forces and bilateral rows, backward Euler on the unilateral elements, at {h:.6g} s"
-        ]
+        )
+    text = (
+        f"Time goes in steps of {1e3 * h:.6g} ms, and what is quicker than a few of them comes out smoothed. To see "
+        f"whether a number depends on it, {COMPARE}."
+    )
+    report: list[Approximation] = [
+        Approximation(detail, Plain(text, substeps=COMPARISON_FACTOR * substeps, always=True))
+    ]
     index = {body.name: position for position, body in enumerate(model.bodies)}
     joints = {body.joint.name: position for position, body in enumerate(model.bodies) if body.joint is not None}
     bodies = [_body(body, index.get(body.parent, -1)) for body in model.bodies]
@@ -1287,48 +1616,79 @@ def translate(
         dofs = _dofs(body)
         for dof in dofs:
             if dof.friction > 0.0:
+                creep = FRICTION_CREEP["rad"]
+                if isinstance(dof, LinearDof):
+                    creep = FRICTION_CREEP["m"]
                 report.append(
-                    f"joint '{joint.name}': Coulomb friction F = {float(dof.friction):.6g} regularised below v_s = "
-                    f"{SLIP_VELOCITY} m/s or rad/s (ENG-014, ruling 38): a load L below F creeps at v_s L / F = "
-                    f"{SLIP_VELOCITY / float(dof.friction):.3g} L, never faster than v_s"
+                    Approximation(
+                        f"joint '{joint.name}': Coulomb friction F = {float(dof.friction):.6g} regularised below v_s = "
+                        f"{SLIP_VELOCITY} m/s or rad/s (ENG-014, ruling 38): a load L below F creeps at v_s L / F = "
+                        f"{SLIP_VELOCITY / float(dof.friction):.3g} L, never faster than v_s",
+                        Plain(
+                            "friction does not hold perfectly still: a push too weak to overcome it still makes the "
+                            f"joint creep, by at most {creep} each second. Nothing to do unless it must hold for "
+                            "minutes.",
+                            "Joint",
+                            ((joint.name, ""),),
+                        ),
+                    )
                 )
         if any(dof.lower is not None or dof.upper is not None for dof in dofs):
             report.append(
-                f"joint '{joint.name}': limits as the engine's one-sided velocity rows (ENG-013, ruling 43): the "
-                "crossing step lands on the bound, zero restitution, no penetration"
+                Approximation(
+                    f"joint '{joint.name}': limits as the engine's one-sided velocity rows (ENG-013, ruling 43): the "
+                    "crossing step lands on the bound, zero restitution, no penetration",
+                    Plain(
+                        "driven to the end of its travel, a joint stops dead, with no bounce and no give. Nothing to "
+                        "do as long as the machine stays off its ends.",
+                        "Joint",
+                        ((joint.name, ""),),
+                        always=True,
+                    ),
+                )
             )
     drivable = [transmission.shaft_joint for transmission in model.transmissions] + list(model.signals.drive_joints)
     free_play = _joints_with_backlash(model)
     for name in dict.fromkeys(drivable):
+        plain = Plain(
+            "a motor or brake holds a joint as a spring with a damper would. Nothing to do: for one that was switched "
+            "on, a line above says how it rings.",
+            "Driven joint",
+            ((name, ""),),
+            always=True,
+        )
         if scheme.tier and name in free_play:
-            report.append(
+            detail = (
                 f"joint drive on '{name}': the engine's additive spring-damper through the joint's backlash, its "
                 "flanks unilateral rows on the second-order tier (ENG-015, ENG-055), first order and L-stable as on "
                 "backward Euler; x = omega h from the engine's per-step scheme decay pi x on a flank (ruling 44): "
                 "amplitude kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above "
                 f"x = 0.2 (h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
             )
+            report.append(Approximation(detail, plain))
             continue
         if scheme.tier:
-            report.append(
+            detail = (
                 f"joint drive on '{name}': the engine's additive implicit spring-damper, a smooth force on the "
                 "second-order tier (PHY-034, ruling 42); x = omega h from the engine's per-step scheme decay pi x on "
                 "the driven DOF (ruling 44): amplitude kept per period and frequency ratio from the tier's "
                 f"amplification matrix, unresolved below {TIER_RESOLUTION} in either (h = {h:.6g} s; K is the "
                 "controller's, so x is known only at run time; ADR 0017, PHY-039)"
             )
+            report.append(Approximation(detail, plain))
             continue
-        report.append(
+        detail = (
             f"joint drive on '{name}': the engine's additive implicit spring-damper (backward Euler, no stability "
             "limit, PHY-034, ruling 42); x = omega h from the engine's per-step scheme decay pi x on the driven DOF "
             "(ruling 44: total stiffness over effective inertia, a compliant transmission's lower root): amplitude "
             "kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x, unresolved above x = 0.2 "
             f"(h = {h:.6g} s; K is the controller's, so x is known only at run time; ruling 45)"
         )
+        report.append(Approximation(detail, plain))
     report += _backlash_lines(model, set(drivable), scheme)
-    members = [_member(member, index, h, report, scheme) for member in model.lumped_members]
-    ropes = [_rope(rope, index, model, h, report, scheme) for rope in model.ropes]
-    transmissions = [_transmission(item, model, joints, h, report, scheme) for item in model.transmissions]
+    members = [_member(member, index, h, report, scheme, substeps) for member in model.lumped_members]
+    ropes = [_rope(rope, index, model, h, report, scheme, substeps) for rope in model.ropes]
+    transmissions = [_transmission(item, model, joints, h, report, scheme, substeps) for item in model.transmissions]
     contact = _contact(model, index, report, h, scheme)
     payload_entries: list[dict[str, int]] = []
     for payload, carrier in sorted((payloads or {}).items()):
@@ -1338,9 +1698,19 @@ def translate(
         if body.joint is None or body.joint.type != "free" or body.parent != WORLD:
             raise UnmappableElementError(f"payload '{payload}'", "not a free body under world")
         payload_entries.append({"body": index[payload], "carrier": index[carrier]})
+        sag = _gravity(model) / (2 * math.pi * WELD_FREQUENCY) ** 2
         report.append(
-            f"payload '{payload}': weld as an implicit 6-DOF spring-damper critically damped at {WELD_FREQUENCY:.0f} "
-            f"Hz (ruling 23), static sag g / w^2 = {_gravity(model) / (2 * math.pi * WELD_FREQUENCY) ** 2:.3g} m"
+            Approximation(
+                f"payload '{payload}': weld as an implicit 6-DOF spring-damper critically damped at "
+                f"{WELD_FREQUENCY:.0f} Hz (ruling 23), static sag g / w^2 = {sag:.3g} m",
+                Plain(
+                    "a very stiff spring holds it to the machine, and it hangs lower by the length in brackets. "
+                    "Nothing to do.",
+                    "Payload",
+                    ((payload, length_text(sag)),),
+                    always=True,
+                ),
+            )
         )
     welded = {entry["body"] for entry in payload_entries}
     rope_payloads: list[int] = []

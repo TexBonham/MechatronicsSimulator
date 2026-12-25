@@ -854,7 +854,9 @@ def test_the_rope_snap_gate_reaches_the_run_and_its_report_through_the_driver(tm
     else:
         assert kinds == []
         assert off in result.report.approximations
-        assert f"  approximation: {off}" in report_text(SuiteScore("s", result.score.design, (result.score,)))
+        printed = report_text(SuiteScore("s", result.score.design, (result.score,)))
+        assert "  approximation: Rope 'line': it never breaks in this run, whatever it carries. " in printed
+        assert off not in printed
 
 
 ADAPTER_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]mechsim/physics/', re.MULTILINE)

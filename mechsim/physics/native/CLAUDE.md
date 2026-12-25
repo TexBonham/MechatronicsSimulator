@@ -5,7 +5,7 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Name | Does |
 |---|---|
-| `translate(model, step=None, payloads=None, starts=None, substeps=1, evaluation_start=0.0, static_start=False) -> Translation(document, report)` | `.text` is the JSON (sorted keys, deterministic); `report` one line per approximation (SCO-013), at h / substeps; `substeps` written when above 1; `carried_evaluation_start` and `rope_snap_evaluation_start` (PHY-036, ruling 75) written when above 0, refused below 0 or not finite (ruling 74); `static_start: true` written only when requested (ENG-054, PHY-038) |
+| `translate(model, step=None, payloads=None, starts=None, substeps=1, evaluation_start=0.0, static_start=False) -> Translation(document, report)` | `.text` is the JSON (sorted keys, deterministic); `report` one line per approximation (SCO-013, `Approximation`: the detail with its plain text, `mode_plain` for an oscillatory mode with `substeps_for`'s advice), at h / substeps; `substeps` written when above 1; `carried_evaluation_start` and `rope_snap_evaluation_start` (PHY-036, ruling 75) written when above 0, refused below 0 or not finite (ruling 74); `static_start: true` written only when requested (ENG-054, PHY-038) |
 | `static_start_lines(values)` | The run report's one static start line from `NativeAdapter.static_start_record().values()` (requested, applied, solves, largest change, coordinate label, residual, shafts solved free: "static start: <joint> had no drive: solved free" each) when applied, else none; `CoreDriver` puts it in `RunReport.notes` (PHY-038) |
 | `scheme_mode(x) -> (kept, ratio)`, `mode_text(x)` | Ruling 45: amplitude kept per period (1 + x^2)^(-pi / atan x), frequency ratio atan(x) / x; the text flags x above 0.2 unresolved; every member, rope swing, belt and gear mode line uses it (a gear's x = omega h at build, omega = sqrt(k / I)); drive lines state the form with x from the engine's scheme decay |
 | `prepare.prepare_model(model, starts, step, payloads, substeps=1, evaluation_start=0.0, static_start=False) -> NativeArtifacts(model_json, version, report)` | `PreparedModel(model_json, "", version)` |
@@ -42,8 +42,9 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 
 | Section | File | Line |
 |---|---|---|
-| Joints | translate.py | 297 |
-| Shapes and contacts | translate.py | 447 |
-| Members, ropes and transmissions | translate.py | 582 |
-| Loop closures | translate.py | 1120 |
-| Model | translate.py | 1215 |
+| Plain texts | translate.py | 302 |
+| Joints | translate.py | 391 |
+| Shapes and contacts | translate.py | 552 |
+| Members, ropes and transmissions | translate.py | 740 |
+| Loop closures | translate.py | 1437 |
+| Model | translate.py | 1537 |

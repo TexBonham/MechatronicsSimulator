@@ -22,6 +22,7 @@ from mechsim.physics.neutral import HingeConstraint, PhysicsModel, PointConstrai
 from mechsim.testing.core_driver import CoreDriver, core_services
 from mechsim.testing.runner import RunResult, run_case, run_suite
 from mechsim.testing.schema import ROOT
+from tests.unit.run_lines_support import assert_plain
 
 FOUR_BAR = ROOT / "designs" / "four_bar" / "design.yaml"
 CASES = ROOT / "test_cases" / "four_bar"
@@ -746,6 +747,7 @@ def test_the_report_names_each_closure(four_bar: dict[str, Any]) -> None:
         "a brake's inverse inertia count the tree only",
     ):
         assert said in lines[0]
+    assert_plain(lines[0])
 
 
 # ===== The example ======================================================

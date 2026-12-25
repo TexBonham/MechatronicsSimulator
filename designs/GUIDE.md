@@ -341,8 +341,16 @@ the names that do not exist and the wires that are missing: repair, and ask agai
 (CMake and your C compiler), simulates and prints the report: what the simulator approximated, then a line per criterion, measured value
 and limit. It ends with 0 for a pass, 1 for a fail, 2 when the case could not run. `lever/runs/L1-seed1.h5` holds every recorded series.
 
-**`unresolved at this step (x above 0.2)`** in the report, as in the lever's own: something in the machine, here the motor on its gear,
-swings faster than steps of 1 ms can follow, and its swings come out too small. Add `physics: {substeps: 5}` to the case and compare the
+**An `approximation:` line** says what the simulator simplifies, what that does to the numbers of this run, and what to do. Most end with
+`Nothing to do`; read the others. Under `so in every run` stands what is no different in the next run. Every line in full, with its
+formulas, is in the archive, and `uv run mechsim replay ../lever/runs/L1-seed1.h5` prints those a sensor or an amplifier wrote on the way:
+
+```bash
+uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
+```
+
+**`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
+1 ms can follow, and its swings come out too small. Add the `physics` entry the line names to the case, for a start with 5, and compare the
 two reports. On the lift the end height moved by 0.001 mm and the least torque margin from 1.405 to 1.399 N m, but the part's pull at
 the start from 7.8 to 8.8 N (9.0 N with 10). Trust what stays; for what moves keep the finer step.
 
