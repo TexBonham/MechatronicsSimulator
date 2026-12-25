@@ -1537,9 +1537,14 @@ void NativeAdapter::keep_carried_start(Engine& e, bool held) {
     if (held) {
         start.v.setZero();
     }
-    e.carried->takes = [provider, start, step = e.h * static_cast<double>(e.substeps)](int count) {
+    e.carried->takes = [provider, start, own = e.h, substeps = e.substeps](int count) {
+        // The run's own step to the bit, so that the answer is that of the step itself.
+        double h = own;
+        if (count != substeps) {
+            h = own * static_cast<double>(substeps) / static_cast<double>(count);
+        }
         try {
-            return provider->carried_start_taken(start, step / static_cast<double>(count));
+            return provider->carried_start_taken(start, h);
         } catch (const eng::EngineError&) {
             // Not the check's own refusal: the start itself is wrong, which ends the run whatever the count.
             return true;

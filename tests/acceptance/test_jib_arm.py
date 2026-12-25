@@ -101,7 +101,7 @@ def _line(said: str, start: str) -> str:
 
 
 @pytest.mark.req("ACC-056")
-def test_the_jib_arm_is_valid_and_passes_and_passes_at_the_most_substeps_its_report_advises(jib: Path) -> None:
+def test_the_jib_arm_is_valid_and_passes_and_passes_at_the_substeps_its_report_advises(jib: Path) -> None:
     code, said = _call("validate", *(jib / name for name in FILES), "--design", jib / DESIGN)
     assert code == EXIT_PASS, said
     assert said.count(": valid ") == len(FILES), said
@@ -116,37 +116,41 @@ def test_the_jib_arm_is_valid_and_passes_and_passes_at_the_most_substeps_its_rep
         assert code == EXIT_PASS, told[case]
         assert [(status, name) for status, name, _ in CRITERION.findall(told[case])] == [("pass", n) for n in found]
     advice = _line(told["J1"], "approximation: Flexible body 'tube' (75 %): ringing dies out too soon: ")
-    assert "Run again with `physics: {substeps: 13}`, the most that is sure to run: " in advice
-    for case in ("J2", "J1"):
-        code, said = _at(jib, 13, case=case)
-        assert code == EXIT_PASS, said
-        assert [(status, name) for status, name, _ in CRITERION.findall(said)] == [("pass", n) for n in names[case]]
-    # There is no surer number to go to, and the line says that.
-    line = _line(said, "approximation: Flexible body 'tube' (80 %): ringing dies out too soon: ")
-    assert "More `substeps` can end the run, so this is as fine as it surely goes: " in line
-    assert "un again" not in line
+    assert "Run again with `physics: {substeps: 28}` and trust what stays." in advice
+    code, said = _at(jib, 28)
+    assert code == EXIT_PASS, said
+    assert [(status, name) for status, name, _ in CRITERION.findall(said)] == [("pass", n) for n in names["J1"]]
+    assert "un again" not in said
+    # After a blow the tube rings without its load, and a finer step would only prolong that.
+    _line(told["J2"], "approximation: Flexible body 'tube': a blow made the body ring alone, ")
+    assert "un again" not in told["J2"]
+
+
+@pytest.mark.req("ACC-056", "ENG-052")
+def test_the_hooks_load_settles_over_the_counts_that_round_off_once_refused(jib: Path) -> None:
+    """14 and more ended at the first step in "the time step is too short for how this body carries its load": the
+    check's eigenvalues were round-off. The load on the hook when the brake catches: 3.08, 3.03, 3.01 kg."""
+    loads: list[float] = []
+    for substeps in (14, 28, 50):
+        _, said = _at(jib, substeps, case="J2")
+        assert "error: " not in said
+        note = _line(said, "note: rated load of 'bucket_hook': FLAGGED (fail): ")
+        found = re.search(r"pulls as hard as ([\d.]+) kg at rest", note)
+        assert found is not None
+        loads.append(float(found.group(1)))
+    assert max(loads) <= 1.03 * min(loads), loads
 
 
 @pytest.mark.req("ACC-056")
-def test_one_more_than_the_most_is_refused_with_the_body_the_joint_and_the_most(jib: Path) -> None:
-    code, said = _at(jib, 14)
-    assert code != EXIT_PASS
-    error = _line(said, "error: physics: ")
-    assert (
-        "flexible body 'tube', which carries joint 'hook_pivot': the time step of 0.0714 ms is too short for how this "
-        "body carries its load. Every number up to `physics: {substeps: 13}` runs (member 0: "
-    ) in error
-    assert "ENG-052" in error
-
-
-@pytest.mark.req("ACC-056")
-@pytest.mark.parametrize("substeps", [1, 10, 13, 14, 28])
+@pytest.mark.parametrize("substeps", [1, 10, 28, 100])
 def test_every_number_of_substeps_that_the_report_names_runs(jib: Path, substeps: int) -> None:
     _, said = _at(jib, substeps, short=True)
     lines = [line for line in said.splitlines() if line.startswith(("  approximation:", "    ", "  error:"))]
     named = {int(number) for line in lines for number in NAMED.findall(line)}
     print(substeps, sorted(named))
-    assert len(named) > 0 or substeps == 13
+    assert "error: " not in said
+    # At 28 the tube's ringing is followed, and a comparison with 140 is not advised.
+    assert len(named) > 0 or substeps >= 28
     for number in sorted(named):
         code, answer = _at(jib, number, short=True)
         assert code == EXIT_PASS, (number, answer)
@@ -186,39 +190,28 @@ def _hang_on_the_wire(jib: Path) -> None:
         parts.write(WIRE_PART)
 
 
-@pytest.mark.req("ACC-056", "PHY-035", "SCO-013")
-def test_on_the_wire_each_line_keeps_the_number_that_runs_and_none_names_one_beyond_a_gap(jib: Path) -> None:
-    """The second reader's finding (brief M9-P3): the engine takes 1 to 12, 19 to 23, 25, 26, 28, 30 to 78 and more
-    beyond, and the 460 that the shaft's line wants took the tube's 28, which runs, down to the first gap."""
+@pytest.mark.req("ACC-056", "ENG-052", "SCO-013")
+def test_on_the_wire_every_count_runs_and_each_line_keeps_its_own(jib: Path) -> None:
+    """The second reader's machine: round-off refused 13 to 18, 24, 27, 29 and more, and took the 28 that the tube's
+    line asks for down to 12."""
     _hang_on_the_wire(jib)
-    # The brake that catches the shaft in the power failure is what is too quick for any number advised.
     code, whole = _at(jib, 1, case="J2")
     assert code != EXIT_ERROR, whole
-    runs: dict[int, str] = {}
-    for substeps in (12, 13, 27, 28, 56):
-        code, runs[substeps] = _at(jib, substeps, short=True)
-        assert (code == EXIT_ERROR) == (substeps in (13, 27)), runs[substeps]
-    tube = "approximation: Flexible body 'tube' "
-    said = [line.strip() for line in whole.splitlines()]
-    (ringing,) = [line for line in said if line.startswith(tube) and "ringing dies out too soon" in line]
-    assert "Run again with `physics: {substeps: 28}` and trust what stays." in ringing
-    (shaft,) = [line for line in said if line.startswith("approximation: Motor shaft ") and "ringing" in line]
-    assert "Nothing to do unless vibration matters: 12 `substeps` surely run, more may not; " in shaft
+    assert "surely run" not in whole
     snatch = _line(whole, "approximation: Rope 'wire': after slack the first pull reads too low, ")
     assert "take the most `substeps` a line names, at least `physics: {substeps: 4}`." in snatch
-    for refused in (13, 27):
-        assert "Every number up to `physics: {substeps: 12}` runs (" in _line(runs[refused], "error: physics: ")
-        # Nothing was judged, which is no "nothing to do".
-        assert any("this run judged no bending under a load" in line for line in runs[refused].splitlines())
-    # In a run beyond the sure count that the engine took nothing sends the reader back.
-    for beyond in (28, 56):
-        assert "un again" not in runs[beyond]
-        assert "surely run" not in runs[beyond]
+    lines = [line for line in whole.splitlines() if line.startswith(("  approximation:", "    "))]
+    named = {int(number) for line in lines for number in NAMED.findall(line)}
+    print(sorted(named))
+    assert named >= {4, 9}
+    for substeps in sorted(named | {13, 14, 15, 27, 28, 83}):
+        code, said = _at(jib, substeps, short=True)
+        assert code == EXIT_PASS, (substeps, said)
 
 
 @pytest.mark.req("ACC-056", "PHY-035", "SCO-013")
 def test_after_a_blow_the_report_says_how_far_the_bending_can_be_trusted(jib: Path) -> None:
-    """The power failure half way up (J2) and one on the way down (at 1.2 s), at the sure count. The load does not swing
+    """The power failure half way up (J2) and one on the way down (at 1.2 s), at 13 `substeps`. The load does not swing
     with the tube, which rings alone past what the load bends it to: at the wall it reads more than the joint there
     carries, which is all that a real one, swinging with its load, can have."""
     code, said = _at(jib, 13, case="J2")
@@ -248,6 +241,6 @@ def test_after_a_blow_the_report_says_how_far_the_bending_can_be_trusted(jib: Pa
     code, said = _at(jib, 13, case="J2")
     assert code == EXIT_ERROR, said
     lines = [line.strip() for line in said.splitlines() if "Flexible body 'tube': " in line]
-    (after,) = [line for line in lines if "near the body's own frequency" in line]
+    (after,) = [line for line in lines if "the body rang far more than the load explains" in line]
     assert "Bending and stress are not valid after that, and nothing judges them." in after
     assert lines[lines.index(after) + 1] == f"approximation: Flexible body 'tube': {translate.STRESS_BY_HAND}"

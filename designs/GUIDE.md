@@ -310,11 +310,14 @@ joints:
   leaves out, here next to nothing. Half a segment at a clamped origin weighs nothing: of the tube's 155 g the run has 146 g.
 - **Judge** `deflection:lever` and `safety_factor:lever`, `minimum` `at_least` your factor. Both need an `integrity.yaml` beside the
   design, with `schema_version: 1` and `checks: [{check: strength}, {check: deflection}]`.
-- **A blow lets it ring alone**, where a real one swings with its load; a line says how far, in times of the load's steady pull. What a
-  real one bears where it is held is the moment of the joint there: the largest in `physics/joints/reaction_moment` of the run's `.h5`,
-  a row per joint in the order of the `names` at `physics/joint_positions`. Divided by the section's modulus, I / c, that is the stress.
-  Or leave `flexible` out, state the body's whole mass, and give the gear or belt that moves it less `stiffness`: for a gear and a load
-  at the far end 1 / (1 / k + L / (3 E I)). On an arm that its brake caught both gave about 17 MPa, where the ringing tube read 31.
+- **The load bends it and does not swing with it**: the machine moves as if the body were stiff. That does for what is slow. A blow, such
+  as a brake that catches, comes out wrong twice: the drop, the swing and the pull leave the bend out, and the body rings alone, which a
+  line gives in times of the load's steady pull. Then leave `flexible` out, state the body's whole mass, and give the gear that turns it
+  less `stiffness`: with the load at the far end 1 / (1 / k + L / (3 E I)). An arm fell 0.5 degrees when its power failed, and 0.7 with
+  the bend in its gear; one longer and thinner 1.2, and 4.5.
+- **The stress after a blow**, of a body clamped to the joint that turns it, is the moment of that joint over the section's modulus, I / c:
+  the largest in `physics/joints/reaction_moment` of the run's `.h5`, a row per joint in the order of the `names` at
+  `physics/joint_positions`. On the first of these arms that gave 17 MPa, as the soft gear did, where the ringing tube read 31.
 
 ## The case
 
@@ -363,7 +366,7 @@ of them can have. `test_cases/` shows the other checks: `event`, `interval`, `se
 | `signal` | `signal:home_switch.out` | none | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
 | `rail` | `rail:motor_power.voltage` | V | A power rail; without `.voltage` 1 for on and 0 for off |
 | `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`, `within` 0.25 of 0: steps lost the other way read below 0. While the motor turns it reads up to about 0.6 with none lost |
-| `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough torque |
+| `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough where `missed_steps` stays 0 too. Leave a share to spare: a rotor that swings about its step asks for more than the load |
 | `count` | `count:state.lifting` | none | How often so far: a `state`, a `fault` or an operator's `message` |
 | `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
 | `deflection` | `deflection:rail_x` | m | How far a body with `flexible` bends |
@@ -404,8 +407,8 @@ trust what stays. More is not better with a stepper motor on a gear or belt with
 ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at 28,
 as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
 that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
-times the `substeps`. A body that bends and carries a joint allows only so many: every number up to the one that the lines call sure
-runs, and so does each that a line asks for, but another can end the run at its first step, with an error that names the sure one.
+times the `substeps`. A body that bends and carries a joint can refuse a number, rarely: that run ends at its first step, and the error
+names the numbers that run.
 
 **`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
 1 ms can follow, and its swings come out too small.

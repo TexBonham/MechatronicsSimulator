@@ -67,6 +67,7 @@ from mechsim.physics.native.translate import (
     tier_lines,
     transmission_kind,
     within_reach,
+    without_ringing_advice,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
@@ -824,7 +825,7 @@ class CoreDriver:
         if carried_record is not None:
             carried_values = carried_record.values()
             self.approximations = (
-                *self.approximations,
+                *without_ringing_advice(self.approximations, model, carried_values),
                 *carried_member_lines(model, carried_values),
                 *carried_validity_lines(model, carried_values),
             )

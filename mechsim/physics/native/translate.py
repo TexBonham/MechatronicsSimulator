@@ -458,6 +458,28 @@ def within_reach(lines: Sequence[str], substeps: int, takes: Callable[[int], boo
     return tuple(out)
 
 
+def without_ringing_advice(
+    lines: Sequence[str], model: PhysicsModel, values: Sequence[tuple[float, ...]]
+) -> tuple[str | Approximation, ...]:
+    """The run's lines, with no advice to follow the ringing of a carrying member closer where the run's blows made it
+    ring beyond `SHAKEN` (PHY-035, SCO-013): the chain rings without its load, so the finer step only lets it ring
+    longer, away from a body that swings with its load. `values` as `carried_validity_lines` takes them."""
+    rang = {
+        member_title(member)
+        for member, value in zip(model.lumped_members, values, strict=True)
+        if len(member.carries) > 0 and (bool(value[8]) or float(value[7]) > SHAKEN)
+    }
+    out: list[str | Approximation] = []
+    for line in lines:
+        told = line
+        if isinstance(line, Approximation) and isinstance(line.plain, Advice) and line.plain.kind == FLEXIBLE:
+            ((name, _),) = line.plain.subjects
+            if name in rang:
+                told = Approximation(str(line), Plain(RINGS_ALONE, FLEXIBLE, ((name, ""),)))
+        out.append(told)
+    return tuple(out)
+
+
 def mode_plain(
     kind: str, name: str, x: float, scheme: Scheme, substeps: int, motion: str = "ringing", damped: bool = True
 ) -> Plain:
@@ -476,7 +498,7 @@ def mode_plain(
     short = "ringing dies out too soon: a full swing keeps the share in brackets."
     ending = f"{_sentence(again)} and trust what stays."
     # What stays wrong at the count that is sure to run. A peak that rides on a slow load can read high as well: "may".
-    still = "peaks may stay too low"
+    still = "peaks may read wrong"
     if kind == FLEXIBLE:
         still = "bending and stress may peak low"
     if kept >= KEPT_GOAL:
@@ -489,12 +511,12 @@ def mode_plain(
         short = text
     elif motion == "drive":
         text = (
-            "ringing against the motor or brake dies out too soon: a full swing keeps the share in brackets, and the "
-            "peak torque reads too low."
+            "ringing against motor or brake dies out too soon: a full swing keeps the share in brackets, and peak "
+            "torque reads low, after a blow high."
         )
         ending = ending.replace(" and trust what stays", "")
         short = "ringing against motor or brake keeps the share in brackets of a full swing."
-        still = "peak torque reads low"
+        still = "peak torque is wrong"
     elif motion == "swing":
         text = f"a load's swing {left}"
         short = "a load's swing dies out too soon: a full one keeps the share in brackets."
@@ -899,13 +921,22 @@ def _contact(
 
 FLEXIBLE = "Flexible body"
 BENT_UNDER_LOAD = (
-    "in brackets how far the body bent at most under what rides on it; that load's recorded position leaves the bend "
-    "out. If that matters, add it by hand."
+    "in brackets how far the body bent at most. The machine moves as if nothing bent: if a drop, swing or blow "
+    "matters, put the bend into the joint (designs/GUIDE.md)."
 )
 
+# Of a cantilever on the joint that turns it: the only member whose moment at the wall is that joint's.
 STRESS_BY_HAND = (
     "for the stress divide the torque of the joint that holds the body by the section's modulus. Or leave `flexible` "
     "out and put the body's softness into that joint (designs/GUIDE.md)."
+)
+STRESS_UNKNOWN = (
+    "what the body bears after that, this run cannot say. Make the blow softer and run again, or leave `flexible` out "
+    "and work the bending out by hand from the pull of the load."
+)
+RINGS_ALONE = (
+    "a blow made the body ring alone, where a real one swings with the load: more `substeps` bring bending and stress "
+    "no nearer. How to take the stress by hand is in designs/GUIDE.md."
 )
 
 
@@ -1234,8 +1265,20 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
                 f"where the missing back-reaction of the one-way coupling matters; full coupling is milestone 4 "
                 f"(ruling 69, ENG-052)"
             )
-            lines.append(Approximation(detail, Plain(STRESS_BY_HAND, FLEXIBLE, ((member_title(member), ""),))))
+            text = STRESS_UNKNOWN
+            if _turned_at_its_wall(model, member):
+                text = STRESS_BY_HAND
+            lines.append(Approximation(detail, Plain(text, FLEXIBLE, ((member_title(member), ""),))))
     return tuple(lines)
+
+
+def _turned_at_its_wall(model: PhysicsModel, member: LumpedMember) -> bool:
+    """Whether the member is a cantilever clamped to its body where the joint of that body turns it: the moment of that
+    joint is then the member's at its wall."""
+    joint = next(body.joint for body in model.bodies if body.name == member.parent)
+    if joint is None or joint.type != "revolute" or member.root != "clamped" or member.end != "free":
+        return False
+    return all(float(value) == 0.0 for value in member.position)
 
 
 def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Plain:
@@ -1247,8 +1290,8 @@ def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Pl
     if unresolved:
         subject = ((name, ""),)
         text = (
-            f"from {since:.4g} s on the load shakes the body near the body's own frequency, up to {ratio:.3g} times as "
-            "far as a steady pull. Bending and stress are not valid after that, and nothing judges them."
+            f"from {since:.4g} s on the body rang far more than the load explains, up to {ratio:.3g} times as far as a "
+            "steady pull bends it. Bending and stress are not valid after that, and nothing judges them."
         )
     elif ratio > SHAKEN:
         text = (
@@ -1258,7 +1301,7 @@ def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Pl
     elif ratio > 0.0:
         text = (
             "the body bent at most the number in brackets times as far as the load's hardest pull, held steady, would "
-            f"bend it; up to {SHAKEN:g} the bending follows the load. Nothing to do."
+            f"bend it; up to {SHAKEN:g} the body hardly rang alone. Nothing to do."
         )
     else:
         subject = ((name, ""),)
@@ -1564,18 +1607,21 @@ def static_start_lines(
 
 def _static_start_plain(model: PhysicsModel, change: float, coordinate: str, undriven: Sequence[str]) -> Plain:
     text = "As `static_start` asks, the machine is at rest from the start"
+    ending = "Nothing to do."
     moved = _moved(model, coordinate)
     if coordinate == "":
         text += ", which is where the case puts it"
     elif moved is not None:
         part, unit = moved
         text += f": for that {part} moved most from where the case puts it, by {number_text(change)} {unit}"
+        if part.startswith("'"):
+            ending = "An encoder there counts that at once: let your firmware allow for it."
     if len(undriven) > 0:
         listed = ", ".join(f"'{joint}'" for joint in undriven)
         if len(undriven) > 2:
             listed = f"'{undriven[0]}' and {len(undriven) - 1} more"
         text += f"; no motor or brake held {listed} yet"
-    return Plain(f"{text}. Nothing to do.")
+    return Plain(f"{text}. {ending}")
 
 
 _COORDINATE = re.compile(r"body (?P<body>\d+) \((?P<name>.*)\) dof (?P<dof>\d+) \(")

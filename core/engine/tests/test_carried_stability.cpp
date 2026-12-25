@@ -953,6 +953,45 @@ TEST_CASE("carried: the refusal names the flexible body and the joint where the 
     }
 }
 
+TEST_CASE("carried: the lag's radius against 60 digits on stiff modes, the same at every step", "[ENG-052]") {
+    // The eight modes and the one joint's lag a b^T of a 400 mm aluminium tube in eight segments with 2.8 kg on a hook
+    // at its end (milestone 9's jib arm), rounded to five digits: omega^2 up to 1.3e10 1/s^2. The radius by mpmath's
+    // eigenvalues at 60 digits. On (u, v, a) the solve read 3.4 at 1/28 ms and 15.5 at 1/100, and refused 488 of the 500
+    // steps below. 1e-11: the eigen solve's round-off, 2e-16 of entries up to 1e4, on roots 1e-2 apart.
+    Eigen::VectorXd omega_squared(8);
+    omega_squared << 11024.0, 1.6519e7, 1.7345e8, 7.6357e8, 2.2325e9, 5.0426e9, 9.0901e9, 1.2584e10;
+    Eigen::VectorXd force(8);
+    force << -0.12995, 0.010545, 0.0061338, 0.0042781, 0.0033421, 0.002818, 0.0025437, 0.0024399;
+    Eigen::VectorXd motion(8);
+    motion << -0.11368, -0.84907, -0.28531, -0.28582, -0.17455, -0.17767, -0.14134, -0.14508;
+    const Eigen::MatrixXd lag = force * motion.transpose();
+    const Eigen::MatrixXd none = Eigen::MatrixXd::Zero(8, 8);
+    const std::vector<std::pair<int, double>> exact{{1, 0.994534391552663},
+                                                    {11, 0.999954459639186},
+                                                    {14, 0.999971885062547},
+                                                    {100, 0.999999448924435},
+                                                    {1000, 0.99999999448924}};
+    for (const auto& [count, radius] : exact) {
+        const double h = step / static_cast<double>(count);
+        const double found = lag_spectral_radius(lag, omega_squared, none, h);
+        std::printf("  1/%d ms: radius %.15f, 60 digits %.15f\n", count, found, radius);
+        CHECK(std::abs(found - radius) <= 1e-11);
+        // A step that differs in its last bit has the same answer.
+        CHECK(std::abs(lag_spectral_radius(lag, omega_squared, none, std::nextafter(h, 0.0)) - found) <= 1e-11);
+    }
+    // The finer the step the closer to 1 from below: no count is refused between two that are taken.
+    double before = 0.0;
+    int falls = 0;
+    for (int count = 1; count <= 500; ++count) {
+        const double radius = lag_spectral_radius(lag, omega_squared, none, step / static_cast<double>(count));
+        if (!(radius > before && radius < 1.0)) {
+            ++falls;
+        }
+        before = radius;
+    }
+    CHECK(falls == 0);
+}
+
 TEST_CASE("carried: the lag's check is not monotone in the step", "[ENG-052]") {
     // A lag of two coupled modes, one joint's force form a b^T, picked by hand from random ones: growing at 1/8 ms and
     // decaying at 1/13 ms. So the longest step that is refused does not bound the ones that are taken, and a search
