@@ -71,7 +71,8 @@ enum class ModelChange : std::uint8_t {
     ConstraintDisabled,  // target constraint
     LoadReleased,        // source Constraint: target constraint; Rope: target rope (its to_body end);
                          // Payload: target payload body, index the carrier it left
-    RopeSnapped,         // target rope, index segment, value tension (N), limit breaking tension (N)
+    RopeSnapped,         // target rope, index segment, value the force the step applied along it (N), limit
+                         // breaking tension (N) (rope.hpp, Snap)
     PayloadAttached,     // target payload body, index carrier (-1 the world) (ENG-035)
     PayloadMass          // target payload body, value mass (kg) (ENG-035)
 };
@@ -86,7 +87,7 @@ struct ModelChangeEvent {
     double value = 0.0;
     double limit = 0.0;
     double time = 0.0;  // s: a requested change takes effect at this time (the next step's start); a snap at the
-                        // end of the step whose tension exceeded the limit
+                        // end of the step whose applied force exceeded the limit
     LoadSource source = LoadSource::Constraint;  // LoadReleased only
 };
 
@@ -391,6 +392,14 @@ private:
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;
     [[nodiscard]] std::vector<RopeSegment> rope_segments(const std::vector<RopePoint>& points,
                                                          Eigen::Index rope) const;
+    // F of every segment of a rope on its upper end (rope.hpp, Force in the step), zero outside the set: with `ends`,
+    // the rope's points at the start configuration and the solved rates, as the step of h applied it; without, the
+    // start's.
+    [[nodiscard]] std::vector<Eigen::Vector3d> rope_forces(Eigen::Index rope, const std::vector<RopePoint>& points,
+                                                           const std::vector<RopeSegment>& segments,
+                                                           const std::vector<RopePoint>& ends, double h) const;
+    // F . n per rope and segment, what a snap is judged by (rope.hpp, Snap); empty for a rope that never breaks.
+    [[nodiscard]] std::vector<std::vector<double>> rope_pulls(const Kinematics& kin, const SolvedStep* solved) const;
     void add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
                            std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
@@ -524,6 +533,7 @@ private:
     std::vector<double> rope_rest_;                 // per rope, current rest length, m
     std::vector<std::uint8_t> rope_attached_;       // per rope, to_body attachment held
     std::vector<double> rope_held_tension_;         // per rope, RopeOutput::held_tension
+    std::vector<std::vector<double>> rope_pulls_;   // rope_pulls of the step recorded last
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
     // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
     // M4-E12b2, Part B); the default tier's code never writes it from a const member.

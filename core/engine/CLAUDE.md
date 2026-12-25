@@ -274,8 +274,9 @@ force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the so
 second-order tier keep the start force (`AtStart`; the tier's contacts are its rows' impulse / h); payload weld, contact and drag as applied too (contact.hpp, drag.hpp); `RopeOutput::tension` is the end state's law;
 top attachment damping and friction (spherical joint torque, in D); `set_rope_rest_length(r, L)` (winch);
 `outputs().ropes` per segment tension, max, load end, `snatch_omega_h` = sqrt(EA / (L M)) h (flag above 0.2:
-first snatch peak about 15 % low); snap: end-of-step tension
-over `breaking_tension` releases `to_body` from the next step, event `RopeSnapped`, only in steps starting at or after
+first snatch peak about 15 % low); snap (rope.hpp "Snap"): the step whose applied force along a segment, F . n of the
+recorded reading (`rope_pulls`, filled by `record_outputs`; the start's on the tier and in a held step), first exceeds
+`breaking_tension` releases `to_body` from the next step, event `RopeSnapped` with that force, only in steps starting at or after
 `MultibodyConfig::rope_snap_evaluation_start` (s, default 0; document key `rope_snap_evaluation_start`); before it
 the exceedance is held, `RopeOutput::held_tension` the largest since load (INT-031, ruling 75).
 Ruling 21: swing and belt modes go through K, so they integrate as backward Euler: with x = omega h the mode loses
@@ -354,10 +355,10 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Constraints | src/multibody_provider.cpp | 1098 |
 | Members, ropes and model changes | src/multibody_provider.cpp | 1374 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3026 |
-| Inputs and outputs | src/multibody_provider.cpp | 3133 |
-| Joint backlash | src/multibody_provider.cpp | 3212 |
-| Second-order tier hooks | src/multibody_provider.cpp | 3828 |
+| Air drag | src/multibody_provider.cpp | 3070 |
+| Inputs and outputs | src/multibody_provider.cpp | 3177 |
+| Joint backlash | src/multibody_provider.cpp | 3256 |
+| Second-order tier hooks | src/multibody_provider.cpp | 3873 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -379,10 +380,11 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | Attachment damping and friction | tests/test_rope.cpp | 190 |
 | Winch and slack | tests/test_rope.cpp | 245 |
 | Snap | tests/test_rope.cpp | 287 |
-| Snap evaluation start | tests/test_rope.cpp | 346 |
-| Snap evaluation start by step count | tests/test_rope.cpp | 459 |
-| Release and payload mass | tests/test_rope.cpp | 502 |
-| Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 31 |
+| Snap evaluation start | tests/test_rope.cpp | 349 |
+| Snap evaluation start by step count | tests/test_rope.cpp | 462 |
+| Release and payload mass | tests/test_rope.cpp | 505 |
+| Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 32 |
+| Snap on the applied force (brief M9-E3) | tests/test_rope_reaction.cpp | 779 |
 | Applied weld force (brief M9-E2) | tests/test_applied_reaction.cpp | 120 |
 | Applied contact force | tests/test_applied_reaction.cpp | 291 |
 | Applied drag | tests/test_applied_reaction.cpp | 464 |

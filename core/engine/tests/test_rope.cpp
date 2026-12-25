@@ -290,7 +290,9 @@ TEST_CASE("a slack rope carries zero tension and a winch makes it taut", "[ENG-0
 // (omega h)^2 / (1 + (omega h)^2) = 100 / 101 of the way to the new static stretch in one step, so the end-of-step
 // tension is at least g M + 0.99 F = 19.7 N > breaking 14.81 N > g M: the first loaded step snaps, the event lists it
 // and from the next step the bob falls free, dv / h = -(g + F / M_bob) exactly. omega_s h = 10 > 0.2: the snatch
-// flag is set (ruling 15).
+// flag is set (ruling 15). The event's value is the force the step applied (rope.hpp, Snap): along its own line a
+// segment that starts taut applies k e1 + c (e1 - e0) / h, which is its law at the step's end, here read off lengths of
+// at most 1 m, so the two part by the round-off of the end positions and lengths, k = EA / l times 4 units of 1 m.
 TEST_CASE("a load above the breaking tension snaps the rope within one step", "[ENG-034][ENG-047]") {
     MultibodyModel model;
     model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
@@ -329,7 +331,8 @@ TEST_CASE("a load above the breaking tension snaps the rope within one step", "[
     REQUIRE(out.events[1].time == state.t);
     REQUIRE(out.events[0].kind == ModelChange::RopeSnapped);
     REQUIRE(out.events[0].target == 0);
-    REQUIRE(out.events[0].value == out.ropes[0].max_tension);
+    REQUIRE(std::abs(out.events[0].value - out.ropes[0].max_tension) <=
+            (axial / l) * 4.0 * std::numeric_limits<double>::epsilon());
     REQUIRE(out.events[0].limit == rope.breaking_tension);
     REQUIRE(out.events[0].time == state.t);
     const double before = state.v[provider.velocity_offset(bob) + 2];

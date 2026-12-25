@@ -106,3 +106,14 @@ built.
 - Swing damping: the rope's top end hangs from the hook through a damped spherical joint whose damping and friction are the design's `hook_damping` and `hook_friction` parameters, so G12's settle time is a design input; the rope itself damps only along its length.
 - Snatch peaks are underestimated at 1 ms when a segment's natural frequency times the step exceeds 0.2; the adapter records an approximation line when a rope crosses it.
 - Snatch flag (ruling 22, M3-E2 fix round): the flag keeps the rope's fundamental with the load, omega_s = sqrt(EA / (L M)); its text reads "first snatch peak about 15 percent low at the 0.2 threshold".
+
+## Amendment 2026-12-25 (brief M9-E3; proposed, for the owner)
+
+- Snap rule: the rope lets go in the step whose applied force along a segment first exceeds `breaking_tension`, the
+  force the step's joint reactions carry since brief M8-E1 (`rope.hpp`, Force in the step), instead of the law's tension
+  at the step's end. On a segment that starts a step taut and moves along its line the two are one. For a light node
+  whose segment goes taut at speed v the law reads the damper's c v, which the next step never applies: it stops a node
+  of a few grams with about its momentum over h. A chain of eight segments at 50 N s and 600 N snapped so while its load
+  had not been pulled. The event's value and the tension held back before the evaluation start are the applied force. On
+  the second-order tier, whose reactions carry the start's force, that one is judged; no segment changes class there, so
+  every state's law has acted. `RopeOutput::tension` and the recorded tensions stay the law's at the end state.

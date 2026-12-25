@@ -78,11 +78,17 @@ struct MultibodyModel;
 // -(tau x n) / d at a and -tau on from_body, and adds its coefficient times A^T A to D, A the map v -> omega_rel.
 // A small-swing pendulum on it decays with the logarithmic decrement of I theta'' + c theta' + g S theta = 0.
 //
-// Snap (ENG-034). When a segment's end-of-step tension exceeds breaking_tension, the last segment (to to_body) is
-// removed from the next step on; the chain stays hung from from_body. Only from MultibodyConfig::
-// rope_snap_evaluation_start (INT-031, ruling 75; counted in steps: the first judged step is n = ceil((start - t_0) /
-// h - 1e-9) after load): in a step starting before it the exceedance is published as
-// RopeOutput::held_tension and the load stays attached.
+// Snap (ENG-034; proposed, brief M9-E3). In the first step whose applied force along a segment, F . n above, exceeds
+// breaking_tension, the last segment (to to_body) is removed from the next step on; the chain stays hung from
+// from_body, and the event's value is that F . n, the one the step's reactions carry. The law's tension at the step's
+// end (RopeOutput) is not it: a node of a few grams whose segment goes taut at speed v ends the step with the damper's
+// c v, and the next step, which stops the node, applies about its momentum over h. The second-order tier applies its
+// force between a step's ends and records the start's (ENG-055), so there the start's T is judged: no segment changes
+// class on that tier, so the law, damper included, acted on both sides of every state it judges, and a segment just
+// gone taut, whose damper has not acted yet, does not occur. A held step (static start) records and judges the start's
+// force too, at rest. Only from MultibodyConfig::rope_snap_evaluation_start (INT-031, ruling 75; counted in steps: the
+// first judged step is n = ceil((start - t_0) / h - 1e-9) after load): in a step starting before it the exceedance is
+// published as RopeOutput::held_tension and the load stays attached.
 //
 // Snatch resolution (rulings 15 and 22, ADR 0016 Consequences): the rope's fundamental with the load,
 // omega_s = sqrt(EA / (rest_length M)), M the to_body mass; above omega_s h = 0.2 the first snatch peak is about
@@ -123,8 +129,8 @@ struct RopeOutput {
     bool snatch_underestimated = false;  // snatch_omega_h > Rope::snatch_resolution_limit: first snatch peak
                                          // about 15 % low
     double scheme_decay = 0.0;           // pi omega h of the swing mode (ruling 21); 0 without gravity
-    // The largest max_tension above breaking_tension in a step before MultibodyConfig::rope_snap_evaluation_start,
-    // since load, N: a snap held back (not released); 0 when none.
+    // The largest applied force above breaking_tension (Snap) in a step before MultibodyConfig::
+    // rope_snap_evaluation_start, since load, N: a snap held back (not released); 0 when none.
     double held_tension = 0.0;
 };
 
