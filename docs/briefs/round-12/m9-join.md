@@ -10,7 +10,5 @@ Branch `wip/12-land4` from the round branch; merge `wip/12-e3`, then `wip/12-l2`
 
 **From the audit:**
 
-1. `test_rope_taut.cpp:820`: the free pair's bound (`3 k e ...`, `64 x 2^-52`) stands in no row: both terms into ENG-047's row, named constants.
-2. The free fall's second round-off term (`steps x 2^-52 x (fallen + 0.3)`) into the same row.
-3. `mechsim/testing/CLAUDE.md`: `held_rope_lines` reads the engine's held tension. `int.md`, Tier 2 rope snap: "until then from the recorded tension".
+1. to 3.: with E3's second fix round (`m9-e3-fix2.md`).
 4. L2's advice of `substeps` on contact, jerk, bias and efficiency has no upper bound where the modes' has 100: one rule for all, in SCO-013.
