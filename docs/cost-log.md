@@ -56,3 +56,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P: the reader trial, a jib arm | general-purpose (Opus) | 298K, 44 calls | both cases pass; the report's advice ends the run: `m9-p-result.md` |
 | 2026-12-25 | Trial follow-up: the jib at 1 to 28 substeps, the rails' weight, the gantry with lighter rails; landing 4 merged | inline | ~80K | two briefs, gate items 17 and 18 |
 | 2026-12-25 | M9-P2: a flexible body's weight, three warnings, the comparison with values, the guide | module-writer | 526K, 97 calls | 05ca7f9; the gantry from 3 warnings to 10, no status moves |
+| 2026-12-25 | Stage review of M9-P2 | Fable (general-purpose) | 213K, 39 calls | accept with fixes; two warnings on sound designs |
+| 2026-12-25 | M9-P1: advice the engine takes, errors that say what to do, the jib as a fixture | module-writer | 555K, 121 calls | fa04505; the check is not monotone in the count; a static start on a stiff wire cured |
