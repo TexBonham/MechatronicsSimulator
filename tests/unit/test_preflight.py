@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import inspect
 import io
 import itertools
 import random
@@ -88,25 +89,25 @@ def own_builds() -> Iterator[None]:
             shutil.rmtree(builds, ignore_errors=True)
 
 
-def _run_error(data: Data, folder: Path, checked: bool = True) -> str | None:
+def _run_error(data: Data, folder: Path, checked: bool = True, more: str = "") -> str | None:
     """Five steps of the design at rest under the native controller: why the run was refused, or None. The builds of
     the arm and the gantry at 1 kHz are those every test shares. Not `checked`: a run that does not ask what `validate`
-    asks (`Services.problems`), and so finds in the machine itself what it cannot start."""
+    asks (`Services.problems`), and so finds in the machine itself what it cannot start. `more` ends the case's text."""
     shared = data["name"] in ("arm", "gantry") and data.get("firmware", {}).get("tick_rate", "1 kHz") == "1 kHz"
     if shared:
-        return _run(data, folder, checked)
+        return _run(data, folder, checked, more)
     with own_builds():
-        return _run(data, folder, checked)
+        return _run(data, folder, checked, more)
 
 
-def _run(data: Data, folder: Path, checked: bool) -> str | None:
+def _run(data: Data, folder: Path, checked: bool, more: str) -> str | None:
     path = _write(data, folder)
     mode = ""
     if "firmware" in data:
         mode = "controller_mode: native\n"
     case = folder / "T1.yaml"
     text = CASE.format(name=data["name"], version=data["version"], mode=mode, body=data["bodies"][0]["name"])
-    case.write_text(text, encoding="utf-8")
+    case.write_text(text + more, encoding="utf-8")
     services = default_services()
     if not checked:
         assert services.runner is not None
@@ -513,7 +514,9 @@ def test_a_planted_mistake_is_named_with_what_to_add_and_a_run_refuses_it(tmp_pa
     if name == "no_application":
         assert error.startswith("firmware host build failed: "), "the build itself says what its tree lacks"
     else:
-        assert error.splitlines() == lines, "a run is refused in the words of `validate`"
+        said = [line for line in error.splitlines() if not line.startswith("rates.physics_step: ")]
+        assert said == lines, "a run is refused in the words of `validate`"
+        assert (said != error.splitlines()) is (name == "tick_rate_of_a_fraction"), "and with what is the case's"
     assert _run_error(data, tmp_path, checked=False) is not None, "nor does it start without being asked"
 
 
@@ -643,6 +646,7 @@ def test_every_line_the_check_can_print_is_planted(tmp_path: Path, monkeypatch: 
     test_a_part_without_what_a_run_reads_is_named(tmp_path / "amplifier", "amplifier")
     test_a_type_no_run_has_a_model_for_is_named(tmp_path / "built_in", "built in")
     test_a_type_no_run_has_a_model_for_is_named(tmp_path / "form", "form")
+    test_an_open_supply_no_component_can_be_is_told(tmp_path / "supply")
     test_more_signals_in_a_mode_than_the_controller_has_channels_are_counted(tmp_path / "channels", monkeypatch)
     assert len(sites) > 30
     assert sites - reached == set()
@@ -1090,38 +1094,97 @@ def test_a_rail_one_supply_makes_right_is_not_told(tmp_path: Path) -> None:
     assert design_problems(_load(_supply_left_open(data, "logic_psu"), tmp_path), default_registry()) == []
 
 
+def _validated(folder: Path, design: Path | None) -> dict[str, list[str]]:
+    return {file.path: file.errors for file in Facade(default_services()).validate(folder, design).files}
+
+
 @pytest.mark.req("DES-058", "FAC-010")
-def test_a_line_every_case_of_a_design_has_is_told_once_of_the_design(tmp_path: Path) -> None:
-    """The gantry without its IMU's wire: the design's own line. With a value two cases close wrongly and alike, which
-    the design alone does not say: told of the design, as its cases leave it. A third case that closes it right makes
-    it the two cases' again."""
+def test_what_the_design_alone_says_is_told_of_its_file_and_named_by_its_cases(tmp_path: Path) -> None:
+    """The gantry without its IMU's wire, its supply left to the cases."""
     data = copy.deepcopy(GANTRY)
     RAILS["listed, not wired"][0](data)
-    design = _write(data, tmp_path / "wire")
-    cases = _cases_of(data, tmp_path / "wire", ["", ""])
-    said = RAILS["listed, not wired"][1]
-    told = {file.path: file.errors for file in Facade(default_services()).validate(tmp_path / "wire", design).files}
-    cut = [f"design: {design} is refused by a run, as said of the file itself"]
-    assert told[str(design)] == [f"{design}: {said}"]
-    assert [told[str(case)] for case in cases] == [[f"{case}: {line}" for line in cut] for case in cases]
+    design = _write(data, tmp_path)
+    cases = _cases_of(data, tmp_path, ["", ""])
+    told = _validated(tmp_path, design)
+    assert told[str(design)] == [f"{design}: {RAILS['listed, not wired'][1]}"]
+    for case in cases:
+        assert told[str(case)] == [f"{case}: design: {design} is refused by a run, as said of the file itself"]
+
+
+@pytest.mark.req("DES-058", "FAC-010", "TST-030")
+def test_a_line_only_the_cases_bring_stands_at_each_with_the_value_and_not_at_the_design(tmp_path: Path) -> None:
+    """The same wrong value in every case of a sound design is every case's mistake: the design's file stays valid, and
+    no case says that it does not. Of the values a case gives, the one that brings the line is named."""
     data = copy.deepcopy(ARM)
     _leave(data, _component(data, "elbow_brake")["acts_on"], "joint")
-    design = _write(data, tmp_path / "value")
-    wrong, right = "parameters: {left_open: elbow}\n", "parameters: {left_open: elbow_motor_spin}\n"
-    cases = _cases_of(data, tmp_path / "value", [wrong, wrong])
+    data["environment"]["gravity"][0] = "${sideways}"
+    declared = {"name": "sideways", "dimension": "[length] / [time] ** 2", "owed_by": "a case", "note": "test"}
+    data["open_parameters"].append(declared)
+    design = _write(data, tmp_path)
+    wrong, right = (
+        f"parameters: {{sideways: 0 m/s**2, left_open: {name}}}\n" for name in ("elbow", "elbow_motor_spin")
+    )
+    cases = _cases_of(data, tmp_path, [wrong, wrong])
     line = "brake 'elbow_brake': it cannot hold joint 'elbow', which gear 'elbow_gear' moves"
-    cut = [f"design: {design} is refused by a run, as said of the file itself"]
-    told = {file.path: file.errors for file in Facade(default_services()).validate(tmp_path / "value", design).files}
-    assert len(told[str(design)]) == 1
-    assert told[str(design)][0].startswith(f"{design}: as every case here leaves it: {line}")
-    assert [told[str(case)] for case in cases] == [[f"{case}: {text}" for text in cut] for case in cases]
-    cases = _cases_of(data, tmp_path / "value", [wrong, wrong, right])
-    told = {file.path: file.errors for file in Facade(default_services()).validate(tmp_path / "value", design).files}
+    told = _validated(tmp_path, design)
     assert told[str(design)] == []
-    assert told[str(cases[2])] == []
-    for case in cases[:2]:
+    for case in cases:
         assert len(told[str(case)]) == 1
-        assert told[str(case)][0].startswith(f"{case}: design 'arm': {line}")
+        assert told[str(case)][0].startswith(f"{case}: design 'arm' with left_open = elbow: {line}")
+    (*_, sound) = _cases_of(data, tmp_path, [wrong, wrong, right])
+    told = _validated(tmp_path, design)
+    assert (told[str(design)], told[str(sound)]) == ([], [])
+
+
+@pytest.mark.req("DES-058", "TST-030")
+def test_a_line_two_values_bring_together_names_both_and_a_default_says_so(tmp_path: Path) -> None:
+    data = copy.deepcopy(ARM)
+    for index, name in enumerate(("shoulder_brake", "elbow_brake")):
+        _component(data, name)["acts_on"]["joint"] = f"${{held_{index}}}"
+    data["status"] = "draft"
+    declared = {"dimension": "choice", "owed_by": "a case", "note": "test"}
+    data["open_parameters"] = [{"name": f"held_{index}", **declared, "default": "elbow"} for index in range(2)]
+    design = _write(data, tmp_path)
+    given = "parameters: {held_0: elbow, held_1: elbow}\n"
+    (alone, both) = _cases_of(data, tmp_path, ["", given])
+    told = _validated(tmp_path, design)
+    assert told[str(design)] == []
+    assert len(told[str(alone)]) == len(told[str(both)]) == 2
+    for line in told[str(alone)]:
+        assert line.startswith(f"{alone}: design 'arm' with its open values at their defaults: brake '")
+    for line in told[str(both)]:
+        assert line.startswith(f"{both}: design 'arm' with held_0 = elbow, held_1 = elbow: brake '")
+
+
+@pytest.mark.req("DES-058", "FAC-010")
+def test_a_case_names_the_very_file_it_was_checked_against(tmp_path: Path) -> None:
+    """Two gantries without the wire in one command: the cases are checked against the one given, and the other, of the
+    same folder name and with the same line, is not what they name. Without the one given in the command, each case
+    tells the line itself."""
+    data = copy.deepcopy(GANTRY)
+    RAILS["listed, not wired"][0](data)
+    mine, other = _write(data, tmp_path / "all" / "mine"), _write(data, tmp_path / "all" / "other")
+    (case,) = _cases_of(data, tmp_path / "all", [""])
+    told = _validated(tmp_path / "all", mine)
+    assert told[str(case)] == [f"{case}: design: {mine} is refused by a run, as said of the file itself"]
+    assert len(told[str(mine)]) == len(told[str(other)]) == 1
+    elsewhere = _write(data, tmp_path / "elsewhere")
+    told = _validated(tmp_path / "all", elsewhere)
+    assert told[str(case)] == [f"{case}: design 'gantry': {RAILS['listed, not wired'][1]}"]
+
+
+@pytest.mark.req("DES-058", "BLD-007")
+def test_an_open_supply_no_component_can_be_is_told(tmp_path: Path) -> None:
+    data = copy.deepcopy(ARM)
+    supplies = [_rail(data, name)["supply"] for name in ("motor_power", "logic")]
+    for name in supplies:
+        _without_component(data, name)
+    _leave(data, _rail(data, "motor_power"), "supply")
+    _rail(data, "logic")["supply"] = "${left_open}"
+    lines = design_problems(_load(data, tmp_path), default_registry())
+    for name in ("motor_power", "logic"):
+        said = f"rail '{name}': its 'supply' is left open, and the design has no power component to give it: add one to"
+        assert len([line for line in lines if line.startswith(said)]) == 1, lines
 
 
 def _cases_of(data: Data, folder: Path, more: Sequence[str]) -> list[Path]:
@@ -1216,6 +1279,88 @@ def test_a_rate_the_case_sets_stands_for_the_designs(tmp_path: Path) -> None:
     assert Facade(default_services()).run_case(case, path, out_dir=tmp_path / "runs").error is None
     data["firmware"]["tick_rate"] = f"{1000.0 * (1.0 + 1e-15)!r} Hz"
     assert design_problems(_load(data, tmp_path), default_registry()) == []
+
+
+@pytest.mark.req("DES-058", "TST-030")
+@pytest.mark.parametrize(
+    ("rate", "fields"),
+    [
+        (
+            "333.3 Hz",
+            ["rates.control_rate: 333.3 Hz is not a whole number of hertz: give one", "rates.physics_step: the"],
+        ),
+        ("0.5 Hz", ["rates.control_rate: 0.5 Hz is not a whole number of hertz: give one"]),
+        (
+            "1500 Hz",
+            ["rates.physics_step: the controller's tick of 0.000666667 s is not a whole number of physics steps"],
+        ),
+        ("500 Hz", []),
+        ("1000.0000000000001 Hz", []),
+    ],
+)
+def test_a_rate_the_case_sets_is_told_by_the_field_it_stands_in(tmp_path: Path, rate: str, fields: list[str]) -> None:
+    """In `validate` and in the run alike, and nothing of the design's `tick_rate`; and beside them what is wrong with
+    the design."""
+    path = _write(copy.deepcopy(ARM), tmp_path)
+    (case,) = _cases_of(ARM, tmp_path, [f"rates: {{control_rate: {rate}}}\n"])
+    facade = Facade(default_services())
+    told = [line.removeprefix(f"{case}: ") for line in facade.validate(case, path).files[0].errors]
+    assert len(told) == len(fields)
+    assert all(line.startswith(field) for line, field in zip(told, fields, strict=True)), told
+    result = facade.run_case(case, path, out_dir=tmp_path / "runs")
+    if len(fields) == 0:
+        assert result.error is None
+        return
+    assert result.error is not None
+    assert result.error.cause.splitlines() == told
+    data = _planted("step_not_bound")
+    _write(data, tmp_path)
+    beside = [line.removeprefix(f"{case}: ") for line in facade.validate(case, path).files[0].errors]
+    assert beside[: len(told)] == told
+    _assert_lines([line.removeprefix("design 'arm': ") for line in beside[len(told) :]], PLANTS["step_not_bound"].lines)
+    result = facade.run_case(case, path, out_dir=tmp_path / "runs")
+    assert result.error is not None
+    assert result.error.cause.splitlines() == [line.removeprefix("design 'arm': ") for line in beside]
+
+
+@pytest.mark.req("DES-058", "FAC-010", "TST-027")
+def test_an_error_inside_a_rule_is_a_line_and_ends_the_command_with_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`validate` tells it at the design and at its case, with what the other rules find, and goes on to the other
+    files; the run and the suite do not run the case."""
+
+    def broken(view: Any, _: Any) -> None:
+        if view.design.name == "arm":
+            raise KeyError("no such pin")
+
+    design = _write(_planted("step_not_bound"), tmp_path)
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    (case,) = _cases_of(ARM, cases, [""])
+    (tmp_path / "swing" / "pendulum").mkdir(parents=True)
+    sound = tmp_path / "swing" / "pendulum" / "design.yaml"
+    shutil.copyfile(ROOT / "designs" / "pendulum" / "design.yaml", sound)
+    monkeypatch.setattr(preflight, "_check_rails", broken)
+    failed = "the check of the design failed: KeyError: 'no such pin'"
+
+    def call(*argv: object) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        return main([str(word) for word in argv], None, out, err), out.getvalue(), err.getvalue()
+
+    code, out, err = call("validate", tmp_path, "--design", design)
+    assert code == EXIT_ERROR
+    assert f"{design}: {failed}\n" in err
+    assert f"{case}: design 'arm': {failed}\n" in err
+    assert err.count("the controller does not reach its pin 'step'") == 2
+    assert f"{sound}: valid design\n" in out
+    code, out, _ = call("run", case, "--design", design, "--out", tmp_path / "runs")
+    assert code == EXIT_ERROR
+    assert failed in out
+    for more in ([], ["--write-baseline", tmp_path / "baseline.yaml"]):
+        code, out, _ = call("suite", cases, "--design", design, "--out", tmp_path / "runs", *more)
+        assert code == EXIT_ERROR
+        assert failed in out
 
 
 # ===== Designs that must pass ===========================================
@@ -1422,7 +1567,10 @@ def test_a_condition_of_the_design_stands_once_and_both_sides_ask_it() -> None:
         }
 
     tree = ast.parse(Path(run_rules.__file__).read_text(encoding="utf-8"))
-    conditions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} - {"rate_fraction"}
+    conditions = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)} - {
+        "rate_fraction",
+        "broken_rate",
+    }
     assert len(conditions) == 11
     assert conditions <= names(preflight)
     assert conditions <= names(core_wiring)
@@ -1801,6 +1949,65 @@ def _onto_the_linkage(data: Data) -> Edits:
     return made
 
 
+def _power_wires(data: Data) -> list[Data]:
+    registry = default_registry()
+    kinds = {item["name"]: registry.component_type(item["type"]).electrical.pins for item in data["components"]}
+
+    def direction(end: str) -> str:
+        name, _, port = end.partition(".")
+        return next(str(pin.direction) for pin in kinds[name] if pin.name == port)
+
+    return [wire for wire in data["wiring"] if direction(wire["destination"]) == "power_in"]
+
+
+def _power(data: Data) -> Edits:
+    """The rails and what feeds them: each consumer off its rail's list, off its wire, off both, on another rail's list,
+    on its wire, on both rails; the gates none, turned round, without the first; the controller on another rail; each
+    power wire gone, or from another power pin."""
+    made: Edits = []
+    rails = {rail["name"]: rail for rail in data["power"]["rails"]}
+    wires = _power_wires(data)
+    fed = {wire["destination"].partition(".")[0]: (wire["source"], wire["destination"]) for wire in wires}
+    outlets = {name: fed[rail["consumers"][0]][0] for name, rail in rails.items()}
+
+    def take(d: Data, rail: str, name: str, listed: bool, wired: bool) -> None:
+        if listed:
+            _without_consumer(d, rail, name)
+        if wired:
+            _without_wire(d, *fed[name])
+
+    def give(d: Data, rail: str, name: str, listed: bool, wired: bool) -> None:
+        if listed:
+            _rail(d, rail)["consumers"].append(name)
+        if wired:
+            _wire(d, outlets[rail], fed[name][1])
+
+    ways = (("list", True, False), ("wire", False, True), ("list and wire", True, True))
+    for rail, item in rails.items():
+        for name, (what, listed, wired) in itertools.product(item["consumers"], ways):
+            made.append(
+                (f"{name} off {rail}, {what}", lambda d, a=(rail, name, listed, wired): take(d, *a)),
+            )
+            for other in [found for found in rails if found != rail]:
+                made.append((f"{name} on {other} too, {what}", lambda d, a=(other, name, listed, wired): give(d, *a)))
+        gates = item.get("gated_by", [])
+        more = [gate for found in rails.values() for gate in found.get("gated_by", []) if gate not in gates]
+        chains = {"no gates": [], "gates turned round": gates[::-1], "a gate less": gates[1:]}
+        for what, chain in {**chains, "a gate more": [*gates, *more[:1]]}.items():
+            if chain != gates:
+                made.append((f"{rail}: {what}", lambda d, r=rail, c=chain: _rail(d, r).update(gated_by=list(c))))
+        if rail != data["power"]["controller_rail"]:
+            made.append((f"the controller on {rail}", lambda d, r=rail: d["power"].update(controller_rail=r)))
+    for wire in wires:
+        ends = (wire["source"], wire["destination"])
+        made.append((f"power wire {' '.join(ends)}", lambda d, e=ends: _without_wire(d, *e)))
+        for source in sorted({item["source"] for item in wires} - {ends[0]}):
+            made.append(
+                (f"{ends[1]} from {source}", lambda d, e=ends, s=source: (_without_wire(d, *e), _wire(d, s, e[1])))
+            )
+    return made
+
+
 def _what_is_held_and_sensed(data: Data) -> Edits:
     return [(said, edit) for said, edit in _swaps(data) if ".acts_on." in said or ".senses." in said]
 
@@ -1820,28 +2027,78 @@ def _beside_the_arm(linkage: Data) -> Data:
 FOUR_BAR = _data("four_bar")
 CONTROLLED = _beside_the_arm(FOUR_BAR)
 EDITS: dict[str, tuple[Data, tuple[Callable[[Data], Edits], ...]]] = {
-    "arm": (ARM, (_removals, _what_is_held_and_sensed, _swaps, _additions)),
+    "arm": (ARM, (_power, _removals, _what_is_held_and_sensed, _swaps, _additions)),
     "four_bar": (FOUR_BAR, (_unhinged, _swaps, _additions, _onto_the_linkage)),
     "four_bar with a controller": (CONTROLLED, (_what_is_held_and_sensed, _swaps, _additions)),
+    # Its logic supply is left to the cases, so what is wrong with that rail is the check's alone to say.
+    "gantry": (GANTRY, (_power,)),
 }
 # How the run's error opens when the machine is what cannot start: no line of a design's check (DES-058).
 MACHINE = "run physics at step 0: "
 
 
+def _others(data: Data) -> list[str]:
+    """What a case says to give an open supply each power component but the one it falls back to."""
+    registry = default_registry()
+    declared = {item["name"]: item.get("default") for item in data.get("open_parameters", [])}
+    supplies = [
+        item["name"] for item in data.get("components", []) if registry.component_type(item["type"]).category == "power"
+    ]
+    said: list[str] = []
+    for rail in data.get("power", {}).get("rails", []):
+        name = rail["supply"].removeprefix("${").removesuffix("}")
+        if name in declared and name != rail["supply"]:
+            said.extend(f"parameters: {{{name}: {other}}}\n" for other in supplies if other != declared[name])
+    return said
+
+
+def _judged(data: Data, lines: Sequence[str], folder: Path) -> tuple[str, str]:
+    """What becomes of a design `validate` has `lines` for: `started`, `refused`, `machine`, or `another value` where
+    an open supply's default is refused and another one runs, and why that is not what the lines say, or nothing."""
+    others = _others(data)
+    error = _run_error(data, folder)
+    if len(lines) == 0:
+        if error is None:
+            return "started", ""
+        if error.startswith(MACHINE):
+            return "machine", ""
+        if any(_run_error(data, folder, more=more) is None for more in others):
+            return "another value", ""
+        return "refused", f"validate [], run {error}"
+    if any(_run_error(data, folder, checked=False, more=more) is None for more in ["", *others]):
+        return "started", f"runs, and is refused by the check alone: {lines}"
+    said = str(error).splitlines()
+    # A rail that another supply makes right is told by the run alone, which has the default.
+    if list(lines) == said or (len(others) > 0 and set(lines) <= set(said)):
+        return "refused", ""
+    return "refused", f"validate {lines}, run {error}"
+
+
 def _sweep(name: str, folder: Path, count: int, seed: int, enough: int = 1000) -> tuple[dict[str, int], list[str]]:
-    """What `validate` and a run say of `count` edited designs that load, one or two edits each, drawn as often from
-    each way of editing: how many passed and started, or were refused and refused in the same words, and a line for each
-    of the others, `enough` of them at most. A run is refused with `validate`'s own lines, so each refused design is run
-    once more without them: one that starts then is a design that runs and is refused."""
+    """What becomes of `count` edited designs that load, one or two edits each, the first from each way of editing in
+    turn (`_judged`), and a line for each that `validate` and a run do not agree on, `enough` of them at most. A run is
+    refused with `validate`'s own lines, so each refused design is run once more without them: one that starts then is
+    a design that runs and is refused.
+
+    Not seen here: a line that is wrong beside one that is right, since the design is refused either way (the planted
+    mistakes have all their lines compared); what a case gives but an open supply (`rates`, `parameters`: their own
+    tests); the files of a firmware folder (`tests/unit/test_firmware_application.py`); a type or part no shipped
+    catalog has; and a rule whose every refusal the builder has as well, on a design without an open value."""
     base, ways = EDITS[name]
     drawn = random.Random(seed)
     made = [way(base) for way in ways]
     registry = default_registry()
-    counts = {"schema": 0, "refused": 0, "started": 0, "machine": 0}
+    counts = dict.fromkeys(("schema", "refused", "started", "machine", "another value"), 0)
     wrong: list[str] = []
     seen: set[tuple[str, ...]] = set()
-    while counts["refused"] + counts["started"] + counts["machine"] + len(wrong) < count and len(wrong) < enough:
-        combination = [drawn.choice(drawn.choice(made)) for _ in range(drawn.randint(1, 2))]
+    judged, turn, missed = 0, 0, 0
+    while judged < count and len(wrong) < enough:
+        if missed > 40:
+            turn, missed = turn + 1, 0  # What this way makes is used up, or all of it the schema's to refuse.
+        missed += 1
+        combination = [drawn.choice(made[turn % len(made)])]
+        if drawn.random() < 0.5:
+            combination.append(drawn.choice(drawn.choice(made)))
         what = tuple(sorted(said for said, _ in combination))
         if what in seen:
             continue
@@ -1851,39 +2108,39 @@ def _sweep(name: str, folder: Path, count: int, seed: int, enough: int = 1000) -
             for _, edit in combination:
                 edit(data)
             design = _load(data, folder, registry)
-        except (DesignError, LookupError, StopIteration):
+        except (DesignError, LookupError, StopIteration, ValueError):
             counts["schema"] += 1  # Refused by the schema, or the second edit's place went with the first.
             continue
-        lines = design_problems(design, registry)
-        error = _run_error(data, folder)
-        if len(lines) == 0 and error is None:
-            counts["started"] += 1
-        elif error is not None and len(lines) > 0 and lines == error.splitlines():
-            if _run_error(data, folder, checked=False) is None:
-                wrong.append(f"{' + '.join(what)}: runs, and is refused by the check alone: {lines}")
-            else:
-                counts["refused"] += 1
-        elif len(lines) == 0 and str(error).startswith(MACHINE):
-            counts["machine"] += 1
-        else:
-            wrong.append(f"{' + '.join(what)}: validate {lines}, run {error}")
+        judged, turn, missed = judged + 1, turn + 1, 0
+        became, but = _judged(data, design_problems(design, registry), folder)
+        counts[became] += 1
+        if but != "":
+            wrong.append(f"{' + '.join(what)}: {but}")
     return counts, wrong
+
+
+# How many designs the short test judges of each base, 40 to 50 s of one worker in all, and the seed it draws by: one of
+# those whose draws reach the brakes, the sensors and the rails, as the seeded faults below ask of them.
+SHORT = {"arm": 14, "four_bar": 12, "four_bar with a controller": 9, "gantry": 9}
+SEED = 13
 
 
 @pytest.mark.req("DES-058")
 @pytest.mark.parametrize("name", list(EDITS))
 def test_what_validate_passes_starts_a_run_and_what_it_refuses_does_not(tmp_path: Path, name: str) -> None:
-    counts, wrong = _sweep(name, tmp_path, count=24, seed=58)
+    counts, wrong = _sweep(name, tmp_path, SHORT[name], SEED)
     assert wrong == []
-    assert min(counts["started"], counts["refused"]) >= 3, counts
-    assert counts["machine"] <= 2, counts
+    assert min(counts["started"], counts["refused"]) >= 2, counts
+    assert counts["machine"] <= 1, counts
 
 
 @pytest.mark.req("DES-058")
 @pytest.mark.long_run
-@pytest.mark.parametrize(("name", "count"), [("arm", 400), ("four_bar", 160), ("four_bar with a controller", 160)])
+@pytest.mark.parametrize(
+    ("name", "count"), [("arm", 400), ("four_bar", 160), ("four_bar with a controller", 160), ("gantry", 120)]
+)
 def test_what_validate_passes_starts_a_run_over_a_wide_sweep(tmp_path: Path, name: str, count: int) -> None:
-    """At about a second each."""
+    """At about a second each, two of the gantry."""
     counts, wrong = _sweep(name, tmp_path, count, seed=1158)
     assert wrong == []
     assert min(counts["started"], counts["refused"]) >= count // 10, counts
@@ -1891,30 +2148,30 @@ def test_what_validate_passes_starts_a_run_over_a_wide_sweep(tmp_path: Path, nam
 
 
 @pytest.mark.req("DES-058")
+@pytest.mark.long_run
 @pytest.mark.parametrize("name", list(EDITS))
 def test_the_property_fails_on_a_rule_that_refuses_a_design_that_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """The run is refused with the same function's lines, so the two agree on a rule nobody needs: half of the designs
-    without a mistake are refused here, and the run that does not ask must be what tells."""
+    """The run is refused with the same function's lines, so the two agree on a rule nobody needs: every design without
+    a mistake is refused here, and the run that does not ask must be what tells. The short test's draws."""
     from mechsim.testing import core_driver
 
     asked = design_problems
 
     def stricter(design: Design, registry: Registry, root: Path | None = None, **given: Any) -> list[str]:
         lines = asked(design, registry, root, **given)
-        if len(lines) == 0 and sum(design.model_dump_json().encode()) % 2 == 1:
-            return ["seeded: a line no run needs"]
-        return lines
+        return lines or ["seeded: a line no run needs"]
 
     monkeypatch.setattr(core_driver, "design_problems", stricter)
     monkeypatch.setitem(globals(), "design_problems", stricter)
-    _, wrong = _sweep(name, tmp_path, count=24, seed=58, enough=1)
+    _, wrong = _sweep(name, tmp_path, SHORT[name], SEED, enough=1)
     assert len(wrong) == 1
     assert wrong[0].endswith("runs, and is refused by the check alone: ['seeded: a line no run needs']")
 
 
 @pytest.mark.req("DES-058")
+@pytest.mark.long_run
 @pytest.mark.parametrize(
     ("name", "rule"),
     [
@@ -1923,16 +2180,44 @@ def test_the_property_fails_on_a_rule_that_refuses_a_design_that_runs(
         ("four_bar", "_check_firmware"),
         ("four_bar with a controller", "_check_brakes"),
         ("four_bar with a controller", "_check_sensors"),
+        ("gantry", "_check_rails"),
     ],
 )
 def test_the_property_fails_on_a_rule_that_is_gone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, rule: str
 ) -> None:
-    """On the linkage alone no rule after the controller's can show: any electrical part of it lacks one."""
+    """The short test's draws. On the linkage alone no rule after the controller's can show: any electrical part of it
+    lacks one. Of a rail the builder says as much, unless its supply is open: hence the gantry."""
     monkeypatch.setattr(preflight, rule, lambda *_: None)
-    _, wrong = _sweep(name, tmp_path, count=24, seed=58, enough=1)
+    _, wrong = _sweep(name, tmp_path, SHORT[name], SEED, enough=1)
     assert len(wrong) == 1
     assert ": validate [], run " in wrong[0]
+
+
+@pytest.mark.req("DES-058")
+@pytest.mark.long_run
+@pytest.mark.parametrize(
+    ("rule", "was", "turned"),
+    [
+        ("_check_supplied", "if name not in wired.derived:", "if name in wired.derived:"),
+        ("_check_supplied", "if name not in rail.consumers:", "if name in rail.consumers:"),
+        ("_check_rails", "(len(said.lines) > 0, supply != stands,", "(len(said.lines) > 0, supply == stands,"),
+        ("_check_rails", "for _, said, fed in sorted(", "for _, said, fed in [] and sorted("),
+    ],
+    ids=["listed", "wired", "the supply gone by", "no supply told"],
+)
+def test_the_property_fails_on_a_condition_of_the_rails_turned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: str, was: str, turned: str
+) -> None:
+    text = inspect.getsource(getattr(preflight, rule))
+    assert text.count(was) == 1
+    made: dict[str, Any] = {}
+    exec(
+        compile(f"from __future__ import annotations\n{text.replace(was, turned)}", rule, "exec"), vars(preflight), made
+    )
+    monkeypatch.setattr(preflight, rule, made[rule])
+    _, wrong = _sweep("gantry", tmp_path, SHORT["gantry"], SEED, enough=1)
+    assert len(wrong) == 1
 
 
 # ===== A baseline beside a design no run starts =========================

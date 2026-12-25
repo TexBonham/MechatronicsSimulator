@@ -625,7 +625,7 @@ def test_what_a_run_refuses_of_a_design_is_told_in_its_entry_and_not_again_in_it
         ),
         (second, "case", [f"{second}: design 'else': {lines[0]}"]),
     ]
-    assert told_once(entries)[1:] == [
+    assert told_once(entries, [design.parent])[1:] == [
         [f"{case}: {says}", f"{case}: design '{name}': another", f"{case}: end: x"],
         [f"{second}: design 'else': {lines[0]}"],
     ]

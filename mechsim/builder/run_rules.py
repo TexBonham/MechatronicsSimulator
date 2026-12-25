@@ -3,7 +3,17 @@
 `mechsim/builder/preflight.py` asks these of a design file and says what to add; `mechsim/testing/core_wiring.py` asks
 them of a build, for a caller that wires one by hand: a run has been refused by the first before it comes to the second.
 What a component's part must give is `not_given` of the library's registry, which asks it of a part when its catalog
-loads, and what a limit switch must be told is `BUILT_INS`' `required`. Nothing here needs the compiled core."""
+loads, and what a limit switch must be told is `BUILT_INS`' `required`. Nothing here needs the compiled core.
+
+Five refusals of `core_wiring.py` on the design alone are stated there alone:
+- `driven_per_shaft_radian`, a transmission without a driven ratio: the neutral model takes the three forms alone, so no
+  design comes to it.
+- `component_parameters`, an amplifier without a chip: the check asks the design for its `firmware`, the wiring asks
+  the build for its chip, two absences of two things.
+- `serial_device_data`, a part on a bus without a `serial_device`: the design's schema refuses it when the file loads.
+- `_rail_voltage`, a controller's rail without a supply: only an open value or a missing `power` leaves one; `prepare`
+  refuses the first, the check the second.
+- `signal_layer`, a rail whose supply is not set: an open value again, which `prepare` refuses."""
 
 from __future__ import annotations
 
@@ -34,6 +44,11 @@ def whole_hertz(rate: float | Fraction) -> bool:
     if isinstance(rate, float):
         rate = rate_fraction(rate)
     return rate.denominator == 1
+
+
+def broken_rate(field: str, rate: float) -> str:
+    """The line for a rate that is no `whole_hertz`, by the field it stands in."""
+    return f"{field}: {rate!r} Hz is not a whole number of hertz: give one, such as '1 kHz'"
 
 
 def modelled(built_in: str) -> bool:

@@ -10,7 +10,7 @@ since the core may not be built; `tests/unit/test_preflight.py` compares it with
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -22,6 +22,7 @@ from mechsim.builder.result import BuildError
 from mechsim.builder.run_rules import (
     FRAME_BITS,
     brake_fault,
+    broken_rate,
     carried_selections,
     carried_words,
     has_curve,
@@ -246,19 +247,37 @@ def design_problems(
     member that cannot be solved is found by the run alone (BLD-019). `failures` are the builder's when the caller has
     built the design itself."""
     found = _Found()
-    view = _View(design, registry)
-    _check_firmware(view, found, root or ROOT, builds)
-    _check_models(view, found)
-    _check_rails(view, found)
-    _check_transmissions(view, found)
-    _check_motors(view, found)
-    _check_brakes(view, found)
-    _check_sensors(view, found)
-    _check_links(view, found)
-    _check_signals(view, found)
-    _check_inputs(view, found)
-    _check_builder(view, found, failures)
+    try:
+        view = _View(design, registry)
+    except Exception as error:
+        return [failed_check(error)]
+    rules: tuple[Callable[[], None], ...] = (
+        lambda: _check_firmware(view, found, root or ROOT, builds),
+        lambda: _check_models(view, found),
+        lambda: _check_rails(view, found),
+        lambda: _check_transmissions(view, found),
+        lambda: _check_motors(view, found),
+        lambda: _check_brakes(view, found),
+        lambda: _check_sensors(view, found),
+        lambda: _check_links(view, found),
+        lambda: _check_signals(view, found),
+        lambda: _check_inputs(view, found),
+        lambda: _check_builder(view, found, failures),
+    )
+    for rule in rules:
+        try:
+            rule()
+        except Exception as error:
+            found.lines.append(failed_check(error))
     return found.lines
+
+
+CHECK_FAILED = "the check of the design failed: "
+
+
+def failed_check(error: Exception) -> str:
+    """An error of the check itself, as a line beside those of the rules that did not fail (invariant 7)."""
+    return f"{CHECK_FAILED}{type(error).__name__}: {error}"
 
 
 # ===== Firmware =========================================================
@@ -283,7 +302,7 @@ def _check_firmware(view: _View, found: _Found, root: Path, builds: bool) -> Non
         return
     rate = firmware.tick_rate
     if isinstance(rate, float) and not whole_hertz(rate):
-        found.add(f"firmware.tick_rate: {rate!r} Hz is not a whole number of hertz: give one, such as '1 kHz'")
+        found.add(broken_rate("firmware.tick_rate", rate))
     if len(firmware.state_codes) == 0:
         found.add(
             "firmware.state_codes: missing, and a run names the state the firmware reports at power on: add "
@@ -445,6 +464,11 @@ def _check_rails(view: _View, found: _Found) -> None:
     reached: set[str] = set()
     for index, rail in enumerate(design.power.rails):
         supplies, stands = _supplies(view, rail)
+        if len(supplies) == 0:
+            found.add(
+                f"rail '{rail.name}': its 'supply' is left open, and the design has no power component to give it: add "
+                "one to 'components', such as of type 'power_supply', and wire its power pin to what the rail feeds"
+            )
         tried: list[tuple[tuple[bool, bool, int], _Found, tuple[str, ...]]] = []
         for supply in supplies:
             said = _Found()

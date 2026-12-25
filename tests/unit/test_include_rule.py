@@ -248,8 +248,8 @@ def test_the_two_statements_of_the_rule_say_the_same_of_every_file(
     ("line", "said"),
     [
         ('char a[] = "' + "\\a" * (DEEPEST + 1) + '";', f"a literal with more than {DEEPEST} escapes on one line"),
-        ("/*" + "* " * DEEPEST + "*/", f"a comment with more than {DEEPEST} '*' on one line"),
-        ("/*" + "* " * (DEEPEST + 1), f"a comment with more than {DEEPEST} '*' on one line"),
+        ("/*" + "* " * DEEPEST + "*/", f"a comment with more than {DEEPEST} runs of '*' on one line"),
+        ("/*" + "* " * (DEEPEST + 1), f"a comment with more than {DEEPEST} runs of '*' on one line"),
     ],
     ids=["escapes", "stars", "stars, the comment left open"],
 )

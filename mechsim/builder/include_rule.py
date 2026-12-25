@@ -29,8 +29,9 @@ FREESTANDING = (
     "stdnoreturn.h",
 )
 ALLOWED = f"application code includes '{BOARD_HEADER}', {', '.join(FREESTANDING)} and files of its own folder (FW-006)"
-# Escapes in one literal, or runs of `*` in one comment, on one line. The script reads this many on a stack of 8 MB and
-# dies between 20,000 and 30,000. The line's length alone is no bound: a table of numbers is read at any.
+# Escapes in one literal, or runs of `*` in one comment, on one line, for a stack of 8 MB, the usual one: there the
+# script reads this many and dies between 20,000 and 30,000. On a stack of 1 MB it dies at 15,000, which this rule
+# passes. The line's length alone is no bound: a table of numbers is read at any.
 DEEPEST = 20_000
 # What a reader takes for source; the rule reads every file.
 SOURCES = (".c", ".h")
@@ -152,7 +153,7 @@ def _refused(data: bytes, folder: Path, root: str, board: str) -> Iterator[tuple
             elif part.startswith("/*"):
                 directive += " "
                 if part.count("*") > DEEPEST and len(re.findall(r"\*+", part)) > DEEPEST:
-                    yield f":{number}", f"a comment with more than {DEEPEST} '*' on one line", BREAK
+                    yield f":{number}", f"a comment with more than {DEEPEST} runs of '*' on one line", BREAK
                 in_comment = not part.endswith("*/") or len(part) < 4
             else:
                 directive += part
