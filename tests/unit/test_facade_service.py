@@ -201,7 +201,7 @@ def test_the_cases_of_a_folder_have_each_design_checked_and_built_once(
     said = ["arm: a line"]
     found = facade.validate(folder).files
     assert [file.errors for file in found] == [[f"{file.path}: design 'gantry': arm: a line"] for file in found]
-    assert (len(checked), len(built)) == (4, 2)
+    assert (len(checked), len(built)) == (5, 2), "the design as its file has it once more, to tell whose the line is"
 
 
 @pytest.mark.req("FAC-010")
