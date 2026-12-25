@@ -22,8 +22,11 @@ ROOT = default_root()
 CPP_CONSTANTS = ROOT / "core" / "engine" / "tests" / "spec_tolerances.hpp"
 ENGINE_DEFAULTS = ROOT / "core" / "engine" / "include" / "mechsim" / "engine" / "multibody_model.hpp"
 
-# "1e-9", "2 %" or "2 percent". A signed number is a stated error of the model, not a tolerance.
-_NUMBER = re.compile(r"(?<![\d.+\-^])(?:(\d+(?:\.\d+)?)\s*(?:%|percent)|(\d+(?:\.\d+)?e-\d+))")
+# "1e-9", "2 %", "2 percent" or, for a round-off, "64 units of 2^-53". A signed number is a stated error of the model,
+# not a tolerance.
+_NUMBER = re.compile(
+    r"(?<![\d.+\-^])(?:(\d+(?:\.\d+)?)\s*(?:%|percent)|(\d+(?:\.\d+)?e-\d+|\d+(?:\.\d+)?(?= units of 2\^-\d+)))"
+)
 
 
 def stated(cell: str) -> set[float]:
@@ -70,6 +73,7 @@ def test_a_named_tolerance_is_the_specs(row: str, values: set[float]) -> None:
         ("set (owner 2026-12-23): 1e-9 relative", {1e-9}),
         ("within 1 % of m*g/K_n, no motion above 1e-6 m after 1 s, slide within 2.5 percent", {0.01, 1e-6, 0.025}),
         ("2 percent from N = 8; tip -1 / (4 N^2), first mode +2.49 percent", {0.02}),
+        ("to 4 units of 2^-52 of 1 m times k, or 2 units off", {4.0}),
         ("n/a", set()),
     ],
 )

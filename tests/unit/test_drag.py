@@ -23,6 +23,7 @@ from mechsim.physics.neutral import PhysicsModel
 from mechsim.testing.core_driver import CoreDriver, core_builder
 from mechsim.testing.runner import Services, run_case
 from mechsim.testing.schema import Payload as CasePayload
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_builder_support import PENDULUM, filled_gantry, gantry_data
 
 NU = 1.5e-5
@@ -459,6 +460,8 @@ def test_tst_049_the_case_payload_drag_line_and_its_opt_out(tmp_path: Path) -> N
     dragged = _payload_run(tmp_path / "with", "")
     assert expected in dragged.notes
     assert any(line.startswith("air drag on body 'payload'") for line in dragged.approximations)
+    for line in dragged.approximations:
+        assert_plain(line)
     plain = _payload_run(tmp_path / "without", "\n    drag: none")
     assert not any(line.startswith("payload 'payload': box drag") for line in plain.notes)
     assert not any(line.startswith("air drag on body 'payload'") for line in plain.approximations)

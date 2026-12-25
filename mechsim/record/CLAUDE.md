@@ -11,7 +11,7 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 | `stream.py` | `Recorder(base_rate, columns=None, bodies=())` (`bodies` names the body series' columns, count checked at the first row): `write_row`, `write_block(RowBlock)` (bulk intake: the same series, checks and messages as `write_row` per row; a failing block stores nothing; refused while a subscriber is registered, subscribers take rows through `write_row` only, REC-019), `subscribe(cb) -> int`, `unsubscribe`, `recording()`, `flush(path, identity, end)`; `RowLayout` (counts and names fixed by the first row), `RowBlock(layout, columns, coupling_kinds, states, state_index, events, drive_error)` |
 | `archive.py` | `RunIdentity` (controller_mode native, emulated, none; physics_adapter mujoco (archives of the retired bridge still read), native), `RunEnd`, `RunFault`, `write_archive(path, identity, end, recording, extra, columns)` (`extra` -> root attrs `meta_<key>`, read back as `RunArchive.extra`), `RunArchive(path)` reader, `coupling()`, `records()` replay, `repository_commit`, `tool_version`; `design_files_hash(files)` (SCO-011; `RunIdentity.design_files_hash` is that of its own `design_folder`, stored nowhere), `archived_design_files(path)` (the files alone; None for no archive or a damaged one, never an error), `stays_in_a_folder(name)` (the rule of an entry's path, a colon and a backslash refused) |
 | `export.py` | `export_csv`, `export_json`, `export_mat(archive, path, names)`; index-column series exported with per-column names and units (`series[name] [unit]`, JSON `names`/`units`, MAT `series_columns`/`series_column_units`) |
-| `reader.py` | Engine-free read side (ruling 17; nothing from `mechsim._core`): `Kinematics`/`JointKinematics` (`of(model)`, `to_json`, `from_json`), `RecordingView` (+ `validity`, `first_springs`; the `RecordView` scoring and replay read: `pose:`, `joint:`, `actuator:`, `signal:` refs, events by the label table), `RecordArchiveReader.open(path) -> (RunMetadata, RecordingView)` (metadata `members`, `material_overrides`, `variation`, `integrity` from the extras), `DriverError`; re-exported by `testing/core_driver.py` |
+| `reader.py` | Engine-free read side (ruling 17; nothing from `mechsim._core`): `Kinematics`/`JointKinematics` (`of(model)`, `to_json`, `from_json`), `RecordingView` (+ `validity`, `first_springs`; the `RecordView` scoring and replay read: `pose:`, `joint:`, `actuator:`, `signal:` refs, events by the label table), `RecordArchiveReader.open(path) -> (RunMetadata, RecordingView)` (metadata `members`, `material_overrides`, `variation`, `integrity` from the extras; approximation lines from `approximations`, with their plain texts from `approximations_plain` where the archive has it, `mechsim.run_lines.with_plain`), `DriverError`; re-exported by `testing/core_driver.py` |
 | `cpu.py` | `cpu_math_features() -> tuple \| None` (of `FEATURES` avx2, fma, fma4: what the C library's math functions use, glibc's active bits or the UCRT's switch; None off x86-64 or unreadable), `at_level(features)` (both avx2 and fma), `level_line(features, machine)` (the report note below it) (REC-029); never numpy's flags, which follow its own variable |
 | `validity.py` | `CarriedValidity(member, flagged, since, ratio, work)` (`reason()`, `covers(t)`: flagged and t > since), `flagged(records)`, `validity_json`/`validity_from_json`, `VALIDITY_KEY` = `carried_validity`, `NOT_VALID_KIND` = `integrity_not_valid`, `NOT_VALID_FLAG` = `not_valid` (rulings 69, 72) |
 | `compare.py` | `archives_identical(a, b) -> Report(identical, content_identical, first_difference)` |
@@ -70,8 +70,8 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 | Repository and tool identity | archive.py | 232 |
 | HDF5 helpers | archive.py | 254 |
 | Writer | archive.py | 308 |
-| Value conversions | archive.py | 383 |
-| Reader | archive.py | 411 |
-| Kinematics | reader.py | 44 |
-| Record view | reader.py | 184 |
-| Archive reader | reader.py | 353 |
+| Value conversions | archive.py | 384 |
+| Reader | archive.py | 412 |
+| Kinematics | reader.py | 45 |
+| Record view | reader.py | 185 |
+| Archive reader | reader.py | 354 |

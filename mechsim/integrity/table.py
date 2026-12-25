@@ -189,8 +189,10 @@ def _rigid(result: CheckResult, subject: str) -> bool:
 
 
 def _ropes(inputs: RunInputs) -> tuple[RopeIntegrity, ...]:
-    """Per rope: peak of the largest segment tension; `snap` above the breaking tension (none set: never, ruling 19);
-    `design_load` above the design-load weight rated_load (1 + allowance) |g| when the design states the rule."""
+    """Per rope: peak of the largest recorded segment tension; `snap` above the breaking tension (none set: never,
+    ruling 19). The recorded tension is the law's at the step's end, not the force a step applied, which is what lets a
+    rope go (ENG-047): a rope can carry the flag and never have snapped, the run's events say which. `design_load` above
+    the design-load weight rated_load (1 + allowance) |g| when the design states the rule."""
     out: list[RopeIntegrity] = []
     for rope in inputs.ropes:
         value, time = peak(rope.tension, inputs.times)

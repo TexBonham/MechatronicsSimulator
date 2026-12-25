@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from mechsim.physics.native.translate import translate
 from mechsim.physics.neutral import PhysicsModel
+from mechsim.run_lines import Approximation
 
 
 @dataclass(frozen=True)
@@ -16,7 +17,7 @@ class NativeArtifacts:
 
     model_json: str
     version: str
-    report: tuple[str, ...]
+    report: tuple[Approximation, ...]
 
 
 def prepare_model(

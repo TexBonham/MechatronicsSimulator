@@ -60,10 +60,12 @@ from mechsim.physics.native.translate import (
     contact_activation_lines,
     driven_mode_lines,
     efficiency_damping_lines,
+    held_tensions,
     member_node_names,
+    rope_lines,
     static_start_lines,
-    steps_before,
     tier_lines,
+    transmission_kind,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
@@ -89,7 +91,6 @@ from mechsim.record.layout import (
     JOINT_POSITIONS,
     MEMBER_SERIES,
     NAMED_GROUPS,
-    ROPE_MAX_TENSION,
     ROPE_SERIES,
     Columns,
 )
@@ -118,6 +119,7 @@ from mechsim.record.tick import (
 )
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
+from mechsim.run_lines import PLAIN_KEY, Approximation, Plain, number_text, plain_json
 from mechsim.testing import core_wiring
 from mechsim.testing.core_wiring import (
     WIRED_FAULTS,
@@ -131,7 +133,9 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
+    stepper_renewal_lines,
     tier_approximations,
+    undamped_motors,
     work_directory,
 )
 from mechsim.testing.driver import (
@@ -149,6 +153,7 @@ from mechsim.testing.driver import (
     ScheduledFault,
     members_json,
 )
+from mechsim.testing.foreign_lines import own_lines
 from mechsim.testing.runner import Services, rate_refusal
 from mechsim.testing.schema import (
     CASE_PAYLOAD_BODY,
@@ -459,24 +464,6 @@ def _taken(block: RowBlock, decoded: Sequence[RowEvent]) -> int:
     return _taken_count(block.columns["time/tick"], decoded)
 
 
-def _hold_rope_peaks(held: list[float], block: RowBlock, held_steps: int) -> None:
-    """The largest rope tension of the rows stamped within the first `held_steps` steps (rows end their step,
-    KER-009), as the per-row `max(held, tension)` gives it: a value replaces the peak only when larger, NaN never."""
-    ticks = block.columns["time/tick"]
-    maxima = block.columns[ROPE_MAX_TENSION]
-    rows = np.flatnonzero(ticks - 1 < held_steps)
-    if rows.size == 0:
-        return
-    for index in range(min(len(held), maxima.shape[1])):
-        values = maxima[rows, index]
-        values = values[~np.isnan(values)]
-        if values.size == 0:
-            continue
-        peak = float(values.max())
-        if peak > held[index]:
-            held[index] = peak
-
-
 # ===== Driver ===========================================================
 
 
@@ -719,13 +706,17 @@ class CoreDriver:
             rho_inf=config.physics_rho_inf,
         )
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
-        self.approximations = (f"physics adapter: {NATIVE_ADAPTER}", *prepared_native.report)
+        # The native adapter is the only one, so that line says no more than the next, which names its step.
+        first = Approximation(f"physics adapter: {NATIVE_ADAPTER}", prepared_native.report[0].plain)
+        self.approximations = (first, *prepared_native.report)
         if self._build is not None:
             self.approximations = (
                 *self.approximations,
-                *unused_value_lines(self._build.design, self._registry(self._build)),
-                *component_mass_lines(self._build.design, self._registry(self._build)),
+                *own_lines(unused_value_lines(self._build.design, self._registry(self._build))),
+                *own_lines(component_mass_lines(self._build.design, self._registry(self._build))),
             )
+            renewed = stepper_renewal_lines(self._build, model, step, config.physics_substeps)
+            self.approximations = (*self.approximations, *renewed)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:
@@ -766,9 +757,11 @@ class CoreDriver:
         carried_record = adapter.carried_record()
         static_record = adapter.static_start_record()
         tier_record = adapter.tier_record()
+        rope_record = adapter.rope_record()
         if not scheme.tier:
             contact_record = adapter.contact_activation_record()
-            self.approximations = (*self.approximations, *contact_activation_lines(model, contact_record.values()))
+            light = contact_activation_lines(model, contact_record.values(), config.physics_substeps)
+            self.approximations = (*self.approximations, *light)
         physics = core.PhysicsParty(adapter, party)
         self._schedule_physics(physics, model)
         kernel.register_party(physics)
@@ -784,7 +777,7 @@ class CoreDriver:
             start = self._evaluate_from()
             if start > 0.0:
                 settings.evaluate_from = core.SimTime(math.ceil(Fraction(repr(start)) * config.base_rate))
-                self.approximations = (*self.approximations, window_note(start))
+                self.approximations = (*self.approximations, *own_lines([window_note(start)]))
             self.integrity_trace = core.IntegrityTrace()
             watcher = core.IntegrityParty(tier1.limits, settings, self.integrity_trace)
             if carried_record is not None:
@@ -808,9 +801,16 @@ class CoreDriver:
         bodies = (*(body.name for body in model.bodies), *member_node_names(model))
         if decay_record is not None:
             decays = [(int(joint), float(decay)) for joint, decay in decay_record.values()]
-            self.approximations = (*self.approximations, *driven_mode_lines(model, decays, scheme))
+            undamped = undamped_motors(self._build)
+            modes = driven_mode_lines(model, decays, scheme, config.physics_substeps, undamped)
+            self.approximations = (*self.approximations, *modes)
         if tier_record is not None:
-            self.approximations = (*self.approximations, *tier_lines(tier_record.values()))
+            self.approximations = (*self.approximations, *tier_lines(tier_record.values(), config.physics_substeps))
+        if rope_record is not None:
+            self.approximations = (
+                *self.approximations,
+                *rope_lines(model, rope_record.values(), config.physics_substeps),
+            )
         if efficiency_record is not None:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
@@ -831,19 +831,19 @@ class CoreDriver:
         if self._runner is not None:
             decoded = [RowEvent(tick, "controller", kind, detail) for tick, kind, detail in self._runner.events]
             decoded.sort(key=lambda event: event.time)
-        held = [0.0] * len(model.ropes)
-        held_steps = steps_before(self._evaluate_from(), config.physics_rate, config.physics_substeps)
         digests = CouplingDigests()
         for raw in sink.drain_blocks():
             block = row_block(raw, decoded, not_valid, config.base_rate, digests)
             decoded = decoded[_taken(block, decoded) :]
-            _hold_rope_peaks(held, block, held_steps)
             recorder.write_block(block)
-        self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
+        if rope_record is not None:
+            held = held_tensions(rope_record.values())
+            self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, self._registry(self._build))
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
-            self.approximations = (*self.approximations, *lines)
+            kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
+            self.approximations = (*self.approximations, *own_lines(lines, kinds))
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
         self._view = RecordingView(
             recorder.recording(),
@@ -1320,6 +1320,7 @@ class RecordArchiver:
             "bindings": json.dumps([list(item) for item in metadata.bindings]),
             "kinematics": recording.kinematics.to_json(),
             "approximations": json.dumps(list(recording.approximations)),
+            PLAIN_KEY: plain_json(recording.approximations),
             "labels": json.dumps(recording.labels, sort_keys=True),
             "actuators": json.dumps(recording.actuators, sort_keys=True),
             "states": json.dumps(recording.states, sort_keys=True),
@@ -1347,22 +1348,31 @@ def _notes_entry(notes: tuple[str, ...]) -> dict[str, str]:
     return {"notes": json.dumps(list(notes))}
 
 
-def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) -> tuple[str, ...]:
-    """One line per rope whose largest recorded tension over the steps begun before the evaluation start exceeded its
-    breaking tension (INT-031, PHY-036, ruling 75): the engine held that snap back, so the rope did not snap then."""
-    lines: list[str] = []
+def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) -> tuple[Approximation, ...]:
+    """One line per rope that a step begun before the evaluation start pulled with more than its breaking tension
+    (INT-031, PHY-036, ruling 75): the engine held that snap back, so the rope did not snap then. `held` is the engine's
+    held tension per rope, the largest such force (`held_tensions`)."""
+    lines: list[Approximation] = []
     for rope, tension in zip(model.ropes, held, strict=True):
         if rope.breaking_tension is None or not tension > float(rope.breaking_tension):
             continue
-        lines.append(
-            f"rope '{rope.name}': before the evaluation start {start:.6g} s its tension reached {tension:.6g} N, above "
-            f"its breaking tension {float(rope.breaking_tension):.6g} N; the engine holds a snap back before the "
+        detail = (
+            f"rope '{rope.name}': before the evaluation start {start:.6g} s a step pulled it with {tension:.6g} N, "
+            f"above its breaking tension {float(rope.breaking_tension):.6g} N; the engine holds a snap back before the "
             "start, so the rope did not snap then (INT-031, PHY-036, ruling 75)"
         )
+        text = (
+            f"before {start:.6g} s, where nothing is judged, the pull reached {number_text(tension)} N, more than "
+            f"the {number_text(float(rope.breaking_tension))} N the rope bears, and the rope was kept whole. If that "
+            "pull is real, the rope is too weak."
+        )
+        lines.append(Approximation(detail, Plain(text, "Rope", ((str(rope.name), ""),))))
     return tuple(lines)
 
 
-def _rope_snap_gate(model: PhysicsModel, integrity: IntegrityConfig | None) -> tuple[PhysicsModel, tuple[str, ...]]:
+def _rope_snap_gate(
+    model: PhysicsModel, integrity: IntegrityConfig | None
+) -> tuple[PhysicsModel, tuple[Approximation, ...]]:
     """Rope snap is a tier 2 entry of `integrity.yaml` (INT-031, ruling 53): without it every rope's breaking tension
     is dropped from the run's model, with one report line per rope that stated one."""
     if integrity is not None and integrity.rope_snap():
@@ -1371,7 +1381,13 @@ def _rope_snap_gate(model: PhysicsModel, integrity: IntegrityConfig | None) -> t
     if len(stated) == 0:
         return model, ()
     ropes = tuple(rope.model_copy(update={"breaking_tension": None}) for rope in model.ropes)
-    lines = tuple(ROPE_SNAP_OFF.format(rope.name) for rope in stated)
+    text = (
+        "cannot break in this run, whatever the pull. To let a rope break at the breaking tension of the part, list "
+        "`check: rope_snap` with `tier: 2` in `integrity.yaml`."
+    )
+    lines = tuple(
+        Approximation(ROPE_SNAP_OFF.format(rope.name), Plain(text, "Rope", ((str(rope.name), ""),))) for rope in stated
+    )
     return model.model_copy(update={"ropes": ropes}), lines
 
 

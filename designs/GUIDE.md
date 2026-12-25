@@ -320,7 +320,7 @@ A `value` compares one `statistic` of a quantity with a limit: `final`, `minimum
 | `swing` | `swing:carriage.payload` | rad | The angle between straight down and the line from the first body to the second; `.x` its part along x |
 | `signal` | `signal:home_switch.out` | 1 | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
 | `rail` | `rail:motor_power.voltage` | V | A power rail; without `.voltage` 1 for on and 0 for off |
-| `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`: while the motor turns it reads up to about 0.6 with none lost |
+| `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`, `within` 0.25 of 0: steps lost the other way read below 0. While the motor turns it reads up to about 0.6 with none lost |
 | `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough torque |
 | `count` | `count:state.lifting` | none | How often so far: a `state`, a `fault` or an operator's `message` |
 | `fault` | `fault:overload` | none | 1 while the controller reports this fault of the design's `fault_codes` |
@@ -341,10 +341,25 @@ the names that do not exist and the wires that are missing: repair, and ask agai
 (CMake and your C compiler), simulates and prints the report: what the simulator approximated, then a line per criterion, measured value
 and limit. It ends with 0 for a pass, 1 for a fail, 2 when the case could not run. `lever/runs/L1-seed1.h5` holds every recorded series.
 
-**`unresolved at this step (x above 0.2)`** in the report, as in the lever's own: something in the machine, here the motor on its gear,
-swings faster than steps of 1 ms can follow, and its swings come out too small. Add `physics: {substeps: 5}` to the case and compare the
-two reports. On the lift the end height moved by 0.001 mm and the least torque margin from 1.405 to 1.399 N m, but the part's pull at
-the start from 7.8 to 8.8 N (9.0 N with 10). Trust what stays; for what moves keep the finer step.
+**An `approximation:` line** says what the simulator simplifies, what that does to the numbers of this run, and what to do. Most end with
+`Nothing to do`; read the others. Under `so in every run` stands what is no different in the next run. Every line in full, with its
+formulas, is in the archive, and `uv run mechsim replay ../lever/runs/L1-seed1.h5` prints those a sensor or an amplifier wrote on the way:
+
+```bash
+uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
+```
+
+**`substeps`** are how many steps the simulator takes within each of its time steps of 1 ms: a `physics: {substeps: 7}` in the case. The
+run takes up to that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and
+trust what stays. More is not better with a stepper motor on a gear or belt without `damping_ratio`: its pull is worked out once every 1
+ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at 28,
+as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
+that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
+times the `substeps`.
+
+**`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
+1 ms can follow, and its swings come out too small. On the lift with 5 `substeps` the end height moved by 0.001 mm and the least torque
+margin from 1.405 to 1.399 N m, but the part's pull at the start from 7.8 to 8.8 N (9.0 N with 10).
 
 When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed.
 
@@ -426,7 +441,7 @@ In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`. W
 | Motor: `rotor_inertia` | More of it takes more torque to speed up, none at a steady speed | A motor of the same size |
 | Belt: `stiffness` | Stretch is pull over stiffness, and the load rings on it | `100 N/mm` for a GT2 belt of 6 mm, less for a long one |
 | Belt: `efficiency` | A moving motor needs the torque divided by it to lift; one that holds does not | `"0.95"` |
-| Belt: `damping_ratio` | How soon the ringing ends, nothing else; left out it is 0 | `"0.02"` |
+| Belt, gear: `damping_ratio` | How soon the ringing ends, nothing else; left out it is 0, and only the time step ends it | `"0.02"` |
 | Motor: `rated_current`, `max_voltage`; belt: `max_tension`; `mass` | Nothing, and `validate` warns of an override of one but the mass, which the report names. The curve holds for the voltage and current it was measured at | Those of the curve; what you know |
 
 **A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
@@ -445,9 +460,10 @@ types:
       - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
       - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
       - {name: self_locking, kind: flag, default: false}
+      - {name: damping_ratio, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
     tiers:
       - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
-      - {name: compliant, parameters: [stiffness, backlash]}
+      - {name: compliant, parameters: [stiffness, backlash, damping_ratio]}
     mechanical:
       mass: {source: parameter, parameter: mass}
       mounts:
@@ -465,7 +481,7 @@ parts:
     tier: compliant
     description: Two stages, 20 to 1.
     source: example values; name your datasheet here
-    values: {mass: 0.2 kg, ratio: "20", efficiency: "0.8", stiffness: 1500 N*m/rad}
+    values: {mass: 0.2 kg, ratio: "20", efficiency: "0.8", stiffness: 1500 N*m/rad, damping_ratio: "0.02"}
 ```
 
 Nothing goes by a type's name, only by what its file says:

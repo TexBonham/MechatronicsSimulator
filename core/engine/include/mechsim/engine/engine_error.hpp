@@ -28,6 +28,12 @@ public:
     using EngineError::EngineError;
 };
 
+// A step that settled but whose answer the model cannot carry at this step length (rope.hpp, Energy from nothing).
+class UnresolvedStepError : public EngineError {
+public:
+    using EngineError::EngineError;
+};
+
 // Constraint drift past the threshold (ENG-024); carries the offending constraint's index.
 class DriftError : public EngineError {
 public:

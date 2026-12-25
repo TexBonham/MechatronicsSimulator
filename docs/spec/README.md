@@ -41,7 +41,9 @@ in one commit, with the reason:
 3. Run `uv run pytest tests/invariant/test_spec_tolerances.py`, which fails while the cell and the constant differ, then
    regenerate the traceability matrix.
 
-The two files hold the values the owner set on 2026-12-23, and BLD-017's, but for ENG-020's and PHY-024's: those, and every
+A round-off is stated as "N units of 2^-53" and its constant is N.
+
+The two files hold the values the owner set on 2026-12-23, and BLD-017's, ENG-034's and ENG-047's, but for ENG-020's and PHY-024's: those, and every
 other row's numbers, are written in the tests that cite the row's ID. Tests also hold tighter bounds derived from the model (a chain's own closed form, a
 step's dispersion): loosening a tolerance does not loosen those.
 

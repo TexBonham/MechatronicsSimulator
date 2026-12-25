@@ -26,8 +26,9 @@ criteria:
     check: value
     quantity: missed_steps:table_motor
     statistic: final
-    comparison: at_most
-    limit: "0.5"
+    comparison: within
+    target: "0"
+    limit: "0.25"
   - name: enough_torque
     check: value
     quantity: torque_margin:table_motor

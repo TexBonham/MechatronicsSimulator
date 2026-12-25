@@ -34,16 +34,22 @@ from mechsim.integrity.plugin import (
 )
 from mechsim.library.registry import Registry
 from mechsim.materials.database import MaterialSet
+from mechsim.run_lines import Approximation, Plain, number_text
 from mechsim.testing.schema import DESIGNS_ROOT
 
 FORMAT = "mechsim-integrity-limits-1"
 PARTY = "integrity"
 MODEL_REQUESTS = "integrity.model_requests"
 QUANTITIES = (("strength", "stress"), ("buckling", "buckling"), ("deflection", "deflection"), ("fastener", "fastener"))
-YIELD_RULE = (
+YIELD_RULE = Approximation(
     "integrity tier 2 yield: placeholder plasticity rule (ruling 35): at the member end with the larger bending moment "
     "the nearest node spring takes the permanent offset (peak |M_n| - M_y) / k, M_y = sigma_y I_z / c_y, k = E I / l, "
-    "M_n by statics over the half segment (its inertia neglected); planar bending about the member z axis"
+    "M_n by statics over the half segment (its inertia neglected); planar bending about the member z axis",
+    Plain(
+        "A flexible body loaded past what its material bears stays bent, by a simple rule for its most loaded end. If "
+        "one does, take it as the sign that it is too weak, not as the shape it would keep.",
+        always=True,
+    ),
 )
 NOT_EVALUATED = (
     "integrity tier 1: not evaluated on this adapter: its members are rigid (rulings 29 and 34; tier 1 runs on the "
@@ -56,6 +62,14 @@ BUCKLING_COLLAPSE_RULE = (
     "axial compression exceeds P_cr = pi^2 E I_min / (K L)^2, every node spring of the member goes from k to "
     "r k = {r:.6g} k for the rest of the run, once; r is the design's modelling choice (elastic post-buckling: a "
     "buckled column carries little more than P_cr), not a computed post-buckling stiffness"
+)
+BUCKLING_COLLAPSE_PLAIN = (
+    "A flexible body pressed past its buckling load keeps {share} of its stiffness from then on: the "
+    "`residual_stiffness_fraction` of `integrity.yaml`, not a computed value. Nothing to do."
+)
+FASTENER_BREAK_PLAIN = (
+    "so that the joint can break, a very stiff spring stands in for a rigid one: under {design} N that gives by "
+    "{sag}, and above {breaking} N the joint lets go. Nothing to do."
 )
 FASTENER_BREAK_LINE = (
     "integrity tier 2 fastener break (INT-030): fastening '{name}' built breakable: '{body}' welded to '{carrier}' in "
@@ -95,7 +109,7 @@ class Tier1Setup:
 
     limits: str
     publishes_requests: bool
-    approximations: tuple[str, ...]
+    approximations: tuple[Approximation, ...]
 
 
 # The event kind of a tier 1 crossing before the case's evaluation start (TST-044): recorded, never counted.
@@ -425,7 +439,7 @@ def break_lines(
     table: Mapping[str, Any],
     design_load: float | None,
     native: Mapping[str, Any],
-) -> tuple[str, ...]:
+) -> tuple[Approximation, ...]:
     """One approximation line per breakable fastening: the weld's gains as the native document's payload entry states
     them (`payloads[].weld`, written by the build: `mechsim.builder.breakable.weld_gains`), its compliance against
     the rigid joint it replaces and the static deflection it adds under the design load (the design's rated load times
@@ -433,7 +447,7 @@ def break_lines(
     fastenings = {str(fastening.name): fastening for fastening in model.fastenings}
     gravity = magnitude(model.gravity)
     entries = {int(entry["body"]): entry for entry in native.get("payloads", [])}
-    lines: list[str] = []
+    lines: list[Approximation] = []
     for record in table["fastenings"]:
         if record.get("breaking_load") is None:
             continue
@@ -451,23 +465,26 @@ def break_lines(
         design = mass * gravity
         if design_load is not None:
             design = design_load
-        lines.append(
-            FASTENER_BREAK_LINE.format(
-                name=record["name"],
-                body=fastening.body_b,
-                carrier=fastening.body_a,
-                joint=fastening.joint,
-                mass=mass,
-                frequency=frequency,
-                stiffness=stiffness,
-                sag=gravity / (w * w),
-                design=design,
-                design_sag=design / stiffness,
-                breaking=float(record["breaking_load"]),
-                breaking_sag=float(record["breaking_load"]) / stiffness,
-                wh=w * 1e-3,
-            )
+        breaking = float(record["breaking_load"])
+        detail = FASTENER_BREAK_LINE.format(
+            name=record["name"],
+            body=fastening.body_b,
+            carrier=fastening.body_a,
+            joint=fastening.joint,
+            mass=mass,
+            frequency=frequency,
+            stiffness=stiffness,
+            sag=gravity / (w * w),
+            design=design,
+            design_sag=design / stiffness,
+            breaking=breaking,
+            breaking_sag=breaking / stiffness,
+            wh=w * 1e-3,
         )
+        text = FASTENER_BREAK_PLAIN.format(
+            design=number_text(design), sag=f"{1e3 * design / stiffness:.2g} mm", breaking=number_text(breaking)
+        )
+        lines.append(Approximation(detail, Plain(text, "Fastening", ((str(record["name"]), ""),))))
     return tuple(lines)
 
 
@@ -525,12 +542,14 @@ class Tier1Service:
         for member in build.members:
             views[str(member.material)] = materials.integrity_view(str(member.material))
         table = limits_table(build, model, config, views, native, design_registry(design, self.registry))
-        approximations: tuple[str, ...] = ()
+        approximations: tuple[Approximation, ...] = ()
         if table["checks"]["yield_offset"]:
             approximations = (YIELD_RULE,)
         residual = config.buckling_collapse()
         if residual is not None:
-            approximations = (*approximations, BUCKLING_COLLAPSE_RULE.format(r=residual))
+            text = BUCKLING_COLLAPSE_PLAIN.format(share=f"{100.0 * residual:.3g} %")
+            line = Approximation(BUCKLING_COLLAPSE_RULE.format(r=residual), Plain(text, always=True))
+            approximations = (*approximations, line)
         approximations = (*approximations, *break_lines(model, config, table, design_load(design), native))
         return Tier1Setup(
             json.dumps(table, sort_keys=True),

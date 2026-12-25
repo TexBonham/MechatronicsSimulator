@@ -58,8 +58,8 @@ def test_an_exceedance_before_the_start_does_not_snap_and_gets_its_line(tmp_path
     assert kinds == []
     held = [line for line in lines if "before the evaluation start" in line]
     assert len(held) == 1
-    assert held[0].startswith("rope 'line': before the evaluation start 0.01 s its tension reached ")
-    reached = float(held[0].split("reached ")[1].split(" ")[0])
+    assert held[0].startswith("rope 'line': before the evaluation start 0.01 s a step pulled it with ")
+    reached = float(held[0].split("pulled it with ")[1].split(" ")[0])
     assert 5000.0 < reached <= 50000.0
 
 

@@ -92,6 +92,8 @@ void translate(std::exception_ptr pointer) {
         raise_engine("NonFiniteStateError", error);
     } catch (const engine::SolverNonConvergenceError& error) {
         raise_engine("SolverNonConvergenceError", error);
+    } catch (const engine::UnresolvedStepError& error) {
+        raise_engine("UnresolvedStepError", error);
     } catch (const engine::InvalidModelError& error) {
         raise_engine("InvalidModelError", error);
     } catch (const engine::InvalidConfigError& error) {
@@ -167,6 +169,8 @@ void bind_errors(py::module_& m) {
         m, "EngineError", runtime_error, "An own-engine failure; attributes time (s) and cause (ENG-024 to ENG-027).");
     new_exception(m, "NonFiniteStateError", engine_error, "Non-finite state or terms.");
     new_exception(m, "SolverNonConvergenceError", engine_error, "Constraint solver hit its iteration cap.");
+    new_exception(m, "UnresolvedStepError", engine_error,
+                  "A step the model cannot carry at this step length (ENG-047, a rope's energy from nothing).");
     new_exception(m, "DriftError", engine_error, "Constraint drift past threshold; attribute constraint_index.");
     new_exception(m, "InvalidModelError", engine_error, "Rejected multibody model.");
     new_exception(m, "InvalidConfigError", engine_error, "Rejected engine configuration.");

@@ -1,6 +1,7 @@
 """Invariant tier stubs for the physics adapter spec (PHY), strict xfail until converted."""
 
 import ast
+import json
 import math
 import re
 import struct
@@ -15,6 +16,7 @@ import pytest
 from mechsim import _core as core
 from mechsim.physics.native.prepare import prepare_model as prepare_native
 from mechsim.physics.neutral import PhysicsModel, from_yaml
+from mechsim.record.archive import RunArchive
 
 PENDULUM = (Path(__file__).resolve().parents[2] / "schemas/examples/physics_model.pendulum.yaml").read_text()
 ORIGIN = ("0 m", "0 m", "0 m")
@@ -255,7 +257,11 @@ def test_phy_026_a_run_loads_no_mujoco_module(tmp_path: Path) -> None:
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False, cwd=ROOT)
     assert result.returncode == 0, result.stderr
-    assert "physics adapter: native" in result.stdout
+    # The report prints the line's plain text; the archive has the adapter's name and the line itself (SCO-013).
+    (path,) = tmp_path.glob("*.h5")
+    with RunArchive(path) as archive:
+        assert archive.identity.physics_adapter == "native"
+        assert json.loads(archive.extra["approximations"])[0] == "physics adapter: native"
     assert "LOADED []" in result.stdout
     assert "ADAPTERS ['native', 'null'] False" in result.stdout
 

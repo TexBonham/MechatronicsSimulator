@@ -2,10 +2,10 @@
 parameters, from `integrity.yaml` beside the design file. Generates `schemas/integrity.json`; each registered
 check's entry is generated from its parameters model, so a new check adds its own schema entry (INT-001).
 
-`rope_snap` is a tier 2 entry with no post-run check: listed, the engine snaps a rope over its breaking tension during
-the run; absent, no rope snaps (INT-031, round 5 ruling 53). `buckling_collapse` (INT-029) and `fastener_break`
-(INT-030) are tier 2 entries of the same kind: listed, the tier 1 party requests the change during the run; absent,
-nothing changes. Halting on a tier 1 crossing is the test case's field, not
+`rope_snap` is a tier 2 entry with no post-run check: listed, the engine snaps a rope in the step that pulls it with
+more than its breaking tension; absent, no rope snaps (INT-031, round 5 ruling 53). `buckling_collapse` (INT-029) and
+`fastener_break` (INT-030) are tier 2 entries of the same kind: listed, the tier 1 party requests the change during the
+run; absent, nothing changes. Halting on a tier 1 crossing is the test case's field, not
 this file's (round 5 rulings 4, 50). `thermal` is the thermal check slot v1 accepts and does not evaluate (INT-036)."""
 
 from __future__ import annotations
@@ -73,8 +73,9 @@ def _entry_model(check: IntegrityCheck) -> type[StrictModel]:
 
 
 class RopeSnapEntry(StrictModel):
-    """Tier 2 rope snap (INT-031, round 5 ruling 53): a rope whose tension passes its breaking tension snaps and drops
-    its load. Absent: no rope snaps, whatever breaking tension the design states."""
+    """Tier 2 rope snap (INT-031, round 5 ruling 53): a rope that a step pulls with more than its breaking tension snaps
+    and drops its load. The rope table's `snap` flag reads the recorded tension instead (INT-022). Absent: no rope
+    snaps, whatever breaking tension the design states."""
 
     check: Literal["rope_snap"]
     tier: Literal[2] = Field(default=2, description="Fidelity tier (INT-003); rope snap is tier 2 only.")

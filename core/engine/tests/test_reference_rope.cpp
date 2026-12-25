@@ -12,6 +12,7 @@
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
 #include "rope_helpers.hpp"
+#include "rope_rigs.hpp"
 
 using mechsim::engine::MultibodyModel;
 using mechsim::engine::MultibodyProvider;
@@ -231,4 +232,43 @@ TEST_CASE("a hanging rope carries its weight below the top attachment", "[ENG-04
     std::printf("ENG-047 hanging rope: top tension %.15g N, closed form %.15g N\n", top, expected);
     REQUIRE(std::abs(top - expected) <= 1e-9 * expected);
     REQUIRE(provider.outputs().ropes[0].max_tension == top);
+}
+
+// Convergence through steps whose taut set comes back (rope.hpp, A set that comes back; proposed, brief M9-E3). A 1 kg
+// load hung 3 cm off its center on four segments, dropped 0.35 m: caught at 0.27 s, it spins on the taut rope, where a
+// set comes back in tens to hundreds of steps. Backward Euler is of first order, and what such a step leaves out (the
+// arcs, the transverse term) falls with h^2 a step, so with h over the run: against a run at h_r = 0.01 ms, itself in
+// error by its own h_r, the load's distance at 0.5 s falls from h to h / 2 at least by (h - h_r) / (h / 2 - h_r).
+TEST_CASE("a load caught off its center converges with the step where taut sets come back", "[ENG-047][reference]") {
+    const mechsim::engine::test::RopeRig rig = mechsim::engine::test::off_center_rig(4, 20.0, 0.03, 0.35);
+    const auto end = [&rig](double h, int& returned) {
+        MultibodyProvider provider(rig.model);
+        SemiImplicitEuler integrator(StepConfig{h});
+        State state = rig.start;
+        const int steps = static_cast<int>(std::lround(0.5 / h));
+        for (int n = 0; n < steps; ++n) {
+            static_cast<void>(provider.step(integrator, state));
+            returned += static_cast<int>(provider.outputs().rope_returns > 0);
+        }
+        return provider.body_states(state.q, state.v)[1].position;
+    };
+    const double fine = 1e-5;
+    int ignored = 0;
+    const Eigen::Vector3d reference = end(fine, ignored);
+    double last = 0.0;
+    double coarser = 0.0;
+    for (const double h : {2e-4, 1e-4, 5e-5}) {
+        int returned = 0;
+        const double error = (end(h, returned) - reference).norm();
+        std::printf("ENG-047 set came back, h %g s: %d steps, %.4e m off the run at %g s (%d steps)\n", h, returned,
+                    error, fine, ignored);
+        CHECK(returned > 0);
+        if (last > 0.0) {
+            const double first_order = (coarser - fine) / (h - fine);
+            std::printf("  falls %.2f times, first order %.2f\n", last / error, first_order);
+            CHECK(last / error >= first_order);
+        }
+        last = error;
+        coarser = h;
+    }
 }
