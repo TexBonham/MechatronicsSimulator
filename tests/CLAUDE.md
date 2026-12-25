@@ -44,6 +44,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
   the four entry points (a stated allow-list aside) with no function pointer, no `firmware/app/` source names an
   interrupt, and the native shim calls the tick once with no thread, signal or timer; each check has its caught
   forms.
+- A new approximation line needs a plain text (SCO-013): `unit/run_lines_support.py` `assert_plain(line)` holds its rules (two sentences, no requirement or ruling, no formula, 240 characters printed).
 - `@pytest.mark.cad`: needs the extra `mechsim[cad]` (STEP import); `unit/step_support.py` `require_cad()` skips naming
   the extra, or fails under `MECHSIM_REQUIRE_CAD=1` (CI job `python-cad`, INV-020); fixtures are OCP primitives
   written to STEP (`write_step`, `box`, `cylinder`, `torus`, `l_section`, `compound`, `face_only`, `transformed`,

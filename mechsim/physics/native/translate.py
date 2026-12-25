@@ -309,7 +309,15 @@ GONE = 0.01
 LARGEST_ADVISED = 100
 COMPARISON_FACTOR = 5
 FRICTION_CREEP = {"m": "0.1 mm", "rad": "0.006 degrees"}
-TRANSMISSION_KINDS = {"belt_pulley": "Belt", "lead_screw": "Screw", "gear_pair": "Gear"}
+
+
+def transmission_kind(transmission: Any) -> str:
+    """What a reader calls a transmission of this neutral form."""
+    if isinstance(transmission, BeltPulley):
+        return "Belt"
+    if isinstance(transmission, LeadScrew):
+        return "Screw"
+    return "Gear"
 
 
 def length_text(length: float) -> str:
@@ -1237,13 +1245,10 @@ def tier_lines(
         if loss > BIAS_LOSS_LIMIT:
             # The loss goes as the step cubed.
             needed = math.ceil(substeps * (loss / BIAS_LOSS_LIMIT) ** (1.0 / 3.0))
-            motion = "Swinging under its own weight"
+            motion = "The machine swings so fast under its own weight that this time step takes"
             if part != "gravity mode at the start pose":
-                motion = "Where a joint turns fastest"
-            text = (
-                f"{motion} the machine moves so fast for this time step that a full swing loses {share_text(loss)} to "
-                f"it. If that matters, {COMPARE}."
-            )
+                motion = "A joint turns so fast that this time step takes"
+            text = f"{motion} {share_text(loss)} off a swing of that pace. If that matters, {COMPARE}."
             detail = (
                 f"bias without a Jacobian on the second-order tier ({part}): omega_b = {float(omega):.6g} rad/s, "
                 f"x_b = {x:.3g}, loss per period pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3] x_b^3 = "
@@ -1312,7 +1317,7 @@ def efficiency_damping_lines(
         )
         plain = Plain(
             text,
-            TRANSMISSION_KINDS[model.transmissions[int(index)].type],
+            transmission_kind(model.transmissions[int(index)]),
             ((name, shown),),
             COMPARISON_FACTOR * substeps,
         )
@@ -1375,7 +1380,7 @@ def _transmission(
                 f"driven mass m = {mass:.6g} kg (its bodies and member chains), time constant 2 m / D = "
                 f"{2.0 * mass / damping:.6g} s"
             )
-    kind = TRANSMISSION_KINDS[transmission.type]
+    kind = transmission_kind(transmission)
     detail = (
         f"transmission '{transmission.name}': compliant, stiffness {stiffness:.6g} at the output, {loss}; "
         f"efficiency {float(transmission.efficiency):.6g} both directions; mode on {mode} "

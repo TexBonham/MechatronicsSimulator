@@ -43,8 +43,8 @@ Stepping is `core/physics/native/`. The only Python importer of `mechsim._core_e
 | Section | File | Line |
 |---|---|---|
 | Plain texts | translate.py | 302 |
-| Joints | translate.py | 391 |
-| Shapes and contacts | translate.py | 552 |
-| Members, ropes and transmissions | translate.py | 740 |
-| Loop closures | translate.py | 1437 |
-| Model | translate.py | 1537 |
+| Joints | translate.py | 399 |
+| Shapes and contacts | translate.py | 560 |
+| Members, ropes and transmissions | translate.py | 748 |
+| Loop closures | translate.py | 1442 |
+| Model | translate.py | 1542 |

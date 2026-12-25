@@ -320,7 +320,8 @@ def recorded(path: Path) -> dict[str, bytes | str]:
 
     with h5py.File(path, "r") as archive:
         archive.visititems(keep)
-        held.update({f"@{name}": repr(value) for name, value in archive.attrs.items() if name != "meta_approximations"})
+        lines = ("meta_approximations", "meta_approximations_plain")
+        held.update({f"@{name}": repr(value) for name, value in archive.attrs.items() if name not in lines})
     return held
 
 

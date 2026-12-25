@@ -54,7 +54,6 @@ from mechsim.library.registry import UART_LINK, Registry
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.native.prepare import prepare_model as prepare_native_model
 from mechsim.physics.native.translate import (
-    TRANSMISSION_KINDS,
     Scheme,
     carried_member_lines,
     carried_validity_lines,
@@ -65,6 +64,7 @@ from mechsim.physics.native.translate import (
     static_start_lines,
     steps_before,
     tier_lines,
+    transmission_kind,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
@@ -851,7 +851,7 @@ class CoreDriver:
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, self._registry(self._build))
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
-            kinds = {str(item.name): TRANSMISSION_KINDS[item.type] for item in model.transmissions}
+            kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
             self.approximations = (*self.approximations, *own_lines(lines, kinds))
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
         self._view = RecordingView(
