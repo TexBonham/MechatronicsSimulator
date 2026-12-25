@@ -526,28 +526,17 @@ SHIPPED_CASES = sorted([*ROOT.glob("test_cases/*/*.yaml"), *LIFT.glob("cases/*.y
 @pytest.mark.req("DES-061")
 @pytest.mark.parametrize("path", SHIPPED, ids=lambda path: path.parent.name)
 def test_a_shipped_design_has_no_line_but_those_it_is_known_for(path: Path) -> None:
-    """The arm's shoulder and the gantry's three motors are for 2.8 A on the driver of 2 A, and the parts that ask for 5
-    V are on the logic supply of 3.3 V."""
+    """The arm's shoulder and the gantry's three motors are for 2.8 A on the driver of 2 A, a placeholder. The encoders'
+    5 V are one too, and the amplifier's 5 V stand for the 2.6 V to 5.5 V of its data sheet: no line on 3.3 V."""
     design = load_design(path, default_registry())
     expected: list[str] = []
     for motor in {"arm": ("shoulder",), "gantry": ("x", "y", "lift")}.get(path.parent.name, ()):
         expected.append(
             f"motor '{motor}_motor': it is rated for 2.8 A ('rated_current') and its driver '{motor}_driver' gives 2 A "
-            "at most ('max_output_current'): a run gives it the torque of its whole 'torque_speed_curve', which holds "
-            "for the rated current, where a real one has about 71 percent of it at low speed: 'torque_margin' reads "
-            "too high, and steps it would lose may not show: take a driver for 2.8 A, or give the motor a part whose "
-            "curve was measured at 2 A"
-        )
-    sensors = {
-        "arm": ("encoder 'shoulder_encoder'", "encoder 'elbow_encoder'"),
-        "gantry": ("encoder 'x_encoder'", "encoder 'y_encoder'", "encoder 'lift_encoder'", "amplifier 'load_amp'"),
-    }
-    for sensor in sensors.get(path.parent.name, ()):
-        expected.append(
-            f"{sensor}: its pin 'vcc' gets 3.3 V from 'logic_psu', and its part asks for 5 V ('supply_voltage'): it "
-            "works in a run as if it had that, where a real one may not work: take a supply of 5 V and wire the pin to "
-            "it, and list the part under the 'consumers' of that supply's rail, or, if its data sheet allows 3.3 V, "
-            "set its 'supply_voltage' to that under 'overrides'"
+            "at most ('max_output_current', a placeholder): a run gives it the torque of its whole "
+            "'torque_speed_curve', which holds for the rated current, where a real one has about 71 percent of it at "
+            "low speed: 'torque_margin' reads too high, and steps it would lose may not show: take a driver for 2.8 A, "
+            "or give the motor a part whose curve was measured at 2 A"
         )
     if path.parent.name == "gantry":
         # Known, for the gantry team's CAD to settle: each axis's far switch stands at the very end of its travel.

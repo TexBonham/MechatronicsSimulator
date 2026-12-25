@@ -72,8 +72,8 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 
 | Section | File | Line |
 |---|---|---|
-| Diff | baseline.py | 148 |
-| Files and schema | baseline.py | 308 |
+| Diff | baseline.py | 154 |
+| Files and schema | baseline.py | 315 |
 | Rows | core_driver.py | 178 |
 | Driver | core_driver.py | 467 |
 | Archives | core_driver.py | 1224 |

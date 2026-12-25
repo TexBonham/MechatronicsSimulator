@@ -91,7 +91,7 @@ def test_the_line_says_the_weight_the_joint_carries(tmp_path: Path, supports: li
         force = np.linalg.norm(archive["physics/joints/reaction_force"][-1, 0])
     print(f"weight stated {whole!r} kg, reaction at rest over g {force / G!r} kg")
     assert whole == pytest.approx(force / G, rel=6e-6)
-    printed = f"Flexible body 'bar' ({_four(whole)} kg: {_four(section)} and {_four(own)}): in brackets the weight, "
+    printed = f"Flexible body 'bar' ({_four(whole)} kg: {_four(section)} and {_four(own)}): in brackets the weight: "
     assert f"  approximation: {printed}" in result.report_text
 
 

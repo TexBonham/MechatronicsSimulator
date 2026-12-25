@@ -53,8 +53,8 @@ def _damping(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
 def _member_mass(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     whole, section, own = [number_text(float(found[name])) for name in ("whole", "section", "own")]
     return Plain(
-        "in brackets the weight, the `section`'s part and that of `mass_properties` or shapes. Count the section "
-        "once: state there only what it leaves out.",
+        "in brackets the weight: `section` plus `mass_properties`, or plus the shapes without them. State in "
+        "`mass_properties` only what the section leaves out.",
         "Flexible body",
         ((found["name"], f"{whole} kg: {section} and {own}"),),
     )

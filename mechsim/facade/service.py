@@ -1161,19 +1161,24 @@ class Facade:
             raise FacadeError("not_found", f"{design}: not a <designs>/<name>/design.yaml file", "FAC-010", "design")
         return design.resolve().parent.parent
 
-    def _runner(self, design: Path | None) -> Services:
-        """The run's services, with the designs root of `design` when one is given."""
+    def _runner(self, design: Path | None, cases: Sequence[Path]) -> Services:
+        """The run's services, with the designs root of `design` when one is given. A run opens the design its case
+        names, so each of `cases` must then name this one: another machine is never run in its place (FAC-010)."""
         runner = self._services.runner
         if runner is None:
             raise FacadeError("not_found", "no simulation driver is wired into this build", "FAC-009")
         if design is None:
             return runner
-        return replace(runner, designs_root=self._designs_root(design))
+        root = self._designs_root(design)
+        others = [line for line in (other_design(case, design) for case in cases) if line is not None]
+        if len(others) > 0:
+            raise FacadeError("validation_failed", "\n".join(others), "FAC-010", "case")
+        return replace(runner, designs_root=root)
 
     def run_id_of(self, case: Path, design: Path | None = None, sets: Mapping[str, str] | None = None) -> str:
         """The run id a nominal run of the case gets, for subscribing before it starts: `<case id>-seed<seed>`, with
         `-<adapter>` on any adapter but the default, the case's own or `physics.adapter` in `sets` (TST-040)."""
-        runner = self._runner(design)
+        runner = self._runner(design, [case])
         try:
             loaded = load_test_case(case, runner.designs_root, runner.registry)
         except CaseError as error:
@@ -1222,7 +1227,7 @@ class Facade:
         """One run through the runner, scored and archived under `out_dir` (the facade's runs folder by default).
         A run error is the summary's `error`, never an exception (FAC-014). With a listener and live wiring, rows
         stream as progress and decimated batches while the run goes (FAC-006, FAC-007)."""
-        runner = _for_run(self._runner(design), [case])
+        runner = _for_run(self._runner(design, [case]), [case])
         self._check_identity(case, runner.designs_root, seed, mode, runner.registry)
         live = self._services.live
         if listener is not None and live is not None:
@@ -1260,7 +1265,8 @@ class Facade:
             raise FacadeError("not_found", message, "SCO-012", "report")
         target = out_dir or self.runs_dir
         _check_runs_folder(target)
-        runner = _for_run(self._runner(design), _suite_case_files(suite))
+        cases = _suite_case_files(suite)
+        runner = _for_run(self._runner(design, cases), cases)
         unbuilt: list[str] = []
         if baseline_path is not None:
             builder = _NotedBuilder(runner.builder)

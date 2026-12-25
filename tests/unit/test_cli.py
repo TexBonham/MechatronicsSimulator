@@ -81,11 +81,11 @@ def test_validate_accepts_every_shipped_file(path: Path) -> None:
     assert (code, err) == (EXIT_PASS, "")
     *warnings, last = out.splitlines()
     assert last.startswith(f"{path}: valid ")
-    # Each line is checked in `test_likely_mistakes.py` (DES-061): the gantry's three far switches, three motors and
-    # four sensors, the arm's motor and two encoders.
+    # Each line is checked in `test_likely_mistakes.py` (DES-061): the gantry's three far switches and three motors,
+    # the arm's one motor.
     expected = 0
     if file_kind(path) in ("design", "case"):
-        expected = {"gantry": 10, "arm": 3}.get(path.parent.name, 0)
+        expected = {"gantry": 6, "arm": 1}.get(path.parent.name, 0)
     assert len(warnings) == expected, out
 
 

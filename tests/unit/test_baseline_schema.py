@@ -493,6 +493,15 @@ def test_a_map_of_files_that_is_none_is_refused(files: Any) -> None:
 
 
 @pytest.mark.req("SCO-011")
+@pytest.mark.parametrize("joint", ["unset", None])
+def test_files_named_beside_a_digest_that_says_there_are_none_are_refused(joint: str | None) -> None:
+    run: dict[str, Any] = {**RUN, "design_files": {"integrity.yaml": "1" * 64}}
+    if joint is not None:
+        run["design_files_hash"] = joint
+    rejected(baseline(entry("G3", "a", "pass", run=run)), "design_files names files")
+
+
+@pytest.mark.req("SCO-011")
 def test_a_stored_baseline_holds_the_digest_of_each_file_whose_joint_digest_is_todays() -> None:
     """The gantry's own file is `integrity.yaml`; the arm has none, which `unset` says."""
     for name, files in (("gantry", ["integrity.yaml"]), ("arm", [])):
@@ -522,8 +531,10 @@ def test_a_stored_baseline_holds_the_digest_of_each_file_whose_joint_digest_is_t
         ("100 count", "101 count", "100 -> 101 count"),
         ("0 1", "1 1", "0 -> 1"),
         ("1234567 count", "1234577 count", "1234567 -> 1234577 count"),
-        # Of another unit both are written as they are.
+        # Of another unit both are written as they are, where the value itself moved.
         ("20 mm", "0.021 m", "20 mm -> 0.021 m"),
+        ("0.5 m", "500 mm", None),
+        ("180 deg", "3.14159265359 rad", None),
         # The share that counts as moved is a millionth of the larger.
         ("1.000001 m", "1 m", None),
         ("1.0000011 m", "1 m", "1.000001 -> 1 m"),

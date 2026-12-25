@@ -402,7 +402,8 @@ def test_the_served_url_connects_and_lists_the_designs(session: Session) -> None
 
 @pytest.mark.req("VIE-012", "DES-061", "FAC-010")
 def test_the_list_of_designs_shows_what_is_wrong_and_what_is_likely_wrong(session: Session, tmp_path: Path) -> None:
-    """One design three times: as it is, with a value of the wrong unit, with two switches beyond the stops."""
+    """One design three times: as it is, with the line it has on its shoulder's driver, with a value of the wrong
+    unit, with two switches beyond the stops."""
     text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
     for name in ("arm", "refused", "warned"):
         (tmp_path / name).mkdir()
@@ -424,12 +425,12 @@ def test_the_list_of_designs_shows_what_is_wrong_and_what_is_likely_wrong(sessio
             _settle(page)
             rows = page.locator("#designs > li")
             assert rows.count() == 3
-            sound, refused, warned = (rows.nth(index) for index in range(3))
-            for row, invalid, lines in ((sound, 0, 0), (refused, 1, 0), (warned, 0, 2)):
+            as_it_is, refused, warned = (rows.nth(index) for index in range(3))
+            for row, invalid, lines in ((as_it_is, 0, 1), (refused, 1, 0), (warned, 0, 3)):
                 assert row.locator(".invalid").count() == invalid
                 assert row.locator(".warned li").count() == lines
             told = served.ask("list_designs", {})["designs"][2]["warnings"]
-            assert len(told) == 2
+            assert len(told) == 3
             assert warned.locator(".warned li").all_inner_texts() == [f"warning: {line}" for line in told]
         finally:
             page.close()

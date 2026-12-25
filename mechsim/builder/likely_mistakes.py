@@ -20,6 +20,7 @@ from mechsim.library.registry import (
     INCREMENTAL_ENCODER,
     LIMIT_SWITCH,
     LOAD_CELL,
+    LOAD_CELL_AMPLIFIER,
     SERIAL_IMU,
     STEP_DIR_DRIVER,
     STEPPER,
@@ -43,6 +44,18 @@ OFF_BY = 0.1
 # A step driver states its highest voltage and no lowest. Chosen: under this part of the highest no motor supply is
 # meant: common drivers' data sheets allow from about an eighth of it on.
 LEAST_OF_HIGHEST = 0.1
+# What the shipped type of a built-in calls the voltage its part asks for. A rating of another name, in a type of a
+# user's own, may be the highest its part takes, so that less is no mistake.
+ASKED_FOR = {
+    BRAKE: "coil_voltage",
+    INCREMENTAL_ENCODER: "supply_voltage",
+    LOAD_CELL: "excitation_voltage",
+    LOAD_CELL_AMPLIFIER: "supply_voltage",
+    SERIAL_IMU: "supply_voltage",
+}
+# A number that no data sheet gave, and an amplifier's one number for the range its data sheet allows, tell the kind of
+# supply and no more. Chosen: another kind is less than half or more than double (an HX711 takes 2.6 V to 5.5 V).
+OTHER_KIND = 0.5
 
 
 def design_warnings(design: Design, registry: Registry) -> list[str]:
@@ -125,29 +138,44 @@ def _coils(view: _View) -> Iterator[str]:
             )
 
 
-def _stated(view: _View, name: str, parameter: str | None) -> float | None:
-    """The value a run gives the instance's parameter; None where there is none above zero or the design holds it
-    open."""
+@dataclass(frozen=True)
+class _Rating:
+    """A number of a part as a run has it. `placeholder`: its part lists it as one, and no override states it."""
+
+    parameter: str
+    value: float
+    placeholder: bool
+
+    @property
+    def named(self) -> str:
+        if self.placeholder:
+            return f"'{self.parameter}', a placeholder"
+        return f"'{self.parameter}'"
+
+
+def _stated(view: _View, name: str, parameter: str | None) -> _Rating | None:
+    """What a run has for the instance's parameter; None where there is none above zero or the design holds it open."""
     component = view.components[name]
     if parameter is None or _is_open(component.part) or _is_open(component.overrides.get(parameter)):
         return None
     overrides = {key: value for key, value in component.overrides.items() if not _is_open(value)}
     try:
-        value = view.registry.resolve_part(component.part, overrides).values.get(parameter)
+        part = view.registry.resolve_part(component.part, overrides)
     except RegistryError:
         return None
+    value = part.values.get(parameter)
     if not isinstance(value, float) or value <= 0.0:
         return None
-    return value
+    return _Rating(parameter, value, parameter in part.placeholders and parameter not in overrides)
 
 
-def _coil_current(view: _View, name: str) -> tuple[str, float] | None:
-    """The parameter the instance's coil pins name as their current's rating, and its value."""
+def _coil_current(view: _View, name: str) -> _Rating | None:
+    """The current the instance's coil pins name as their rating."""
     for pin in view.kinds[name].electrical.pins:
         if pin.signal_kind == "coil" and pin.current_rating is not None:
-            value = _stated(view, name, pin.current_rating)
-            if value is not None:
-                return pin.current_rating, value
+            found = _stated(view, name, pin.current_rating)
+            if found is not None:
+                return found
     return None
 
 
@@ -162,15 +190,15 @@ def _currents(view: _View) -> Iterator[str]:
         given = _coil_current(view, drivers[0])
         if given is None:
             continue
-        share = round(given[1] / rated[1], 9)
+        share = round(given.value / rated.value, 9)
         if share < 1.0 - OFF_BY:
             yield (
-                f"{view.label(motor.name)}: it is rated for {rated[1]:.6g} A ('{rated[0]}') and its driver "
-                f"'{drivers[0]}' gives {given[1]:.6g} A at most ('{given[0]}'): a run gives it the torque of its whole "
-                f"'torque_speed_curve', which holds for the rated current, where a real one has about "
+                f"{view.label(motor.name)}: it is rated for {rated.value:.6g} A ({rated.named}) and its driver "
+                f"'{drivers[0]}' gives {given.value:.6g} A at most ({given.named}): a run gives it the torque of its "
+                f"whole 'torque_speed_curve', which holds for the rated current, where a real one has about "
                 f"{100.0 * share:.0f} percent of it at low speed: 'torque_margin' reads too high, and steps it would "
-                f"lose may not show: take a driver for {rated[1]:.6g} A, or give the motor a part whose curve was "
-                f"measured at {given[1]:.6g} A"
+                f"lose may not show: take a driver for {rated.value:.6g} A, or give the motor a part whose curve was "
+                f"measured at {given.value:.6g} A"
             )
 
 
@@ -218,13 +246,16 @@ def _supplies(view: _View) -> Iterator[str]:
 def _given(view: _View, supply: str) -> float | None:
     for pin in view.kinds[supply].electrical.pins:
         if pin.direction == "power_out":
-            return _stated(view, supply, pin.voltage_rating)
+            found = _stated(view, supply, pin.voltage_rating)
+            if found is not None:
+                return found.value
     return None
 
 
 def _voltages(view: _View) -> Iterator[str]:
-    """A supply pin on a voltage its part does not work at, by the value the pin names as its rating: what the part asks
-    for, or, by a name that opens with `max_` or on a contact that passes power on, the highest it takes."""
+    """A supply pin on a voltage its part does not work at, by the value the pin names as its rating: by a name that
+    opens with `max_` or on a contact that passes power on the highest the part takes, by one of `ASKED_FOR` what it
+    asks for; of another name nothing is said of less."""
     for name in view.components:
         passes = len(_pins(view, name, "power_out")) > 0
         for pin in view.kinds[name].electrical.pins:
@@ -238,14 +269,14 @@ def _voltages(view: _View) -> Iterator[str]:
             if given is None:
                 continue
             highest = passes or pin.voltage_rating.startswith("max_")
-            line = _voltage(view, name, highest, round(given / stated, 9))
+            line = _voltage(view, name, stated, highest, round(given / stated.value, 9))
             if line is None:
                 continue
             said, advice = line
             yield (
                 f"{view.label(name)}: its pin '{pin.name}' gets {given:.6g} V from '{supply}', and its part "
-                f"{said.format(stated=stated, rating=pin.voltage_rating)}: "
-                f"{advice.format(stated=stated, given=given, rating=pin.voltage_rating)}"
+                f"{said.format(stated=stated.value, named=stated.named)}: "
+                f"{advice.format(stated=stated.value, given=given, rating=stated.parameter)}"
             )
 
 
@@ -253,33 +284,43 @@ MOVE = "wire the pin to it, and list the part under the 'consumers' of that supp
 STATE = "or, if its data sheet allows {given:.6g} V, set its '{rating}' to that under 'overrides'"
 
 
-def _voltage(view: _View, name: str, highest: bool, share: float) -> tuple[str, str] | None:
+def _voltage(view: _View, name: str, rating: _Rating, highest: bool, share: float) -> tuple[str, str] | None:
     """What the part has against `share` of its rating, and what to do; None for nothing."""
+    built_in = view.built_in(name)
+    if built_in == STEP_DIR_DRIVER and share < LEAST_OF_HIGHEST:
+        return (
+            "takes up to {stated:.6g} V ({named}): a run drives the motor as if this were enough, where a real "
+            "driver does not work at so little",
+            f"take the motor's supply and {MOVE}",
+        )
     if highest:
         if share > 1.0:
             return (
-                "takes {stated:.6g} V at most ('{rating}'), which a run does not look at, where a real one may burn",
+                "takes {stated:.6g} V at most ({named}), which a run does not look at, where a real one may burn",
                 f"take a supply of {{stated:.6g}} V or less and {MOVE}, or a part for {{given:.6g}} V",
             )
-        if share < LEAST_OF_HIGHEST and view.built_in(name) == STEP_DIR_DRIVER:
-            return (
-                "takes up to {stated:.6g} V ('{rating}'): a run drives the motor as if this were enough, where a real "
-                "driver does not work at so little",
-                f"take the motor's supply and {MOVE}",
-            )
         return None
-    if share > 1.0 + OFF_BY:
+    least, most = 1.0 - OFF_BY, 1.0 + OFF_BY
+    if built_in == LOAD_CELL_AMPLIFIER:
+        least = OTHER_KIND
+    if rating.placeholder:
+        least, most = OTHER_KIND, 1.0 / OTHER_KIND
+    asks = ASKED_FOR.get(built_in or "") == rating.parameter
+    said = "states"
+    if asks:
+        said = "asks for"
+    if share > most:
         return (
-            "asks for {stated:.6g} V ('{rating}'), which a run does not look at, where a real one may burn",
+            f"{said} {{stated:.6g}} V ({{named}}), which a run does not look at, where a real one may burn",
             f"take a supply of {{stated:.6g}} V and {MOVE}, {STATE}",
         )
     # A load cell is a passive bridge: at less it reads less, and works.
-    if share < 1.0 - OFF_BY and view.built_in(name) != LOAD_CELL:
+    if share < least and asks and built_in != LOAD_CELL:
         does = "it works in a run as if it had that, where a real one may not work"
-        if view.built_in(name) == BRAKE:
+        if built_in == BRAKE:
             does = "a run releases it as if it had that, where a real one may stay shut"
         return (
-            f"asks for {{stated:.6g}} V ('{{rating}}'): {does}",
+            f"{said} {{stated:.6g}} V ({{named}}): {does}",
             f"take a supply of {{stated:.6g}} V and {MOVE}, {STATE}",
         )
     return None

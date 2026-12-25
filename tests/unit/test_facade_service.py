@@ -220,6 +220,30 @@ def test_validate_refuses_a_case_of_another_design_and_says_both_names(tmp_path:
 
 
 @pytest.mark.req("FAC-010")
+def test_a_run_and_a_suite_refuse_a_case_of_another_design(tmp_path: Path) -> None:
+    """The case names 'swing', the design given is the pendulum in a folder beside swing's: a run opens the design its
+    case names, and would take that one without a word."""
+    design, case = _outside(tmp_path, "swing")
+    other = design.parent.parent / "pendulum" / "design.yaml"
+    other.parent.mkdir()
+    other.write_text((ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    facade = Facade(fake_services(tmp_path))
+    said = f"{case}: design.name: the case is for design 'swing', --design names 'pendulum' ({other})"
+    calls = {
+        "run": lambda: facade.run_case(case, other, out_dir=tmp_path / "runs"),
+        "suite": lambda: facade.run_suite(case.parent, other, out_dir=tmp_path / "runs"),
+        "id": lambda: facade.run_id_of(case, other),
+    }
+    for name, call in calls.items():
+        with pytest.raises(FacadeError) as raised:
+            call()
+        assert (raised.value.code, raised.value.field) == ("validation_failed", "case"), name
+        assert raised.value.message.startswith(said), name
+    assert not (tmp_path / "runs").exists() or list((tmp_path / "runs").iterdir()) == []
+    assert facade.run_id_of(case, design).startswith("P1-seed")
+
+
+@pytest.mark.req("FAC-010")
 @pytest.mark.parametrize("wrong", ["missing", "folder", "other_name"])
 def test_validate_refuses_a_design_argument_that_is_no_design_file(tmp_path: Path, wrong: str) -> None:
     design, case = _outside(tmp_path, "swing")

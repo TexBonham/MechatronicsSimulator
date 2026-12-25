@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from ruamel.yaml import YAML
 
-from mechsim.builder.likely_mistakes import LEAST_OF_HIGHEST, OFF_BY, WARNING, design_warnings
+from mechsim.builder.likely_mistakes import LEAST_OF_HIGHEST, OFF_BY, OTHER_KIND, WARNING, design_warnings
 from mechsim.builder.preflight import design_problems
 from mechsim.cli import EXIT_FAIL, EXIT_PASS
 from mechsim.design.schema import design_registry, load_design
@@ -84,16 +84,16 @@ PLANTED: dict[str, tuple[Data, Edit, str]] = {
     "a brake on the logic supply": (
         ARM,
         _brake_on_the_logic,
-        "brake 'elbow_brake': its pin 'vcc' gets 3.3 V from 'logic_psu', and its part asks for 24 V ('coil_voltage'): "
-        "a run releases it as if it had that, where a real one may stay shut: take a supply of 24 V and "
+        "brake 'elbow_brake': its pin 'vcc' gets 3.3 V from 'logic_psu', and its part asks for 24 V ('coil_voltage', a "
+        "placeholder): a run releases it as if it had that, where a real one may stay shut: take a supply of 24 V and "
         f"{MOVE}, or, if its data sheet allows 3.3 V, set its 'coil_voltage' to that under 'overrides'",
     ),
     "a driver on the logic supply": (
         ARM,
         _driver_on_the_logic,
         "driver 'elbow_driver': its pin 'vmot' gets 3.3 V from 'logic_psu', and its part takes up to 35 V "
-        "('max_supply_voltage'): a run drives the motor as if this were enough, where a real driver does not work at "
-        f"so little: take the motor's supply and {MOVE}",
+        "('max_supply_voltage', a placeholder): a run drives the motor as if this were enough, where a real driver "
+        f"does not work at so little: take the motor's supply and {MOVE}",
     ),
     "an encoder on the motors' supply": (
         ARM,
@@ -159,7 +159,7 @@ def test_a_wrong_voltage_current_or_line_is_a_warning_and_the_design_runs(tmp_pa
 
 @pytest.mark.req("DES-061")
 def test_the_chosen_shares_are_the_rows() -> None:
-    assert (OFF_BY, LEAST_OF_HIGHEST) == (0.1, 0.1)
+    assert (OFF_BY, LEAST_OF_HIGHEST, OTHER_KIND) == (0.1, 0.1, 0.5)
 
 
 @pytest.mark.req("DES-061")
@@ -187,6 +187,87 @@ def test_a_line_starts_just_past_the_chosen_share(
     data = copy.deepcopy(ARM)
     _over(data, name, **values)
     assert len(_warnings(data, tmp_path)) == int(told)
+
+
+def _plain_encoder(data: Data) -> None:
+    """The elbow's encoder as the catalogue has it: 5 V, which its part lists as a placeholder."""
+    assert _component(data, "elbow_encoder")["part"] == "encoder_600ppr_generic"
+    del _component(data, "elbow_encoder")["overrides"]["supply_voltage"]
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize(
+    ("volts", "told"), [("3.3 V", False), ("2.5 V", False), ("2.49 V", True), ("10 V", False), ("10.1 V", True)]
+)
+def test_a_placeholder_tells_the_kind_of_supply_alone(tmp_path: Path, volts: str, told: bool) -> None:
+    """Less than half and more than double of a number no data sheet gave; the same number stated has a line at once."""
+    data = copy.deepcopy(ARM)
+    _own_logic(volts)(data)
+    _plain_encoder(data)
+    lines = _warnings(data, tmp_path)
+    assert len(lines) == int(told)
+    if told:
+        assert "its part asks for 5 V ('supply_voltage', a placeholder)" in lines[0]
+    _over(data, "elbow_encoder", supply_voltage="5 V")
+    (line,) = _warnings(data, tmp_path)
+    assert "its part asks for 5 V ('supply_voltage')" in line
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize(("volts", "told"), [("5 V", False), ("6.6 V", False), ("6.61 V", True), ("2.9 V", True)])
+def test_an_amplifiers_one_number_stands_for_a_range(tmp_path: Path, volts: str, told: bool) -> None:
+    """The gantry's HX711 on 3.3 V, for this voltage: its data sheet allows 2.6 V to 5.5 V."""
+    data = copy.deepcopy(GANTRY)
+    _over(data, "load_amp", supply_voltage=volts)
+    assert len(_warnings(data, tmp_path)) == int(told)
+
+
+def _own_type(data: Data, folder: Path, name: str, rating: str, volts: str) -> None:
+    """The instance's part of a type of the user's own, a copy of the shipped one with its supply's rating renamed."""
+    component = _component(data, name)
+    path = ROOT / "mechsim" / "library" / "catalog" / f"{component['type']}.yaml"
+    own = YAML(typ="safe").load(path.read_text(encoding="utf-8"))
+    (kind,) = own["types"]
+    (pin,) = [item for item in kind["electrical"]["pins"] if item["direction"] == "power_in"]
+    old = pin["voltage_rating"]
+    text = path.read_text(encoding="utf-8").replace(old, rating)
+    own = YAML(typ="safe").load(text)
+    own["types"][0]["name"] = "my_type"
+    part = next(item for item in own["parts"] if item["name"] == component["part"])
+    part.update(name="my_part", type="my_type", placeholders=[])
+    part["values"][rating] = volts
+    own["parts"] = [part]
+    component.update(type="my_type", part="my_part", overrides={})
+    data["catalog"] = "parts"
+    (folder / "arm" / "parts").mkdir(parents=True)
+    with (folder / "arm" / "parts" / "my_type.yaml").open("w", encoding="utf-8") as handle:
+        YAML(typ="safe").dump(own, handle)
+
+
+@pytest.mark.req("DES-061", "DES-059")
+@pytest.mark.parametrize(
+    ("name", "rating", "volts", "said"),
+    [
+        # Less than a number that may be the highest the part takes is no mistake; more is one under any name.
+        ("elbow_encoder", "supply_voltage_limit", "5.5 V", None),
+        ("elbow_encoder", "max_supply", "5.5 V", None),
+        ("elbow_encoder", "supply_voltage_limit", "2.9 V", "its part states 2.9 V ('supply_voltage_limit')"),
+        ("elbow_encoder", "max_supply", "3.2 V", "its part takes 3.2 V at most ('max_supply')"),
+        ("elbow_encoder", "supply_voltage", "5.5 V", "its part asks for 5.5 V ('supply_voltage')"),
+        ("elbow_driver", "motor_voltage_limit", "40 V", None),
+        ("elbow_driver", "motor_voltage_limit", "241 V", "its part takes up to 241 V ('motor_voltage_limit')"),
+        ("elbow_brake", "coil_voltage_limit", "48 V", None),
+    ],
+)
+def test_a_rating_of_a_users_own_name_is_not_taken_for_what_the_part_asks_for(
+    tmp_path: Path, name: str, rating: str, volts: str, said: str | None
+) -> None:
+    data = copy.deepcopy(ARM)
+    _own_type(data, tmp_path, name, rating, volts)
+    lines = [line for line in _told_of(data, tmp_path) if "its pin" in line]
+    assert len(lines) == int(said is not None), lines
+    if said is not None:
+        assert said in lines[0]
 
 
 # ===== Sound designs ====================================================

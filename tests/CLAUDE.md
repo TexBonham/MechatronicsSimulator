@@ -187,14 +187,14 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Milestone 3 structural types (LIB-020, LIB-030) | unit/test_library_catalog.py | 571 |
 | Clients reach the simulator only through the facade | unit/test_facade_service.py | 73 |
 | validate, run, suite, replay (FAC-010) | unit/test_facade_service.py | 114 |
-| Run errors (FAC-014) | unit/test_facade_service.py | 431 |
-| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 459 |
-| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 540 |
-| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 576 |
-| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 696 |
-| Files (FAC-017) | unit/test_facade_service.py | 721 |
+| Run errors (FAC-014) | unit/test_facade_service.py | 455 |
+| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 483 |
+| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 564 |
+| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 600 |
+| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 720 |
+| Files (FAC-017) | unit/test_facade_service.py | 745 |
 | Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 755 |
-| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 846 |
+| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 870 |
 | Fixtures and helpers | acceptance/test_acc_stubs.py | 46 |
 | ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 113 |
 | Refusal helpers | acceptance/test_acc_stubs.py | 244 |

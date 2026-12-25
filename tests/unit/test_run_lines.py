@@ -354,7 +354,7 @@ def test_the_plain_texts_of_lines_made_elsewhere_carry_their_numbers() -> None:
     assert printed[2].startswith("Strength, bending and loads are judged from 0.002 s on; ")
     here = re.search(r"realised in this run (\S+) ", turned[0])
     assert here is not None
-    assert printed[3].startswith("Flexible body 'rail_x' (0.7545 kg: 0.3708 and 0.3837): in brackets the weight, ")
+    assert printed[3].startswith("Flexible body 'rail_x' (0.7545 kg: 0.3708 and 0.3837): in brackets the weight: ")
     assert printed[5].startswith("Belt '")
     assert f", {float(here.group(1)):.2g}): in brackets the damping ratio you stated" in printed[5]
     many = ", ".join(f"value_number_{n} (tier 'fine')" for n in range(9))

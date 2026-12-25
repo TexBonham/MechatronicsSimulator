@@ -26,7 +26,7 @@ from mechsim.record.archive import UNSET
 from mechsim.schema_base import StrictModel, format_errors, one_line
 from mechsim.testing.schema import ROOT, Case, CaseId, DesignRef, Measured, Quantity
 from mechsim.textfiles import write_back, write_fresh
-from mechsim.units import Time, read_quantity
+from mechsim.units import Time, dimensions_equal, read_quantity
 
 SCHEMA_PATH = ROOT / "schemas" / "baseline.json"
 
@@ -59,6 +59,12 @@ class RunIdentity(StrictModel):
         min_length=1,
         description="the SHA-256 of each of these files by its path below the design's folder (SCO-011)",
     )
+
+    @model_validator(mode="after")
+    def _files_beside_their_digest(self) -> RunIdentity:
+        if self.design_files is not None and self.design_files_hash in (None, UNSET):
+            raise ValueError("design_files names files, and design_files_hash says there are none or is left out")
+        return self
 
 
 # Read and written as a unit string ("0.003 s"), so the JSON Schema states a string, not the stored float.
@@ -248,13 +254,14 @@ def _values(old: Measured | None, new: Measured | None) -> str | None:
     at most 10^-n of the larger value; None where the value stayed."""
     if not isinstance(old, Quantity) or not isinstance(new, Quantity) or old.text == new.text:
         return None
-    was, now = read_quantity(old.text), read_quantity(new.text)
+    moved = abs(new.value - old.value) > MOVED * max(abs(old.value), abs(new.value))
+    if not moved and dimensions_equal(old.dimension, new.dimension):
+        return None
     unit = new.text.partition(" ")[2]
     if old.text.partition(" ")[2] != unit:
         return f"{old.text} -> {new.text}"
+    was, now = read_quantity(old.text), read_quantity(new.text)
     larger = max(abs(was.magnitude), abs(now.magnitude))
-    if abs(now.magnitude - was.magnitude) <= MOVED * larger:
-        return None
     digits = max(3, 1 + math.ceil(-math.log10(abs(now.magnitude - was.magnitude) / larger)))
     # The unit of a rail's and a signal's own number, on and off.
     if unit == "1":

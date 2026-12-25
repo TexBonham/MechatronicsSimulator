@@ -31,10 +31,10 @@ is the only thing that does: a motor put straight on the lever's joint is refuse
 
 - **Its state.** `status: draft` is still in work; a `release` leaves no value open. `source_hash`: its numbers' commit, or `unset`.
 - **Bodies and joints.** A tree from `world`: each body hangs on its parent by one joint. `position` is in the parent's frame,
-  a shape's in its own body's. Bodies may not overlap.
+  a shape's in its own body's. No body should stand in another; nothing checks it.
 - **Parts.** `type` says what a component is and `part` which one. One file per type under `mechsim/library/catalog/`: its pins and
-  mounts, its parts and their values. A part's value can be set for one component under `overrides`, as the logic supply does.
-  Materials are under `mechsim/materials/data/`.
+  mounts, its parts and their values; those a part lists under `placeholders` come from no data sheet. A part's value can be set for one
+  component under `overrides`, as the logic supply does. Materials are under `mechsim/materials/data/`.
 - **Wires.** `wiring` joins pins, an output to an input. A rail then lists who draws from it; the list and the wires must agree.
 - **Pins.** A pin the controller drives or reads is a signal of its component, named `<component>.<pin>`: `consumes` when the
   component reads it, `emits` when the controller does. `pin_bindings` puts it on a pin of the chip; `chips/stm32h7/chip.yaml` lists
@@ -368,7 +368,7 @@ of them can have. `test_cases/` shows the other checks: `event`, `interval`, `se
 
 **A power failure** is a line of the case: `faults: [{kind: power_loss, rail: motor_power, start: 1 s, end: 1.5 s}]`. In between, a
 driver on that rail lets its motor go and a brake on it closes. A controller whose own rail fails stops, and starts anew when it is
-back. How far the load fell is the `amplitude` of its joint over that window, times two.
+back. Twice the `amplitude` of its joint over that window is the whole swing: the load fell that far at most, less if it first rose.
 
 ## Check, run, read
 
@@ -539,3 +539,5 @@ Nothing goes by a type's name, only by what its file says:
 - **`senses`** is what a sensor can be put on, `targets`: `joint`, `body`, `payload`, `joint_reaction`; and which of `position`,
   `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
 - **`acts_on: joint`** is a brake's: its component names the joint it holds.
+- **`voltage_rating`** on a supply pin names the parameter with the voltage the part asks for. If that is the highest it takes,
+  open the parameter's name with `max_`: `validate` then warns of more alone.

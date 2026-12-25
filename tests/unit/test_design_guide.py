@@ -482,7 +482,7 @@ def test_the_guides_body_that_bends_runs_and_weighs_what_the_page_says(machine: 
         assert out == f"{design}: valid design\n{path}: valid case\n"
         code, out, err = _call(["run", str(path), "--design", str(design), "--out", str(folder / "runs")])
         assert (code, err) == (EXIT_PASS, ""), out
-        assert "  approximation: Flexible body 'lever' (0.1468 kg: 0.1458 and 0.001): in brackets the weight, " in out
+        assert "  approximation: Flexible body 'lever' (0.1468 kg: 0.1458 and 0.001): in brackets the weight: " in out
         read, _ = RecordArchiveReader().open(folder / "runs" / "L1-seed1.h5")
         assert any("the whole section is rho A L = 0.155496 kg" in line for line in read.report.approximations)
         bent.extend(float(value) for value in re.findall(r"^  pass  stiff: measured (\S+) m;", out, re.MULTILINE))
