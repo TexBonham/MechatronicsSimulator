@@ -26,3 +26,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Re-check of M9-T2: three seeds of the coordinator's | inline | ~15K | all noticed; tests only, no agent spent |
 | 2026-12-25 | Narrow re-check of M9-V2 | Fable (general-purpose, fresh) | 225K | 24 calls; accept with fixes; 394 edits by the oracle, none that runs is refused; a sound design told as refused by its cases' values |
 | 2026-12-25 | M9-E2 fix round | module-writer (resumed) | 574K | 28 calls (whole transcript); 4e0c188, 5c159d1; eight items, three red tests on derived values |
+| 2026-12-25 | Narrow re-check of M9-E2 | Fable (general-purpose, fresh) | 220K | 22 calls; accept; drag by its own oracle (7e-15 N), the Python tests fail on the old engine |
