@@ -64,3 +64,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P1's fixes after its review: the start's error says what is left, names ropes and slack ones | inline | ~90K | `wip/12-land5` |
 | 2026-12-25 | Re-check before landing 5: the coordinator's fixes and the join | Fable (general-purpose) | 208K, 40 calls | accept with fixes; a supply at exactly half or double was not told |
 | 2026-12-25 | M9-P repeat: a second reader acts on the report | general-purpose (Opus) | 225K, 23 calls | no error on the way, but lines that are not true: `m9-p-result.md`, second table |
+| 2026-12-25 | M9-P3: report lines that are true and can be used | module-writer | 510K, 124 calls | d261967; the brief's reading of the shaking factor was wrong, found by it |
