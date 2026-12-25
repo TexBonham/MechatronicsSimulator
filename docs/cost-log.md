@@ -72,3 +72,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Invariant audit of M9-P4 | invariant-auditor (Sonnet) | 75K, 13 calls | no blocker; two sentences claimed more than was checked |
 | 2026-12-25 | Re-check of M9-P4 | Fable (general-purpose) | 189K, 36 calls | accept with fixes; the engine's number right on 394 matrices, 143 wrong before |
 | 2026-12-25 | M9-P, the fourth reader | general-purpose (Opus) | 241K, 19 calls | 19 of 22 lines followed came true; `m9-p-result.md` |
+| 2026-12-25 | Texts after the fourth reader, landing 5 joined, the gate's briefs | inline | ~100K | `wip/12-land5` 0c59357 |
+| 2026-12-25 | Gate: invariant audit of round 12 | invariant-auditor (Opus) | 228K, 25 calls | no blocker, no major, six minor |
