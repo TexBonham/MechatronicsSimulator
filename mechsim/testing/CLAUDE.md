@@ -98,8 +98,8 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Commands and faults | schema.py | 481 |
 | End condition | schema.py | 652 |
 | Pass criteria | schema.py | 684 |
-| Sweeps and variations | schema.py | 974 |
-| Test case | schema.py | 1021 |
-| Cross-check against the design | schema.py | 1091 |
-| Suite file | schema.py | 1470 |
-| Files and schema | schema.py | 1546 |
+| Sweeps and variations | schema.py | 979 |
+| Test case | schema.py | 1026 |
+| Cross-check against the design | schema.py | 1096 |
+| Suite file | schema.py | 1475 |
+| Files and schema | schema.py | 1551 |

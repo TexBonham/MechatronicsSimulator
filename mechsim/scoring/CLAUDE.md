@@ -53,11 +53,11 @@ nothing.
 
 | Section | File | Line |
 |---|---|---|
-| Errors and result types | score.py | 51 |
-| Criteria | score.py | 117 |
-| Structural and swing views | score.py | 220 |
-| Steppers | score.py | 438 |
-| Not valid, crossings and approximations | score.py | 729 |
-| Case scoring | score.py | 796 |
-| Criterion evaluation | score.py | 839 |
-| Suite, baseline and report | score.py | 1121 |
+| Errors and result types | score.py | 52 |
+| Criteria | score.py | 118 |
+| Structural and swing views | score.py | 221 |
+| Steppers | score.py | 439 |
+| Not valid, crossings and approximations | score.py | 730 |
+| Case scoring | score.py | 797 |
+| Criterion evaluation | score.py | 840 |
+| Suite, baseline and report | score.py | 1135 |
