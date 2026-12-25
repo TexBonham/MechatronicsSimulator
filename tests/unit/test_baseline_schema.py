@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import copy
 import functools
+import hashlib
 import io
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from mechsim.design.schema import yaml_loader
 from mechsim.testing.baseline import (
+    NAMED_FILES,
     Baseline,
     BaselineError,
     Change,
     baseline_text,
     check_against_cases,
     diff_baselines,
+    file_digests,
     load_baseline,
     validate_baseline_file,
 )
@@ -27,6 +32,8 @@ from mechsim.testing.schema import load_suite_file, load_test_case
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "test_cases" / "gantry" / "baseline.yaml"
+FILES_EXAMPLE = ROOT / "schemas" / "examples" / "baseline.yaml"
+SCHEMA = ROOT / "schemas" / "baseline.json"
 G3 = ROOT / "test_cases" / "gantry" / "G3.yaml"
 RUN = {"run_id": "run-1", "archive_sha256": "a" * 64, "design_hash": "b" * 40, "case_hash": "c" * 40}
 
@@ -132,6 +139,55 @@ def test_writer_sorts_entries_naturally_and_is_deterministic() -> None:
         ("G10", "a"),
     ]
     assert baseline_text(reloaded) == text
+
+
+# ===== The digest of the design's own files ============================
+
+
+def _with_digest(value: Any) -> dict[str, Any]:
+    return baseline(entry("G3", "a", "pass", run={**RUN, "design_files_hash": value}))
+
+
+@pytest.mark.req("SCO-011")
+def test_the_example_with_the_digest_of_the_designs_files_validates_and_is_written_as_it_stands() -> None:
+    text = FILES_EXAMPLE.read_text(encoding="utf-8")
+    assert validate_baseline_file(FILES_EXAMPLE) == []
+    loaded = load_baseline(FILES_EXAMPLE)
+    assert text == text[: text.index("design:")] + baseline_text(loaded)
+    held = [item.run.design_files_hash for item in loaded.entries if item.run is not None]
+    assert len(set(held)) == 2
+    assert "unset" in held
+    assert any(item.run is None for item in loaded.entries)
+
+
+@pytest.mark.req("SCO-011", "INV-003")
+@pytest.mark.parametrize("value", ["0123456789abcdef" * 4, "unset", None])
+def test_the_digest_is_a_sha256_or_unset_and_may_be_left_out(value: str | None) -> None:
+    validator = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
+    loaded = accepted(_with_digest(value))
+    assert loaded.entries[0].run is not None
+    assert loaded.entries[0].run.design_files_hash == value
+    assert validator.is_valid(_with_digest(value))
+    text = baseline_text(loaded)
+    assert ("design_files_hash" in text) == (value is not None)
+    assert accepted(YAML(typ="safe").load(text)) == loaded
+    before = accepted(baseline(entry("G3", "a", "pass")))
+    assert before.entries[0].run is not None
+    assert before.entries[0].run.design_files_hash is None
+
+
+@pytest.mark.req("SCO-011", "INV-003")
+@pytest.mark.parametrize(
+    "value", ["a" * 63, "a" * 65, "A" * 64, "g" * 64, "", "Unset", "unset ", "a" * 40, 1, True, []]
+)
+def test_another_digest_is_refused_by_the_model_and_the_schema(value: Any) -> None:
+    validator = Draft202012Validator(json.loads(SCHEMA.read_text(encoding="utf-8")))
+    rejected(_with_digest(value), "design_files_hash")
+    assert not validator.is_valid(_with_digest(value))
+    unknown = _with_digest("unset")
+    unknown["entries"][0]["run"]["design_file_hash"] = "unset"
+    rejected(unknown, "design_file_hash")
+    assert not validator.is_valid(unknown)
 
 
 # ===== Fields ==========================================================
@@ -317,3 +373,125 @@ def test_diff_is_sorted_naturally_and_identical_for_identical_input() -> None:
 def test_diff_of_different_suites_rejected() -> None:
     with pytest.raises(ValueError, match="cannot diff suite 'other'"):
         diff_baselines(accepted(baseline(entry("G3", "a"))), accepted(baseline(entry("G3", "a"), suite="other")))
+
+
+# ===== The design's own files in the diff ==============================
+
+
+def _files(**files: bytes) -> dict[str, tuple[str, str]]:
+    return file_digests([(name.replace("__", "/") + ".yaml", content) for name, content in files.items()])
+
+
+def _named(old: dict[str, bytes], new: dict[str, bytes]) -> str | None:
+    """The line of a case whose run had `old` when the baseline was made and has `new` now."""
+    held = {"1" * 64: _files(**old), "2" * 64: _files(**new)}
+    return _line("1" * 64, "2" * 64, held)
+
+
+def _line(old: str | None, new: str | None, held: Any = None) -> str | None:
+    before = accepted(baseline(entry("G3", "a", "pass", run={**RUN, "design_files_hash": old})))
+    after = accepted(baseline(entry("G3", "a", "pass", run={**RUN, "design_files_hash": new})))
+    ((change,),) = [group for group in [diff_baselines(before, after, held).unchanged] if len(group) > 0]
+    line: str | None = change.files
+    return line
+
+
+@pytest.mark.req("SCO-011", "TST-027")
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ({"parts__mine": b"a"}, {"parts__mine": b"b"}, "parts/mine.yaml"),
+        ({"a": b"1", "b": b"1", "c": b"1"}, {"a": b"2", "b": b"1", "c": b"2"}, "a.yaml, c.yaml"),
+        ({"a": b"1"}, {"a": b"1", "integrity": b""}, "integrity.yaml (added)"),
+        ({"a": b"1", "integrity": b""}, {"a": b"1"}, "integrity.yaml (gone)"),
+        ({"a": b"1\n2\n"}, {"a": b"1\r\n2\r\n"}, "a.yaml (line endings alone)"),
+        ({"a": b"1\r2\n"}, {"a": b"1\n2\n"}, "a.yaml (line endings alone)"),
+        ({"a": b"1\n2\n"}, {"a": b"1\r\n3\r\n"}, "a.yaml"),
+        ({"a": b"1"}, {"b": b"1"}, "a.yaml (gone), b.yaml (added)"),
+    ],
+)
+def test_the_files_that_changed_are_named(old: dict[str, bytes], new: dict[str, bytes], said: str) -> None:
+    assert _named(old, new) == f"the design's files changed since the baseline: {said}"
+
+
+@pytest.mark.req("SCO-011")
+@pytest.mark.parametrize("more", [0, 1, 3])
+def test_a_line_names_so_many_files_and_counts_the_rest(more: int) -> None:
+    count = NAMED_FILES + more
+    line = _named({f"f{index:02}": b"1" for index in range(count)}, {f"f{index:02}": b"2" for index in range(count)})
+    assert line is not None
+    assert line.count(".yaml") == NAMED_FILES
+    assert line.endswith(f"f{NAMED_FILES - 1:02}.yaml" + (f", {more} more" * min(more, 1)))
+
+
+@pytest.mark.req("SCO-011", "TST-027")
+def test_a_digest_that_differs_without_the_files_of_both_is_told_without_a_name() -> None:
+    one, two = "1" * 64, "2" * 64
+    for held in (None, {}, {one: _files(a=b"1")}, {two: _files(a=b"1")}, {"3" * 64: _files(a=b"1")}):
+        line = _line(one, two, held)
+        assert line is not None
+        assert "which of them is not known" in line
+        assert "(design_files_hash 111111111111 then, 222222222222 now)" in line
+        assert ".yaml (" not in line
+    # A design with none needs no archive to say so.
+    added = _line("unset", two, {two: _files(a=b"1")})
+    assert added == "the design's files changed since the baseline: a.yaml (added)"
+    gone = _line(one, "unset", {one: _files(a=b"1")})
+    assert gone == "the design's files changed since the baseline: a.yaml (gone)"
+    unknown = _line(one, "unset")
+    assert unknown is not None
+    assert unknown.endswith("(design_files_hash 111111111111 then, unset now)")
+
+
+@pytest.mark.req("SCO-011", "TST-027")
+@pytest.mark.parametrize(
+    ("old", "new"), [("1" * 64, "1" * 64), ("unset", "unset"), (None, "1" * 64), ("1" * 64, None), (None, None)]
+)
+def test_the_same_files_or_a_run_that_does_not_say_make_no_line(old: str | None, new: str | None) -> None:
+    held = {"1" * 64: _files(a=b"1")}
+    assert _line(old, new, held) is None
+
+
+@pytest.mark.req("SCO-010", "SCO-011")
+def test_the_line_stands_once_under_a_cases_changes_in_each_group() -> None:
+    """And under no other case; one that did not run, then or now, has no files to compare."""
+    one, two = {**RUN, "design_files_hash": "1" * 64}, {**RUN, "design_files_hash": "2" * 64}
+    old = [
+        entry("G3", "a", "pass", run=one),
+        entry("G3", "b", "pass", run=one),
+        entry("G3", "c", "fail", run=one),
+        entry("G4", "a", "pass", run=one),
+        entry("G5", "a", "pass", run=one),
+        entry("G6", "a"),
+        entry("G7", "a", "pass", run=one),
+    ]
+    new = [
+        entry("G3", "a", "fail", run=two),
+        entry("G3", "b", "error", run=two),
+        entry("G3", "c", "fail", run=two),
+        entry("G3", "d", "pass", run=two),
+        entry("G4", "a", "fail", run=one),
+        entry("G5", "a"),
+        entry("G6", "a", "pass", run=two),
+    ]
+    held = {"1" * 64: _files(a=b"1"), "2" * 64: _files(a=b"2")}
+    result = diff_baselines(accepted(baseline(*old)), accepted(baseline(*new)), held)
+    line = "the design's files changed since the baseline: a.yaml"
+    assert result.newly_failing == (
+        Change("G3", "a", "pass", "fail"),
+        Change("G3", "b", "pass", "error", line),
+        Change("G4", "a", "pass", "fail"),
+        Change("G5", "a", "pass", "not_run"),
+    )
+    assert result.unchanged == (Change("G3", "c", "fail", "fail", line),)
+    assert result.added == (Change("G3", "d", None, "pass", line),)
+    assert result.newly_passing == (Change("G6", "a", "not_run", "pass"),)
+    assert result.missing == (Change("G7", "a", "pass", None),)
+
+
+@pytest.mark.req("SCO-011")
+def test_the_digests_of_a_file_are_of_its_bytes_and_of_its_lines() -> None:
+    ((name, (whole, lines)),) = file_digests([("a", b"1\r\n")]).items()
+    assert (name, whole) == ("a", hashlib.sha256(b"1\r\n").hexdigest())
+    assert lines == hashlib.sha256(b"1\n").hexdigest()
+    assert file_digests([]) == {}

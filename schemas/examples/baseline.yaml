@@ -1,0 +1,38 @@
+# Worked example of a regression baseline (SCO-011, TST-027), as `mechsim suite --write-baseline` writes one. Each run
+# names its archive by digests. `design_files_hash` is over the files of the design's own beside design.yaml that the run
+# was made of (its parts, its firmware, integrity.yaml, the materials overrides, STEP files and their hulls), `unset` for
+# a design with none; a baseline from before it was has no such line. A case that did not run names no run.
+design:
+  name: beam
+  version: 0.1.0
+suite: beam_cases
+note: B2 ran before integrity.yaml was written beside the design
+entries:
+  - case: B1
+    criterion: tip_deflection
+    status: pass
+    measured: 0.0042 m
+    limit: maximum at_most 5 mm
+    worst_time: 2.5 s
+    run:
+      run_id: B1-seed1
+      archive_sha256: 5f0c6d1f8a4be2c77d90a1f3b86e24c50d9be3a7716f8245c0ab93de61742f8c
+      design_hash: 3b18e512dba79e4c8300dd08aeb37f8e728b8dad
+      case_hash: 8ab686eafeb1f44702738c8b0f24f2567c36da6d
+      design_files_hash: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  - case: B2
+    criterion: tip_deflection
+    status: fail
+    measured: 0.0081 m
+    limit: maximum at_most 5 mm
+    worst_time: 2.5 s
+    run:
+      run_id: B2-seed1
+      archive_sha256: a3c1f0b2946de85710fbd2c48e96a07b35d1f28c6e49b07a8d53c2f1096e4b7d
+      design_hash: 3b18e512dba79e4c8300dd08aeb37f8e728b8dad
+      case_hash: 5716ca5987cbf97d6bb54920bea6adde242d87e6
+      design_files_hash: unset
+  - case: B3
+    criterion: tip_deflection
+    status: not_run
+    limit: maximum at_most 5 mm

@@ -1,15 +1,15 @@
 # mechsim/record: contract
 
 Recorder, HDF5 run archive, archive reader, exports, run-twice comparison (REC). h5py and scipy only here; no engine
-types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycle: testing imports record only from
-`core_driver.py`).
+types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycle: of record, testing and scoring import
+`archive.py` and `validity.py`, which import nothing of theirs; all else only `core_driver.py` does).
 
 | File | Holds |
 |---|---|
 | `tick.py` | `TickRecord` and physics structs, frozen mirror of `core/kernel/.../tick_record.hpp` (incl. `coupling`: `CouplingSample(name, kind, value, digest)`, kinds none/real/integer/flag/payload; `PhysicsOutputs.joint_positions`, `joint_drive_torques` (`JointDriveTorque(joint, torque)`), `payloads` (`PayloadState(body, carrier, attached, force)`, carrier `WORLD_BODY` = -1 once released); `RopeTension(tension = load end, slack, max_tension)`); `RecordError` |
 | `layout.py` | `FIXED_SERIES` (path, unit, axis, dtype) canonical order; `BODY_SERIES` (the four `physics/bodies/*`, attr `names` only when named); `MEMBER_SERIES`, `ROPE_SERIES` (`ROPE_TENSION`, slack, `ROPE_MAX_TENSION`); `COLUMN_SERIES`, `Columns(names, units)`, `label_series`; `Series` (+ `names`, `units`), `Recording`; `seconds()` |
 | `stream.py` | `Recorder(base_rate, columns=None, bodies=())` (`bodies` names the body series' columns, count checked at the first row): `write_row`, `write_block(RowBlock)` (bulk intake: the same series, checks and messages as `write_row` per row; a failing block stores nothing; refused while a subscriber is registered, subscribers take rows through `write_row` only, REC-019), `subscribe(cb) -> int`, `unsubscribe`, `recording()`, `flush(path, identity, end)`; `RowLayout` (counts and names fixed by the first row), `RowBlock(layout, columns, coupling_kinds, states, state_index, events, drive_error)` |
-| `archive.py` | `RunIdentity` (controller_mode native, emulated, none; physics_adapter mujoco (archives of the retired bridge still read), native), `RunEnd`, `RunFault`, `write_archive(path, identity, end, recording, extra, columns)` (`extra` -> root attrs `meta_<key>`, read back as `RunArchive.extra`), `RunArchive(path)` reader, `coupling()`, `records()` replay, `repository_commit`, `tool_version` |
+| `archive.py` | `RunIdentity` (controller_mode native, emulated, none; physics_adapter mujoco (archives of the retired bridge still read), native), `RunEnd`, `RunFault`, `write_archive(path, identity, end, recording, extra, columns)` (`extra` -> root attrs `meta_<key>`, read back as `RunArchive.extra`), `RunArchive(path)` reader, `coupling()`, `records()` replay, `repository_commit`, `tool_version`; `design_files_hash(files)` (SCO-011; `RunIdentity.design_files_hash` is that of its own `design_folder`, stored nowhere), `archived_design_files(path)` (the files alone; None for no archive) |
 | `export.py` | `export_csv`, `export_json`, `export_mat(archive, path, names)`; index-column series exported with per-column names and units (`series[name] [unit]`, JSON `names`/`units`, MAT `series_columns`/`series_column_units`) |
 | `reader.py` | Engine-free read side (ruling 17; nothing from `mechsim._core`): `Kinematics`/`JointKinematics` (`of(model)`, `to_json`, `from_json`), `RecordingView` (+ `validity`, `first_springs`; the `RecordView` scoring and replay read: `pose:`, `joint:`, `actuator:`, `signal:` refs, events by the label table), `RecordArchiveReader.open(path) -> (RunMetadata, RecordingView)` (metadata `members`, `material_overrides`, `variation`, `integrity` from the extras), `DriverError`; re-exported by `testing/core_driver.py` |
 | `cpu.py` | `cpu_math_features() -> tuple \| None` (of `FEATURES` avx2, fma, fma4: what the C library's math functions use, glibc's active bits or the UCRT's switch; None off x86-64 or unreadable), `at_level(features)` (both avx2 and fma), `level_line(features, machine)` (the report note below it) (REC-029); never numpy's flags, which follow its own variable |
@@ -24,9 +24,10 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 - `time/tick`, `time/seconds`, `physics/...`, `signals/{pins,rails,actuator_efforts}/<name>` (group attr `names`),
   `controller/state` (index into `controller/state_names`), `events` (row, tick, seconds, source, kind, detail),
   `inputs/design_file`, `inputs/test_case_file` (bytes); `inputs/design_folder/<path>` (bytes; REC-030): the design's own
-  catalog and firmware files as they ran, only for a design with any; `RunIdentity.design_folder` = `((path, bytes), ...)` in
-  name order, `/` between, no path that leads out of a folder. From `RunReport.firmware_files` (`core_wiring.controller_party`,
-  taken with the build under its lock) and `design_catalog_files`, joined by the runner into `RunMetadata.design_folder`.
+  files as they ran, only for a design with any; `RunIdentity.design_folder` = `((path, bytes), ...)` in name order, `/`
+  between, no path that leads out of a folder. From `RunReport.firmware_files` (`core_wiring.controller_party`, taken with the
+  build under its lock), `design_catalog_files` and the runner's `_Beside` (`integrity.yaml`, the materials override, STEP
+  files and hulls), joined by the runner into `RunMetadata.design_folder`.
 - `coupling` group attrs `names`, `kinds` (name order); series `coupling/value/<name>` (float64, NaN for none and
   payload) and `coupling/digest/<name>` (S64, SHA-256 of a payload's canonical content, empty otherwise) (REC-028).
   Transmissions also record `shaft_load_torque`, `force`, `stretch`, `power_flow` (0 static, 1 forward, 2 backward).
@@ -65,12 +66,12 @@ types. `reader.py` imports `mechsim.testing.driver` and `.runner` types (no cycl
 
 | Section | File | Line |
 |---|---|---|
-| Run records | archive.py | 96 |
-| Repository and tool identity | archive.py | 201 |
-| HDF5 helpers | archive.py | 223 |
-| Writer | archive.py | 277 |
-| Value conversions | archive.py | 352 |
-| Reader | archive.py | 380 |
+| Run records | archive.py | 97 |
+| Repository and tool identity | archive.py | 224 |
+| HDF5 helpers | archive.py | 246 |
+| Writer | archive.py | 300 |
+| Value conversions | archive.py | 375 |
+| Reader | archive.py | 403 |
 | Kinematics | reader.py | 44 |
 | Record view | reader.py | 184 |
 | Archive reader | reader.py | 353 |
