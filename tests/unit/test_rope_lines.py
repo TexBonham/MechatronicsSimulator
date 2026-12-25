@@ -132,7 +132,7 @@ def test_the_plain_texts_name_every_rope_with_its_own_share_and_a_count_above_th
             assert sum(f"'{rope}' ({share})" in text for text in texts) == 1
     assert "until that is under 0.1 %" in printed[0][0]
     assert "`physics: {substeps: 20}`" in printed[1][0]
-    assert "takes about 120 `substeps`" in printed[2][0]
+    assert "after that: right ones take about 120 `substeps`." in printed[2][0]
 
 
 @pytest.mark.req("PHY-041")

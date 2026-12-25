@@ -1377,7 +1377,7 @@ def rope_lines(model: PhysicsModel, values: RopeValues, substeps: int = 1) -> tu
                 f"and pull are wrong after that: {again}."
             )
             if again == TAKES_MORE:
-                text = text.replace(again, "a run they can be trusted in takes about {substeps} `substeps`")
+                text = text.replace(again, "right ones take about {substeps} `substeps`")
             subject = (rope.name, f"{share_text(float(share))} at {float(at):.3g} s")
             over.append(Approximation(detail, Plain(text, "Rope", (subject,), needed)))
     return (*returned, *over)
