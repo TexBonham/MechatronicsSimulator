@@ -11,6 +11,7 @@ import pickle
 import re
 import typing
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -35,10 +36,12 @@ from mechsim.physics.native.translate import (
 )
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.run_lines import (
+    NOTES_PLAIN_KEY,
     PLAIN_KEY,
     WIDTH,
     Approximation,
     Plain,
+    note_text,
     number_text,
     plain_json,
     report_lines,
@@ -178,17 +181,13 @@ def _is_plain_call(node: ast.expr, module: ModuleType) -> bool:
     return callable(named) and _returns_plain(named)
 
 
-# Notes of the report, which are no approximation lines.
-NOTES = {"static_start_lines"}
-
-
 def _lines_without(module: ModuleType, functions: Sequence[ast.FunctionDef]) -> list[str]:
     """Where a function that makes approximation lines (its name ends in `_line` or `_lines`, or it fills `report`)
     returns or appends one that is no `Approximation`."""
     found: list[str] = []
     for function in functions:
         fills = any(argument.arg == "report" for argument in function.args.args) or function.name == "translate"
-        makes = function.name.endswith(("_line", "_lines")) and function.name not in NOTES
+        makes = function.name.endswith(("_line", "_lines"))
         if makes and function.name != "_creep_line" and not _returns_plain(getattr(module, function.name)):
             found.append(f"{function.name}: annotated as plain strings")
         if not (fills or makes):
@@ -255,6 +254,26 @@ def test_every_line_the_driver_adds_to_the_run_comes_from_a_maker_of_plain_texts
                 assert text in fields or _is_plain_call(part, core_driver), f"line {node.lineno}: {text}"
                 seen.append(text)
     assert len(seen) - seen.count("self.approximations") >= 14
+
+
+# ===== Notes of the report ===============================================
+
+
+@pytest.mark.req("SCO-013", "REC-012")
+def test_a_note_is_printed_in_its_plain_text_and_stored_as_its_detail() -> None:
+    note = Approximation("static start (ENG-054): 9 solves", Plain("It is at rest."))
+    assert [note_text(item) for item in (note, "a note without a plain text")] == [
+        "It is at rest.",
+        "a note without a plain text",
+    ]
+    stored = core_driver._notes_entry((note, "a note without a plain text"))
+    assert json.loads(stored["notes"]) == [str(note), "a note without a plain text"]
+    assert stored[NOTES_PLAIN_KEY] == plain_json([note, "a note without a plain text"])
+    read = with_plain(json.loads(stored["notes"]), stored[NOTES_PLAIN_KEY])
+    assert [note_text(item) for item in read] == ["It is at rest.", "a note without a plain text"]
+    # An archive whose notes have no plain text keeps the bytes it had, and one without notes too.
+    assert core_driver._notes_entry(("a note without a plain text",)) == {"notes": '["a note without a plain text"]'}
+    assert core_driver._notes_entry(()) == {}
 
 
 # ===== Lines that come as text alone =====================================
@@ -626,24 +645,26 @@ def test_a_number_the_engine_does_not_take_is_never_advised(substeps: int) -> No
     assert [line.plain for line in kept if isinstance(line, Approximation)] == [line.plain for line in lines]
     for line in lines:
         wanted = line.plain.wants
-        assert "the most that runs" not in line.plain.printed()
+        assert "sure to run" not in line.plain.printed()
         for largest in {substeps, wanted - 1, max(substeps - 1, 1)}:
             (told,) = translate.within_reach([line], substeps, _up_to(largest))
             assert told == line
             assert_plain(told)
             printed = told.plain.printed()
-            assert {int(number) for number in re.findall(r"substeps: (\d+)", printed)} <= {largest}, printed
+            # Above 100 no number is asked for its own sake, so none is said to be sure.
+            sure = min(largest, COUNTS_ASKED)
+            assert {int(number) for number in re.findall(r"substeps: (\d+)", printed)} <= {sure}, printed
             assert str(wanted) not in re.findall(r"\d+", printed.partition("): ")[2]), printed
-            if largest == substeps:
+            if largest >= substeps >= sure:
                 assert "un again" not in printed
-                assert "ore `substeps` end the run" in printed
+                assert "ore `substeps` can end the run" in printed
             else:
                 ways = (
-                    "un again with `physics: {{substeps: {}}}`, the most that runs",
-                    "at most {} `substeps` run, and ",
+                    "un again with `physics: {{substeps: {}}}`, the most that is sure to run",
+                    ": {} `substeps` surely run, more may not; ",
                 )
-                ways += ("he most that runs is `physics: {{substeps: {}}}`",)
-                assert any(way.format(largest) in printed for way in ways), printed
+                ways += ("he most that is sure to run is `physics: {{substeps: {}}}`",)
+                assert any(way.format(sure) in printed for way in ways), printed
         (refused,) = translate.within_reach([line], substeps, _up_to(0))
         assert_plain(refused)
         assert "Not even `substeps: 1` runs: " in refused.plain.printed()
@@ -670,37 +691,53 @@ def _said(line: str) -> str:
     return line
 
 
+# What the engine takes of the jib arm on its wire (ACC-056), as milestone 9's second reader found it.
+ISLANDS = {*range(1, 15), 16, *range(19, 83), *range(84, 94)}
+
+
+@pytest.mark.req("SCO-013", "ENG-052", "PHY-035")
+def test_a_number_that_is_taken_stays_whatever_another_line_wants() -> None:
+    """One refused number, the shaft's 460, took the tube's 28, which runs, down to 14: each line is asked for alone.
+    A refused one names the count up to which every number is taken and never one beyond a gap."""
+
+    def takes(count: int) -> bool:
+        return count in ISLANDS
+
+    def told(substeps: int, wants: Sequence[int], asks: Callable[[int], bool] = takes) -> list[str]:
+        lines = [
+            Approximation(f"line {count}", translate.advised("It is so.", "As it was.", "M {substeps}", "F", count))
+            for count in wants
+        ]
+        lines = [Approximation(line, replace(line.plain, none="N")) for line in lines]
+        return [_said(line).removeprefix("It is so. ") for line in translate.within_reach(lines, substeps, asks)]
+
+    kept = "As it was."
+    assert told(1, (28, 460, 15, 16, 9, 83, 93)) == [kept, "M 14", "M 14", kept, kept, "M 14", kept]
+    # At the sure count, and in a run beyond it that the engine took, a refused number has nowhere surer to go.
+    assert told(14, (28, 460)) == [kept, "F"]
+    assert told(28, (56, 460)) == [kept, "F"]
+    # The run's own number refused: back to the sure count. Not even 1 taken: the error says what to do, unless this run
+    # stands on a number that is taken.
+    assert told(15, (460,)) == ["M 14"]
+    assert told(5, (30,), lambda count: count == 7) == ["N"]
+    assert told(7, (30,), lambda count: count == 7) == ["F"]
+
+
 @pytest.mark.req("ENG-052", "PHY-035")
-def test_the_most_is_below_the_first_number_refused_even_where_a_greater_one_is_taken() -> None:
-    """The engine's check is not monotone (`test_carried_stability.cpp`), so what is taken beyond a refusal is left."""
-    islands = {1, 2, 3, 4, 5, 9, 10}
+def test_the_sure_count_is_that_up_to_which_every_number_was_asked_and_taken() -> None:
+    """The engine's check is not monotone (`test_carried_stability.cpp`), so what is taken beyond a refusal is left, and
+    past `COUNTS_ASKED` nothing is said to be sure."""
     asked: list[int] = []
 
     def takes(count: int) -> bool:
         asked.append(count)
-        return count in islands
+        return count in ISLANDS
 
-    assert translate.largest_substeps(takes, 2, 28) == 5
-    # The run's own number, then one by one: none is said to run that was not asked.
-    assert asked == [2, 3, 4, 5, 6]
-    assert translate.largest_substeps(takes, 9, 28) == 10
-    assert translate.largest_substeps(takes, 7, 28) == 5
-    assert translate.largest_substeps(_up_to(0), 3, 28) == 0
-    # At the most already, just below what was refused, and past the numbers that are asked one by one: 100 answers and
-    # then halvings of what is left, at most log2(6000) + 1 of them.
-    assert translate.largest_substeps(_up_to(13), 13, 14) == 13
-    assert translate.largest_substeps(_up_to(27), 1, 28) == 27
-    for most in (99, 100, 101, 4321, 5999):
-        asked.clear()
-
-        def far(count: int, most: int = most) -> bool:
-            asked.append(count)
-            return count <= most
-
-        assert translate.largest_substeps(far, 1, 6000) == most
-        assert len(asked) <= 100 + 14
-        assert translate.largest_substeps(far, 7000, 9000) == most
-    assert translate.largest_substeps(_up_to(170), 150, 6000) == 170
+    assert translate.sure_substeps(takes) == 14
+    assert asked == list(range(1, 16))
+    assert translate.sure_substeps(_up_to(0)) == 0
+    for most in (1, 99, 100, 101, 5999):
+        assert translate.sure_substeps(_up_to(most)) == min(most, COUNTS_ASKED)
 
 
 @pytest.mark.req("PHY-035", "ENG-052")
@@ -765,5 +802,7 @@ def test_a_rope_held_whole_says_what_it_bears() -> None:
 
 
 @pytest.mark.req("SCO-013")
-def test_the_spec_names_the_archives_key() -> None:
-    assert f"`{PLAIN_KEY}`" in (ROOT / "docs" / "spec" / "rec.md").read_text(encoding="utf-8")
+def test_the_spec_names_the_archives_keys() -> None:
+    spec = (ROOT / "docs" / "spec" / "rec.md").read_text(encoding="utf-8")
+    assert f"`{PLAIN_KEY}`" in spec
+    assert f"`{NOTES_PLAIN_KEY}`" in spec

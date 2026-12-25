@@ -77,7 +77,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Rows | core_driver.py | 179 |
 | Driver | core_driver.py | 468 |
 | Archives | core_driver.py | 1232 |
-| Services | core_driver.py | 1402 |
+| Services | core_driver.py | 1406 |
 | Errors and runner state | core_wiring.py | 186 |
 | Runner party | core_wiring.py | 240 |
 | Joint places and inertia | core_wiring.py | 341 |

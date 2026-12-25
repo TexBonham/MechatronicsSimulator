@@ -406,13 +406,18 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
     )
     assert len(flagged) == 2
     assert_plain(lines[0])
-    assert "this run shows no sign of that" in lines[0].plain.printed()
-    # Where the result is not valid no line says it is, and both lines are one printed line (SCO-013).
+    assert (
+        lines[0].plain.printed().startswith(f"Flexible body 'bar' ({ratio:.3g}): the body bent at most the number in ")
+    )
+    # Where the result is not valid no line says it is, and a second one says what to do (SCO-013).
     for line in flagged:
         assert_plain(line)
-    (printed,) = report_lines(flagged)
-    assert printed.text.startswith("Flexible body 'bar': from 2.125 s on ")
-    assert "not valid" in printed.text
+    printed, by_hand = [line.text for line in report_lines(flagged)]
+    assert printed.startswith("Flexible body 'bar': from 2.125 s on ")
+    assert "13.5 times as far as a steady pull" in printed
+    assert "not valid after that, and nothing judges them." in printed
+    assert "divide the torque of the joint that holds the body by the section's modulus" in by_hand
+    assert "leave `flexible` out and put the body's softness into that joint" in by_hand
     assert "static deflection over its travel) 13.5 against" in flagged[0]
     assert "the foot at 0.25 m, the largest nodal relative deflection 0.00135 m" in flagged[0]
     assert "the window peak 2e-05 m and the floor 0.0001 m" in flagged[0]
@@ -422,6 +427,28 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
     )
     assert "ruling 69" in flagged[1]
     assert translate.carried_validity_lines(_physics(_design([])), [(0.0,) * 14]) == ()
+
+
+@pytest.mark.req("PHY-035", "SCO-013")
+def test_what_the_line_makes_of_how_far_the_body_rang() -> None:
+    """Brief M9-P3: nothing judged is no all-clear, up to `SHAKEN` the bending follows the load, from there to the limit
+    it is right to the ratio at best."""
+    model = _physics(_design(["slide"]))
+    said: dict[float, str] = {}
+    for ratio in (0.0, 1e-3, 1.2, 1.2001, 2.04):
+        value = (1e-3, 0.0, 0.0, 0.0, 0.1, 50.0, 1e-3, ratio, False, 0.0, 0.25, 1e-4, 2e-5, 1.35e-3)
+        (line,) = translate.carried_validity_lines(model, [value])
+        assert_plain(line)
+        said[ratio] = line.plain.printed()
+    assert translate.SHAKEN == 1.2
+    assert said[0.0].startswith("Flexible body 'bar': this run judged no bending under a load, ")
+    assert "Nothing to do" not in said[0.0]
+    for ratio, shown in ((1e-3, "0.001"), (1.2, "1.2")):
+        assert said[ratio].startswith(f"Flexible body 'bar' ({shown}): the body bent at most ")
+        assert said[ratio].endswith("up to 1.2 the bending follows the load. Nothing to do.")
+    for ratio, shown in ((1.2001, "1.2"), (2.04, "2.04")):
+        assert said[ratio].startswith(f"Flexible body 'bar' ({shown}): the body rang and bent ")
+        assert said[ratio].endswith("right to that factor at best, too high or too low.")
 
 
 @pytest.mark.req("PHY-035")

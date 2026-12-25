@@ -1549,31 +1549,24 @@ void NativeAdapter::keep_carried_start(Engine& e, bool held) {
 
 namespace {
 
-// Every count up to this is asked, for the check is not monotone; beyond it one ask can cost a tenth of a second for
-// each of thousands (a carriage's foot is searched along its member), so halving finds one whose next is refused.
+// At most this many counts are asked one by one: the check is not monotone, and one ask can cost a tenth of a second (a
+// carriage's foot is searched along its member).
 constexpr int counts_asked = 100;
 
-// What the refusal says to do: the most below the first count that the check refuses, `refused` the run's own.
-std::string carried_advice(const std::function<bool(int)>& takes, int refused) {
-    int most = 0;
-    while (most < counts_asked && most + 1 < refused && takes(most + 1)) {
-        ++most;
+// What the refusal says to do: the count up to which the check takes every one. A greater one that it takes beyond a gap
+// is not named, for near the gap's edge a run that is taken can be close to its limit.
+std::string carried_advice(const std::function<bool(int)>& takes) {
+    int sure = 0;
+    while (sure < counts_asked && takes(sure + 1)) {
+        ++sure;
     }
-    if (most == counts_asked) {
-        int above = refused;
-        while (above - most > 1) {
-            const int middle = most + ((above - most) / 2);
-            if (takes(middle)) {
-                most = middle;
-            } else {
-                above = middle;
-            }
-        }
-    }
-    if (most == 0) {
+    if (sure == 0) {
         return "Not even `substeps: 1` runs: leave `flexible` out of this body";
     }
-    return "The most that runs is `physics: {substeps: " + std::to_string(most) + "}`";
+    if (sure == 1) {
+        return "`physics: {substeps: 1}` runs";
+    }
+    return "Every number up to `physics: {substeps: " + std::to_string(sure) + "}` runs";
 }
 
 }  // namespace
@@ -1620,7 +1613,7 @@ void NativeAdapter::step() {
         } catch (const eng::CarriedLagError& error) {
             std::string advice = "Take fewer `substeps`";
             if (e.steps == 0 && e.carried->takes) {
-                advice = carried_advice(e.carried->takes, e.substeps);
+                advice = carried_advice(e.carried->takes);
             }
             throw AdapterError(e.steps, "engine: " + error.subject() + ". " + advice + " (" + error.numbers() + ")");
         } catch (const eng::EngineError& error) {

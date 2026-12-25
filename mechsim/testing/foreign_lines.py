@@ -28,7 +28,8 @@ def _unused_values(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
 def _component_masses(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(
         f"The components' own masses, {float(found['mass']):.3g} kg in {found['count']} of them, weigh nothing here "
-        "unless you counted them into a body's `mass_properties`. If they matter, put them there."
+        "unless you counted them into a body's `mass_properties`. If they matter, put them there; this line stays when "
+        "you have."
     )
 
 

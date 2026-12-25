@@ -21,6 +21,7 @@ from mechsim.integrity.beam import (
     shear_stress,
 )
 from mechsim.integrity.plugin import CheckResult, CheckRow, IntegrityCheck, RunInputs, Spread, not_evaluated
+from mechsim.run_lines import Approximation, Plain, number_text
 from mechsim.schema_base import StrictModel
 
 FLAG = "safety_factor_below_minimum"
@@ -37,17 +38,27 @@ def unresolved_note(member: str, bound: float, causes: tuple[str, ...]) -> str:
     )
 
 
-def hogging_note(member: str, bound: float, read: float) -> str:
+def hogging_note(member: str, bound: float, read: float, largest: float | None = None) -> Approximation:
     """The line of a carrying member whose read under a carried couple can be low (INT-005, ruling 79): the bound
-    3 w l^2 in N m and as a fraction of the largest read in the rows where it can occur (inf when that read is 0)."""
+    3 w l^2 in N m and as a fraction of the largest read in the rows where it can occur (inf when that read is 0).
+    Its plain text (SCO-013) sets the bound beside the `largest` bending moment anywhere in the member (N m), which the
+    strength is judged at, where the caller has that."""
     fraction = math.inf
     if read > 0.0:
         fraction = bound / read
-    return (
+    detail = (
         f"strength of {member!r}: may read low under a carried couple at a foot point where the own weight's moment "
         f"hogs, by at most 3 w l^2 = {bound:.6g} N m (static own weight; more while the member rings), "
         f"{fraction:.3g} of the largest read there, {read:.6g} N m (INT-005, ruling 79)"
     )
+    beside = "the largest in the body"
+    if largest is not None:
+        beside += f", {number_text(largest)} N m"
+    text = (
+        f"beside a joint it carries the bending moment may read up to {number_text(bound)} N m too low, more while it "
+        f"rings. Nothing to do unless that is much against {beside}."
+    )
+    return Approximation(detail, Plain(text, "Flexible body", ((member, ""),)))
 
 
 def judged(inputs: RunInputs, margin: Spread) -> tuple[str, ...]:
@@ -87,8 +98,10 @@ class Strength(IntegrityCheck):
                 hogging = hogging_rows(member, inputs.bodies)
                 weight = own_weight_bound(member, inputs.gravity) * inputs.load_factor
                 if weight > 0.0 and bool(hogging.any()):
-                    largest = np.where(reads.found.astype(bool), np.abs(reads.values), 0.0)[hogging].max()
-                    notes.append(hogging_note(member.name, weight, float(largest)))
+                    under = np.where(reads.found.astype(bool), np.abs(reads.values), 0.0)
+                    ends = (np.abs(loads.start_moment[:, 2]), np.abs(loads.end_moment[:, 2]))
+                    largest = max(float(part.max()) for part in (*ends, np.abs(moments), under))
+                    notes.append(hogging_note(member.name, weight, float(under[hogging].max()), largest))
                 bound = reads.bound
                 if bound.size > 0 and float(bound.max()) > 0.0:
                     added = bound * member.section.c_y / member.section.i_z

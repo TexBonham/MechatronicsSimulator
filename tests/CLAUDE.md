@@ -156,10 +156,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Fault routing through the driver | unit/test_runner.py | 791 |
 | Overrides and part substitution | unit/test_runner.py | 835 |
 | Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1011 |
-| Statistics | unit/test_scoring.py | 92 |
-| Criteria | unit/test_scoring.py | 192 |
-| Cases and errored runs | unit/test_scoring.py | 614 |
-| Suites, report, baselines | unit/test_scoring.py | 690 |
+| Statistics | unit/test_scoring.py | 93 |
+| Criteria | unit/test_scoring.py | 193 |
+| Cases and errored runs | unit/test_scoring.py | 615 |
+| Suites, report, baselines | unit/test_scoring.py | 713 |
 | Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 861 |
 | Shipped examples | unit/test_test_case_schema.py | 122 |
 | Header | unit/test_test_case_schema.py | 184 |

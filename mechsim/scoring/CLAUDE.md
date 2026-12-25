@@ -43,6 +43,8 @@ nothing.
   abs(speed) x interval < microstep / 10) at or before the case's `integrity.evaluate_from` (TST-044), missed steps
   differenced there and unevaluable unless the final sample rests; with a start above 0 a `note:` line per motor a
   criterion reads gives the count at that rest and the least margin before it (`_StepperView.before_line`).
+- Printed, not stored (SCO-013): a note in its plain text where it has one (`run_lines.note_text`; `CaseScore.notes` holds the
+  details), a measured value of unit 1 without it (`printed_text`; `measured_text` is the baseline's).
 - Stepper range (SCO-033): `range_line(stepper, recording)`, one report note per motor below 16 microsteps or at 99 % of
   its curve's last speed (`COARSEST_MICROSTEPS`, `LAST_SPEED_SHARE`, LIB-022's rows); no effect on any status.
 - Not valid (SCO-029, rulings 69, 72): `RecordingView.validity` flagged members: `safety_factor:` and a history-less `deflection:` unevaluable with `CarriedValidity.reason()`; a deflection history NaN after the flag time (`read_not_valid` names the reason); `integrity_not_valid` events are crossing lines with the reason and make an otherwise passing or errored case errored (`CaseScore.error` the reason).
@@ -56,10 +58,10 @@ nothing.
 | Section | File | Line |
 |---|---|---|
 | Errors and result types | score.py | 66 |
-| Criteria | score.py | 132 |
-| Structural and swing views | score.py | 259 |
-| Steppers | score.py | 477 |
-| Not valid, crossings and approximations | score.py | 768 |
-| Case scoring | score.py | 835 |
-| Criterion evaluation | score.py | 878 |
-| Suite, baseline and report | score.py | 1173 |
+| Criteria | score.py | 138 |
+| Structural and swing views | score.py | 265 |
+| Steppers | score.py | 483 |
+| Not valid, crossings and approximations | score.py | 786 |
+| Case scoring | score.py | 853 |
+| Criterion evaluation | score.py | 896 |
+| Suite, baseline and report | score.py | 1191 |
