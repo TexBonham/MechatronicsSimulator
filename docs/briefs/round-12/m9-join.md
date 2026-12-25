@@ -12,3 +12,5 @@ Branch `wip/12-land4` from the round branch; merge `wip/12-e3`, then `wip/12-l2`
 
 1. to 3.: with E3's second fix round (`m9-e3-fix2.md`).
 4. L2's advice of `substeps` on contact, jerk, bias and efficiency has no upper bound where the modes' has 100: one rule for all, in SCO-013.
+
+**From CI on e5f48a8:** `python-windows` red, two tests: `test_the_adapters_lines_on_every_shipped_design_are_plain_and_none_is_dropped[gantry-*]` takes the first file of the folder, which on Windows is `baseline.yaml` (paths sort without case there). It takes a case file, by the runner's own rule for what a case is.
