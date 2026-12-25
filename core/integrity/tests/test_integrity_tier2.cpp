@@ -482,9 +482,8 @@ TEST_CASE("a breakable fastening releases its weld at the first tick its load pa
     // Under the slow ramp the welded block's acceleration is zero once the start transient has decayed (critically
     // damped at 1 kHz, backward Euler: gone in a few ticks), so the weld force balances the step's applied pull and
     // gravity exactly. The pull published at tick n acts in the step from (n + 1) h (as for the column), and the
-    // engine records the weld force at the step's start state (core/engine/CLAUDE.md: payload and contact outputs at
-    // the step's start), the equilibrium of the step before: the row stamped (n + 3) h records
-    // sqrt(F(n h)^2 + (m g)^2). F(0.400) < F_c < F(0.401), so the first row past B is 404 ms, and the release request
+    // engine records the weld force that step applied (ENG-035): the row stamped (n + 2) h records
+    // sqrt(F(n h)^2 + (m g)^2). F(0.400) < F_c < F(0.401), so the first row past B is 403 ms, and the release request
     // goes out in that row's tick.
     const Result r = run_native(block_doc(), block_limits(true), pull, 500);
     REQUIRE(r.report.outcome == kernel::RunOutcome::end_condition_met);
@@ -497,7 +496,7 @@ TEST_CASE("a breakable fastening releases its weld at the first tick its load pa
         }
     }
     std::cout << "fastener break: F_c " << f_c << " N, first recorded load past B at " << first_over << " ms\n";
-    CHECK(first_over == 404);
+    CHECK(first_over == 403);
     REQUIRE(r.trace->requests.size() == 1);
     CHECK(r.trace->requests[0].kind == kernel::ModelChangeKind::LoadReleased);
     CHECK(r.trace->requests[0].index == 1);
