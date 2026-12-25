@@ -106,7 +106,8 @@ RopeSegment rope_segment(const Eigen::Vector3d& a, const Eigen::Vector3d& a_velo
     return out;
 }
 
-RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping) {
+RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping,
+                              bool transverse) {
     RopeStepForce out;
     double tension = stiffness * (segment.length - rest);
     if (segment.taut) {
@@ -116,7 +117,7 @@ RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double st
     out.start = tension * segment.direction;
     out.axial = segment.direction * segment.direction.transpose();
     out.stiffness = stiffness * out.axial;
-    if (tension > 0.0) {
+    if (transverse && tension > 0.0) {
         out.stiffness += (tension / segment.length) * (Eigen::Matrix3d::Identity() - out.axial);
     }
     return out;

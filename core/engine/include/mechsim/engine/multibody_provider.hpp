@@ -109,6 +109,9 @@ struct MultibodyOutputs {
     // 1 when the start set held (always without ropes, a transmission's efficiency re-solve and a joint drive's
     // opened or closed flank, joint_backlash.hpp, aside).
     int rope_passes = 0;
+    // How often a set of taut segments came back in the step (rope.hpp, A set that comes back): 0 in a step solved in
+    // full; from 1 some segments are judged by their pull, from 2 they pull without their transverse term.
+    int rope_returns = 0;
 };
 
 struct ConstraintError {
@@ -406,9 +409,21 @@ private:
     void validate_drag_model() const;
     [[nodiscard]] std::vector<std::string> drag_owners() const;
     void add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
-    // Per rope, per segment (from end first): 1 when the segment's length at (q, v) is at or above its rest length.
-    [[nodiscard]] std::vector<std::vector<std::uint8_t>> rope_length_set(const Eigen::VectorXd& q,
-                                                                         const Eigen::VectorXd& v) const;
+    // Per rope, per segment (from end first), a flag.
+    using RopeFlags = std::vector<std::vector<std::uint8_t>>;
+    // 1 when the segment's length at (q, v) is at or above its rest length.
+    [[nodiscard]] RopeFlags rope_length_set(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    // The set to solve the step with after rope_set_ ended at `after`; rope_set_ itself when the two agree (rope.hpp,
+    // Taut set; once a set has come back, A set that comes back).
+    [[nodiscard]] RopeFlags rope_next_set(const State& before, const State& after, double h) const;
+    // A set came back: the segments that differ between the sets from first to last (those of the cycle) are judged by
+    // their pull from here. Whether that changed the step's terms.
+    bool rope_set_returned(std::vector<RopeFlags>::const_iterator first, std::vector<RopeFlags>::const_iterator last);
+    [[nodiscard]] std::string judged_segments() const;
+    // What a segment of the set pulls with in the step.
+    [[nodiscard]] RopeStepForce rope_segment_pull(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
+    // The velocity the step solved: v of its end, a Free root's before its carry.
+    [[nodiscard]] Eigen::VectorXd solved_velocity(const State& after) const;
     // Whether segment s of rope r is taut in the step: the step's set while step() settles it, else seg's length.
     [[nodiscard]] bool rope_segment_in_set(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
     void setup_members_and_ropes();
@@ -537,8 +552,10 @@ private:
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
     // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
     // M4-E12b2, Part B); the default tier's code never writes it from a const member.
-    mutable std::vector<std::vector<std::uint8_t>> rope_set_;
+    mutable RopeFlags rope_set_;
     bool rope_set_active_ = false;
+    RopeFlags rope_judged_;  // while a step's set has come back: the segments judged by their pull; else empty
+    int rope_returns_ = 0;   // how often a set has come back in this step
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
         Eigen::Index member = 0;

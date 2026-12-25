@@ -117,3 +117,21 @@ built.
   had not been pulled. The event's value and the tension held back before the evaluation start are the applied force. On
   the second-order tier, whose reactions carry the start's force, that one is judged; no segment changes class there, so
   every state's law has acted. `RopeOutput::tension` and the recorded tensions stay the law's at the end state.
+- Slack rule, a set that comes back: where a step's passes meet a set of taut segments a second time, the rule by true
+  length has no answer or goes round it, and the run ended there. Two causes: an end on a turning body leaves its
+  straight path by up to (h omega)^2 r / 2, so a segment held just past its rest length truly ends short of it and no set
+  agrees; and a rope at its limit in every segment is decided by round-off. For the rest of such a step the segments that
+  differed are judged by the end stretch e' = e0 + h n . u their pull is made of, with a dead band of its round-off;
+  after a second return they pull without their transverse stiffness; after a third they change one at a time, lowest
+  first. Steps without a return are what they were, bit for bit.
+- Why it ends. Without the transverse terms of those segments the stretches solve e' = q - h^2 W F with one matrix
+  W = J A^-1 J^T, positive semidefinite, whatever the set. Without a damper F = K e'_+ and I + h^2 W K is a P-matrix:
+  one set agrees, and Murty's least-index rule reaches it without meeting a set twice. With a damper, whose force jumps
+  down by (c / h) e0 at e' = 0, at least one set agrees, the one at the lowest point of the energy the step minimises,
+  and two can; that the least-index rule reaches one is not proven, and no counterexample is known. The search has 4096
+  solves of its own (`rope_return_cap`), all the sets of 12 segments, and past them ends the run with the rope, the
+  segments and the time named.
+- What it costs: a pulling segment may truly end short of its rest length by its ends' arcs; one that pulls nothing may
+  end past it by the same and its turning; from the second return the pull keeps the step's start direction; a step may
+  gain k e' (x + a) + k (x + a)^2 / 2 of energy per segment, x the length its turning adds and a the arcs (`rope.hpp`).
+  Each shrinks with h^2. `rope_returns` counts such steps in the engine's outputs; no recording holds them yet.
