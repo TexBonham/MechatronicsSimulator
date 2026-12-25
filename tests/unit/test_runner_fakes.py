@@ -175,6 +175,9 @@ class FakeArchiver:
     def __init__(self) -> None:
         self.written: list[tuple[Path, RunMetadata]] = []
 
+    def design_files(self, path: Path) -> tuple[tuple[str, bytes], ...] | None:
+        return None
+
     def write(self, path: Path, recording: FakeRecording, metadata: RunMetadata) -> str:  # type: ignore[override]
         rows = []
         for time, event_row in zip(recording.times(), recording._rows, strict=True):

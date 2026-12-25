@@ -35,7 +35,7 @@ from mechsim.scoring.statistics import (
     window_indices,
     within,
 )
-from mechsim.testing.baseline import RunIdentity, baseline_text, diff_baselines, load_baseline
+from mechsim.testing.baseline import RunIdentity, baseline_text, diff_baselines, file_digests, load_baseline
 from mechsim.testing.driver import (
     FAULT_KIND,
     INTEGRITY_KIND,
@@ -768,6 +768,25 @@ def test_the_regression_diff_lists_what_changed_first() -> None:
     ]
     with pytest.raises(ValueError, match="cannot diff suite"):
         regression_diff(SuiteScore("other", new.design, new.cases), old)
+
+
+@pytest.mark.req("SCO-011", "SCO-012")
+def test_the_report_and_the_baseline_carry_the_digest_of_the_designs_files() -> None:
+    """The line of the files that changed stands under the status that changed, which reads as it does without it."""
+    runs = [IDENTITY.model_copy(update={"design_files_hash": digest}) for digest in ("1" * 64, "2" * 64)]
+    before = suite_baseline(_suite(_scored("a", "3 V", run=runs[0])))
+    assert before.entries[0].run == runs[0]
+    now = _suite(_scored("a", "2 V", run=runs[1]))
+    held = {
+        "1" * 64: file_digests([("parts/mine.yaml", b"1")]),
+        "2" * 64: file_digests([("parts/mine.yaml", b"2")]),
+    }
+    text = report_markdown(now, regression_diff(now, before, held))
+    assert f"design blob `{'b' * 40}`, design's files `{'2' * 64}`, case blob `{'c' * 40}`" in text
+    line = "  - X1: the design's files changed since the baseline: parts/mine.yaml\n"
+    assert f"### Newly failing (1)\n\n- X1 / a: pass -> fail\n{line}\n### Unchanged (0)" in text
+    same = report_markdown(now, regression_diff(now, suite_baseline(_suite(_scored("a", "3 V", run=runs[1]))), held))
+    assert same == text.replace(line, "")
 
 
 @pytest.mark.req("SCO-012")

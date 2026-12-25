@@ -13,11 +13,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import numpy as np
@@ -33,6 +34,7 @@ from mechsim.design.schema import (
     DesignError,
     LoadedCatalog,
     OpenParameter,
+    StepGeometry,
     blob_hash_of,
     design_catalog_files,
     design_registry,
@@ -49,6 +51,7 @@ from mechsim.integrity.tier1 import design_folder
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError
 from mechsim.library.schema import QuantityParameter
+from mechsim.record.archive import design_files_hash
 from mechsim.schema_base import format_errors, one_line
 from mechsim.scoring.score import (
     CaseScore,
@@ -61,7 +64,15 @@ from mechsim.scoring.score import (
     score_run,
     suite_baseline,
 )
-from mechsim.testing.baseline import Baseline, BaselineDiff, BaselineError, RunIdentity, load_baseline
+from mechsim.testing.baseline import (
+    Baseline,
+    BaselineDiff,
+    BaselineError,
+    FileDigests,
+    RunIdentity,
+    file_digests,
+    load_baseline,
+)
 from mechsim.testing.driver import (
     Archiver,
     Builder,
@@ -802,6 +813,9 @@ def check_precondition(case: Case, reported: Mapping[str, bool | str]) -> None:
 
 @dataclass(frozen=True)
 class RunResult:
+    """`design_files` holds the design's own files of the run archived, and those of the archive it took the place of,
+    as `regression_diff` takes them."""
+
     score: CaseScore
     report: RunReport | None = None
     metadata: RunMetadata | None = None
@@ -809,6 +823,7 @@ class RunResult:
     config: RunConfig | None = None
     commands: tuple[ScheduledCommand, ...] = ()
     faults: tuple[ScheduledFault, ...] = ()
+    design_files: Mapping[str, FileDigests] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -920,19 +935,111 @@ def _optional_float(value: Any) -> float | None:
     return float(value)
 
 
-def material_overrides(design_path: Path) -> MaterialOverridesRecord | None:
-    """The overrides file the design names under `materials.overrides` (relative to the design file): its text and
-    sha256, recorded with the run (brief M's metadata key); None when the design names none."""
-    data = _plain(design_path, "design")
-    materials = data.get("materials")
-    if not isinstance(materials, dict) or materials.get("overrides") is None:
-        return None
-    path = design_path.parent / str(materials["overrides"])
+LARGE_DESIGN_FILES = 50_000_000
+FILE_CHANGED = "changed, or saved again, while the run was made of it: run again"
+
+
+@dataclass(frozen=True)
+class _Read:
+    """A file as it was read, None for one that is not there or does not open, and when it was last written: of a file
+    changed and changed back between two readings the bytes alone would say nothing."""
+
+    content: bytes | None = None
+    written: tuple[int, int] = (0, 0)
+
+
+def _read_once(path: Path) -> _Read:
     try:
-        raw = path.read_bytes()
-    except OSError as error:
-        raise RunnerError(f"{design_path}: materials.overrides: cannot read {path}: {error}") from error
-    return MaterialOverridesRecord(raw.decode("utf-8"), hashlib.sha256(raw).hexdigest())
+        with path.open("rb") as file:
+            content = file.read()
+            status = os.fstat(file.fileno())
+    except OSError:
+        return _Read()
+    return _Read(content, (status.st_mtime_ns, status.st_ctime_ns))
+
+
+@dataclass(frozen=True)
+class _Beside:
+    """The files beside the design file that a run opens by their names (REC-030): `integrity.yaml` and the materials
+    overrides, read from the build to the integrity results, and the STEP files and hulls of its bodies, read by the
+    build alone. Each of their readers opens them anew, so the run takes them before the first and asks after the last
+    whether they are still what it took (`check`). A file that does not open is told by its reader, in its words."""
+
+    folder: Path
+    overrides: str | None
+    configured: Mapping[str, _Read]
+    shapes: Mapping[str, _Read]
+
+    def check(self, *groups: Mapping[str, _Read]) -> None:
+        wrong: list[str] = []
+        for name, taken in [item for group in groups for item in group.items()]:
+            path = self.folder / name
+            if _read_once(path) != taken:
+                wrong.append(f"{path}: {FILE_CHANGED}")
+            elif taken.content is None and name != INTEGRITY_FILE:
+                wrong.append(f"{path}: cannot be read")
+        if len(wrong) > 0:
+            raise RunnerError("\n".join(wrong))
+
+    def files(self) -> dict[str, bytes]:
+        """What the archive holds of them, each by its path below the design's folder; a file outside it has none."""
+        held: dict[str, bytes] = {}
+        for name, taken in (*self.configured.items(), *self.shapes.items()):
+            path = _path_within(name)
+            if taken.content is not None and path is not None:
+                held[path] = taken.content
+        return held
+
+    def material_overrides(self) -> MaterialOverridesRecord | None:
+        """The text and the sha256 of the overrides file, recorded with the run (brief M's metadata key)."""
+        if self.overrides is None:
+            return None
+        content = self.configured[self.overrides].content or b""
+        return MaterialOverridesRecord(content.decode("utf-8"), hashlib.sha256(content).hexdigest())
+
+    def notes(self, design_folder: tuple[tuple[str, bytes], ...]) -> tuple[str, ...]:
+        """The report's lines on what the archive holds of them."""
+        lines: list[str] = []
+        if self.overrides is not None and _path_within(self.overrides) is None:
+            lines.append(
+                f"materials.overrides: {self.overrides!r} is not in the design's folder: the archive holds its text "
+                "among the run's metadata, not with the design's files (REC-030)"
+            )
+        size = sum(len(content) for _, content in design_folder)
+        if size > LARGE_DESIGN_FILES:
+            name, largest = max(design_folder, key=lambda item: len(item[1]))
+            lines.append(
+                f"the design's own files, which every archive of a run holds, are {size / 1e6:.1f} MB; the largest is "
+                f"{name}, {len(largest) / 1e6:.1f} MB (REC-030)"
+            )
+        return tuple(lines)
+
+
+def _path_within(name: str) -> str | None:
+    """`name` as an archive holds it, a path below the design's folder with `/`; None for one that leads out of it."""
+    path = PurePath(name)
+    if path.anchor != "" or ".." in path.parts or "\\" in path.as_posix():
+        return None
+    return path.as_posix()
+
+
+def _beside(design: Design, folder: Path) -> _Beside:
+    overrides: str | None = None
+    if design.materials is not None:
+        overrides = design.materials.overrides
+    named: list[str] = []
+    for body in design.bodies:
+        if isinstance(body.geometry, StepGeometry):
+            named.extend([body.geometry.file, *(hull.file for hull in body.geometry.hulls)])
+    configured = [INTEGRITY_FILE]
+    if overrides is not None:
+        configured.append(overrides)
+    return _Beside(
+        folder,
+        overrides,
+        {name: _read_once(folder / name) for name in configured},
+        {name: _read_once(folder / name) for name in named},
+    )
 
 
 def run_case(
@@ -952,7 +1059,7 @@ def run_case(
         variant = Variant(sweep, sweep_index)
     try:
         prepared = prepare_variant(case_path, variant, services.designs_root, services.registry, bindings)
-        overrides = material_overrides(prepared.design_path)
+        beside = _beside(prepared.design, prepared.design_path.parent)
     except (RunnerError, DesignError) as error:
         return RunResult(_unrun(case_path, str(error), variant))
     case = prepared.case
@@ -976,6 +1083,7 @@ def run_case(
             driver.schedule_command(command)
         for fault in faults:
             driver.schedule_fault(fault)
+        beside.check(beside.configured, beside.shapes)
     except RunnerError as error:
         text = with_rule_lines(str(error), rules)
         return RunResult(_scored(not_run(case, case.id, case.design, case.seed, text, variant.sweep), variant))
@@ -988,7 +1096,8 @@ def run_case(
         integrity: IntegrityResults | None = None
         if services.integrity is not None and not report.errored:
             integrity = services.integrity(build, case, recording)
-        design_folder = _design_folder(prepared.design, report)
+        _still_the_runs(beside, report)
+        design_folder = _design_folder(prepared.design, report, beside.files())
     except (RunnerError, IntegrityError) as error:
         return RunResult(
             _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
@@ -998,6 +1107,7 @@ def run_case(
         )
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
+    report = replace(report, notes=(*report.notes, *beside.notes(design_folder)))
     remarks: tuple[str, ...] = ()
     if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
@@ -1020,7 +1130,7 @@ def run_case(
         bindings=prepared.bindings,
         control_rate=config.control_rate,
         members=member_sections(build),
-        material_overrides=overrides,
+        material_overrides=beside.material_overrides(),
         variation=variant.variation,
         integrity=integrity,
         physics_adapter=adapter,
@@ -1034,15 +1144,22 @@ def run_case(
     )
     archive: Path | None = None
     identity: RunIdentity | None = None
+    held: dict[str, FileDigests] = {}
     if services.archiver is not None and out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
         archive = out_dir / f"{identifier}.h5"
+        for files in (services.archiver.design_files(archive), design_folder):
+            if files is not None:
+                held[design_files_hash(files)] = file_digests(files)
         digest = services.archiver.write(archive, recording, metadata)
+        # A suite keeps every run's result, and a STEP file may be large: the archive has them.
+        metadata = replace(metadata, design_folder=())
         identity = RunIdentity(
             run_id=identifier,
             archive_sha256=digest,
             design_hash=metadata.design_hash,
             case_hash=metadata.case_hash,
+            design_files_hash=design_files_hash(design_folder),
         )
         if integrity is not None:
             write_beside(archive, integrity, recording, metadata)
@@ -1058,7 +1175,7 @@ def run_case(
         stepper_drives(build),
         remarks,
     )
-    return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+    return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults), held)
 
 
 def _built(services: Services, case: Case, design: Design) -> BuildResult:
@@ -1087,13 +1204,25 @@ def _built(services: Services, case: Case, design: Design) -> BuildResult:
     return build
 
 
-def _design_folder(design: Design, report: RunReport) -> tuple[tuple[str, bytes], ...]:
-    """The design's own files the run was made of (REC-030), its catalog's and its firmware's, by path. A file that is
-    in both, a catalog folder inside the firmware's, was read for each and must be the same."""
+def _still_the_runs(beside: _Beside, report: RunReport) -> None:
+    """The files read up to the integrity results are the ones the run took. Of a run that ended in an error the error
+    is told as well: this one takes its place."""
+    try:
+        beside.check(beside.configured)
+    except RunnerError as error:
+        if report.error is None:
+            raise
+        raise RunnerError(f"{report.error}\n{error}") from error
+
+
+def _design_folder(design: Design, report: RunReport, beside: Mapping[str, bytes]) -> tuple[tuple[str, bytes], ...]:
+    """The design's own files the run was made of (REC-030), its catalog's, its firmware's and those it names, by path.
+    A file that is two of these, one of a catalog folder inside the firmware's, was read for each and must be the
+    same."""
     files = dict(design_catalog_files(design))
-    for name, content in report.firmware_files:
+    for name, content in (*report.firmware_files, *beside.items()):
         if files.setdefault(name, content) != content:
-            raise RunnerError(f"{name}: changed between the design's loading and the firmware's build: run again")
+            raise RunnerError(f"{name}: changed between two of this run's readings of it: run again")
     return tuple(sorted(files.items()))
 
 
@@ -1543,7 +1672,8 @@ def run_suite(
         baseline_file = (path / BASELINE_FILE).resolve()
     if baseline_file is None:
         return SuiteRun(score, tuple(runs), errors=tuple(errors))
-    baseline, diff = _diff(baseline_file, score, errors)
+    held = {digest: files for run in runs for digest, files in run.design_files.items()}
+    baseline, diff = _diff(baseline_file, score, errors, held)
     return SuiteRun(score, tuple(runs), baseline_file, baseline, diff, tuple(errors))
 
 
@@ -1565,7 +1695,9 @@ def _named_baselines(paths: Sequence[Path]) -> set[Path]:
     return named
 
 
-def _diff(path: Path, score: SuiteScore, errors: list[str]) -> tuple[Baseline | None, BaselineDiff | None]:
+def _diff(
+    path: Path, score: SuiteScore, errors: list[str], held: Mapping[str, FileDigests]
+) -> tuple[Baseline | None, BaselineDiff | None]:
     """The new baseline from the suite's summary and its diff against the committed one (SCO-009 to SCO-011)."""
     try:
         old = load_baseline(path)
@@ -1581,7 +1713,7 @@ def _diff(path: Path, score: SuiteScore, errors: list[str]) -> tuple[Baseline | 
         errors.append(f"baseline: {error}")
         return None, None
     try:
-        diff = regression_diff(score, old)
+        diff = regression_diff(score, old, held)
     except ValueError as error:
         errors.append(f"baseline: {error}")
         return new, None
