@@ -406,10 +406,11 @@ uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/
 coarse for a motor: one that loses steps can seem to keep them, and with more `substeps` one that keeps them can lose some: a carriage on
 a screw lost none at 1 ms, a step at 1 ms with 30 `substeps`, and none in all finer steps. So the line asks for
 `rates: {physics_step: 0.2 ms}` in the case. Do that before what the other lines ask; the recording grows five times. Of 108 machines
-drawn at random none that kept its steps in such a run, with a quarter of `holding_torque` to spare, lost one in a much finer run. With
-less to spare do what the lines of that run ask until none does: a gear or belt without `damping_ratio` rings on from a start to the next
-stop, and a shuttle that passed at 0.2 ms with 0.025 N m to spare lost five steps with the ten `substeps` its line asked for. If a case
-with `static_start` ends there at its first step, leave that out and judge once the machine has settled: `integrity: {evaluate_from: 1 s}`.
+drawn at random none that kept its steps in such a run, with a quarter of `holding_torque` to spare, lost one in a run with a time step
+two to four times finer. With less to spare do what the lines of that run ask until none does: a gear or belt without `damping_ratio`
+rings on from a start to the next stop, and a shuttle that passed at 0.2 ms with 0.025 N m to spare lost five steps with the ten
+`substeps` its line asked for. If a case with `static_start` ends there at its first step, leave that out and judge once the machine has
+settled: `integrity: {evaluate_from: 1 s}`.
 
 **`substeps`** are how many steps the simulator takes within each of those: a `physics: {substeps: 7}` in the case. The run takes up to
 that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and trust what
