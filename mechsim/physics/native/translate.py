@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -39,7 +40,7 @@ from mechsim.physics.neutral import (
     Rope,
     Sphere,
 )
-from mechsim.run_lines import Approximation, Plain
+from mechsim.run_lines import Approximation, Plain, number_text
 
 FORMAT = "mechsim-native-1"
 SUPPORTED_ELEMENTS: tuple[str, ...] = (
@@ -81,6 +82,9 @@ CONTACT_ACTIVATION_LIMIT = 0.1
 # carried_ratio_limit of core/engine member_loads.hpp: 2 (1 + 2 percent), the bound of a load applied no faster than
 # suddenly plus the chain's discretisation tolerance (ENG-052, brief M3-E7c); bound as core.CARRIED_RATIO_LIMIT.
 CARRIED_RATIO_LIMIT = 2.04
+# Up to this dynamic ratio a line says that the bending follows the load (PHY-035; chosen: the jib arm of ACC-056 raised
+# and lowered reads 1.13, the gantry's rails 0.4 to 1.02, a power failure 1.4 to 3.3).
+SHAKEN = 1.2
 
 
 class UnmappableElementError(ValueError):
@@ -303,12 +307,12 @@ class Scheme:
 # A line's plain text (SCO-013) stands beside its detail; what several lines share is here.
 RUN_AGAIN = "run again with `physics: {substeps: {substeps}}`"
 TAKES_MORE = "that takes about {substeps} `substeps`"
-# The same where the engine takes no such number at the start of this machine (ENG-052): the most it takes, that the run
-# is at it already, and that it takes none.
-MOST_THAT_RUNS = "run again with `physics: {substeps: {substeps}}`, the most that runs"
-THE_MOST_IS = "the most that runs is `physics: {substeps: {substeps}}`"
-AT_MOST = "Nothing to do unless vibration matters: at most {substeps} `substeps` run"
-AS_FINE_AS_IT_GOES = "More `substeps` end the run, so this is as fine as it goes"
+# The same where the engine takes no such number at the start of this machine (ENG-052): the count up to which it takes
+# every one, that the run is there or beyond already, and that it takes none. It may take more, with gaps between.
+MOST_THAT_RUNS = "run again with `physics: {substeps: {substeps}}`, the most that is sure to run"
+THE_MOST_IS = "the most that is sure to run is `physics: {substeps: {substeps}}`"
+AT_MOST = "Nothing to do unless vibration matters: {substeps} `substeps` surely run, more may not"
+AS_FINE_AS_IT_GOES = "More `substeps` can end the run, so this is as fine as it surely goes"
 NONE_RUNS = "Not even `substeps: 1` runs: the error says what to do."
 # The share of each full swing that a step advised in a plain text leaves, the share below which nothing is left to
 # see, and the most `substeps` a plain text advises: the time a run takes grows with them.
@@ -384,8 +388,8 @@ def advice(needed: int) -> tuple[str, int]:
 @dataclass(frozen=True)
 class Advice(Plain):
     """A plain text whose advice needs `wants` engine steps per physics step, with what it says where the engine takes
-    no such number at the start of this machine (ENG-052): `most`, whose {substeps} is the most it takes, `finest` in a
-    run at that number, `none` where it takes none."""
+    no such number at the start of this machine (ENG-052): `most`, whose {substeps} is the count that is sure to run
+    (`sure_substeps`), `finest` in a run at that count or beyond, `none` where the engine does not even take 1."""
 
     wants: int = 0
     most: str = ""
@@ -420,49 +424,37 @@ def raised_until(substeps: int) -> int:
     return max(LARGEST_ADVISED, substeps + 1)
 
 
-def largest_substeps(takes: Callable[[int], bool], substeps: int, refused: int) -> int:
-    """The most engine steps per physics step below the first number from `substeps` up that `takes` refuses; from 1 up
-    where it refuses `substeps`, and 0 where it refuses 1. `refused` is one that it refuses. Each number up to
-    `COUNTS_ASKED` is asked, for the engine's check (ENG-052) can take one above one that it refuses; past that
-    halving finds one whose next is refused, for a single answer can cost a tenth of a second."""
+def sure_substeps(takes: Callable[[int], bool]) -> int:
+    """The count up to which `takes` says yes to every number of engine steps per physics step, each of them asked: at
+    most `COUNTS_ASKED`, and 0 where it refuses 1. The engine's check (ENG-052) can take a number beyond one that it
+    refuses; such a one is left, for beside a gap a run that is taken can be near its limit."""
     count = 0
-    if takes(substeps):
-        count = substeps
-    else:
-        refused = substeps
-    while count < min(COUNTS_ASKED, refused - 1):
-        if not takes(count + 1):
-            return count
+    while count < COUNTS_ASKED and takes(count + 1):
         count += 1
-    while refused - count > 1:
-        middle = (count + refused) // 2
-        if takes(middle):
-            count = middle
-        else:
-            refused = middle
     return count
 
 
 def within_reach(lines: Sequence[str], substeps: int, takes: Callable[[int], bool]) -> tuple[str | Approximation, ...]:
     """The run's lines with no advice that would end the next run (ENG-052, PHY-035, SCO-013): `takes` is the engine's
     own answer whether it takes a number of substeps at the start of this machine (`CarriedRecord.takes_substeps`),
-    `substeps` the run's own. A line whose number it takes stays as it is, and so does every line where it takes all."""
+    `substeps` the run's own. A line whose number it takes stays as it is, whatever it says to another line's."""
     wanted = {line.plain.wants for line in lines if isinstance(line, Approximation) and isinstance(line.plain, Advice)}
-    refused = next((count for count in sorted(wanted) if not takes(count)), None)
-    if refused is None:
+    refused = {count for count in sorted(wanted) if not takes(count)}
+    if len(refused) == 0:
         return tuple(lines)
-    largest = largest_substeps(takes, substeps, refused)
+    sure = sure_substeps(takes)
+    runs = takes(substeps)
     out: list[str | Approximation] = []
     for line in lines:
-        if not isinstance(line, Approximation) or not isinstance(line.plain, Advice) or line.plain.wants <= largest:
+        if not isinstance(line, Approximation) or not isinstance(line.plain, Advice) or line.plain.wants not in refused:
             out.append(line)
             continue
         text = line.plain.most
-        if largest == substeps:
+        if runs and substeps >= sure:
             text = line.plain.finest
-        if largest == 0:
+        elif sure == 0:
             text = line.plain.none
-        out.append(Approximation(str(line), replace(line.plain, text=text, substeps=largest)))
+        out.append(Approximation(str(line), replace(line.plain, text=text, substeps=sure)))
     return tuple(out)
 
 
@@ -483,10 +475,10 @@ def mode_plain(
     text = f"ringing {left}"
     short = "ringing dies out too soon: a full swing keeps the share in brackets."
     ending = f"{_sentence(again)} and trust what stays."
-    # What stays wrong at the most that runs. A peak that rides on a slow load can read high as well: "may".
+    # What stays wrong at the count that is sure to run. A peak that rides on a slow load can read high as well: "may".
     still = "peaks may stay too low"
     if kind == FLEXIBLE:
-        still = "bending and stress may still peak too low"
+        still = "bending and stress may peak low"
     if kept >= KEPT_GOAL:
         subject = ((name, share_text(pace)),)
         text = "ringing is slower than the real one, at the share of that pace in brackets."
@@ -502,7 +494,7 @@ def mode_plain(
         )
         ending = ending.replace(" and trust what stays", "")
         short = "ringing against motor or brake keeps the share in brackets of a full swing."
-        still = "peak torque reads too low"
+        still = "peak torque reads low"
     elif motion == "swing":
         text = f"a load's swing {left}"
         short = "a load's swing dies out too soon: a full one keeps the share in brackets."
@@ -512,9 +504,9 @@ def mode_plain(
     if needed > LARGEST_ADVISED:
         ending = f"Nothing to do unless vibration matters: {again}."
         if kind == FLEXIBLE and kept < KEPT_GOAL:
-            still = "stress may stay too low"
-        most = f"{AT_MOST}, and {still}."
-        finest = f"Nothing to do unless vibration matters: more `substeps` end the run, and {still}."
+            still = "stress may read low"
+        most = f"{AT_MOST}; {still}."
+        finest = f"Nothing to do unless vibration matters: more `substeps` can end the run, and {still}."
     return advised(text, ending, most, finest, count, kind, subject, short=short)
 
 
@@ -780,7 +772,7 @@ def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...], subst
         "hit off centre."
     )
     most, finest = f"{_sentence(THE_MOST_IS)}.", f"{AS_FINE_AS_IT_GOES}."
-    short = head.replace("more if hit off", "more off")
+    short = "a strike can leave so light a part too much energy: about the share in brackets, more off centre."
     plain = advised(head, f"If one does, {again}.", most, finest, count, "Light body", tuple(subjects), short=short)
     return [Approximation(detail, plain)]
 
@@ -909,6 +901,11 @@ FLEXIBLE = "Flexible body"
 BENT_UNDER_LOAD = (
     "in brackets how far the body bent at most under what rides on it; that load's recorded position leaves the bend "
     "out. If that matters, add it by hand."
+)
+
+STRESS_BY_HAND = (
+    "for the stress divide the torque of the joint that holds the body by the section's modulus. Or leave `flexible` "
+    "out and put the body's softness into that joint (designs/GUIDE.md)."
 )
 
 
@@ -1064,16 +1061,22 @@ def _rope(
         if snatch > SNATCH_LIMIT:
             # The product goes as the step.
             again, count = advice(math.ceil(substeps * snatch / SNATCH_LIMIT))
+            # Ruling 22's 15 percent is of a rope between stiff ends. On the arm of ACC-056 the pull was 45 percent low,
+            # and still 37 percent at the count this line needs: so the largest that any line names.
             head = (
-                "snapping taut after slack, a rope reads the first jerk too low, by 15 % or more; jerks shown while "
-                "slack may not be real at any step."
+                "after slack the first pull reads too low, by 15 % on a stiff machine and far more on one that gives."
             )
+            ending = (
+                "If that happens, take the most `substeps` a line names, at least `physics: {substeps: {substeps}}`."
+            )
+            if again == TAKES_MORE:
+                ending = "If that happens, a right pull takes about {substeps} `substeps` or more."
             most, finest = f"{_sentence(THE_MOST_IS)}.", f"{AS_FINE_AS_IT_GOES}."
             report.append(
                 Approximation(
                     f"rope '{rope.name}': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}: the first snatch peak "
                     "reads about 15 percent low (ruling 22)",
-                    advised(head, f"If that happens, {again}.", most, finest, count, "Rope", ((rope.name, ""),)),
+                    advised(head, ending, most, finest, count, "Rope", ((rope.name, ""),)),
                 )
             )
     breaking: float | None = None
@@ -1206,20 +1209,7 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
         work, force, quasi_static, ratio = value[4], value[5], value[6], value[7]
         unresolved, since = bool(value[8]), value[9]
         position, floor, window, sample = value[10], value[11], value[12], value[13]
-        subject = ((member_title(member), ""),)
-        plain = Plain(
-            "a load that shakes a flexible body at the body's own frequency makes the bending wrong; this run shows no "
-            "sign of that. Nothing to do.",
-            FLEXIBLE,
-            subject,
-        )
-        if unresolved:
-            plain = Plain(
-                f"from {since:.4g} s on the load shakes the body near the body's own frequency: how far the body bends "
-                "and how much strength is left are not valid after that, and nothing judges them.",
-                FLEXIBLE,
-                subject,
-            )
+        plain = _shaken_plain(member_title(member), float(ratio), unresolved, float(since))
         detail = (
             f"lumped member '{member.name}': the carried load-path pair did {work:.6g} J of net work on the member "
             f"over the run (energy the carried bodies never lose: they do not ride the deflection); largest rerouted "
@@ -1244,8 +1234,39 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
                 f"where the missing back-reaction of the one-way coupling matters; full coupling is milestone 4 "
                 f"(ruling 69, ENG-052)"
             )
-            lines.append(Approximation(detail, plain))
+            lines.append(Approximation(detail, Plain(STRESS_BY_HAND, FLEXIBLE, ((member_title(member), ""),))))
     return tuple(lines)
+
+
+def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Plain:
+    """What the dynamic ratio (ENG-052) says to a reader: how far a body that carries a load was bent, in times of how
+    far the hardest pull of that load, held steady, would bend it. The load acts on the body and does not swing with
+    it, so a blow lets the body ring alone, up to twice as far, where a real one swings with its load: the bending can
+    be too high as well as too low."""
+    subject = ((name, f"{ratio:.3g}"),)
+    if unresolved:
+        subject = ((name, ""),)
+        text = (
+            f"from {since:.4g} s on the load shakes the body near the body's own frequency, up to {ratio:.3g} times as "
+            "far as a steady pull. Bending and stress are not valid after that, and nothing judges them."
+        )
+    elif ratio > SHAKEN:
+        text = (
+            "the body rang and bent the number in brackets times as far as the load's pull, held steady, would. Take "
+            "bending and stress as right to that factor at best, too high or too low."
+        )
+    elif ratio > 0.0:
+        text = (
+            "the body bent at most the number in brackets times as far as the load's hardest pull, held steady, would "
+            f"bend it; up to {SHAKEN:g} the bending follows the load. Nothing to do."
+        )
+    else:
+        subject = ((name, ""),)
+        text = (
+            "this run judged no bending under a load, so it does not say whether the load shakes the body. If the run "
+            "ended in an error, repair that first."
+        )
+    return Plain(text, FLEXIBLE, subject)
 
 
 def steps_before(start: float, rate: Fraction, substeps: int) -> int:
@@ -1506,10 +1527,11 @@ def rope_lines(model: PhysicsModel, values: RopeValues, substeps: int = 1) -> tu
                 "too fast for this time step: one made the share in brackets of the rope's energy from nothing.",
                 f"Swing and pull are wrong after that: {again}.",
                 f"Swing and pull go wrong there; {THE_MOST_IS}.",
-                "Swing and pull go wrong there; more `substeps` end the run: take fewer `segments`.",
+                "Swing and pull go wrong there; more `substeps` can end the run: take fewer `segments`.",
                 needed,
                 "Rope",
                 (subject,),
+                short="one time step made the share in brackets of the rope's energy from nothing.",
             )
             over.append(Approximation(detail, plain))
     return (*returned, *over)
@@ -1519,13 +1541,13 @@ EFFICIENCY_LOSS_ERROR_LIMIT = 0.05
 
 
 def static_start_lines(
-    values: tuple[bool, bool, int, float, str, float, Sequence[str]],
-) -> tuple[str, ...]:
-    """The run report's static start line from `NativeAdapter.static_start_record().values()` (ENG-054, PHY-038):
+    values: tuple[bool, bool, int, float, str, float, Sequence[str]], model: PhysicsModel
+) -> tuple[Approximation, ...]:
+    """The run report's static start note from `NativeAdapter.static_start_record().values()` (ENG-054, PHY-038):
     one line when the second step applied a static start (the first is held at the start pose): solves, the largest
     coordinate change in m or rad with the engine's label of that coordinate, the largest residual generalized force,
     and every transmission shaft that had no drive in the solve ("static start: <joint> had no drive: solved free");
-    none otherwise."""
+    none otherwise. Its plain text (SCO-013) names what moved most as the design does, with its own unit."""
     _requested, applied, solves, change, coordinate, residual, undriven = values
     if not applied:
         return ()
@@ -1533,10 +1555,68 @@ def static_start_lines(
     if coordinate != "":
         moved = f"largest coordinate change {change:.6g} m or rad ({coordinate})"
     free = "".join(f"; static start: {joint} had no drive: solved free" for joint in undriven)
-    return (
+    detail = (
         f"static start (ENG-054): the second step started from the static equilibrium of the start pose after "
-        f"{solves} solves, {moved}, largest residual {residual:.3g} N or N m{free}",
+        f"{solves} solves, {moved}, largest residual {residual:.3g} N or N m{free}"
     )
+    return (Approximation(detail, _static_start_plain(model, float(change), coordinate, undriven)),)
+
+
+def _static_start_plain(model: PhysicsModel, change: float, coordinate: str, undriven: Sequence[str]) -> Plain:
+    text = "As `static_start` asks, the machine is at rest from the start"
+    moved = _moved(model, coordinate)
+    if coordinate == "":
+        text += ", which is where the case puts it"
+    elif moved is not None:
+        part, unit = moved
+        text += f": for that {part} moved most from where the case puts it, by {number_text(change)} {unit}"
+    if len(undriven) > 0:
+        listed = ", ".join(f"'{joint}'" for joint in undriven)
+        if len(undriven) > 2:
+            listed = f"'{undriven[0]}' and {len(undriven) - 1} more"
+        text += f"; no motor or brake held {listed} yet"
+    return Plain(f"{text}. Nothing to do.")
+
+
+_COORDINATE = re.compile(r"body (?P<body>\d+) \((?P<name>.*)\) dof (?P<dof>\d+) \(")
+
+
+def _moved(model: PhysicsModel, coordinate: str) -> tuple[str, str] | None:
+    """What the engine's label of a coordinate (`MultibodyProvider::coordinate_label`) is in the design, and the unit
+    it moves in; None for a label of nothing the document has. The engine numbers the document's bodies first, then
+    every member's chain in turn (a pin at a pinned root, the segments, a roller where the end is held), then the
+    ropes' nodes, which it names."""
+    found = _COORDINATE.match(coordinate)
+    if found is None:
+        return None
+    body, dof = int(found["body"]), int(found["dof"])
+    if body < len(model.bodies):
+        joint = model.bodies[body].joint
+        # The engine's order in a joint of both: planar x, y, angle; free three angles, then x, y, z.
+        lengths: dict[str, tuple[int, ...]] = {"prismatic": (0,), "planar": (0, 1), "free": (3, 4, 5)}
+        unit = "rad"
+        if joint is not None and dof in lengths.get(joint.type, ()):
+            unit = "m"
+        return f"'{model.bodies[body].name}'", unit
+    rope = re.match(r"rope (\d+) node ", found["name"])
+    if rope is not None:
+        return f"a piece of rope '{model.ropes[int(rope[1])].name}'", "m"
+    first = len(model.bodies)
+    if any(WORLD in (constraint.body_a, constraint.body_b) for constraint in model.constraints):
+        first += 1
+    for member in model.lumped_members:
+        count = int(member.segments)
+        if member.root == "pinned":
+            count += 1
+        held = _ends(member) != "cantilever"
+        if held:
+            count += 1
+        if body < first + count:
+            if held and body == first + count - 1:
+                return f"the far end of '{member_title(member)}'", "m"
+            return f"a piece of '{member_title(member)}'", "rad"
+        first += count
+    return None
 
 
 def efficiency_damping_lines(
@@ -1565,6 +1645,7 @@ def efficiency_damping_lines(
             transmission_kind(model.transmissions[int(index)]),
             ((name, shown),),
             raised_until(substeps),
+            short="what the `efficiency` takes may be wrong by the share in brackets or more.",
         )
         detail = (
             f"transmission '{name}': efficiency loss taken at each step's start coupling force: loss energy "
@@ -1837,7 +1918,7 @@ def translate(
         head,
         "To see whether a number depends on it, raise `substeps` as a line above says, or to {substeps} if none does.",
         f"To see whether a number depends on it, {MOST_THAT_RUNS}.",
-        "More `substeps` end the run: to see whether a number depends on the step, compare with a run at fewer.",
+        "More `substeps` can end the run: to see whether a number depends on the step, compare with a run at fewer.",
         comparison,
         always=True,
     )

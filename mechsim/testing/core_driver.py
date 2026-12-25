@@ -120,7 +120,7 @@ from mechsim.record.tick import (
 )
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
-from mechsim.run_lines import PLAIN_KEY, Approximation, Plain, number_text, plain_json
+from mechsim.run_lines import NOTES_PLAIN_KEY, PLAIN_KEY, Approximation, Plain, number_text, plain_json
 from mechsim.testing import core_wiring
 from mechsim.testing.core_wiring import (
     WIRED_FAULTS,
@@ -868,7 +868,7 @@ class CoreDriver:
             reason = "end_time"
         notes: tuple[str, ...] = fitting_lines
         if static_record is not None:
-            notes = (*notes, *static_start_lines(static_record.values()))
+            notes = (*notes, *static_start_lines(static_record.values(), model))
         if len(self.slow_path) > 0:
             period = int(config.base_rate / config.physics_rate)
             notes = (*notes, slow_path_line(self.slow_path, -(-int(report.ticks) // period)))
@@ -1350,10 +1350,14 @@ class RecordArchiver:
 
 
 def _notes_entry(notes: tuple[str, ...]) -> dict[str, str]:
-    """Archive key of the run's report notes, written only when there are any so other archives keep their bytes."""
+    """Archive key of the run's report notes, written only when there are any so other archives keep their bytes, and
+    that of their plain texts, written only when one has such a text (SCO-013, REC-012)."""
     if len(notes) == 0:
         return {}
-    return {"notes": json.dumps(list(notes))}
+    entries = {"notes": json.dumps(list(notes))}
+    if any(isinstance(note, Approximation) for note in notes):
+        entries[NOTES_PLAIN_KEY] = plain_json(notes)
+    return entries
 
 
 def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) -> tuple[Approximation, ...]:

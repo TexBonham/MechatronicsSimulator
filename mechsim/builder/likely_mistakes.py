@@ -54,7 +54,8 @@ ASKED_FOR = {
     SERIAL_IMU: "supply_voltage",
 }
 # A number that no data sheet gave, and an amplifier's one number for the range its data sheet allows, tell the kind of
-# supply and no more. Chosen: another kind is less than half or more than double (an HX711 takes 2.6 V to 5.5 V).
+# supply and no more. Chosen: another kind is half or less, or double or more: 12, 24 and 48 V are told apart, and an
+# HX711 of 5 V takes 2.6 V to 5.5 V.
 OTHER_KIND = 0.5
 
 
@@ -300,22 +301,22 @@ def _voltage(view: _View, name: str, rating: _Rating, highest: bool, share: floa
                 f"take a supply of {{stated:.6g}} V or less and {MOVE}, or a part for {{given:.6g}} V",
             )
         return None
-    least, most = 1.0 - OFF_BY, 1.0 + OFF_BY
+    low, high = share < 1.0 - OFF_BY, share > 1.0 + OFF_BY
     if built_in == LOAD_CELL_AMPLIFIER:
-        least = OTHER_KIND
+        low = share <= OTHER_KIND
     if rating.placeholder:
-        least, most = OTHER_KIND, 1.0 / OTHER_KIND
+        low, high = share <= OTHER_KIND, share >= 1.0 / OTHER_KIND
     asks = ASKED_FOR.get(built_in or "") == rating.parameter
     said = "states"
     if asks:
         said = "asks for"
-    if share > most:
+    if high:
         return (
             f"{said} {{stated:.6g}} V ({{named}}), which a run does not look at, where a real one may burn",
             f"take a supply of {{stated:.6g}} V and {MOVE}, {STATE}",
         )
     # A load cell is a passive bridge: at less it reads less, and works.
-    if share < least and asks and built_in != LOAD_CELL:
+    if low and asks and built_in != LOAD_CELL:
         does = "it works in a run as if it had that, where a real one may not work"
         if built_in == BRAKE:
             does = "a run releases it as if it had that, where a real one may stay shut"

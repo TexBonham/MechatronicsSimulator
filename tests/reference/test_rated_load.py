@@ -63,6 +63,7 @@ from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel, Rope
 from mechsim.record.archive import RunArchive
 from mechsim.record.reader import Kinematics
+from mechsim.run_lines import note_text
 from mechsim.scoring.score import score_run
 from mechsim.testing.core_driver import CoreDriver, RecordArchiver, core_builder, core_services
 from mechsim.testing.driver import RunReport
@@ -515,6 +516,9 @@ def test_a_rope_whose_snatch_the_step_does_not_resolve_is_named_on_the_row_and_i
         (line,) = run.notes
         assert ("snatch" in dict(run.row.labels)) == said
         assert line.endswith(clause) == said
+        printed = note_text(line)
+        assert "15 %" not in printed
+        assert printed.endswith("the first pull after that reads too low: the rope's line says what to do.") == said
 
 
 @pytest.mark.req("INT-039")

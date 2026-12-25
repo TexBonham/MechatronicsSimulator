@@ -404,7 +404,7 @@ def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> No
     ]
     case["criteria"] = [
         {"name": kind, "check": "value", "quantity": example, "statistic": "final", "comparison": "at_least"}
-        | {"limit": f"-1000 {unit}".removesuffix(" none").removesuffix(" 1").replace("N m", "N*m")}
+        | {"limit": f"-1000 {unit}".removesuffix(" none").replace("N m", "N*m")}
         for kind, example, unit in rows
     ]
     design = ["--design", str(tmp_path / "lift" / "design.yaml")]
@@ -419,7 +419,7 @@ def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> No
     assert code == EXIT_PASS, out
     measured = dict(re.findall(r"^  pass  (\w+): measured [^ ;]+ ?([^;]*);", out, re.MULTILINE))
     assert measured == {kind: unit.removesuffix("none") for kind, _, unit in rows if kind != "state"}, out
-    (rated,) = [text.strip() for kind, text in FENCED.findall(GUIDE) if kind == "text" and "INT-039" in text]
+    (rated,) = [text.strip() for kind, text in FENCED.findall(GUIDE) if kind == "text" and text.startswith("rated")]
     assert f"  note: {rated}\n" in out
 
 

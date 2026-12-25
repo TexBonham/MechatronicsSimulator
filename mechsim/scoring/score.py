@@ -18,7 +18,7 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from mechsim.design.schema import OpenValue
 from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
-from mechsim.run_lines import report_lines
+from mechsim.run_lines import Approximation, Plain, note_text, number_text, report_lines
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
 from mechsim.testing.baseline import (
     Baseline,
@@ -88,6 +88,12 @@ class CriterionResult:
         if self.measured is None:
             return None
         return f"{self.measured:.12g} {self.unit}".strip()
+
+    def printed_text(self) -> str | None:
+        """`measured_text` as a report prints it: a signal's level or a rail's state without its unit, 1."""
+        if self.measured is not None and self.unit == "1":
+            return f"{self.measured:.12g}"
+        return self.measured_text()
 
 
 @dataclass(frozen=True)
@@ -588,7 +594,7 @@ class _StepperView:
             values = tuple(item - base for item in values)
         return Series(tuple(whole.times[first:]), tuple(values), whole.unit)
 
-    def before_line(self, motor: str) -> str | None:
+    def before_line(self, motor: str) -> Approximation | None:
         """Steps lost and the least torque margin before the span's first rest sample, per motor (rulings 91, 93):
         None when the start is 0, the motor is not described, nothing precedes the rest sample, or a quantity is
         unevaluable (its criterion reports why)."""
@@ -613,10 +619,22 @@ class _StepperView:
             if abs(count) >= 0.5:
                 line = f"{line} (first beyond half a step at {time:.6g} s)"
                 break
-        return (
+        detail = (
             f"{line}, least torque margin {margin.values[least]:.6g} N m at {margin.times[least]:.6g} s; the sizing "
             "criteria judge from that rest (SCO-031, SCO-032, rulings 91, 93)"
         )
+        rest, spare = f"{missed.times[first]:.6g}", number_text(margin.values[least])
+        # Below half a step the count is of no whole step lost (SCO-031).
+        before = f"no step was lost and the least margin was {spare} N m: nothing to do."
+        if abs(lost) >= 0.5:
+            before = (
+                f"they came to {number_text(lost)} and {spare} N m: if your firmware counts steps, the machine is off "
+                "by as many."
+            )
+        text = (
+            f"`missed_steps` and `torque_margin` are judged from {rest} s on, when it stood still. Before that {before}"
+        )
+        return Approximation(detail, Plain(text, "Motor", ((motor, ""),)))
 
     def _whole(self, kind: str, motor: str, reference: str) -> Series:
         stepper = self._steppers[motor]
@@ -1289,8 +1307,8 @@ def _cell_text(text: str) -> str:
 
 ALWAYS_SO = "so in every run of a machine with these parts:"
 IN_FULL = (
-    "these lines in full, with formulas: the archive's attribute `meta_approximations`; those of a sensor or "
-    "amplifier: `mechsim replay` (designs/GUIDE.md)"
+    "these lines in full, with formulas: the archive's attribute `meta_approximations`, the notes it holds: "
+    "`meta_notes`; those of a sensor or amplifier: `mechsim replay` (designs/GUIDE.md)"
 )
 
 
@@ -1336,7 +1354,7 @@ def _case_markdown(case: CaseScore) -> list[str]:
     if case.error is not None:
         lines.append(f"- Error: {_cell_text(case.error)}")
     for line in case.notes:
-        lines.append(f"- Note: {_cell_text(line)}")
+        lines.append(f"- Note: {_cell_text(note_text(line))}")
     lines.extend(_approximation_text(case, "- Approximation: ", "- ", "  - "))
     for line in case.crossings:
         lines.append(f"- Integrity crossing: {line}")
@@ -1344,7 +1362,7 @@ def _case_markdown(case: CaseScore) -> list[str]:
         return lines
     lines.extend(["", "| Criterion | Status | Measured | Limit | Worst at | Note |", "|---|---|---|---|---|---|"])
     for result in case.criteria:
-        measured = result.measured_text()
+        measured = result.printed_text()
         if measured is None:
             measured = "n/a"
         worst = ""
@@ -1399,7 +1417,7 @@ def _case_lines(case: CaseScore) -> list[str]:
         first = "  error: "
         lines.append(first + case.error.replace("\n", "\n" + " " * len(first)))
     for line in case.notes:
-        lines.append(f"  note: {line}")
+        lines.append(f"  note: {note_text(line)}")
     lines.extend(_approximation_text(case, "  approximation: ", "  ", "    "))
     for line in case.crossings:
         lines.append(f"  integrity crossing: {line}")
@@ -1410,7 +1428,7 @@ def _case_lines(case: CaseScore) -> list[str]:
         if _not_judged(case, result):
             lines.append(f"  {result.status:<5} {result.name}: {NOT_JUDGED}")
             continue
-        measured = result.measured_text()
+        measured = result.printed_text()
         if measured is None:
             measured = "n/a"
         line = f"  {result.status:<5} {result.name}: measured {measured}; limit {result.limit}"
@@ -1445,7 +1463,7 @@ def _sweep_tables(cases: Sequence[CaseScore]) -> list[str]:
 def _cell(run: CaseScore, name: str) -> str:
     for result in run.criteria:
         if result.name == name:
-            measured = result.measured_text()
+            measured = result.printed_text()
             if measured is None:
                 return result.status
             return f"{measured} ({result.status})"

@@ -14,6 +14,8 @@ from mechsim.integrity.beam import hogging_intervals, own_weight_bound
 from mechsim.integrity.checks.strength import hogging_note
 from mechsim.integrity.plugin import MemberInputs, NodeChain, SectionProperties
 from mechsim.integrity.tier1 import node_record, trace_notes
+from mechsim.run_lines import note_text
+from tests.unit.run_lines_support import assert_plain
 
 LENGTH = 2.0
 SECTION = SectionProperties(4e-4, 7e10, 2700.0, LENGTH, 1e-8, 1e-8, 0.01, 0.01)
@@ -94,4 +96,11 @@ def test_the_party_trace_gives_one_line_per_member_in_the_strength_checks_words(
         "there, 8 N m (INT-005, ruling 79)"
     )
     assert f"{math.inf:.3g} of the largest read" in lines[1]
+    for line in (*lines, hogging_note("rail_b", 2.0, 8.0, 21.386)):
+        assert_plain(line)
+    assert [note_text(line) for line in (lines[0], hogging_note("rail_b", 2.0, 8.0, 21.386))] == [
+        "Flexible body 'rail_b': beside a joint it carries the bending moment may read up to 2 N m too low, more while "
+        f"it rings. Nothing to do unless that is much against the largest in the body{shown}."
+        for shown in ("", ", 21.39 N m")
+    ]
     assert trace_notes(limits, SimpleNamespace(hogging_bound=[0.0] * 3, hogging_read=[0.0] * 3)) == ()

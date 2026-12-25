@@ -14,6 +14,7 @@ from mechsim.integrity.checks.rating import FLAG, ROUND_OFF
 from mechsim.integrity.config import parse_config
 from mechsim.integrity.plugin import PayloadLoad, ToolLoad
 from mechsim.integrity.table import IntegrityReport, evaluate, window_note
+from mechsim.run_lines import Approximation, Plain
 from mechsim.scoring.score import (
     CaseScore,
     ScoringError,
@@ -674,6 +675,28 @@ def test_what_the_report_tells_already_is_no_note_again() -> None:
     # Without a tier 1 look there is no approximation line, and the note is the one place that tells it.
     bare = replace(report, approximations=())
     assert score_run(case, recording, bare).notes == ("a", start, other, second, "a")
+
+
+@pytest.mark.req("SCO-013", "SCO-011")
+def test_what_is_printed_in_plain_words_is_kept_and_baselined_as_it_was() -> None:
+    """A note with a plain text (brief M9-P3), and a signal's level, whose unit 1 says nothing to a reader."""
+    detail = "static start (ENG-054): 9 solves, 0.1 m or rad (body 2 (tube) dof 0)"
+    notes = (Approximation(detail, Plain("It is at rest | from the start.")), "a note without one")
+    recording = recording_from([0.0], {"signal:s.out": [0.0]}, "1")
+    case = case_with(value("final", "at_most", "0", name="is_off", quantity="signal:s.out"))
+    report = RunReport("end_time", 2, Fraction(1000), notes=notes)
+    score = score_run(case, recording, report, run=IDENTITY)
+    assert score.notes == (detail, "a note without one")
+    suite = SuiteScore("demo", score.design, (score,))
+    text, markdown = report_text(suite), report_markdown(suite, None)
+    assert "\n  note: It is at rest | from the start.\n  note: a note without one\n" in text
+    assert "\n- Note: It is at rest \\| from the start.\n- Note: a note without one\n" in markdown
+    assert detail not in text + markdown
+    assert "\n  pass  is_off: measured 0; limit final at_most 0; " in text
+    assert "| is_off | pass | 0 | " in markdown
+    assert score.criteria[0].measured_text() == "0 1"
+    (entry,) = suite_baseline(suite).entries
+    assert str(entry.measured) == "0 1"
 
 
 @pytest.mark.req("SCO-017")

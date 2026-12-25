@@ -1857,6 +1857,22 @@ double most_steps(double spin) {
     return 1e-3 * std::sqrt(2e11 * 1e-8 * theta / reduced / ((2.0 * r) - 1.0));
 }
 
+// The load's spin at which `most_steps` is `target`, from which on it falls.
+double spin_for(double target) {
+    double low = 0.0;
+    double high = 100.0;
+    for (int i = 0; i < 200; ++i) {
+        const double middle = 0.5 * (low + high);
+        const double most = most_steps(middle);
+        if (!(most > 0.0) || most > target) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return high;
+}
+
 // The message of the first step's error, empty when it runs.
 std::string first_step_error(const Doc& doc, bool driven) {
     NativeAdapter adapter;
@@ -1874,22 +1890,12 @@ std::string first_step_error(const Doc& doc, bool driven) {
 
 }  // namespace
 
-TEST_CASE("native adapter: the counts a carried start takes are the ones that run, and the refusal says the most",
+TEST_CASE("native adapter: the counts a carried start takes are the ones that run, and the refusal names the sure ones",
           "[PHY-035][ENG-052][PHY-009]") {
     // Brief M9-P1. The boom's load is spun up until its hand count is 5.5: 5 engine steps per step run and 6 do not.
-    double low = 0.0;
-    double high = 100.0;
-    for (int i = 0; i < 200; ++i) {
-        const double middle = 0.5 * (low + high);
-        const double most = most_steps(middle);
-        if (!(most > 0.0) || most > 5.5) {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    std::printf("carried start: spin %.9g kg m^2, most steps by hand %.9g\n", high, most_steps(high));
-    Doc doc = turning_boom(high);
+    const double spin = spin_for(5.5);
+    std::printf("carried start: spin %.9g kg m^2, most steps by hand %.9g\n", spin, most_steps(spin));
+    Doc doc = turning_boom(spin);
     // Free, and with a drive of 500 N m/rad on the boom: the answer is that of the drives the first step had.
     std::array<int, 2> taken{};
     for (const bool driven : {false, true}) {
@@ -1926,14 +1932,22 @@ TEST_CASE("native adapter: the counts a carried start takes are the ones that ru
     std::printf("  %s\n", refused.c_str());
     CHECK(
         refused.find("engine: flexible body 'boom', which carries joint 'load_mount': the time step of 0.111 ms is too "
-                     "short for how this body carries its load. The most that runs is `physics: {substeps: 5}` "
+                     "short for how this body carries its load. Every number up to `physics: {substeps: 5}` runs "
                      "(member 0: carried joint of body 1 at s = 0.75") == 0);
 
+    // Spun up to 1.5 one step per step is all that runs (brief M9-P3).
+    Doc single = turning_boom(spin_for(1.5));
+    single.substeps = 2;
+    const std::string one = first_step_error(single, false);
+    std::printf("  %s\n", one.c_str());
+    CHECK(one.find("carries its load. `physics: {substeps: 1}` runs (member 0: ") != std::string::npos);
+    CHECK(one.find("very number up to") == std::string::npos);
+
     // Spun up a hundredfold not even one step per step runs, and there is no count to name.
-    const std::string none = first_step_error(turning_boom(100.0 * high), false);
+    const std::string none = first_step_error(turning_boom(100.0 * spin), false);
     std::printf("  %s\n", none.c_str());
     CHECK(none.find("Not even `substeps: 1` runs: leave `flexible` out of this body (member 0: ") != std::string::npos);
-    CHECK(none.find("most that runs") == std::string::npos);
+    CHECK(none.find("very number up to") == std::string::npos);
 }
 
 TEST_CASE("native adapter: a static start that finds no static state says why and what to do", "[PHY-038][ENG-054]") {

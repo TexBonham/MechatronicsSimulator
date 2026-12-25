@@ -261,7 +261,7 @@ initial_state:
 `checks: [{check: rating}]`. The report then has this line, or one with `FLAGGED` for a load above the capacity:
 
 ```text
-rated load of 'gripper' (INT-039): at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg)
+rated load of 'gripper': at most 0.795 kg, at 0.013 s, within the capacity of 1 kg (part my_gripper_1kg).
 ```
 
 A flagged load does not fail the case by itself. This line under the case's `criteria` does it:
@@ -310,6 +310,11 @@ joints:
   leaves out, here next to nothing. Half a segment at a clamped origin weighs nothing: of the tube's 155 g the run has 146 g.
 - **Judge** `deflection:lever` and `safety_factor:lever`, `minimum` `at_least` your factor. Both need an `integrity.yaml` beside the
   design, with `schema_version: 1` and `checks: [{check: strength}, {check: deflection}]`.
+- **A blow lets it ring alone**, where a real one swings with its load; a line says how far, in times of the load's steady pull. What a
+  real one bears where it is held is the moment of the joint there: the largest in `physics/joints/reaction_moment` of the run's `.h5`,
+  a row per joint in the order of the `names` at `physics/joint_positions`. Divided by the section's modulus, I / c, that is the stress.
+  Or leave `flexible` out, state the body's whole mass, and give the gear or belt that moves it less `stiffness`: for a gear and a load
+  at the far end 1 / (1 / k + L / (3 E I)). On an arm that its brake caught both gave about 17 MPa, where the ringing tube read 31.
 
 ## The case
 
@@ -355,7 +360,7 @@ of them can have. `test_cases/` shows the other checks: `event`, `interval`, `se
 | `joint` | `joint:slide.position` | m | Where a joint is, `rad` for one that turns; `.velocity` how fast it goes |
 | `pose` | `pose:carriage.z` | m | How far a body is, along `x`, `y`, `z`, from where it is with every joint at 0; `.roll`, `.pitch`, `.yaw` in `rad` |
 | `swing` | `swing:carriage.payload` | rad | The angle between straight down and the line from the first body to the second; `.x` its part along x |
-| `signal` | `signal:home_switch.out` | 1 | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
+| `signal` | `signal:home_switch.out` | none | A pin of `signals`: a level is 0 or 1, a `step` pin gives the pulses of each tick |
 | `rail` | `rail:motor_power.voltage` | V | A power rail; without `.voltage` 1 for on and 0 for off |
 | `missed_steps` | `missed_steps:lift_motor` | none | Full steps the motor lost. Judge its `final`, `within` 0.25 of 0: steps lost the other way read below 0. While the motor turns it reads up to about 0.6 with none lost |
 | `torque_margin` | `torque_margin:lift_motor` | N m | What the motor can give at its speed less what the load asks; its `minimum` above 0 is enough torque |
@@ -378,13 +383,16 @@ uv run mechsim run ../lever/cases/L1.yaml --design ../lever/design.yaml --out ..
 ```
 
 `validate` runs nothing. It names every mistake it can see at once, but a value that is not written right, such as a wrong unit, hides
-the names that do not exist and the wires that are missing: repair, and ask again until it says `valid`. `run` builds the firmware
-(CMake and your C compiler), simulates and prints the report: what the simulator approximated, then a line per criterion, measured value
-and limit. It ends with 0 for a pass, 1 for a fail, 2 when the case could not run. `lever/runs/L1-seed1.h5` holds every recorded series.
+the names that do not exist and the wires that are missing: repair, and ask again until it says `valid`. Its warnings come only then.
+`run` builds the firmware (CMake and your C compiler), simulates and prints the report: what the simulator approximated, then a line per
+criterion, measured value and limit. It ends with 0 for a pass, 1 for a fail, 2 for an `ERROR`: the case could not run to its end, and its
+`error:` line says why, or it did and a criterion reads what the run cannot vouch for, such as the strength of a body its load shook too
+hard. That criterion's line says why, a line on the part what to do; the others hold. `lever/runs/L1-seed1.h5` holds every recorded series.
 
 **An `approximation:` line** says what the simulator simplifies, what that does to the numbers of this run, and what to do. Most end with
 `Nothing to do`; read the others. Under `so in every run` stands what is no different in the next run. Every line in full, with its
-formulas, is in the archive, and `uv run mechsim replay ../lever/runs/L1-seed1.h5` prints those a sensor or an amplifier wrote on the way:
+formulas, is in the archive (the notes are under `meta_notes`), and `uv run mechsim replay ../lever/runs/L1-seed1.h5` prints those a
+sensor or an amplifier wrote on the way:
 
 ```bash
 uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
@@ -396,12 +404,16 @@ trust what stays. More is not better with a stepper motor on a gear or belt with
 ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at 28,
 as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
 that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
-times the `substeps`. A body that bends and carries a joint allows only so many: the lines then name the most that runs, and a run
-with more ends at its first step and names it too.
+times the `substeps`. A body that bends and carries a joint allows only so many: every number up to the one that the lines call sure
+runs, and so does each that a line asks for, but another can end the run at its first step, with an error that names the sure one.
 
 **`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
-1 ms can follow, and its swings come out too small. On the lift with 5 `substeps` the end height moved by 0.001 mm and the least torque
-margin from 1.405 to 1.399 N m, but the part's pull at the start from 7.8 to 8.8 N (9.0 N with 10).
+1 ms can follow, and its swings come out too small.
+
+**Compare the numbers you judge between two counts of `substeps`.** What is slow hardly moves: on the lift with 5 the end height by 0.001
+mm, the least torque margin from 1.405 to 1.399 N m. A blow does, a brake that catches or a rope that snaps taut, and it can read too high
+as well as too low: an arm that its brake caught pulled 3.93 kg on its hook at the default step and 3.09 kg at 13; with the load on a wire
+3.6 kg, and 6.4 to 6.9 kg at 14 to 56. A rope can also jerk while it is slack where a real one does not.
 
 When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed:
 a verdict, a value that moved, with both, and a file of the design.
@@ -541,4 +553,4 @@ Nothing goes by a type's name, only by what its file says:
   `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
 - **`acts_on: joint`** is a brake's: its component names the joint it holds.
 - **`voltage_rating`** on a supply pin names the parameter with the voltage the part asks for. If that is the highest it takes,
-  open the parameter's name with `max_`: `validate` then warns of more alone.
+  open the parameter's name with `max_`: `validate` then warns of more alone, and of any more, where else a tenth passes.
