@@ -197,10 +197,10 @@ def _plain_encoder(data: Data) -> None:
 
 @pytest.mark.req("DES-061")
 @pytest.mark.parametrize(
-    ("volts", "told"), [("3.3 V", False), ("2.5 V", False), ("2.49 V", True), ("10 V", False), ("10.1 V", True)]
+    ("volts", "told"), [("3.3 V", False), ("2.51 V", False), ("2.5 V", True), ("9.99 V", False), ("10 V", True)]
 )
 def test_a_placeholder_tells_the_kind_of_supply_alone(tmp_path: Path, volts: str, told: bool) -> None:
-    """Less than half and more than double of a number no data sheet gave; the same number stated has a line at once."""
+    """From half down and from double up of a number no data sheet gave; the same number stated has a line at once."""
     data = copy.deepcopy(ARM)
     _own_logic(volts)(data)
     _plain_encoder(data)
@@ -214,7 +214,19 @@ def test_a_placeholder_tells_the_kind_of_supply_alone(tmp_path: Path, volts: str
 
 
 @pytest.mark.req("DES-061")
-@pytest.mark.parametrize(("volts", "told"), [("5 V", False), ("6.6 V", False), ("6.61 V", True), ("2.9 V", True)])
+@pytest.mark.parametrize("volts", ["12 V", "48 V"])
+def test_the_next_common_supply_is_told_from_the_one_a_placeholder_names(tmp_path: Path, volts: str) -> None:
+    """The arm's brakes, 24 V in the catalogue as a placeholder, on the supplies one takes for that of 24 V."""
+    data = copy.deepcopy(ARM)
+    _supply(volts)(data)
+    lines = [line for line in _warnings(data, tmp_path) if line.startswith("brake ")]
+    assert len(lines) == 2
+    for line in lines:
+        assert "its part asks for 24 V ('coil_voltage', a placeholder)" in line
+
+
+@pytest.mark.req("DES-061")
+@pytest.mark.parametrize(("volts", "told"), [("5 V", False), ("6.59 V", False), ("6.6 V", True), ("2.9 V", True)])
 def test_an_amplifiers_one_number_stands_for_a_range(tmp_path: Path, volts: str, told: bool) -> None:
     """The gantry's HX711 on 3.3 V, for this voltage: its data sheet allows 2.6 V to 5.5 V."""
     data = copy.deepcopy(GANTRY)

@@ -541,4 +541,4 @@ Nothing goes by a type's name, only by what its file says:
   `actuate_above` and `reversed` its component must give (`required`) or may give (`optional`). Left out, it is a joint and no field.
 - **`acts_on: joint`** is a brake's: its component names the joint it holds.
 - **`voltage_rating`** on a supply pin names the parameter with the voltage the part asks for. If that is the highest it takes,
-  open the parameter's name with `max_`: `validate` then warns of more alone.
+  open the parameter's name with `max_`: `validate` then warns of more alone, and of any more, where else a tenth passes.
