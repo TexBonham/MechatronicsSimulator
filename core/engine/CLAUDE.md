@@ -20,7 +20,7 @@ Namespace `mechsim::engine`; q (nq), v (nv). Eigen only, dense (ENG-001).
 | `collision.hpp` | `ShapeKind`, `shape_kind(name)` (unknown throws, ENG-017), `Shape`, `Pose`, `ContactPoint{point, normal a->b, depth, weight}`, `CollisionLimits` (+ seam `face_manifold`), `PolytopeFace`, `polytope_faces`, `Aabb`, `bounds`, `broad_phase`, `collide(a, pa, b, pb, limits)`, `support` (face-manifold derivation in the header) |
 | `contact.hpp` | `ContactParameters{K_n, C_n, mu}`, `MaterialPair`, `Geometry` (neutral sizes, body -1 world), `ContactModel{geometries, default, pairs, exclusions, slip_velocity 1e-4, face_manifold seam}`, `contact_force` (weighted K_n, C_n; Stability derivation), `ContactForce::applied` (the force the step applied), `WeldAttachment`, `weld_force` (`WeldForce`: a weld's start wrench, k, d and `applied`), `PayloadOutput` (derivations in the header, Force in the step) |
 | `lumped_beam.hpp` | `BeamSpec`, `add_lumped_beam(model, spec, parent, position, orientation)` (registers `model.members`), `beam_point(beam, x)` (ENG-022) |
-| `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header) |
+| `member_loads.hpp` | `LumpedBeam` (+ `carried`), `member_nodes(beam)`, `MemberOutput` (start/end moment, force, `carried_deflection`, work and validity fields), `carried_ratio_limit`, `carried_window_periods`/`carried_window_bucket`, `member_end_loads` (ENG-030); `CarriedLoadOutput`, `load_nodes`, `carried_pair`, `carried_pair_at` (ENG-052, derivation in the header); `LumpedBeam::name`, `carried_joints` (the design's names, for errors) |
 | `rope.hpp` | `Rope`, `RopeOutput`, `add_rope(model, rope, from_world, to_world)`, `rope_segment`, `rope_step_force` (`RopeStepForce`: a segment's start pull, K and D blocks and the force the step applied, one place for all four), `validate_rope_parameters` (ENG-047, ADR 0016) |
 | `drag.hpp` | `DragShape { None, Area, Sphere, Box, Cylinder }`, `Drag` (coefficient, area / radius / face_areas / diameter + length, orientation of the drag frame in the body), `drag_shape(name)` (unknown throws), `projected_area(drag, direction)`, `validate_drag`, `DragForce` (k, P, wind; `at(velocity)`: the start's force or the applied one; `generalized` and `damping`: what it puts in f and D) (ENG-053; law, frozen-magnitude form and rope lumping derived in the header) |
 | `static_start.hpp` | `StaticStartResult { iterations, largest_change, coordinate, residual, relative_residual, force_scale, torque_scale, weight_scale, moment_scale, residuals, neutral, neutral_directions, noise, evaluations, stalled }`, the solve's constants (cap 400 solves, 1e-9 tolerance, 1e-13 target, s from 0.1 s, max 1e3 s, floor 1e-6 s; gravity scales W, M per kind from the subtrees, a kind at or below 1e4 eps of its own has nothing acting, scales floored at 1e-4 of it); derivation in the header (ENG-054; neutrality in the constrained tangent) |
@@ -193,7 +193,8 @@ spring-damper) has T L > 0 (lowering: gain 0); two-sided only at omega == 0 with
 = g F, the torque the shaft must supply along its + axis (PHY-033; `couple()` keeps the applied sign -g F internally);
 `power_flow` not for per-step energy bookkeeping. Slip offsets move only in `step()`.
 
-Static start (ENG-054, `src/static_start.cpp`): `static_start(state)` moves state to the static
+Static start (ENG-054, `src/static_start.cpp`): `static_start(state)` (`solve_static_start`, and with ropes once more with
+each iterate's taut set held through its differences where that finds none; header Ropes) moves state to the static
 equilibrium of its pose with the model, pending inputs and drives as they stand (v = 0, t unchanged); pseudo steps
 (H + s^2 K_t) w = s r at v = 0, dq = s w, K_t = K + the central-difference geometric part; per iterate (header Neutrality): noise nu measured from D's antisymmetry, T = K_t without entries within nu, J = loop rows plus the
 limit/lock rows `solve_constraints` takes as active, blocks = strongly connected sets of T, H and J solved in
@@ -208,7 +209,8 @@ to the bound exactly. `hold(state, h)`: the held first step of a static start (v
 pose's at rest by inverse dynamics with zero accelerations, no impulses; counts as a step; inputs cleared).
 Members (ENG-030): `outputs().members` per `model.members`, support-on-member wrench at x = 0 and x = L, moments about
 the end point, member root frame axes, from the step's start state like `joints`.
-Carried joints (ENG-052, ruling 63): `LumpedBeam::carried` child bodies of the member's parent (validated at
+Carried joints (ENG-052, ruling 63; the refusal at the first step is `CarriedLagError`, `subject()` and `numbers()`; `carried_start_taken(state, h)` asks
+the same check for another step length on a copy; it is not monotone in h): `LumpedBeam::carried` child bodies of the member's parent (validated at
 construction: in range, not a member body or roller, one member each). Load = -(previous step's `reaction_wrench`), the
 first step's from Newton-Euler at the start state with zero accelerations (`static_carried_loads`). Rerouted: only F . y
 and M_p . z (member frame, ruling 65); axial, out-of-plane and torsion stay on the parent. Force by the lever rule onto
@@ -354,18 +356,18 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 48 |
-| Construction | src/multibody_provider.cpp | 337 |
-| Kinematics | src/multibody_provider.cpp | 446 |
-| Dynamics | src/multibody_provider.cpp | 576 |
-| Transmissions | src/multibody_provider.cpp | 903 |
-| Constraints | src/multibody_provider.cpp | 1105 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1381 |
+| Helpers | src/multibody_provider.cpp | 49 |
+| Construction | src/multibody_provider.cpp | 338 |
+| Kinematics | src/multibody_provider.cpp | 447 |
+| Dynamics | src/multibody_provider.cpp | 577 |
+| Transmissions | src/multibody_provider.cpp | 904 |
+| Constraints | src/multibody_provider.cpp | 1106 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1382 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3310 |
-| Inputs and outputs | src/multibody_provider.cpp | 3417 |
-| Joint backlash | src/multibody_provider.cpp | 3496 |
-| Second-order tier hooks | src/multibody_provider.cpp | 4147 |
+| Air drag | src/multibody_provider.cpp | 3352 |
+| Inputs and outputs | src/multibody_provider.cpp | 3459 |
+| Joint backlash | src/multibody_provider.cpp | 3538 |
+| Second-order tier hooks | src/multibody_provider.cpp | 4189 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |

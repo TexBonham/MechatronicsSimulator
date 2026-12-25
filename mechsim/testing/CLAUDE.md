@@ -74,10 +74,10 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 |---|---|---|
 | Diff | baseline.py | 141 |
 | Files and schema | baseline.py | 262 |
-| Rows | core_driver.py | 178 |
-| Driver | core_driver.py | 467 |
-| Archives | core_driver.py | 1224 |
-| Services | core_driver.py | 1394 |
+| Rows | core_driver.py | 179 |
+| Driver | core_driver.py | 468 |
+| Archives | core_driver.py | 1231 |
+| Services | core_driver.py | 1401 |
 | Errors and runner state | core_wiring.py | 186 |
 | Runner party | core_wiring.py | 240 |
 | Joint places and inertia | core_wiring.py | 341 |

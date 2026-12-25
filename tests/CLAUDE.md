@@ -8,7 +8,7 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 |---|---|
 | `unit/` | Per-module |
 | `reference/` | Analytical reference; named tolerances in `reference/spec_tolerances.py`; `test_user_copies.py` (LIB-008): each Python reference test that cites LIB-021, run again on a user's copy of its type, about 20 s; a new one joins through its docstring's "LIB-021: `type`" |
-| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): two machines of users, `fixtures/lift/` and `fixtures/turntable/`, outside the repository from the command line, one `Machine` entry each with its hand numbers, about 12 s; the turntable on the emulated chip too (marker `renode`); `unit/test_design_guide.py` reads the lift for the guide's lines and quantities |
+| `acceptance/` | G1-G16 plus pendulum; `test_user_machine.py` (ACC-055): two machines of users, `fixtures/lift/` and `fixtures/turntable/`, outside the repository from the command line, one `Machine` entry each with its hand numbers, about 12 s; the turntable on the emulated chip too (marker `renode`); `test_jib_arm.py` (ACC-056): `fixtures/jib/`, what its report advises runs, about 30 s; `unit/test_design_guide.py` reads the lift for the guide's lines and quantities |
 | `invariant/` | Import boundaries, schemas, determinism |
 
 ## Markers

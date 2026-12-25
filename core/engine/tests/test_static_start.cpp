@@ -145,6 +145,66 @@ TEST_CASE("static_start: a rope exactly at its rest length goes taut and holds t
     REQUIRE(close(-state.q[provider.position_offset(bob) + 2], load / 1e4, rel));
 }
 
+TEST_CASE("static_start: a load on a rope too stiff for the tangent's difference is found", "[ENG-054][ENG-047]") {
+    // Brief M9-P1, the reader's wire. A boom on a revolute about y with a spring K, its tip 10 degrees below level, and
+    // from it eight segments of a rope at their rest length with a bob at the end. A segment stretches by (M g) l / EA
+    // = 3.2e-6 m, less than the 6.06e-6 m the tangent is differenced over, so its difference straddles slack and taut.
+    // The boom sinks and its tip moves sideways, so the whole rope has to follow. Static state by hand: with the boom
+    // turned by q, K q = g (m x_c(q) + (M + m_r) x_t(q)), x(q) = x cos q + z sin q the lever of a point (x, z) of the
+    // boom (its own mass at x_c, the whole rope's below or on its tip x_t), the bob plumb below the tip, and segment k
+    // of N pulls with (M + (N - k - 1/2) m_r / N) g. A residual within 1e-9 of the scale is a turn and a pull within
+    // 1e-9 of theirs: the row's tolerance.
+    const double stiffness = 1000.0;
+    const double load = 1.5;
+    const double per_length = 0.0177;
+    const double rest_length = 0.3;
+    const int segments = 8;
+    const Eigen::Vector3d tip(0.4 * std::cos(std::numbers::pi / 18.0), 0.0, -0.4 * std::sin(std::numbers::pi / 18.0));
+    MultibodyModel model;
+    model.gravity = Eigen::Vector3d(0.0, 0.0, -g);
+    Body boom;
+    boom.name = "boom";
+    boom.joint.type = JointType::Revolute;
+    boom.joint.axis = Eigen::Vector3d::UnitY();
+    boom.joint.stiffness = Eigen::VectorXd::Constant(1, stiffness);
+    boom.mass = 0.2;
+    boom.com = 0.5 * tip;
+    boom.inertia = 1e-3 * Eigen::Matrix3d::Identity();
+    model.bodies.push_back(boom);
+    const Eigen::Vector3d end = tip - Eigen::Vector3d(0.0, 0.0, rest_length);
+    const Eigen::Index bob = add_bob(model, end, load);
+    Rope rope = single_segment(tip, bob, rest_length, 170e3, per_length);
+    rope.from_body = 0;
+    rope.segments = segments;
+    static_cast<void>(mechsim::engine::add_rope(model, rope, tip, end));
+    MultibodyProvider provider(model);
+    State state = rest(provider);
+    const StaticStartResult result = provider.static_start(state);
+    std::printf("stiff rope: %d solves, residual %.3e of the scale, noise %.3e\n", result.iterations,
+                result.relative_residual, result.noise);
+    const double rope_mass = per_length * rest_length;
+    const auto lever = [](const Eigen::Vector3d& point, double q) {
+        return (point.x() * std::cos(q)) + (point.z() * std::sin(q));
+    };
+    double turn = 0.0;
+    for (int n = 0; n < 60; ++n) {
+        turn = g * ((boom.mass * lever(boom.com, turn)) + ((load + rope_mass) * lever(tip, turn))) / stiffness;
+    }
+    REQUIRE(close(state.q[0], turn, rel));
+    const std::vector<double> tension = provider.rope_states(state.q, state.v).at(0).tension;
+    REQUIRE(tension.size() == segments);
+    for (int k = 0; k < segments; ++k) {
+        const double hung = load + (rope_mass * (segments - k - 0.5) / segments);
+        REQUIRE(close(tension.at(static_cast<std::size_t>(k)), hung * g, rel));
+    }
+    REQUIRE(std::abs(end.x() + state.q[provider.position_offset(bob)] - lever(tip, turn)) <= rel * rest_length);
+    REQUIRE(result.relative_residual <= rel);
+    // The rope starts at its rest length, so the first solve's noise is of the segments' 4.5e6 N/m; this one is that of
+    // the second, which holds each iterate's taut set: the differences' round-off, eps EA N / L0 / d = 2e-4 N/m, a few
+    // tens of times over for the chain's sums.
+    REQUIRE(result.noise < 1.0);
+}
+
 TEST_CASE("static_start: a free body under gravity is an error naming it, the state unchanged", "[ENG-054]") {
     // Oracle 6. Nothing holds the body: r = -M g along z whatever q, so the residual never falls and the solve runs
     // to its cap of solves: an error naming the body's coordinate, raised in a bounded number of solves, the state

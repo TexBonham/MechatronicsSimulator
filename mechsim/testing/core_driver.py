@@ -66,6 +66,7 @@ from mechsim.physics.native.translate import (
     static_start_lines,
     tier_lines,
     transmission_kind,
+    within_reach,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
@@ -815,7 +816,10 @@ class CoreDriver:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
             ]
-            self.approximations = (*self.approximations, *efficiency_damping_lines(model, flagged_damping))
+            self.approximations = (
+                *self.approximations,
+                *efficiency_damping_lines(model, flagged_damping, config.physics_substeps),
+            )
         validity: tuple[CarriedValidity, ...] = ()
         if carried_record is not None:
             carried_values = carried_record.values()
@@ -844,6 +848,9 @@ class CoreDriver:
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
             kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
             self.approximations = (*self.approximations, *own_lines(lines, kinds))
+        if carried_record is not None:
+            takes = carried_record.takes_substeps
+            self.approximations = (*within_reach(self.approximations, config.physics_substeps, takes),)
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
         self._view = RecordingView(
             recorder.recording(),

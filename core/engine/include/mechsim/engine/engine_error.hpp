@@ -50,6 +50,21 @@ public:
     using EngineError::EngineError;
 };
 
+// The check of the carried loads at the first step (ENG-052): the step is too short for the loads' one-step lag. The
+// cause is `subject`, what is wrong and what to do, `numbers` (what the check found); a caller that knows which step
+// lengths the check takes says that in the middle one's place.
+class CarriedLagError : public InvalidModelError {
+public:
+    CarriedLagError(double time, std::string subject, std::string numbers);
+
+    [[nodiscard]] const std::string& subject() const noexcept;
+    [[nodiscard]] const std::string& numbers() const noexcept;
+
+private:
+    std::string subject_;
+    std::string numbers_;
+};
+
 // Raised before any step, so its time is 0.
 class InvalidConfigError : public EngineError {
 public:

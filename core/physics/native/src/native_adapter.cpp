@@ -667,7 +667,7 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     e->scheme_decay = decay_record_;
     efficiency_record_->values.clear();
     e->efficiency_damping = efficiency_record_;
-    carried_record_->members.clear();
+    *carried_record_ = CarriedRecord{};
     e->carried = carried_record_;
     *static_start_record_ = StaticStartRecord{};
     *contact_record_ = ContactActivationRecord{};
@@ -801,6 +801,14 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
                 for (const json::Value& c : m.at("carried").array("member carried")) {
                     model.members.back().carried.push_back(
                         body_index(c, "member carried body", e->neutral_bodies, false));
+                }
+            }
+            if (m.has("name")) {
+                model.members.back().name = m.at("name").string("member name");
+            }
+            if (m.has("carried_joints")) {
+                for (const json::Value& joint : m.at("carried_joints").array("member carried_joints")) {
+                    model.members.back().carried_joints.push_back(joint.string("member carried joint"));
                 }
             }
             const std::vector<Eigen::Index> nodes = eng::member_nodes(beam);
@@ -1499,7 +1507,14 @@ void NativeAdapter::apply_static_start(Engine& e) {
             e.static_start->undriven.push_back(provider.model().bodies[b].name);
         }
     }
-    const eng::StaticStartResult start = provider.static_start(e.state);
+    eng::StaticStartResult start;
+    try {
+        start = provider.static_start(e.state);
+    } catch (const eng::EngineError& error) {
+        throw AdapterError(e.steps, "engine: " + error.cause() +
+                                        ". Leave `static_start` out of the case and set `evaluate_from`, under its "
+                                        "`integrity`, to a time when the machine has come to rest");
+    }
     provider.mark_static_start(e.state);
     e.static_start->applied = true;
     e.static_start->iterations = start.iterations;
@@ -1509,6 +1524,59 @@ void NativeAdapter::apply_static_start(Engine& e) {
         e.static_start->coordinate = provider.coordinate_label(start.coordinate);
     }
 }
+
+// ENG-052: the start the check of the carried loads sees, kept so that other step lengths can be asked of it. The first
+// step's drives are this tick's at every count of engine steps (set_substep_rests: no tick before it).
+void NativeAdapter::keep_carried_start(Engine& e, bool held) {
+    const std::vector<eng::LumpedBeam>& members = e.provider->model().members;
+    if (std::ranges::all_of(members, [](const eng::LumpedBeam& beam) { return beam.carried.empty(); })) {
+        return;
+    }
+    const auto provider = std::make_shared<const eng::MultibodyProvider>(*e.provider);
+    eng::State start = e.state;
+    if (held) {
+        start.v.setZero();
+    }
+    e.carried->takes = [provider, start, step = e.h * static_cast<double>(e.substeps)](int count) {
+        try {
+            return provider->carried_start_taken(start, step / static_cast<double>(count));
+        } catch (const eng::EngineError&) {
+            // Not the check's own refusal: the start itself is wrong, which ends the run whatever the count.
+            return true;
+        }
+    };
+}
+
+namespace {
+
+// Every count up to this is asked, for the check is not monotone; beyond it one ask can cost a tenth of a second for
+// each of thousands (a carriage's foot is searched along its member), so halving finds one whose next is refused.
+constexpr int counts_asked = 100;
+
+// What the refusal says to do: the most below the first count that the check refuses, `refused` the run's own.
+std::string carried_advice(const std::function<bool(int)>& takes, int refused) {
+    int most = 0;
+    while (most < counts_asked && most + 1 < refused && takes(most + 1)) {
+        ++most;
+    }
+    if (most == counts_asked) {
+        int above = refused;
+        while (above - most > 1) {
+            const int middle = most + ((above - most) / 2);
+            if (takes(middle)) {
+                most = middle;
+            } else {
+                above = middle;
+            }
+        }
+    }
+    if (most == 0) {
+        return "Not even `substeps: 1` runs: leave `flexible` out of this body";
+    }
+    return "The most that runs is `physics: {substeps: " + std::to_string(most) + "}`";
+}
+
+}  // namespace
 
 void NativeAdapter::step() {
     Engine& e = engine("step");
@@ -1528,6 +1596,9 @@ void NativeAdapter::step() {
             if (sub > 0) {
                 apply_inputs(e, e.inputs);
             }
+            if (sub == 0 && e.steps == 0) {
+                keep_carried_start(e, held);
+            }
             if (held) {
                 e.last_health = provider.hold(e.state, e.h);
             } else {
@@ -1544,6 +1615,14 @@ void NativeAdapter::step() {
                     keep_tier(e);
                 }
             }
+        } catch (const AdapterError&) {
+            throw;
+        } catch (const eng::CarriedLagError& error) {
+            std::string advice = "Take fewer `substeps`";
+            if (e.steps == 0 && e.carried->takes) {
+                advice = carried_advice(e.carried->takes, e.substeps);
+            }
+            throw AdapterError(e.steps, "engine: " + error.subject() + ". " + advice + " (" + error.numbers() + ")");
         } catch (const eng::EngineError& error) {
             throw AdapterError(e.steps, "engine: " + error.cause());
         } catch (const std::exception& error) {

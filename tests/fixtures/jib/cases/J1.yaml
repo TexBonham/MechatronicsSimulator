@@ -1,0 +1,96 @@
+id: J1
+title: Home, raise the bucket to 45 degrees, hold
+design: {name: jib, version: 0.1.0}
+controller_mode: native
+seed: 1
+physics: {static_start: true, substeps: 10}
+integrity: {evaluate_from: 2 ms}
+initial_state:
+  joints:
+    - {joint: shoulder, position: -10 deg, velocity: 0 rad/s}
+    - {joint: hook_pivot, position: 10 deg, velocity: 0 rad/s}
+  controller: {state: releasing}
+  payload: {attached: true, body: hook, mass: 1.5 kg}
+end: {at: 10 s, max_duration: 10 s}
+criteria:
+  - name: went_down_to_the_switch
+    check: value
+    quantity: joint:shoulder.position
+    statistic: minimum
+    comparison: at_most
+    limit: -17 deg
+  - name: ends_at_45
+    check: value
+    quantity: joint:shoulder.position
+    statistic: final
+    comparison: within
+    target: 45 deg
+    limit: 0.5 deg
+  - name: holding_within_8_s
+    check: event
+    event: state:holding
+    expect: present
+    window: {start: 0 s, end: 8 s}
+  - name: held_from_8_s_low
+    check: value
+    quantity: joint:shoulder.position
+    statistic: minimum
+    comparison: at_least
+    limit: 44.5 deg
+    window: {start: 8 s, end: 10 s}
+  - name: held_from_8_s_high
+    check: value
+    quantity: joint:shoulder.position
+    statistic: maximum
+    comparison: at_most
+    limit: 45.5 deg
+    window: {start: 8 s, end: 10 s}
+  - name: never_past_48
+    check: value
+    quantity: joint:shoulder.position
+    statistic: maximum
+    comparison: at_most
+    limit: 48 deg
+  - name: clear_of_the_lower_end
+    check: value
+    quantity: joint:shoulder.position
+    statistic: minimum
+    comparison: at_least
+    limit: -19.5 deg
+  - name: clear_of_the_upper_end
+    check: value
+    quantity: joint:shoulder.position
+    statistic: maximum
+    comparison: at_most
+    limit: 59.5 deg
+  - name: no_lost_steps
+    check: value
+    quantity: missed_steps:arm_motor
+    statistic: final
+    comparison: within
+    target: "0"
+    limit: "0.25"
+  - name: torque_to_spare
+    check: value
+    quantity: torque_margin:arm_motor
+    statistic: minimum
+    comparison: above
+    limit: 0 N*m
+  - name: hook_holds_it
+    check: value
+    quantity: "rated_load:bucket_hook"
+    statistic: maximum
+    comparison: at_most
+    limit: 3 kg
+  - name: tube_three_times_strong
+    check: value
+    quantity: safety_factor:tube
+    statistic: minimum
+    comparison: at_least
+    limit: "3"
+  - name: no_fault
+    check: value
+    quantity: count:state.fault
+    statistic: final
+    comparison: at_most
+    limit: "0"

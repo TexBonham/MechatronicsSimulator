@@ -576,6 +576,138 @@ def test_the_substeps_the_other_lines_advise_take_their_reason_away() -> None:
     assert "In 0.5 % of the time steps" in switched.plain.printed()
 
 
+# ===== Numbers the engine takes (brief M9-P1) ============================
+
+
+def _up_to(most: int) -> Callable[[int], bool]:
+    return lambda count: count <= most
+
+
+def _advising_lines(substeps: int) -> list[Approximation]:
+    """Every kind of line that says to raise `substeps`, in a run at `substeps`, and the ringing lines from well
+    followed to far beyond what is advised."""
+    lines: list[Approximation] = []
+    kinds = ((translate.FLEXIBLE, "ringing"), ("Gear", "ringing"), ("Motor shaft", "drive"), ("Rope", "swing"))
+    for kind, motion in kinds:
+        for scheme in (Scheme(), TIER):
+            for x in (0.1, 0.4, 0.5, 1.0, 2.0, 3.2, 20.0, 500.0):
+                plain = translate.mode_plain(kind, "a_part", x, scheme, substeps, motion)
+                lines.append(Approximation(f"{kind} {motion} {scheme} {x}", plain))
+    belt = _driven_model(_belt(0.95), (0.0, 1.0, 0.0))
+    lines += translate.contact_activation_lines(belt, (2e-3, 1e5, [(0, 0.4, 0.4)]), substeps)
+    lines += tier_lines(("generalized_alpha", 0.5, 1000, 0, 0, 220.0, 350.0, 1e-3, 0.6, True), substeps)
+    lines += translate.efficiency_damping_lines(belt, [(0, 0.1, 0.2)], substeps)
+    hung = _physics("rope_spring")
+    assert len(hung.ropes) > 0
+    for values in ((12, 0.25, 0.004, 0.5, 0.2, 0, 0.0), (0, 0.0, 0.3, 0.5, 0.2, 7, 0.0)):
+        lines += translate.rope_lines(hung, (1000, 1e-3, 0.1, [values] * len(hung.ropes)), substeps)
+    lines += prepare.prepare_model(hung, step=5e-3 * substeps, substeps=substeps).report
+    return [line for line in lines if isinstance(line.plain, translate.Advice)]
+
+
+@pytest.mark.req("SCO-013", "ENG-052", "PHY-035")
+@pytest.mark.parametrize("substeps", [1, 10, 100])
+def test_a_number_the_engine_does_not_take_is_never_advised(substeps: int) -> None:
+    lines = _advising_lines(substeps)
+    for kind in ("snatch omega_s h", "taut segments settled", "is too long for how fast", "bias without a Jacobian"):
+        assert any(kind in line for line in lines), kind
+    for kind in ("efficiency loss taken", "contact: first-order activation", "native adapter: own engine"):
+        assert any(kind in line for line in lines) or (kind.startswith("native") and substeps > 20), kind
+    assert all(line.plain.wants > substeps for line in lines)
+    assert all(line.plain.substeps in (0, line.plain.wants) for line in lines)
+    # Taken: not a letter changes.
+    most_wanted = max(line.plain.wants for line in lines)
+    kept = translate.within_reach(lines, substeps, _up_to(most_wanted))
+    assert [line.plain for line in kept if isinstance(line, Approximation)] == [line.plain for line in lines]
+    for line in lines:
+        wanted = line.plain.wants
+        assert "the most that runs" not in line.plain.printed()
+        for largest in {substeps, wanted - 1, max(substeps - 1, 1)}:
+            (told,) = translate.within_reach([line], substeps, _up_to(largest))
+            assert told == line
+            assert_plain(told)
+            printed = told.plain.printed()
+            assert {int(number) for number in re.findall(r"substeps: (\d+)", printed)} <= {largest}, printed
+            assert str(wanted) not in re.findall(r"\d+", printed.partition("): ")[2]), printed
+            if largest == substeps:
+                assert "un again" not in printed
+                assert "ore `substeps` end the run" in printed
+            else:
+                ways = (
+                    "un again with `physics: {{substeps: {}}}`, the most that runs",
+                    "at most {} `substeps` run, and ",
+                )
+                ways += ("he most that runs is `physics: {{substeps: {}}}`",)
+                assert any(way.format(largest) in printed for way in ways), printed
+        (refused,) = translate.within_reach([line], substeps, _up_to(0))
+        assert_plain(refused)
+        assert "Not even `substeps: 1` runs: " in refused.plain.printed()
+
+
+@pytest.mark.req("SCO-013", "ENG-052")
+def test_only_the_lines_out_of_reach_change_and_keep_their_place() -> None:
+    model = _driven_model(_belt(1.0), (1.0, 0.0, 0.0))
+    report = prepare.prepare_model(model, step=1e-3).report
+    lines = ("a line of a component's own", *report, _line("detail", "take {substeps}.", substeps=70))
+    told = translate.within_reach(lines, 1, _up_to(5))
+    assert [str(line) for line in told] == [str(line) for line in lines]
+    changed = [line for line, other in zip(lines, told, strict=True) if _said(line) != _said(other)]
+    wanting = [line for line in report if isinstance(line.plain, translate.Advice) and line.plain.wants > 5]
+    assert changed == wanting
+    assert len(wanting) == 1
+    # The time step's line asks for five times the run's number, which is taken here.
+    assert any("or to 5 if none does" in _said(line) for line in told)
+
+
+def _said(line: str) -> str:
+    if isinstance(line, Approximation):
+        return line.plain.printed()
+    return line
+
+
+@pytest.mark.req("ENG-052", "PHY-035")
+def test_the_most_is_below_the_first_number_refused_even_where_a_greater_one_is_taken() -> None:
+    """The engine's check is not monotone (`test_carried_stability.cpp`), so what is taken beyond a refusal is left."""
+    islands = {1, 2, 3, 4, 5, 9, 10}
+    asked: list[int] = []
+
+    def takes(count: int) -> bool:
+        asked.append(count)
+        return count in islands
+
+    assert translate.largest_substeps(takes, 2, 28) == 5
+    # The run's own number, then one by one: none is said to run that was not asked.
+    assert asked == [2, 3, 4, 5, 6]
+    assert translate.largest_substeps(takes, 9, 28) == 10
+    assert translate.largest_substeps(takes, 7, 28) == 5
+    assert translate.largest_substeps(_up_to(0), 3, 28) == 0
+    # At the most already, just below what was refused, and past the numbers that are asked one by one: 100 answers and
+    # then halvings of what is left, at most log2(6000) + 1 of them.
+    assert translate.largest_substeps(_up_to(13), 13, 14) == 13
+    assert translate.largest_substeps(_up_to(27), 1, 28) == 27
+    for most in (99, 100, 101, 4321, 5999):
+        asked.clear()
+
+        def far(count: int, most: int = most) -> bool:
+            asked.append(count)
+            return count <= most
+
+        assert translate.largest_substeps(far, 1, 6000) == most
+        assert len(asked) <= 100 + 14
+        assert translate.largest_substeps(far, 7000, 9000) == most
+    assert translate.largest_substeps(_up_to(170), 150, 6000) == 170
+
+
+@pytest.mark.req("PHY-035", "PHY-031")
+@pytest.mark.parametrize("name", ["gantry", "arm"])
+def test_the_document_is_the_same_machine_at_every_number_of_substeps(name: str) -> None:
+    """What the engine answers for another number, asked at the start of this run, is what that run would meet."""
+    model = _physics(name)
+    one, seven = (json.loads(prepare.prepare_model(model, step=1e-3, substeps=n).model_json) for n in (1, 7))
+    assert seven.pop("substeps") == 7
+    assert one == seven
+
+
 @pytest.mark.req("SCO-013", "ENG-015", "ENG-053")
 def test_play_friction_and_stops_are_said_in_the_readers_units() -> None:
     slide = _slider("part", (1.0, 0.0, 0.0))

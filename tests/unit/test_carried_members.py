@@ -180,6 +180,11 @@ def test_the_translation_writes_the_carried_body_index_and_the_approximation_lin
     document = json.loads(out.text)
     names = [body["name"] for body in document["bodies"]]
     assert document["members"][0]["carried"] == [names.index("carriage")]
+    # The names of an error (brief M9-P1): the design's body and the joint, not the engine's numbers.
+    carriage = model.bodies[names.index("carriage")].joint
+    assert carriage is not None
+    assert document["members"][0]["carried_joints"] == [carriage.name]
+    assert document["members"][0]["name"] == "bar"
     assert any("carries 'carriage' by load-path coupling" in line for line in out.report)
     (coupling,) = [line for line in out.report if "load-path coupling" in line]
     assert (
