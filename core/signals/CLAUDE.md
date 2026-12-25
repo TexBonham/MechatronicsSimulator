@@ -43,7 +43,7 @@ element; counter channels may sum several signals (A + B).
 - Debounce (SIG-010): a level sampled first at i appears at the first sample >= i + N if every sample between saw it.
 - Actuator faults: stall scales available torque; slip misses steps.
 - Stepper (SIG-033, PHY-034): position-commanded; theta_cmd += steps x step_angle; theta = `joint_positions[joint]`; each tick publishes `joint_drives()` = {joint, rest theta_p + tau / K_t, K_t, damping, enabled}, the tangent of tau = holding sin(pi delta / (2 step_angle)) at the predicted lead delta = theta_cmd - theta_p, theta_p = theta + omega h (pull-out also on it), K_t = K_hold cos(.) floored at 0.05 K_hold (delta 0: K_hold toward theta_cmd), which the layer copies into `physics_inputs.joint_drives`; output `torque` is the drive torque read back from `joint_drive_torques`. Pull-out when |delta| > 2 step angles (re-synchronizes to the step nearest theta) or |drive torque| > table(|omega|) (the same, but at least one step toward the load: sign of delta, or of the drive torque at delta 0); counts missed steps; `stalled` high on every tick that loses at least one whole step, commanded steps or not (owner ruling 6, 2026-12-08); a slip fault's fractional loss is no stall; disabled or unpowered: stall = steps commanded. Loss of synchronism: while |slip| = |omega h - n' step| (n' the steps applied last tick, 0 when disabled) exceeds one step (1e-9 relative margin, `slip_rounding`), theta_cmd re-syncs every tick to the step nearest theta_p (missed counted, a stall when a whole step is lost) and the drive brakes: rest theta_p - sign(slip) step, K = table(|omega|) / step, damping D; tracking resumes when |slip| <= one step. Its `ActuatorOutput` is `applied = false` (recorded only). `shaft_axial_inertia` given: must equal `rotor_inertia` to 1e-9 relative, else SignalConfigError naming both (SIG-037).
-- Per-tick pin buffers (SIG-038): `controller_rate` (default the layer's); counter deltas and UART rx accumulate over layer steps until a controller boundary lies in [last step, t), outputs' step counts and UART tx are taken only at the first layer step after one; over 64 rx bytes per controller step throws.
+- Per-tick pin buffers (SIG-038): `controller_rate` (default the layer's); counter deltas and UART rx accumulate over layer steps until a controller boundary lies in [last step, t), UART tx is taken only at the first layer step after one, a tick's pulses evenly over the tick's layer steps (`pulses_due`); over 64 rx bytes per controller step throws.
 - ASCII line: `name *(SP value) LF`, shortest round-trip SI decimals; UART 8N1, baud / 10 bytes per s, <= 64 per tick.
 - Built-ins hold no design names; the gantry message set is test data only.
 - Serial buses (ADR 0018): bus time in integer units of 1 / (clock_hz tick_hz) s (t_k = k clock_hz, a transaction
@@ -93,23 +93,23 @@ after that stage).
 | Construction | src/signal_layer.cpp | 190 |
 | Resolve | src/signal_layer.cpp | 269 |
 | Start | src/signal_layer.cpp | 389 |
-| Buses | src/signal_layer.cpp | 426 |
-| ReadPinOutputs | src/signal_layer.cpp | 831 |
-| ApportionDriveTorques | src/signal_layer.cpp | 873 |
-| RunStage | src/signal_layer.cpp | 956 |
-| UpdateRails | src/signal_layer.cpp | 992 |
-| WritePinInputs | src/signal_layer.cpp | 1019 |
-| Step | src/signal_layer.cpp | 1080 |
-| Coupling | src/signal_layer.cpp | 1204 |
-| Record | src/signal_layer.cpp | 1263 |
+| Buses | src/signal_layer.cpp | 428 |
+| ReadPinOutputs | src/signal_layer.cpp | 833 |
+| ApportionDriveTorques | src/signal_layer.cpp | 889 |
+| RunStage | src/signal_layer.cpp | 972 |
+| UpdateRails | src/signal_layer.cpp | 1008 |
+| WritePinInputs | src/signal_layer.cpp | 1035 |
+| Step | src/signal_layer.cpp | 1096 |
+| Coupling | src/signal_layer.cpp | 1220 |
+| Record | src/signal_layer.cpp | 1279 |
 | Load cell | tests/test_m2_components.cpp | 126 |
 | Amplifier | tests/test_m2_components.cpp | 368 |
 | Serial IMU | tests/test_m2_components.cpp | 419 |
 | Brake | tests/test_m2_components.cpp | 523 |
 | Power loss | tests/test_m2_components.cpp | 744 |
 | Layer: front_end stage and approximation notes | tests/test_m2_components.cpp | 784 |
-| Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 400 |
-| Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 496 |
+| Layer: drives on one joint combine (ruling 23) | tests/test_signal_layer.cpp | 434 |
+| Layer: the combined drive's torque apportioned (ruling 23, SIG-039) | tests/test_signal_layer.cpp | 530 |
 | Encoders and limit switch | tests/test_sensors.cpp | 39 |
 | Linear encoder | tests/test_sensors.cpp | 299 |
 | Sensor pipeline | tests/test_sensors.cpp | 399 |

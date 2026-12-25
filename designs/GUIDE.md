@@ -402,22 +402,26 @@ sensor or an amplifier wrote on the way, and what happened when: the fault the f
 uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
 ```
 
-**`substeps`** are how many steps the simulator takes within each of its time steps of 1 ms: a `physics: {substeps: 7}` in the case. The
-run takes up to that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and
-trust what stays. More is not better with a stepper motor on a gear or belt without `damping_ratio`: its pull is worked out once every 1
-ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at 28,
-as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
-that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
-times the `substeps`. A body that bends and carries a joint can refuse a number, rarely: that run ends at its first step, and the error
-names a number up to which each runs.
+**First the motor's line.** The simulator goes in steps of 1 ms, the firmware's tick, and works out a stepper's pull once in each. That
+is coarse for a motor: one that loses steps can seem to keep them, and one that keeps them can lose some, the more so with more
+`substeps`: a carriage on a screw lost none at 1 ms, a step at 1 ms with 30 `substeps`, and none in all finer steps. So the line asks for
+`rates: {physics_step: 0.2 ms}` in the case. Do that before what the other lines ask; the recording grows five times. If a case with
+`static_start` then ends at its first step, leave that out and judge once the machine has settled: `integrity: {evaluate_from: 1 s}`.
+
+**`substeps`** are how many steps the simulator takes within each of those: a `physics: {substeps: 7}` in the case. The run takes up to
+that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and trust what
+stays. A run that ends with `moves too fast for a step` names a rope: run it again with ten times the `substeps`, on a machine with a
+stepper at 0.2 ms as above. A body that bends and carries a joint can refuse a number, rarely: that run ends at its first step, and the
+error names a number up to which each runs.
 
 **`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
 1 ms can follow, and its swings come out too small.
 
-**Compare the numbers you judge between two counts of `substeps`.** What is slow hardly moves: on the lift with 5 the end height by 0.001
-mm, the least torque margin from 1.405 to 1.399 N m. A blow does, a brake that catches or a rope that snaps taut, and it can read too high
-as well as too low: an arm that its brake caught pulled 3.93 kg on its hook at the default step and 3.09 kg at 13; with the load on a wire
-3.6 kg, and 6.4 to 6.9 kg at 14 to 56. A rope can also jerk while it is slack where a real one does not.
+**Compare the numbers you judge between two time steps.** What is slow hardly moves: on the lift from 1 ms to 0.2 ms with 7 `substeps`
+the end height by 0.013 mm, the least torque margin from 1.405 to 1.391 N m. A blow does, a brake that catches or a rope that snaps
+taut, and it can read too high as well as too low: an arm that its brake caught pulled 3.93 kg on its hook at the default step and 3.09
+kg with 13 `substeps`; with the load on a wire 3.6 kg, and 6.4 to 6.9 kg with 14 to 56. A rope can also jerk while it is slack where a
+real one does not.
 
 When the numbers are right, keep them: the first command writes a baseline, the second runs the cases again and says what changed:
 a verdict, a value that moved, with both, and a file of the design.

@@ -62,6 +62,7 @@ from mechsim.physics.native.translate import (
     efficiency_damping_lines,
     held_tensions,
     member_node_names,
+    motor_step_first,
     rope_lines,
     static_start_lines,
     tier_lines,
@@ -135,7 +136,7 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
-    stepper_renewal_lines,
+    stepper_step_lines,
     tier_approximations,
     undamped_motors,
     work_directory,
@@ -710,15 +711,16 @@ class CoreDriver:
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         # The native adapter is the only one, so that line says no more than the next, which names its step.
         first = Approximation(f"physics adapter: {NATIVE_ADAPTER}", prepared_native.report[0].plain)
-        self.approximations = (first, *prepared_native.report)
+        motors: tuple[Approximation, ...] = ()
+        if self._build is not None:
+            motors = stepper_step_lines(self._build, step, config.physics_static_start)
+        self.approximations = (first, *motors, *prepared_native.report)
         if self._build is not None:
             self.approximations = (
                 *self.approximations,
                 *own_lines(unused_value_lines(self._build.design, self._registry(self._build))),
                 *own_lines(component_mass_lines(self._build.design, self._registry(self._build))),
             )
-            renewed = stepper_renewal_lines(self._build, model, step, config.physics_substeps)
-            self.approximations = (*self.approximations, *renewed)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:
@@ -850,6 +852,8 @@ class CoreDriver:
             lines = (*member_mass_lines(built), *run_damping_lines(built, model, self._payload, stated))
             kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
             self.approximations = (*self.approximations, *own_lines(lines, kinds))
+        if len(motors) > 0:
+            self.approximations = (*motor_step_first(self.approximations),)
         if carried_record is not None:
             takes = carried_record.takes_substeps
             self.approximations = (*within_reach(self.approximations, config.physics_substeps, takes),)

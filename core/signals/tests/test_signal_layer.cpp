@@ -397,6 +397,40 @@ TEST_CASE("At a 4 kHz layer and a 1 kHz controller every counter delta, UART byt
     CHECK(fast.full_steps == equal.full_steps);
 }
 
+TEST_CASE("The pulses of a controller step leave evenly over the layer's steps in it", "[SIG-038]") {
+    // By hand, floor((j + 1) N / R) - floor(j N / R): 8 pulses over 5 layer steps are 1, 2, 1, 2, 2; 3 over 4 are 0, 1,
+    // 1, 1; 1 over 4 is the last. At one layer step a controller step all of them come at once. A controller that stops
+    // (its last outputs stay) sends no pulse twice.
+    const std::vector<std::pair<std::pair<std::int64_t, std::uint32_t>, std::vector<double>>> cases{
+        {{5, 8U}, {1.0, 2.0, 1.0, 2.0, 2.0}}, {{4, 3U}, {0.0, 1.0, 1.0, 1.0}}, {{4, 1U}, {0.0, 0.0, 0.0, 1.0}},
+        {{4, 0U}, {0.0, 0.0, 0.0, 0.0}},      {{1, 8U}, {8.0}},
+    };
+    for (const auto& [asked, by_hand] : cases) {
+        const auto [ratio, pulses] = asked;
+        SignalLayerConfig config = layer_config(0);
+        config.rate = Rate(1000 * ratio);
+        config.controller_rate = Rate(1000);
+        const std::unique_ptr<SignalLayer> layer = make_layer(1, {}, std::move(config));
+        layer->start(Rate(1000 * ratio));
+        PinOutputs outputs;
+        std::vector<double> seen;
+        for (std::int64_t k = 0; k <= 3 * ratio; ++k) {
+            step(*layer, k, state_at(0.0, 0.0, 0.1), outputs);
+            seen.push_back(layer->signal_value("x_driver.full_steps") * 16.0);
+            if (k % ratio == 0) {
+                outputs = controller_outputs(k / ratio, true);
+                outputs.step_count[0] = pulses;
+            }
+        }
+        // The layer's step 0 is before the controller's first; from step 1 on each controller step's pulses follow it.
+        CHECK(seen.front() == 0.0);
+        for (std::size_t k = 1; k < seen.size(); ++k) {
+            CAPTURE(ratio, pulses, k);
+            CHECK(std::fabs(seen[k]) == by_hand[(k - 1) % by_hand.size()]);
+        }
+    }
+}
+
 // ===== Layer: drives on one joint combine (ruling 23) ==============================================================
 
 namespace {

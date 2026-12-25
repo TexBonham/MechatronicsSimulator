@@ -1,0 +1,22 @@
+# The carriage's own motor.
+types: []
+parts:
+  - name: my_stepper_1n9
+    type: stepper_behavioral
+    tier: behavioral
+    description: A motor of two phases, 1.8 degrees a step, with a heavy rotor.
+    source: Chosen for the test, near a long NEMA 23 at 24 V and 16 microsteps.
+    values:
+      mass: 1.5 kg
+      step_angle: 1.8 deg
+      holding_torque: 1.9 N*m
+      rotor_inertia: 900 g*cm**2
+      viscous_damping: 8e-3 N*m*s
+      rated_current: 2.0 A
+      max_voltage: 24 V
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 1.9 N*m}
+      - {speed: 60 rpm, torque: 1.6 N*m}
+      - {speed: 300 rpm, torque: 1.4 N*m}
+      - {speed: 600 rpm, torque: 0.9 N*m}
+      - {speed: 900 rpm, torque: 0.45 N*m}
