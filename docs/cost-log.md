@@ -20,3 +20,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | M9-E2: forces recorded as the step applied them, and a landing on a travel limit | module-writer | 476K | 104 calls; b0bbdfe, 876df18; three tests outside its files left red for a ruling |
 | 2026-12-24 | Invariant audit of M9-E2 | invariant-auditor (Sonnet) | 100K | 22 calls; one row now untrue (ENG-030), tolerances without a reason |
 | 2026-12-24 | M9-V2 fix round | module-writer (resumed) | 616K | 30 calls (whole transcript); 5dead81, f76999a; eleven items |
+| 2026-12-25 | Stage review of M9-T2 | Fable (general-purpose) | see its notice | 22 calls; accept with fixes; 17 seeds, the homing step not held |
