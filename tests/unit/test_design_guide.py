@@ -130,7 +130,18 @@ def test_the_guides_files_and_commands_take_an_empty_folder_to_a_pass(machine: P
 def _in_full(machine: Path, said: str) -> None:
     """What the page says of the `approximation:` lines, on the lever's own report (SCO-013, brief M9-L2)."""
     assert "ringing dies out too soon" in said
-    assert "Run again with `physics: {substeps: " in said
+    assert "approximation: Motor 'lever_motor': lost steps and `torque_margin` can be wrong at this time step. " in said
+    asked = "`rates: {physics_step: 0.2 ms}`"
+    assert asked in said
+    assert asked in GUIDE
+    case = machine / "lever" / "cases" / "finer" / "L1.yaml"
+    case.parent.mkdir()
+    text = (machine / CASE).read_text(encoding="utf-8")
+    case.write_text(f"{text}{asked.strip('`')}\n", encoding="utf-8")
+    code, finer, err = _call(["run", str(case), "--design", "../lever/design.yaml", "--out", str(machine / "finer")])
+    assert (code, err) == (EXIT_PASS, ""), finer
+    assert "approximation: Motor 'lever_motor'" not in finer
+    assert "Run again with `physics: {substeps: " in finer
     assert "\n  so in every run of a machine with these parts:\n" in said
     (command,) = [shlex.split(line) for block in _blocks("bash") for line in block.splitlines()]
     assert command[:4] == ["uv", "run", "python", "-c"]

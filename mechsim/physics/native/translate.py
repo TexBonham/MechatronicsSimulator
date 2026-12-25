@@ -15,7 +15,6 @@ import math
 import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -314,6 +313,8 @@ THE_MOST_IS = "the most that is sure to run is `physics: {substeps: {substeps}}`
 AT_MOST = "Nothing to do unless vibration matters: {substeps} `substeps` surely run, more may not"
 AS_FINE_AS_IT_GOES = "More `substeps` can end the run, so this is as fine as it surely goes"
 NONE_RUNS = "Not even `substeps: 1` runs: the error says what to do."
+# In a run whose physics step is too long for a stepper (SIG-033), where more `substeps` alone can shake it.
+MOTOR_FIRST = "Run at the `physics_step` of the motor's line first, and do what that run says."
 # The share of each full swing that a step advised in a plain text leaves, the share below which nothing is left to
 # see, and the most `substeps` a plain text advises: the time a run takes grows with them.
 KEPT_GOAL = 0.9
@@ -323,7 +324,7 @@ LARGEST_ADVISED = 100
 COUNTS_ASKED = 100
 COMPARISON_FACTOR = 5
 TOO_FAST_FACTOR = 10
-FRICTION_CREEP = {"m": "0.1 mm", "rad": "0.006 degrees"}
+FRICTION_CREEP = {"m": f"{1e3 * SLIP_VELOCITY:g} mm", "rad": f"{math.degrees(SLIP_VELOCITY):.1g} degrees"}
 
 
 def transmission_kind(transmission: Any) -> str:
@@ -389,12 +390,14 @@ def advice(needed: int) -> tuple[str, int]:
 class Advice(Plain):
     """A plain text whose advice needs `wants` engine steps per physics step, with what it says where the engine takes
     no such number at the start of this machine (ENG-052): `most`, whose {substeps} is the count that is sure to run
-    (`sure_substeps`), `finest` in a run at that count or beyond, `none` where the engine does not even take 1."""
+    (`sure_substeps`), `finest` in a run at that count or beyond, `none` where the engine does not even take 1, and
+    `later` where a stepper needs a finer physics step first (`motor_step_first`)."""
 
     wants: int = 0
     most: str = ""
     finest: str = ""
     none: str = ""
+    later: str = ""
 
 
 def advised(
@@ -415,7 +418,7 @@ def advised(
         wants = count
     if short is None:
         short = head
-    others = [f"{short} {last}" for last in (most, finest, NONE_RUNS)]
+    others = [f"{short} {last}" for last in (most, finest, NONE_RUNS, MOTOR_FIRST)]
     return Advice(f"{head} {ending}", kind, subjects, count, always, wants, *others)
 
 
@@ -455,6 +458,19 @@ def within_reach(lines: Sequence[str], substeps: int, takes: Callable[[int], boo
         elif sure == 0:
             text = line.plain.none
         out.append(Approximation(str(line), replace(line.plain, text=text, substeps=sure)))
+    return tuple(out)
+
+
+def motor_step_first(lines: Sequence[str]) -> tuple[str | Approximation, ...]:
+    """The lines of a run whose physics step is too long for its steppers, with no number of `substeps` advised: more
+    engine steps in that physics step can lose steps that the machine keeps (SIG-033, SCO-013)."""
+    out: list[str | Approximation] = []
+    for line in lines:
+        told = line
+        if isinstance(line, Approximation) and isinstance(line.plain, Advice):
+            plain = line.plain
+            told = Approximation(str(line), Plain(plain.later, plain.kind, plain.subjects, always=plain.always))
+        out.append(told)
     return tuple(out)
 
 
@@ -864,7 +880,7 @@ def _contact(
             f"contact: penalty spring-damper per pair (K_n, C_n, mu), friction regularised below {SLIP_VELOCITY} m/s",
             Plain(
                 "Parts that touch sink into each other a little, as if on stiff springs, and a part lying still under "
-                "a sideways push creeps by at most 0.1 mm each second. Nothing to do.",
+                f"a sideways push creeps by at most {FRICTION_CREEP['m']} each second. Nothing to do.",
                 always=True,
             ),
         )
@@ -935,7 +951,7 @@ STRESS_UNKNOWN = (
     "and work the bending out by hand from the pull of the load."
 )
 RINGS_ALONE = (
-    "a blow made the body ring alone, where a real one swings with the load: more `substeps` bring the stress no "
+    "a blow made the body ring alone, where a real one swings with the load: a finer time step brings the stress no "
     "nearer, but maybe to an ERROR. How to get it by hand: designs/GUIDE.md."
 )
 
@@ -1322,20 +1338,6 @@ def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Pl
             "ended in an error, repair that first."
         )
     return Plain(text, FLEXIBLE, subject)
-
-
-def steps_before(start: float, rate: Fraction, substeps: int) -> int:
-    """How many adapter steps lie wholly before `start` (s) (PHY-036, ruling 75), by the engine's own step rule
-    (ENG-047, ENG-052): with h = den / (num substeps) the engine step as the native adapter forms it and t_0 = 0, the
-    first engine step the engine judges is n = max(0, ceil(start / h - 1e-9)), exact for a start that is a whole number
-    of engine steps and rounding up between steps. Adapter step j (recorded row j + 1) holds engine steps j s to
-    j s + s - 1 at s substeps, so the rows whose every engine step is held are the first floor(n / s); a row holding
-    engine step n or later may carry the snap and is not counted. At one substep this is n."""
-    h = float(rate.denominator) / (float(rate.numerator) * float(substeps))
-    steps = math.ceil(start / h - 1e-9)
-    if steps <= 0:
-        return 0
-    return steps // substeps
 
 
 def driven_mode_lines(

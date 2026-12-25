@@ -526,22 +526,57 @@ def test_a_share_below_the_whole_is_never_printed_as_the_whole() -> None:
 
 
 @pytest.mark.req("SCO-013", "SIG-033", "PHY-034")
-def test_a_stepper_on_an_undamped_gear_is_named_where_substeps_follow_one_pull() -> None:
-    """One line per stepper whose gear or belt has no damping, in a run of several engine steps per physics step; none
-    at the default, and none on a damped one (the turntable loses no step at 280 substeps with a ratio of 0.02)."""
+def test_a_steppers_line_asks_for_the_physics_step_it_can_be_judged_at() -> None:
+    built = core_builder(prepare_case(case_files(ROOT / "test_cases" / "arm")[0]).design)
+    longest = core_wiring.MOTOR_STEP
+    assert longest == 2e-4
+    for step in (longest, 1e-4):
+        assert core_wiring.stepper_step_lines(built, step) == ()
+    for static_start, end in ((False, "."), (True, "; if `static_start` fails, do as the error says.")):
+        for step in (1e-3, 1.01 * longest):
+            lines = core_wiring.stepper_step_lines(built, step, static_start)
+            assert [line.plain.subjects for line in lines] == [(("shoulder_motor", ""),), (("elbow_motor", ""),)]
+            for line in lines:
+                assert_plain(line)
+                assert f"once per physics step of {step:.6g} s" in line
+            (joined,) = report_lines(lines)
+            assert joined.text == (
+                "Motors 'shoulder_motor', 'elbow_motor': lost steps and `torque_margin` can be wrong at this time "
+                f"step. Judge both with `rates: {{physics_step: 0.2 ms}}`, not more `substeps`{end}"
+            )
+
+
+@pytest.mark.req("SCO-013", "SIG-033")
+def test_beside_a_steppers_line_no_line_advises_substeps() -> None:
+    """More engine steps under one drive can lose steps that the machine keeps, so every advice of a number gives way;
+    what a line says, its subject, its detail and the other lines stay."""
+    names = ("Flexible body", "tube")
+    lines = [
+        translate.driven_mode_lines(_driven_model(None, (1.0, 0.0, 0.0)), [(0, math.pi * 0.9)], None, 1)[0],
+        Approximation(
+            "ends", translate.advised("a head.", "Take 7.", "Most.", "Finest.", 7, *names[:1], ((names[1], ""),))
+        ),
+        Approximation("other", Plain("Nothing to do.", "Joint", (("slide", ""),))),
+        "a plain string",
+    ]
+    told = translate.motor_step_first(lines)
+    assert [str(line) for line in told] == [str(line) for line in lines]
+    assert told[2:] == tuple(lines[2:])
+    first, second = told[:2]
+    assert isinstance(first, Approximation)
+    assert isinstance(second, Approximation)
+    assert_plain(first)
+    assert first.plain.subjects == lines[0].plain.subjects
+    assert first.plain.text.endswith(f" {translate.MOTOR_FIRST}")
+    assert second.plain.printed() == f"Flexible body 'tube': a head. {translate.MOTOR_FIRST}"
+    for line in (first, second):
+        assert "substeps" not in line.plain.printed()
+
+
+@pytest.mark.req("SCO-013", "PHY-039")
+def test_the_joints_of_motors_without_damping_are_known() -> None:
     built = core_builder(prepare_case(case_files(ROOT / "test_cases" / "arm")[0]).design)
     assert built.physics is not None
-    assert core_wiring.stepper_renewal_lines(built, built.physics, 1e-3, 1) == ()
-    lines = core_wiring.stepper_renewal_lines(built, built.physics, 1e-3, 28)
-    assert len(lines) == 2
-    for line in lines:
-        assert_plain(line)
-        assert "the pull is renewed only once every 1 ms. More `substeps` than " in line.plain.printed()
-    geared = [item.model_copy(update={"damping": 0.5}) for item in built.physics.transmissions]
-    first = built.physics.model_copy(update={"transmissions": (geared[0], built.physics.transmissions[1])})
-    assert len(core_wiring.stepper_renewal_lines(built, first, 1e-3, 28)) == 1
-    both = built.physics.model_copy(update={"transmissions": tuple(geared)})
-    assert core_wiring.stepper_renewal_lines(built, both, 1e-3, 28) == ()
     assert core_wiring.undamped_motors(built) == frozenset()
     assert core_wiring.undamped_motors(None) == frozenset()
     still = [

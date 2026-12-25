@@ -81,13 +81,17 @@ def _run(folder: Path, case: str) -> tuple[int, str]:
     return _call("run", folder / "cases" / f"{case}.yaml", "--design", folder / DESIGN, "--out", folder / "runs")
 
 
-def _at(folder: Path, substeps: int, short: bool = False, case: str = "J1") -> tuple[int, str]:
-    """The case run at this number of `substeps`, `short` for its first 5 ms only."""
+def _at(folder: Path, substeps: int, short: bool = False, case: str = "J1", fine: bool = False) -> tuple[int, str]:
+    """The case run at this number of `substeps`, `short` for its first 5 ms only, `fine` at the physics step that the
+    line on its motor asks for (SIG-033)."""
     name = f"{case}S{substeps}"
     text = (folder / "cases" / f"{case}.yaml").read_text(encoding="utf-8")
     for right, wrong in (("substeps: 10}", f"substeps: {substeps}}}"), (f"id: {case}\n", f"id: {name}\n")):
         assert text.count(right) == 1
         text = text.replace(right, wrong)
+    if fine:
+        text = text.replace("seed: 1\n", "seed: 1\nrates: {physics_step: 0.2 ms}\n")
+        assert "rates: " in text
     if short:
         text = text.partition("end: ")[0] + SHORT
     (folder / "cases" / f"{name}.yaml").write_text(text, encoding="utf-8")
@@ -115,12 +119,17 @@ def test_the_jib_arm_is_valid_and_passes_and_passes_at_the_substeps_its_report_a
         code, told[case] = _run(jib, case)
         assert code == EXIT_PASS, told[case]
         assert [(status, name) for status, name, _ in CRITERION.findall(told[case])] == [("pass", n) for n in found]
+    # A stepper turns it, so its report asks for a finer physics step first; there the ringing is followed.
+    motor = _line(told["J1"], "approximation: Motor 'arm_motor': lost steps and `torque_margin` can be wrong ")
+    assert "Judge both with `rates: {physics_step: 0.2 ms}`, not more `substeps`; if `static_start` fails, " in motor
     advice = _line(told["J1"], "approximation: Flexible body 'tube' (75 %): ringing dies out too soon: ")
-    assert "Run again with `physics: {substeps: 28}` and trust what stays." in advice
-    code, said = _at(jib, 28)
+    assert translate.MOTOR_FIRST in advice
+    assert "un again" not in told["J1"]
+    code, said = _at(jib, 10, fine=True)
     assert code == EXIT_PASS, said
     assert [(status, name) for status, name, _ in CRITERION.findall(said)] == [("pass", n) for n in names["J1"]]
     assert "un again" not in said
+    assert "approximation: Motor 'arm_motor'" not in said
     # After a blow the tube rings without its load, and a finer step would only prolong that.
     _line(told["J2"], "approximation: Flexible body 'tube': a blow made the body ring alone, ")
     assert "un again" not in told["J2"]
@@ -142,17 +151,20 @@ def test_the_hooks_load_settles_over_the_counts_that_round_off_once_refused(jib:
 
 
 @pytest.mark.req("ACC-056")
-@pytest.mark.parametrize("substeps", [1, 10, 28, 100])
+@pytest.mark.parametrize("substeps", [1, 2, 6, 20])
 def test_every_number_of_substeps_that_the_report_names_runs(jib: Path, substeps: int) -> None:
-    _, said = _at(jib, substeps, short=True)
-    lines = [line for line in said.splitlines() if line.startswith(("  approximation:", "    ", "  error:"))]
-    named = {int(number) for line in lines for number in NAMED.findall(line)}
-    print(substeps, sorted(named))
-    assert "error: " not in said
-    # At 28 the tube's ringing is followed, and a comparison with 140 is not advised.
-    assert len(named) > 0 or substeps >= 28
-    for number in sorted(named):
-        code, answer = _at(jib, number, short=True)
+    """At the physics step that the line on its motor asks for; in steps of 1 ms no number is named (SIG-033)."""
+    named: dict[bool, set[int]] = {}
+    for fine in (False, True):
+        _, said = _at(jib, substeps, short=True, fine=fine)
+        assert "error: " not in said
+        lines = [line for line in said.splitlines() if line.startswith(("  approximation:", "    ", "  error:"))]
+        named[fine] = {int(number) for line in lines for number in NAMED.findall(line)}
+    print(substeps, sorted(named[True]))
+    assert named[False] == set()
+    assert len(named[True]) > 0
+    for number in sorted(named[True]):
+        code, answer = _at(jib, number, short=True, fine=True)
         assert code == EXIT_PASS, (number, answer)
 
 
@@ -199,14 +211,17 @@ def test_on_the_wire_every_count_runs_and_each_line_keeps_its_own(jib: Path) -> 
     assert code != EXIT_ERROR, whole
     assert "surely run" not in whole
     snatch = _line(whole, "approximation: Rope 'wire': after slack the first pull reads too low, ")
-    assert "take the most `substeps` a line names, at least `physics: {substeps: 4}`." in snatch
+    assert snatch.endswith(translate.MOTOR_FIRST)
+    code, whole = _at(jib, 1, case="J2", fine=True)
+    assert code != EXIT_ERROR, whole
     lines = [line for line in whole.splitlines() if line.startswith(("  approximation:", "    "))]
     named = {int(number) for line in lines for number in NAMED.findall(line)}
     print(sorted(named))
-    assert named >= {4, 9}
+    assert named >= {5, 6}
     for substeps in sorted(named | {13, 14, 15, 27, 28, 83}):
-        code, said = _at(jib, substeps, short=True)
-        assert code == EXIT_PASS, (substeps, said)
+        for fine in (False, True):
+            code, said = _at(jib, substeps, short=True, fine=fine)
+            assert code == EXIT_PASS, (substeps, fine, said)
 
 
 @pytest.mark.req("ACC-056", "PHY-035", "SCO-013")

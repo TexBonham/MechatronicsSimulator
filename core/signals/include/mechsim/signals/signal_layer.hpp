@@ -234,6 +234,7 @@ private:
     void run_stage(Stage stage, kernel::SimTime t);
     void update_rails(kernel::SimTime t);
     void read_pin_outputs(bool fresh);
+    [[nodiscard]] std::uint32_t pulses_due(std::size_t channel) const;
     void write_pin_inputs(bool consumed);
     void start_buses();
     void step_buses(kernel::SimTime t, bool first);
@@ -262,6 +263,9 @@ private:
     std::vector<std::pair<std::size_t, std::size_t>> actuators_;  // bus, dof
     std::vector<bool> applied_;
     std::int64_t controller_period_ = 1;
+    std::int64_t layer_steps_ = 1;  // of the layer in one controller tick
+    std::int64_t layer_step_ = 0;   // the running one of them, 0 the first after the controller's
+    std::array<std::uint32_t, pins::stepper_channels> tick_pulses_{};  // of the running controller tick
     std::optional<kernel::SimTime> last_step_;
     std::vector<std::size_t> stall_outputs_;
     std::vector<double> last_stall_;
