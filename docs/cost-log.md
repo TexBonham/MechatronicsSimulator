@@ -46,3 +46,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-L2: the approximation lines in plain words, the detail in the archive | module-writer | 468K, 90 calls | e5f48a8; G1 from 38 lines to 23; table `docs/briefs/round-12/m9-l2-lines.md` |
 | 2026-12-25 | Invariant audit before landing 4 (E3's fix round, L2) | invariant-auditor (Sonnet) | 124K, 25 calls | no blocker; what the merge joins by hand |
 | 2026-12-25 | Re-check of M9-E3's fix round | Fable (general-purpose) | 259K, 32 calls | accept with fixes; a light rope on a heavy body gains more than its own energy under the limit |
+| 2026-12-25 | Stage review of M9-L2 | Fable (general-purpose) | 264K, 36 calls | accept with fixes; "nothing to do" was false on the turntable |
+| 2026-12-25 | The turntable at finer steps: cause traced, independent integration | inline | ~60K | a tick's pulses come in one bunch: gate item 14 |
