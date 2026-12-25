@@ -21,4 +21,6 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-24 | Invariant audit of M9-E2 | invariant-auditor (Sonnet) | 100K | 22 calls; one row now untrue (ENG-030), tolerances without a reason |
 | 2026-12-24 | M9-V2 fix round | module-writer (resumed) | 616K | 30 calls (whole transcript); 5dead81, f76999a; eleven items |
 | 2026-12-25 | Stage review of M9-T2 | Fable (general-purpose) | 185K | 23 calls; accept with fixes; 17 seeds, the homing step not held |
-| 2026-12-25 | Stage review of M9-E2 | Fable (general-purpose) | see its notice | 43 calls; accept with fixes; the three red tests derived, a landing's force depends on the step |
+| 2026-12-25 | Stage review of M9-E2 | Fable (general-purpose) | 228K | 47 calls; accept with fixes; the three red tests derived, a landing's force depends on the step |
+| 2026-12-25 | M9-T2 fix round | module-writer (resumed) | 385K | 10 calls (whole transcript); 74ca46c; eleven items |
+| 2026-12-25 | Re-check of M9-T2: three seeds of the coordinator's | inline | ~15K | all noticed; tests only, no agent spent |
