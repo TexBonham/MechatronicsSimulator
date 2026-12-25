@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import ast
 import json
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path
 from typing import Any, get_args
 
@@ -178,38 +179,55 @@ class RefusedError(Exception):
     """The simulator's reason for not running a design."""
 
 
-def copied(kind: str, scene: Scene, folder: Path) -> tuple[Registry, Scene]:
-    """The shipped catalog with a user's copy of `kind` and its parts beside it, and the scene on the copy: each
-    instance of the type and each reference to one of its parts, wherever the data names one."""
-    (file,) = [path for path in CATALOG_DIR.glob("*.yaml") if kind in {item["name"] for item in _load(path)["types"]}]
-    data = _load(file)
-    names = {item["name"]: f"{USER}{item['name']}" for item in data["parts"] if item["type"] == kind}
-    if kind == "fastener_grade":
-        names = {"iso898_8_8_m5": "iso898_9_9_m5"}
+@cache
+def shipped_files() -> dict[str, Path]:
+    """The shipped catalog file that states each type."""
+    return {item["name"]: path for path in sorted(CATALOG_DIR.glob("*.yaml")) for item in _load(path)["types"]}
+
+
+def part_names(kind: str) -> dict[str, str]:
+    """The shipped parts of `kind` and the name each has in a user's copy."""
+    parts = [item["name"] for item in _load(shipped_files()[kind])["parts"] if item["type"] == kind]
+    return {name: f"{USER}{name}" for name in parts}
+
+
+def write_copy(kind: str, names: Mapping[str, str], path: Path) -> None:
+    """A catalog file with a user's copy of `kind` and of its parts in `names`, under the names given there."""
+    data = _load(shipped_files()[kind])
     types = [{**item, "name": f"{USER}{kind}"} for item in data["types"] if item["name"] == kind]
     parts = [
         {**item, "type": f"{USER}{kind}", "name": names[item["name"]]}
         for item in data["parts"]
         if item["name"] in names
     ]
-    folder.mkdir(parents=True)
-    (folder / "user.yaml").write_text(json.dumps({"types": types, "parts": parts}), encoding="utf-8")
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"types": types, "parts": parts}), encoding="utf-8")
+
+
+def swapped(value: Any, kind: str, names: Mapping[str, str], key: str = "") -> Any:
+    """The data with each instance of the type and each reference to one of its parts, wherever it names one, on the
+    copy."""
+    if isinstance(value, dict):
+        return {name: swapped(item, kind, names, name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [swapped(item, kind, names) for item in value]
+    if key == "type" and value == kind:
+        return f"{USER}{kind}"
+    if key == "part":
+        return names.get(value, value)
+    if key == "grade" and value == "8.8" and kind == "fastener_grade":
+        return "9.9"
+    return value
+
+
+def copied(kind: str, scene: Scene, folder: Path) -> tuple[Registry, Scene]:
+    """The shipped catalog with a user's copy of `kind` and its parts beside it, and the scene on the copy."""
+    names = part_names(kind)
+    if kind == "fastener_grade":
+        names = {"iso898_8_8_m5": "iso898_9_9_m5"}
+    write_copy(kind, names, folder / "user.yaml")
     registry = load_registry(CATALOG_DIR, folder)
-
-    def swap(value: Any, key: str = "") -> Any:
-        if isinstance(value, dict):
-            return {name: swap(item, name) for name, item in value.items()}
-        if isinstance(value, list):
-            return [swap(item) for item in value]
-        if key == "type" and value == kind:
-            return f"{USER}{kind}"
-        if key == "part":
-            return names.get(value, value)
-        if key == "grade" and value == "8.8" and kind == "fastener_grade":
-            return "9.9"
-        return value
-
-    changed = Scene(swap(scene.design), scene.case, swap(scene.integrity))
+    changed = Scene(swapped(scene.design, kind, names), scene.case, swapped(scene.integrity, kind, names))
     assert changed != scene, f"the scene uses no {kind}"
     return registry, changed
 

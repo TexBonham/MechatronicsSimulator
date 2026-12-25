@@ -6,3 +6,34 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 
 | Date | Task | Mode | Tokens (est.) | Notes |
 |------|------|------|:-------------:|-------|
+| 2026-12-24 | Round 11 close merged, rulings recorded (landing 6), PR #13 merged, round 12 plan and briefs | inline | ~260K | `docs/briefs/round-12/` |
+| 2026-12-24 | M9-R2: a criterion on a rated load, the impact check's rise time | module-writer | 391K | 64 calls; f77f273 |
+| 2026-12-24 | Invariant audit of M9-R2 | invariant-auditor (Sonnet) | 76K | no major finding, four texts |
+| 2026-12-24 | Stage review of M9-R2 | Fable (general-purpose) | 196K | accept with fixes; G12's new impact flag, which the writer had missed |
+| 2026-12-24 | M9-V2: one set of rules for validate and the run | module-writer | 499K | 76 calls; 36b624c, twice a median writer |
+| 2026-12-24 | Invariant audit of M9-V2 | invariant-auditor (Sonnet) | 108K | no invariant broken; two texts stronger than the code, one corner where run and validate differ |
+| 2026-12-24 | Stage review of M9-V2 | Fable (general-purpose) | 233K | accept with fixes; 440 edited designs, none that ran is refused; the property test had become blind |
+| 2026-12-24 | M9-R2 fix round | module-writer (resumed) | 509K | 26 calls (whole transcript); 48f3c61; five items, 19 gantry runs on the final code |
+| 2026-12-24 | Narrow re-check of M9-R2 | Fable (general-purpose, fresh) | 171K | 17 calls; accept, own runs of G7, G12, G13, G14; a dip in the recorded force as the lift lands on its stop |
+| 2026-12-24 | M9-T2: a second user machine, reference tests on user copies | module-writer | 320K | 40 calls; 2ba7499 |
+| 2026-12-24 | Invariant audit of M9-T2 | invariant-auditor (Sonnet) | 76K | no product rule broken; ACC-055 lacks the turntable's own bounds, a mistake test that swaps lines and not pins |
+| 2026-12-24 | M9-E2: forces recorded as the step applied them, and a landing on a travel limit | module-writer | 476K | 104 calls; b0bbdfe, 876df18; three tests outside its files left red for a ruling |
+| 2026-12-24 | Invariant audit of M9-E2 | invariant-auditor (Sonnet) | 100K | 22 calls; one row now untrue (ENG-030), tolerances without a reason |
+| 2026-12-24 | M9-V2 fix round | module-writer (resumed) | 616K | 30 calls (whole transcript); 5dead81, f76999a; eleven items |
+| 2026-12-25 | Stage review of M9-T2 | Fable (general-purpose) | 185K | 23 calls; accept with fixes; 17 seeds, the homing step not held |
+| 2026-12-25 | Stage review of M9-E2 | Fable (general-purpose) | 228K | 47 calls; accept with fixes; the three red tests derived, a landing's force depends on the step |
+| 2026-12-25 | M9-T2 fix round | module-writer (resumed) | 385K | 10 calls (whole transcript); 74ca46c; eleven items |
+| 2026-12-25 | Re-check of M9-T2: three seeds of the coordinator's | inline | ~15K | all noticed; tests only, no agent spent |
+| 2026-12-25 | Narrow re-check of M9-V2 | Fable (general-purpose, fresh) | 225K | 24 calls; accept with fixes; 394 edits by the oracle, none that runs is refused; a sound design told as refused by its cases' values |
+| 2026-12-25 | M9-E2 fix round | module-writer (resumed) | 574K | 28 calls (whole transcript); 4e0c188, 5c159d1; eight items, three red tests on derived values |
+| 2026-12-25 | Narrow re-check of M9-E2 | Fable (general-purpose, fresh) | 220K | 22 calls; accept; drag by its own oracle (7e-15 N), the Python tests fail on the old engine |
+| 2026-12-25 | M9-V2 second fix round | module-writer (resumed) | 734K | 28 calls (whole transcript); 3f8b468; six items |
+| 2026-12-25 | Landings 1 and 2: merges, gantry baseline, own re-check of V2, briefs M9-L2 and the fix briefs | inline | ~300K | cdaa97a; `wip/12-land2` 29de6d3 |
+| 2026-12-25 | M9-E3 part 1: a snap on the applied force; the taut set traced | module-writer | 346K | 76 calls; 77a184c; part 2 stopped as the brief says, with a cause and a proposal |
+| 2026-12-25 | M9-D1: the archive repeats its run, a digest over a design's files | schema-author | 374K | 262897c; the gantry suite run whole in scratch, nothing moved |
+| 2026-12-25 | Invariant audit of M9-D1 | invariant-auditor (Sonnet) | 90K | a run ended by a changed file could replace a good baseline entry (V3's file) |
+| 2026-12-25 | M9-V3: validate warns; a baseline keeps its results | module-writer | 490K, 93 calls | 5abb334; twelve kinds of mistake, three warnings on shipped files (the gantry's upper switches) |
+| 2026-12-25 | Stage review of M9-D1 | Fable (general-purpose) | 219K | 26 calls; accept with fixes; 104 edits at six moments of a run, no archive that is not what ran |
+| 2026-12-25 | Invariant audit of M9-V3 | invariant-auditor (Sonnet) | 82K | no invariant broken; the list of what no run reads can fall behind |
+| 2026-12-25 | Stage review of M9-V3 | Fable (general-purpose) | 252K | 31 calls; accept with fixes; two warnings on sound designs |
+| 2026-12-25 | M9-D1 fix round | schema-author (resumed) | 474K | 22 calls (whole transcript); 09a6446, f5a044b; the real-time step of CI had failed on a stand-in |

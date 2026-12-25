@@ -32,6 +32,7 @@ from mechsim.builder.breakable import breakable_fastenings, weld_gains
 from mechsim.builder.build import component_mass_lines, unused_value_lines
 from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
+from mechsim.builder.preflight import design_problems
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import DESIGN_FILE, Design, DesignError, blob_hash, design_materials, design_registry
@@ -68,7 +69,14 @@ from mechsim.physics.native.translate import StartStateError as NativeStartState
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
-from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
+from mechsim.record.archive import (
+    RunEnd,
+    RunFault,
+    RunIdentity,
+    archived_design_files,
+    repository_commit,
+    tool_version,
+)
 from mechsim.record.archive import write_archive as write_record_archive
 from mechsim.record.cpu import cpu_math_features, level_line
 from mechsim.record.layout import (
@@ -110,6 +118,7 @@ from mechsim.record.tick import (
 )
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
+from mechsim.testing import core_wiring
 from mechsim.testing.core_wiring import (
     WIRED_FAULTS,
     RunnerParty,
@@ -1230,8 +1239,8 @@ def _case_file(case_hash: str, candidates: Sequence[Path]) -> bytes:
 
 class RecordArchiver:
     """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. The
-    design file, the case file and the design's own catalog and firmware are the bytes the runner took when the run was
-    made (`RunMetadata`, REC-030). A file on the disk is read only for metadata without them: the design's under the
+    design file, the case file and the design's own files beside it are the bytes the runner took when the run was made
+    (`RunMetadata`, REC-030). A file on the disk is read only for metadata without them: the design's under the
     designs root, the case's among the files the run named (`for_run`), else under the cases root, by the blob hash the
     metadata has (FAC-013, REC-013)."""
 
@@ -1257,6 +1266,9 @@ class RecordArchiver:
         if self._case_files is not None:
             return self._case_files
         return sorted(self._cases_root.rglob("*.yaml"))
+
+    def design_files(self, path: Path) -> tuple[tuple[str, bytes], ...] | None:
+        return archived_design_files(path)
 
     def write(self, path: Path, recording: Any, metadata: RunMetadata) -> str:
         if not isinstance(recording, RecordingView):
@@ -1384,9 +1396,25 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
     if refusal is not None:
         raise DriverError(refusal)
     try:
-        return build(design, design_registry(design, registry), design_materials(design))
-    except (BuildError, DesignError, MaterialError) as error:
+        known = design_registry(design, registry)
+    except DesignError as error:
+        # Without its catalog nothing more of the design can be asked.
         raise DriverError(str(error)) from error
+    try:
+        return build(design, known, design_materials(design))
+    except BuildError as error:
+        cause: Exception = error
+        failures = error.failures
+    except (DesignError, MaterialError) as error:
+        cause = error
+        failures = [str(error)]
+    lines = design_problems(design, known, core_wiring.ROOT, failures=failures, builds=True)
+    raise DriverError("\n".join(lines)) from cause
+
+
+def run_problems(design: Design, registry: Registry | None = None) -> list[str]:
+    """What `mechsim validate` says no run of the design starts with (DES-058)."""
+    return design_problems(design, design_registry(design, registry), core_wiring.ROOT, builds=True)
 
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
@@ -1411,4 +1439,5 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
         integrity=IntegrityService(designs_root, registry=registry),
         rules=rules,
         emulated=emulated_refusals,
+        problems=partial(run_problems, registry=registry),
     )

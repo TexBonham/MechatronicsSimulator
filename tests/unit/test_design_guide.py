@@ -7,6 +7,7 @@ with the lift of ACC-055, `tests/fixtures/lift/`, and the schema."""
 from __future__ import annotations
 
 import io
+import json
 import platform
 import re
 import shlex
@@ -53,6 +54,10 @@ def _write_case(path: Path, case: Any) -> None:
 
 def _blocks(language: str) -> list[str]:
     return [text for kind, text in FENCED.findall(GUIDE) if kind == language]
+
+
+def _blocks_of(title: str, language: str = "yaml") -> list[str]:
+    return [text for kind, text in FENCED.findall(_section(title)) if kind == language]
 
 
 def _commands() -> list[list[str]]:
@@ -162,8 +167,6 @@ MISTAKES: dict[str, Callable[[str], str]] = {
     ),
     "firmware.state_codes": _dropped("  state_codes: {1: turning, 2: done}\n"),
     "firmware.application: 'firmware' is no folder": _changed(APPLICATION, "  application: missing\n"),
-    "firmware.application: 'firmware': no C file": _changed(APPLICATION, "  application: empty\n"),
-    "firmware.path": _changed("  path: firmware\n", "  path: myfw\n"),
     "firmware: 'firmware/CMakeLists.txt'": _dropped(APPLICATION),
 }
 
@@ -172,11 +175,10 @@ MISTAKES: dict[str, Callable[[str], str]] = {
 def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_refuses(
     machine: Path, tmp_path: Path
 ) -> None:
-    rows = ROW.findall(_section("Common mistakes"))
+    rows = ROW.findall(_section("Common mistakes").split(WARNS)[0])
     assert len(rows) == len(MISTAKES)
     folder = tmp_path / "lever"
     shutil.copytree(machine / "lever" / "firmware", folder / "firmware")
-    (folder / "empty").mkdir()
     path = folder / "design.yaml"
     for row in rows:
         (edit,) = [edit for opening, edit in MISTAKES.items() if row.startswith(opening)]
@@ -185,10 +187,82 @@ def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_r
         _call(["channels", str(path), "--out", str(folder / "firmware" / "channels.h")])
         lines = design_problems(load_design(path, default_registry()), default_registry())
         assert len(lines) == 1, lines
-        named = re.sub(r"application: '(missing|empty)'", "application: 'firmware'", lines[0])
+        named = lines[0].replace("application: 'missing'", "application: 'firmware'")
         assert named.startswith(row)
         code, out, _ = _call(["run", f"../{CASE}", "--design", str(path), "--out", str(tmp_path / "runs")])
         assert code == EXIT_ERROR, f"{row}: a run takes this\n{out}"
+
+
+SPUN = "    angular:\n      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}\ncomponents:\n"
+STOPPED = SPUN.replace("{friction", "{limits: {lower: -1 rad, upper: 2 rad}, friction")
+
+
+def _sensor(kind: str, part: str, pins: dict[str, str], mode: str, senses: str) -> Callable[[str], str]:
+    """A sensor of the lever's joint, which has end stops then, its signals on pins of the chip and no other wire."""
+    name = {"incremental_encoder": "lever_encoder", "rotary_limit_switch": "home_switch"}[kind]
+    signals = ", ".join(f"{{name: {name}.{pin}, pin: {pin}, direction: emits}}" for pin in pins)
+    entry = f"  - {{name: {name}, type: {kind}, part: {part}, signals: [{signals}], senses: {senses}}}\n"
+    bound = "".join(f"  - {{signal: {name}.{pin}, pin: {place}, mode: {mode}}}\n" for pin, place in pins.items())
+
+    def edit(text: str) -> str:
+        text = _changed(SPUN, STOPPED + entry)(text)
+        return _changed("pin_bindings:\n", f"pin_bindings:\n{bound}")(text)
+
+    return edit
+
+
+def _home_switch(position: str, above: str) -> Callable[[str], str]:
+    senses = f"{{joint: lever_joint, position: {position}, actuate_above: {above}}}"
+    return _sensor("rotary_limit_switch", "rotary_microswitch_generic", {"out": "PF0"}, "digital_input", senses)
+
+
+WARNS = "| `validate` warns"
+WARNED: dict[str, Callable[[str], str]] = {
+    "motor 'lever_motor': no wire": _dropped(COILS[1]),
+    "driver 'lever_driver': its 'lever_driver.step'": _changed(
+        "pin: PK0, mode: pulse_output", "pin: PJ2, mode: digital_output"
+    ),
+    "encoder 'lever_encoder': no supply": _sensor(
+        "incremental_encoder",
+        "encoder_600ppr_generic",
+        {"channel_a": "PA15", "channel_b": "PB3"},
+        "counter_input",
+        "{joint: lever_joint}",
+    ),
+    "limit switch 'home_switch': it changes at": _home_switch("-1.1 rad", "false"),
+    "limit switch 'home_switch': it reads pressed over": _home_switch("-0.9 rad", "true"),
+}
+
+
+@pytest.mark.req("DES-061")
+def test_every_line_of_the_table_of_warnings_is_what_validate_prints_and_a_run_repeats(
+    machine: Path, tmp_path: Path
+) -> None:
+    rows = ROW.findall(_section("Common mistakes").split(WARNS)[1])
+    assert len(rows) == len(WARNED)
+    folder = tmp_path / "lever"
+    shutil.copytree(machine / "lever" / "firmware", folder / "firmware")
+    path = folder / "design.yaml"
+    for row in rows:
+        (edit,) = [edit for opening, edit in WARNED.items() if row.startswith(opening)]
+        path.write_text(edit(FILES[DESIGN]), encoding="utf-8")
+        _call(["channels", str(path)])
+        code, out, err = _call(["validate", str(path)])
+        assert (code, err) == (EXIT_PASS, ""), row
+        (line, valid) = out.splitlines()
+        assert line.startswith(f"{path}: warning: {row}")
+        assert valid == f"{path}: valid design"
+        code, out, _ = _call(["run", f"../{CASE}", "--design", str(path), "--out", str(tmp_path / "runs")])
+        expected = EXIT_PASS
+        if "lever_driver.step" in row:
+            expected = EXIT_FAIL
+        assert code == expected, out
+        # The lever starts at 0, where a switch of the wrong side is pressed: the case's own line.
+        warned = 1
+        if "reads pressed over" in row:
+            warned = 2
+        assert out.count("note: warning: ") == warned
+        assert f"  note: {line.removeprefix(f'{path}: ')}\n" in out
 
 
 @pytest.mark.req("DES-058")
@@ -218,10 +292,7 @@ def test_the_pins_the_guide_names_have_the_mode_it_says() -> None:
 
 @pytest.mark.req("DES-058")
 def test_the_lines_of_the_sliding_joint_and_the_held_part_are_the_lifts() -> None:
-    (block,) = [
-        text for kind, text in FENCED.findall(_section("A joint that slides, and a part to hold")) if kind == "yaml"
-    ]
-    told = yaml_loader().load(block)
+    told = yaml_loader().load(_blocks_of("A joint that slides, and a part to hold")[0])
     design = yaml_loader().load((LIFT / "design.yaml").read_text(encoding="utf-8"))
     case = yaml_loader().load((LIFT / "cases" / "M1.yaml").read_text(encoding="utf-8"))
     assert sorted(told) == ["components", "initial_state", "joints"]
@@ -229,6 +300,37 @@ def test_the_lines_of_the_sliding_joint_and_the_held_part_are_the_lifts() -> Non
         assert len(told[part]) == 1
         assert told[part][0] in design[part]
     assert told["initial_state"]["payload"] == case["initial_state"]["payload"]
+
+
+@pytest.mark.req("DES-058", "SCO-014", "INT-039", "TST-005")
+def test_the_guides_line_for_a_tools_load_fails_the_lift_with_a_part_too_heavy_for_its_gripper(tmp_path: Path) -> None:
+    """The line as the page has it, beside the lift's own criteria: 0.5 kg passes at the gripper's 1 kg, 1.5 kg fails by
+    the number `<run>.integrity.json` holds, and `validate` refuses it once `integrity.yaml` does not list the check."""
+    shutil.copytree(LIFT, tmp_path / "lift")
+    path = tmp_path / "lift" / "cases" / "M1.yaml"
+    config = tmp_path / "lift" / "integrity.yaml"
+    case = yaml_loader().load(path.read_text(encoding="utf-8"))
+    (_, line) = _blocks_of("A joint that slides, and a part to hold")
+    # The load is largest 13 ms after the start, before the belt carries it.
+    case["end"] = {"at": "0.1 s", "max_duration": "0.1 s"}
+    design = ["--design", str(tmp_path / "lift" / "design.yaml")]
+    for mass, status, code in ((0.5, "pass", EXIT_PASS), (1.5, "fail", EXIT_FAIL)):
+        case["initial_state"]["payload"]["mass"] = f"{mass} kg"
+        case["criteria"] = yaml_loader().load(line)
+        _write_case(path, case)
+        assert _call(["validate", str(path), *design])[0] == EXIT_PASS
+        runs = tmp_path / f"runs{mass}"
+        found, out, _ = _call(["run", str(path), *design, "--out", str(runs)])
+        assert found == code, out
+        written = json.loads((runs / "M1-seed1.integrity.json").read_text(encoding="utf-8"))
+        ((row,),) = [check["rows"] for check in written["checks"] if check["check"] == "rating"]
+        print(f"{mass} kg: {row['value']!r} kg at {row['time']} s")
+        assert f"  {status}  gripper_holds_it: measured {row['value']:.12g} kg; limit maximum at_most 1 kg" in out, out
+        assert mass < row["value"]
+    config.write_text("schema_version: 1\nchecks: [{check: strength}]\n", encoding="utf-8")
+    refused, _, told = _call(["validate", str(path), *design])
+    assert refused == EXIT_FAIL
+    assert "criteria[0].quantity: 'rated_load:gripper' needs `checks: [{check: rating}]` in integrity.yaml" in told
 
 
 @pytest.mark.req("DES-058", "TST-005")

@@ -172,6 +172,6 @@ Decisions log rows in the architecture doc (1-60 at the round 11 close); ADRs in
 | Section | File | Line |
 |---|---|---|
 | designs and runs | web/app.js | 61 |
-| replay | web/app.js | 125 |
-| probes | web/app.js | 358 |
-| wiring | web/app.js | 389 |
+| replay | web/app.js | 136 |
+| probes | web/app.js | 369 |
+| wiring | web/app.js | 400 |

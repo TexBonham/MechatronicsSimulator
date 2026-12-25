@@ -9,15 +9,25 @@ a run error is scored as errored, every criterion with it (SCO-007, TST-023). A 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from mechsim.design.schema import OpenValue
+from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
-from mechsim.testing.baseline import Baseline, BaselineDiff, Change, Entry, RunIdentity, diff_baselines, entry_key
+from mechsim.testing.baseline import (
+    Baseline,
+    BaselineDiff,
+    Change,
+    Entry,
+    FileDigests,
+    RunIdentity,
+    diff_baselines,
+    entry_key,
+)
 from mechsim.testing.driver import (
     FAULT_KIND,
     INTEGRITY_KIND,
@@ -219,6 +229,7 @@ def _before_lines(case: Case, steppers: _StepperView, report: RunReport) -> tupl
 
 # ===== Structural and swing views ===========================================
 STRUCTURAL_KINDS = ("safety_factor", "deflection")
+RATED_LOAD_KIND = "rated_load"
 SWING_KIND = "swing"
 _AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
 
@@ -335,6 +346,15 @@ class _DeflectionHistory(Protocol):
     def deflection_series(self, member: str) -> tuple[Sequence[float], Sequence[float]] | None: ...
 
 
+@runtime_checkable
+class _RatedLoads(Protocol):
+    """Integrity results that also carry the rating check's rows (the integrity report)."""
+
+    def rated_load(self, tool: str) -> tuple[float, float] | None: ...
+
+    def unrated(self, tool: str) -> str: ...
+
+
 class _StructuralView:
     """The run's record view plus the integrity results it carries (SCO-014): `safety_factor:<member>` (the minimum
     over the run, dimensionless) read from the per-member table as one sample at the time integrity reports for it;
@@ -344,7 +364,9 @@ class _StructuralView:
     (invariant 7). A member the engine flagged (`not_valid`, rulings 69, 72): its safety factor (the minimum over the
     run, which holds the not-valid interval) and a deflection without its history are unevaluable with the not-valid
     reason; its deflection history is NaN after the flag time, so a window reaching into it is unevaluable with that
-    reason (`read_not_valid`) and a window before it is scored. Other refs go to the recording."""
+    reason (`read_not_valid`) and a window before it is scored. `rated_load:<tool>` (kg) is the value of the rating
+    check's row of that end effector (INT-039) as one sample at the row's time; without a row it is unevaluable with
+    the check's reason. Other refs go to the recording."""
 
     def __init__(
         self,
@@ -376,10 +398,12 @@ class _StructuralView:
 
     def series(self, reference: str) -> Series:
         kind, _, member = reference.partition(":")
-        if kind not in STRUCTURAL_KINDS:
+        if kind not in STRUCTURAL_KINDS and kind != RATED_LOAD_KIND:
             return self._recording.series(reference)
         if self._integrity is None:
             raise _UnevaluableError(f"{reference}: the run has no integrity results")
+        if kind == RATED_LOAD_KIND:
+            return _rated_load(reference, member, self._integrity)
         try:
             entry = self._integrity.member(member)
         except KeyError as error:
@@ -409,6 +433,16 @@ class _StructuralView:
         if record is not None:
             raise _UnevaluableError(f"{reference}: {record.reason()}")
         return Series((time,), (value,), unit)
+
+
+def _rated_load(reference: str, tool: str, integrity: object) -> Series:
+    if not isinstance(integrity, _RatedLoads):
+        raise _UnevaluableError(f"{reference}: the run's integrity results hold no rated loads")
+    found = integrity.rated_load(tool)
+    if found is None:
+        raise _UnevaluableError(f"{reference}: {integrity.unrated(tool)}")
+    value, time = found
+    return Series((time,), (value,), "kg")
 
 
 # ===== Steppers =============================================================
@@ -951,8 +985,21 @@ def _value(criterion: ValueCriterion, recording: RecordView, limit: str) -> Crit
             tolerance = _number(criterion.limit, "limit")
         passed = within(measured, target, tolerance)
     else:
-        passed = compare(measured, criterion.comparison, _number(criterion.limit, "limit"))
+        bound = _number(criterion.limit, "limit")
+        if criterion.quantity.startswith(f"{RATED_LOAD_KIND}:"):
+            bound = _rated_bound(criterion.comparison, bound)
+        passed = compare(measured, criterion.comparison, bound)
     return CriterionResult(criterion.name, _status(passed), limit, measured, unit, worst)
+
+
+def _rated_bound(comparison: str, limit: float) -> float:
+    """The limit of a rated load with the rounding the rating check allows its own flag (INT-039), so that a load of
+    exactly the limit is at most and at least the limit whatever holds the payload; a strict comparison stays strict."""
+    if comparison == "at_most":
+        return limit * (1.0 + ROUND_OFF)
+    if comparison == "at_least":
+        return limit * (1.0 - ROUND_OFF)
+    return limit
 
 
 def _status(passed: bool) -> CriterionStatus:
@@ -1130,10 +1177,12 @@ def _entry(case: CaseScore, result: CriterionResult) -> Entry:
     return Entry.model_validate(data)
 
 
-def regression_diff(suite: SuiteScore, baseline: Baseline) -> BaselineDiff:
+def regression_diff(
+    suite: SuiteScore, baseline: Baseline, held: Mapping[str, FileDigests] | None = None
+) -> BaselineDiff:
     """The suite's results against its regression baseline (SCO-009, SCO-010): newly passing, newly failing,
-    unchanged, missing, added, per case and criterion."""
-    return diff_baselines(baseline, suite_baseline(suite))
+    unchanged, missing, added, per case and criterion; `held` as `diff_baselines` takes it."""
+    return diff_baselines(baseline, suite_baseline(suite), held)
 
 
 _DIFF_SECTIONS = ("newly passing", "newly failing", "unchanged", "missing", "added")
@@ -1182,6 +1231,8 @@ def report_markdown(suite: SuiteScore, diff: BaselineDiff | None) -> str:
                 lines.append(
                     f"- {change.case} / {change.criterion}: {_status_word(change.old)} -> {_status_word(change.new)}"
                 )
+                if change.files is not None:
+                    lines.append(f"  - {change.case}: {change.files}")
             lines.append("")
         lines.pop()
     return "\n".join(lines) + "\n"
@@ -1202,8 +1253,11 @@ def _case_markdown(case: CaseScore) -> list[str]:
         f"- Seed {case.seed}, design {case.design.name} {case.design.version}, controller mode {mode}",
     ]
     if case.run is not None:
+        files = ""
+        if case.run.design_files_hash is not None:
+            files = f"design's files `{case.run.design_files_hash}`, "
         lines.append(
-            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, case blob `{case.run.case_hash}`, "
+            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, {files}case blob `{case.run.case_hash}`, "
             f"archive sha256 `{case.run.archive_sha256}`"
         )
     else:

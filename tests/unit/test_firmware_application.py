@@ -503,7 +503,7 @@ def _with(line: str) -> Edit:
     return _changed('#include "channels.h"\n', f'#include "channels.h"\n{line}\n')
 
 
-REFUSED: dict[str, tuple[Edit, str]] = {
+FOREIGN: dict[str, tuple[Edit, str]] = {
     "a C library": (_with("#include <stdio.h>"), "rejected include <stdio.h>"),
     "the shipped arm by a path": (_with('#include "../../../arm_config.h"'), "rejected include"),
     "the shipped arm by its folder": (_with('#include "arm/arm_config.h"'), 'rejected include "arm/arm_config.h"'),
@@ -511,6 +511,9 @@ REFUSED: dict[str, tuple[Edit, str]] = {
         _with(f'#include "{(FIRMWARE / "app" / "arm" / "arm_config.h").as_posix()}"'),
         "rejected include",
     ),
+}
+REFUSED: dict[str, tuple[Edit, str]] = {
+    **FOREIGN,
     "a warning": (_changed("    (void)inputs;\n", ""), "inputs"),
     "a syntax error": (_changed("    g_pulses_sent = 0u;\n", "    g_pulses_sent = ;\n"), "error"),
 }
@@ -518,7 +521,11 @@ REFUSED: dict[str, tuple[Edit, str]] = {
 
 @pytest.mark.req("FW-005", "FW-006", "FW-008", "FW-072")
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_the_host_build_refuses_the_folder_as_it_does_the_shipped_applications(tmp_path: Path, name: str) -> None:
+def test_the_host_build_refuses_the_folder_as_it_does_the_shipped_applications(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The build's own check, with the one a run asks before it (`include_problems`) taken away."""
+    monkeypatch.setattr(application, "include_problems", lambda *_: [])
     edit, words = REFUSED[name]
     path = lever(tmp_path, edit)
     said = refusal(path)
@@ -534,8 +541,11 @@ def test_the_host_build_refuses_the_folder_as_it_does_the_shipped_applications(t
 @pytest.mark.renode
 @pytest.mark.req("FW-005", "FW-006", "FW-008", "FW-072")
 @pytest.mark.parametrize("name", list(REFUSED))
-def test_the_chips_build_refuses_the_folder_as_it_does_the_shipped_applications(tmp_path: Path, name: str) -> None:
+def test_the_chips_build_refuses_the_folder_as_it_does_the_shipped_applications(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
     require_cross_compiler()
+    monkeypatch.setattr(application, "include_problems", lambda *_: [])
     edit, words = REFUSED[name]
     path = lever(tmp_path, edit)
     with pytest.raises(WiringError) as raised:
@@ -544,6 +554,49 @@ def test_the_chips_build_refuses_the_folder_as_it_does_the_shipped_applications(
     assert said.startswith(f"target firmware build failed: the C files in {(path.parent / 'firmware').resolve()}: ")
     assert "lever.c" in said
     assert words in " ".join(said.split())
+
+
+@pytest.mark.req("FW-006", "DES-058", "DES-059")
+@pytest.mark.parametrize("name", list(FOREIGN))
+def test_a_foreign_include_is_told_by_validate_and_by_the_run_before_anything_is_built(
+    tmp_path: Path, builds: Path, name: str
+) -> None:
+    edit, words = FOREIGN[name]
+    path = lever(tmp_path, edit)
+    source = (path.parent / "firmware" / "lever.c").resolve()
+    written = enumerate(source.read_text(encoding="utf-8").splitlines(), 1)
+    number = next(at for at, line in written if "stdio.h" in line or "arm_config" in line)
+    (line,) = problems(path)
+    assert line.startswith(f"firmware.application: 'firmware': {source.as_posix()}:{number}: {words}")
+    assert "application code includes 'mechsim_board.h', float.h, " in line
+    assert refusal(path) == line
+    case = path.parent / "cases" / "L1.yaml"
+    code, out, _ = _call("run", case, "--design", path, "--out", tmp_path / "runs")
+    assert code == EXIT_ERROR
+    assert line in out
+    assert list(builds.glob("*.done")) == []
+
+
+@pytest.mark.req("DES-058", "DES-059")
+@pytest.mark.parametrize("target", ["nothing.h", "/no/such/place/far.h", "gone.h"], ids=["beside", "outside", "itself"])
+def test_a_link_to_nothing_is_told_by_its_path(tmp_path: Path, target: str) -> None:
+    """The build lists it and stops at reading it."""
+    path = lever(tmp_path)
+    _link(path.parent / "firmware" / "gone.h", Path(target))
+    (line,) = problems(path)
+    assert line.startswith("firmware.application: 'firmware': 'gone.h' is a link to nothing, ")
+    assert line.endswith(": remove it, or put the file itself there")
+    assert refusal(path) == line
+
+
+@pytest.mark.req("FW-006", "DES-058")
+def test_the_include_rule_is_asked_of_the_shipped_tree_alone(tmp_path: Path) -> None:
+    """Whether another firmware tree holds a design's folder to the rule is not known."""
+    path = lever(tmp_path, FOREIGN["a C library"][0])
+    design = load_design(path, default_registry())
+    assert application_problems(design, None) == []
+    assert application_problems(design, None, tmp_path / "firmware") == []
+    assert len(application_problems(design, None, FIRMWARE)) == 1
 
 
 NO_INIT = _changed("void mechsim_app_init(void)", "void lever_init(void);\nvoid lever_init(void)")
@@ -816,6 +869,7 @@ def test_line_endings_and_a_last_newline_are_no_change_and_a_folder_without_the_
     path = lever(tmp_path)
     held = path.parent / "firmware" / "channels.h"
     made = held.read_bytes()
+    stale = "channels.h is not what the design makes now"
     design = load_design(path, default_registry())
     header = design_channels_header(design, default_registry())
     assert header is not None
@@ -834,10 +888,15 @@ def test_line_endings_and_a_last_newline_are_no_change_and_a_folder_without_the_
     ):
         held.write_bytes(other)
         assert len(application_problems(design, header)) == 1
-        assert len(problems(path)) == 1
+        assert len([line for line in problems(path) if stale in line]) == 1
     held.unlink()
+    (line,) = problems(path)
+    assert 'rejected include "channels.h": write it with ' in line, "the source includes a header that is not there"
+    assert f"mechsim channels {path}" in line
+    assert refusal(path) == line
+    source = path.parent / "firmware" / "lever.c"
+    source.write_text('#include "mechsim_board.h"\n', encoding="utf-8")
     assert problems(path) == []
-    assert "channels.h" in refusal(path), "the source includes a header that is not there"
 
 
 @pytest.mark.req("DES-058", "DES-059")
