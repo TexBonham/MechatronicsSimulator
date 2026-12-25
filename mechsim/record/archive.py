@@ -6,10 +6,11 @@ object timestamps, fixed-length strings in datasets, and nothing taken from the 
 
 from __future__ import annotations
 
+import hashlib
 import math
 import re
 import subprocess
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from fractions import Fraction
 from importlib import metadata
@@ -98,8 +99,9 @@ INTEGRATORS = ("backward_euler", "generalized_alpha")
 class RunIdentity:
     """What produced the run (REC-013, REC-014): design, test case, seed, mode, rates and git hashes. Hashes are
     40-hex git hashes or `unset`; the design and test case file contents ride along for replay (REC-024).
-    `design_folder` holds the design's own catalog and firmware files as the run used them (REC-030): each its path
-    below the design file's folder, with `/`, and its bytes, in name order; empty for a design without any."""
+    `design_folder` holds the design's own files beside `design.yaml` as the run used them (REC-030: its catalog, its
+    firmware, `integrity.yaml`, the materials overrides, STEP files and hulls): each its path below the design file's
+    folder, with `/`, and its bytes, in name order; empty for a design without any."""
 
     design_name: str
     design_version: str
@@ -159,12 +161,41 @@ class RunIdentity:
         check_rate(self.control_rate, "control rate")
         check_text(self.tool_version, "tool version")
 
+    @property
+    def design_files_hash(self) -> str:
+        """`design_files_hash` of the files held: made from them, so that nothing stored can say otherwise."""
+        return design_files_hash(self.design_folder)
+
+
+def design_files_hash(files: Iterable[tuple[str, bytes]]) -> str:
+    """One digest over a design's own files (SCO-011): the SHA-256, for each file in name order, of `<length of its path
+    in bytes> <length of its content>`, a line feed, the path in UTF-8 and the content as it is, line endings included;
+    `unset` for a design without any."""
+    held = sorted(files)
+    if len(held) == 0:
+        return UNSET
+    digest = hashlib.sha256()
+    for name, content in held:
+        path = name.encode("utf-8")
+        digest.update(f"{len(path)} {len(content)}\n".encode())
+        digest.update(path)
+        digest.update(content)
+    return digest.hexdigest()
+
+
+def stays_in_a_folder(name: str) -> bool:
+    """Whether a file written under this name to a folder lies in it, on every system: Windows parts a path at a
+    backslash too, and takes what is before a colon for a drive or what is after it for a stream of the file."""
+    if "\\" in name or ":" in name:
+        return False
+    return not any(part in ("", ".", "..") for part in name.split("/"))
+
 
 def _check_folder(names: list[str]) -> None:
     """Paths below a folder, each once and in order, so that writing them to another folder stays inside it."""
     for name in names:
         check_text(name, "design folder file")
-        if any(part in ("", ".", "..") for part in name.split("/")) or "\\" in name:
+        if not stays_in_a_folder(name):
             raise RecordError(f"design folder file {name!r} is not a path below the design's folder")
     if names != sorted(set(names)):
         raise RecordError("the design folder's files are not in name order, each once")
@@ -653,10 +684,23 @@ def _design_folder(h5: h5py.File) -> tuple[tuple[str, bytes], ...]:
 
     def visit(name: str, item: Any) -> None:
         if isinstance(item, h5py.Dataset):
-            found[name] = item[...].tobytes()
+            found[_text(name)] = item[...].tobytes()
 
     h5[_DESIGN_FOLDER].visititems(visit)
     return tuple(sorted(found.items()))
+
+
+def archived_design_files(path: Path) -> tuple[tuple[str, bytes], ...] | None:
+    """The design's own files that the archive at `path` holds, the rest of it unread; None where there is no archive or
+    it is damaged: a run asks this of the one it is about to replace, to say more of what changed, and never fails on
+    it."""
+    try:
+        with h5py.File(path, "r") as h5:
+            if _text(h5.attrs.get("format", "")) != FORMAT:
+                return None
+            return _design_folder(h5)
+    except Exception:
+        return None
 
 
 def _rho_inf(value: object) -> float | None:

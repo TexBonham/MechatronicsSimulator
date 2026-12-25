@@ -206,9 +206,9 @@ class RunMetadata:
     configuration's control rate (None without a controller: the archive records the base rate). `members` is the
     build's structural member list (BLD-008), `material_overrides` the design's overrides file (MAT), `variation` the
     drawn values of a seeded variation run (its seed is `seed`, TST-026), `integrity` the per-member table (INT-022).
-    `design_file` and `case_file` are those files' bytes as the run read them, `design_folder` the design's own catalog
-    and firmware files (path below the design's folder, bytes; REC-030); `ArchiveReader` leaves all three to
-    `RunArchive.identity`."""
+    `design_file` and `case_file` are those files' bytes as the run read them, `design_folder` the design's own files
+    beside `design.yaml` that the run was made of (path below the design's folder, bytes; REC-030); `ArchiveReader`
+    leaves all three to `RunArchive.identity`, and so does a run's result the last once its archive is written."""
 
     run_id: str
     case_id: str
@@ -237,9 +237,12 @@ class RunMetadata:
 
 
 class Archiver(Protocol):
-    """Writes a run archive through the record module; returns the archive's sha256 hex digest."""
+    """Writes a run archive through the record module; returns the archive's sha256 hex digest. `design_files` gives the
+    design's own files that the archive at a path holds (REC-030), None where there is no archive that can be read."""
 
     def write(self, path: Path, recording: RecordView, metadata: RunMetadata) -> str: ...
+
+    def design_files(self, path: Path) -> tuple[tuple[str, bytes], ...] | None: ...
 
 
 class ArchiveReader(Protocol):

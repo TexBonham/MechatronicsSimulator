@@ -768,7 +768,7 @@ def test_a_file_beside_no_design_or_one_without_the_field_reads_what_it_is_given
 
 
 def _files(design: Path) -> tuple[tuple[str, bytes], ...]:
-    names = ("firmware/channels.h", "firmware/lever.c", PARTS)
+    names = ("firmware/channels.h", "firmware/lever.c", "integrity.yaml", PARTS)
     return tuple((name, (design.parent / name).read_bytes()) for name in names)
 
 
@@ -834,7 +834,7 @@ def test_a_file_edited_between_two_runs_is_the_second_runs(tmp_path: Path) -> No
 
 @pytest.mark.req("REC-030")
 def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path: Path) -> None:
-    """For a design whose other files (`integrity.yaml`, a materials override, STEP files) there are none of."""
+    """For a design with every kind of file: `test_design_files.py`."""
     archive = _run(*machine(tmp_path, integrity=False), tmp_path / "runs")
     home = tmp_path / "again" / "lever"
     home.mkdir(parents=True)
@@ -852,12 +852,13 @@ def test_the_archives_own_files_in_a_new_folder_give_the_same_recording(tmp_path
 def test_a_file_edited_while_the_run_goes_is_archived_as_it_ran(tmp_path: Path) -> None:
     design, case = machine(tmp_path)
     files, shown, ran = _files(design), design.read_bytes(), case.read_bytes()
+    built = [item for item in files if item[0] != "integrity.yaml"]
 
     class Edited(CoreDriver):
         def run(self, end: Any) -> Any:
             report = super().run(end)
             case.write_bytes(ran + b"\n")
-            for name, content in (("design.yaml", shown), *files):
+            for name, content in (("design.yaml", shown), *built):
                 (design.parent / name).write_bytes(content + b"\n")
             return report
 
@@ -955,10 +956,14 @@ def test_a_file_read_for_both_uses_must_be_the_same(tmp_path: Path) -> None:
     design = load_design(machine(tmp_path)[0])
     ((name, content),) = design_catalog_files(design)
     same: Any = SimpleNamespace(firmware_files=((name, content), ("firmware/a.c", b"a")))
-    assert _design_folder(design, same) == (("firmware/a.c", b"a"), (name, content))
+    assert _design_folder(design, same, {}) == (("firmware/a.c", b"a"), (name, content))
+    named = {"cad/a.step": b"s", "firmware/a.c": b"a"}
+    assert _design_folder(design, same, named) == (("cad/a.step", b"s"), ("firmware/a.c", b"a"), (name, content))
+    with pytest.raises(RunnerError, match=r"^firmware/a\.c: changed between"):
+        _design_folder(design, same, {"firmware/a.c": b"b"})
     other: Any = SimpleNamespace(firmware_files=((name, content + b"#"),))
     with pytest.raises(RunnerError, match=f"^{PARTS}: changed between"):
-        _design_folder(design, other)
+        _design_folder(design, other, {})
 
 
 @pytest.mark.req("REC-030")
@@ -989,9 +994,14 @@ def test_the_group_is_there_for_a_design_with_files_of_its_own_alone(tmp_path: P
 
 @pytest.mark.req("REC-030")
 @pytest.mark.parametrize(
-    "names", [["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]]
+    "names",
+    [
+        *(["../a"], ["/a"], ["a//b"], ["a/./b"], ["a\\b"], [""], ["."], ["b", "a"], ["a", "a"], ["a\0b"]),
+        *(["C:x"], ["D:/x"], ["x:stream"], ["a/x.yaml:stream"]),
+    ],
 )
 def test_the_archive_takes_paths_below_the_folder_alone(tmp_path: Path, names: list[str]) -> None:
+    """Below it on every system: Windows takes what is before a colon for a drive, and after it for a file's stream."""
     archive = _run(*machine(tmp_path, own=False, integrity=False), tmp_path / "runs")
     with RunArchive(archive) as run:
         identity = run.identity

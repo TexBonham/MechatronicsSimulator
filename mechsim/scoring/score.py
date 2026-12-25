@@ -9,7 +9,7 @@ a run error is scored as errored, every criterion with it (SCO-007, TST-023). A 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any, Literal, Protocol, runtime_checkable
@@ -18,7 +18,16 @@ from mechsim.design.schema import OpenValue
 from mechsim.integrity.checks.rating import ROUND_OFF
 from mechsim.record.validity import NOT_VALID_KIND, CarriedValidity, flagged
 from mechsim.scoring.statistics import StatisticError, compare, statistic, window_indices, within
-from mechsim.testing.baseline import Baseline, BaselineDiff, Change, Entry, RunIdentity, diff_baselines, entry_key
+from mechsim.testing.baseline import (
+    Baseline,
+    BaselineDiff,
+    Change,
+    Entry,
+    FileDigests,
+    RunIdentity,
+    diff_baselines,
+    entry_key,
+)
 from mechsim.testing.driver import (
     FAULT_KIND,
     INTEGRITY_KIND,
@@ -1168,10 +1177,12 @@ def _entry(case: CaseScore, result: CriterionResult) -> Entry:
     return Entry.model_validate(data)
 
 
-def regression_diff(suite: SuiteScore, baseline: Baseline) -> BaselineDiff:
+def regression_diff(
+    suite: SuiteScore, baseline: Baseline, held: Mapping[str, FileDigests] | None = None
+) -> BaselineDiff:
     """The suite's results against its regression baseline (SCO-009, SCO-010): newly passing, newly failing,
-    unchanged, missing, added, per case and criterion."""
-    return diff_baselines(baseline, suite_baseline(suite))
+    unchanged, missing, added, per case and criterion; `held` as `diff_baselines` takes it."""
+    return diff_baselines(baseline, suite_baseline(suite), held)
 
 
 _DIFF_SECTIONS = ("newly passing", "newly failing", "unchanged", "missing", "added")
@@ -1220,6 +1231,8 @@ def report_markdown(suite: SuiteScore, diff: BaselineDiff | None) -> str:
                 lines.append(
                     f"- {change.case} / {change.criterion}: {_status_word(change.old)} -> {_status_word(change.new)}"
                 )
+                if change.files is not None:
+                    lines.append(f"  - {change.case}: {change.files}")
             lines.append("")
         lines.pop()
     return "\n".join(lines) + "\n"
@@ -1240,8 +1253,11 @@ def _case_markdown(case: CaseScore) -> list[str]:
         f"- Seed {case.seed}, design {case.design.name} {case.design.version}, controller mode {mode}",
     ]
     if case.run is not None:
+        files = ""
+        if case.run.design_files_hash is not None:
+            files = f"design's files `{case.run.design_files_hash}`, "
         lines.append(
-            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, case blob `{case.run.case_hash}`, "
+            f"- Run {case.run.run_id}: design blob `{case.run.design_hash}`, {files}case blob `{case.run.case_hash}`, "
             f"archive sha256 `{case.run.archive_sha256}`"
         )
     else:

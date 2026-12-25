@@ -151,10 +151,9 @@ latched and the outputs zeroed: what a tick does not write is 0 for that tick. T
 `board_interface/mechsim_board.h` holds the inputs and outputs, and is all the code may include beside its own headers and those C
 provides without a library (`stdint.h` and the like).
 
-The design's `application` names the folder of the C files, beside `design.yaml`; all are compiled, and a warning is an error.
-`path` names what builds them, the simulator's own `firmware`.
-
-`state_code` is the controller's state in the case and the report; the design's `state_codes` names each value, the one at power on too.
+The design's `application` names the folder of the C files, beside `design.yaml`; all are compiled, and a warning is an error. `path`
+names what builds them, the simulator's own `firmware`. `state_code` is the controller's state in the case and the report; the design's
+`state_codes` names each value, the one at power on too.
 
 A quarter turn: the motor makes 200 full steps a turn, the driver divides each by 16, the gear by 20: 200 x 16 x 20 = 64000 pulses a
 turn, 16000 a quarter. At 8 pulses a tick that takes 2 s. A heavier machine needs a ramp; `firmware/app/arm/arm.c` has one.
@@ -367,21 +366,23 @@ uv run mechsim suite ../lever/cases --design ../lever/design.yaml --out ../lever
 | `driver 'lever_driver': the controller does not reach its pin 'enable'` | The pin has no signal | The signal, and its line under `pin_bindings` |
 | `firmware.state_codes: missing` | The state the firmware reports has no name | `state_codes`, one name per value |
 | `firmware.application: 'firmware' is no folder` | The C files are not where the design says | The folder, beside `design.yaml` |
-| `firmware.application: 'firmware': no C file` | The folder is there and holds none | `lever.c` in it |
-| `firmware.path: 'myfw' is no folder` | What builds the C files is not there | `path: firmware`, the simulator's own |
 | `firmware: 'firmware/CMakeLists.txt' builds no application for design 'lever'` | `application` is missing | `application: firmware` |
+
+| `validate` warns, then says `valid` | What a run, whose report repeats the line, makes of it | Do |
+|---|---|---|
+| `motor 'lever_motor': no wire reaches its 'coil_b'` | It turns the motor as if one did; so with a part whose ground pin has none | The wire |
+| `driver 'lever_driver': its 'lever_driver.step' is bound in mode digital_output` | The firmware's pulses never arrive | A pin with `pulse_output` |
+| `encoder 'lever_encoder': no supply reaches its pin 'vcc'` | It counts as if one did | Wires for `vcc` and `gnd`, and the rail's `consumers` |
+| `limit switch 'home_switch': it changes at` | Nothing presses it: the machine drives into its stop and loses steps | A `position` well inside `limits` |
+| `limit switch 'home_switch': it reads pressed over` | It is pressed wherever the machine starts but at that end: home is where it stood | `actuate_above` the other way round |
 
 ## What is not simulated
 
 - **A component weighs nothing in the motion**; the report names its mass. Where it matters, put it into the body's `mass_properties`.
-- **Wires are ideal.** A motor with one of its coils wired runs, an encoder without power counts, and `validate` names neither.
 - **Native firmware takes no time.** `controller_mode: emulated` runs the target's own code on an emulated chip.
 - **A motor runs at any voltage, a belt holds any pull.** Of the parts' own ratings the run only looks at a tool's, where you ask.
 - **Bodies are rigid** unless the design makes one flexible, and parts stay at one temperature.
-- **Three mistakes pass `validate`**, and only a run shows them; have criteria that would, as the lift's case has. A switch with
-  `actuate_above` for the wrong side reads pressed at the start: home is wherever the machine stood. A switch beyond the joint's
-  `limits` never changes: the machine drives into its stop and loses steps. A driver's part with other `microsteps` than the firmware
-  counts with makes every move too long or too short by that factor.
+- **`validate` does not run the firmware.** Other `microsteps` than it counts with make every move wrong by that factor: let a criterion tell.
 
 ## Parts and types of your own
 
@@ -423,11 +424,10 @@ In the design the motor is then `type: stepper_behavioral`, `part: my_nema17`. W
 | Motor: `viscous_damping` | Calms the rotor about its step. No drag to add to the load: the reported torque and `torque_margin` leave it out. Twenty times too much made the lift lose steps | `2e-3 N*m*s` for a NEMA 17, `8e-3 N*m*s` for a NEMA 23 |
 | Motor: the curve at 0 rpm | The curve must start there, at `holding_torque`. After its last point the motor gives nothing | `holding_torque` |
 | Motor: `rotor_inertia` | More of it takes more torque to speed up, none at a steady speed | A motor of the same size |
-| Motor: `rated_current`, `max_voltage` | Nothing. The curve holds for the voltage and current it was measured at | Those of the curve |
 | Belt: `stiffness` | Stretch is pull over stiffness, and the load rings on it | `100 N/mm` for a GT2 belt of 6 mm, less for a long one |
 | Belt: `efficiency` | A moving motor needs the torque divided by it to lift; one that holds does not | `"0.95"` |
 | Belt: `damping_ratio` | How soon the ringing ends, nothing else; left out it is 0 | `"0.02"` |
-| `mass`, a belt's `max_tension` | Nothing; the report names the masses | What you know |
+| Motor: `rated_current`, `max_voltage`; belt: `max_tension`; `mass` | Nothing, and `validate` warns of an override of one but the mass, which the report names. The curve holds for the voltage and current it was measured at | Those of the curve; what you know |
 
 **A type** states what its parts must give, where it mounts, its pins, and what runs it. This one is a planetary gearbox:
 

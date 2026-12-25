@@ -516,3 +516,7 @@ criterion reads. 99 entries, none added or removed, no status and no time moved.
 37.4799960238, the air's force on what the rail carries. Every archive digest changed, as always between commits. Outside the baseline, the
 impact rows of the 19 runs: G7 and G9 six each (least margin 2.183 and 2.193), G12 one, flagged (`rail_x_mount`, 22.527 s, 0.962), G16's
 `lift_motor` sweep 22 (2.231), none elsewhere. The arm's baseline was run as well and no value moved; its file is left as it is.
+
+Regenerated whole on landing 3 of round 12 (2026-12-25; as on landing 2). Each entry's `run` gains `design_files_hash`, the digest of what
+lies beside `design.yaml` and the run read, here `integrity.yaml` (SCO-011, brief M9-D1). 99 entries, no status, value, limit or time
+moved; every archive digest changed, as always between commits and because the archive now holds that file (REC-030).
