@@ -5,7 +5,7 @@ Twenty-five items, collected as the round went; the numbers stay as they are cit
 | Asked | Items | Recommendation |
 |---|---|---|
 | **A. What the next round builds first** | 14 with 15 (a motor's drive renewed within the time step), 22 (a flexible body that swings with its load), 17 (its section weighed once) | 14, then 22, then 17. All three move numbers of shipped cases, each once |
-| **B. Confirm as built** | 2, 5, 6, and in 14 the pulses and the 0.2 ms | Yes |
+| **B. Confirm as built** | 2, 5, 6, and in 14 the pulses and the 0.2 ms; ADR 0016's amendment of 2026-12-25 (a rope's taut set and energy limit); to read as the round's samples of stage commits, 7dff401 (an engine change the coordinator made themselves) and b0bbdfe (recorded forces) | Yes |
 | **C. What a hard number means after a blow** | 7 (a joint on its end stop), 8 and 13 (a rope), 23 (a criterion on a pull the report calls wrong) | 7 left and said; 8 the applied force; 13 the line alone now, the cure with 14; 23 an error |
 | **D. A verdict that hangs on the time step** | 16 (the arm's A6), 20 (a start on an overloaded rope) | 16 a damping ratio and `substeps: 7`; 20 one error |
 | **E. What the report and `validate` still leave out** | 4 (memory), 9, 24, 25 | One small brief together; 4: say the need before the run and refuse above a limit |
