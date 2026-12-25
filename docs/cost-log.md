@@ -32,4 +32,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-E3 part 1: a snap on the applied force; the taut set traced | module-writer | 346K | 76 calls; 77a184c; part 2 stopped as the brief says, with a cause and a proposal |
 | 2026-12-25 | M9-D1: the archive repeats its run, a digest over a design's files | schema-author | 374K | 262897c; the gantry suite run whole in scratch, nothing moved |
 | 2026-12-25 | Invariant audit of M9-D1 | invariant-auditor (Sonnet) | 90K | a run ended by a changed file could replace a good baseline entry (V3's file) |
-| 2026-12-25 | M9-V3: validate warns; a baseline keeps its results | module-writer | see its notice | 5abb334; twelve kinds of mistake, three warnings on shipped files (the gantry's upper switches) |
+| 2026-12-25 | M9-V3: validate warns; a baseline keeps its results | module-writer | 490K, 93 calls | 5abb334; twelve kinds of mistake, three warnings on shipped files (the gantry's upper switches) |
