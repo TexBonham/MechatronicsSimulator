@@ -130,7 +130,7 @@ def test_the_guides_files_and_commands_take_an_empty_folder_to_a_pass(machine: P
 def _in_full(machine: Path, said: str) -> None:
     """What the page says of the `approximation:` lines, on the lever's own report (SCO-013, brief M9-L2)."""
     assert "ringing dies out too soon" in said
-    assert "compare a run with `physics: {substeps: " in said
+    assert "Run again with `physics: {substeps: " in said
     assert "\n  so in every run of a machine with these parts:\n" in said
     (command,) = [shlex.split(line) for block in _blocks("bash") for line in block.splitlines()]
     assert command[:4] == ["uv", "run", "python", "-c"]

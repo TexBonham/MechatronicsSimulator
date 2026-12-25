@@ -73,10 +73,10 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 |---|---|---|
 | Diff | baseline.py | 141 |
 | Files and schema | baseline.py | 262 |
-| Rows | core_driver.py | 176 |
-| Driver | core_driver.py | 483 |
-| Archives | core_driver.py | 1233 |
-| Services | core_driver.py | 1402 |
+| Rows | core_driver.py | 178 |
+| Driver | core_driver.py | 485 |
+| Archives | core_driver.py | 1237 |
+| Services | core_driver.py | 1406 |
 | Errors and runner state | core_wiring.py | 186 |
 | Runner party | core_wiring.py | 240 |
 | Joint places and inertia | core_wiring.py | 341 |
@@ -86,7 +86,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Assembly | core_wiring.py | 902 |
 | Controller build | core_wiring.py | 925 |
 | Signal layer | core_wiring.py | 1614 |
-| Event and operator wiring | core_wiring.py | 1841 |
+| Event and operator wiring | core_wiring.py | 1882 |
 | Structural results | driver.py | 254 |
 | Timing | runner.py | 158 |
 | Loading and resolution | runner.py | 184 |

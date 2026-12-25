@@ -165,7 +165,7 @@ def test_the_report_says_what_a_backlash_acts_on() -> None:
     assert "between the joint's drive and its body" in lines[0]
     assert "belongs on the transmission or the driven joint" in lines[0]
     assert_plain(lines[0])
-    assert "between the motor and its own shaft" in lines[0].plain.printed()
+    assert "between the motor and the motor's own shaft" in lines[0].plain.printed()
 
 
 @pytest.mark.req("PHY-040")

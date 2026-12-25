@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 WIDTH = 223
 # The archive's metadata key of `plain_json`, beside `approximations`, the details.
 PLAIN_KEY = "approximations_plain"
+Subjects = tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ class Plain:
 
     text: str
     kind: str = ""
-    subjects: tuple[tuple[str, str], ...] = ()
+    subjects: Subjects = ()
     substeps: int = 0
     always: bool = False
 
@@ -114,11 +115,24 @@ def _joined(first: Plain | None, second: Plain) -> Plain | None:
         return None
     if (first.text, first.kind, first.always) != (second.text, second.kind, second.always):
         return None
-    new = tuple(item for item in second.subjects if item not in first.subjects)
-    joined = replace(first, subjects=first.subjects + new, substeps=max(first.substeps, second.substeps))
-    if len(new) > 0 and len(joined.printed()) > WIDTH:
+    subjects = _merged(first.subjects, second.subjects)
+    joined = replace(first, subjects=subjects, substeps=max(first.substeps, second.substeps))
+    if len(joined.subjects) > len(first.subjects) and len(joined.printed()) > WIDTH:
         return None
     return joined
+
+
+def _merged(first: Subjects, second: Subjects) -> Subjects:
+    """`first` and what `second` adds: a name without a number takes the one the other gives it."""
+    merged = list(first)
+    for name, value in second:
+        if (name, value) in merged:
+            continue
+        if (name, "") in merged:
+            merged[merged.index((name, ""))] = (name, value)
+        elif value != "" or all(name != other for other, _ in merged):
+            merged.append((name, value))
+    return tuple(merged)
 
 
 def plain_json(lines: Sequence[str]) -> str:

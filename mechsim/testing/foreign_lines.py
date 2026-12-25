@@ -18,8 +18,8 @@ def _unused_values(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     if len(listed) > _LISTED:
         listed = f"{names[0]} and {len(names) - 1} more"
     return Plain(
-        "its file gives the values in brackets for a higher `tier` than it states, so they change nothing. If they "
-        "should count, raise its `tier`.",
+        "the file gives the values in brackets for a higher `tier` than the part states, so they change nothing. If "
+        "they should count, raise the part's `tier`.",
         "Part",
         ((found["name"], listed),),
     )
@@ -44,16 +44,16 @@ def _damping(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     kind = kinds.get(found["name"], "Flexible body")
     here = f"{float(found['here']):.2g}"
     text = (
-        "in brackets the damping ratio you stated, then the one with this run's load (one on a rope left out); a "
-        "smaller one rings longer. Nothing to do."
+        "in brackets the damping ratio you stated, then what that is with this run's load (one on a rope not "
+        "counted); smaller means longer ringing. Nothing to do."
     )
     return Plain(text, kind, ((found["name"], f"{stated}, {here}"),))
 
 
 def _saturated(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(
-        "loaded past its overload limit, in brackets, it read that limit and no more, while the real load went higher. "
-        "If that load is meant, take a cell with a higher limit.",
+        "loaded past the overload limit, in brackets, the cell read that limit and no more, while the real load went "
+        "higher. If that load is meant, take a cell with a higher limit.",
         "Load cell",
         ((found["name"], f"{number_text(float(found['limit']))} N"),),
     )
@@ -61,7 +61,7 @@ def _saturated(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
 
 def _settling(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(
-        f"it reads right at once, where the first {found['count']} readings of a real one are not settled yet, after "
+        f"readings are right at once, where the first {found['count']} of a real one are not settled yet, after "
         "power-up and after each change of channel or gain. Let your firmware skip those.",
         "Component",
         ((found["name"], ""),),
@@ -129,13 +129,7 @@ def with_known(details: Iterable[str]) -> tuple[str, ...]:
     return tuple(known(detail) for detail in details)
 
 
-def own_lines(details: Iterable[str], kinds: Mapping[str, str] | None = None) -> tuple[Approximation, ...]:
+def own_lines(details: Iterable[str], kinds: Mapping[str, str] | None = None) -> tuple[Approximation | str, ...]:
     """The lines of another package of this program, each of a kind known here: one that is not, after a change of its
-    wording, is printed as it is, and a test refuses it."""
-    lines: list[Approximation] = []
-    for detail in details:
-        line = known(detail, kinds)
-        if not isinstance(line, Approximation):
-            line = Approximation(detail, Plain(detail))
-        lines.append(line)
-    return tuple(lines)
+    wording, is a detail alone and printed and counted as that, and a test refuses it."""
+    return tuple(known(detail, kinds) for detail in details)

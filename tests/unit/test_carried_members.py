@@ -401,12 +401,12 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
     )
     assert len(flagged) == 2
     assert_plain(lines[0])
-    assert "no sign of that in this run" in lines[0].plain.printed()
+    assert "this run shows no sign of that" in lines[0].plain.printed()
     # Where the result is not valid no line says it is, and both lines are one printed line (SCO-013).
     for line in flagged:
         assert_plain(line)
     (printed,) = report_lines(flagged)
-    assert printed.text.startswith("Flexible body 'bar' (14): from 2.125 s on ")
+    assert printed.text.startswith("Flexible body 'bar': from 2.125 s on ")
     assert "not valid" in printed.text
     assert "static deflection over its travel) 13.5 against" in flagged[0]
     assert "the foot at 0.25 m, the largest nodal relative deflection 0.00135 m" in flagged[0]

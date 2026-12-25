@@ -17,8 +17,11 @@ from typing import Any
 
 import pytest
 
+from mechsim.builder.build import component_mass_lines, unused_value_lines
+from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.integrity import tier1
 from mechsim.integrity.table import window_note
+from mechsim.library.registry import default_registry
 from mechsim.physics.native import prepare, translate
 from mechsim.physics.native.translate import (
     CONTACT_ACTIVATION_LIMIT,
@@ -43,8 +46,10 @@ from mechsim.run_lines import (
 from mechsim.testing import core_driver, core_wiring
 from mechsim.testing.core_driver import core_builder, held_rope_lines
 from mechsim.testing.foreign_lines import KINDS, known, own_lines
+from mechsim.testing.runner import case_files
 from mechsim.testing.runner import prepare as prepare_case
 from mechsim.testing.schema import DESIGNS_ROOT
+from tests.invariant.test_tiers_additive import _registry_with, lower_and_higher
 from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_native_run_lines import _belt, _driven_model, _slider
 
@@ -103,6 +108,14 @@ def test_alike_lines_are_printed_as_one_that_names_their_subjects_in_the_order_o
 @pytest.mark.req("SCO-013")
 def test_lines_without_a_plain_text_are_never_joined_and_a_long_join_goes_on_in_a_new_line() -> None:
     assert [line.text for line in report_lines(["same", "same"])] == ["same", "same"]
+    # A name without a number takes the one another line gives it, whichever comes first (the body that bends).
+    without, given = _line("a", names=[("bar", "")]), _line("b", names=[("bar", "3 mm")])
+    for order in ((without, given), (given, without)):
+        (joined,) = report_lines(order)
+        assert joined.text == "Flexible body 'bar' (3 mm): it bends."
+        assert joined.details == tuple(str(line) for line in order)
+    (both,) = report_lines([given, _line("c", names=[("bar", "4 mm")])])
+    assert both.text == "Flexible bodies 'bar' (3 mm), 'bar' (4 mm): it bends."
     names = [f"a_long_name_of_a_part_{n}" for n in range(20)]
     lines = [_line(f"detail {name}", "it bends.", [(name, "")]) for name in names]
     printed = report_lines(lines)
@@ -293,51 +306,58 @@ def test_every_note_of_the_signal_layer_has_a_plain_text() -> None:
 def test_a_note_of_a_kind_nobody_knows_is_printed_as_it_is() -> None:
     note = "own_sensor: reads one tick late"
     assert known(note) == note
-    assert not isinstance(known(note), Approximation)
-    (line,) = own_lines([note])
-    assert line.plain.printed() == note
-    with pytest.raises(AssertionError):
-        assert_plain(line)
+    # A line of this program's own whose wording changed is a detail alone too, printed and counted as that.
+    for line in (known(note), *own_lines([note])):
+        assert not isinstance(line, Approximation)
+        assert report_lines([line])[0].plain is False
+        with pytest.raises(AssertionError):
+            assert_plain(line)
 
 
 @pytest.mark.req("SCO-013")
 def test_the_plain_texts_of_lines_made_elsewhere_carry_their_numbers() -> None:
-    """One sample per kind, its detail as its maker writes it (`builder.build`, `builder.run_damping`,
-    `integrity.table`, the signal layer), which the runs below print."""
-    kinds = {"drive_belt": "Belt"}
-    samples = {
-        "part 'p' is at tier 'rigid'; its values above that tier are not used: stiffness (tier 'compliant'), "
-        "backlash (tier 'compliant')": "Part 'p' (stiffness, backlash): ",
-        "component masses are in no body's mass, which states all it carries: 1.25 kg in 2 components (BLD-047): "
-        "m 1 kg, d 0.25 kg, s an open value, not in the sum": "The components' own masses, 1.25 kg in 2 of them, ",
-        window_note(0.002): "Strength, bending and loads are judged from 0.002 s on; ",
-        "transmission 'drive_belt': damping ratio stated 0.02 on the driven subtree's build-time mass; zeta = D / (2 "
-        "sqrt(k m)) realised at build time 0.02 (m = 1.2 kg) and realised in this run 0.0168034 (m = 1.7 kg: "
-        "tree-carried); D = 13.1453 N s/m (BLD-041, PHY-037, ruling 80)": "Belt 'drive_belt' (0.02, 0.017): ",
-        "flexible body 'bar': damping ratio stated not found in the build at the unloaded first mode; zeta = c omega_c "
-        "/ (2 k) realised at build time 0.01 (carried mass 0 kg) and realised in this run 0.01 (carried mass 0 kg: "
-        "x); omega_c": "Flexible body 'bar' (not found in the build, 0.01): ",
-        "cell: load cell 'cell' saturated at its overload limit 98.066500 N (first at layer step 12); the output is "
-        "held at the limit, not modelled beyond it": "Load cell 'cell' (98.07 N): ",
-        "signals: amp (some_class): the settling after power-up or a gain or channel change (4 conversions) is not "
-        "modelled; conversions arrive at the new selection from the first": "Component 'amp': it reads right at once, "
-        "where the first 4 readings ",
-        "signals: serial devices latch their registers and execute transactions at the controller's 500 Hz ticks, "
-        "coarser than the signal layer's step (round 7 ruling 9)": "Parts on a serial bus answer only as often as the "
-        "controller runs, 500 times a second.",
-    }
+    """One line per kind from its own maker (`builder.build`, `builder.run_damping`, `integrity.table`, the signal
+    layer's sources), so that a word changed there is seen here."""
+    design = prepare_case(case_files(ROOT / "test_cases" / "gantry")[0]).design
+    registry = default_registry()
+    built = core_builder(design)
+    assert built.physics is not None
+    kinds = {item.name: translate.transmission_kind(item) for item in built.physics.transmissions}
+    (masses,) = component_mass_lines(design, registry)
+    damping = run_damping_lines(built.physics, built.physics, None, stated_ratios(built, registry))
+    _, _, host, _, everything = next(lower_and_higher(registry.component_type("belt_pulley")))
+    (unused,) = unused_value_lines(host, _registry_with(everything))
+    layer = [f"signals: {note}" for note in _notes_of_the_signal_layer()]
+    flexible = [line for line in damping if line.startswith("flexible body")]
+    turned = [line for line in damping if line.startswith("transmission")]
+    assert len(flexible) > 0
+    assert len(turned) > 0
+    samples = [masses, unused, window_note(0.002), flexible[0], turned[0], *layer]
     hit: set[int] = set()
-    for detail, start in samples.items():
+    printed: list[str] = []
+    for detail in samples:
         line = known(detail, kinds)
         assert line == detail
         assert_plain(line)
         assert isinstance(line, Approximation)
-        assert line.plain.printed().startswith(start), line.plain.printed()
+        printed.append(line.plain.printed())
         hit |= {index for index, (pattern, _) in enumerate(KINDS) if pattern.match(detail) is not None}
     assert hit == set(range(len(KINDS)))
+    total = re.search(r"carries: ([\d.]+) kg in (\d+) components", masses)
+    assert total is not None
+    assert f"own masses, {float(total.group(1)):.3g} kg in {total.group(2)} of them" in printed[0]
+    named = re.match(r"part '([^']+)'", unused)
+    assert named is not None
+    assert re.match(rf"Part '{named.group(1)}' \((\w+, )*stiffness(, \w+)*\): the file gives ", printed[1]) is not None
+    assert printed[2].startswith("Strength, bending and loads are judged from 0.002 s on; ")
+    here = re.search(r"realised in this run (\S+) ", turned[0])
+    assert here is not None
+    assert printed[4].startswith("Belt '")
+    assert f", {float(here.group(1)):.2g}): in brackets the damping ratio you stated" in printed[4]
     many = ", ".join(f"value_number_{n} (tier 'fine')" for n in range(9))
-    (listed,) = own_lines([f"part 'p' is at tier 'coarse'; its values above that tier are not used: {many}"])
-    assert listed.plain.printed().startswith("Part 'p' (value_number_0 and 8 more): ")
+    listed = known(unused.split("not used: ")[0] + f"not used: {many}")
+    assert isinstance(listed, Approximation)
+    assert listed.plain.printed().startswith(f"Part '{named.group(1)}' (value_number_0 and 8 more): ")
 
 
 # ===== The adapter's lines, and what they advise =========================
@@ -348,8 +368,7 @@ def _designs() -> list[str]:
 
 
 def _physics(name: str) -> PhysicsModel:
-    case = min(path for path in (ROOT / "test_cases" / name).glob("[A-Z]*.yaml"))
-    model = core_builder(prepare_case(case).design).physics
+    model = core_builder(prepare_case(case_files(ROOT / "test_cases" / name)[0]).design).physics
     assert model is not None
     return model
 
@@ -376,9 +395,10 @@ def _x(detail: str) -> float:
 @pytest.mark.parametrize("substeps", [1, 3, 120])
 @pytest.mark.parametrize("scheme", [Scheme(), TIER])
 def test_the_substeps_a_ringing_line_advises_are_enough_and_no_fewer_are(scheme: Scheme, substeps: int) -> None:
-    """The line of a belt's mode at x = omega h: with the substeps it advises the same model's line is flagged no more
-    and states an amplitude kept of `KEPT_GOAL` or above, with one fewer it does not. The scheme decides both alone
-    (PHY-031, PHY-039), so x goes from well followed to beyond every step advised."""
+    """The line of a belt's mode at x = omega h: with the substeps it advises, or says it would take, the same model's
+    line is flagged no more and states an amplitude kept of `KEPT_GOAL` or above, with one fewer it does not (as far as
+    the detail's three digits tell). The scheme decides both alone (PHY-031, PHY-039), so x goes from well followed to
+    beyond every step advised."""
     model = _driven_model(_belt(1.0), (1.0, 0.0, 0.0))
     seen: set[str] = set()
 
@@ -391,8 +411,10 @@ def test_the_substeps_a_ringing_line_advises_are_enough_and_no_fewer_are(scheme:
         assert kept is not None
         return line, float(kept.group(1))
 
+    # The belt of 1e5 N/m on the 2 kg carriage; the line states the same to three digits.
+    omega = math.sqrt(1e5 / 2.0)
     first, _ = mode(1, 1e-3)
-    omega = _x(first) / 1e-3
+    assert _x(first) == pytest.approx(omega * 1e-3, rel=5e-3)
     # Above the most advised, `substeps` of the case's own are judged as they stand, and more are not advised.
     wanted = {"advised", "followed", "beyond"}
     if substeps > LARGEST_ADVISED:
@@ -402,27 +424,110 @@ def test_the_substeps_a_ringing_line_advises_are_enough_and_no_fewer_are(scheme:
         line, kept = mode(substeps, step)
         assert_plain(line)
         printed = line.plain.printed()
-        advised = line.plain.substeps
-        if advised > 0:
-            assert advised > substeps
-            assert f"`physics: {{substeps: {advised}}}`" in printed
-            finer, finer_kept = mode(advised, step)
-            assert "unresolved" not in finer
-            assert finer_kept >= KEPT_GOAL
-            assert finer.plain.substeps == 0
-            coarser, coarser_kept = mode(advised - 1, step)
-            assert "unresolved" in coarser or coarser_kept < KEPT_GOAL
-            seen.add("advised")
-        elif "is fine enough" in printed:
+        needed = substeps_for(x, scheme, substeps)
+        if needed == substeps:
+            # The belt states no damping: no "Nothing to do", but what would end the ringing (F1).
             assert "unresolved" not in line
             assert kept >= KEPT_GOAL
+            assert "Nothing to do" not in printed
+            assert "State that if you know it: `damping_ratio`." in printed
             seen.add("followed")
+            continue
+        finer, finer_kept = mode(needed, step)
+        assert "unresolved" not in finer
+        assert finer_kept >= KEPT_GOAL
+        coarser, coarser_kept = mode(needed - 1, step)
+        assert "unresolved" in coarser or coarser_kept <= KEPT_GOAL
+        if needed <= LARGEST_ADVISED:
+            assert line.plain.substeps == needed
+            assert f"un again with `physics: {{substeps: {needed}}}`" in printed
+            seen.add("advised")
         else:
-            assert f"more than {LARGEST_ADVISED} `substeps`" in printed
-            assert substeps_for(x, scheme, substeps) is None
+            # No line advises more: it says about how many it would take, two digits, never too few.
+            assert "un again" not in printed
+            assert needed <= line.plain.substeps <= 1.1 * needed
+            assert f"that takes about {line.plain.substeps} `substeps`" in printed
             assert ("dies at once" in printed) == (kept < GONE)
             seen.add("beyond")
     assert seen == wanted
+
+
+@pytest.mark.req("SCO-013", "PHY-031")
+def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_damping_of_its_own() -> None:
+    """The review's F1: on the turntable the line of the undamped gear said "Nothing to do" at the count it advised, and
+    the case failed at finer steps; with a damping ratio of 0.02 it passes at 1 to 280 substeps."""
+    model = _driven_model(_belt(1.0), (1.0, 0.0, 0.0))
+    data = model.model_dump(mode="json")
+    data["transmissions"][0]["damping"] = "20 N*s/m"
+    printed: list[str] = []
+    for each in (model, PhysicsModel.model_validate(data)):
+        (line,) = [item for item in prepare.prepare_model(each, step=1e-5).report if item.startswith("transmission '")]
+        assert_plain(line)
+        printed.append(line.plain.printed())
+    assert "no damping is stated for the part. State that if you know it: `damping_ratio`." in printed[0]
+    assert "Nothing to do" not in printed[0]
+    assert "besides what the part's own damping takes. Nothing to do." in printed[1]
+    shaft = [body.name for body in model.bodies].index("motor")
+    followed = [(shaft, math.pi * 0.01)]
+    (damped,) = translate.driven_mode_lines(model, followed)
+    (undamped,) = translate.driven_mode_lines(model, followed, undamped=("motor_joint",))
+    assert_plain(damped)
+    assert_plain(undamped)
+    assert damped == undamped
+    assert damped.plain.printed().startswith("Motor shaft 'motor_joint' (97 %): ")
+    assert damped.plain.printed().endswith("Nothing to do.")
+    assert undamped.plain.printed().endswith("State that if you know it: `viscous_damping`.")
+    (early,) = translate.driven_mode_lines(model, [(shaft, math.pi * 0.7)])
+    assert_plain(early)
+    assert "the peak torque reads too low" in early.plain.printed()
+    (beyond,) = translate.driven_mode_lines(model, [(shaft, math.pi * 5.0)], substeps=50)
+    assert_plain(beyond)
+
+
+@pytest.mark.req("SCO-013")
+def test_a_share_below_the_whole_is_never_printed_as_the_whole() -> None:
+    shares = [1.0, 0.999999, 0.9999, 0.99754, 0.995, 0.9949, 0.4299, 0.0951, 0.0526, 0.00099]
+    assert [translate.share_text(share) for share in shares] == [
+        "100 %",
+        "over 99.99 %",
+        "99.99 %",
+        "99.75 %",
+        "99.5 %",
+        "99 %",
+        "43 %",
+        "9.5 %",
+        "5.3 %",
+        "under 0.1 %",
+    ]
+
+
+@pytest.mark.req("SCO-013", "SIG-033", "PHY-034")
+def test_a_stepper_on_an_undamped_gear_is_named_where_substeps_follow_one_pull() -> None:
+    """One line per stepper whose gear or belt has no damping, in a run of several engine steps per physics step; none
+    at the default, and none on a damped one (the turntable loses no step at 280 substeps with a ratio of 0.02)."""
+    built = core_builder(prepare_case(case_files(ROOT / "test_cases" / "arm")[0]).design)
+    assert built.physics is not None
+    assert core_wiring.stepper_renewal_lines(built, built.physics, 1e-3, 1) == ()
+    lines = core_wiring.stepper_renewal_lines(built, built.physics, 1e-3, 28)
+    assert len(lines) == 2
+    for line in lines:
+        assert_plain(line)
+        assert "the pull is renewed only once every 1 ms. More `substeps` than " in line.plain.printed()
+    geared = [item.model_copy(update={"damping": 0.5}) for item in built.physics.transmissions]
+    first = built.physics.model_copy(update={"transmissions": (geared[0], built.physics.transmissions[1])})
+    assert len(core_wiring.stepper_renewal_lines(built, first, 1e-3, 28)) == 1
+    both = built.physics.model_copy(update={"transmissions": tuple(geared)})
+    assert core_wiring.stepper_renewal_lines(built, both, 1e-3, 28) == ()
+    assert core_wiring.undamped_motors(built) == frozenset()
+    assert core_wiring.undamped_motors(None) == frozenset()
+    still = [
+        item.model_copy(update={"parameters": {**item.parameters, "viscous_damping": 0.0}})
+        for item in built.wiring.instances
+        if "viscous_damping" in item.parameters
+    ]
+    wiring = built.wiring.model_copy(update={"instances": tuple(still)})
+    joints = {item.shaft_joint for item in built.physics.transmissions}
+    assert core_wiring.undamped_motors(built.model_copy(update={"wiring": wiring})) == joints
 
 
 @pytest.mark.req("SCO-013", "PHY-039")
@@ -481,7 +586,7 @@ def test_play_friction_and_stops_are_said_in_the_readers_units() -> None:
     for line in report:
         assert_plain(line)
     printed = " ".join(line.plain.printed() for line in report)
-    assert "(2 mm): its play, in brackets, changes nothing" in printed
+    assert "(2 mm): this play, in brackets, changes nothing" in printed
     assert "creep, by at most 0.1 mm each second" in printed
     assert "a joint stops dead" in printed
 
@@ -496,7 +601,7 @@ def test_a_payload_that_a_run_can_drop_is_said_to_hang_on_a_spring() -> None:
     report = prepare.prepare_model(model, step=1e-3, payloads={"load": "carriage"}).report
     (line,) = [line for line in report if line.startswith("payload 'load'")]
     assert_plain(line)
-    assert line.plain.printed().startswith("Payload 'load' (0.00025 mm): a very stiff spring holds it to the machine")
+    assert line.plain.printed().startswith("Payload 'load' (0.00025 mm): a very stiff spring holds the payload to ")
 
 
 @pytest.mark.req("SCO-013", "PHY-036")
@@ -508,9 +613,8 @@ def test_a_rope_held_whole_says_what_it_bears() -> None:
     limit = float(rope.breaking_tension or 0.0)
     (line,) = held_rope_lines(model, [2.0 * limit], 0.01)
     assert_plain(line)
-    assert (
-        f"reached {number_text(2.0 * limit)} N, more than the {number_text(limit)} N it bears" in line.plain.printed()
-    )
+    said = f"reached {number_text(2.0 * limit)} N, more than the {number_text(limit)} N the rope bears"
+    assert said in line.plain.printed()
     assert [number_text(value) for value in (17123.4, 98.0665, 0.00012344, 0.0)] == ["17120", "98.07", "0.0001234", "0"]
     (off,) = _rope_snap_gate(model, None)[1]
     assert_plain(off)

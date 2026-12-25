@@ -133,7 +133,9 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
+    stepper_renewal_lines,
     tier_approximations,
+    undamped_motors,
     work_directory,
 )
 from mechsim.testing.driver import (
@@ -538,7 +540,7 @@ class CoreDriver:
         self._config: RunConfig | None = None
         self._starts: dict[str, float] = {}
         self._view: RecordingView | None = None
-        self.approximations: tuple[Approximation, ...] = ()
+        self.approximations: tuple[str, ...] = ()
         self.subscriber_errors: tuple[str, ...] = ()
         self._commands: list[ScheduledCommand] = []
         self._faults: list[ScheduledFault] = []
@@ -731,6 +733,8 @@ class CoreDriver:
                 *own_lines(unused_value_lines(self._build.design, self._registry(self._build))),
                 *own_lines(component_mass_lines(self._build.design, self._registry(self._build))),
             )
+            renewed = stepper_renewal_lines(self._build, model, step, config.physics_substeps)
+            self.approximations = (*self.approximations, *renewed)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:
@@ -814,7 +818,8 @@ class CoreDriver:
         bodies = (*(body.name for body in model.bodies), *member_node_names(model))
         if decay_record is not None:
             decays = [(int(joint), float(decay)) for joint, decay in decay_record.values()]
-            modes = driven_mode_lines(model, decays, scheme, config.physics_substeps)
+            undamped = undamped_motors(self._build)
+            modes = driven_mode_lines(model, decays, scheme, config.physics_substeps, undamped)
             self.approximations = (*self.approximations, *modes)
         if tier_record is not None:
             self.approximations = (*self.approximations, *tier_lines(tier_record.values(), config.physics_substeps))
@@ -822,8 +827,7 @@ class CoreDriver:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
             ]
-            losses = efficiency_damping_lines(model, flagged_damping, config.physics_substeps)
-            self.approximations = (*self.approximations, *losses)
+            self.approximations = (*self.approximations, *efficiency_damping_lines(model, flagged_damping))
         validity: tuple[CarriedValidity, ...] = ()
         if carried_record is not None:
             carried_values = carried_record.values()
@@ -1370,9 +1374,9 @@ def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) ->
             "start, so the rope did not snap then (INT-031, PHY-036, ruling 75)"
         )
         text = (
-            f"before {start:.6g} s, where nothing is judged, its pull reached {number_text(tension)} N, more than the "
-            f"{number_text(float(rope.breaking_tension))} N it bears, and it was kept whole. If that pull is real, the "
-            "rope is too weak."
+            f"before {start:.6g} s, where nothing is judged, the pull reached {number_text(tension)} N, more than "
+            f"the {number_text(float(rope.breaking_tension))} N the rope bears, and the rope was kept whole. If that "
+            "pull is real, the rope is too weak."
         )
         lines.append(Approximation(detail, Plain(text, "Rope", ((str(rope.name), ""),))))
     return tuple(lines)
@@ -1390,7 +1394,7 @@ def _rope_snap_gate(
         return model, ()
     ropes = tuple(rope.model_copy(update={"breaking_tension": None}) for rope in model.ropes)
     text = (
-        "it never breaks in this run, whatever it carries. To let it break at its breaking tension, list "
+        "cannot break in this run, whatever the pull. To let a rope break at the breaking tension of the part, list "
         "`check: rope_snap` with `tier: 2` in `integrity.yaml`."
     )
     lines = tuple(

@@ -68,8 +68,8 @@ BUCKLING_COLLAPSE_PLAIN = (
     "`residual_stiffness_fraction` of `integrity.yaml`, not a computed value. Nothing to do."
 )
 FASTENER_BREAK_PLAIN = (
-    "so that it can break, a very stiff spring holds it in place of a rigid joint: under {design} N it gives by "
-    "{sag}, and it lets go above {breaking} N. Nothing to do."
+    "so that the joint can break, a very stiff spring stands in for a rigid one: under {design} N that gives by "
+    "{sag}, and above {breaking} N the joint lets go. Nothing to do."
 )
 FASTENER_BREAK_LINE = (
     "integrity tier 2 fastener break (INT-030): fastening '{name}' built breakable: '{body}' welded to '{carrier}' in "

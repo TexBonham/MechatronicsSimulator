@@ -1789,9 +1789,50 @@ def tier_approximations(build: CoreBuild, registry: Registry | None = None) -> l
             if candidate.name not in skipped:
                 lower = candidate.name
         detail = f"{instance.name}: tier {tier} of {instance.type} is not evaluated; results are tier {lower}'s"
-        text = f"its part states `tier: {tier}`, which is not simulated: it acts as at `{lower}`. Nothing to do."
+        text = f"the part states `tier: {tier}`, which is not simulated: results are those of `{lower}`. Nothing to do."
         lines.append(Approximation(detail, Plain(text, "Component", ((instance.name, ""),))))
     return lines
+
+
+def undamped_motors(build: CoreBuild | None) -> frozenset[str]:
+    """The shaft joints of the steppers whose part states no damping."""
+    if build is None:
+        return frozenset()
+    return frozenset(
+        _shaft_joint(instance)
+        for instance in build.wiring.instances
+        if core_type(instance) == STEPPER and not float(_value(instance, "viscous_damping")) > 0.0
+    )
+
+
+def stepper_renewal_lines(
+    build: CoreBuild, model: PhysicsModel, step: float, substeps: int
+) -> tuple[Approximation, ...]:
+    """One line per stepper that turns an undamped transmission in a run of several engine steps per physics step
+    (`step`, s): its drive, the detent's tangent at the angle predicted for the step's end (SIG-033), is renewed once
+    per physics step however many engine steps follow it (PHY-034), and with little of the engine's own loss left that
+    can feed the ringing of its load until it loses steps. Seen on the turntable of ACC-055, 10 us an engine step both:
+    1 ms with 100 substeps loses 8 full steps, 0.1 ms with 10 none, and none at 280 with a damping ratio of 0.02."""
+    if substeps <= 1:
+        return ()
+    lines: list[Approximation] = []
+    undamped = {item.shaft_joint: item for item in model.transmissions if not float(item.damping) > 0.0}
+    for instance in build.wiring.instances:
+        if core_type(instance) != STEPPER or _shaft_joint(instance) not in undamped:
+            continue
+        transmission = undamped[_shaft_joint(instance)].name
+        detail = (
+            f"motor '{instance.name}': the detent tangent (K, rest) is renewed once per physics step of {step:.6g} s, "
+            f"for {substeps} engine steps (SIG-033, PHY-034), and transmission '{transmission}' has no damping: with "
+            "more engine steps than its driven mode needs the held tangent can feed that mode, and missed steps and "
+            "torque peaks are then the drive's, not the machine's"
+        )
+        text = (
+            f"the pull is renewed only once every {1e3 * step:.6g} ms. More `substeps` than a line advised can shake a "
+            "motor on a gear or belt without `damping_ratio` until steps are lost that a real one keeps."
+        )
+        lines.append(Approximation(detail, Plain(text, "Motor", ((instance.name, ""),))))
+    return tuple(lines)
 
 
 @dataclass(frozen=True)

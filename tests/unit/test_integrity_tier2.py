@@ -456,8 +456,8 @@ def test_the_approximation_line_states_the_weld_compliance_and_its_static_deflec
     (designed,) = break_lines(broken, listed, table, 50.0, native)
     assert_plain(designed)
     assert designed.plain.printed() == (
-        "Fastening 'block_bolts': so that it can break, a very stiff spring holds it in place of a rigid joint: under "
-        f"50 N it gives by {1e3 * 50.0 / stiffness:.2g} mm, and it lets go above 100 N. Nothing to do."
+        "Fastening 'block_bolts': so that the joint can break, a very stiff spring stands in for a rigid one: under "
+        f"50 N that gives by {1e3 * 50.0 / stiffness:.2g} mm, and above 100 N the joint lets go. Nothing to do."
     )
     assert f"under the design load 50 N: {50.0 / stiffness:.3g} m" in designed
     bare = json.loads(prepare_model(broken, None, 1e-3, welds).model_json)

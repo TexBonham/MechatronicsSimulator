@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
@@ -301,7 +301,8 @@ class Scheme:
 
 # ===== Plain texts ======================================================
 # A line's plain text (SCO-013) stands beside its detail; what several lines share is here.
-COMPARE = "compare a run with `physics: {substeps: {substeps}}`"
+RUN_AGAIN = "run again with `physics: {substeps: {substeps}}`"
+TAKES_MORE = "that takes about {substeps} `substeps`"
 # The share of each full swing that a step advised in a plain text leaves, the share below which nothing is left to
 # see, and the most `substeps` a plain text advises: the time a run takes grows with them.
 KEPT_GOAL = 0.9
@@ -326,66 +327,108 @@ def length_text(length: float) -> str:
 
 
 def share_text(share: float) -> str:
-    """A share of one in percent, two digits below ten."""
+    """A share of one in percent, two digits below ten; what is less than the whole is never printed as the whole."""
     percent = 100.0 * share
     if percent < 0.1:
         return "under 0.1 %"
     if percent < 9.95:
         return f"{percent:.2g} %"
+    if 99.5 <= percent < 100.0:
+        if percent > 99.99:
+            return "over 99.99 %"
+        return f"{math.floor(100.0 * percent) / 100.0:g} %"
     return f"{percent:.0f} %"
 
 
-def substeps_for(x: float, scheme: Scheme, substeps: int) -> int | None:
+def substeps_for(x: float, scheme: Scheme, substeps: int) -> int:
     """The fewest engine steps per physics step at which a mode of x = omega h at `substeps` keeps `KEPT_GOAL` of each
-    swing and its detail is not flagged unresolved, x going as the step: `substeps` itself where it does so already,
-    None where only more than `LARGEST_ADVISED` would."""
-    for count in range(substeps, max(substeps, LARGEST_ADVISED) + 1):
+    swing and its detail is not flagged unresolved, x going as the step: `substeps` itself where it does so already."""
+
+    def follows(count: int) -> bool:
         finer = x * substeps / count
-        if scheme.resolved(finer) and scheme.kept(finer)[0] >= KEPT_GOAL:
-            return count
-    return None
+        return scheme.resolved(finer) and scheme.kept(finer)[0] >= KEPT_GOAL
+
+    if follows(substeps):
+        return substeps
+    low, high = substeps, 2 * substeps
+    while not follows(high):
+        low, high = high, 2 * high
+    while high - low > 1:
+        middle = (low + high) // 2
+        if follows(middle):
+            high = middle
+        else:
+            low = middle
+    return high
 
 
-def mode_plain(kind: str, name: str, x: float, scheme: Scheme, substeps: int, swings: bool = False) -> Plain:
+def advice(needed: int) -> tuple[str, int]:
+    """What a line whose reason goes at `needed` substeps says to do, and the count it names: up to `LARGEST_ADVISED`
+    that run, above it only about what it would take."""
+    if needed <= LARGEST_ADVISED:
+        return RUN_AGAIN, needed
+    digits = len(str(needed)) - 2
+    return TAKES_MORE, -(-needed // 10**digits) * 10**digits
+
+
+def mode_plain(
+    kind: str, name: str, x: float, scheme: Scheme, substeps: int, motion: str = "ringing", damped: bool = True
+) -> Plain:
     """The plain text of an oscillatory mode's line: what the step leaves of each full swing, and from which `substeps`
-    on it leaves nearly all. `swings` for a load that swings on a rope, whose rope brakes nothing (ADR 0016)."""
+    on it leaves nearly all. `motion` is "ringing", of a part on its own stiffness, "drive", of a joint against what
+    drives or holds it, or "swing", of a load on a rope, whose rope brakes nothing (ADR 0016); `damped` whether the
+    part has damping of its own, without which the step alone ends the motion, however fine."""
     kept, pace = scheme.kept(x)
     needed = substeps_for(x, scheme, substeps)
+    again, count = advice(needed)
     subject = ((name, share_text(kept)),)
     if needed == substeps:
-        text = "the time step is fine enough for its ringing: a full swing keeps the share in brackets. Nothing to do."
-        if swings:
-            text = (
-                "nothing in the rope brakes a load's swing, and the time step leaves the share in brackets of each "
-                "full one. Nothing to do unless the case asks how long it swings."
-            )
-        return Plain(text, kind, subject)
-    if needed is None and kept < GONE:
-        return Plain(
-            "any ringing is too quick for this time step and dies at once. Nothing to do unless vibration matters; "
-            f"to see it takes more than {LARGEST_ADVISED} `substeps`, and a run many times as long.",
-            kind,
-            ((name, ""),),
-        )
-    if needed is not None and kept >= KEPT_GOAL:
-        text = f"ringing is slower than the real one, at the share of its pace in brackets. If that matters, {COMPARE}."
-        return Plain(text, kind, ((name, share_text(pace)),), needed)
-    motion = "ringing"
-    if swings:
-        motion = "a load's swing"
-    if needed is None:
+        return Plain(_followed(motion, damped), kind, subject)
+    left = "dies out too soon: at this time step a full swing keeps the share in brackets."
+    ending = f"{_sentence(again)} and trust what stays."
+    if needed > LARGEST_ADVISED:
+        ending = f"Nothing to do unless vibration matters: {again}."
+    if kept >= KEPT_GOAL:
+        subject = ((name, share_text(pace)),)
+        text = "ringing is slower than the real one, at the share of that pace in brackets."
+    elif kept < GONE and needed > LARGEST_ADVISED:
+        subject = ((name, ""),)
+        text = "any ringing is too quick for this time step and dies at once."
+    elif motion == "drive":
         text = (
-            f"{motion} dies out too soon: the time step leaves the share in brackets of each full swing. To keep "
-            f"nearly all takes more than {LARGEST_ADVISED} `substeps`, and a run many times as long."
+            "ringing against the motor or brake dies out too soon: a full swing keeps the share in brackets, and the "
+            "peak torque reads too low."
         )
-        return Plain(text, kind, subject)
-    return Plain(
-        f"{motion} dies out too soon: the time step leaves the share in brackets of each full swing. If that matters, "
-        f"{COMPARE}.",
-        kind,
-        subject,
-        needed,
+        ending = ending.replace(" and trust what stays", "")
+    elif motion == "swing":
+        text = f"a load's swing {left}"
+    else:
+        text = f"ringing {left}"
+    return Plain(f"{text} {ending}", kind, subject, count)
+
+
+def _followed(motion: str, damped: bool) -> str:
+    if motion == "swing":
+        return (
+            "nothing in the rope brakes a load's swing, and this time step leaves the share in brackets of each full "
+            "one. Nothing to do unless the case asks how long the load swings."
+        )
+    if damped:
+        return (
+            "this time step leaves the share in brackets of each full swing of the ringing, besides what the part's "
+            "own damping takes. Nothing to do."
+        )
+    field = "`damping_ratio`"
+    if motion == "drive":
+        field = "`viscous_damping`"
+    return (
+        "only this time step ends the ringing, by leaving the share in brackets of each full swing: no damping is "
+        f"stated for the part. State that if you know it: {field}."
     )
+
+
+def _sentence(text: str) -> str:
+    return text[0].upper() + text[1:]
 
 
 def _floats(values: Sequence[float]) -> list[float]:
@@ -515,7 +558,7 @@ def _drag_lines(model: PhysicsModel) -> list[Approximation]:
                 "(ENG-053)"
             )
             text = (
-                "air resistance uses one drag number, in brackets, at every speed. Nothing to do if it fits the part."
+                "air resistance uses one drag number, in brackets, at every speed. Nothing to do if that fits the part."
             )
             subject = ((body.name, f"{float(body.drag.coefficient):.3g}"),)
             lines.append(Approximation(detail, Plain(text, "Body", subject, always=True)))
@@ -619,18 +662,18 @@ def contact_activation_lines(model: PhysicsModel, values: tuple[Any, ...], subst
         "m_eff the engine's 1 / lambda_max(J W J^T) at the shape frame's origin in the start pose, loop "
         "constraints and transmissions held rigid, the lowest over the body's shapes): " + ", ".join(light)
     )
-    text = (
-        f"striking something, so light a part can come away with more energy than it brought, by up to the share in "
-        f"brackets. If one does strike, {COMPARE}."
-    )
     # The share goes as the step squared.
-    needed = math.ceil(substeps * math.sqrt(largest / CONTACT_ACTIVATION_LIMIT))
-    return [Approximation(detail, Plain(text, "Light body", tuple(subjects), needed))]
+    again, count = advice(math.ceil(substeps * math.sqrt(largest / CONTACT_ACTIVATION_LIMIT)))
+    text = (
+        "striking something, so light a part can come away with too much energy: about the share in brackets, more if "
+        f"hit off centre. If one does, {again}."
+    )
+    return [Approximation(detail, Plain(text, "Light body", tuple(subjects), count))]
 
 
 JOINED_PARTS = Plain(
-    "Two parts joined by a joint or a closure never touch: one can pass right through the other. Nothing to do if the "
-    "joint's `limits` keep them apart.",
+    "Two parts joined by a joint never touch: one can pass right through the other. Nothing to do if the joint's "
+    "`limits` keep them apart.",
     always=True,
 )
 
@@ -682,8 +725,8 @@ def _contact(
                 "contact: box-box and hull-hull pairs carry one witness point (ruling 23; a box on a box tips; shapes "
                 "on a plane use one contact per corner or vertex)",
                 Plain(
-                    "Two boxes touch in a single point, so a box set down on another box tips over; on the `floor` it "
-                    "stands on its corners. Nothing to do unless a box must stand on a box.",
+                    "Two boxes touch in a single point, so a box set down on another box tips over. Nothing to do "
+                    "unless a box must stand on a box.",
                     always=True,
                 ),
             )
@@ -749,6 +792,10 @@ def _contact(
 
 
 FLEXIBLE = "Flexible body"
+BENT_UNDER_LOAD = (
+    "in brackets how far the body bent at most under what rides on it; that load's recorded position leaves the bend "
+    "out. If that matters, add it by hand."
+)
 
 
 def member_title(member: LumpedMember) -> str:
@@ -810,7 +857,7 @@ def _member(
         Approximation(
             f"lumped member '{member.name}': {member.segments} segments, {ends}; first mode "
             f"{omega / (2 * math.pi):.6g} Hz {scheme.integrates()}: {scheme.mode(x)} ({scheme.source()})",
-            mode_plain(FLEXIBLE, title, x, scheme, substeps),
+            mode_plain(FLEXIBLE, title, x, scheme, substeps, damped=float(member.node_damping) > 0.0),
         )
     )
     report.append(
@@ -841,11 +888,8 @@ def _member(
             "against its stability boundary (refused above it, ruling 67); the run's largest deflection and the lag's "
             "ratio and per-step factor are recorded after the run"
         )
-        text = (
-            "what rides on a flexible body bends it, but does not move with the bend. Nothing to do: a line above says "
-            "how far it bent, and so how wrong the load's position is."
-        )
-        report.append(Approximation(detail, Plain(text, FLEXIBLE, ((title, ""),), always=True)))
+        # The run's last line on the member says the same with the number: one printed line (`report_lines`).
+        report.append(Approximation(detail, Plain(BENT_UNDER_LOAD, FLEXIBLE, ((title, ""),))))
     entry: dict[str, Any] = {
         "parent": index.get(member.parent, -1),
         "position": _floats(member.position),
@@ -881,7 +925,7 @@ def _rope(
         Approximation(
             f"rope '{rope.name}': lumped chain of {rope.segments} segments (ADR 0016); swing mode omega = sqrt(g / L), "
             f"{scheme.mode(swing)} ({scheme.source()}); the neutral rope carries no attachment damping or friction: 0",
-            mode_plain("Rope", rope.name, swing, scheme, substeps, swings=True),
+            mode_plain("Rope", rope.name, swing, scheme, substeps, "swing"),
         )
     )
     if scheme.tier:
@@ -893,25 +937,25 @@ def _rope(
             "rope (invariant 7)"
         )
         text = (
-            "`integrator: generalized_alpha` follows it only while it hangs taut: if a piece goes slack the run ends "
-            "and says so. For a rope that must go slack leave `integrator` out of the case."
+            "`integrator: generalized_alpha` follows a rope only while taut: if a piece goes slack the run ends and "
+            "says so. For a rope that must go slack leave `integrator` out of the case."
         )
         report.append(Approximation(detail, Plain(text, "Rope", ((rope.name, ""),))))
     if rope.to_body != WORLD and not scheme.tier:
         load = next(body.mass for body in model.bodies if body.name == rope.to_body)
         snatch = math.sqrt(float(rope.axial_stiffness) / (length * float(load))) * h
         if snatch > SNATCH_LIMIT:
-            text = (
-                "if it falls slack and snaps taut, the first jerk reads about 15 % too low and later ones may be "
-                f"further off. If it does, {COMPARE}."
-            )
             # The product goes as the step.
-            needed = math.ceil(substeps * snatch / SNATCH_LIMIT)
+            again, count = advice(math.ceil(substeps * snatch / SNATCH_LIMIT))
+            text = (
+                "snapping taut after slack, a rope reads the first jerk too low, by 15 % or more; jerks shown while "
+                f"slack may not be real at any step. If that happens, {again}."
+            )
             report.append(
                 Approximation(
                     f"rope '{rope.name}': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}: the first snatch peak "
                     "reads about 15 percent low (ruling 22)",
-                    Plain(text, "Rope", ((rope.name, ""),), needed),
+                    Plain(text, "Rope", ((rope.name, ""),), count),
                 )
             )
     breaking: float | None = None
@@ -1019,15 +1063,11 @@ def carried_member_lines(model: PhysicsModel, values: Sequence[tuple[float, ...]
                 f"lag ratio r {ratio:.6g} against its boundary (1 + x^2) / 2 = {boundary:.6g} at omega h "
                 f"{omega_h:.6g}, largest per-step factor {factor:.9g}"
             )
-        text = (
-            "in brackets how far it bent at most where its load rides on it; the load's own position leaves that out. "
-            "If it is too much to leave out, reckon it in by hand."
-        )
         lines.append(
             Approximation(
                 f"lumped member '{member.name}': largest deflection at a carried joint over the run {deflection:.6g} "
                 f"m, the position error load-path coupling ignores; {lag} (ENG-052, PHY-035)",
-                Plain(text, FLEXIBLE, ((member_title(member), length_text(deflection)),)),
+                Plain(BENT_UNDER_LOAD, FLEXIBLE, ((member_title(member), length_text(deflection)),)),
             )
         )
     return tuple(lines)
@@ -1047,18 +1087,17 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
         work, force, quasi_static, ratio = value[4], value[5], value[6], value[7]
         unresolved, since = bool(value[8]), value[9]
         position, floor, window, sample = value[10], value[11], value[12], value[13]
-        subject = ((member_title(member), f"{ratio:.2g}"),)
+        subject = ((member_title(member), ""),)
         plain = Plain(
-            "a load that shakes it at its own frequency would make its bending wrong; no sign of that in this run, "
-            f"where the measure in brackets stays below {CARRIED_RATIO_LIMIT:.3g}. Nothing to do.",
+            "a load that shakes a flexible body at the body's own frequency makes the bending wrong; this run shows no "
+            "sign of that. Nothing to do.",
             FLEXIBLE,
             subject,
         )
         if unresolved:
             plain = Plain(
-                f"from {since:.4g} s on its load shakes it near its own frequency: how far it bends and how strong it "
-                f"is are not valid after that, and nothing judges them (measure in brackets, at most "
-                f"{CARRIED_RATIO_LIMIT:.3g}).",
+                f"from {since:.4g} s on the load shakes the body near the body's own frequency: how far the body bends "
+                "and how much strength is left are not valid after that, and nothing judges them.",
                 FLEXIBLE,
                 subject,
             )
@@ -1105,11 +1144,15 @@ def steps_before(start: float, rate: Fraction, substeps: int) -> int:
 
 
 def driven_mode_lines(
-    model: PhysicsModel, decays: Sequence[tuple[int, float]], scheme: Scheme | None = None, substeps: int = 1
+    model: PhysicsModel,
+    decays: Sequence[tuple[int, float]],
+    scheme: Scheme | None = None,
+    substeps: int = 1,
+    undamped: Collection[str] = (),
 ) -> tuple[Approximation, ...]:
     """One line per driven joint from the largest scheme decay pi x the engine published over the run (rulings 44,
     45): the drive stiffness is the controller's, so the driven mode is known only at run time; on the tier x = decay
-    / pi takes the tier's amplification (PHY-039)."""
+    / pi takes the tier's amplification (PHY-039). `undamped` names the joints of motors that state no damping."""
     if scheme is None:
         scheme = Scheme()
     lines: list[Approximation] = []
@@ -1126,10 +1169,16 @@ def driven_mode_lines(
             Approximation(
                 f"driven joint '{name}': drive mode at run time, largest over the run "
                 f"{own.mode(x)} ({_scheme_label(own)}, {_driven_source(own)})",
-                mode_plain("Driven joint", name, x, own, substeps),
+                mode_plain(_drive_kind(model, name), name, x, own, substeps, "drive", name not in undamped),
             )
         )
     return tuple(lines)
+
+
+def _drive_kind(model: PhysicsModel, joint: str) -> str:
+    if any(transmission.shaft_joint == joint for transmission in model.transmissions):
+        return "Motor shaft"
+    return "Driven joint"
 
 
 def _joints_with_backlash(model: PhysicsModel) -> frozenset[str]:
@@ -1169,7 +1218,7 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     "(ENG-015)"
                 )
                 text = (
-                    f"its play and that of '{transmission.name}' work as one gap of {_play_text(band + play, unit)}. "
+                    f"this play and that of '{transmission.name}' work as one gap of {_play_text(band + play, unit)}. "
                     "Nothing to do."
                 )
                 lines.append(Approximation(detail, Plain(text, "Joint", subject)))
@@ -1179,13 +1228,13 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     flanks = "each flank a unilateral row of the second-order tier, first order in contact"
                 where = ""
                 text = (
-                    "in its play, in brackets, nothing pushes the part; leaving a side fast, it runs ahead of the real "
-                    "one. Nothing to do unless its moves are as small as the play."
+                    "inside the play, in brackets, nothing pushes the part; leaving a side fast, the part runs ahead "
+                    "of the real one. Nothing to do unless the moves are as small as the play."
                 )
                 if joint.name in shafts:
                     text = (
-                        "its play, in brackets, lies between the motor and its own shaft, not between the shaft and "
-                        "the load. For play in the gear or belt, give it to that or to the joint it drives."
+                        "this play, in brackets, lies between the motor and the motor's own shaft, not between shaft "
+                        "and load. Give play in a gear or belt to that part or to the joint that moves."
                     )
                     where = (
                         "; a transmission's reaction acts on the shaft body itself, so a play between the shaft and "
@@ -1207,8 +1256,8 @@ def _backlash_lines(model: PhysicsModel, drivable: set[str], scheme: Scheme) -> 
                     "and limits act on the body directly (ENG-015)"
                 )
                 text = (
-                    "its play, in brackets, changes nothing, for no motor, gear or belt moves this joint. Take it out, "
-                    "or give it to the joint that one does move."
+                    "this play, in brackets, changes nothing, for no motor, gear or belt moves the joint. Take the "
+                    "play out, or give one to the joint that is moved."
                 )
                 lines.append(Approximation(detail, Plain(text, "Joint", subject)))
     return lines
@@ -1244,17 +1293,17 @@ def tier_lines(
         loss = tier_bias_loss(x, float(rho_inf))
         if loss > BIAS_LOSS_LIMIT:
             # The loss goes as the step cubed.
-            needed = math.ceil(substeps * (loss / BIAS_LOSS_LIMIT) ** (1.0 / 3.0))
+            again, count = advice(math.ceil(substeps * (loss / BIAS_LOSS_LIMIT) ** (1.0 / 3.0)))
             motion = "The machine swings so fast under its own weight that this time step takes"
             if part != "gravity mode at the start pose":
                 motion = "A joint turns so fast that this time step takes"
-            text = f"{motion} {share_text(loss)} off a swing of that pace. If that matters, {COMPARE}."
+            text = f"{motion} {share_text(loss)} off a swing of that pace. If that matters, {again}."
             detail = (
                 f"bias without a Jacobian on the second-order tier ({part}): omega_b = {float(omega):.6g} rad/s, "
                 f"x_b = {x:.3g}, loss per period pi [(1 - alpha_f) beta + ((1 - rho_inf) / (1 + rho_inf))^3] x_b^3 = "
                 f"{loss:.3g}, above {BIAS_LOSS_LIMIT:g} (ADR 0017, PHY-039)"
             )
-            lines.append(Approximation(detail, Plain(text, substeps=needed)))
+            lines.append(Approximation(detail, Plain(text, substeps=count)))
     if int(class_changes) > 0:
         share = int(class_changes) / max(int(steps), 1)
         text = (
@@ -1295,7 +1344,7 @@ def static_start_lines(
 
 
 def efficiency_damping_lines(
-    model: PhysicsModel, values: Sequence[tuple[int, float, float]], substeps: int = 1
+    model: PhysicsModel, values: Sequence[tuple[int, float, float]]
 ) -> tuple[Approximation, ...]:
     """One line per transmission in `NativeAdapter.efficiency_damping_record()` whose summed loss-energy bound B
     exceeds `EFFICIENCY_LOSS_ERROR_LIMIT` times the loss energy E applied, both from the case's evaluation start (E9,
@@ -1312,15 +1361,10 @@ def efficiency_damping_lines(
             share = f"{float(error) / float(energy):.4g} of it"
             shown = share_text(float(error) / float(energy))
         text = (
-            "the energy lost to its friction may be wrong by up to the share in brackets, for its load changes within "
-            f"a time step. If that matters, {COMPARE}."
+            "what the `efficiency` takes may be wrong by the share in brackets or more at this time step. If the "
+            "motor's torque matters, raise `substeps` until this line is gone."
         )
-        plain = Plain(
-            text,
-            transmission_kind(model.transmissions[int(index)]),
-            ((name, shown),),
-            COMPARISON_FACTOR * substeps,
-        )
+        plain = Plain(text, transmission_kind(model.transmissions[int(index)]), ((name, shown),))
         detail = (
             f"transmission '{name}': efficiency loss taken at each step's start coupling force: loss energy "
             f"{float(energy):.6g} J from the evaluation start, wrong by at most {float(error):.6g} J ({share}; "
@@ -1386,17 +1430,19 @@ def _transmission(
         f"efficiency {float(transmission.efficiency):.6g} both directions; mode on {mode} "
         f"({_scheme_label(scheme)}, {scheme.source()})"
     )
-    report.append(Approximation(detail, mode_plain(kind, transmission.name, omega * h, scheme, substeps)))
+    report.append(
+        Approximation(detail, mode_plain(kind, transmission.name, omega * h, scheme, substeps, damped=damping > 0.0))
+    )
     creep = _creep_line(transmission, model, driven)
     if creep is not None:
         text = (
-            "friction does not grip while the motor holds a load: the load settles slowly onto its place, where a real "
-            "one may stick just short of it. Nothing to do."
+            "the `efficiency` acts only in motion: a load that is held creeps onto the exact place, where a real one "
+            "may stick just short of that. Nothing to do."
         )
         if self_locking:
             text = (
-                "it holds its load by itself, and where that comes to rest depends on how it got there, by no more "
-                "than the motor gives under the load. Nothing to do."
+                "a screw that holds a load by itself comes to rest where the way there leaves it, off by no more than "
+                "the motor gives under the load. Nothing to do."
             )
         report.append(Approximation(creep, Plain(text, kind, ((transmission.name, ""),), always=True)))
     return {
@@ -1522,8 +1568,8 @@ def _closure_line(constraint: Any, model: PhysicsModel) -> Approximation:
     if not isinstance(constraint, HingeConstraint):
         held = "no axis row"
     text = (
-        "its load is recorded, but no check of strength looks at it, and those of tip-over and clearance also try "
-        "poses the loop cannot reach. Check this joint by hand."
+        "the load is recorded, but no check of strength reads it; the checks that the machine stands and that parts "
+        "keep clear also try poses the loop forbids. Check the joint by hand."
     )
     detail = (
         f"closure '{constraint.name}' ({constraint.type}) between '{constraint.body_a}' and '{constraint.body_b}': "
@@ -1536,7 +1582,7 @@ def _closure_line(constraint: Any, model: PhysicsModel) -> Approximation:
         "own range, poses the loop cannot reach included (INT-016, INT-018); driven-mass and damping-ratio figures and "
         "a brake's inverse inertia count the tree only, not the bodies coupled through the loop (BLD-004)"
     )
-    return Approximation(detail, Plain(text, "Closure", ((constraint.name, ""),)))
+    return Approximation(detail, Plain(text, "Loop joint", ((constraint.name, ""),)))
 
 
 # ===== Model ============================================================
@@ -1584,13 +1630,17 @@ def translate(
             f"native adapter: own engine, second-order tier (generalized-alpha, rho_inf {rho_inf:g}, ADR 0017) on the "
             f"smooth forces and bilateral rows, backward Euler on the unilateral elements, at {h:.6g} s"
         )
-    text = (
-        f"Time goes in steps of {1e3 * h:.6g} ms, and what is quicker than a few of them comes out smoothed. To see "
-        f"whether a number depends on it, {COMPARE}."
-    )
-    report: list[Approximation] = [
-        Approximation(detail, Plain(text, substeps=COMPARISON_FACTOR * substeps, always=True))
-    ]
+    comparison = COMPARISON_FACTOR * substeps
+    text = f"Time goes in steps of {1e3 * h:.3g} ms, and what is quicker than a few of them comes out smoothed."
+    if comparison <= LARGEST_ADVISED:
+        text += (
+            " To see whether a number depends on it, raise `substeps` as a line above says, or to {substeps} if none "
+            "does."
+        )
+    else:
+        text += " Nothing to do unless a line above says so."
+        comparison = 0
+    report: list[Approximation] = [Approximation(detail, Plain(text, substeps=comparison, always=True))]
     index = {body.name: position for position, body in enumerate(model.bodies)}
     joints = {body.joint.name: position for position, body in enumerate(model.bodies) if body.joint is not None}
     bodies = [_body(body, index.get(body.parent, -1)) for body in model.bodies]
@@ -1631,8 +1681,8 @@ def translate(
                         f"{SLIP_VELOCITY / float(dof.friction):.3g} L, never faster than v_s",
                         Plain(
                             "friction does not hold perfectly still: a push too weak to overcome it still makes the "
-                            f"joint creep, by at most {creep} each second. Nothing to do unless it must hold for "
-                            "minutes.",
+                            f"joint creep, by at most {creep} each second. Nothing to do unless the joint must "
+                            "hold for minutes.",
                             "Joint",
                             ((joint.name, ""),),
                         ),
@@ -1644,8 +1694,8 @@ def translate(
                     f"joint '{joint.name}': limits as the engine's one-sided velocity rows (ENG-013, ruling 43): the "
                     "crossing step lands on the bound, zero restitution, no penetration",
                     Plain(
-                        "driven to the end of its travel, a joint stops dead, with no bounce and no give. Nothing to "
-                        "do as long as the machine stays off its ends.",
+                        "driven to the end of travel, a joint stops dead, with no bounce and no give. Nothing to do "
+                        "as long as the machine stays off those ends.",
                         "Joint",
                         ((joint.name, ""),),
                         always=True,
@@ -1656,9 +1706,9 @@ def translate(
     free_play = _joints_with_backlash(model)
     for name in dict.fromkeys(drivable):
         plain = Plain(
-            "a motor or brake holds a joint as a spring with a damper would. Nothing to do: for one that was switched "
-            "on, a line above says how it rings.",
-            "Driven joint",
+            "a motor or brake holds a joint as a spring with a damper would. Nothing to do: where one rang in this "
+            "run, a line above says how.",
+            _drive_kind(model, name),
             ((name, ""),),
             always=True,
         )
@@ -1709,8 +1759,8 @@ def translate(
                 f"payload '{payload}': weld as an implicit 6-DOF spring-damper critically damped at "
                 f"{WELD_FREQUENCY:.0f} Hz (ruling 23), static sag g / w^2 = {sag:.3g} m",
                 Plain(
-                    "a very stiff spring holds it to the machine, and it hangs lower by the length in brackets. "
-                    "Nothing to do.",
+                    "a very stiff spring holds the payload to the machine, lower by the length in brackets than a "
+                    "bolt would. Nothing to do.",
                     "Payload",
                     ((payload, length_text(sag)),),
                     always=True,
