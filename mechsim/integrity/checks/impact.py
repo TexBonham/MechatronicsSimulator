@@ -1,13 +1,16 @@
-"""Impact (INT-011): impact events are load steps in the recording, a rise of a member's largest end force or a
-mount's reaction by more than `step_threshold` between consecutive samples; a new event starts only after the
-previous one's window. Over each event's window the peak stress along the member (the strength check's
-`member_normal_stress`: ends, node springs, the moment under a carried load; ruling 72) times
-`impact_factor` is judged against the ultimate strength."""
+"""Impact (INT-011): impact events are rises in the recording of a member's largest end force or a mount's reaction by
+more than `step_threshold` within `rise_time`: a sample above the least one of that time before it. Without a
+`rise_time` the rise is counted between consecutive samples, so what is an event then depends on the step. A new event
+starts only after the previous one's window, with a rise after it. Over each event's window, from the sample that first
+passes the threshold on, the peak stress along the member (the strength check's `member_normal_stress`: ends, node
+springs, the moment under a carried load; ruling 72) times `impact_factor` is judged against the ultimate strength."""
 
 from __future__ import annotations
 
+from collections import deque
+
 import numpy as np
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from mechsim.integrity.beam import member_normal_stress, mount_stress, peak
 from mechsim.integrity.plugin import (
@@ -25,6 +28,9 @@ from mechsim.integrity.plugin import (
 from mechsim.schema_base import StrictModel
 
 FLAG = "impact_margin_below_minimum"
+# Recorded times are rounded multiples of the step, so a sample exactly `rise_time` back, or exactly `window` after an
+# event, reads a few 1e-16 s to either side of it; both count. Far below any step, far above the rounding.
+TIME_SLACK = 1e-6
 
 
 def judged(inputs: RunInputs, margin: Spread) -> tuple[str, ...]:
@@ -35,19 +41,58 @@ def judged(inputs: RunInputs, margin: Spread) -> tuple[str, ...]:
 
 class ImpactParameters(StrictModel):
     impact_factor: float = Field(ge=1.0, description="Multiplier on the event's peak stress.")
-    step_threshold: ForceQuantity = Field(description="Rise between consecutive samples that marks an impact event.")
+    step_threshold: ForceQuantity = Field(
+        description="Rise within `rise_time`, or between consecutive samples without one, that marks an impact event."
+    )
     window: TimeQuantity = Field(description="Time after the event's first sample over which its peak is taken.")
+    rise_time: TimeQuantity | None = Field(
+        default=None,
+        description="Time a rise is counted over: a sample is an event when its load is more than `step_threshold` "
+        "above the least load of this time before it, so that the events do not depend on the step. Absent: between "
+        "consecutive samples.",
+    )
+
+    @model_validator(mode="after")
+    def _positive_rise_time(self) -> ImpactParameters:
+        if self.rise_time is not None and self.rise_time <= 0.0:
+            raise ValueError(f"rise_time must be above 0 s, got {self.rise_time:g} s")
+        return self
 
 
-def events(load: FloatArray, times: FloatArray, threshold: float, window: float) -> list[int]:
-    """Row indices where `load` rises by more than `threshold` from the previous sample, one per window."""
+def window_end(start: float, window: float) -> float:
+    """The latest time that is still in the window of an event at `start`."""
+    return start + window * (1.0 + TIME_SLACK)
+
+
+def events(
+    load: FloatArray, times: FloatArray, threshold: float, window: float, rise_time: float | None = None
+) -> list[int]:
+    """Row indices where `load` is more than `threshold` above its least value within `rise_time` before, or above the
+    previous sample without one; one per window.
+
+    A rise inside a window is that event's, whose peak has it: after the window the least value is taken from the
+    window's last sample on. What a rise across the window's end adds after it, if that is within the threshold, is
+    then no event, as no rise within the threshold is. The previous sample always counts, so that a `rise_time` below
+    the step is the rule without one and not a check that sees nothing."""
+    reach = 0.0
+    if rise_time is not None:
+        reach = rise_time * (1.0 + TIME_SLACK)
     found: list[int] = []
+    # The rows within the reach that can still be the least one, their loads rising: the first is the least.
+    rows: deque[int] = deque()
     for index in range(1, load.shape[0]):
-        if load[index] - load[index - 1] <= threshold:
+        if len(found) > 0 and times[index] <= window_end(times[found[-1]], window):
+            rows.clear()
             continue
-        if found and times[index] <= times[found[-1]] + window:
+        while len(rows) > 0 and load[rows[-1]] >= load[index - 1]:
+            rows.pop()
+        rows.append(index - 1)
+        while len(rows) > 1 and times[index] - times[rows[0]] > reach:
+            rows.popleft()
+        if load[index] - load[rows[0]] <= threshold:
             continue
         found.append(index)
+        rows.clear()
     return found
 
 
@@ -66,8 +111,8 @@ class Impact(IntegrityCheck):
     ) -> list[CheckRow]:
         rows: list[CheckRow] = []
         times = inputs.times
-        for index in events(load, times, parameters.step_threshold, parameters.window):
-            inside = (times >= times[index]) & (times <= times[index] + parameters.window)
+        for index in events(load, times, parameters.step_threshold, parameters.window, parameters.rise_time):
+            inside = (times >= times[index]) & (times <= window_end(times[index], parameters.window))
             value, time = peak(stress[inside] * parameters.impact_factor, times[inside])
             margin = ultimate.over(value)
             detail = (("event_time", float(times[index])), ("impact_factor", parameters.impact_factor))

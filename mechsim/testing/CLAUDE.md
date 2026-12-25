@@ -49,7 +49,7 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | `faults` | `kind` discriminated: sensor_stuck/noisy/dropped/forced, slip, motor_stall, power_loss (`rail`), controller_freeze, estop_press, bus_nack (`target` a bus device), bus_stuck (`target` a bus), bus_corrupt (bus device, `fraction` in (0, 1]; SIG-041): window `end` xor `duration`; payload_change instantaneous |
 | `end` | one of at/message/controller_state, required `max_duration` |
 | `criteria` | `check` discriminated: value (statistics final, minimum, maximum, peak_absolute, period, and SCO-027 mean (needs a window start), amplitude, period_about_mean, frequency_about_mean (`1 / [time]`)), interval, event, no_motion, hold_band (joints within band of their first sample, SCO-026), no_overlap (`actuator`, `start_event`, `end_event` both `event:` refs and different, `closed` default false), settle_time; below/at_most/above/at_least/within; quantity refs `signal:`, `pose:`, `joint:`, `rail:<name>` (1 on, 0 off; `.voltage`; ruling 27, scored from the rails group), `state:`, `fault:<name>` (1 while the controller reports that fault, ruling 30), `count:` (message, state, fault); event refs `message:`, `state:`, `fault:` (each change to that fault), `event:` (needs firmware); `limit_text()` feeds baselines |
-| others | sweeps, variations (count, parameters: `${name}`, `<section>.<item>.<field>` or `instance:<name>.<field>`, normal or uniform, spread; run by the runner, TST-026), `baseline` path relative to the case; quantity refs also `safety_factor:<member>`, `deflection:<member>` (a body with `flexible`) |
+| others | sweeps, variations (count, parameters: `${name}`, `<section>.<item>.<field>` or `instance:<name>.<field>`, normal or uniform, spread; run by the runner, TST-026), `baseline` path relative to the case; quantity refs also `safety_factor:<member>`, `deflection:<member>` (a body with `flexible`), `rated_load:<tool>` (kg, an end effector; `cross_check` reads `integrity.yaml` beside the design and refuses it when `rating` is not listed; no series statistic, no settle_time, no window; the integrity package, which reads this module, is imported inside `_unrated`) |
 
 ## Criteria on recorded events (SCO-021, SCO-025)
 
@@ -92,14 +92,14 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Runs | runner.py | 761 |
 | Variations | runner.py | 1165 |
 | Suites | runner.py | 1373 |
-| Quantities of any dimension | schema.py | 125 |
-| Header | schema.py | 211 |
-| Initial state | schema.py | 390 |
-| Commands and faults | schema.py | 471 |
-| End condition | schema.py | 642 |
-| Pass criteria | schema.py | 674 |
-| Sweeps and variations | schema.py | 959 |
-| Test case | schema.py | 1006 |
-| Cross-check against the design | schema.py | 1076 |
-| Suite file | schema.py | 1422 |
-| Files and schema | schema.py | 1498 |
+| Quantities of any dimension | schema.py | 130 |
+| Header | schema.py | 221 |
+| Initial state | schema.py | 400 |
+| Commands and faults | schema.py | 481 |
+| End condition | schema.py | 652 |
+| Pass criteria | schema.py | 684 |
+| Sweeps and variations | schema.py | 979 |
+| Test case | schema.py | 1026 |
+| Cross-check against the design | schema.py | 1096 |
+| Suite file | schema.py | 1475 |
+| Files and schema | schema.py | 1551 |

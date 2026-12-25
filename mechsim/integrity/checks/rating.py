@@ -34,6 +34,8 @@ from mechsim.integrity.plugin import (
 from mechsim.schema_base import StrictModel
 
 FLAG = "load_above_capacity"
+# What a line of the check about the whole run starts with; one about a tool names it (`_lead`).
+RUN_LEAD = "rated load (INT-039): "
 STANDARD_GRAVITY = 9.80665
 # A payload of exactly the capacity, at rest, is within it: its recorded force is m |g| to the round-off of a weld
 # (INT-039's tolerance), so only more than that above the capacity is over it.
@@ -48,18 +50,18 @@ class Rating(IntegrityCheck):
     def evaluate(self, inputs: RunInputs, parameters: StrictModel, tier: int) -> CheckResult:
         self.check_tier(tier)
         if len(inputs.tools) == 0:
-            return CheckResult(self.name, tier, (), notes=("rated load (INT-039): the design has no end effector",))
+            return CheckResult(self.name, tier, (), notes=(f"{RUN_LEAD}the design has no end effector",))
         if len(inputs.payload_carriers) == 0:
-            note = "rated load (INT-039): the run has no payload on any body, so no end effector is judged"
+            note = f"{RUN_LEAD}the run has no payload on any body, so no end effector is judged"
             return CheckResult(self.name, tier, (), notes=(note,))
         rows: list[CheckRow] = []
         notes: list[str] = []
         remarks: list[str] = []
         for tool in inputs.tools:
             if tool.body is None:
-                notes.append(f"rated load of {tool.name!r} (INT-039): not judged, no mount of it is bound to a body")
+                notes.append(f"{_lead(tool.name)}not judged, no mount of it is bound to a body")
             elif tool.capacity is None:
-                notes.append(f"rated load of {tool.name!r} (INT-039): not judged, the design holds its capacity open")
+                notes.append(f"{_lead(tool.name)}not judged, the design holds its capacity open")
             elif tool.payload is not None and not np.any(tool.payload.counted):
                 notes.append(self._unjudged(tool, tool.payload))
             elif tool.payload is not None:
@@ -72,16 +74,14 @@ class Rating(IntegrityCheck):
         bodies = {tool.body for tool in inputs.tools}
         for carrier in inputs.payload_carriers:
             if carrier not in bodies:
-                notes.append(
-                    f"rated load (INT-039): not judged, the payload is on body {carrier!r}, which has no end effector"
-                )
+                notes.append(f"{RUN_LEAD}not judged, the payload is on body {carrier!r}, which has no end effector")
         return CheckResult(self.name, tier, tuple(rows), notes=tuple(notes), remarks=tuple(remarks))
 
     def _unjudged(self, tool: ToolLoad, payload: PayloadLoad) -> str:
         reason = "no sample is left in which it holds the payload"
         if np.any(payload.settling):
             reason = f"{reason} longer than the {_settle(payload)} in which its weld settles"
-        return f"rated load of {tool.name!r} (INT-039): not judged, {reason}"
+        return f"{_lead(tool.name)}not judged, {reason}"
 
     def _row(self, tool: ToolLoad, payload: PayloadLoad, capacity: float, inputs: RunInputs) -> CheckRow:
         if not np.all(np.isfinite(payload.force)):
@@ -117,10 +117,24 @@ class Rating(IntegrityCheck):
         detail = dict(row.detail)
         source, gravity, snatch = _said_of(tool, row)
         return (
-            f"rated load of {tool.name!r} (INT-039): FLAGGED ({self.severity}): at {row.time:.6g} s the payload pulls "
+            f"{_lead(tool.name)}FLAGGED ({self.severity}): at {row.time:.6g} s the payload pulls "
             f"as hard as {row.value:.5g} kg at rest ({detail['peak_force']:.5g} N, load factor "
             f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}"
         )
+
+
+def _lead(tool: str) -> str:
+    return f"rated load of {tool!r} (INT-039): "
+
+
+def unjudged_reason(tool: str, result: CheckResult) -> str:
+    """Why `result` has no row of `tool`, as a criterion that reads it says it (SCO-014): what the check's own notes
+    say of the tool, else of the run."""
+    for lead in (_lead(tool), RUN_LEAD):
+        reasons = [note.removeprefix(lead) for note in result.notes if note.startswith(lead)]
+        if len(reasons) > 0:
+            return "; ".join(reasons)
+    return f"not judged, {tool!r} is no end effector on a body that carries the payload"
 
 
 def _said_of(tool: ToolLoad, row: CheckRow) -> tuple[str, str, str]:
@@ -145,7 +159,7 @@ def _within_line(tool: ToolLoad, row: CheckRow) -> str:
     if factor != 1.0:
         load = f"{load} with the load factor {factor:.6g}"
     return (
-        f"rated load of {tool.name!r} (INT-039): at most {load}, at {row.time:.6g} s, within the capacity of "
+        f"{_lead(tool.name)}at most {load}, at {row.time:.6g} s, within the capacity of "
         f"{limit:.6g} kg ({source}{gravity}){snatch}"
     )
 
