@@ -134,7 +134,7 @@ def test_the_hooks_load_settles_over_the_counts_that_round_off_once_refused(jib:
     for substeps in (14, 28, 50):
         _, said = _at(jib, substeps, case="J2")
         assert "error: " not in said
-        note = _line(said, "note: rated load of 'bucket_hook': FLAGGED (fail): ")
+        note = _line(said, "note: rated load of 'bucket_hook': FLAGGED: ")
         found = re.search(r"pulls as hard as ([\d.]+) kg at rest", note)
         assert found is not None
         loads.append(float(found.group(1)))

@@ -479,7 +479,8 @@ def test_beyond_shaken_no_finer_step_is_advised_for_the_members_own_ringing() ->
 @pytest.mark.req("PHY-035", "SCO-013")
 def test_the_joints_torque_is_the_stress_only_of_a_cantilever_that_joint_turns() -> None:
     """What a line past the limit says to do: of a tube clamped to the body that a revolute joint turns at the tube's
-    own root, and of no other member."""
+    own root and about the axis it bends about, with nothing else on that body, and of no other member. A counterweight
+    behind the joint takes from the joint's moment and not from the tube's."""
     model = _physics(_design(["slide"]))
     (member,) = model.lumped_members
     value = (1e-3, 0.0, 0.0, 0.0, 10.7, 50.0, 1e-3, 13.5, True, 2.125, 0.25, 1e-4, 2e-5, 1.35e-3)
@@ -487,13 +488,24 @@ def test_the_joints_torque_is_the_stress_only_of_a_cantilever_that_joint_turns()
     index = [body.name for body in bodies].index(member.parent)
     joint = bodies[index].joint
     assert joint is not None
-    bodies[index] = bodies[index].model_copy(update={"joint": joint.model_copy(update={"type": "revolute"})})
-    revolute = model.model_copy(update={"bodies": tuple(bodies)})
+
+    def hung(axis: tuple[float, float, float], more: tuple[Any, ...] = ()) -> PhysicsModel:
+        turning = joint.model_copy(update={"type": "revolute", "axis": axis})
+        bodies[index] = bodies[index].model_copy(update={"joint": turning})
+        return model.model_copy(update={"bodies": (*bodies, *more)})
+
+    revolute = hung((0.0, 0.0, 1.0))
+    sideways = hung((0.0, 1.0, 0.0))
+    child = next(body for body in model.bodies if body.name in member.carries)
+    weighted = hung((0.0, 0.0, 1.0), (child.model_copy(update={"name": "counterweight"}),))
     turned = {"root": "clamped", "end": "free", "position": (0.0, 0.0, 0.0)}
     seen: list[str] = []
     for base, changes in (
         (revolute, turned),
+        (hung((0.0, 0.0, -2.0)), turned),
         (model, turned),
+        (sideways, turned),
+        (weighted, turned),
         (revolute, {**turned, "end": "roller"}),
         (revolute, {**turned, "root": "pinned"}),
         (revolute, {**turned, "position": (0.1, 0.0, 0.0)}),
@@ -502,7 +514,7 @@ def test_the_joints_torque_is_the_stress_only_of_a_cantilever_that_joint_turns()
         _, by_hand = translate.carried_validity_lines(changed, [value])
         assert_plain(by_hand)
         seen.append(by_hand.plain.text)
-    assert seen == [translate.STRESS_BY_HAND, *([translate.STRESS_UNKNOWN] * 4)]
+    assert seen == [*([translate.STRESS_BY_HAND] * 2), *([translate.STRESS_UNKNOWN] * 6)]
 
 
 @pytest.mark.req("PHY-035")

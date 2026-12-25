@@ -509,7 +509,10 @@ def test_a_rope_whose_snatch_the_step_does_not_resolve_is_named_on_the_row_and_i
     # and 0.0913 at ten. The run says the first of them in its approximation lines, which the check reads.
     extra = LINE + tooled("hook", "hook_5kg_generic", {"capacity": "1 kg"})
     root = math.sqrt(value(LINE_PART, "axial_stiffness") / (value(LINE_PART, "rest_length") * 2.0))
-    clause = "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
+    clause = (
+        "; the first peak of a snatch of its rope reads about 15 % low at this step between stiff ends and far lower "
+        "where they give, so the pull may be more"
+    )
     for substeps, said in ((1, True), (10, False)):
         assert (root * STEP / substeps > 0.2) == said
         run = Rated(tmp_path / str(substeps), extra, 2.0, substeps=substeps)
@@ -518,7 +521,9 @@ def test_a_rope_whose_snatch_the_step_does_not_resolve_is_named_on_the_row_and_i
         assert line.endswith(clause) == said
         printed = note_text(line)
         assert "15 %" not in printed
-        assert printed.endswith("the first pull after that reads too low: the rope's line says what to do.") == said
+        assert ("the first pull after that reads too low: the rope's line says what to do. " in printed) == said
+        flagged = run.row.flags == (FLAG,)
+        assert ("The case fails for it where a criterion asks for `rated_load:tool`." in printed) == flagged
 
 
 @pytest.mark.req("INT-039")

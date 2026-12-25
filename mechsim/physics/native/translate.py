@@ -541,7 +541,7 @@ def _followed(motion: str, damped: bool) -> str:
     if damped:
         return (
             "this time step leaves the share in brackets of each full swing of the ringing, besides what the part's "
-            "own damping takes. Nothing to do."
+            "own damping takes. Nothing to do for the ringing."
         )
     field = "`damping_ratio`"
     if motion == "drive":
@@ -935,8 +935,8 @@ STRESS_UNKNOWN = (
     "and work the bending out by hand from the pull of the load."
 )
 RINGS_ALONE = (
-    "a blow made the body ring alone, where a real one swings with the load: more `substeps` bring bending and stress "
-    "no nearer. How to take the stress by hand is in designs/GUIDE.md."
+    "a blow made the body ring alone, where a real one swings with the load: more `substeps` bring the stress no "
+    "nearer, but maybe to an ERROR. How to get it by hand: designs/GUIDE.md."
 )
 
 
@@ -1106,7 +1106,7 @@ def _rope(
             report.append(
                 Approximation(
                     f"rope '{rope.name}': snatch omega_s h = {snatch:.3g} above {SNATCH_LIMIT}: the first snatch peak "
-                    "reads about 15 percent low (ruling 22)",
+                    "reads about 15 percent low between stiff ends (ruling 22) and far lower where they give",
                     advised(head, ending, most, finest, count, "Rope", ((rope.name, ""),)),
                 )
             )
@@ -1273,12 +1273,24 @@ def carried_validity_lines(model: PhysicsModel, values: Sequence[tuple[float, ..
 
 
 def _turned_at_its_wall(model: PhysicsModel, member: LumpedMember) -> bool:
-    """Whether the member is a cantilever clamped to its body where the joint of that body turns it: the moment of that
-    joint is then the member's at its wall."""
+    """Whether the member is a cantilever clamped to its body where the joint of that body turns it, in the plane it
+    bends in, and nothing else hangs on that body: the moment of that joint is then the member's at its wall, and that
+    of the body's own mass. With a counterweight on the body it would be less."""
     joint = next(body.joint for body in model.bodies if body.name == member.parent)
     if joint is None or joint.type != "revolute" or member.root != "clamped" or member.end != "free":
         return False
-    return all(float(value) == 0.0 for value in member.position)
+    if any(float(value) != 0.0 for value in member.position):
+        return False
+    axis = [float(value) for value in joint.axis]
+    across = _rotate([float(value) for value in member.orientation], (0.0, 0.0, 1.0))
+    along = sum(a * b for a, b in zip(axis, across, strict=True)) / math.hypot(*axis)
+    if abs(along) < 1.0 - 1e-9:
+        return False
+    others = [body.name for body in model.bodies if body.parent == member.parent and body.name not in member.carries]
+    others += [other.name for other in model.lumped_members if other.parent == member.parent and other != member]
+    others += [rope.name for rope in model.ropes if member.parent in (rope.from_body, rope.to_body)]
+    others += [loop.name for loop in model.constraints if member.parent in (loop.body_a, loop.body_b)]
+    return len(others) == 0
 
 
 def _shaken_plain(name: str, ratio: float, unresolved: bool, since: float) -> Plain:
@@ -1615,7 +1627,7 @@ def _static_start_plain(model: PhysicsModel, change: float, coordinate: str, und
         part, unit = moved
         text += f": for that {part} moved most from where the case puts it, by {number_text(change)} {unit}"
         if part.startswith("'"):
-            ending = "An encoder there counts that at once: let your firmware allow for it."
+            ending = "If an encoder reads that, it counts it at once: let your firmware allow for it."
     if len(undriven) > 0:
         listed = ", ".join(f"'{joint}'" for joint in undriven)
         if len(undriven) > 2:

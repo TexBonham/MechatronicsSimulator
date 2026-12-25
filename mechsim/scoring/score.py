@@ -1308,7 +1308,8 @@ def _cell_text(text: str) -> str:
 ALWAYS_SO = "so in every run of a machine with these parts:"
 IN_FULL = (
     "these lines in full, with formulas: the archive's attribute `meta_approximations`, the notes it holds: "
-    "`meta_notes`; those of a sensor or amplifier: `mechsim replay` (designs/GUIDE.md)"
+    "`meta_notes`; those of a sensor or amplifier, and what happened when, a fault or a stall: `mechsim replay` "
+    "(designs/GUIDE.md)"
 )
 
 

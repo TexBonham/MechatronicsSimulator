@@ -984,7 +984,7 @@ TEST_CASE("carried: the lag's radius against 60 digits on stiff modes, the same 
     int falls = 0;
     for (int count = 1; count <= 500; ++count) {
         const double radius = lag_spectral_radius(lag, omega_squared, none, step / static_cast<double>(count));
-        if (!(radius > before && radius < 1.0)) {
+        if (radius <= before || radius >= 1.0) {
             ++falls;
         }
         before = radius;

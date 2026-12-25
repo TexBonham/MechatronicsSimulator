@@ -490,7 +490,7 @@ def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_dampin
         printed.append(line.plain.printed())
     assert "no damping is stated for the part. State that if you know it: `damping_ratio`." in printed[0]
     assert "Nothing to do" not in printed[0]
-    assert "besides what the part's own damping takes. Nothing to do." in printed[1]
+    assert "besides what the part's own damping takes. Nothing to do for the ringing." in printed[1]
     shaft = [body.name for body in model.bodies].index("motor")
     followed = [(shaft, math.pi * 0.01)]
     (damped,) = translate.driven_mode_lines(model, followed)
@@ -499,7 +499,7 @@ def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_dampin
     assert_plain(undamped)
     assert damped == undamped
     assert damped.plain.printed().startswith("Motor shaft 'motor_joint' (97 %): ")
-    assert damped.plain.printed().endswith("Nothing to do.")
+    assert damped.plain.printed().endswith("Nothing to do for the ringing.")
     assert undamped.plain.printed().endswith("State that if you know it: `viscous_damping`.")
     (early,) = translate.driven_mode_lines(model, [(shaft, math.pi * 0.7)])
     assert_plain(early)

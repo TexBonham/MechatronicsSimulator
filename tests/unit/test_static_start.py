@@ -144,8 +144,8 @@ def test_the_report_line_states_the_solve() -> None:
             note.plain.printed().removeprefix("As `static_start` asks, the machine is at rest from the start")
         )
     assert printed == [
-        f": for that '{model.bodies[0].name}' moved most from where the case puts it, by 0.0125 rad. An encoder there "
-        "counts that at once: let your firmware allow for it.",
+        f": for that '{model.bodies[0].name}' moved most from where the case puts it, by 0.0125 rad. If an encoder "
+        "reads that, it counts it at once: let your firmware allow for it.",
         ", which is where the case puts it; no motor or brake held 'lift_shaft', 'x_shaft' yet. Nothing to do.",
         ", which is where the case puts it; no motor or brake held 'a_shaft' and 2 more yet. Nothing to do.",
         ". Nothing to do.",

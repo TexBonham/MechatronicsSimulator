@@ -115,8 +115,9 @@ def test_the_row_holds_the_first_peak_of_the_forces_size_times_the_load_factor()
         "load factor 1.2), above the capacity of 0.5 kg (part a_part, a placeholder value)",
     )
     assert note_text(notes[0]) == (
-        "rated load of 'tool': FLAGGED (fail): at 0.001 s the payload pulls as hard as 0.6 kg at rest (5 N, load "
-        "factor 1.2), above the capacity of 0.5 kg (part a_part, a placeholder value)."
+        "rated load of 'tool': FLAGGED: at 0.001 s the payload pulls as hard as 0.6 kg at rest (5 N, load factor 1.2), "
+        "above the capacity of 0.5 kg (part a_part, a placeholder value). The case fails for it where a criterion asks "
+        "for `rated_load:tool`."
     )
 
 
