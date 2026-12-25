@@ -194,7 +194,7 @@ def test_the_facade_s_suite_reports_are_lf_from_crlf_text(tmp_path: Path, monkey
     monkeypatch.setattr(service, "run_suite", lambda *arguments: run)
     monkeypatch.setattr(service, "_for_run", lambda *arguments: None)
     monkeypatch.setattr(service, "_suite_case_files", lambda suite: ())
-    monkeypatch.setattr(Facade, "_runner", lambda self, design: None)
+    monkeypatch.setattr(Facade, "_runner", lambda self, design, cases: None)
     monkeypatch.setattr(service, "report_text", lambda score: CRLF)
     monkeypatch.setattr(service, "report_markdown", lambda score, diff: CRLF)
     facade = Facade(FacadeServices(files_root=tmp_path))

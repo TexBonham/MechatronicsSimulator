@@ -156,10 +156,10 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Fault routing through the driver | unit/test_runner.py | 791 |
 | Overrides and part substitution | unit/test_runner.py | 835 |
 | Seeded variations and suite-file sweeps (brief R) | unit/test_runner.py | 1011 |
-| Statistics | unit/test_scoring.py | 91 |
-| Criteria | unit/test_scoring.py | 191 |
-| Cases and errored runs | unit/test_scoring.py | 613 |
-| Suites, report, baselines | unit/test_scoring.py | 649 |
+| Statistics | unit/test_scoring.py | 92 |
+| Criteria | unit/test_scoring.py | 192 |
+| Cases and errored runs | unit/test_scoring.py | 614 |
+| Suites, report, baselines | unit/test_scoring.py | 690 |
 | Damped settle, structural criteria, crossings, variations (brief R) | unit/test_scoring.py | 861 |
 | Shipped examples | unit/test_test_case_schema.py | 122 |
 | Header | unit/test_test_case_schema.py | 184 |
@@ -187,14 +187,14 @@ Python test tiers (T1); C++ tests under `core/<module>/tests/`. Detail: `tests/R
 | Milestone 3 structural types (LIB-020, LIB-030) | unit/test_library_catalog.py | 571 |
 | Clients reach the simulator only through the facade | unit/test_facade_service.py | 73 |
 | validate, run, suite, replay (FAC-010) | unit/test_facade_service.py | 114 |
-| Run errors (FAC-014) | unit/test_facade_service.py | 428 |
-| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 456 |
-| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 537 |
-| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 573 |
-| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 693 |
-| Files (FAC-017) | unit/test_facade_service.py | 718 |
+| Run errors (FAC-014) | unit/test_facade_service.py | 455 |
+| Replay: series, events, values (FAC-008, FAC-011) | unit/test_facade_service.py | 483 |
+| Decimation rule (FAC-007, FAC-018) | unit/test_facade_service.py | 564 |
+| Live streaming (FAC-006, FAC-007) | unit/test_facade_service.py | 600 |
+| Facade run equals runner run (FAC-015, FAC-007) | unit/test_facade_service.py | 720 |
+| Files (FAC-017) | unit/test_facade_service.py | 745 |
 | Overlays (VIE-010, VIE-011) and the cursor's carried time (VIE-009) | unit/test_facade_service.py | 755 |
-| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 843 |
+| Imports (FAC-021, FAC-022) | unit/test_facade_service.py | 870 |
 | Fixtures and helpers | acceptance/test_acc_stubs.py | 46 |
 | ACC-001 to ACC-008 | acceptance/test_acc_stubs.py | 113 |
 | Refusal helpers | acceptance/test_acc_stubs.py | 244 |

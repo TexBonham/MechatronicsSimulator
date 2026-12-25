@@ -34,7 +34,7 @@ from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.preflight import design_problems
 from mechsim.builder.result import BuildResult as CoreBuild
-from mechsim.builder.run_damping import run_damping_lines, stated_ratios
+from mechsim.builder.run_damping import member_mass_lines, run_damping_lines, stated_ratios
 from mechsim.design.schema import DESIGN_FILE, Design, DesignError, blob_hash, design_materials, design_registry
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
@@ -845,7 +845,8 @@ class CoreDriver:
             self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, self._registry(self._build))
-            lines = run_damping_lines(self._build.physics, model, self._payload, stated)
+            built = self._build.physics
+            lines = (*member_mass_lines(built), *run_damping_lines(built, model, self._payload, stated))
             kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
             self.approximations = (*self.approximations, *own_lines(lines, kinds))
         if carried_record is not None:

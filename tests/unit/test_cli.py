@@ -22,6 +22,7 @@ from mechsim.facade.service import Facade
 from mechsim.testing.baseline import load_baseline
 from mechsim.testing.core_driver import core_services
 from mechsim.testing.runner import FILE_CHANGED, RunnerError, Services
+from mechsim.testing.schema import Quantity
 from tests.unit.test_design_files import INTEGRITY, MATERIALS, SINCE, _edited, _Editing, whole
 from tests.unit.test_preflight import own_builds
 from tests.unit.test_runner_fakes import (
@@ -80,10 +81,11 @@ def test_validate_accepts_every_shipped_file(path: Path) -> None:
     assert (code, err) == (EXIT_PASS, "")
     *warnings, last = out.splitlines()
     assert last.startswith(f"{path}: valid ")
-    # The gantry's three far switches stand at the end of their joints' travel (DES-061).
+    # Each line is checked in `test_likely_mistakes.py` (DES-061): the gantry's three far switches and three motors,
+    # the arm's one motor.
     expected = 0
-    if "/gantry/" in path.as_posix() and file_kind(path) in ("design", "case"):
-        expected = 3
+    if file_kind(path) in ("design", "case"):
+        expected = {"gantry": 6, "arm": 1}.get(path.parent.name, 0)
     assert len(warnings) == expected, out
 
 
@@ -628,8 +630,36 @@ def test_the_printed_diff_names_the_design_file_that_changed(tmp_path: Path) -> 
         _edited(design.parent / INTEGRITY)()
         summary = Facade(services).run_suite(case.parent, out_dir=tmp_path / "runs")
     (entry,) = summary.diff
-    assert entry.files is not None
-    assert entry.files.startswith("the design's files beside design.yaml are not those of the baseline's run")
+    # With the baseline's own archive gone the baseline names the file.
+    assert (entry.files, entry.values) == (line, None)
+
+
+@pytest.mark.req("FAC-012", "SCO-010", "SCO-012")
+def test_the_printed_diff_shows_both_values_where_one_moved_and_grows_by_no_line(tmp_path: Path) -> None:
+    """In the terminal and in the Markdown report alike; the facade's entry has them as `values`."""
+    _, case = whole(tmp_path)
+    services = replace(default_services(), runner=core_services(tmp_path), designs_root=tmp_path)
+    target = case.parent / "baseline.yaml"
+    argv = ["suite", str(case.parent), "--out", str(tmp_path / "runs")]
+    with own_builds():
+        assert call([*argv, "--write-baseline", str(target)], services)[0] == EXIT_PASS
+        _, same, _ = call(argv, services)
+        (measured,) = [entry.measured for entry in load_baseline(target).entries]
+        assert isinstance(measured, Quantity)
+        text = target.read_text(encoding="utf-8")
+        assert text.count(f"measured: {measured.text}\n") == 1
+        target.write_text(text.replace(measured.text, "0.0123456 rad"), encoding="utf-8")
+        report = tmp_path / "report.md"
+        code, moved, _ = call([*argv, "--report", str(report)], services)
+        summary = Facade(services).run_suite(case.parent, out_dir=tmp_path / "runs")
+    assert code == EXIT_PASS
+    both = f"0.0123 -> {measured.value:.3g} rad"
+    assert "  unchanged: L2/angle (pass -> pass)\n" in same
+    assert f"  unchanged: L2/angle (pass -> pass): {both}\n" in moved
+    assert f"- L2 / angle: pass -> pass: {both}\n" in report.read_text(encoding="utf-8")
+    assert len(moved.splitlines()) == len(same.splitlines()) + 1  # The line that names the Markdown report.
+    (entry,) = summary.diff
+    assert (entry.files, entry.values) == (None, both)
 
 
 @pytest.mark.req("TST-027", "TST-032")

@@ -1223,6 +1223,9 @@ def run_case(
         for files in (services.archiver.design_files(archive), design_folder):
             if files is not None:
                 held[design_files_hash(files)] = file_digests(files)
+        own_digests: dict[str, str] | None = None
+        if len(design_folder) > 0:
+            own_digests = {name: digests[0] for name, digests in file_digests(design_folder).items()}
         digest = services.archiver.write(archive, recording, metadata)
         # A suite keeps every run's result, and a STEP file may be large: the archive has them.
         metadata = replace(metadata, design_folder=())
@@ -1232,6 +1235,7 @@ def run_case(
             design_hash=metadata.design_hash,
             case_hash=metadata.case_hash,
             design_files_hash=design_files_hash(design_folder),
+            design_files=own_digests,
         )
         if integrity is not None:
             write_beside(archive, integrity, recording, metadata)

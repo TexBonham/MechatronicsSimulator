@@ -13,7 +13,7 @@ import pytest
 from mechsim.integrity.checks.rating import FLAG, ROUND_OFF
 from mechsim.integrity.config import parse_config
 from mechsim.integrity.plugin import PayloadLoad, ToolLoad
-from mechsim.integrity.table import IntegrityReport, evaluate
+from mechsim.integrity.table import IntegrityReport, evaluate, window_note
 from mechsim.scoring.score import (
     CaseScore,
     ScoringError,
@@ -47,6 +47,7 @@ from mechsim.testing.driver import (
     RecordedEvent,
     RunReport,
 )
+from mechsim.testing.foreign_lines import own_lines
 from mechsim.testing.schema import Case, DesignRef
 from tests.reference.test_integrity_checks import inputs
 from tests.unit.test_runner_fakes import FakeRecording, Row, recording_from
@@ -635,6 +636,46 @@ def test_a_run_error_is_errored_never_passed() -> None:
     assert score.criteria[0].note == "run error: controller: emulator fault"
 
 
+@pytest.mark.req("SCO-008", "SCO-012")
+def test_the_error_that_ends_a_run_is_printed_once() -> None:
+    """On the case's error line; a criterion with a cause of its own keeps it."""
+    recording = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
+    said = "physics: the step is too short"
+    criteria = [value("final", "at_most", "1 V", name="a"), value("final", "at_most", "1 V", name="b")]
+    score = score_run(case_with(*criteria), recording, RunReport("run_error", 2, Fraction(1000), said))
+    suite = SuiteScore("demo", score.design, (score,))
+    text, markdown = report_text(suite), report_markdown(suite, None)
+    assert text.count(said) == markdown.count(said) == 1
+    assert f"  error: {said}\n" in text
+    for name in ("a", "b"):
+        assert f"  error {name}: not judged: the run ended in the error above\n" in text
+        assert f"| {name} | error | n/a | " in markdown
+    assert markdown.count("| not judged: the run ended in the error above |") == 2
+    lost = replace(score, criteria=(replace(score.criteria[0], note="not recorded: signal:x.v"),))
+    assert "measured n/a; limit maximum" not in report_text(replace(suite, cases=(lost,)))
+    assert "(not recorded: signal:x.v)" in report_text(replace(suite, cases=(lost,)))
+
+
+@pytest.mark.req("SCO-008", "TST-044")
+def test_what_the_report_tells_already_is_no_note_again() -> None:
+    """The evaluation start by its approximation line; of a member's two own-weight notes the table's, which is the
+    last; every other note, also one that stands twice, as it was."""
+    recording = recording_from([0.0], {"signal:s.v": [0.0]}, "V")
+    low = "strength of '{}': may read low under a carried couple at a foot point, by at most {} N m (INT-005)"
+    tube, second = low.format("tube", "0.022"), low.format("tube", "0.025")
+    other = low.format("rail", "0.3")
+    start = window_note(0.002)
+    notes = (tube, "a", start, other, second, "a")
+    lines = own_lines([start])
+    report = RunReport("end_time", 2, Fraction(1000), approximations=lines, notes=notes)
+    case = case_with(value("final", "at_most", "1 V"))
+    assert score_run(case, recording, report).notes == ("a", other, second, "a")
+    assert report.notes == notes
+    # Without a tier 1 look there is no approximation line, and the note is the one place that tells it.
+    bare = replace(report, approximations=())
+    assert score_run(case, recording, bare).notes == ("a", start, other, second, "a")
+
+
 @pytest.mark.req("SCO-017")
 def test_criteria_come_from_the_case_with_any_name_and_measure() -> None:
     recording = recording_from(TIMES, {"signal:widget.level": SAMPLES, "pose:arm.yaw": [0.1] * 4}, "")
@@ -833,7 +874,9 @@ def test_the_report_of_a_case_that_did_not_run_gives_the_cause_once() -> None:
         assert document.count("neither") == 1
         assert "| a | error | n/a | final at_most 1 V |  | not run |\n" in document
     ended = score_run(case, recording_from([0.0], {}), RunReport("run_error", 0, Fraction(1000), cause), run=IDENTITY)
-    assert "error a: measured n/a; limit final at_most 1 V (run error: x.yaml" in report_text(_suite(ended))
+    text = report_text(_suite(ended))
+    assert text.count("x.yaml") == text.count("neither") == 1
+    assert "  error a: not judged: the run ended in the error above\n" in text
 
 
 @pytest.mark.req("SCO-012")
@@ -845,7 +888,8 @@ def test_a_table_cell_escapes_pipes_and_a_run_error_is_stated() -> None:
         run=IDENTITY,
     )
     text = report_markdown(_suite(errored), None)
-    assert "| e | error | n/a | final at_most 1 V |  | run error: a \\| b |\n" in text
+    assert "- Error: a \\| b\n" in text
+    assert "| e | error | n/a | final at_most 1 V |  | not judged: the run ended in the error above |\n" in text
     failed = CaseScore(**{**errored.__dict__, "ran": False, "end_reason": "run_error", "run": None})
     assert "- Ended: run_error, no recording\n" in report_markdown(_suite(failed), None)
 

@@ -38,6 +38,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G1
     criterion: no_step_pulses_lift
     status: pass
@@ -50,6 +52,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G1
     criterion: no_step_pulses_x
     status: pass
@@ -62,6 +66,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G1
     criterion: no_step_pulses_y
     status: pass
@@ -74,6 +80,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G1
     criterion: refusal_reported
     status: pass
@@ -86,6 +94,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 85461cef162cfac37cdaf83e0e7ad21575645a2c
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G2
     criterion: origin_x
     status: pass
@@ -98,6 +108,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 5decf12b40009d4725f97176aa748f374bcdcfb8
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G2
     criterion: origin_y
     status: pass
@@ -110,6 +122,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 5decf12b40009d4725f97176aa748f374bcdcfb8
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G2
     criterion: ready
     status: pass
@@ -122,6 +136,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 5decf12b40009d4725f97176aa748f374bcdcfb8
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G2
     criterion: status_reported
     status: pass
@@ -134,6 +150,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 5decf12b40009d4725f97176aa748f374bcdcfb8
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: final_x
     status: pass
@@ -146,6 +164,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: final_y
     status: pass
@@ -158,6 +178,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: lift_travel_lower
     status: pass
@@ -170,6 +192,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: lift_travel_upper
     status: pass
@@ -182,6 +206,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: ready_after_homing
     status: pass
@@ -194,6 +220,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: x_travel_lower
     status: pass
@@ -206,6 +234,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: x_travel_upper
     status: pass
@@ -218,6 +248,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: y_travel_lower
     status: pass
@@ -230,6 +262,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G3
     criterion: y_travel_upper
     status: pass
@@ -242,6 +276,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 262794018247fd5ccb54c15071e7f52a67d49405
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G4
     criterion: hold_band
     status: pass
@@ -254,6 +290,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: baee4424f1beac2f936a7c29796300d1e6e7c7ed
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G4
     criterion: no_step_pulses_lift
     status: pass
@@ -266,6 +304,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: baee4424f1beac2f936a7c29796300d1e6e7c7ed
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G4
     criterion: no_step_pulses_x
     status: pass
@@ -278,6 +318,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: baee4424f1beac2f936a7c29796300d1e6e7c7ed
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G4
     criterion: no_step_pulses_y
     status: pass
@@ -290,6 +332,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: baee4424f1beac2f936a7c29796300d1e6e7c7ed
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G4
     criterion: rejection_reported
     status: pass
@@ -302,6 +346,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: baee4424f1beac2f936a7c29796300d1e6e7c7ed
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G5
     criterion: lift_up_ignored
     status: pass
@@ -314,6 +360,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G5
     criterion: lift_up_refused
     status: pass
@@ -326,6 +374,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G5
     criterion: lowered
     status: pass
@@ -338,6 +388,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: b7d6bc265a2336407108e523a59f98be353cf5b9
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G6
     criterion: lift_stopped
     status: pass
@@ -350,6 +402,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 4558c10b92b13d76ac2ce1a9912d326cd7dafd79
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G6
     criterion: set_down
     status: pass
@@ -362,6 +416,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 4558c10b92b13d76ac2ce1a9912d326cd7dafd79
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: hook_held
     status: pass
@@ -374,6 +430,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: no_steps_x_until_command
     status: pass
@@ -386,6 +444,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: no_steps_y_until_command
     status: pass
@@ -398,6 +458,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: power_cut
     status: pass
@@ -410,6 +472,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: relay_open
     status: pass
@@ -422,6 +486,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: resumed_x
     status: pass
@@ -434,6 +500,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G7
     criterion: resumed_y
     status: pass
@@ -446,6 +514,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: fd77ebd6be40f99fea80e71adacd8a0ce57cf94a
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G8
     criterion: lift_no_steps
     status: pass
@@ -458,6 +528,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G8
     criterion: motor_power_off
     status: pass
@@ -470,6 +542,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G8
     criterion: x_no_steps
     status: pass
@@ -482,6 +556,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G8
     criterion: y_no_steps
     status: pass
@@ -494,6 +570,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: d2f1c56987bb606bdce23d252e8ed52a19d4a1b7
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: homing_after_home
     status: pass
@@ -506,6 +584,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: load_held
     status: pass
@@ -518,6 +598,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: no_steps_lift_until_home
     status: pass
@@ -530,6 +612,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: no_steps_x_until_home
     status: pass
@@ -542,6 +626,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: no_steps_y_until_home
     status: pass
@@ -554,6 +640,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: not_homed_after_restore
     status: pass
@@ -566,6 +654,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G9
     criterion: target_refused
     status: pass
@@ -578,6 +668,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 211590529b39fcf6553158755ee21e732ec276a5
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_carriage_stopped
     status: pass
@@ -590,6 +682,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_fault
     status: pass
@@ -602,6 +696,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_rehoming
     status: pass
@@ -614,6 +710,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_stopped_x
     status: pass
@@ -626,6 +724,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_stopped_y
     status: pass
@@ -638,6 +738,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: slip_target_refused
     status: pass
@@ -650,6 +752,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: stall_fault
     status: pass
@@ -662,6 +766,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: stall_rehomed
     status: pass
@@ -674,6 +780,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: stall_stopped_x
     status: pass
@@ -686,6 +794,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: stall_stopped_y
     status: pass
@@ -698,6 +808,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G10
     criterion: stall_target_refused
     status: pass
@@ -710,6 +822,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: f3bd479dffa2249decd866c5293774f9b87c6383
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G11
     criterion: limit_fault
     status: pass
@@ -722,6 +836,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G11
     criterion: rehoming
     status: pass
@@ -734,6 +850,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G11
     criterion: stopped_x
     status: pass
@@ -746,6 +864,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G11
     criterion: stopped_y
     status: pass
@@ -758,6 +878,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G11
     criterion: target_refused
     status: pass
@@ -770,6 +892,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 413080cd287d9f68d55611a37f67a0b7fc9d1da0
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: estop_settle_x
     status: fail
@@ -782,6 +906,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: estop_swing_x
     status: pass
@@ -794,6 +920,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: move_settle_x
     status: pass
@@ -806,6 +934,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: move_settle_y
     status: pass
@@ -818,6 +948,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: move_swing_x
     status: pass
@@ -830,6 +962,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: move_swing_y
     status: pass
@@ -842,6 +976,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G12
     criterion: ready_after_homing
     status: pass
@@ -854,6 +990,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6ca8c5d6e2cc9aedd044830222f4b63e8bcd6fab
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: arrived_x
     status: pass
@@ -866,6 +1004,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: arrived_y
     status: pass
@@ -878,6 +1018,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: lift_held
     status: pass
@@ -890,6 +1032,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: lift_refused_busy
     status: pass
@@ -902,6 +1046,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: lift_refused_event
     status: pass
@@ -914,6 +1060,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G13
     criterion: no_lift_steps
     status: pass
@@ -926,6 +1074,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: ee7be2d06a3dc51dd5dee4a4c6eba92a381c3502
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: first_move_not_too_fast
     status: pass
@@ -938,6 +1088,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: first_move_not_too_slow
     status: pass
@@ -950,6 +1102,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: malformed_refused
     status: pass
@@ -962,6 +1116,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: no_overlap_lift
     status: pass
@@ -973,6 +1129,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: no_overlap_x
     status: pass
@@ -984,6 +1142,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G14
     criterion: no_overlap_y
     status: pass
@@ -995,6 +1155,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: e394dac2f4c0b5d5e3fb49f2ff9153209f31f5fd
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: deflection_rail_x
     status: pass
@@ -1007,6 +1169,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: deflection_rail_y
     status: pass
@@ -1019,6 +1183,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: ready_after_homing
     status: pass
@@ -1031,6 +1197,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: safety_factor_rail_x
     status: pass
@@ -1043,6 +1211,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: safety_factor_rail_y
     status: pass
@@ -1055,6 +1225,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: settled_deflection_rail_x
     status: pass
@@ -1067,6 +1239,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G15
     criterion: settled_deflection_rail_y
     status: pass
@@ -1079,6 +1253,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6bd930cc85dd883b1529d44f4f6b33de98c088ae
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: arrived_x
     status: pass
@@ -1091,6 +1267,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: arrived_y
     status: pass
@@ -1103,6 +1281,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: lifted
     status: pass
@@ -1115,6 +1295,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: missed_steps_lift_motor
     status: pass
@@ -1127,6 +1309,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: missed_steps_x_motor
     status: pass
@@ -1139,6 +1323,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: missed_steps_y_motor
     status: pass
@@ -1151,6 +1337,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: no_lost_steps_detected
     status: pass
@@ -1162,6 +1350,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: ready_after_homing
     status: pass
@@ -1174,6 +1364,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: torque_margin_lift_motor
     status: pass
@@ -1186,6 +1378,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: torque_margin_x_motor
     status: pass
@@ -1198,6 +1392,8 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979
   - case: G16
     criterion: torque_margin_y_motor
     status: pass
@@ -1210,3 +1406,5 @@ entries:
       design_hash: b09d2264242fe7c569e23e0f5c1468cd0c772978
       case_hash: 6c39293882f5da10aec305e45456ab1652794a4e
       design_files_hash: 014dc227ee7f562903019f289d5b3083c2016c7e7ed39d24d3e68a8a219c90ba
+      design_files:
+        integrity.yaml: 31bb255d2ef608284acf88520312932958631081035e3a40de7ee551a1b13979

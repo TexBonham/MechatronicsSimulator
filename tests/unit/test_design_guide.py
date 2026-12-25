@@ -28,7 +28,7 @@ from mechsim.design.schema import load_design, yaml_loader
 from mechsim.library.registry import default_registry
 from mechsim.record.reader import RecordArchiveReader
 from mechsim.testing import core_wiring
-from mechsim.testing.schema import QUANTITY_REF_PATTERN
+from mechsim.testing.schema import CASE_ID_PATTERN, QUANTITY_REF_PATTERN
 from tests.unit.firmware_support import copy_tree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -231,12 +231,32 @@ def _sensor(kind: str, part: str, pins: dict[str, str], mode: str, senses: str) 
     return edit
 
 
+def _powered_encoder(pins: dict[str, str]) -> Callable[[str], str]:
+    """The lever's encoder on a supply of what its part asks for."""
+
+    def edit(text: str) -> str:
+        text = _sensor("incremental_encoder", "encoder_600ppr_generic", pins, "counter_input", "{joint: lever_joint}")(
+            text
+        )
+        part = "part: encoder_600ppr_generic,"
+        text = _changed(part, f"{part} overrides: {{supply_voltage: 3.3 V}},")(text)
+        wires = [f"  - {{source: logic_supply.{pin}, destination: lever_encoder.{to}}}\n" for pin, to in POWER_PINS]
+        text = _changed("wiring:\n", "wiring:\n" + "".join(wires))(text)
+        return _changed("supply: logic_supply, consumers: []", "supply: logic_supply, consumers: [lever_encoder]")(text)
+
+    return edit
+
+
+POWER_PINS = (("v_out", "vcc"), ("gnd", "gnd"))
+
+
 def _home_switch(position: str, above: str) -> Callable[[str], str]:
     senses = f"{{joint: lever_joint, position: {position}, actuate_above: {above}}}"
     return _sensor("rotary_limit_switch", "rotary_microswitch_generic", {"out": "PF0"}, "digital_input", senses)
 
 
 WARNS = "| `validate` warns"
+LOGIC = "supply: logic_supply, consumers: [lever_driver]"
 WARNED: dict[str, Callable[[str], str]] = {
     "motor 'lever_motor': no wire": _dropped(COILS[1]),
     "driver 'lever_driver': its 'lever_driver.step'": _changed(
@@ -249,6 +269,13 @@ WARNED: dict[str, Callable[[str], str]] = {
         "counter_input",
         "{joint: lever_joint}",
     ),
+    "encoder 'lever_encoder': 'lever_encoder.channel_a'": lambda text: _powered_encoder(
+        {"channel_a": "PB3", "channel_b": "PA15"}
+    )(text),
+    "driver 'lever_driver': its pin 'vmot'": lambda text: _changed("supply: logic_supply, consumers: []", LOGIC)(
+        _changed(VMOT, VMOT.replace("motor_supply", "logic_supply"))(NO_CONSUMER(text))
+    ),
+    "motor 'lever_motor': it is rated": _changed("part: nema17_class_generic", "part: stepperonline_23hs22_2804s"),
     "limit switch 'home_switch': it changes at": _home_switch("-1.1 rad", "false"),
     "limit switch 'home_switch': it reads pressed over": _home_switch("-0.9 rad", "true"),
 }
@@ -394,6 +421,127 @@ def test_the_guides_examples_read_what_it_says_in_the_lift(tmp_path: Path) -> No
     assert measured == {kind: unit.removesuffix("none") for kind, _, unit in rows if kind != "state"}, out
     (rated,) = [text.strip() for kind, text in FENCED.findall(GUIDE) if kind == "text" and "INT-039" in text]
     assert f"  note: {rated}\n" in out
+
+
+# ===== A body that bends, and a power failure ============================
+
+
+HOOK: dict[str, Any] = {
+    "name": "hook",
+    "material": "bearing_steel_52100",
+    "process": {"kind": "machined"},
+    "geometry": {
+        "kind": "primitives",
+        "shapes": [{"shape": "box", "position": ["0 mm", "-60 mm", "0 mm"], "size": ["10 mm", "120 mm", "10 mm"]}],
+    },
+}
+
+
+def _bending(machine: Path, folder: Path, carries: bool = True) -> tuple[Path, Any]:
+    """The page's lever as the section's tube, with a hook, in the vertical plane, and its case with a load on it."""
+    (block,) = _blocks_of("A body that bends")
+    lines = yaml_loader().load(block)
+    data = yaml_loader().load(FILES[DESIGN])
+    if not carries:
+        del lines["bodies"][0]["flexible"]["carries"]
+    data["bodies"] = [item for item in data["bodies"] if item["name"] != "lever"] + [*lines["bodies"], HOOK]
+    data["joints"].extend(lines["joints"])
+    (gravity,) = re.findall(r"`gravity: \[([^]]+)\]`", _section("A body that bends"))
+    data["environment"]["gravity"] = gravity.split(", ")
+    root = folder / "lever"
+    shutil.copytree(machine / "lever" / "firmware", root / "firmware")
+    _write_case(root / "design.yaml", data)
+    said = " ".join(_section("A body that bends").split())
+    (version, checks) = re.search(r"with `(schema_version: 1)` and `(checks: [^`]+)`", said).groups()  # type: ignore[union-attr]
+    (root / "integrity.yaml").write_text(f"{version}\n{checks}\n", encoding="utf-8")
+    assert _call(["channels", str(root / "design.yaml")])[0] == EXIT_PASS
+    case = yaml_loader().load(FILES[CASE])
+    case["initial_state"]["payload"] = {"attached": True, "body": "hook", "mass": "0.5 kg"}
+    case["integrity"] = {"evaluate_from": "500 ms"}
+    (deflection, factor) = re.findall(r"^- \*\*Judge\*\* `([^`]+)` and `([^`]+)`", GUIDE, re.MULTILINE)[0]
+    case["criteria"] = [
+        {"name": "strong", "check": "value", "quantity": factor, "statistic": "minimum", "comparison": "at_least"}
+        | {"limit": "3"},
+        {"name": "stiff", "check": "value", "quantity": deflection, "statistic": "maximum", "comparison": "at_most"}
+        | {"limit": "2 mm"},
+    ]
+    return root / "design.yaml", case
+
+
+@pytest.mark.req("DES-058", "BLD-048", "SCO-014", "INT-006")
+def test_the_guides_body_that_bends_runs_and_weighs_what_the_page_says(machine: Path, tmp_path: Path) -> None:
+    """155 g of tube, of which the run has 146 g, and the load of a joint that `carries` leaves out bends nothing."""
+    bent: list[float] = []
+    for index, carries in enumerate((True, False)):
+        folder = tmp_path / str(index)
+        design, case = _bending(machine, folder, carries)
+        path = folder / "L1_bends.yaml"
+        _write_case(path, case)
+        code, out, err = _call(["validate", str(design), str(path), "--design", str(design)])
+        assert (code, err) == (EXIT_PASS, "")
+        assert out == f"{design}: valid design\n{path}: valid case\n"
+        code, out, err = _call(["run", str(path), "--design", str(design), "--out", str(folder / "runs")])
+        assert (code, err) == (EXIT_PASS, ""), out
+        assert "  approximation: Flexible body 'lever' (0.1468 kg: 0.1458 and 0.001): in brackets the weight: " in out
+        read, _ = RecordArchiveReader().open(folder / "runs" / "L1-seed1.h5")
+        assert any("the whole section is rho A L = 0.155496 kg" in line for line in read.report.approximations)
+        bent.extend(float(value) for value in re.findall(r"^  pass  stiff: measured (\S+) m;", out, re.MULTILINE))
+    said = " ".join(_section("A body that bends").split())
+    assert "of the tube's 155 g the run has 146 g" in said
+    with_load, without = bent
+    assert without < 0.5 * with_load
+
+
+@pytest.mark.req("DES-058", "TST-005", "TST-017", "SCO-020")
+def test_the_guides_power_failure_and_what_it_says_of_an_event_and_the_statistic(machine: Path, tmp_path: Path) -> None:
+    """The lever in the vertical plane falls while its rail is off: `amplitude` is half of highest less lowest over the
+    window. The controller is `turning` all through it, but enters that state at the start of the run alone."""
+    design, case = _bending(machine, tmp_path)
+    (faults,) = re.findall(r"`(faults: \[[^`]+\])`", _section("The case"))
+    case.update(yaml_loader().load(faults))
+    (fault,) = case["faults"]
+    window = {"start": fault["start"], "end": fault["end"]}
+    turning = {"check": "event", "event": "state:turning", "expect": "present"}
+    case["criteria"] = [
+        {"name": "off", "check": "value", "quantity": "rail:motor_power", "statistic": "minimum"}
+        | {"comparison": "at_most", "limit": "0", "window": window},
+        {"name": "fell", "check": "value", "quantity": "joint:lever_joint.position", "statistic": "amplitude"}
+        | {"comparison": "above", "limit": "0.1 rad", "window": window},
+        {"name": "entered", **turning, "window": {"start": "0 s", "end": "0.5 s"}},
+        {"name": "was_in_it", **turning, "window": window},
+    ]
+    path = tmp_path / "L1_falls.yaml"
+    _write_case(path, case)
+    code, out, err = _call(["run", str(path), "--design", str(design), "--out", str(tmp_path / "runs")])
+    assert (code, err) == (EXIT_FAIL, "")
+    verdicts = dict(re.findall(r"^  (pass|fail)  (\w+): ", out, re.MULTILINE)[i][::-1] for i in range(4))
+    assert verdicts == {"off": "pass", "fell": "pass", "entered": "pass", "was_in_it": "fail"}
+    _, view = RecordArchiveReader().open(tmp_path / "runs" / "L1-seed1.h5")
+    series = view.series("joint:lever_joint.position")
+    within = [value for time, value in zip(series.times, series.values, strict=True) if 1.0 <= time <= 1.5]
+    (measured,) = re.findall(r"^  pass  fell: measured (\S+) rad;", out, re.MULTILINE)
+    assert float(measured) == pytest.approx((max(within) - min(within)) / 2.0, rel=1e-9)
+    states = [state for time, state in zip(view.times(), view.controller_states(), strict=True) if 1.0 <= time <= 1.5]
+    assert set(states) == {"turning"}
+    # Its own rail gone, the controller stops, and enters its first state again once the rail is back.
+    fault["rail"] = "logic"
+    case["criteria"] = [
+        {"name": "anew", **turning, "window": {"start": fault["end"], "end": "1.6 s"}},
+        {"name": "pulses", "check": "value", "quantity": "signal:lever_driver.step", "statistic": "maximum"}
+        | {"comparison": "at_most", "limit": "0", "window": {"start": "1.01 s", "end": "1.49 s"}},
+    ]
+    _write_case(path, case)
+    code, out, err = _call(["run", str(path), "--design", str(design), "--out", str(tmp_path / "runs")])
+    assert (code, err) == (EXIT_PASS, ""), out
+
+
+@pytest.mark.req("DES-058", "TST-001")
+def test_an_id_has_the_form_the_guide_says() -> None:
+    """Capitals, digits and `_`, a capital first and a digit last."""
+    assert "An `id` is capitals, digits and `_`, a capital first and a digit last, and the file is" in GUIDE
+    form = re.compile(CASE_ID_PATTERN)
+    assert all(form.match(name) is not None for name in ("L1", "JIB_2", "A1B2", "A_B_10"))
+    assert all(form.match(name) is None for name in ("l1", "L", "1L", "L1a", "J-1", "_L1", "L 1"))
 
 
 # ===== A firmware tree of another place =================================

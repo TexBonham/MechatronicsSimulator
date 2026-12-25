@@ -9,6 +9,7 @@ a run error is scored as errored, every criterion with it (SCO-007, TST-023). A 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -58,6 +59,8 @@ from mechsim.testing.schema import (
 
 CriterionStatus = Literal["pass", "fail", "error"]
 CaseStatus = Literal["pass", "fail", "error"]
+# How the cause of a criterion that a run's error leaves unjudged opens, before that error.
+RUN_ERROR = "run error: "
 
 
 # ===== Errors and result types ==============================================
@@ -162,7 +165,7 @@ def score_run(
     for criterion in case.criteria:
         limit = _limit_text(criterion, limits)
         if report.errored:
-            results.append(CriterionResult(criterion.name, "error", limit, note=f"run error: {report.error}"))
+            results.append(CriterionResult(criterion.name, "error", limit, note=f"{RUN_ERROR}{report.error}"))
             continue
         view.read_not_valid = None
         try:
@@ -207,8 +210,32 @@ def score_run(
         run=run,
         approximations=report.approximations + _layer_approximations(recording),
         crossings=crossings + tuple(line for line, _ in invalid),
-        notes=tuple(report.notes) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
+        notes=_told_once(report) + tuple(remarks) + _before_lines(case, steppers, report) + range_lines,
     )
+
+
+# How the note opens that the own-weight look of the running member and that of the table after it both make (INT-005,
+# ruling 79), up to its numbers.
+HOGGING = re.compile(r"strength of '.*?': may read low under a carried couple ")
+
+
+def _told_once(report: RunReport) -> tuple[str, ...]:
+    """The run's notes but for what the report says elsewhere: one that is an approximation line's detail, as the
+    evaluation start's is, and the first of a member's two own-weight notes; the second is the table's, at the design
+    load that the safety factor is judged at. The archive holds them all."""
+    details = set(report.approximations)
+    last: dict[str, int] = {}
+    for index, note in enumerate(report.notes):
+        found = HOGGING.match(note)
+        if found is not None:
+            last[found.group()] = index
+    lines: list[str] = []
+    for index, note in enumerate(report.notes):
+        found = HOGGING.match(note)
+        if note in details or (found is not None and last[found.group()] != index):
+            continue
+        lines.append(note)
+    return tuple(lines)
 
 
 def _before_lines(case: Case, steppers: _StepperView, report: RunReport) -> tuple[str, ...]:
@@ -1196,6 +1223,13 @@ def diff_sections(diff: BaselineDiff) -> tuple[tuple[str, tuple[Change, ...]], .
     return tuple(zip(_DIFF_SECTIONS, groups, strict=True))
 
 
+def values_text(values: str | None) -> str:
+    """What follows a line of the diff, in the terminal and in Markdown, for a value that moved (SCO-010)."""
+    if values is None:
+        return ""
+    return f": {values}"
+
+
 def _status_word(status: str | None) -> str:
     if status is None:
         return "absent"
@@ -1232,12 +1266,21 @@ def report_markdown(suite: SuiteScore, diff: BaselineDiff | None) -> str:
             for change in changes:
                 lines.append(
                     f"- {change.case} / {change.criterion}: {_status_word(change.old)} -> {_status_word(change.new)}"
+                    f"{values_text(change.values)}"
                 )
                 if change.files is not None:
                     lines.append(f"  - {change.case}: {change.files}")
             lines.append("")
         lines.pop()
     return "\n".join(lines) + "\n"
+
+
+NOT_JUDGED = "not judged: the run ended in the error above"
+
+
+def _not_judged(case: CaseScore, result: CriterionResult) -> bool:
+    """Whether the criterion's cause is the run's error, which the case's error line gives (SCO-008)."""
+    return case.error is not None and result.note == f"{RUN_ERROR}{case.error}"
 
 
 def _cell_text(text: str) -> str:
@@ -1310,6 +1353,8 @@ def _case_markdown(case: CaseScore) -> list[str]:
         note = ""
         if not case.ran:
             note = "not run"
+        elif _not_judged(case, result):
+            note = NOT_JUDGED
         elif result.note is not None:
             note = result.note
         cells = [result.name, result.status, measured, result.limit, worst, note]
@@ -1361,6 +1406,9 @@ def _case_lines(case: CaseScore) -> list[str]:
     for result in case.criteria:
         if not case.ran:
             lines.append(f"  {result.status:<5} {result.name}: not run")
+            continue
+        if _not_judged(case, result):
+            lines.append(f"  {result.status:<5} {result.name}: {NOT_JUDGED}")
             continue
         measured = result.measured_text()
         if measured is None:

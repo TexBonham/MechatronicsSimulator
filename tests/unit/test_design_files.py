@@ -521,12 +521,16 @@ def test_the_diff_names_the_files_that_are_not_those_of_the_baselines_run(tmp_pa
     assert _line(run) == SINCE + PARTS
     markdown = report_markdown(run.score, run.diff)
     assert f"- L2 / angle: pass -> fail\n  - L2: {SINCE}{PARTS}\n" in markdown
-    # The archive of the baseline's run is gone now, this run's in its place.
+    # The archive of the baseline's run is gone now, this run's in its place: the baseline names the file itself.
+    assert _line(_suite(tmp_path)) == SINCE + PARTS
+    assert _line(_suite(tmp_path, "elsewhere")) == SINCE + PARTS
+    # One from before it did says that the files differ and not which.
+    _without_map(target, baseline)
     line = _line(_suite(tmp_path))
     assert line is not None
     assert "which of them is not known" in line
     assert PARTS not in line
-    assert _line(_suite(tmp_path, "elsewhere")) == line
+    target.write_bytes(committed)
 
     _without_digest(target, baseline)
     assert _line(with_archive()) is None
@@ -537,9 +541,12 @@ def test_the_diff_names_the_files_that_are_not_those_of_the_baselines_run(tmp_pa
 
 @pytest.mark.req("SCO-011", "TST-027", "REC-030")
 def test_a_suite_goes_on_over_a_damaged_archive_in_its_runs_folder(tmp_path: Path) -> None:
-    """It is read to name the files that changed alone, and the run's own takes its place."""
+    """It is read to name the files that changed alone, for a baseline that does not, and the run's own takes its
+    place."""
     design, _ = machine(tmp_path)
-    write_baseline(tmp_path / "cases" / "baseline.yaml", suite_baseline(_suite(tmp_path).score))
+    target = tmp_path / "cases" / "baseline.yaml"
+    write_baseline(target, suite_baseline(_suite(tmp_path).score))
+    _without_map(target, load_baseline(target))
     (archive,) = (tmp_path / "runs").glob("*.h5")
     sound = archive.read_bytes()
     with h5py.File(archive, "r") as h5:
@@ -562,9 +569,21 @@ def test_a_suite_goes_on_over_a_damaged_archive_in_its_runs_folder(tmp_path: Pat
 
 def _without_digest(target: Path, baseline: Baseline) -> None:
     """The baseline as it was written before the digest was."""
-    text = "".join(
-        line for line in baseline_text(baseline).splitlines(keepends=True) if "design_files_hash" not in line
-    )
+    _with_runs(target, baseline, design_files_hash=None, design_files=None)
+
+
+def _without_map(target: Path, baseline: Baseline) -> None:
+    """The baseline as it was written before each file's own digest was."""
+    _with_runs(target, baseline, design_files=None)
+
+
+def _with_runs(target: Path, baseline: Baseline, **changes: None) -> None:
+    entries = []
+    for entry in baseline.entries:
+        assert entry.run is not None
+        entries.append(entry.model_copy(update={"run": entry.run.model_copy(update=changes)}))
+    text = baseline_text(baseline.model_copy(update={"entries": entries}))
+    assert all(f"{name}:" not in text for name in changes)
     target.write_text(text, encoding="utf-8", newline="\n")
 
 
