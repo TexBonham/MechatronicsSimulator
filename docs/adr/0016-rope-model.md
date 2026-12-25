@@ -139,8 +139,12 @@ built.
   `rope_returns` counts the returns within one step.
 - What such a run is worth. The error it replaces was also the only stop for a rope that turns too far in a step, whose
   light nodes then gain energy from nothing step after step. So every step is weighed: the energy the segments' springs
-  gain beyond the work of their forces, less backward Euler's loss, as a share of the energy of the rope and the bodies
-  it joins (`rope.hpp`, Energy from nothing). A run in which a set has come back ends at the first step that has one over
-  a tenth (`rope_energy_limit`, chosen) behind it or at hand, with the rope by name and what helps. A run in which none
-  came back passes as it did and the report names the rope, the step and the share (PHY-041); whether that too should end
+  gain beyond the work of their forces, less backward Euler's loss, as a share of the energy of the rope's own motion and
+  stretch at the step's end (`rope.hpp`, Energy from nothing): the springs' and the least kinetic energy with which its
+  points can move about each other so, an end counting with the mass its body shows at that point. The first form
+  counted all the energy of the two bodies: on a 50 kg rod a rope and load that held 5 J could make 5 J in one step and
+  read 6 %. A run in which a set has come back ends at the first step that has one over a tenth (`rope_energy_limit`,
+  chosen) behind it, however far, or at hand, with the rope by name and what helps. There is no potential energy in it,
+  so a step at a turning point can end a run for a small gain. A run in which none came back passes as it did and the
+  report names the rope, the step and the share (PHY-041); whether that too should end
   is the owner's (gate list, item 13).

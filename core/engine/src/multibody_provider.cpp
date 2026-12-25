@@ -1721,19 +1721,21 @@ void MultibodyProvider::weigh_ropes(const State& before, const State& after, dou
     const std::shared_ptr<KinematicsEntry> start = kinematics_entry(before.q, before.v, false);
     const std::shared_ptr<KinematicsEntry> solved = kinematics_entry(before.q, solved_velocity(after), false);
     const std::shared_ptr<KinematicsEntry> end = kinematics_entry(after.q, after.v, false);
+    std::vector<double> made(model_.ropes.size(), 0.0);
+    std::vector<RopeEnd> held_by;
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const Rope& rope = at(model_.ropes, r);
         const std::vector<RopePoint> points = rope_points(*start->kin, r, false);
         const std::vector<RopePoint> rates = rope_points(*solved->kin, r, false);
         const std::vector<RopeSegment> segments = rope_segments(points, r);
-        const std::vector<RopeSegment> ends = rope_segments(rope_points(*end->kin, r, false), r);
+        const std::vector<RopePoint> places = rope_points(*end->kin, r, false);
+        const std::vector<RopeSegment> ends = rope_segments(places, r);
         const std::vector<Eigen::Vector3d> forces = rope_forces(r, points, segments, rates, h);
         const double l = at(rope_rest_, r) / rope.segments;
         const double k = rope.axial_rigidity / l;
         const bool attached = at(rope_attached_, r) != 0;
         RopeWork& work = at(rope_work_, r);
-        double made = 0.0;
-        double stored = 0.0;
+        work.time = before.t;
         for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
             if (s == rope.segments - 1 && !attached) {
                 continue;
@@ -1745,47 +1747,59 @@ void MultibodyProvider::weigh_ropes(const State& before, const State& after, dou
             const double band = stretch_band(at(rates, s), at(rates, s + 1), h);
             const double store = 0.5 * k * e1 * e1;
             const double pull = at(forces, s).norm();
-            made += store - 0.5 * k * e0 * e0 - at(forces, s).dot(move) - band * (k * (e0 + e1 + band) + pull);
-            stored += store;
-            const double along = seg.length + seg.direction.dot(move);
-            const double across = (move - seg.direction * seg.direction.dot(move)).norm();
-            work.turn = std::max(work.turn, std::atan2(across, along));
+            at(made, r) += store - 0.5 * k * e0 * e0 - at(forces, s).dot(move) - band * (k * (e0 + e1 + band) + pull);
+            work.energy += store;
+            if (pull > 0.0) {
+                const double along = seg.length + seg.direction.dot(move);
+                const double across = (move - seg.direction * seg.direction.dot(move)).norm();
+                work.turn = std::max(work.turn, std::atan2(across, along));
+            }
         }
-        double mass = 0.0;
-        double motion = 0.0;
-        Eigen::Vector3d momentum = Eigen::Vector3d::Zero();
-        const auto weigh = [&](Eigen::Index body) {
-            const Matrix6d& inertia = at(inertia_, body);
-            const Vector6d rate = at(solved->kin->velocity, body);
-            const Vector6d change = rate - at(start->kin->velocity, body);
-            made -= 0.5 * change.dot(inertia * change);
-            motion += 0.5 * rate.dot(inertia * rate);
-            const Body& b = at(model_.bodies, body);
-            momentum += b.mass * rope_point(*solved->kin, body, b.com, false).velocity;
-            mass += b.mass;
-        };
-        for (const Eigen::Index node : rope.nodes) {
-            weigh(node);
+        std::vector<RopeMotionPoint> motion;
+        for (std::size_t i = 0; i < rope.nodes.size(); ++i) {
+            const Eigen::Index node = rope.nodes[i];
+            at(made, r) -= solve_loss(*start->kin, *solved->kin, node);
+            motion.push_back({places[i + 1].velocity, at(model_.bodies, node).mass * Eigen::Matrix3d::Identity()});
         }
         bool held = false;
-        if (rope.from_body >= 0) {
-            weigh(rope.from_body);
-        } else {
-            held = true;
+        const auto weigh_end = [&](Eigen::Index body, const Eigen::Vector3d& point, const RopePoint& place,
+                                   double pull) {
+            if (fixed_to_world(body)) {
+                held = true;
+                return;
+            }
+            const Body& b = at(model_.bodies, body);
+            const Eigen::Matrix3d to_world = at(end->kin->world, body).rotation.transpose();
+            motion.push_back(
+                {place.velocity, to_world * rope_end_mass(b.mass, point - b.com, b.inertia) * to_world.transpose()});
+            held_by.push_back({r, body, pull});
+        };
+        weigh_end(rope.from_body, rope.from_point, places.front(), forces.front().norm());
+        if (attached) {
+            weigh_end(rope.to_body, rope.to_point, places.back(), forces.back().norm());
         }
-        if (rope.to_body >= 0 && attached) {
-            weigh(rope.to_body);
-        } else if (attached) {
-            held = true;
+        work.energy += rope_motion_energy(motion, held);
+    }
+    for (const RopeEnd& one : held_by) {
+        double pulls = 0.0;
+        double ropes = 0.0;
+        for (const RopeEnd& other : held_by) {
+            if (other.body == one.body) {
+                pulls += other.pull;
+                ropes += 1.0;
+            }
         }
-        if (!held && mass > 0.0) {
-            motion -= 0.5 * momentum.squaredNorm() / mass;
+        double part = 1.0 / ropes;
+        if (pulls > 0.0) {
+            part = one.pull / pulls;
         }
-        const double energy = motion + stored;
-        if (made > 0.0 && energy > 0.0) {
-            work.share = made / energy;
+        at(made, one.rope) -= part * solve_loss(*start->kin, *solved->kin, one.body);
+    }
+    for (Eigen::Index r = 0; r < count(rope_work_.size()); ++r) {
+        RopeWork& work = at(rope_work_, r);
+        if (at(made, r) > 0.0 && work.energy > 0.0) {
+            work.share = at(made, r) / work.energy;
         }
-        work.time = before.t;
     }
     const bool returned = rope_run_returned_ || rope_returns_ > 0;
     for (Eigen::Index r = 0; r < count(rope_work_.size()); ++r) {
@@ -1805,6 +1819,12 @@ void MultibodyProvider::weigh_ropes(const State& before, const State& after, dou
     }
 }
 
+// Backward Euler's loss of a body in the solve: that of the change of its velocity at the start configuration, J.
+double MultibodyProvider::solve_loss(const Kinematics& start, const Kinematics& solved, Eigen::Index body) const {
+    const Vector6d change = at(solved.velocity, body) - at(start.velocity, body);
+    return 0.5 * change.dot(at(inertia_, body) * change);
+}
+
 std::string MultibodyProvider::unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const {
     std::string name = "rope " + std::to_string(rope);
     if (!at(model_.ropes, rope).name.empty()) {
@@ -1813,7 +1833,7 @@ std::string MultibodyProvider::unresolved_rope(Eigen::Index rope, const RopeWork
     std::ostringstream out;
     out.precision(3);
     out << name << " moves too fast for a step of " << h << " s: the step from " << work.time << " s made "
-        << 100.0 * work.share << " % of the energy the rope and what it joins held at its end from nothing (limit "
+        << 100.0 * work.share << " % of the energy of the rope's own motion and stretch from nothing (limit "
         << 100.0 * config_.rope_energy_limit << " %, ENG-047), a segment turning by " << work.turn
         << " rad in it; use a smaller physics step or fewer segments";
     return out.str();
@@ -4269,7 +4289,10 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
 // the tier by name; on a parent fixed in space J_P = 0, r = 0, the pair is feed-forward (gravity, applied loads) and
 // the check of prepare_carried has nothing to decide, as on the default tier.
 bool MultibodyProvider::carried_parent_fixed(const CarriedJoint& joint) const {
-    Eigen::Index body = at(model_.members, joint.member).parent;
+    return fixed_to_world(at(model_.members, joint.member).parent);
+}
+
+bool MultibodyProvider::fixed_to_world(Eigen::Index body) const {
     while (body >= 0) {
         if (at(model_.bodies, body).joint.type != JointType::Fixed) {
             return false;

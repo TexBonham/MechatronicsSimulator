@@ -139,22 +139,38 @@ struct MultibodyModel;
 // at the start: backward Euler's loss. Summed over the segments, the nodes and the two bodies the rope joins, their
 // energy grows by the work of everything else on them and by
 //   made = sum of [k e1_+^2 / 2 - k e0_+^2 / 2 - F . h u_1] - sum of dv^T I dv / 2,
-// exactly, but for what the two bodies' own turning and joints add. Where it is above 0 the step has put in energy that
-// nothing supplied. For an undamped segment of the set the bracket is
+// exactly, but for what the two bodies' own turning and joints add. Where several ropes end on a body its loss is
+// theirs together: each takes a part in proportion to the force it pulls the body with, or an equal one when none
+// pulls, so the sum over the ropes is what the step made. Where made is above 0 the step has put in energy that nothing
+// supplied. For an undamped segment of the set the bracket is
 //   - k (e' - e0)^2 / 2 + k e' (x + a) + k (x + a)^2 / 2 - T (h u_t)^2 / abs(d0):
 // a resolved step loses. It gains where the segment turns by theta = h u_t / l far enough: against the motion across it
 // of its two ends, reduced mass m, by (h^2 k / m) theta^2 / 4 + h^2 F / (m l), so with h^2 k / m in the thousands, as on
 // nodes of a gram at 1 ms, a few hundredths of a radian in a step double that motion's energy. No bound on theta alone
-// says so, and none on made alone what it is worth. Hence the share
-//   made / (the kinetic energy of the nodes and the two bodies, less that of their common motion where neither end is
-//   held by the world, + the segments' springs, all at the step's end),
-// 0 where made is not above the round-off of its stretches (the dead band above). Backward Euler's steps only: the
+// says so, and none on made alone what it is worth. Hence the share made / E, 0 where made is not above the round-off
+// of its stretches (the dead band above), of the energy of the rope's own motion and stretch at the step's end:
+//   E = min over c of sum of (v_i - c)^T M_i (v_i - c) / 2 + sum of k e1_+^2 / 2,
+// i the rope's points. A node has M = m 1. An end on a body, r from its center of mass to the attachment, I_c its
+// inertia about it and [r] w = r x w, has
+//   M^-1 = 1 / m - [r] I_c^-1 [r],  or M = m 1 + m^2 [r] (I_c - m [r] [r])^-1 [r], which holds without inertia too:
+// v^T M v / 2 is the least kinetic energy the body can have while that point moves at v (over its rate w, of
+// m abs(v + [r] w)^2 / 2 + w^T I_c w / 2). What the body holds beyond that, and the motion c the points have in common,
+// is not the rope's: a light rope on a heavy rod that turns is weighed by what it and its load do about the rod's end.
+// Two ends alone, M_a and M_b, have (v_b - v_a)^T (M_a^-1 + M_b^-1)^-1 (v_b - v_a) / 2, the reduced mass. An end held
+// by the world, or by a body fixed to it, sets c = 0; a rope that let go has no lower end. A body on any other joint is
+// taken as free there: the joint can only make the point heavier, so E errs low and the share high. Points held at
+// their center of mass give their kinetic energy less that of their common motion. Backward Euler's steps only: the
 // second-order tier and a held step read 0.
-// Limit. MultibodyConfig::rope_energy_limit, 0.1, chosen: between 0.05 and 0.2 it parts the same ropes, those that keep
-// to the energy they had from those that gain it from nothing. A run whose taut set has come back, which until now ended
-// there, ends at the first step, state as it was, at which it has a step over the limit behind it or at hand:
-// UnresolvedStepError with the rope's name, the share, how far a segment turned and what helps. A run in which no set
-// came back goes on, as it did; what the adapter reports of it is in PHY-041.
+// Limit. MultibodyConfig::rope_energy_limit, 0.1, chosen. Of 360 ropes drawn at random (rods of 0.5 and 50 kg on a
+// hinge, a 50 kg trolley, free pairs, a fixed top, two ropes on a body, two bodies of one tree) 143 end at 1 ms, 150
+// would at 0.05 and 132 at 0.2; one at 0.1 ms. None that ran without a step over it gained more than 0.1 E in a step.
+// A run whose taut set has come back, which until now ended there, ends at the first step, state as it was, at which it
+// has a step over the limit behind it, however far back, or at hand: UnresolvedStepError with the rope's name, that
+// step's time and share, how far a segment that pulled turned in it, and what helps. A run in which no set came back
+// goes on, as it did; what the adapter reports of it is in PHY-041.
+// E holds no potential energy. Where a rope hung from a held or heavy end turns back it is all but still, E is small,
+// and a step there can end a run for a gain small beside what the rope held a moment before. A smaller step helps there
+// as elsewhere.
 //
 // Attachment (round 5 ruling 14): the top segment hangs from from_body through a damped spherical joint. With
 // omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T, the joint torque on the segment is
@@ -217,8 +233,8 @@ struct RopeOutput {
     bool snatch_underestimated = false;  // snatch_omega_h > Rope::snatch_resolution_limit: first snatch peak
                                          // about 15 % low
     double scheme_decay = 0.0;           // pi omega h of the swing mode (ruling 21); 0 without gravity
-    // Energy from nothing: the step's share and the most a segment turned in it, rad. 0 on the second-order tier and in a
-    // held step.
+    // Energy from nothing: the step's share and the most a segment that pulled turned in it, rad. 0 on the second-order
+    // tier and in a held step.
     double energy_share = 0.0;
     double turn = 0.0;
     bool set_returned = false;  // the step's taut set came back in this rope (A set that comes back)
@@ -277,6 +293,20 @@ struct SegmentVerdict {
 // The next set, segment by segment in the order given; one_at_a_time: of the judged segments that disagree only the
 // first changes (A set that comes back, 3).
 [[nodiscard]] std::vector<std::uint8_t> next_taut_set(const std::vector<SegmentVerdict>& segments, bool one_at_a_time);
+
+// The mass a body shows at a point at arm from its center of mass (Energy from nothing): M with u^T M u / 2 the least
+// kinetic energy it can have while that point moves at u. mass kg, inertia about the center of mass, kg m^2, in the
+// axes of arm and M.
+[[nodiscard]] Eigen::Matrix3d rope_end_mass(double mass, const Eigen::Vector3d& arm, const Eigen::Matrix3d& inertia);
+
+// A point of a rope with its velocity and the mass it shows, both in world axes.
+struct RopeMotionPoint {
+    Eigen::Vector3d velocity = Eigen::Vector3d::Zero();  // m/s
+    Eigen::Matrix3d mass = Eigen::Matrix3d::Zero();      // kg
+};
+
+// The kinetic part of E (Energy from nothing), J; held: an end is held by the world.
+[[nodiscard]] double rope_motion_energy(const std::vector<RopeMotionPoint>& points, bool held);
 
 // Throws InvalidModelError when a rope parameter is out of range (also used for the per-step rest length).
 void validate_rope_parameters(const Rope& rope, Eigen::Index index);

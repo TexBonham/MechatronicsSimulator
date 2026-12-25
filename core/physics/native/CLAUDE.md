@@ -52,10 +52,10 @@ characters in strings are ParseErrors; nesting capped at 64 levels; empty or tru
 | Helpers | src/native_adapter.cpp | 75 |
 | Joint extras | src/native_adapter.cpp | 281 |
 | Engine | src/native_adapter.cpp | 460 |
-| Adapter | src/native_adapter.cpp | 630 |
-| Inputs | src/native_adapter.cpp | 1186 |
-| Step and outputs | src/native_adapter.cpp | 1385 |
-| Mid-run changes | src/native_adapter.cpp | 1744 |
+| Adapter | src/native_adapter.cpp | 631 |
+| Inputs | src/native_adapter.cpp | 1195 |
+| Step and outputs | src/native_adapter.cpp | 1420 |
+| Mid-run changes | src/native_adapter.cpp | 1783 |
 | Fixtures and helpers | tests/test_native_adapter.cpp | 34 |
 | Load and step | tests/test_native_adapter.cpp | 164 |
 | Joint drives (PHY-034) | tests/test_native_adapter.cpp | 243 |

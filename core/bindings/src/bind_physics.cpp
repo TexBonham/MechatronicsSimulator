@@ -335,8 +335,9 @@ void bind_adapter(py::module_& m) {
                 return std::make_tuple(record.steps, record.h, record.limit, ropes);
             },
             "A copy: (engine steps, engine step s, limit of the share, per rope (steps its taut set came back in, start "
-            "of the first s, largest share of its energy one step made from nothing, start of that step s, most a "
-            "segment turned in it rad, steps above the limit, held tension N)).");
+            "of the first s, largest share of the energy of its own motion and stretch one step made from nothing, "
+            "start of that step s, most a segment that pulled turned in it rad, steps above the limit, held tension "
+            "N)).");
 
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",

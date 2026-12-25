@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Eigen/Cholesky>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <Eigen/QR>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -11,13 +13,16 @@
 #include <string>
 #include <vector>
 
+#include "energy_helpers.hpp"
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
+#include "mechsim/engine/spatial.hpp"
 #include "mechsim/engine/state.hpp"
 #include "multibody_fixtures.hpp"
 #include "reaction_helpers.hpp"
 #include "rope_helpers.hpp"
+#include "spec_tolerances.hpp"
 
 namespace mechsim::engine::test {
 
@@ -130,15 +135,15 @@ inline RopeRig falling_rig(double rest, int segments) {
     return rig;
 }
 
-// A rod of 0.5 kg on a free hinge, set spinning, a point on undamped or damped rope hung at rest from its tip; no
+// A rod on a free hinge, set spinning, a point on undamped or damped rope hung at rest from its tip; no
 // input.
 inline RopeRig spinning_rod_rig(double arm, double rate, int segments, double damping, double mass, double rest,
-                                double rigidity) {
+                                double rigidity, double bar = 0.5) {
     RopeRig rig;
     rig.name = "rod of " + std::to_string(arm) + " m spinning at " + std::to_string(rate) + " rad/s, " +
                std::to_string(segments) + " segments";
     rig.model.gravity = Eigen::Vector3d(0.0, -gravity, 0.0);
-    rig.model.bodies.push_back(rod("rod", -1, Eigen::Vector3d::Zero(), arm, 0.5));
+    rig.model.bodies.push_back(rod("rod", -1, Eigen::Vector3d::Zero(), arm, bar));
     const Eigen::Vector3d tip(arm, 0.0, 0.0);
     const Eigen::Vector3d end = tip - Eigen::Vector3d(0.0, rest, 0.0);
     const Eigen::Index load = add_bob(rig.model, end, mass);
@@ -257,18 +262,24 @@ struct SegmentStep {
     double speeds = 0.0;      // and of their solved rates, m/s
 
     // The round-off of the pull (ENG-047's row "Rope, a set that comes back", the balance's bound): what it is read
-    // from is k times the ends' places and h times their speeds, and c times those speeds; 64 units of 2^-53 stand for
-    // the backward error of the step's solve, which grows with its unknowns, 45 at most in these rigs.
+    // from is k times the ends' places and h times their speeds, and c times those speeds; the units stand for the
+    // backward error of the step's solve, which grows with its unknowns, 45 at most in these rigs.
     [[nodiscard]] double round_off(double h) const {
-        constexpr double units = 64.0;
-        return units * std::ldexp(1.0, -53) * (stiffness * (distance + h * speeds) + damping * speeds);
+        return spec_tolerance::eng_047_round_off_units * std::ldexp(1.0, -53) *
+               (stiffness * (distance + h * speeds) + damping * speeds);
+    }
+
+    // The engine's dead band on this stretch, m (rope.hpp, A set that comes back, 1).
+    [[nodiscard]] double band(double h) const {
+        return Rope::stretch_round_off * std::ldexp(1.0, -52) * (distance + h * speeds);
     }
 };
 
+// Of rope r; its pull only where the model has no other rope.
 inline std::vector<SegmentStep> segment_steps(const MultibodyProvider& provider, const State& before,
-                                              const State& after, double h) {
+                                              const State& after, double h, std::size_t r = 0) {
     const MultibodyModel& model = provider.model();
-    const Rope& rope = model.ropes[0];
+    const Rope& rope = model.ropes[r];
     const std::vector<BodyOutput> start = provider.body_states(before.q, before.v);
     const std::vector<BodyOutput> end = provider.body_states(after.q, after.v);
     const std::vector<Eigen::Vector3d> v0 = com_velocities(provider, before);
@@ -281,6 +292,13 @@ inline std::vector<SegmentStep> segment_steps(const MultibodyProvider& provider,
     std::vector<Eigen::Vector3d> rate;
     std::vector<Eigen::Vector3d> early;
     for (std::size_t i = 0; i < bodies.size(); ++i) {
+        if (bodies[i] < 0) {
+            from.push_back(rope.from_point);
+            to.push_back(rope.from_point);
+            rate.emplace_back(Eigen::Vector3d::Zero());
+            early.emplace_back(Eigen::Vector3d::Zero());
+            continue;
+        }
         const auto b = static_cast<std::size_t>(bodies[i]);
         Eigen::Vector3d local = Eigen::Vector3d::Zero();
         if (i == 0) {
@@ -335,6 +353,61 @@ inline std::vector<SegmentStep> segment_steps(const MultibodyProvider& provider,
         seg.transverse = h * (u - n * n.dot(u)).norm();
     }
     return out;
+}
+
+// The energy of a rope's own motion and stretch (rope.hpp, Energy from nothing) read from a state: the least kinetic
+// energy its nodes and the bodies it ends on can have with its points moving about each other as they do, over a motion
+// common to all points (none where the top is held by the world) and over how the bodies turn, as one linear least
+// squares problem and not by the mass a body shows at a point; and the segments' springs. The rope holds its load.
+inline double own_energy(const MultibodyProvider& provider, const State& state, std::size_t r = 0) {
+    const MultibodyModel& model = provider.model();
+    const Rope& rope = model.ropes[r];
+    const std::vector<BodyOutput> bodies = provider.body_states(state.q, state.v);
+    const auto rows = static_cast<Eigen::Index>(3 * rope.nodes.size() + 12);
+    Eigen::MatrixXd weighed = Eigen::MatrixXd::Zero(rows, 9);
+    Eigen::VectorXd motion = Eigen::VectorXd::Zero(rows);
+    std::vector<Eigen::Vector3d> places;
+    Eigen::Index row = 0;
+    Eigen::Index turning = 3;
+    const auto add = [&](Eigen::Index index, const Eigen::Vector3d& local, bool end) {
+        const auto b = static_cast<std::size_t>(index);
+        const Body& body = model.bodies[b];
+        const BodyOutput& out = bodies[b];
+        const double root = std::sqrt(body.mass);
+        places.push_back(body_point(out, local));
+        weighed.block<3, 3>(row, 0) = root * Eigen::Matrix3d::Identity();
+        motion.segment<3>(row) = root * point_velocity(out, local);
+        if (end) {
+            const Eigen::Matrix3d axes = out.orientation.toRotationMatrix();
+            const Eigen::Vector3d arm = axes * (local - body.com);
+            weighed.block<3, 3>(row, turning) = -root * spatial::skew(arm);
+            const Eigen::Matrix3d inertia = axes * body.inertia * axes.transpose();
+            weighed.block<3, 3>(row + 3, turning) = inertia.llt().matrixU().toDenseMatrix();
+            row += 3;
+            turning += 3;
+        }
+        row += 3;
+    };
+    if (rope.from_body < 0) {
+        places.push_back(rope.from_point);
+    } else {
+        add(rope.from_body, rope.from_point, true);
+    }
+    for (const Eigen::Index node : rope.nodes) {
+        add(node, Eigen::Vector3d::Zero(), false);
+    }
+    add(rope.to_body, rope.to_point, true);
+    if (rope.from_body < 0 || model.bodies[static_cast<std::size_t>(rope.from_body)].joint.type == JointType::Fixed) {
+        weighed.leftCols<3>().setZero();
+    }
+    const Eigen::VectorXd least = weighed.completeOrthogonalDecomposition().solve(motion);
+    double energy = 0.5 * (motion - weighed * least).squaredNorm();
+    const double l = rope.rest_length / rope.segments;
+    for (std::size_t i = 0; i + 1 < places.size(); ++i) {
+        const double stretch = std::max((places[i + 1] - places[i]).norm() - l, 0.0);
+        energy += 0.5 * (rope.axial_rigidity / l) * stretch * stretch;
+    }
+    return energy;
 }
 
 }  // namespace mechsim::engine::test

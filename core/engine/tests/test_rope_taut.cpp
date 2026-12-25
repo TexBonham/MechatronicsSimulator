@@ -1,13 +1,15 @@
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <Eigen/LU>
-#include <catch2/catch_test_macros.hpp>
 #include <algorithm>
+#include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <numbers>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,6 +20,7 @@
 #include "mechsim/engine/multibody_model.hpp"
 #include "mechsim/engine/multibody_provider.hpp"
 #include "mechsim/engine/rope.hpp"
+#include "mechsim/engine/spatial.hpp"
 #include "rope_helpers.hpp"
 #include "rope_rigs.hpp"
 #include "spec_tolerances.hpp"
@@ -625,25 +628,29 @@ TEST_CASE("the taut set of ropes drawn at random settles when it comes back", "[
 // A rope at its rest length between two ends in free fall holds nothing, whatever set round-off picks: both ends are on
 // backward Euler's fall, g h^2 n (n + 1) / 2 after n steps. What a segment pulls is a stretch inside the dead band, 16
 // units of 2^-52 of what it is read from (the ends' distances from the origin and h times their speeds), times
-// k + c / h; on the 2 kg end for the whole time t that is at most pull t (t + h) / (2 m) of distance, beside n sums of
-// round-off.
+// k + c / h; on the lighter end for the whole time t that is at most pull t (t + h) / (2 m) of distance, beside n sums,
+// each off by a unit of 2^-53 of the place it gives and the step it adds by one of its own.
 TEST_CASE("a rope at its limit to the last bit falls free with its ends", "[ENG-047][ENG-025]") {
     for (const int segments : {2, 8, 12}) {
         for (const double h : {1e-3, 1e-4}) {
             CAPTURE(segments, h);
-            const RopeRig rig = mechsim::engine::test::falling_rig(0.3, segments);
+            const double laid = 0.3;
+            const RopeRig rig = mechsim::engine::test::falling_rig(laid, segments);
             const int steps = 100;
             const Returned out = watch_rig(rig, h, steps);
             check_rig(out);
             const double fallen = 0.5 * gravity * h * h * steps * (steps + 1.0);
             const double time = steps * h;
-            const double reads = 2.0 * (fallen + 0.3 + h * gravity * time);
-            const double l = 0.3 / segments;
+            const double reads = 2.0 * (fallen + laid + h * gravity * time);
+            const double l = laid / segments;
             const double slope = (rig.model.ropes[0].axial_rigidity + rig.model.ropes[0].damping / h) / l;
             const double pull = slope * Rope::stretch_round_off * std::ldexp(1.0, -52) * reads;
-            const double bound = pull * time * (time + h) / (2.0 * 2.0) + steps * std::ldexp(1.0, -52) * (fallen + 0.3);
+            const double lighter = std::min(rig.model.bodies[0].mass, rig.model.bodies[1].mass);
+            const double sums = steps * mechsim::engine::test::spec_tolerance::eng_047_fall_units *
+                                std::ldexp(1.0, -53) * (fallen + laid);
+            const double bound = pull * time * (time + h) / (2.0 * lighter) + sums;
             const double top = (out.top - Eigen::Vector3d(0.0, 0.0, -fallen)).norm();
-            const double load = (out.load - Eigen::Vector3d(0.0, 0.0, -0.3 - fallen)).norm();
+            const double load = (out.load - Eigen::Vector3d(0.0, 0.0, -laid - fallen)).norm();
             std::printf("  off the free fall by %.2e and %.2e m, at most %.2e\n", top, load, bound);
             CHECK(top <= bound);
             CHECK(load <= bound);
@@ -762,75 +769,397 @@ TEST_CASE("changing one taut segment at a time ends where changing all at once g
 }
 
 // ===== Energy from nothing (brief M9-E3) ===================================
-// The share of its energy a rope's step makes from nothing (rope.hpp, Energy from nothing).
+// What a rope's step makes from nothing, as a share of the energy of its own motion and stretch (rope.hpp, Energy from
+// nothing).
 
-// Two points joined by a rope and nothing else: gravity's work is exact at the step's velocity, so all the energy the
-// pair gains in a step is made, and the share is that gain over the kinetic energy about their common motion and the
-// springs', read here from the states. Thrown about each other at 30 rad/s, the nodes of eight undamped segments kicked
-// 5 m/s to either side in turn, they gain at 1 ms. The
-// energies are read from positions and speeds of order 1 m and 10 m/s, about 1e-15 of some 100 J each; the share leaves
-// out the round-off of the stretches on purpose, k e times 16 units of 2^-52 of the ends' distance a segment.
-TEST_CASE("a rope's energy share is what the step adds to a free pair", "[ENG-047]") {
-    RopeRig rig = mechsim::engine::test::falling_rig(0.3, 8);
-    rig.model.ropes[0].damping = 0.0;
+// What a rope's step makes is what the energy gains where nothing else puts any in: gravity's work is exact at the
+// step's velocity, and a body that turns adds nothing of its own when its inertia is the same about every axis (I w is
+// then along w, and w^T I w / 2 the same at both ends of the step). So on points, on a trolley and on such bodies the
+// shares times the ropes' own energies, both read from the states (own_energy, rope_rigs.hpp), add up to the gain.
+//
+// Two things stand between them. The engine leaves out the round-off of the stretches on purpose, per segment its dead
+// band times k (e0 + e1 + band) and the pull. And both sides are sums read to units of 2^-53 of their terms: the
+// energies of every body and segment at both ends of the step, the springs' from lengths, k e times the ends' places;
+// and the work of what the solve leaves of the balance, of k times how far the ends move, over how far they move. Under
+// 60 terms and 45 unknowns in these rigs, so the balance's units.
+struct EnergyStep {
+    double gain = 0.0;     // J
+    double claimed = 0.0;  // the shares times the ropes' own energies, J
+    double bound = 0.0;    // J
+    double largest = 0.0;  // share
+    bool every = true;     // every rope makes some: one that loses reads 0 and what it loses is not in claimed
+};
+
+std::vector<EnergyStep> watch_energy(const RopeRig& rig, double h, int steps) {
     MultibodyConfig config;
     config.rope_energy_limit = std::numeric_limits<double>::infinity();
     MultibodyProvider provider(rig.model, config);
-    SemiImplicitEuler integrator(StepConfig{1e-3});
+    SemiImplicitEuler integrator(StepConfig{h});
     State state = rig.start;
-    const Rope& rope = rig.model.ropes[0];
-    const double k = rope.axial_rigidity * rope.segments / rope.rest_length;
-    std::vector<Eigen::Index> bodies{rope.from_body, rope.to_body};
-    bodies.insert(bodies.end(), rope.nodes.begin(), rope.nodes.end());
-    const auto start = provider.body_states(state.q, state.v);
-    for (const Eigen::Index b : bodies) {
-        state.v[provider.velocity_offset(b)] = 30.0 * (start[static_cast<std::size_t>(b)].position.z() + 0.1);
-    }
-    double kick = 5.0;
-    for (const Eigen::Index node : rope.nodes) {
-        state.v[provider.velocity_offset(node)] += kick;
-        kick = -kick;
-    }
-    double energy = mechanical_energy(provider, state);
-    int gained = 0;
-    double worst = 0.0;
-    double largest = 0.0;
-    for (int n = 0; n < 400; ++n) {
-        static_cast<void>(provider.step(integrator, state));
-        const double next = mechanical_energy(provider, state);
-        double mass = 0.0;
-        double motion = 0.0;
-        double fall = 0.0;
-        double reach = 0.0;
-        Eigen::Vector3d momentum = Eigen::Vector3d::Zero();
-        for (const Eigen::Index b : bodies) {
-            const auto& out = provider.outputs().bodies[static_cast<std::size_t>(b)];
-            const double m = rig.model.bodies[static_cast<std::size_t>(b)].mass;
-            mass += m;
-            momentum += m * out.origin_velocity;
-            motion += 0.5 * m * out.origin_velocity.squaredNorm();
-            fall -= m * rig.model.gravity.dot(out.position);
-            reach = std::max(reach, out.position.norm());
+    const auto terms = [&provider](const State& at) {
+        double sum = 0.0;
+        const auto bodies = provider.body_states(at.q, at.v);
+        const auto speeds = mechsim::engine::test::com_velocities(provider, at);
+        for (std::size_t b = 0; b < bodies.size(); ++b) {
+            const auto& body = provider.model().bodies[b];
+            const Eigen::Vector3d turning = bodies[b].spatial_velocity.head<3>();
+            const Eigen::Vector3d place = mechsim::engine::test::body_point(bodies[b], body.com);
+            sum += 0.5 * body.mass * speeds[b].squaredNorm() + 0.5 * body.inertia.norm() * turning.squaredNorm() +
+                   body.mass * std::abs(provider.model().gravity.dot(place));
         }
-        const double held = next - fall - 0.5 * momentum.squaredNorm() / mass;
-        const double share = provider.outputs().ropes[0].energy_share;
-        const double made = std::max(next - energy, 0.0);
-        const double stretch = std::sqrt(2.0 * std::max(next - fall - motion, 0.0) / k) + std::sqrt(2.0 * held / k);
-        const double left_out =
-            rope.segments * 3.0 * k * stretch * Rope::stretch_round_off * std::ldexp(1.0, -52) * 2.0 * (reach + 0.1);
-        const double read = 64.0 * std::ldexp(1.0, -52) * (std::abs(next) + std::abs(fall) + motion);
-        worst = std::max(worst, std::abs(share * held - made) / (left_out + read));
-        gained += static_cast<int>(share > 0.0);
-        largest = std::max(largest, share);
+        return sum;
+    };
+    std::vector<EnergyStep> out;
+    double energy = mechanical_energy(provider, state);
+    for (int n = 0; n < steps; ++n) {
+        const State before = state;
+        static_cast<void>(provider.step(integrator, state));
+        EnergyStep step;
+        double read = terms(before) + terms(state);
+        for (std::size_t r = 0; r < rig.model.ropes.size(); ++r) {
+            const double share = provider.outputs().ropes[r].energy_share;
+            step.claimed += share * mechsim::engine::test::own_energy(provider, state, r);
+            step.largest = std::max(step.largest, share);
+            step.every = step.every && share > 0.0;
+            for (const SegmentStep& seg : mechsim::engine::test::segment_steps(provider, before, state, h, r)) {
+                const double e0 = std::max(seg.start / seg.stiffness, 0.0);
+                const double e1 = std::max(seg.end, 0.0);
+                const double l = rig.model.ropes[r].rest_length / rig.model.ropes[r].segments;
+                const double pull = seg.stiffness * (std::abs(seg.stretch) + e0 * seg.transverse / l);
+                step.bound += seg.band(h) * (seg.stiffness * (e0 + e1 + seg.band(h)) + pull);
+                const double moved = h * seg.speeds;
+                read += seg.stiffness * ((e0 + e1) * (seg.distance + moved) + moved * moved);
+            }
+        }
+        step.bound += mechsim::engine::test::spec_tolerance::eng_047_round_off_units * std::ldexp(1.0, -53) * read;
+        const double next = mechanical_energy(provider, state);
+        step.gain = next - energy;
         energy = next;
+        out.push_back(step);
+    }
+    return out;
+}
+
+struct EnergyRun {
+    int gained = 0;        // steps in which every rope made some
+    double largest = 0.0;  // share
+    double worst = 0.0;    // of the bound
+};
+
+EnergyRun check_energy(const RopeRig& rig, double h, int steps) {
+    EnergyRun out;
+    for (const EnergyStep& step : watch_energy(rig, h, steps)) {
+        out.largest = std::max(out.largest, step.largest);
+        double off = step.gain - step.claimed;
+        if (step.every) {
+            ++out.gained;
+            off = std::abs(off);
+        }
+        out.worst = std::max(out.worst, off / step.bound);
     }
     std::printf(
-        "ENG-047 energy share, a free pair: %d of 400 steps gain, up to %.3f of the energy; off the states' by "
-        "at most %.2f of the round-off\n",
-        gained, largest, worst);
+        "ENG-047 energy share, %s, h %g s: %d of %d steps gain in every rope, up to %.3f; off the states' by at "
+        "most %.2f of the round-off\n",
+        rig.name.c_str(), h, out.gained, steps, out.largest, out.worst);
+    return out;
+}
+
+// The nodes' speeds, m/s, with one added along x that changes side from node to node.
+void kick_nodes(RopeRig& rig, double speed, std::size_t r = 0) {
+    const MultibodyProvider provider(rig.model);
+    for (const Eigen::Index node : rig.model.ropes[r].nodes) {
+        rig.start.v[provider.velocity_offset(node)] += speed;
+        speed = -speed;
+    }
+}
+
+// A load of the given mass held 3 cm off its center of mass by 0.3 m of undamped rope of eight segments, turning, from
+// a trolley, from a heavy body 5 cm off its center that turns, from a body fixed to the world or from the world.
+RopeRig turning_rig(int top, double mass) {
+    RopeRig rig;
+    rig.name = "turning load, top " + std::to_string(top);
+    rig.model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    const Eigen::Vector3d end(0.0, 0.0, -0.3);
+    const Eigen::Vector3d arm(0.03, 0.0, 0.0);
+    Rope rope = mechsim::engine::test::rig_rope(-1, 0, 8, 0.3, 0.0);
+    if (top < 3) {
+        rope.from_body = 0;
+        rope.to_body = 1;
+        rig.model.bodies.push_back(mechsim::engine::test::slide("top", -1, Eigen::Vector3d::UnitX(), 50.0));
+    }
+    if (top == 1) {
+        rope.from_point = Eigen::Vector3d(0.0, 0.05, 0.0);
+        rig.model.bodies[0].joint.type = JointType::Free;
+        rig.model.bodies[0].joint.position = -rope.from_point;
+    }
+    if (top == 2) {
+        rig.model.bodies[0].joint.type = JointType::Fixed;
+    }
+    const Eigen::Index load = add_bob(rig.model, end - arm, mass);
+    rig.model.bodies.back().joint.type = JointType::Free;
+    rope.to_point = arm;
+    static_cast<void>(add_rope(rig.model, rope, Eigen::Vector3d::Zero(), end));
+    for (std::size_t b = 0; b <= static_cast<std::size_t>(load); ++b) {
+        rig.model.bodies[b].inertia = 2e-3 * rig.model.bodies[b].mass * Eigen::Matrix3d::Identity();
+    }
+    mechsim::engine::test::start_at_rest(rig);
+    const MultibodyProvider provider(rig.model);
+    const Eigen::Index at = provider.velocity_offset(load);
+    rig.start.v.segment<6>(at) << 1.0, 0.5, -0.5, 3.0, 9.0, 6.0;
+    if (top == 0) {
+        rig.start.v[0] = 1.0;
+    }
+    if (top == 1) {
+        rig.start.v.segment<6>(0) << 0.5, 0.0, 0.2, 2.0, 1.0, 3.0;
+    }
+    kick_nodes(rig, 5.0);
+    return rig;
+}
+
+TEST_CASE("a rope's energy share is what the step adds to the ends and nodes it moves", "[ENG-047]") {
+    RopeRig pair = mechsim::engine::test::falling_rig(0.3, 8);
+    pair.model.ropes[0].damping = 0.0;
+    const MultibodyProvider provider(pair.model);
+    const auto start = provider.body_states(pair.start.q, pair.start.v);
+    for (std::size_t b = 0; b < start.size(); ++b) {
+        pair.start.v[provider.velocity_offset(static_cast<Eigen::Index>(b))] = 30.0 * (start[b].position.z() + 0.1);
+    }
+    kick_nodes(pair, 5.0);
+    std::vector<RopeRig> rigs{pair};
+    for (const int top : {0, 1, 2, 3}) {
+        rigs.push_back(turning_rig(top, 0.2));
+    }
+    for (const RopeRig& rig : rigs) {
+        CAPTURE(rig.name);
+        const EnergyRun out = check_energy(rig, 1e-3, 400);
+        CHECK(out.gained > 0);
+        CHECK(out.largest > MultibodyConfig::default_rope_energy_limit);
+        CHECK(out.worst <= 1.0);
+    }
+}
+
+// A load two ropes hold loses its motion once: each rope takes the part its own pull has in the two. Drawn from a seed:
+// a point of 0.1 to 3 kg on two undamped ropes of 4 to 8 segments from two points of the world, the nodes kicked.
+RopeRig two_rope_rig(unsigned seed) {
+    std::mt19937_64 generator(seed);
+    const auto draw = [&generator](double low, double high) {
+        return low + (high - low) * std::generate_canonical<double, 53>(generator);
+    };
+    RopeRig rig;
+    rig.name = "a load on two ropes, " + std::to_string(seed);
+    rig.model.gravity = Eigen::Vector3d(0.0, 0.0, -gravity);
+    const Eigen::Index load = add_bob(rig.model, Eigen::Vector3d::Zero(), std::pow(10.0, draw(-1.0, 0.5)));
+    for (const double side : {-1.0, 1.0}) {
+        const double length = draw(0.2, 0.5);
+        Rope rope = mechsim::engine::test::rig_rope(-1, load, 4 + static_cast<int>(draw(0.0, 5.0)), length, 0.0);
+        const double laid = length * draw(0.97, 1.0);
+        const double x = side * draw(0.3, 1.0);
+        rope.from_point = laid * Eigen::Vector3d(x, draw(-0.3, 0.3), 1.0).normalized();
+        static_cast<void>(add_rope(rig.model, rope, rope.from_point, Eigen::Vector3d::Zero()));
+    }
+    mechsim::engine::test::start_at_rest(rig);
+    rig.start.v.head<3>() << draw(-1.0, 1.0), draw(-1.0, 1.0), draw(-1.0, 1.0);
+    kick_nodes(rig, draw(2.0, 6.0), 0);
+    kick_nodes(rig, draw(2.0, 6.0), 1);
+    return rig;
+}
+
+TEST_CASE("the ropes that end on one body share its loss", "[ENG-047]") {
+    for (unsigned seed = 0; seed < 12; ++seed) {
+        const RopeRig rig = two_rope_rig(seed);
+        CAPTURE(rig.name);
+        const EnergyRun out = check_energy(rig, 1e-3, 300);
+        CHECK(out.gained > 0);
+        CHECK(out.worst <= 1.0);
+    }
+    // Without gravity a second rope laid slack pulls nothing and its nodes rest: the load's loss and the gain are the
+    // first one's, which the load draws taut.
+    RopeRig slack = two_rope_rig(0);
+    slack.model.gravity.setZero();
+    slack.model.ropes[0].rest_length = slack.model.ropes[0].from_point.norm();
+    slack.model.ropes[1].rest_length *= 1.5;
+    slack.start.v.setZero();
+    slack.start.v.head<3>() = -2.0 * slack.model.ropes[0].from_point.normalized();
+    kick_nodes(slack, 5.0);
+    int gained = 0;
+    double worst = 0.0;
+    for (const EnergyStep& step : watch_energy(slack, 1e-3, 100)) {
+        if (step.claimed > 0.0) {
+            ++gained;
+            worst = std::max(worst, std::abs(step.gain - step.claimed) / step.bound);
+        }
+    }
+    std::printf(
+        "ENG-047 energy share, the second rope slack: %d of 100 steps gain, off by at most %.2f of the "
+        "round-off\n",
+        gained, worst);
     CHECK(gained > 0);
-    CHECK(largest > MultibodyConfig::default_rope_energy_limit);
     CHECK(worst <= 1.0);
+}
+
+// The mass a body shows at a point r from its center of mass (rope.hpp, E): against the inverse of
+// 1 / m - [r] I_c^-1 [r], and against the least of m abs(u + [r] w)^2 / 2 + w^T I_c w / 2 over w, which no drawn w goes
+// below; a body without inertia only shows its mass along r. Round-off grows with how far the inertias differ, a factor
+// of 10 here.
+TEST_CASE("a rope's end counts with the least energy its body can have there", "[ENG-047]") {
+    using mechsim::engine::rope_end_mass;
+    using mechsim::engine::rope_motion_energy;
+    using mechsim::engine::RopeMotionPoint;
+    std::mt19937_64 generator(3);
+    const auto draw = [&generator](double low, double high) {
+        return low + (high - low) * std::generate_canonical<double, 53>(generator);
+    };
+    const auto vector = [&draw](double size) {
+        const double x = draw(-size, size);
+        const double y = draw(-size, size);
+        return Eigen::Vector3d(x, y, draw(-size, size));
+    };
+    const double unit = 10.0 * mechsim::engine::test::spec_tolerance::eng_047_round_off_units * std::ldexp(1.0, -53);
+    double worst = 0.0;
+    std::vector<Eigen::Matrix3d> masses;
+    for (int n = 0; n < 200; ++n) {
+        const double mass = std::pow(10.0, draw(-2.0, 2.0));
+        const double size = draw(0.01, 1.0);
+        const Eigen::Vector3d arm = vector(size);
+        const Eigen::Vector3d turned = vector(1.0);
+        const Eigen::Matrix3d axes =
+            Eigen::Quaterniond(1.0, turned.x(), turned.y(), turned.z()).normalized().toRotationMatrix();
+        const double low = draw(0.1, 1.0);
+        const Eigen::Vector3d about = mass * size * size * Eigen::Vector3d(low, draw(0.1, 1.0), 1.0);
+        const Eigen::Matrix3d inertia = axes * about.asDiagonal() * axes.transpose();
+        const Eigen::Matrix3d shown = rope_end_mass(mass, arm, inertia);
+        const Eigen::Matrix3d cross = mechsim::engine::spatial::skew(arm);
+        const Eigen::Matrix3d inverse =
+            Eigen::Matrix3d::Identity() / mass - cross * inertia.partialPivLu().inverse() * cross;
+        worst = std::max(worst, (shown * inverse - Eigen::Matrix3d::Identity()).norm() / unit);
+        const Eigen::Vector3d u = vector(3.0);
+        const double least = 0.5 * u.dot(shown * u);
+        for (int k = 0; k < 20; ++k) {
+            const Eigen::Vector3d w = vector(5.0 / size);
+            const double held = 0.5 * mass * (u + arm.cross(w)).squaredNorm() + 0.5 * w.dot(inertia * w);
+            CHECK(held >= least * (1.0 - unit));
+        }
+        CHECK(rope_end_mass(mass, Eigen::Vector3d::Zero(), inertia) == mass * Eigen::Matrix3d::Identity());
+        const Eigen::Vector3d along = arm.normalized();
+        worst = std::max(worst,
+                         (rope_end_mass(mass, arm, Eigen::Matrix3d::Zero()) - mass * along * along.transpose()).norm() /
+                             (mass * unit));
+        masses.push_back(shown);
+    }
+    // Two ends alone move about each other with the reduced mass; held by the world they do with their own. A motion in
+    // common adds nothing, however large: its square is what round-off is read from.
+    for (std::size_t n = 0; n + 1 < masses.size(); n += 2) {
+        const Eigen::Matrix3d& a = masses[n];
+        const Eigen::Matrix3d& b = masses[n + 1];
+        const Eigen::Vector3d u = vector(1.0);
+        const Eigen::Vector3d common = vector(1.0);
+        const std::vector<RopeMotionPoint> points{{common, a}, {common + u, b}};
+        const double reduced = 0.5 * u.dot((a.inverse() + b.inverse()).inverse() * u);
+        const double all = 0.5 * common.dot(a * common) + 0.5 * (common + u).dot(b * (common + u));
+        worst = std::max(worst, std::abs(rope_motion_energy(points, false) - reduced) / (unit * all));
+        worst = std::max(worst, std::abs(rope_motion_energy(points, true) - all) / (unit * all));
+    }
+    CHECK(rope_motion_energy({{Eigen::Vector3d::Ones(), Eigen::Matrix3d::Zero()}}, false) == 0.0);
+    std::printf("ENG-047 mass a body shows at a rope's end: off by at most %.2f of the round-off\n", worst);
+    CHECK(worst <= 1.0);
+}
+
+// Eight light segments and a light load on the end of a 50 kg rod that turns on a hinge. In its worst step the rope
+// makes more than all the energy it had, a few hundredths of what the rod holds: weighed against both bodies it ran on.
+// Weighed against its own motion the run ends once its set has come back; at 0.1 ms it runs and gains nothing.
+TEST_CASE("a light rope on a heavy body that turns is weighed by its own motion", "[ENG-047]") {
+    const double arm = 0.721;
+    const double bar = 50.0;
+    const double load = 0.277;
+    const RopeRig rig = mechsim::engine::test::spinning_rod_rig(arm, 7.86, 8, 0.0, load, 0.12, 4.74e5, bar);
+    MultibodyConfig unlimited;
+    unlimited.rope_energy_limit = std::numeric_limits<double>::infinity();
+    MultibodyProvider provider(rig.model, unlimited);
+    SemiImplicitEuler integrator(StepConfig{1e-3});
+    State state = rig.start;
+    double energy = mechanical_energy(provider, state);
+    double own = mechsim::engine::test::own_energy(provider, state);
+    double most = 0.0;
+    double had = 0.0;
+    double both = 0.0;
+    for (int n = 0; n < 250; ++n) {
+        static_cast<void>(provider.step(integrator, state));
+        const double next = mechanical_energy(provider, state);
+        if (next - energy > most) {
+            most = next - energy;
+            had = own;
+            const std::vector<mechsim::engine::BodyOutput>& bodies = provider.outputs().bodies;
+            both = 0.5 * bar * arm * arm / 3.0 * state.v[0] * state.v[0] +
+                   0.5 * load * bodies[1].origin_velocity.squaredNorm();
+        }
+        energy = next;
+        own = mechsim::engine::test::own_energy(provider, state);
+    }
+    CHECK(most > had);
+    CHECK(most < MultibodyConfig::default_rope_energy_limit * both);
+    MultibodyProvider limited(rig.model);
+    State held = rig.start;
+    state = rig.start;
+    std::string message;
+    while (message.empty() && state.t < 0.25) {
+        held = state;
+        try {
+            static_cast<void>(limited.step(integrator, state));
+        } catch (const UnresolvedStepError& error) {
+            message = error.what();
+        }
+    }
+    std::printf("ENG-047 50 kg rod: a step makes %.3g J, the rope had %.3g J, with both bodies %.3g J\n  %s\n", most,
+                had, both, message.c_str());
+    CHECK(message.find("% of the energy of the rope's own motion and stretch from nothing (limit 10 %") !=
+          std::string::npos);
+    CHECK(state.q == held.q);
+    CHECK(state.v == held.v);
+    CHECK(state.t == held.t);
+    MultibodyProvider fine(rig.model);
+    SemiImplicitEuler short_step(StepConfig{1e-4});
+    state = rig.start;
+    const double began = mechanical_energy(fine, state);
+    double rise = 0.0;
+    double largest = 0.0;
+    for (int n = 0; n < 2500; ++n) {
+        static_cast<void>(fine.step(short_step, state));
+        rise = std::max(rise, mechanical_energy(fine, state) - began);
+        largest = std::max(largest, fine.outputs().ropes[0].energy_share);
+    }
+    CHECK(rise == 0.0);
+    CHECK(largest <= MultibodyConfig::default_rope_energy_limit);
+}
+
+// A step's turn is of the segments that pull: on one taut segment d0 long the solved rates u give atan2(h u_t, d0 +
+// h u_n), read here from the load's velocity after the step, which on a point is the solved one; a slack rope turns
+// nothing, however fast its nodes cross.
+TEST_CASE("a rope's turn in a step is of the segments that pull", "[ENG-047]") {
+    const double h = 1e-3;
+    const Rig taut = rig(1, 0.0, 0.0);
+    MultibodyProvider provider(taut.model);
+    SemiImplicitEuler integrator(StepConfig{h});
+    State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+    state.v[provider.velocity_offset(taut.bob)] = 2.0;
+    static_cast<void>(provider.step(integrator, state));
+    const Eigen::Vector3d rate = state.v.segment<3>(provider.velocity_offset(taut.bob));
+    CHECK(rate.x() > 0.0);
+    CHECK(std::abs(provider.outputs().ropes[0].turn / std::atan2(h * rate.x(), rest - h * rate.z()) - 1.0) <=
+          mechsim::engine::test::spec_tolerance::eng_047_force);
+
+    const Rig loose = rig(8, 0.2, 0.0);
+    MultibodyProvider slack(loose.model);
+    state = State{slack.neutral_positions(), Eigen::VectorXd::Zero(slack.velocity_size()), 0.0};
+    double across = 0.3;
+    for (const Eigen::Index node : loose.nodes) {
+        state.v[slack.velocity_offset(node)] = across;
+        across = -across;
+    }
+    for (int n = 0; n < 20; ++n) {
+        static_cast<void>(slack.step(integrator, state));
+        CHECK(slack.outputs().ropes[0].max_tension == 0.0);
+        CHECK(slack.outputs().ropes[0].turn == 0.0);
+    }
 }
 
 // Two like the stage review's: a rod spun hard on a free hinge, light nodes on a stiff rope, a set that comes back in
@@ -875,6 +1204,7 @@ TEST_CASE("a rope that gains energy from nothing ends the run once its set has c
             "%.3g J at 0.1 ms\n",
             rig.name.c_str(), message.c_str(), rise, let_go, fine);
         CHECK(message.find("rope 'sling'") != std::string::npos);
+        CHECK(message.find("% of the energy of the rope's own motion and stretch from nothing") != std::string::npos);
         CHECK(message.find("smaller physics step or fewer segments") != std::string::npos);
         // More than all the motion it began with, the rod's m arm^2 / 3 at its rate.
         CHECK(let_go > began);

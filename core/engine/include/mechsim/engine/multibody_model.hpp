@@ -101,8 +101,8 @@ struct MultibodyConfig {
 
     int iteration_cap = default_iteration_cap;                       // >= 1
     int rope_return_cap = default_rope_return_cap;  // >= 1, solves of a settle after its taut set first came back
-    // > 0, infinity never ends a run: the share of its energy a rope's step may make from nothing in a run whose taut
-    // set has come back.
+    // > 0, infinity never ends a run: how much of the energy of a rope's own motion and stretch a step may make from
+    // nothing in a run whose taut set has come back, as a share.
     double rope_energy_limit = default_rope_energy_limit;
     double velocity_tolerance = default_velocity_tolerance;          // finite, > 0
     int projection_iterations = default_projection_iterations;       // >= 0

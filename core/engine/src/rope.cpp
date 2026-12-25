@@ -1,11 +1,13 @@
 #include "mechsim/engine/rope.hpp"
 
+#include <Eigen/QR>
 #include <cmath>
 #include <cstddef>
 #include <string>
 
 #include "mechsim/engine/engine_error.hpp"
 #include "mechsim/engine/multibody_model.hpp"
+#include "mechsim/engine/spatial.hpp"
 
 namespace mechsim::engine {
 
@@ -152,6 +154,33 @@ std::vector<std::uint8_t> next_taut_set(const std::vector<SegmentVerdict>& segme
         out.push_back(next);
     }
     return out;
+}
+
+Eigen::Matrix3d rope_end_mass(double mass, const Eigen::Vector3d& arm, const Eigen::Matrix3d& inertia) {
+    const Eigen::Matrix3d cross = mass * spatial::skew(arm);
+    const Eigen::Matrix3d about_point = inertia - cross * spatial::skew(arm);
+    // Rank-revealing: a body without inertia about the arm has none about the point there either, and nothing to turn.
+    const Eigen::Matrix3d turning = about_point.completeOrthogonalDecomposition().solve(cross);
+    return mass * Eigen::Matrix3d::Identity() + cross * turning;
+}
+
+double rope_motion_energy(const std::vector<RopeMotionPoint>& points, bool held) {
+    Eigen::Vector3d common = Eigen::Vector3d::Zero();
+    if (!held) {
+        Eigen::Matrix3d mass = Eigen::Matrix3d::Zero();
+        Eigen::Vector3d momentum = Eigen::Vector3d::Zero();
+        for (const RopeMotionPoint& point : points) {
+            mass += point.mass;
+            momentum += point.mass * point.velocity;
+        }
+        common = mass.completeOrthogonalDecomposition().solve(momentum);
+    }
+    double energy = 0.0;
+    for (const RopeMotionPoint& point : points) {
+        const Eigen::Vector3d own = point.velocity - common;
+        energy += 0.5 * own.dot(point.mass * own);
+    }
+    return energy;
 }
 
 }  // namespace mechsim::engine

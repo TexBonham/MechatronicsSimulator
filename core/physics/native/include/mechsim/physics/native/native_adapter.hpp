@@ -140,10 +140,11 @@ struct TierRecord {
 
 // What the run's report says of its ropes (PHY-041, PHY-036), per rope in document order, over the engine steps since
 // load: the steps its taut set came back in and the start time of the first (rope.hpp, A set that comes back); the
-// largest share of its energy one step made from nothing, the start time of that step and the most a segment turned in
-// it (rad), and the steps above limit, the engine's rope_energy_limit (rope.hpp, Energy from nothing); the engine's held
-// tension, the largest force it did not let snap the rope before the evaluation start (N, 0 without one). steps are the
-// engine's steps, h the engine step (s). Shared like the other records, reset by load.
+// largest share of the energy of its own motion and stretch one step made from nothing, the start time of that step and
+// the most a segment that pulled turned in it (rad), and the steps above limit, the engine's rope_energy_limit
+// (rope.hpp, Energy from nothing); the engine's held tension, the largest force it did not let snap the rope before the
+// evaluation start (N, 0 without one). steps are the engine's steps, h the engine step (s). Shared like the other
+// records, reset by load.
 struct RopeReport {
     std::int64_t returned_steps = 0;
     double first_return = 0.0;

@@ -994,9 +994,9 @@ def held_tensions(values: RopeValues) -> list[float]:
 def rope_lines(model: PhysicsModel, values: RopeValues) -> tuple[str, ...]:
     """The run's rope lines (PHY-041) from `NativeAdapter.rope_record().values()`: (engine steps, engine step h (s),
     limit of the share, per rope in model order (steps its taut set came back in, start of the first (s), largest share
-    of its energy one step made from nothing, start of that step (s), most a segment turned in it (rad), steps above the
-    limit, held tension (N))). One line when a set came back in any rope, one when any rope's step passed the limit;
-    none otherwise. The engine ends a run that does both (ENG-047)."""
+    of the energy of its own motion and stretch one step made from nothing, start of that step (s), most a segment that
+    pulled turned in it (rad), steps above the limit, held tension (N))). One line when a set came back in any rope, one
+    when any rope's step passed the limit; none otherwise. The engine ends a run that does both (ENG-047)."""
     steps, h, limit, reports = values
     returned: list[str] = []
     over: list[str] = []
@@ -1005,14 +1005,13 @@ def rope_lines(model: PhysicsModel, values: RopeValues) -> tuple[str, ...]:
         if int(count) > 0:
             returned.append(
                 f"rope '{rope.name}' in {int(count)} of {int(steps)} engine steps, the first at {float(first):.6g} s "
-                f"(at most {100.0 * float(share):.3g} % of its energy made from nothing in one step, limit "
-                f"{100.0 * float(limit):.3g} %)"
+                f"(at most {100.0 * float(share):.3g} % of the energy of the rope's own motion and stretch made from "
+                f"nothing in one step, limit {100.0 * float(limit):.3g} %)"
             )
         if int(above) > 0:
             over.append(
                 f"rope '{rope.name}' in {int(above)} of {int(steps)} engine steps, the worst at {float(at):.6g} s "
-                f"({100.0 * float(share):.3g} % of the energy it and what it joins held then, a segment turning by "
-                f"{float(turn):.3g} rad)"
+                f"({100.0 * float(share):.3g} %, a segment turning by {float(turn):.3g} rad)"
             )
     lines: list[str] = []
     if returned:
@@ -1024,9 +1023,9 @@ def rope_lines(model: PhysicsModel, values: RopeValues) -> tuple[str, ...]:
     if over:
         lines.append(
             f"the step of {float(h):.6g} s is too long for how fast a rope moves: a step made more than "
-            f"{100.0 * float(limit):.3g} % of the energy from nothing, {'; '.join(over)}; the rope's motion and "
-            "tension are not to be relied on from there: use a smaller physics step or fewer segments (ENG-047, "
-            "PHY-041)"
+            f"{100.0 * float(limit):.3g} % of the energy of the rope's own motion and stretch from nothing, "
+            f"{'; '.join(over)}; the rope's motion and tension are not to be relied on from there: use a smaller "
+            "physics step or fewer segments (ENG-047, PHY-041)"
         )
     return tuple(lines)
 

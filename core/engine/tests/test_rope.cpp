@@ -40,9 +40,6 @@ using mechsim::engine::test::gravity;
 
 namespace {
 
-// ENG-034's row: the event's value against the law's end tension, units of 2^-52 of 1 m times k.
-constexpr double eng_034_event_units = 4.0;
-
 Rope basic_rope(Eigen::Index to_body, int segments) {
     Rope rope;
     rope.to_body = to_body;
@@ -336,7 +333,8 @@ TEST_CASE("a load above the breaking tension snaps the rope within one step", "[
     REQUIRE(out.events[0].kind == ModelChange::RopeSnapped);
     REQUIRE(out.events[0].target == 0);
     REQUIRE(std::abs(out.events[0].value - out.ropes[0].max_tension) <=
-            (axial / l) * eng_034_event_units * std::numeric_limits<double>::epsilon());
+            (axial / l) * mechsim::engine::test::spec_tolerance::eng_034_event_units *
+                std::numeric_limits<double>::epsilon());
     REQUIRE(out.events[0].limit == rope.breaking_tension);
     REQUIRE(out.events[0].time == state.t);
     const double before = state.v[provider.velocity_offset(bob) + 2];

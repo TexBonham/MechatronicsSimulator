@@ -417,13 +417,22 @@ private:
     // Taut set; once a set has come back, A set that comes back).
     [[nodiscard]] RopeFlags rope_next_set(const State& before, const State& after, double h) const;
     [[nodiscard]] static double stretch_band(const RopePoint& a, const RopePoint& b, double h);
-    // rope.hpp, Energy from nothing: of the step that began at time, the share made and the most a segment turned, rad.
+    // rope.hpp, Energy from nothing: of the step that began at time, the share made of energy (E, J) and the most a
+    // segment that pulled turned, rad.
     struct RopeWork {
         double share = 0.0;
+        double energy = 0.0;
         double turn = 0.0;
         double time = 0.0;
     };
+    // A body a rope ends on and the force the rope pulled it with in the step, N.
+    struct RopeEnd {
+        Eigen::Index rope = -1;
+        Eigen::Index body = -1;
+        double pull = 0.0;
+    };
     void weigh_ropes(const State& before, const State& after, double h);
+    [[nodiscard]] double solve_loss(const Kinematics& start, const Kinematics& solved, Eigen::Index body) const;
     [[nodiscard]] std::string unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const;
     // A set came back: the segments that differ between the sets from first to last (those of the cycle) are judged by
     // their pull from here. Whether that changed the step's terms.
@@ -662,6 +671,8 @@ private:
     [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
                                                   double moment) const;
     [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
+    // The world, or a body that only Fixed joints hold to it.
+    [[nodiscard]] bool fixed_to_world(Eigen::Index body) const;
     mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;
