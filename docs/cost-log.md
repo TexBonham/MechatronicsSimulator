@@ -60,3 +60,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P1: advice the engine takes, errors that say what to do, the jib as a fixture | module-writer | 555K, 121 calls | fa04505; the check is not monotone in the count; a static start on a stiff wire cured |
 | 2026-12-25 | M9-P2's fixes after its review, `run --design` refuses another design's case, landing 5 joined | inline | ~140K | f0d4609, `wip/12-land5` |
 | 2026-12-25 | Invariant audit of M9-P1 and M9-P2 | invariant-auditor (Sonnet) | 123K, 21 calls | no blocker; the guide's sentence on the largest number, at the join |
+| 2026-12-25 | Stage review of M9-P1 | Fable (general-purpose) | 222K, 40 calls | accept with fixes; every number named runs on 12 machines, 200 hangings |
+| 2026-12-25 | M9-P1's fixes after its review: the start's error says what is left, names ropes and slack ones | inline | ~90K | `wip/12-land5` |
