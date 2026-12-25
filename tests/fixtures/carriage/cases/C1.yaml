@@ -1,0 +1,31 @@
+id: C1
+title: Move the carriage by 30 mm
+design: {name: carriage, version: 0.1.0}
+controller_mode: native
+seed: 1
+initial_state:
+  joints:
+    - {joint: slide, position: 0 mm, velocity: 0 m/s}
+  controller: {state: waiting}
+end: {at: 2.5 s, max_duration: 2.5 s}
+criteria:
+  - name: no_lost_steps
+    check: value
+    quantity: missed_steps:screw_motor
+    statistic: final
+    comparison: within
+    target: "0"
+    limit: "0.25"
+  - name: torque_to_spare
+    check: value
+    quantity: torque_margin:screw_motor
+    statistic: minimum
+    comparison: above
+    limit: 0 N*m
+  - name: ends_at_30_mm
+    check: value
+    quantity: joint:slide.position
+    statistic: final
+    comparison: within
+    target: 30 mm
+    limit: 0.2 mm

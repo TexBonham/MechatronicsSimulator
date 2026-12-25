@@ -16,7 +16,9 @@ from pydantic import ValidationError
 from ruamel.yaml import YAML
 
 from mechsim.design.schema import yaml_loader
+from mechsim.record.archive import design_files_hash
 from mechsim.testing.baseline import (
+    MOVED,
     NAMED_FILES,
     Baseline,
     BaselineError,
@@ -441,6 +443,125 @@ def test_a_digest_that_differs_without_the_files_of_both_is_told_without_a_name(
     unknown = _line(one, "unset")
     assert unknown is not None
     assert unknown.endswith("(design_files_hash 111111111111 then, unset now)")
+
+
+def _mapped(files: dict[str, bytes], digest: str) -> dict[str, Any]:
+    """The run of a baseline that names its files."""
+    run: dict[str, Any] = {**RUN, "design_files_hash": digest}
+    if len(files) > 0:
+        run["design_files"] = {name: whole for name, (whole, _) in _files(**files).items()}
+    return run
+
+
+@pytest.mark.req("SCO-011", "TST-027")
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ({"parts__mine": b"a", "b": b"1"}, {"parts__mine": b"b", "b": b"1"}, "parts/mine.yaml"),
+        ({"a": b"1"}, {"a": b"1", "integrity": b""}, "integrity.yaml (added)"),
+        ({"a": b"1", "b": b"1"}, {"a": b"1"}, "b.yaml (gone)"),
+        ({"a": b"1\n"}, {"a": b"1\r\n"}, "a.yaml (line endings alone)"),
+        # A digest of the bytes alone does not say what the lines of a file with other endings were.
+        ({"a": b"1\r\n"}, {"a": b"1\n"}, "a.yaml"),
+    ],
+)
+def test_the_files_are_named_from_the_baseline_when_its_archive_is_gone(
+    old: dict[str, bytes], new: dict[str, bytes], said: str
+) -> None:
+    one, two = "1" * 64, "2" * 64
+    before = accepted(baseline(entry("G3", "a", "pass", run=_mapped(old, one))))
+    after = accepted(baseline(entry("G3", "a", "pass", run=_mapped(new, two))))
+    (change,) = diff_baselines(before, after, {two: _files(**new)}).unchanged
+    assert change.files == f"the design's files changed since the baseline: {said}"
+    assert load_text(baseline_text(before)) == before
+    # A baseline from before the map says what it said.
+    old_one = accepted(baseline(entry("G3", "a", "pass", run={**RUN, "design_files_hash": one})))
+    (change,) = diff_baselines(old_one, after, {two: _files(**new)}).unchanged
+    assert change.files is not None
+    assert "which of them is not known" in change.files
+
+
+def load_text(text: str) -> Baseline:
+    return accepted(YAML(typ="safe").load(text))
+
+
+@pytest.mark.req("SCO-011")
+@pytest.mark.parametrize("files", [{}, {"a.yaml": "1" * 63}, {"a.yaml": 1}, ["a.yaml"]])
+def test_a_map_of_files_that_is_none_is_refused(files: Any) -> None:
+    run = {**RUN, "design_files_hash": "1" * 64, "design_files": files}
+    rejected(baseline(entry("G3", "a", "pass", run=run)), "design_files")
+
+
+@pytest.mark.req("SCO-011")
+@pytest.mark.parametrize("joint", ["unset", None])
+def test_files_named_beside_a_digest_that_says_there_are_none_are_refused(joint: str | None) -> None:
+    run: dict[str, Any] = {**RUN, "design_files": {"integrity.yaml": "1" * 64}}
+    if joint is not None:
+        run["design_files_hash"] = joint
+    rejected(baseline(entry("G3", "a", "pass", run=run)), "design_files names files")
+
+
+@pytest.mark.req("SCO-011")
+def test_a_stored_baseline_holds_the_digest_of_each_file_whose_joint_digest_is_todays() -> None:
+    """The gantry's own file is `integrity.yaml`; the arm has none, which `unset` says."""
+    for name, files in (("gantry", ["integrity.yaml"]), ("arm", [])):
+        folder = ROOT / "designs" / name
+        held = [(file, (folder / file).read_bytes()) for file in files]
+        digests: dict[str, str] | None = None
+        if len(held) > 0:
+            digests = {file: whole for file, (whole, _) in file_digests(held).items()}
+        stored = load_baseline(ROOT / "test_cases" / name / "baseline.yaml")
+        for item in stored.entries:
+            assert item.run is not None
+            assert item.run.design_files_hash == design_files_hash(held)
+            assert item.run.design_files == digests
+
+
+@pytest.mark.req("SCO-010")
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("0.609315884254 N m", "0.555761 N m", "0.609 -> 0.556 N m"),
+        # A difference of 6.4e-6 of the value is told apart by the seventh digit.
+        ("0.78618687289 rad", "0.786191872 rad", "0.7861869 -> 0.7861919 rad"),
+        ("0.609 N m", "-0.05 N m", "0.609 -> -0.05 N m"),
+        ("0 m", "1e-09 m", "0 -> 1e-09 m"),
+        ("3.21681139501e-05 m", "3.3e-05 m", "3.22e-05 -> 3.3e-05 m"),
+        ("11.6564456542", "11.4", "11.7 -> 11.4"),
+        ("100 count", "101 count", "100 -> 101 count"),
+        ("0 1", "1 1", "0 -> 1"),
+        ("1234567 count", "1234577 count", "1234567 -> 1234577 count"),
+        # Of another unit both are written as they are, where the value itself moved.
+        ("20 mm", "0.021 m", "20 mm -> 0.021 m"),
+        ("0.5 m", "500 mm", None),
+        ("180 deg", "3.14159265359 rad", None),
+        # The share that counts as moved is a millionth of the larger.
+        ("1.000001 m", "1 m", None),
+        ("1.0000011 m", "1 m", "1.000001 -> 1 m"),
+        ("0.5 m", "0.5 m", None),
+        ("0 m", "0 m", None),
+        ("0.609315884254 N m", "0.609315884253 N m", None),
+    ],
+)
+def test_a_value_that_moved_under_a_verdict_that_stayed_is_shown_with_the_old_one(
+    old: str, new: str, said: str | None
+) -> None:
+    for status in ("pass", "fail"):
+        before = accepted(baseline(entry("G3", "a", status, measured=old)))
+        after = accepted(baseline(entry("G3", "a", status, measured=new)))
+        (change,) = diff_baselines(before, after).unchanged
+        assert change == Change("G3", "a", status, status, values=said)
+
+
+@pytest.mark.req("SCO-010")
+def test_a_line_whose_verdict_moved_or_that_has_no_two_values_has_none() -> None:
+    old = [entry("G3", "a", "pass"), entry("G3", "b", "fail"), entry("G3", "c"), entry("G3", "d", "error")]
+    new = [entry("G3", "a", "fail", measured="9 m"), entry("G3", "b", "pass", measured="9 m"), entry("G3", "c", "fail")]
+    new.append(entry("G3", "d", "error"))
+    result = diff_baselines(accepted(baseline(*old)), accepted(baseline(*new)))
+    changes = [*result.newly_passing, *result.newly_failing, *result.unchanged]
+    assert [(change.criterion, change.values) for change in changes] == [(name, None) for name in "bacd"]
+    assert MOVED == 1e-6
 
 
 @pytest.mark.req("SCO-011", "TST-027")

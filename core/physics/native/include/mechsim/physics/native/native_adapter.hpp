@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -85,6 +86,10 @@ struct CarriedMemberRecord {
 };
 struct CarriedRecord {
     std::vector<CarriedMemberRecord> members;
+    // Whether the engine's check of the carried loads takes `count` engine steps per adapter step (at least 1) at this
+    // run's start, asked of the engine with the first step's state and drives; empty before the first step and where no
+    // member carries (every count is then taken).
+    std::function<bool(int)> takes;
 };
 
 // Static start (ENG-054, PHY-038): requested by the document's `static_start` true. The first adapter step is held
@@ -236,6 +241,7 @@ private:
     static void keep_tier(Engine& e);
     static void keep_ropes(Engine& e, double start);
     static void apply_static_start(Engine& e);
+    static void keep_carried_start(Engine& e, bool held);
 
     std::vector<std::string> supported_;
     std::unique_ptr<Engine> engine_;

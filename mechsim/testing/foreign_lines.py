@@ -28,7 +28,8 @@ def _unused_values(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
 def _component_masses(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
     return Plain(
         f"The components' own masses, {float(found['mass']):.3g} kg in {found['count']} of them, weigh nothing here "
-        "unless you counted them into a body's `mass_properties`. If they matter, put them there."
+        "unless you counted them into a body's `mass_properties`. If they matter, put them there; this line stays when "
+        "you have."
     )
 
 
@@ -48,6 +49,16 @@ def _damping(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
         "counted); smaller means longer ringing. Nothing to do."
     )
     return Plain(text, kind, ((found["name"], f"{stated}, {here}"),))
+
+
+def _member_mass(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
+    whole, section, own = [number_text(float(found[name])) for name in ("whole", "section", "own")]
+    return Plain(
+        "in brackets the weight: `section` plus `mass_properties`, or plus the shapes without them. State in "
+        "`mass_properties` only what the section leaves out.",
+        "Flexible body",
+        ((found["name"], f"{whole} kg: {section} and {own}"),),
+    )
 
 
 def _saturated(found: re.Match[str], kinds: Mapping[str, str]) -> Plain:
@@ -93,6 +104,13 @@ KINDS: tuple[tuple[re.Pattern[str], Callable[[re.Match[str], Mapping[str, str]],
             r"realised in this run (?P<here>\S+) "
         ),
         _damping,
+    ),
+    (
+        re.compile(
+            r"flexible body '(?P<name>[^']+)': weighs (?P<whole>\S+) kg in all, (?P<section>\S+) kg of it its "
+            r"section's and (?P<own>\S+) kg the body's own"
+        ),
+        _member_mass,
     ),
     (
         re.compile(r"(?:.*: )?load cell '(?P<name>[^']+)' saturated at its overload limit (?P<limit>\S+) N "),

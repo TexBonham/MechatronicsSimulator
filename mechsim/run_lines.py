@@ -1,5 +1,6 @@
-"""An approximation line of a run in its two texts (SCO-013): the detail, for who knows the simulator, and the plain
-one, for who built a machine and reads its report. Made where the line is made, so neither can fall behind the other."""
+"""An approximation line of a run, or a note of its report, in its two texts (SCO-013): the detail, for who knows the
+simulator, and the plain one, for who built a machine and reads its report. Made where the line is made, so neither can
+fall behind the other."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from dataclasses import dataclass, replace
 WIDTH = 223
 # The archive's metadata key of `plain_json`, beside `approximations`, the details.
 PLAIN_KEY = "approximations_plain"
+# The same beside `notes`.
+NOTES_PLAIN_KEY = "notes_plain"
 Subjects = tuple[tuple[str, str], ...]
 
 
@@ -45,8 +48,8 @@ class Plain:
 
 
 class Approximation(str):
-    """A line's detail, which is the string itself, so that whatever reads or stores the lines as text reads on; its
-    plain text beside it."""
+    """The detail of a line or a note, which is the string itself, so that whatever reads or stores them as text reads
+    on; its plain text beside it."""
 
     __slots__ = ("_plain",)
     _plain: Plain
@@ -72,6 +75,13 @@ class ReportLine:
     details: tuple[str, ...]
     always: bool = False
     plain: bool = True
+
+
+def note_text(note: str) -> str:
+    """A note as the report prints it: its plain text, or itself where it has none."""
+    if isinstance(note, Approximation):
+        return note.plain.printed()
+    return note
 
 
 def number_text(value: float) -> str:

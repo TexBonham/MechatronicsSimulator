@@ -6,7 +6,7 @@ nothing.
 | File | Holds |
 |---|---|
 | `statistics.py` | `statistic(name, times, values) -> (value, worst_time)` for final, minimum, maximum, peak_absolute, period, and (SCO-027) mean, amplitude, period_about_mean, frequency_about_mean (Hz); a NaN sample raises `StatisticError` (SCO-029); `upward_crossings`, `window_indices`, `compare`, `within`, `StatisticError` |
-| `score.py` | `score_run(case, recording, report, limits, sweep, run, integrity) -> CaseScore` (`variation`, `crossings` fields), `not_run(...)`, `run_failed(case, error, sweep)` (driver error from `run`: errored, end reason run_error, ran False), `CriterionResult`, `CaseScore` (`approximations` from the run report, printed in their plain texts, alike ones joined, what is so in every run last, SCO-013, `_approximation_text`; `notes` from `RunReport.notes`, printed `note:` / `- Note:` before them, INT-026), `SuiteScore.status`, `suite_baseline`, `regression_diff(suite_score, baseline, held)` (SCO-009), `diff_sections` (report order, SCO-010), `report_text`, `report_markdown(suite_score, diff | None)` (shareable Markdown, SCO-012), `ScoringError` |
+| `score.py` | `score_run(case, recording, report, limits, sweep, run, integrity) -> CaseScore` (`variation`, `crossings` fields), `not_run(...)`, `run_failed(case, error, sweep)` (driver error from `run`: errored, end reason run_error, ran False), `CriterionResult`, `CaseScore` (`approximations` from the run report, printed in their plain texts, alike ones joined, what is so in every run last, SCO-013, `_approximation_text`; `notes` from `RunReport.notes`, printed `note:` / `- Note:` before them, INT-026), `SuiteScore.status`, `suite_baseline`, `regression_diff(suite_score, baseline, held)` (SCO-009), `diff_sections` (report order, SCO-010), `values_text(change.values)` (what ends a line of the diff, the terminal's and the Markdown's, where a value moved), `_told_once(report)` (the run's notes less those the report says elsewhere, SCO-008), `report_text`, `report_markdown(suite_score, diff | None)` (shareable Markdown, SCO-012), `ScoringError` |
 
 ## Rules
 
@@ -43,6 +43,8 @@ nothing.
   abs(speed) x interval < microstep / 10) at or before the case's `integrity.evaluate_from` (TST-044), missed steps
   differenced there and unevaluable unless the final sample rests; with a start above 0 a `note:` line per motor a
   criterion reads gives the count at that rest and the least margin before it (`_StepperView.before_line`).
+- Printed, not stored (SCO-013): a note in its plain text where it has one (`run_lines.note_text`; `CaseScore.notes` holds the
+  details), a measured value of unit 1 without it (`printed_text`; `measured_text` is the baseline's).
 - Stepper range (SCO-033): `range_line(stepper, recording)`, one report note per motor below 16 microsteps or at 99 % of
   its curve's last speed (`COARSEST_MICROSTEPS`, `LAST_SPEED_SHARE`, LIB-022's rows); no effect on any status.
 - Not valid (SCO-029, rulings 69, 72): `RecordingView.validity` flagged members: `safety_factor:` and a history-less `deflection:` unevaluable with `CarriedValidity.reason()`; a deflection history NaN after the flag time (`read_not_valid` names the reason); `integrity_not_valid` events are crossing lines with the reason and make an otherwise passing or errored case errored (`CaseScore.error` the reason).
@@ -55,11 +57,11 @@ nothing.
 
 | Section | File | Line |
 |---|---|---|
-| Errors and result types | score.py | 63 |
-| Criteria | score.py | 129 |
-| Structural and swing views | score.py | 232 |
-| Steppers | score.py | 450 |
-| Not valid, crossings and approximations | score.py | 741 |
-| Case scoring | score.py | 808 |
-| Criterion evaluation | score.py | 851 |
-| Suite, baseline and report | score.py | 1146 |
+| Errors and result types | score.py | 66 |
+| Criteria | score.py | 138 |
+| Structural and swing views | score.py | 265 |
+| Steppers | score.py | 483 |
+| Not valid, crossings and approximations | score.py | 786 |
+| Case scoring | score.py | 853 |
+| Criterion evaluation | score.py | 896 |
+| Suite, baseline and report | score.py | 1191 |

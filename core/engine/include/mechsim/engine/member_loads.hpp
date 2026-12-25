@@ -26,6 +26,8 @@ struct LumpedBeam {
     // Carried joints (ENG-052, ruling 63): child bodies whose joint to the member's parent the member carries; each
     // is a child of `parent`, carried by at most one member, never a member's own body or roller.
     std::vector<Eigen::Index> carried;
+    std::string name;                         // the flexible body as the design calls it, for errors; empty: none
+    std::vector<std::string> carried_joints;  // the joints of `carried`, the same; empty: none
 };
 
 // Spring nodes of a member, root to tip: the bodies whose joint carries E I / l (a SimplySupported pin carries none).
@@ -509,7 +511,8 @@ struct CarriedLoadOutput {
 // The other branch: a root at z = -1 when r = -(1 + x^2 / 4); an undamped mode grows when r is below it.
 [[nodiscard]] double lag_stability_lower_boundary(double x);
 // The coupled modes together, without dropping the lag's coupling between them: the largest |z| of the linear step
-// on (u_n, v_n, a_{n-1}) for M-normalised modes, lag the modal B (B_pq = sum over carried joints of
+// on (u_n, h v_n, h^2 a_{n-1}) for M-normalised modes (one unit: on (u, v, a) the entries span omega^2, 1e10 on an
+// aluminium tube, and the eigenvalues are round-off, 1.21 for 0.99995; brief M9-P4), lag the modal B (B_pq = sum over carried joints of
 // m_c ((J_P - J_n) phi_p) (J_c phi_q)), omega_squared the modes' K, damping the modal D. One mode: lag_growth_factor.
 [[nodiscard]] double lag_spectral_radius(const Eigen::MatrixXd& lag, const Eigen::VectorXd& omega_squared,
                                          const Eigen::MatrixXd& damping, double h);

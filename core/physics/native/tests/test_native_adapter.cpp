@@ -9,11 +9,14 @@
 #include <complex>
 #include <cstddef>
 #include <cstdio>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "json.hpp"
@@ -1817,6 +1820,166 @@ TEST_CASE("native adapter: a drive vanishing on a carried carriage at ten subste
         CHECK(std::abs(speed) <= 1e-5);
         CHECK(adapter.carried_deflection().size() == 1);
         CHECK(adapter.carried_deflection()[0] > 0.0);
+    }
+}
+
+namespace {
+
+// A boom free to turn about z, 1 kg and 0.1 kg m^2 about its pivot, with a steel bar of 1 m in one segment (a hinge at
+// 0.5 m of stiffness k = E I / L) that carries a 1 kg load of inertia `spin` fixed at 0.75 m, no gravity.
+Doc turning_boom(double spin) {
+    Doc doc;
+    doc.elements = R"(["body", "joint.revolute", "joint.fixed", "lumped_member"])";
+    doc.gravity = "[0, 0, 0]";
+    doc.bodies.push_back(body("boom", -1, "revolute", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0, 0, 0]", "[0, 0, 0]",
+                              "[0.1, 0, 0, 0, 0.1, 0, 0, 0, 0.1]"));
+    std::ostringstream inertia;
+    inertia << std::setprecision(17) << "[1e-4, 0, 0, 0, 1e-4, 0, 0, 0, " << spin << "]";
+    doc.bodies.push_back(
+        body("load", 0, "fixed", "[0, 0, 1]", 1.0, "[]", "[]", {}, "[0.75, 0, 0]", "[0, 0, 0]", inertia.str()));
+    doc.members = R"([{"parent": 0, "position": [0, 0, 0], "orientation": [1, 0, 0, 0], "youngs_modulus": 2e11, )"
+                  R"("area_moment": 1e-8, "density": 7800, "area": 1e-4, "length": 1.0, "node_damping": 0.0, )"
+                  R"("roller_mass_fraction": 0.001, "segments": 1, "ends": "cantilever", "carried": [1], )"
+                  R"("name": "boom", "carried_joints": ["load_mount"]}])";
+    return doc;
+}
+
+// Its most engine steps per 1 ms by hand (member_loads.hpp, One mode and one parent rotation): the mode grows when
+// r > (1 + x^2) / 2, r free of the step and x = w h, so the shortest step taken has x = sqrt(2 r - 1).
+double most_steps(double spin) {
+    const double bar = 7800.0 * 1e-4 * 0.5;
+    const double bar_spin = bar * 0.25 / 12.0;
+    const double theta = 0.1 + (bar * 0.5625) + bar_spin + 0.5625 + spin;
+    const double cross = (bar * 0.75 * 0.25) + bar_spin;
+    const double hinge = (bar * 0.0625) + bar_spin + 0.0625;
+    const double reduced = (theta * hinge) - (cross * cross);
+    const double r = ((0.75 * 0.25) + (0.75 * spin)) * cross / reduced;
+    return 1e-3 * std::sqrt(2e11 * 1e-8 * theta / reduced / ((2.0 * r) - 1.0));
+}
+
+// The load's spin at which `most_steps` is `target`, from which on it falls.
+double spin_for(double target) {
+    double low = 0.0;
+    double high = 100.0;
+    for (int i = 0; i < 200; ++i) {
+        const double middle = 0.5 * (low + high);
+        const double most = most_steps(middle);
+        if (!(most > 0.0) || most > target) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return high;
+}
+
+// The message of the first step's error, empty when it runs.
+std::string first_step_error(const Doc& doc, bool driven) {
+    NativeAdapter adapter;
+    load(adapter, doc);
+    if (driven) {
+        drive(adapter, 0.0, 500.0, 0.0);
+    }
+    try {
+        adapter.step();
+    } catch (const AdapterError& error) {
+        return error.cause();
+    }
+    return "";
+}
+
+}  // namespace
+
+TEST_CASE("native adapter: the counts a carried start takes are the ones that run, and the refusal names the sure ones",
+          "[PHY-035][ENG-052][PHY-009]") {
+    // Brief M9-P1. The boom's load is spun up until its hand count is 5.5: 5 engine steps per step run and 6 do not.
+    const double spin = spin_for(5.5);
+    std::printf("carried start: spin %.9g kg m^2, most steps by hand %.9g\n", spin, most_steps(spin));
+    Doc doc = turning_boom(spin);
+    // Free, and with a drive of 500 N m/rad on the boom: the answer is that of the drives the first step had.
+    std::array<int, 2> taken{};
+    for (const bool driven : {false, true}) {
+        CAPTURE(driven);
+        NativeAdapter adapter;
+        load(adapter, doc);
+        CHECK_FALSE(adapter.carried_record()->takes);
+        if (driven) {
+            drive(adapter, 0.0, 500.0, 0.0);
+        }
+        adapter.step();
+        const auto record = adapter.carried_record();
+        REQUIRE(record->takes);
+        for (int count = 1; count <= 12; ++count) {
+            CAPTURE(count);
+            Doc other = doc;
+            other.substeps = count;
+            const bool runs = first_step_error(other, driven).empty();
+            CHECK(record->takes(count) == runs);
+            if (runs) {
+                ++taken.at(static_cast<std::size_t>(driven));
+            }
+        }
+        // It outlives the adapter's model, and goes with the next load.
+        adapter.reset();
+        CHECK(record->takes(1));
+        load(adapter, slider(1.0));
+        CHECK_FALSE(record->takes);
+    }
+    CHECK(taken[0] == 5);
+    CHECK(taken[1] != taken[0]);
+    doc.substeps = 9;
+    const std::string refused = first_step_error(doc, false);
+    std::printf("  %s\n", refused.c_str());
+    CHECK(
+        refused.find("engine: flexible body 'boom', which carries joint 'load_mount': the time step of 0.111 ms is too "
+                     "short for how this body carries its load. Every number up to `physics: {substeps: 5}` runs "
+                     "(member 0: carried joint of body 1 at s = 0.75") == 0);
+
+    // Spun up to 1.5 one step per step is all that runs (brief M9-P3).
+    Doc single = turning_boom(spin_for(1.5));
+    single.substeps = 2;
+    const std::string one = first_step_error(single, false);
+    std::printf("  %s\n", one.c_str());
+    CHECK(one.find("carries its load. `physics: {substeps: 1}` runs (member 0: ") != std::string::npos);
+    CHECK(one.find("very number up to") == std::string::npos);
+
+    // Spun up a hundredfold not even one step per step runs, and there is no count to name.
+    const std::string none = first_step_error(turning_boom(100.0 * spin), false);
+    std::printf("  %s\n", none.c_str());
+    CHECK(none.find("Not even `substeps: 1` runs: leave `flexible` out of this body (member 0: ") != std::string::npos);
+    CHECK(none.find("very number up to") == std::string::npos);
+}
+
+TEST_CASE("native adapter: a static start that finds no static state says why and what to do", "[PHY-038][ENG-054]") {
+    // Brief M9-P1. Nothing holds the free slider: that is said. Gravity of 1e-8 m/s^2 holds the rod, but too weakly for
+    // 400 solves (the engine's own test): "no stiffness" is not said. Both end with what to do.
+    Doc weak;
+    weak.gravity = "[0, 0, -1e-8]";
+    weak.elements = R"(["body", "joint.revolute"])";
+    weak.bodies.push_back(body("rod", -1, "revolute", "[1, 0, 0]", 1.0, "[]", "[]", {}, "[0, 0, 0]", "[0, 0, -0.5]"));
+    weak.starts = R"([{"body": 0, "value": 0.3}])";
+    const std::string advice =
+        ". Leave `static_start` out of the case and set `evaluate_from`, under its `integrity`, to a time when the "
+        "machine has come to rest";
+    const std::string unheld = "no stiffness, support or limit holds it at the start pose (ENG-054)";
+    for (const auto& [doc, held] : {std::pair{slider(1.0), false}, std::pair{weak, true}}) {
+        NativeAdapter adapter;
+        Doc asked = doc;
+        asked.static_start = "true";
+        load(adapter, asked);
+        adapter.step();
+        std::string cause;
+        try {
+            adapter.step();
+        } catch (const AdapterError& error) {
+            CHECK(error.step() == 1);
+            cause = error.cause();
+        }
+        std::printf("  %s\n", cause.c_str());
+        CHECK(cause.find("engine: static start") == 0);
+        CHECK(cause.ends_with(advice));
+        CHECK((cause.find("did not converge within") != std::string::npos) == held);
+        CHECK((cause.find(unheld) != std::string::npos) == !held);
     }
 }
 

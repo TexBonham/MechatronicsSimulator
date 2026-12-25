@@ -28,7 +28,7 @@ def assert_plain(line: str) -> None:
     assert len(printed) <= WIDTH, (len(printed), printed)
     assert len(re.findall(r"[.!?](?= [A-Z`]|$)", printed)) <= 2, printed
     assert printed.endswith("."), printed
-    assert re.search(r"\{(?!substeps: \d+\})", printed) is None, printed
+    assert re.search(r"\{(?!substeps: \d+\}|physics_step: [\d.]+ ms\})", printed) is None, printed
     if line.plain.kind != "":
         assert re.search(r"\bits\b", line.plain.text) is None, printed
         named = replace(line.plain, subjects=tuple(("n" * NAME_LENGTH, value) for _, value in line.plain.subjects[:1]))

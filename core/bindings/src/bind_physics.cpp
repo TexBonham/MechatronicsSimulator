@@ -361,6 +361,17 @@ void bind_adapter(py::module_& m) {
             "unresolved from s, at the peak ratio: foot position m, floor m, window peak m, largest nodal deflection "
             "relative to the own-weight shape m)] per member (ENG-052, briefs M3-E7c, M3-E7g).")
         .def(
+            "takes_substeps",
+            [](const physics::native::CarriedRecord& record, int count) {
+                if (count < 1) {
+                    throw py::value_error("substeps " + std::to_string(count) + ": at least 1");
+                }
+                return !record.takes || record.takes(count);
+            },
+            py::arg("count"),
+            "Whether the engine's check of the carried loads (ENG-052) takes this many engine steps per physics step "
+            "at the start of the run; true for every count where no member carries.")
+        .def(
             "validity_source",
             [](const std::shared_ptr<physics::native::CarriedRecord>& record) {
                 return std::shared_ptr<integrity::ValiditySource>(std::make_shared<CarriedValidity>(record));

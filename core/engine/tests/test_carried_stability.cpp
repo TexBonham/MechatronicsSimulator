@@ -10,6 +10,7 @@
 #include <cstring>
 #include <numbers>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "beam_helpers.hpp"
@@ -21,6 +22,7 @@
 #include "mechsim/engine/multibody_provider.hpp"
 
 using mechsim::engine::BeamEnds;
+using mechsim::engine::CarriedLagError;
 using mechsim::engine::CarriedLoadOutput;
 using mechsim::engine::InvalidModelError;
 using mechsim::engine::lag_growth_factor;
@@ -872,6 +874,135 @@ const CarriedLoadOutput& first_step(MultibodyProvider& provider, State& state) {
 }
 
 }  // namespace
+
+TEST_CASE("carried: what step lengths a start takes is asked without a step, by the check that ends the run",
+          "[ENG-052]") {
+    // Brief M9-P1. One mode, r free of the step and x = omega h, so the mode grows exactly below h* = h sqrt(2 r - 1) /
+    // x(h). r / boundary = 0.999 at 1 ms and x = 0.04 leave 2 r - 1 above 5e-4. The engine's r is the closed form's to
+    // 1e-9 (the case below), which moves h* by 1e-9 / 5e-4 = 2e-6 of it at most: 1e-2 on either side is well clear. The
+    // radius there is off 1 by x^2 (2 r - 1 - x^2) / (2 (1 - r)^2) = 2 (5e-4)^2 2e-2 = 1e-8, far above round-off.
+    PivotRig rig;
+    rig.loads.front().inertia = inertia_for(rig, 0.999);
+    const PivotModel model = pivot_model(rig);
+    const PivotCubic cubic = pivot_cubic(pivot_step(rig, model, rig_positions(rig)), step);
+    REQUIRE((2.0 * cubic.r) - 1.0 > 5e-4);
+    const double shortest = step * std::sqrt((2.0 * cubic.r) - 1.0) / cubic.x;
+    std::printf("carried start: r %.9f, x %.9f at 1 ms, shortest step taken %.6g s\n", cubic.r, cubic.x, shortest);
+    MultibodyProvider asked(model.model);
+    MultibodyProvider plain(model.model);
+    State first = pivot_start(asked, rig, model);
+    State second = first;
+    for (const double h : {step, shortest * 1.01, shortest * 0.99, 0.1 * shortest}) {
+        CAPTURE(h);
+        const bool taken = asked.carried_start_taken(first, h);
+        CHECK(taken == (h > shortest));
+        MultibodyProvider run(model.model);
+        State state = pivot_start(run, rig, model);
+        SemiImplicitEuler integrator(StepConfig{h});
+        if (taken) {
+            CHECK_NOTHROW(run.step(integrator, state));
+        } else {
+            CHECK_THROWS_AS(run.step(integrator, state), CarriedLagError);
+        }
+    }
+    // The question leaves the provider as it was: its run is the other's to the bit.
+    SemiImplicitEuler integrator(StepConfig{step});
+    for (int n = 0; n < 50; ++n) {
+        for (MultibodyProvider* provider : {&asked, &plain}) {
+            provider->apply_body_wrench(0, Eigen::Vector3d(0.0, 0.0, 0.1), Eigen::Vector3d::Zero());
+        }
+        static_cast<void>(asked.step(integrator, first));
+        static_cast<void>(plain.step(integrator, second));
+        static_cast<void>(asked.carried_start_taken(first, 0.5 * shortest));
+    }
+    CHECK(first.q == second.q);
+    CHECK(first.v == second.v);
+
+    MultibodyModel without;
+    without.bodies.push_back(model.model.bodies.front());
+    const MultibodyProvider nothing(without);
+    CHECK(nothing.carried_start_taken(
+        State{nothing.neutral_positions(), Eigen::VectorXd::Zero(nothing.velocity_size()), 0.0}, 1e-9));
+}
+
+TEST_CASE("carried: the refusal names the flexible body and the joint where the model has their names", "[ENG-052]") {
+    PivotRig rig;
+    rig.loads.front().inertia = inertia_for(rig, 1.05);
+    PivotModel named = pivot_model(rig);
+    named.model.members.front().name = "boom";
+    named.model.members.front().carried_joints = {"load_pivot"};
+    PivotModel bodies = pivot_model(rig);
+    bodies.model.bodies.back().name = "load";
+    const std::vector<std::pair<MultibodyModel, std::string>> cases{
+        {named.model, "flexible body 'boom', which carries joint 'load_pivot': the time step of 1 ms is too short"},
+        {bodies.model, "member 0, which carries the joint of body 'load': the time step of 1 ms is too short"},
+        {pivot_model(rig).model, "member 0, which carries the joint of body 2: the time step of 1 ms is too short"}};
+    for (const auto& [model, subject] : cases) {
+        MultibodyProvider provider(model);
+        State state{provider.neutral_positions(), Eigen::VectorXd::Zero(provider.velocity_size()), 0.0};
+        std::string cause;
+        try {
+            static_cast<void>(first_step(provider, state));
+        } catch (const CarriedLagError& error) {
+            cause = error.cause();
+            CHECK(cause == error.subject() + "; take a longer step (" + error.numbers() + ")");
+        }
+        CAPTURE(cause);
+        CHECK(cause.find(subject + " for how this body carries its load; take a longer step (member 0: ") == 0);
+        CHECK(cause.find("ENG-052") != std::string::npos);
+    }
+}
+
+TEST_CASE("carried: the lag's radius against 60 digits on stiff modes, the same at every step", "[ENG-052]") {
+    // The eight modes and the one joint's lag a b^T of a 400 mm aluminium tube in eight segments with 2.8 kg on a hook
+    // at its end (milestone 9's jib arm), rounded to five digits: omega^2 up to 1.3e10 1/s^2. The radius by mpmath's
+    // eigenvalues at 60 digits. On (u, v, a) the solve read 3.4 at 1/28 ms and 15.5 at 1/100, and refused 488 of the 500
+    // steps below. 1e-11: the eigen solve's round-off, 2e-16 of entries up to 1e4, on roots 1e-2 apart.
+    Eigen::VectorXd omega_squared(8);
+    omega_squared << 11024.0, 1.6519e7, 1.7345e8, 7.6357e8, 2.2325e9, 5.0426e9, 9.0901e9, 1.2584e10;
+    Eigen::VectorXd force(8);
+    force << -0.12995, 0.010545, 0.0061338, 0.0042781, 0.0033421, 0.002818, 0.0025437, 0.0024399;
+    Eigen::VectorXd motion(8);
+    motion << -0.11368, -0.84907, -0.28531, -0.28582, -0.17455, -0.17767, -0.14134, -0.14508;
+    const Eigen::MatrixXd lag = force * motion.transpose();
+    const Eigen::MatrixXd none = Eigen::MatrixXd::Zero(8, 8);
+    const std::vector<std::pair<int, double>> exact{{1, 0.994534391552663},
+                                                    {11, 0.999954459639186},
+                                                    {14, 0.999971885062547},
+                                                    {100, 0.999999448924435},
+                                                    {1000, 0.99999999448924}};
+    for (const auto& [count, radius] : exact) {
+        const double h = step / static_cast<double>(count);
+        const double found = lag_spectral_radius(lag, omega_squared, none, h);
+        std::printf("  1/%d ms: radius %.15f, 60 digits %.15f\n", count, found, radius);
+        CHECK(std::abs(found - radius) <= 1e-11);
+        // A step that differs in its last bit has the same answer.
+        CHECK(std::abs(lag_spectral_radius(lag, omega_squared, none, std::nextafter(h, 0.0)) - found) <= 1e-11);
+    }
+    // The finer the step the closer to 1 from below: no count is refused between two that are taken.
+    double before = 0.0;
+    int falls = 0;
+    for (int count = 1; count <= 500; ++count) {
+        const double radius = lag_spectral_radius(lag, omega_squared, none, step / static_cast<double>(count));
+        if (radius <= before || radius >= 1.0) {
+            ++falls;
+        }
+        before = radius;
+    }
+    CHECK(falls == 0);
+}
+
+TEST_CASE("carried: the lag's check is not monotone in the step", "[ENG-052]") {
+    // A lag of two coupled modes, one joint's force form a b^T, picked by hand from random ones: growing at 1/8 ms and
+    // decaying at 1/13 ms. So the longest step that is refused does not bound the ones that are taken, and a search
+    // by halving can end past the first refusal (the adapter's advice asks every count from the run's own up).
+    Eigen::VectorXd omega_squared(2);
+    omega_squared << 150.0 * 150.0, 11320.0 * 11320.0;
+    const Eigen::MatrixXd lag = Eigen::Vector2d(-1.9, 0.8) * Eigen::Vector2d(1.6, 3.1).transpose();
+    const Eigen::MatrixXd none = Eigen::MatrixXd::Zero(2, 2);
+    CHECK(lag_spectral_radius(lag, omega_squared, none, step / 8.0) > 1.0);
+    CHECK(lag_spectral_radius(lag, omega_squared, none, step / 13.0) < 1.0);
+}
 
 TEST_CASE("carried moment channel: a pivoting parent's decision and radius against the test's own recurrence",
           "[ENG-052]") {

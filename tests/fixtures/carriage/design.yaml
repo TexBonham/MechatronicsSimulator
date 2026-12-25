@@ -1,0 +1,107 @@
+# A carriage on a lead screw along a level rail, 30 mm in 1.5 s. The motor starts at its full pace, 150 rpm, in one tick.
+name: carriage
+version: 0.1.0
+source_hash: unset
+status: draft
+description: A carriage that a stepper moves along a level rail by a lead screw.
+catalog: parts
+environment:
+  gravity: [0 m/s**2, 0 m/s**2, -9.81 m/s**2]
+  ambient_temperature: 293.15 K
+bodies:
+  - name: rail
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [150 mm, 0 mm, 0 mm], size: [400 mm, 40 mm, 40 mm]}
+  - name: motor_shaft
+    material: bearing_steel_52100
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 mm, 0 mm, 0 mm], radius: 3.175 mm, length: 20 mm}
+  - name: carriage
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    mass_properties:
+      mass: 1.1 kg
+      com: [0 mm, 0 mm, 0 mm]
+      inertia: {ixx: 1.2e-3 kg*m**2, iyy: 1.2e-3 kg*m**2, izz: 1.2e-3 kg*m**2}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 mm, 0 mm, 0 mm], size: [80 mm, 80 mm, 40 mm]}
+joints:
+  - name: rail_mount
+    type: fixed
+    parent: world
+    child: rail
+    placement: {position: [0 mm, 0 mm, 0 mm]}
+  - name: motor_spin
+    type: revolute
+    parent: rail
+    child: motor_shaft
+    # Turned 90 degrees about y: the shaft lies along the rail, beyond its end.
+    placement: {position: [-80 mm, 0 mm, 60 mm], orientation: [0.7071067811865476, 0.0, 0.7071067811865476, 0.0]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: slide
+    type: prismatic
+    parent: rail
+    child: carriage
+    placement: {position: [50 mm, 0 mm, 60 mm]}
+    axis: [1.0, 0.0, 0.0]
+    linear:
+      - {limits: {lower: -10 mm, upper: 200 mm}, friction: 0 N, damping: 0 N*s/m, backlash: 0 mm}
+components:
+  - name: screw_motor
+    type: stepper_behavioral
+    part: my_stepper_1n9
+    mechanical:
+      - {mount: face, body: rail}
+      - {mount: shaft, joint: motor_spin}
+  - name: screw
+    type: lead_screw
+    part: tr8x8_generic
+    overrides: {stiffness: 1.22 N/um}
+    mechanical:
+      - {mount: drive_end, joint: motor_spin}
+      - {mount: nut, body: carriage}
+  - name: screw_driver
+    type: step_dir_driver
+    part: step_dir_driver_generic
+    signals:
+      - {name: screw_driver.step, pin: step, direction: consumes}
+      - {name: screw_driver.dir, pin: dir, direction: consumes}
+      - {name: screw_driver.enable, pin: enable, direction: consumes}
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides: {output_voltage: 3.3 V, max_current: 1 A}
+wiring:
+  - {source: motor_supply.v_out, destination: screw_driver.vmot}
+  - {source: motor_supply.gnd, destination: screw_driver.gnd}
+  - {source: screw_driver.coil_a, destination: screw_motor.coil_a}
+  - {source: screw_driver.coil_b, destination: screw_motor.coil_b}
+pin_bindings:
+  - {signal: screw_driver.step, pin: PK0, mode: pulse_output}
+  - {signal: screw_driver.dir, pin: PJ0, mode: digital_output}
+  - {signal: screw_driver.enable, pin: PJ1, mode: digital_output}
+power:
+  rails:
+    - {name: motor_power, supply: motor_supply, consumers: [screw_driver]}
+    - {name: logic, supply: logic_supply, consumers: []}
+  controller_rail: logic
+firmware:
+  path: firmware
+  application: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes: {1: waiting, 2: moving, 3: arrived}

@@ -29,4 +29,17 @@ DriftError::DriftError(double time, std::string cause, std::ptrdiff_t constraint
 
 std::ptrdiff_t DriftError::constraint_index() const noexcept { return constraint_; }
 
+CarriedLagError::CarriedLagError(double time, std::string subject, std::string numbers)
+    : InvalidModelError(time, subject + "; take a longer step (" + numbers + ")"),
+      subject_(std::move(subject)),
+      numbers_(std::move(numbers)) {}
+
+const std::string& CarriedLagError::subject() const noexcept {
+    return subject_;
+}
+
+const std::string& CarriedLagError::numbers() const noexcept {
+    return numbers_;
+}
+
 }  // namespace mechsim::engine

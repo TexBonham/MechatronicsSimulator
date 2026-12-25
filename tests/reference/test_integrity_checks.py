@@ -14,7 +14,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from mechsim.integrity.beam import first_frequency, node_moments
+from mechsim.integrity.beam import first_frequency, member_normal_stress, node_moments
 from mechsim.integrity.checks.buckling import Buckling, BucklingParameters
 from mechsim.integrity.checks.deflection import Deflection
 from mechsim.integrity.checks.fastener import Fastener, FastenerParameters
@@ -37,6 +37,7 @@ from mechsim.integrity.plugin import (
     Wrenches,
 )
 from mechsim.materials.database import MaterialSet
+from mechsim.run_lines import note_text, number_text
 from tests.reference.spec_tolerances import (
     INT_005,
     INT_006_CHAIN,
@@ -1801,6 +1802,16 @@ def test_strength_says_where_own_weight_can_make_a_carried_couples_read_low(
         largest = float(np.abs(np.where(reads.found.astype(bool), reads.values, 0.0))[rows].max())
         report("own-weight bound 3 w l^2 (N m)", bound, bound)
         assert lines == [hogging_note("bar", bound, largest)]
+        # The plain text sets the bound beside the largest moment that the strength is judged at (SCO-013): under this
+        # load all the stress is bending in the plane, so it is the stress over c_y / I_z.
+        loads = member_inputs.loads
+        assert loads is not None
+        stress = member_normal_stress(loads, section, member_inputs, bodies).max()
+        axial = max(np.abs(loads.start_force[:, 0]).max(), np.abs(loads.end_force[:, 0]).max()) / section.area
+        anywhere = float(stress - axial) * section.i_z / section.c_y
+        assert note_text(lines[0]).endswith(
+            f"against the largest in the body, {number_text(anywhere)} N m, take more `segments`."
+        )
     else:
         assert lines == []
     record = node_record(member_inputs.nodes, member_inputs, _CARRIED_GRAVITY)
