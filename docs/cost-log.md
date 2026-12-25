@@ -50,3 +50,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | The turntable at finer steps: cause traced, independent integration | inline | ~60K | a tick's pulses come in one bunch: gate item 14 |
 | 2026-12-25 | M9-L2 fix round | module-writer (resumed) | 599K, 32 calls (whole transcript) | 7ad28c1; the coordinator's cause for the turntable's lost steps was wrong, found by it |
 | 2026-12-25 | Own check of M9-L2's fix round; every shipped case at the substeps its report advises | inline | ~60K | A6 fails at 7, no gantry verdict moves: gate item 16 |
+| 2026-12-25 | M9-E3 second fix round: the share is of the rope's own motion and stretch | module-writer | 400K, 66 calls | 7229132; 143 of 360 random ropes end at 1 ms, one at 0.1 ms |
