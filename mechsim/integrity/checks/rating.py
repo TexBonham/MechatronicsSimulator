@@ -16,6 +16,7 @@ hold, where it rings from its own start. A real peak in that time is not seen, a
 from __future__ import annotations
 
 import math
+import re
 from decimal import ROUND_CEILING, Context, Decimal
 
 import numpy as np
@@ -38,14 +39,17 @@ FLAG = "load_above_capacity"
 # What a line of the check about the whole run starts with; one about a tool names it (`_lead`).
 RUN_LEAD = "rated load (INT-039): "
 STANDARD_GRAVITY = 9.80665
-# A payload's rope whose snatch the step does not resolve (`PayloadLoad.snatch`): on the row, in the stored note, which
-# keeps its words, and in that note's plain text. The 15 percent (ruling 22) is of a rope between stiff ends and no
+# A payload's rope whose snatch the step does not resolve (`PayloadLoad.snatch`): on the row, in the stored note and in
+# that note's plain text. The 15 percent (ruling 22) is of a rope between stiff ends and no
 # bound: on an arm it was 45 (INT-039).
 SNATCH_LABEL = (
     "the first pull of the payload's rope after slack reads too low at this step, by 15 % on a stiff machine and far "
     "more on one that gives"
 )
-SNATCH_CLAUSE = "; the first peak of a snatch of its rope reads about 15 % low at this step, so the pull may be more"
+SNATCH_CLAUSE = (
+    "; the first peak of a snatch of its rope reads about 15 % low at this step between stiff ends and far lower where "
+    "they give, so the pull may be more"
+)
 SNATCH_PLAIN = "; should its rope go slack, the first pull after that reads too low: the rope's line says what to do"
 # A payload of exactly the capacity, at rest, is within it: its recorded force is m |g| to the round-off of a weld
 # (INT-039's tolerance), so only more than that above the capacity is over it.
@@ -128,15 +132,21 @@ class Rating(IntegrityCheck):
         return _note(
             f"{_lead(tool.name)}FLAGGED ({self.severity}): at {row.time:.6g} s the payload pulls "
             f"as hard as {row.value:.5g} kg at rest ({detail['peak_force']:.5g} N, load factor "
-            f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}"
+            f"{detail['load_factor']:.6g}{gravity}), above the capacity of {row.limit:.6g} kg ({source}){snatch}",
+            tool.name,
         )
 
 
-def _note(detail: str) -> Approximation:
+def _note(detail: str, flagged: str | None = None) -> Approximation:
     """The note with its plain text (SCO-013): without the requirement's number, a load factor that changes nothing
-    and the number that a snatch's first pull is no bound for (PHY-031: the rope's own line says how low it reads)."""
+    and the number that a snatch's first pull is no bound for (PHY-031: the rope's own line says how low it reads). Of
+    the tool `flagged` without the severity, which fails no case, and with the criterion that does."""
     text = detail.replace(" (INT-039)", "", 1).replace(", load factor 1)", ")").replace(", load factor 1,", ",")
-    return Approximation(detail, Plain(f"{text.replace(SNATCH_CLAUSE, SNATCH_PLAIN)}."))
+    text = f"{text.replace(SNATCH_CLAUSE, SNATCH_PLAIN)}."
+    if flagged is not None:
+        text = re.sub(r"FLAGGED \(\w+\)", "FLAGGED", text, count=1)
+        text = f"{text} The case fails for it where a criterion asks for `rated_load:{flagged}`."
+    return Approximation(detail, Plain(text))
 
 
 def _lead(tool: str) -> str:

@@ -313,11 +313,12 @@ joints:
 - **The load bends it and does not swing with it**: the machine moves as if the body were stiff. That does for what is slow. A blow, such
   as a brake that catches, comes out wrong twice: the drop, the swing and the pull leave the bend out, and the body rings alone, which a
   line gives in times of the load's steady pull. Then leave `flexible` out, state the body's whole mass, and give the gear that turns it
-  less `stiffness`: with the load at the far end 1 / (1 / k + L / (3 E I)). An arm fell 0.5 degrees when its power failed, and 0.7 with
-  the bend in its gear; one longer and thinner 1.2, and 4.5.
-- **The stress after a blow**, of a body clamped to the joint that turns it, is the moment of that joint over the section's modulus, I / c:
-  the largest in `physics/joints/reaction_moment` of the run's `.h5`, a row per joint in the order of the `names` at
-  `physics/joint_positions`. On the first of these arms that gave 17 MPa, as the soft gear did, where the ringing tube read 31.
+  less `stiffness`: with the load at the far end 1 / (1 / k + L / (3 E I)). An arm fell 0.7 degrees when its power failed, and 0.9 with
+  the bend in its gear; one longer and thinner 0.9, and 4.4. A motor with little torque to spare can lose steps that way, too.
+- **The stress after a blow**, of a body clamped to the joint that turns it in the plane it bends in, with nothing else on it but its load
+  (no counterweight), is the moment of that joint over the section's modulus, I / c. Take the largest in
+  `physics/joints/reaction_moment` of the run's `.h5`, a row per joint in the order of the `names` at `physics/joint_positions`, and
+  compare with the least yield of the material's file. On the first arm that gave 17 MPa, as the soft gear did; the ringing tube read 31.
 
 ## The case
 
@@ -395,7 +396,7 @@ hard. That criterion's line says why, a line on the part what to do; the others 
 **An `approximation:` line** says what the simulator simplifies, what that does to the numbers of this run, and what to do. Most end with
 `Nothing to do`; read the others. Under `so in every run` stands what is no different in the next run. Every line in full, with its
 formulas, is in the archive (the notes are under `meta_notes`), and `uv run mechsim replay ../lever/runs/L1-seed1.h5` prints those a
-sensor or an amplifier wrote on the way:
+sensor or an amplifier wrote on the way, and what happened when: the fault the firmware reported, a motor that stalled:
 
 ```bash
 uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/L1-seed1.h5').attrs['meta_approximations']), sep='\n')"
@@ -408,7 +409,7 @@ ms, and beyond the largest number a line named it can shake itself until it lose
 as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
 that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
 times the `substeps`. A body that bends and carries a joint can refuse a number, rarely: that run ends at its first step, and the error
-names the numbers that run.
+names a number up to which each runs.
 
 **`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
 1 ms can follow, and its swings come out too small.
