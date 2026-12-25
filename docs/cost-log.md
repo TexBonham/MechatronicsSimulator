@@ -58,3 +58,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P2: a flexible body's weight, three warnings, the comparison with values, the guide | module-writer | 526K, 97 calls | 05ca7f9; the gantry from 3 warnings to 10, no status moves |
 | 2026-12-25 | Stage review of M9-P2 | Fable (general-purpose) | 213K, 39 calls | accept with fixes; two warnings on sound designs |
 | 2026-12-25 | M9-P1: advice the engine takes, errors that say what to do, the jib as a fixture | module-writer | 555K, 121 calls | fa04505; the check is not monotone in the count; a static start on a stiff wire cured |
+| 2026-12-25 | M9-P2's fixes after its review, `run --design` refuses another design's case, landing 5 joined | inline | ~140K | f0d4609, `wip/12-land5` |
+| 2026-12-25 | Invariant audit of M9-P1 and M9-P2 | invariant-auditor (Sonnet) | 123K, 21 calls | no blocker; the guide's sentence on the largest number, at the join |
