@@ -855,7 +855,7 @@ def test_the_rope_snap_gate_reaches_the_run_and_its_report_through_the_driver(tm
         assert kinds == []
         assert off in result.report.approximations
         printed = report_text(SuiteScore("s", result.score.design, (result.score,)))
-        assert "  approximation: Rope 'line': it never breaks in this run, whatever it carries. " in printed
+        assert "  approximation: Rope 'line': cannot break in this run, whatever the pull. " in printed
         assert off not in printed
 
 

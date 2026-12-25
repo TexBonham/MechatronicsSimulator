@@ -972,7 +972,7 @@ def test_a_users_tier_its_built_in_reads_nothing_of_is_said_not_to_be_evaluated(
     lines = tier_approximations(built.model_copy(update={"wiring": wiring}), registry)
     assert lines == [f"{motor.name}: tier windings of mine is not evaluated; results are tier behavioral's"]
     assert_plain(lines[0])
-    assert "`tier: windings`, which is not simulated: it acts as at `behavioral`" in lines[0].plain.printed()
+    assert "`tier: windings`, which is not simulated: results are those of `behavioral`" in lines[0].plain.printed()
 
 
 def test_the_helper_leaves_a_shipped_type_as_it_is() -> None:
