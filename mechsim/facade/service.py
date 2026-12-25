@@ -77,6 +77,7 @@ from mechsim.testing.baseline import (
 )
 from mechsim.testing.driver import Archiver, ArchiveReader, Builder, BuildResult, RecordView, RunMetadata
 from mechsim.testing.runner import (
+    FILE_CHANGED,
     UNKNOWN_DESIGN,
     RunnerError,
     RunResult,
@@ -690,7 +691,10 @@ RESULT_KEPT = "its error in the report says why, and the file keeps the result i
 def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -> str | None:
     """Why the design of a case that did not run is the reason it did not (TST-027): its file is missing, does not
     load, has another version, does not build, or no case could run it (DES-058); a cause the suite's report gives is
-    named and not repeated. None when the case or what it left open is the reason."""
+    named and not repeated. None when the case or what it left open is the reason, or a file of the design that changed
+    while the run was made of it: as the file stands now it is not what the run was refused for."""
+    if FILE_CHANGED in (case.error or ""):
+        return None
     path = runner.designs_root / case.design.name / "design.yaml"
     if not path.is_file():
         return f"no design file {path}"

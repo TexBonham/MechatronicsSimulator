@@ -419,7 +419,9 @@ def test_a_source_or_a_part_of_such_a_name_is_left_out_and_told(tmp_path: Path) 
     assert archived_design_files(archive) == held(design.parent, tuple(name for name in EVERY if name != PARTS))
     notes, _ = _told(archive)
     assert notes == [
-        f"'{name}': the archive holds {UNHELD} (REC-030)" for name in ("firmware/a:b.txt", "parts/c:d.yaml")
+        f"'{name}': the archive holds {UNHELD}: from the archive alone the run does not repeat, if it is made of this "
+        "file (REC-030)"
+        for name in ("firmware/a:b.txt", "parts/c:d.yaml")
     ]
 
 

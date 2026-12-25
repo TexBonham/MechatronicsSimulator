@@ -91,8 +91,8 @@ Examples: `test_cases/gantry/G1.yaml` to `G15.yaml` (draft design; G12 and G15 o
 | Loading and resolution | runner.py | 184 |
 | Timelines | runner.py | 540 |
 | Runs | runner.py | 848 |
-| Variations | runner.py | 1437 |
-| Suites | runner.py | 1645 |
+| Variations | runner.py | 1439 |
+| Suites | runner.py | 1647 |
 | Quantities of any dimension | schema.py | 130 |
 | Header | schema.py | 221 |
 | Initial state | schema.py | 400 |

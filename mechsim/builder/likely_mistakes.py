@@ -214,10 +214,12 @@ class _Switch:
         return reading <= self.position + self.offset
 
     def share(self, lower: float, upper: float) -> float:
-        """The part of the travel over which a switch placed inside it reads pressed."""
+        """The part of the travel over which a switch placed inside it reads pressed, to nine digits: a place stated
+        at a tenth of the travel is at a tenth, from either end."""
+        pressed = self.position - lower
         if self.above:
-            return (upper - self.position) / (upper - lower)
-        return (self.position - lower) / (upper - lower)
+            pressed = upper - self.position
+        return round(pressed / (upper - lower), 9)
 
     def text(self, value: float) -> str:
         return f"{value:.6g} {self.unit}"
@@ -333,7 +335,7 @@ def _stands_between(switch: _Switch) -> bool:
     lower, upper = switch.limits
     if upper - lower <= 2.0 * AT_THE_STOP:
         return False
-    return 1.0 - TURNED_ROUND < switch.share(lower, upper) < TURNED_ROUND
+    return round(1.0 - TURNED_ROUND, 9) < switch.share(lower, upper) < TURNED_ROUND
 
 
 def _started_on(view: _View, starts: Mapping[str, float | None]) -> Iterator[str]:

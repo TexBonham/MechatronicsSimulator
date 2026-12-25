@@ -1061,6 +1061,8 @@ class _Beside:
             )
             if name == overrides:
                 line = f"{line}; its text is among the run's metadata"
+            else:
+                line = f"{line}: from the archive alone the run does not repeat, if it is made of this file"
             lines.append(f"{line} (REC-030)")
         size = sum(len(content) for _, content in design_folder)
         if size > LARGE_DESIGN_FILES:

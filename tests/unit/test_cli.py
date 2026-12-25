@@ -22,7 +22,7 @@ from mechsim.facade.service import Facade
 from mechsim.testing.baseline import load_baseline
 from mechsim.testing.core_driver import core_services
 from mechsim.testing.runner import FILE_CHANGED, RunnerError, Services
-from tests.unit.test_design_files import INTEGRITY, SINCE, _edited, _Editing, whole
+from tests.unit.test_design_files import INTEGRITY, MATERIALS, SINCE, _edited, _Editing, whole
 from tests.unit.test_preflight import own_builds
 from tests.unit.test_runner_fakes import (
     MACHINE_CASE,
@@ -576,6 +576,30 @@ def test_a_run_ended_by_a_changed_file_replaces_no_result(tmp_path: Path, when: 
         editing = _Editing(tmp_path, _edited(path), when)
         code, out, err = call(argv, replace(sound, runner=editing.services))
     assert f"{path}: {FILE_CHANGED}" in out
+    reason = "its error in the report says why, and the file keeps the result it has of it"
+    assert (code, err) == (EXIT_ERROR, f"--write-baseline: nothing written: L2 did not run: {reason}\n")
+    assert baseline.read_bytes() == good
+
+
+@pytest.mark.req("TST-027", "REC-030")
+def test_a_design_that_loads_no_more_because_a_file_of_it_changed_is_told_by_the_change(tmp_path: Path) -> None:
+    """An override broken while the run is made of it: the report's error is the change, not a design that does not
+    load."""
+    design, case = whole(tmp_path)
+    baseline = tmp_path / "next.yaml"
+    argv = ["suite", str(case.parent), "--out", str(tmp_path / "runs"), "--write-baseline", str(baseline)]
+    sound = replace(default_services(), runner=core_services(tmp_path), designs_root=tmp_path)
+    path = design.parent / MATERIALS
+
+    def broken() -> None:
+        path.write_text("{", encoding="utf-8")
+
+    with own_builds():
+        call(argv, sound)
+        good = baseline.read_bytes()
+        editing = _Editing(tmp_path, broken, "build")
+        code, out, err = call(argv, replace(sound, runner=editing.services))
+    assert FILE_CHANGED in out
     reason = "its error in the report says why, and the file keeps the result it has of it"
     assert (code, err) == (EXIT_ERROR, f"--write-baseline: nothing written: L2 did not run: {reason}\n")
     assert baseline.read_bytes() == good

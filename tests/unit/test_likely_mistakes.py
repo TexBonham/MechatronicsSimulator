@@ -310,6 +310,7 @@ LIFT_SWITCHES: dict[str, tuple[str, bool, bool]] = {
     "a zone": ("100 mm", True, True),
     "a zone near the middle": ("139 mm", True, True),
     "just under nine tenths": ("20.1 mm", True, True),
+    "started on, just over a tenth into the travel": ("20.1 mm", False, True),
     "an inverted home switch": ("0 mm", True, False),
 }
 
@@ -327,12 +328,37 @@ def test_a_flag_a_zone_and_an_inverted_switch_have_no_line(tmp_path: Path, name:
 
 
 @pytest.mark.req("DES-061")
-def test_a_switch_pressed_over_nine_tenths_of_the_travel_has_a_line(tmp_path: Path) -> None:
-    """From 19.9 mm to the stop at 290 mm of 300 mm."""
-    design, _ = _lift(tmp_path, lambda data: _lift_switch(data, "19.9 mm", True))
+@pytest.mark.parametrize(("position", "above"), [("19.9 mm", True), ("20 mm", True), ("260 mm", False)])
+def test_a_switch_pressed_over_nine_tenths_of_the_travel_has_a_line(tmp_path: Path, position: str, above: bool) -> None:
+    """To the stop at 290 mm, and from the one at -10 mm; nine tenths to the last bit as well, from either side."""
+    design, _ = _lift(tmp_path, lambda data: _lift_switch(data, position, above))
     (told,) = Facade(default_services()).validate(design).files
     (line,) = told.warnings
     assert f"{design}: warning: limit switch 'home_switch': it reads pressed over 90 percent of the travel" in line
+
+
+@pytest.mark.req("DES-061")
+def test_a_case_that_starts_on_a_switch_a_tenth_into_the_travel_has_a_line(tmp_path: Path) -> None:
+    design, case = _lift(tmp_path, lambda data: _lift_switch(data, "20 mm", False))
+    (told,) = Facade(default_services()).validate(case, design).files
+    (line,) = told.warnings
+    assert "'home_switch': it reads pressed from the start, with joint 'slide' at 0.02 m" in line
+
+
+@pytest.mark.req("DES-061")
+def test_a_case_that_starts_on_a_switch_of_a_joint_without_stops_has_a_line(tmp_path: Path) -> None:
+    """Nothing says there where in its travel the switch stands."""
+
+    def edit(data: Data) -> None:
+        _lift_switch(data, "140 mm", False)
+        del _joint(data, "slide")["linear"][0]["limits"]
+
+    design, case = _lift(tmp_path, edit)
+    (told,) = Facade(default_services()).validate(design).files
+    assert told.warnings == []
+    (told,) = Facade(default_services()).validate(case, design).files
+    (line,) = told.warnings
+    assert "'home_switch': it reads pressed from the start, with joint 'slide' at 0.02 m" in line
 
 
 @_sound()
