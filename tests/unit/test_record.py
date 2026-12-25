@@ -7,6 +7,7 @@ so no tolerance applies (REC tolerances are n/a).
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -26,7 +27,14 @@ from mechsim.record import (
     repository_commit,
     tool_version,
 )
-from mechsim.record.archive import CHUNK_ROWS, FORMAT_VERSION, write_archive
+from mechsim.record.archive import (
+    CHUNK_ROWS,
+    FORMAT_VERSION,
+    UNSET,
+    archived_design_files,
+    design_files_hash,
+    write_archive,
+)
 from mechsim.record.layout import COLUMN_SERIES, JOINT_POSITIONS, Columns
 from mechsim.record.tick import (
     WORLD_BODY,
@@ -788,3 +796,63 @@ def test_rec_012_large_run_chunking_and_time_bound(tmp_path: Path) -> None:
         assert h5["physics/bodies/position"].chunks == (CHUNK_ROWS, 1, 3)
         assert h5["time/tick"].chunks == (CHUNK_ROWS,)
         assert h5["time/tick"].compression is None
+
+
+# ===== The design's own files (REC-030, SCO-011) ============================
+@pytest.mark.req("SCO-011", "REC-030")
+def test_the_digest_of_a_designs_files_is_what_the_spec_states() -> None:
+    """SCO-011: for each file in name order the lengths of path and content, a line feed, the path and the content."""
+    files = (("b.yaml", b"two\r\n"), ("a/\u00e9.c", b"one"))
+    said = b"6 3\na/\xc3\xa9.cone" + b"6 5\nb.yamltwo\r\n"
+    assert design_files_hash(files) == hashlib.sha256(said).hexdigest() == design_files_hash(files[::-1])
+    assert design_files_hash(()) == UNSET == "unset"
+    assert dataclasses.replace(identity(), design_folder=files[::-1]).design_files_hash == design_files_hash(files)
+    assert identity().design_files_hash == UNSET
+
+
+@pytest.mark.req("SCO-011")
+@pytest.mark.parametrize(
+    "other",
+    [
+        (("a", b"1\r\n"), ("b", b"2\n")),
+        (("a", b"1\n"),),
+        (("a", b"1\n"), ("c", b"2\n")),
+        (("a", b"2\n"), ("b", b"1\n")),
+        (("a", b""), ("b", b"1\n2\n")),
+        (("a", b"1\n"), ("b", b"2\n"), ("c", b"")),
+    ],
+)
+def test_any_other_path_or_byte_is_another_digest(other: tuple[tuple[str, bytes], ...]) -> None:
+    """A CRLF copy is one: the digest is of the bytes, as the design file's own blob hash is."""
+    assert design_files_hash(other) != design_files_hash((("a", b"1\n"), ("b", b"2\n")))
+
+
+@pytest.mark.req("REC-030")
+@pytest.mark.parametrize("files", [(), (("integrity.yaml", b""), ("parts/mine.yaml", b"x\r\n" * 3000))])
+def test_the_files_of_an_archive_are_read_without_the_rest(
+    rows: list[TickRecord], tmp_path: Path, files: tuple[tuple[str, bytes], ...]
+) -> None:
+    """Version 2 with them or without: a reader that asks for the group finds it or not."""
+    recorder = Recorder(BASE_RATE)
+    for row in rows[:2]:
+        recorder.write_row(row)
+    path = tmp_path / "run.h5"
+    recorder.flush(path, dataclasses.replace(identity(), design_folder=files), finished(2))
+    assert archived_design_files(path) == files
+    with RunArchive(path) as archive:
+        assert (archive.format_version, archive.identity.design_folder) == (FORMAT_VERSION, files)
+        assert archive.identity.design_files_hash == design_files_hash(files)
+
+
+@pytest.mark.req("REC-030")
+def test_what_is_no_archive_holds_no_design_files(tmp_path: Path) -> None:
+    assert archived_design_files(tmp_path / "none.h5") is None
+    assert archived_design_files(tmp_path) is None
+    (tmp_path / "text.h5").write_bytes(b"not an archive")
+    assert archived_design_files(tmp_path / "text.h5") is None
+    with h5py.File(tmp_path / "other.h5", "w") as h5:
+        h5.create_dataset("inputs/design_folder/a", data=np.zeros(3, dtype=np.uint8))
+    assert archived_design_files(tmp_path / "other.h5") is None
+    # It is closed again: a run writes its own in its place.
+    with h5py.File(tmp_path / "other.h5", "w"):
+        pass

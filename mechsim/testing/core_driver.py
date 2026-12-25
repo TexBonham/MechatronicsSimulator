@@ -69,7 +69,14 @@ from mechsim.physics.native.translate import StartStateError as NativeStartState
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.physics.neutral import Rope as NeutralRope
-from mechsim.record.archive import RunEnd, RunFault, RunIdentity, repository_commit, tool_version
+from mechsim.record.archive import (
+    RunEnd,
+    RunFault,
+    RunIdentity,
+    archived_design_files,
+    repository_commit,
+    tool_version,
+)
 from mechsim.record.archive import write_archive as write_record_archive
 from mechsim.record.cpu import cpu_math_features, level_line
 from mechsim.record.layout import (
@@ -1232,8 +1239,8 @@ def _case_file(case_hash: str, candidates: Sequence[Path]) -> bytes:
 
 class RecordArchiver:
     """`Archiver` through `mechsim.record`: identity, end, rows, kinematics and run metadata in one HDF5 file. The
-    design file, the case file and the design's own catalog and firmware are the bytes the runner took when the run was
-    made (`RunMetadata`, REC-030). A file on the disk is read only for metadata without them: the design's under the
+    design file, the case file and the design's own files beside it are the bytes the runner took when the run was made
+    (`RunMetadata`, REC-030). A file on the disk is read only for metadata without them: the design's under the
     designs root, the case's among the files the run named (`for_run`), else under the cases root, by the blob hash the
     metadata has (FAC-013, REC-013)."""
 
@@ -1259,6 +1266,9 @@ class RecordArchiver:
         if self._case_files is not None:
             return self._case_files
         return sorted(self._cases_root.rglob("*.yaml"))
+
+    def design_files(self, path: Path) -> tuple[tuple[str, bytes], ...] | None:
+        return archived_design_files(path)
 
     def write(self, path: Path, recording: Any, metadata: RunMetadata) -> str:
         if not isinstance(recording, RecordingView):

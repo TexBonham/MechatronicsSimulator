@@ -272,7 +272,10 @@ def test_the_machine_goes_from_its_files_to_a_pass_and_a_baseline(taken: Taken) 
     with RunArchive(folder / "runs" / f"{Path(machine.case).stem}-seed1.h5") as archive:
         machine.numbers(archive)
         held = dict(archive.identity.design_folder)
-    assert held == {name: (folder / name).read_bytes() for name in (HEADER, machine.source, machine.parts)}
+    names = [HEADER, machine.source, machine.parts]
+    if (folder / "integrity.yaml").is_file():
+        names.append("integrity.yaml")
+    assert held == {name: (folder / name).read_bytes() for name in names}
 
 
 def _check_what_the_commands_said(taken: Taken) -> None:

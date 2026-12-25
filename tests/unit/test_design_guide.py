@@ -167,8 +167,6 @@ MISTAKES: dict[str, Callable[[str], str]] = {
     ),
     "firmware.state_codes": _dropped("  state_codes: {1: turning, 2: done}\n"),
     "firmware.application: 'firmware' is no folder": _changed(APPLICATION, "  application: missing\n"),
-    "firmware.application: 'firmware': no C file": _changed(APPLICATION, "  application: empty\n"),
-    "firmware.path": _changed("  path: firmware\n", "  path: myfw\n"),
     "firmware: 'firmware/CMakeLists.txt'": _dropped(APPLICATION),
 }
 
@@ -177,11 +175,10 @@ MISTAKES: dict[str, Callable[[str], str]] = {
 def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_refuses(
     machine: Path, tmp_path: Path
 ) -> None:
-    rows = ROW.findall(_section("Common mistakes"))
+    rows = ROW.findall(_section("Common mistakes").split(WARNS)[0])
     assert len(rows) == len(MISTAKES)
     folder = tmp_path / "lever"
     shutil.copytree(machine / "lever" / "firmware", folder / "firmware")
-    (folder / "empty").mkdir()
     path = folder / "design.yaml"
     for row in rows:
         (edit,) = [edit for opening, edit in MISTAKES.items() if row.startswith(opening)]
@@ -190,10 +187,82 @@ def test_every_line_of_the_table_of_mistakes_is_what_validate_prints_and_a_run_r
         _call(["channels", str(path), "--out", str(folder / "firmware" / "channels.h")])
         lines = design_problems(load_design(path, default_registry()), default_registry())
         assert len(lines) == 1, lines
-        named = re.sub(r"application: '(missing|empty)'", "application: 'firmware'", lines[0])
+        named = lines[0].replace("application: 'missing'", "application: 'firmware'")
         assert named.startswith(row)
         code, out, _ = _call(["run", f"../{CASE}", "--design", str(path), "--out", str(tmp_path / "runs")])
         assert code == EXIT_ERROR, f"{row}: a run takes this\n{out}"
+
+
+SPUN = "    angular:\n      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}\ncomponents:\n"
+STOPPED = SPUN.replace("{friction", "{limits: {lower: -1 rad, upper: 2 rad}, friction")
+
+
+def _sensor(kind: str, part: str, pins: dict[str, str], mode: str, senses: str) -> Callable[[str], str]:
+    """A sensor of the lever's joint, which has end stops then, its signals on pins of the chip and no other wire."""
+    name = {"incremental_encoder": "lever_encoder", "rotary_limit_switch": "home_switch"}[kind]
+    signals = ", ".join(f"{{name: {name}.{pin}, pin: {pin}, direction: emits}}" for pin in pins)
+    entry = f"  - {{name: {name}, type: {kind}, part: {part}, signals: [{signals}], senses: {senses}}}\n"
+    bound = "".join(f"  - {{signal: {name}.{pin}, pin: {place}, mode: {mode}}}\n" for pin, place in pins.items())
+
+    def edit(text: str) -> str:
+        text = _changed(SPUN, STOPPED + entry)(text)
+        return _changed("pin_bindings:\n", f"pin_bindings:\n{bound}")(text)
+
+    return edit
+
+
+def _home_switch(position: str, above: str) -> Callable[[str], str]:
+    senses = f"{{joint: lever_joint, position: {position}, actuate_above: {above}}}"
+    return _sensor("rotary_limit_switch", "rotary_microswitch_generic", {"out": "PF0"}, "digital_input", senses)
+
+
+WARNS = "| `validate` warns"
+WARNED: dict[str, Callable[[str], str]] = {
+    "motor 'lever_motor': no wire": _dropped(COILS[1]),
+    "driver 'lever_driver': its 'lever_driver.step'": _changed(
+        "pin: PK0, mode: pulse_output", "pin: PJ2, mode: digital_output"
+    ),
+    "encoder 'lever_encoder': no supply": _sensor(
+        "incremental_encoder",
+        "encoder_600ppr_generic",
+        {"channel_a": "PA15", "channel_b": "PB3"},
+        "counter_input",
+        "{joint: lever_joint}",
+    ),
+    "limit switch 'home_switch': it changes at": _home_switch("-1.1 rad", "false"),
+    "limit switch 'home_switch': it reads pressed over": _home_switch("-0.9 rad", "true"),
+}
+
+
+@pytest.mark.req("DES-061")
+def test_every_line_of_the_table_of_warnings_is_what_validate_prints_and_a_run_repeats(
+    machine: Path, tmp_path: Path
+) -> None:
+    rows = ROW.findall(_section("Common mistakes").split(WARNS)[1])
+    assert len(rows) == len(WARNED)
+    folder = tmp_path / "lever"
+    shutil.copytree(machine / "lever" / "firmware", folder / "firmware")
+    path = folder / "design.yaml"
+    for row in rows:
+        (edit,) = [edit for opening, edit in WARNED.items() if row.startswith(opening)]
+        path.write_text(edit(FILES[DESIGN]), encoding="utf-8")
+        _call(["channels", str(path)])
+        code, out, err = _call(["validate", str(path)])
+        assert (code, err) == (EXIT_PASS, ""), row
+        (line, valid) = out.splitlines()
+        assert line.startswith(f"{path}: warning: {row}")
+        assert valid == f"{path}: valid design"
+        code, out, _ = _call(["run", f"../{CASE}", "--design", str(path), "--out", str(tmp_path / "runs")])
+        expected = EXIT_PASS
+        if "lever_driver.step" in row:
+            expected = EXIT_FAIL
+        assert code == expected, out
+        # The lever starts at 0, where a switch of the wrong side is pressed: the case's own line.
+        warned = 1
+        if "reads pressed over" in row:
+            warned = 2
+        assert out.count("note: warning: ") == warned
+        assert f"  note: {line.removeprefix(f'{path}: ')}\n" in out
 
 
 @pytest.mark.req("DES-058")

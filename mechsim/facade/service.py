@@ -26,6 +26,7 @@ from mechsim.design.schema import (
     Name,
     design_registry,
     load_design,
+    read_design,
     validate_design_file,
     yaml_loader,
 )
@@ -39,10 +40,12 @@ from mechsim.facade.files import (
     base_registry,
     confine,
     kind_of_text,
+    likely_mistakes,
     lines_of,
     other_design,
     told_once,
     validate_file,
+    warnings_told_once,
 )
 from mechsim.facade.live import LiveWiring, RunListener, Subscription, live_factory
 from mechsim.facade.protocol import ErrorCode
@@ -64,7 +67,14 @@ from mechsim.scoring.score import (
     report_text,
     suite_baseline,
 )
-from mechsim.testing.baseline import Baseline, BaselineDiff, BaselineError, baseline_target_note, write_baseline
+from mechsim.testing.baseline import (
+    Baseline,
+    BaselineDiff,
+    BaselineError,
+    baseline_target_note,
+    load_baseline,
+    write_baseline,
+)
 from mechsim.testing.driver import Archiver, ArchiveReader, Builder, BuildResult, RecordView, RunMetadata
 from mechsim.testing.runner import (
     UNKNOWN_DESIGN,
@@ -183,6 +193,7 @@ class DesignEntry(StrictModel):
     path: str
     version: str | None
     errors: list[str]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class DesignList(StrictModel):
@@ -200,9 +211,12 @@ class RunList(StrictModel):
 
 
 class FileValidation(StrictModel):
+    """`warnings`: what is likely wrong in a design or a case that has no error (DES-061)."""
+
     path: str
     kind: str | None
     errors: list[str]
+    warnings: list[str] = Field(default_factory=list)
 
 
 class ValidationResult(StrictModel):
@@ -238,11 +252,14 @@ class RunResultSummary(StrictModel):
 
 
 class DiffEntry(StrictModel):
+    """`files`: what changed of the design's own files, at the last entry of its case in a section (SCO-010)."""
+
     section: str
     case: str
     criterion: str
     old: str | None
     new: str | None
+    files: str | None = None
 
 
 class SuiteResultSummary(StrictModel):
@@ -508,14 +525,19 @@ class ChannelsSummary(StrictModel):
 
 def catalog_errors_once(results: Sequence[ValidationResult], design: Path | None = None) -> list[ValidationResult]:
     """What `validate` found at the paths of one command, given with this `design`: what is wrong with a catalog file is
-    told in that file's entry alone, whichever path brought it (DES-060). Done twice, it changes nothing more."""
-    entries = [(Path(file.path), file.kind, file.errors) for result in results for file in result.files]
+    told in that file's entry alone, whichever path brought it (DES-060), and a warning of a design in that design's
+    (DES-061). Done twice, it changes nothing more."""
+    files = [file for result in results for file in result.files]
+    entries = [(Path(file.path), file.kind, file.errors) for file in files]
     folders: list[Path] = []
     if design is not None:
         folders.append(design.parent)
     told = iter(told_once(entries, folders))
+    warned = iter(warnings_told_once([(Path(file.path), file.kind, file.warnings) for file in files], folders))
     return [
-        ValidationResult(files=[file.model_copy(update={"errors": next(told)}) for file in result.files])
+        ValidationResult(
+            files=[file.model_copy(update={"errors": next(told), "warnings": next(warned)}) for file in result.files]
+        )
         for result in results
     ]
 
@@ -608,7 +630,14 @@ def _diff_entries(diff: BaselineDiff | None) -> list[DiffEntry]:
     for title, changes in diff_sections(diff):
         for change in changes:
             entries.append(
-                DiffEntry(section=title, case=change.case, criterion=change.criterion, old=change.old, new=change.new)
+                DiffEntry(
+                    section=title,
+                    case=change.case,
+                    criterion=change.criterion,
+                    old=change.old,
+                    new=change.new,
+                    files=change.files,
+                )
             )
     return entries
 
@@ -618,6 +647,8 @@ def _diff_text(entries: Sequence[DiffEntry]) -> str:
     lines = ["Regression diff against the baseline:"]
     for entry in entries:
         lines.append(f"  {entry.section}: {entry.case}/{entry.criterion} ({entry.old} -> {entry.new})")
+        if entry.files is not None:
+            lines.append(f"    {entry.case}: {entry.files}")
     return "\n".join(lines) + "\n"
 
 
@@ -652,6 +683,8 @@ DESIGN_MISMATCHES = ("firmware state code ", "emulated mode: the design", "emula
 RUN_FAILED = "run error: "
 # After a reason of `--write-baseline` whose cause is the case's error in the suite's report, given there and not twice.
 IN_THE_REPORT = ", as its error in the report says"
+# Why a case that did not run for a reason of its own ends the write: a `not_run` tells less than what the file has.
+RESULT_KEPT = "its error in the report says why, and the file keeps the result it has of it"
 
 
 def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -> str | None:
@@ -683,22 +716,30 @@ def _design_refusal(case: CaseScore, runner: Services, unbuilt: Sequence[str]) -
     return None
 
 
-def _next_baseline(run: SuiteRun, runner: Services, unbuilt: Sequence[str] = ()) -> tuple[Baseline | None, list[str]]:
+def _next_baseline(
+    run: SuiteRun, runner: Services, unbuilt: Sequence[str] = (), last: Baseline | None = None
+) -> tuple[Baseline | None, list[str]]:
     """The suite's summary as a baseline (`suite --write-baseline`, TST-027), or None and why it makes none. A suite
     that did not load or whose runs errored has said why already and adds no line, so it ends as without the flag: so
     does one without a design of its own, or with a case file that did not load (it has no criterion to list). Cases
     that did not run because of their design make none either, a line per reason, so a good baseline is not replaced
-    by `not_run` entries; `unbuilt` holds the texts of the designs that did not build."""
+    by `not_run` entries; `unbuilt` holds the texts of the designs that did not build. Nor does a case that did not run
+    for whatever reason when `last`, the baseline to be written over, has a pass or a fail of it."""
     nominal = [case for case in run.score.cases if case.sweep is None and case.variation is None]
     if len(run.errors) > 0 and run.score.design.name == UNKNOWN_DESIGN.name:
         return None, []
     if any(case.error is not None and len(case.criteria) == 0 for case in nominal):
         return None, []
+    judged: set[str] = set()
+    if last is not None:
+        judged = {entry.case for entry in last.entries if entry.status in ("pass", "fail")}
     refusals: dict[str, list[str]] = {}
     for case in nominal:
         if case.ran:
             continue
         reason = _design_refusal(case, runner, unbuilt)
+        if reason is None and case.case_id in judged:
+            reason = RESULT_KEPT
         if reason is not None:
             refusals.setdefault(reason, []).append(case.case_id)
     if len(refusals) > 0:
@@ -776,8 +817,12 @@ class Facade:
     def list_designs(self, root: Path | None = None) -> DesignList:
         folder = root or self._services.designs_root
         entries: list[DesignEntry] = []
+        registry = base_registry(self._services.runner)
         for path in sorted(folder.glob("*/design.yaml")):
-            errors = validate_design_file(path, base_registry(self._services.runner))
+            design, errors = read_design(path, registry)
+            warnings: list[str] = []
+            if design is not None:
+                warnings = likely_mistakes(design, design_registry(design, registry))
             version: str | None = None
             try:
                 data = yaml_loader().load(path.read_text(encoding="utf-8"))
@@ -785,7 +830,15 @@ class Facade:
                 data = None
             if isinstance(data, dict) and isinstance(data.get("version"), str):
                 version = data["version"]
-            entries.append(DesignEntry(name=path.parent.name, path=str(path), version=version, errors=lines_of(errors)))
+            entries.append(
+                DesignEntry(
+                    name=path.parent.name,
+                    path=str(path),
+                    version=version,
+                    errors=lines_of(errors),
+                    warnings=lines_of(warnings),
+                )
+            )
         return DesignList(designs=entries)
 
     def list_runs(self) -> RunList:
@@ -821,8 +874,9 @@ class Facade:
             if other is not None:
                 results.append(FileValidation(path=str(file), kind="case", errors=[other]))
                 continue
-            kind, errors = validate_file(file, designs_root, self._services.runner, known=known)
-            results.append(FileValidation(path=str(file), kind=kind, errors=errors))
+            warned: list[str] = []
+            kind, errors = validate_file(file, designs_root, self._services.runner, known=known, warned=warned)
+            results.append(FileValidation(path=str(file), kind=kind, errors=errors, warnings=warned))
         (result,) = catalog_errors_once([ValidationResult(files=results)], design)
         return result
 
@@ -1183,9 +1237,12 @@ class Facade:
     ) -> SuiteResultSummary:
         """Every case of the suite, the regression diff, `<out>/<name>_report.txt`, and on request the shareable
         Markdown report (SCO-012) and the summary as a baseline file, unless it makes none (`_next_baseline`)."""
+        last: Baseline | None = None
         if baseline_path is not None:
             try:
                 baseline_target_note(baseline_path)
+                if baseline_path.exists():
+                    last = load_baseline(baseline_path)
             except BaselineError as error:
                 raise FacadeError("validation_failed", f"--write-baseline: {error}", "TST-027", "baseline") from error
             _check_baseline_name(suite)
@@ -1225,7 +1282,7 @@ class Facade:
                 errors.append(f"--report: {report_path}: {_reason(error)}")
         written_baseline: str | None = None
         if baseline_path is not None:
-            baseline, refused = _next_baseline(run, runner, unbuilt)
+            baseline, refused = _next_baseline(run, runner, unbuilt, last)
             errors += refused
             if baseline is not None:
                 try:
