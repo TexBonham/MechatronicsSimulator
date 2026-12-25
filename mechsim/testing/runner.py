@@ -23,6 +23,7 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from mechsim.builder.likely_mistakes import WARNING, design_warnings, start_warnings
 from mechsim.builder.preflight import failed_check
 from mechsim.builder.run_rules import SIGNIFICANT_DIGITS, broken_rate, rate_fraction, whole_hertz
 from mechsim.builder.wiring import core_type
@@ -774,6 +775,24 @@ def start_problems(case: Case, design: Design) -> list[str]:
     return problems
 
 
+def joint_starts(case: Case) -> dict[str, float | None]:
+    """Where the case puts its joints, None for one it leaves open."""
+    starts: dict[str, float | None] = {}
+    for item in case.initial_state.joints:
+        starts[item.joint] = None
+        if isinstance(item.position, Quantity):
+            starts[item.joint] = item.position.value
+    return starts
+
+
+def run_remarks(case: Case, design: Design, registry: Registry | None) -> tuple[str, ...]:
+    """The likely mistakes of the design as the case runs it and of where the case starts it, for the printed report
+    alone (DES-061)."""
+    known = design_registry(design, registry)
+    lines = [*design_warnings(design, known), *start_warnings(design, known, joint_starts(case))]
+    return tuple(f"{WARNING}{line}" for line in lines)
+
+
 def emulated_problems(case: Case, design: Design, services: Services) -> list[str]:
     """What the driver refuses of an emulated case before it starts the emulator, for one `start_problems` takes."""
     if case.controller_mode != "emulated" or design.firmware is None or services.emulated is None:
@@ -998,10 +1017,10 @@ def run_case(
         )
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
-    remarks: tuple[str, ...] = ()
+    remarks = run_remarks(case, prepared.design, services.registry)
     if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
-        remarks = integrity.remarks
+        remarks = (*remarks, *integrity.remarks)
     adapter = case.physics.adapter
     identifier = run_id(case, variant.sweep_index, _sweep_value(variant), adapter)
     if variant.seed is not None:

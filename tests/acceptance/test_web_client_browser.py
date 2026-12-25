@@ -134,11 +134,21 @@ def _stop(process: subprocess.Popen[str]) -> None:
         process.stdout.close()
 
 
+# The served command with another designs folder, which it has no option for.
+OF_FOLDER = (
+    "import dataclasses, pathlib, sys; from mechsim.cli import default_services, main; "
+    "main(sys.argv[2:], dataclasses.replace(default_services(), designs_root=pathlib.Path(sys.argv[1])))"
+)
+
+
 @contextlib.contextmanager
-def _serve(runs: Path, errors: Path) -> Iterator[Served]:
+def _serve(runs: Path, errors: Path, designs: Path | None = None) -> Iterator[Served]:
     executable = shutil.which("mechsim", path=str(Path(sys.executable).parent))
     assert executable is not None, f"no mechsim entry point beside {sys.executable}"
-    command = [executable, "serve", "--files-root", str(ROOT), "--runs", str(runs), "--port", "0"]
+    command = [executable]
+    if designs is not None:
+        command = [sys.executable, "-c", OF_FOLDER, str(designs)]
+    command += ["serve", "--files-root", str(ROOT), "--runs", str(runs), "--port", "0"]
     with errors.open("w", encoding="utf-8") as stderr:
         process = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=stderr, text=True)
         try:
@@ -388,6 +398,41 @@ def test_the_served_url_connects_and_lists_the_designs(session: Session) -> None
         assert (answer.status, answer.read()) == (204, b"")
     finally:
         connection.close()
+
+
+@pytest.mark.req("VIE-012", "DES-061", "FAC-010")
+def test_the_list_of_designs_shows_what_is_wrong_and_what_is_likely_wrong(session: Session, tmp_path: Path) -> None:
+    """One design three times: as it is, with a value of the wrong unit, with two switches beyond the stops."""
+    text = (ROOT / "designs" / "arm" / "design.yaml").read_text(encoding="utf-8")
+    for name in ("arm", "refused", "warned"):
+        (tmp_path / name).mkdir()
+    assert text.count("tick_rate: 1 kHz") == text.count("position: -1.6 rad") == text.count("position: -2.4 rad") == 1
+    likely = text.replace("position: -1.6 rad", "position: -1.8 rad").replace(
+        "position: -2.4 rad", "position: -2.6 rad"
+    )
+    for name, content in {
+        "arm": text,
+        "refused": text.replace("tick_rate: 1 kHz", "tick_rate: 1 kg"),
+        "warned": likely,
+    }.items():
+        (tmp_path / name / "design.yaml").write_text(content, encoding="utf-8")
+    with _serve(tmp_path / "runs", tmp_path / "serve.stderr", tmp_path) as served:
+        page = session.browser.new_page()
+        try:
+            page.goto(f"{served.line}&debug=1")
+            expect(page.locator("#status")).to_have_text("connected", timeout=STEP_TIMEOUT_MS)
+            _settle(page)
+            rows = page.locator("#designs > li")
+            assert rows.count() == 3
+            sound, refused, warned = (rows.nth(index) for index in range(3))
+            for row, invalid, lines in ((sound, 0, 0), (refused, 1, 0), (warned, 0, 2)):
+                assert row.locator(".invalid").count() == invalid
+                assert row.locator(".warned li").count() == lines
+            told = served.ask("list_designs", {})["designs"][2]["warnings"]
+            assert len(told) == 2
+            assert warned.locator(".warned li").all_inner_texts() == [f"warning: {line}" for line in told]
+        finally:
+            page.close()
 
 
 # ===== 2, 3: run P1, bodies drawn, run list ===============================

@@ -70,6 +70,7 @@ def _validate(paths: Sequence[Path], design: Path | None, facade: Facade, out: T
                 err.write("\n".join(file.errors) + "\n")
                 status = max(status, EXIT_FAIL)
             else:
+                out.write("".join(f"{line}\n" for line in file.warnings))
                 out.write(f"{file.path}: valid {file.kind}\n")
     return status
 

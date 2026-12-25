@@ -98,6 +98,10 @@ ul {
 #undrawn {
   color: #b42318;
 }
+.warned {
+  color: #8a5a00;
+  margin: 0;
+}
 #probe-table td,
 #probe-table th {
   padding: 0.125rem 0.5rem;

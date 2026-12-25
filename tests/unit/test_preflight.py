@@ -23,6 +23,8 @@ import pytest
 from ruamel.yaml import YAML
 
 from mechsim.builder import build, preflight
+from mechsim.builder.likely_mistakes import CHECK_FAILED as LOOK_FAILED
+from mechsim.builder.likely_mistakes import design_warnings
 from mechsim.builder.preflight import CHANNELS, design_problems, names_target
 from mechsim.cli import EXIT_ERROR, main
 from mechsim.design.chip import shipped_chips
@@ -2078,7 +2080,8 @@ def _sweep(name: str, folder: Path, count: int, seed: int, enough: int = 1000) -
     """What becomes of `count` edited designs that load, one or two edits each, the first from each way of editing in
     turn (`_judged`), and a line for each that `validate` and a run do not agree on, `enough` of them at most. A run is
     refused with `validate`'s own lines, so each refused design is run once more without them: one that starts then is
-    a design that runs and is refused.
+    a design that runs and is refused. `warned` counts those that start with a likely mistake (DES-061): a warning is
+    no refusal, and none of the looks fails on any of them.
 
     Not seen here: a line that is wrong beside one that is right, since the design is refused either way (the planted
     mistakes have all their lines compared); what a case gives but an open supply (`rates`, `parameters`: their own
@@ -2088,7 +2091,7 @@ def _sweep(name: str, folder: Path, count: int, seed: int, enough: int = 1000) -
     drawn = random.Random(seed)
     made = [way(base) for way in ways]
     registry = default_registry()
-    counts = dict.fromkeys(("schema", "refused", "started", "machine", "another value"), 0)
+    counts = dict.fromkeys(("schema", "refused", "started", "warned", "machine", "another value"), 0)
     wrong: list[str] = []
     seen: set[tuple[str, ...]] = set()
     judged, turn, missed = 0, 0, 0
@@ -2112,8 +2115,14 @@ def _sweep(name: str, folder: Path, count: int, seed: int, enough: int = 1000) -
             counts["schema"] += 1  # Refused by the schema, or the second edit's place went with the first.
             continue
         judged, turn, missed = judged + 1, turn + 1, 0
+        likely = design_warnings(design, registry)
         became, but = _judged(data, design_problems(design, registry), folder)
         counts[became] += 1
+        if became == "started" and len(likely) > 0:
+            counts["warned"] += 1
+        failed = [line for line in likely if line.startswith(LOOK_FAILED)]
+        if len(failed) > 0:
+            wrong.append(f"{' + '.join(what)}: {failed}")
         if but != "":
             wrong.append(f"{' + '.join(what)}: {but}")
     return counts, wrong
@@ -2144,6 +2153,8 @@ def test_what_validate_passes_starts_a_run_over_a_wide_sweep(tmp_path: Path, nam
     counts, wrong = _sweep(name, tmp_path, count, seed=1158)
     assert wrong == []
     assert min(counts["started"], counts["refused"]) >= count // 10, counts
+    if name != "four_bar":  # The linkage alone has nothing electrical, and the edits give it no switch.
+        assert counts["warned"] >= count // 50, counts
     assert counts["machine"] <= count // 20, counts
 
 

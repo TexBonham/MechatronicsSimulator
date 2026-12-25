@@ -19,6 +19,8 @@ import numpy as np
 import pytest
 
 from mechsim import _core as core
+from mechsim.builder.likely_mistakes import WARNING, design_warnings
+from mechsim.design.schema import load_design
 from mechsim.facade.protocol import RunEndedPayload
 from mechsim.facade.server import run_end_reason
 from mechsim.facade.service import Facade, FacadeServices
@@ -40,6 +42,7 @@ from mechsim.integrity.tier1 import (
     published_names,
     tier1_enabled,
 )
+from mechsim.library.registry import default_registry
 from mechsim.materials.database import MaterialSet
 from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel, from_yaml
@@ -592,6 +595,14 @@ def level_notes() -> tuple[str, ...]:
     return (line,)
 
 
+def printed_warnings() -> tuple[str, ...]:
+    """What the gantry likely has wrong (DES-061), told after the run's own notes and stored nowhere."""
+    design = load_design(DESIGNS_ROOT / "gantry" / "design.yaml", default_registry())
+    lines = tuple(f"{WARNING}{line}" for line in design_warnings(design, default_registry()))
+    assert len(lines) == 3
+    return lines
+
+
 @pytest.mark.req("INT-026", "TST-041", "KER-017", "SCO-015")
 @pytest.mark.parametrize(
     ("extra", "halts"),
@@ -622,7 +633,7 @@ def test_only_the_case_field_true_halts_at_the_crossing(tmp_path: Path, extra: s
         assert float(match.group(1)) == pytest.approx(crossing.value, rel=1e-11)
         assert float(match.group(2)) == pytest.approx(1e-9 / 1.5, rel=1e-11)
         # The halt line reaches the score and the printed report as a note, never an approximation (invariant 7).
-        assert result.score.notes == (line, *level_notes())
+        assert result.score.notes == (line, *level_notes(), *printed_warnings())
         text = report_text(SuiteScore("s", result.score.design, (result.score,)))
         assert f"  note: {line}" in text.splitlines()
         assert f"  approximation: {line}" not in text.splitlines()
@@ -630,7 +641,7 @@ def test_only_the_case_field_true_halts_at_the_crossing(tmp_path: Path, extra: s
         assert result.report.end_tick == TICKS
         assert result.report.reason == "end_time"
         assert result.report.notes == level_notes()
-        assert result.score.notes == level_notes()
+        assert result.score.notes == (*level_notes(), *printed_warnings())
 
 
 @pytest.mark.req("TST-044", "INT-024", "INT-025", "SCO-015")
@@ -707,7 +718,7 @@ def test_the_halt_end_reason_reaches_the_archive_and_the_facade(tmp_path: Path) 
     assert metadata.report.reason == "integrity_halt"
     assert metadata.report.notes[1:] == level_notes()
     assert HALT_LINE.match(metadata.report.notes[0]) is not None
-    assert summary.notes == list(metadata.report.notes)
+    assert summary.notes == [*metadata.report.notes, *printed_warnings()]
     assert f"  note: {metadata.report.notes[0]}" in summary.report_text.splitlines()
 
 
