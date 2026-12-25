@@ -29,3 +29,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Narrow re-check of M9-E2 | Fable (general-purpose, fresh) | 220K | 22 calls; accept; drag by its own oracle (7e-15 N), the Python tests fail on the old engine |
 | 2026-12-25 | M9-V2 second fix round | module-writer (resumed) | 734K | 28 calls (whole transcript); 3f8b468; six items |
 | 2026-12-25 | Landings 1 and 2: merges, gantry baseline, own re-check of V2, briefs M9-L2 and the fix briefs | inline | ~300K | cdaa97a; `wip/12-land2` 29de6d3 |
+| 2026-12-25 | M9-E3 part 1: a snap on the applied force; the taut set traced | module-writer | 346K | 76 calls; 77a184c; part 2 stopped as the brief says, with a cause and a proposal |
