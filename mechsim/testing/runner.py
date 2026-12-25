@@ -18,7 +18,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
-from pathlib import Path, PurePath
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -51,7 +51,8 @@ from mechsim.integrity.tier1 import design_folder
 from mechsim.library.plugin import override_tier_problem, slow_path_problems
 from mechsim.library.registry import STEP_DIR_DRIVER, STEPPER, Registry, RegistryError
 from mechsim.library.schema import QuantityParameter
-from mechsim.record.archive import design_files_hash
+from mechsim.materials.schema import MaterialError
+from mechsim.record.archive import design_files_hash, stays_in_a_folder
 from mechsim.schema_base import format_errors, one_line
 from mechsim.scoring.score import (
     CaseScore,
@@ -941,20 +942,22 @@ FILE_CHANGED = "changed, or saved again, while the run was made of it: run again
 
 @dataclass(frozen=True)
 class _Read:
-    """A file as it was read, None for one that is not there or does not open, and when it was last written: of a file
-    changed and changed back between two readings the bytes alone would say nothing."""
+    """A file as it was read, None for one that is not there or does not open, and, of a `timed` one, when it was last
+    written: of a file changed and changed back between two readings the bytes alone would say nothing."""
 
     content: bytes | None = None
-    written: tuple[int, int] = (0, 0)
+    written: tuple[int, int] | None = None
 
 
-def _read_once(path: Path) -> _Read:
+def _read_once(path: Path, timed: bool) -> _Read:
     try:
         with path.open("rb") as file:
             content = file.read()
             status = os.fstat(file.fileno())
     except OSError:
         return _Read()
+    if not timed:
+        return _Read(content)
     return _Read(content, (status.st_mtime_ns, status.st_ctime_ns))
 
 
@@ -963,29 +966,34 @@ class _Beside:
     """The files beside the design file that a run opens by their names (REC-030): `integrity.yaml` and the materials
     overrides, read from the build to the integrity results, and the STEP files and hulls of its bodies, read by the
     build alone. Each of their readers opens them anew, so the run takes them before the first and asks after the last
-    whether they are still what it took (`check`). A file that does not open is told by its reader, in its words."""
+    whether they are still what it took (`changes`). Of the first two the time counts as well as the bytes; of the
+    others it need not, since the build holds what it reads to the SHA-256 the design records. A file that does not
+    open is told by its reader, in its words."""
 
     folder: Path
     overrides: str | None
     configured: Mapping[str, _Read]
     shapes: Mapping[str, _Read]
 
-    def check(self, *groups: Mapping[str, _Read]) -> None:
+    def changes(self, started: bool) -> list[str]:
+        """A line for each file that is not what the run took; `started`, of those alone that are read after that."""
+        asked = [(name, taken, True) for name, taken in self.configured.items()]
+        if not started:
+            asked.extend((name, taken, False) for name, taken in self.shapes.items())
         wrong: list[str] = []
-        for name, taken in [item for group in groups for item in group.items()]:
+        for name, taken, timed in asked:
             path = self.folder / name
-            if _read_once(path) != taken:
+            if _read_once(path, timed) != taken:
                 wrong.append(f"{path}: {FILE_CHANGED}")
             elif taken.content is None and name != INTEGRITY_FILE:
                 wrong.append(f"{path}: cannot be read")
-        if len(wrong) > 0:
-            raise RunnerError("\n".join(wrong))
+        return wrong
 
     def files(self) -> dict[str, bytes]:
-        """What the archive holds of them, each by its path below the design's folder; a file outside it has none."""
+        """The bytes of each by its path below the design's folder; a file outside it has none."""
         held: dict[str, bytes] = {}
         for name, taken in (*self.configured.items(), *self.shapes.items()):
-            path = _path_within(name)
+            path = _path_within(self.folder, name)
             if taken.content is not None and path is not None:
                 held[path] = taken.content
         return held
@@ -997,14 +1005,26 @@ class _Beside:
         content = self.configured[self.overrides].content or b""
         return MaterialOverridesRecord(content.decode("utf-8"), hashlib.sha256(content).hexdigest())
 
-    def notes(self, design_folder: tuple[tuple[str, bytes], ...]) -> tuple[str, ...]:
-        """The report's lines on what the archive holds of them."""
+    def notes(self, unheld: Sequence[str], design_folder: tuple[tuple[str, bytes], ...]) -> tuple[str, ...]:
+        """The report's lines on what the archive holds of the design's own files, and on those it does not. An
+        absolute path stands in none of them: an archive tells nothing of the machine it was made on."""
         lines: list[str] = []
-        if self.overrides is not None and _path_within(self.overrides) is None:
-            lines.append(
-                f"materials.overrides: {self.overrides!r} is not in the design's folder: the archive holds its text "
-                "among the run's metadata, not with the design's files (REC-030)"
+        overrides: str | None = None
+        if self.overrides is not None:
+            overrides = _path_within(self.folder, self.overrides)
+            if overrides is None:
+                lines.append(
+                    "materials.overrides names a file that is not in the design's folder: the archive holds its text "
+                    "among the run's metadata, not with the design's files (REC-030)"
+                )
+        for name in unheld:
+            line = (
+                f"'{name}': the archive holds no file of a name with a backslash or a colon, which may lead out of a "
+                "folder on another system"
             )
+            if name == overrides:
+                line = f"{line}; its text is among the run's metadata"
+            lines.append(f"{line} (REC-030)")
         size = sum(len(content) for _, content in design_folder)
         if size > LARGE_DESIGN_FILES:
             name, largest = max(design_folder, key=lambda item: len(item[1]))
@@ -1015,12 +1035,17 @@ class _Beside:
         return tuple(lines)
 
 
-def _path_within(name: str) -> str | None:
-    """`name` as an archive holds it, a path below the design's folder with `/`; None for one that leads out of it."""
-    path = PurePath(name)
-    if path.anchor != "" or ".." in path.parts or "\\" in path.as_posix():
-        return None
-    return path.as_posix()
+def _path_within(folder: Path, name: str) -> str | None:
+    """Where in `folder` the file lies that the design names so, with `/`; None for one that lies elsewhere. The place
+    as it is written comes first, so that a link in the folder is the file of its own place; a `..` leads where the
+    system takes it, which behind a link is not what is written."""
+    path = folder / name
+    for place, root in ((path, folder), (path.parent.resolve() / path.name, folder.resolve())):
+        if place.is_relative_to(root):
+            within = place.relative_to(root)
+            if ".." not in within.parts:
+                return within.as_posix()
+    return None
 
 
 def _beside(design: Design, folder: Path) -> _Beside:
@@ -1037,8 +1062,8 @@ def _beside(design: Design, folder: Path) -> _Beside:
     return _Beside(
         folder,
         overrides,
-        {name: _read_once(folder / name) for name in configured},
-        {name: _read_once(folder / name) for name in named},
+        {name: _read_once(folder / name, timed=True) for name in configured},
+        {name: _read_once(folder / name, timed=False) for name in named},
     )
 
 
@@ -1083,7 +1108,9 @@ def run_case(
             driver.schedule_command(command)
         for fault in faults:
             driver.schedule_fault(fault)
-        beside.check(beside.configured, beside.shapes)
+        changed = beside.changes(started=False)
+        if len(changed) > 0:
+            raise RunnerError("\n".join(changed))
     except RunnerError as error:
         text = with_rule_lines(str(error), rules)
         return RunResult(_scored(not_run(case, case.id, case.design, case.seed, text, variant.sweep), variant))
@@ -1096,18 +1123,23 @@ def run_case(
         integrity: IntegrityResults | None = None
         if services.integrity is not None and not report.errored:
             integrity = services.integrity(build, case, recording)
-        _still_the_runs(beside, report)
-        design_folder = _design_folder(prepared.design, report, beside.files())
-    except (RunnerError, IntegrityError) as error:
+        changed = beside.changes(started=True)
+        if len(changed) > 0:
+            raise RunnerError("\n".join([line for line in (report.error, *changed) if line is not None]))
+        own_files = _design_folder(prepared.design, report, beside.files())
+    except (RunnerError, IntegrityError, MaterialError) as error:
+        text = with_rule_lines(_with_changes(str(error), beside), rules)
         return RunResult(
-            _scored(run_failed(case, with_rule_lines(str(error), rules), variant.sweep), variant),
+            _scored(run_failed(case, text, variant.sweep), variant),
             config=config,
             commands=tuple(commands),
             faults=tuple(faults),
         )
     if rules is not None:
         report = replace(report, notes=(*rules.lines(), *report.notes))
-    report = replace(report, notes=(*report.notes, *beside.notes(design_folder)))
+    design_folder = tuple(item for item in own_files if stays_in_a_folder(item[0]))
+    unheld = [name for name, _ in own_files if not stays_in_a_folder(name)]
+    report = replace(report, notes=(*report.notes, *beside.notes(unheld, design_folder)))
     remarks: tuple[str, ...] = ()
     if isinstance(integrity, IntegrityReport):
         report = replace(report, notes=tuple(report.notes) + integrity.notes)
@@ -1204,15 +1236,11 @@ def _built(services: Services, case: Case, design: Design) -> BuildResult:
     return build
 
 
-def _still_the_runs(beside: _Beside, report: RunReport) -> None:
-    """The files read up to the integrity results are the ones the run took. Of a run that ended in an error the error
-    is told as well: this one takes its place."""
-    try:
-        beside.check(beside.configured)
-    except RunnerError as error:
-        if report.error is None:
-            raise
-        raise RunnerError(f"{report.error}\n{error}") from error
+def _with_changes(error: str, beside: _Beside) -> str:
+    """What ended a run once it had started, and after it each file that is not what the run took: a reader that found
+    another one there tells what is wrong with that alone."""
+    told = error.splitlines()
+    return "\n".join([error, *(line for line in beside.changes(started=True) if line not in told)])
 
 
 def _design_folder(design: Design, report: RunReport, beside: Mapping[str, bytes]) -> tuple[tuple[str, bytes], ...]:
