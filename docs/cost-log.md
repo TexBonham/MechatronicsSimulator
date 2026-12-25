@@ -48,3 +48,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | Re-check of M9-E3's fix round | Fable (general-purpose) | 259K, 32 calls | accept with fixes; a light rope on a heavy body gains more than its own energy under the limit |
 | 2026-12-25 | Stage review of M9-L2 | Fable (general-purpose) | 264K, 36 calls | accept with fixes; "nothing to do" was false on the turntable |
 | 2026-12-25 | The turntable at finer steps: cause traced, independent integration | inline | ~60K | a tick's pulses come in one bunch: gate item 14 |
+| 2026-12-25 | M9-L2 fix round | module-writer (resumed) | 599K, 32 calls (whole transcript) | 7ad28c1; the coordinator's cause for the turntable's lost steps was wrong, found by it |

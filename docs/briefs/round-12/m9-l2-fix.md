@@ -33,3 +33,5 @@ Oracles as before: details to the letter, datasets, statuses, digests and baseli
 Run: the tests of `m9-l2.md`, then `tests/unit` and `tests/invariant` without `long_run` once at the end, after the last change. `ruff format --check .`, `ruff check .`, `mypy mechsim`, `/home/user/coord-tools/section_lines.py .`, `tools/traceability.py --write` last; read what each prints. Commit as Tex Bonham without attribution lines, push `wip/12-l2`. At most 60 calls. Scratch removed at the end by its name.
 
 Report: per item done or not, with the test's name; the new texts of items 1 to 3 as printed; commands and counts, what you did not run; commit and whether pushed.
+
+**Corrected 2026-12-25.** The cause given above and in item 2 (the pulses of a tick in one bunch) is not what loses the steps: the writer's runs show it is the motor's pull, renewed once per physics step. Item 2 was done with the true cause.
