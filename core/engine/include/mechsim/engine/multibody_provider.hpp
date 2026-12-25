@@ -416,6 +416,15 @@ private:
     // The set to solve the step with after rope_set_ ended at `after`; rope_set_ itself when the two agree (rope.hpp,
     // Taut set; once a set has come back, A set that comes back).
     [[nodiscard]] RopeFlags rope_next_set(const State& before, const State& after, double h) const;
+    [[nodiscard]] static double stretch_band(const RopePoint& a, const RopePoint& b, double h);
+    // rope.hpp, Energy from nothing: of the step that began at time, the share made and the most a segment turned, rad.
+    struct RopeWork {
+        double share = 0.0;
+        double turn = 0.0;
+        double time = 0.0;
+    };
+    void weigh_ropes(const State& before, const State& after, double h);
+    [[nodiscard]] std::string unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const;
     // A set came back: the segments that differ between the sets from first to last (those of the cycle) are judged by
     // their pull from here. Whether that changed the step's terms.
     bool rope_set_returned(std::vector<RopeFlags>::const_iterator first, std::vector<RopeFlags>::const_iterator last);
@@ -556,6 +565,9 @@ private:
     bool rope_set_active_ = false;
     RopeFlags rope_judged_;  // while a step's set has come back: the segments judged by their pull; else empty
     int rope_returns_ = 0;   // how often a set has come back in this step
+    std::vector<RopeWork> rope_work_;   // per rope, of the step in progress; empty on the second-order tier
+    std::vector<RopeWork> rope_worst_;  // per rope, the step of the largest share since load
+    bool rope_run_returned_ = false;    // a set has come back in some step since load
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
         Eigen::Index member = 0;

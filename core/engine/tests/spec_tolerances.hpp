@@ -12,5 +12,10 @@ constexpr double eng_021_penetration = 0.01;         // relative, at rest and ag
 constexpr double eng_021_rest_motion = 1e-6;         // m, after 1 s
 constexpr double eng_021_slide_acceleration = 0.01;  // relative
 constexpr double eng_042_critical_load = 0.05;       // relative to Euler's load
+constexpr double eng_047_release_peak = 0.02;        // relative to backward Euler's step response
+constexpr double eng_047_snap_offset = 0.01;         // the limit's distance from the peak, relative
+constexpr double eng_047_force = 1e-9;               // of the load's weight, or of the peak in a closed form
+constexpr double eng_047_energy = 1e-12;             // J a step, a chain on the vertical
+constexpr double eng_047_arc = 1e-14;                // of the ends' distance from the origin, beside their arcs
 
 }  // namespace mechsim::engine::test::spec_tolerance

@@ -16,6 +16,7 @@
 #include "mechsim/engine/transmission.hpp"
 #include "reaction_helpers.hpp"
 #include "rope_helpers.hpp"
+#include "spec_tolerances.hpp"
 
 using mechsim::engine::Body;
 using mechsim::engine::IntegratorScheme;
@@ -69,7 +70,7 @@ namespace {
 constexpr double axial = 2e5;
 constexpr double rope_density = 0.02;
 constexpr double step_length = 1e-3;
-constexpr double bound = 1e-9;
+constexpr double bound = mechsim::engine::test::spec_tolerance::eng_047_force;
 
 struct Rig {
     MultibodyModel model;
@@ -898,7 +899,8 @@ TEST_CASE("rope snap: a load let down on a rope snaps it in the step the closed 
         const auto closed_form = [&](int n) {
             return mass * gravity * (1.0 - std::pow(1.0 + x * x, -0.5 * n) * std::cos(n * theta));
         };
-        for (const double share : {1.01, 0.99}) {
+        const double offset = mechsim::engine::test::spec_tolerance::eng_047_snap_offset;
+        for (const double share : {1.0 + offset, 1.0 - offset}) {
             const double limit = share * peak;
             int crossing = -1;
             double largest = 0.0;

@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <string>
 #include <utility>
@@ -18,6 +20,7 @@
 #include "mechsim/engine/rope.hpp"
 #include "rope_helpers.hpp"
 #include "rope_rigs.hpp"
+#include "spec_tolerances.hpp"
 
 using mechsim::engine::DynamicsTerms;
 using mechsim::engine::JointType;
@@ -29,6 +32,7 @@ using mechsim::engine::SemiImplicitEuler;
 using mechsim::engine::SolverNonConvergenceError;
 using mechsim::engine::State;
 using mechsim::engine::StepConfig;
+using mechsim::engine::UnresolvedStepError;
 using mechsim::engine::test::add_bob;
 using mechsim::engine::test::gravity;
 using mechsim::engine::test::mechanical_energy;
@@ -75,7 +79,7 @@ constexpr double axial = 5e5;
 constexpr double mu = 0.01;
 constexpr double stiffness = axial / rest;
 // Energies here are at most about 10 J (m g L); each step's evaluation carries about 1e-15 relative (test_energy.cpp).
-constexpr double round_off = 1e-12;
+constexpr double round_off = mechsim::engine::test::spec_tolerance::eng_047_energy;
 
 struct Rig {
     MultibodyModel model;
@@ -202,7 +206,7 @@ TEST_CASE("a rope released at its rest length carries at most twice the weight i
                 const double bound = 2.0 * (load_mass + share) * gravity;
                 std::printf("ENG-047 release at rest length, N = 1, h = %g: peak %.9g N, scheme %.9g N, bound 2 M g "
                             "%.9g N\n", h, out.peak, scheme, bound);
-                CHECK(std::abs(out.peak / scheme - 1.0) <= 1e-9);
+                CHECK(std::abs(out.peak / scheme - 1.0) <= mechsim::engine::test::spec_tolerance::eng_047_force);
                 CHECK(out.peak <= bound);
             } else {
                 const double floor = scheme_peak(load_mass, 0.0, h) - (2.0 * mu * rest * gravity);
@@ -232,7 +236,7 @@ TEST_CASE("a load dropped onto a slack rope peaks within the drop bracket", "[EN
             const double speed = std::sqrt(2.0 * gravity * gap);
             std::printf("ENG-047 drop %.4f m, N = 1, h = %g: peak %.9g N, scheme %.9g N, bound %.9g N; speed at taut "
                         "%.6f m/s, sqrt(2 g d) %.6f m/s\n", gap, h, out.peak, scheme, bound, out.taut_speed, speed);
-            CHECK(std::abs(out.peak / scheme - 1.0) <= 1e-9);
+            CHECK(std::abs(out.peak / scheme - 1.0) <= mechsim::engine::test::spec_tolerance::eng_047_force);
             CHECK(out.peak <= bound);
             CHECK(std::abs(out.taut_speed - speed) <= 1.5 * gravity * h);
             CHECK(out.worst_rise <= round_off);
@@ -377,9 +381,13 @@ TEST_CASE("a rope taut set that does not settle within the iteration cap ends th
 //
 // Pull. A segment in the set pulls F = k e' + c (e' - e0) / h, the damper only where the law was taut at the start; one
 // out of it pulls nothing. Which it is must agree with e' (a judged segment) or with the true length (any other).
-// Both are round-off apart: 1e-9 of the load's weight, or, where a stretch's last bit weighs more, 64 units of 2^-53 of
-// the farthest end's distance from the origin (the positions, the lengths, the solve's h v and the balance's m a) times
-// the pull's slope k + c / h.
+// Both are round-off apart: 1e-9 of the load's weight, or, where a stretch's last bit weighs more, the pull's own
+// round-off (SegmentStep::round_off). The damper reads the opening n . u itself, so c weighs a speed's last bit and not
+// a length's over h. A node's joint carries the round-off of its two segments, a body the rope ends on that of its last
+// one (at an arm below 1 m, so the moment about a hinge too).
+//
+// The runs go on past the energy limit (rope.hpp, Energy from nothing), which has its own cases below: what is held
+// here is how a step settles, whatever it is worth.
 //
 // Length. With a the arcs of the segment's ends and x what its rate across adds, the true length less l is
 // e' + x, give or take a (triangle inequality): at least -a in the set, at most x + a out of it. The arc of an end on
@@ -441,7 +449,8 @@ double arc_bound(const RopeRig& rig, const MultibodyProvider& provider, const St
 
 struct Returned {
     int steps = 0;          // steps in which a set came back
-    int thrice = 0;         // and those that came to a second return
+    int twice = 0;          // and those in which one came back a second time
+    int thrice = 0;         // or a third
     int solves = 0;         // most in a step
     double joint = 0.0;     // worst of an undriven joint's miss, over its bound
     double pull = 0.0;      // worst of a segment's pull against the formula, over its bound
@@ -461,7 +470,9 @@ struct Returned {
 
 // steps steps of h, read from step first on.
 Returned watch_rig(const RopeRig& rig, double h, int steps, int first = 0) {
-    MultibodyProvider provider(rig.model);
+    MultibodyConfig config;
+    config.rope_energy_limit = std::numeric_limits<double>::infinity();
+    MultibodyProvider provider(rig.model, config);
     SemiImplicitEuler integrator(StepConfig{h});
     State state = rig.start;
     const Rope& rope = rig.model.ropes[0];
@@ -482,31 +493,38 @@ Returned watch_rig(const RopeRig& rig, double h, int steps, int first = 0) {
         }
         const int returns = provider.outputs().rope_returns;
         out.steps += static_cast<int>(returns > 0);
-        out.thrice += static_cast<int>(returns > 1);
+        out.twice += static_cast<int>(returns > 1);
+        out.thrice += static_cast<int>(returns > 2);
         out.solves = std::max(out.solves, provider.outputs().rope_passes);
-        double reach = 0.0;
-        for (const auto& body : provider.outputs().bodies) {
-            reach = std::max(reach, body.position.norm() + 0.1);
-        }
         const std::vector<SegmentStep> segments = mechsim::engine::test::segment_steps(provider, before, state, h);
-        const double slope = segments[0].stiffness + segments[0].damping / h;
-        const double tolerance = std::max(1e-9 * weight, 64.0 * std::ldexp(1.0, -53) * reach * slope);
+        const double weighs = mechsim::engine::test::spec_tolerance::eng_047_force * weight;
+        const auto off = [&](std::size_t s) { return std::max(weighs, segments[s].round_off(h)); };
         for (std::size_t b = 0; b < provider.outputs().joints.size(); ++b) {
             const Eigen::VectorXd& force = provider.outputs().joints[b].generalized_force;
             if (force.size() == 0 || (b == 0 && rig.driven)) {
                 continue;
             }
-            const Eigen::VectorXd miss =
-                force - input.segment(provider.velocity_offset(static_cast<Eigen::Index>(b)), force.size());
+            const auto body = static_cast<Eigen::Index>(b);
+            double tolerance = off(0);
+            const auto node = std::find(rope.nodes.begin(), rope.nodes.end(), body);
+            if (node != rope.nodes.end()) {
+                const auto s = static_cast<std::size_t>(node - rope.nodes.begin());
+                tolerance = off(s) + off(s + 1);
+            } else if (body == rope.to_body) {
+                tolerance = off(segments.size() - 1);
+            }
+            const Eigen::VectorXd miss = force - input.segment(provider.velocity_offset(body), force.size());
             out.joint = std::max(out.joint, miss.cwiseAbs().maxCoeff() / tolerance);
         }
-        const double bound = arc_bound(rig, provider, before, state, h) + 1e-14 * reach;
+        const double arcs = arc_bound(rig, provider, before, state, h);
         double allowed = round_off;
         // A free load that leaves rest is off its motion by its frame's turn in that step (ENG-011).
         const bool leaves_rest = n == 0 && rig.start.v.norm() == 0.0;
         for (const SegmentStep& seg : segments) {
             const double width = seg.turning + seg.arc;
             allowed += seg.stiffness * (std::max(seg.stretch, 0.0) * width + 0.5 * width * width);
+            const double bound = arcs + mechsim::engine::test::spec_tolerance::eng_047_arc * seg.distance;
+            out.short_bound = std::max(out.short_bound, bound);
             out.arcs_over += static_cast<int>(seg.arc > bound);
             if (leaves_rest) {
                 continue;
@@ -515,7 +533,8 @@ Returned watch_rig(const RopeRig& rig, double h, int steps, int first = 0) {
             if (seg.start > 0.0 && seg.start + seg.damping * seg.rate > 0.0) {
                 damper = seg.damping;
             }
-            const double held = seg.stiffness * seg.stretch + damper * (seg.stretch - seg.start / seg.stiffness) / h;
+            const double held = seg.stiffness * seg.stretch + damper * seg.opening;
+            const double tolerance = std::max(weighs, seg.round_off(h));
             const double miss = std::min(std::abs(seg.pull - held), std::abs(seg.pull));
             out.pull = std::max(out.pull, miss / tolerance);
             const double last_bit = tolerance / seg.stiffness;
@@ -534,7 +553,6 @@ Returned watch_rig(const RopeRig& rig, double h, int steps, int first = 0) {
                 out.wrong_side += static_cast<int>(seg.stretch > last_bit && seg.end > last_bit);
             }
         }
-        out.short_bound = std::max(out.short_bound, bound);
         const double next = mechanical_energy(provider, state);
         if (!rig.inputs && !rig.driven) {
             out.energy_over += static_cast<int>(next - energy > allowed);
@@ -547,12 +565,12 @@ Returned watch_rig(const RopeRig& rig, double h, int steps, int first = 0) {
     out.top = provider.outputs().bodies[0].position;
     out.load = provider.outputs().bodies[1].position;
     std::printf(
-        "ENG-047 set came back: %s, h %g s: %d steps of %d, %d twice, at most %d solves; a joint off by %.2f, a pull "
-        "by "
+        "ENG-047 set came back: %s, h %g s: %d steps of %d, %d twice, %d thrice, at most %d solves; a joint off by "
+        "%.2f, a pull by "
         "%.2f of the bound; pulling up to %.2e m short (arcs at most %.2e), not pulling up to %.2e m past; "
         "turned %.2e rad without the transverse term; energy gained %.2e J\n",
-        rig.name.c_str(), h, out.steps, steps - first, out.thrice, out.solves, out.joint, out.pull, out.short_of,
-        out.short_bound, out.past, out.turned, out.gained);
+        rig.name.c_str(), h, out.steps, steps - first, out.twice, out.thrice, out.solves, out.joint, out.pull,
+        out.short_of, out.short_bound, out.past, out.turned, out.gained);
     return out;
 }
 
@@ -580,7 +598,7 @@ TEST_CASE("a rope's taut set that comes back settles on the pull it made", "[ENG
         CAPTURE(rig.name);
         const Returned out = watch_rig(rig, 1e-3, 1800, 1550);
         check_rig(out);
-        twice += out.thrice;
+        twice += out.twice;
     }
     CHECK(twice > 0);
     for (const RopeRig& rig :
@@ -599,7 +617,7 @@ TEST_CASE("the taut set of ropes drawn at random settles when it comes back", "[
         CAPTURE(rig.name);
         const Returned out = watch_rig(rig, 1e-3, 120);
         check_rig(out);
-        twice += out.thrice;
+        twice += out.twice;
     }
     CHECK(twice > 0);
 }
@@ -669,4 +687,246 @@ TEST_CASE("a returned taut set past its own cap ends the run by name", "[ENG-047
     CHECK(state.t == held.t);
     config.rope_return_cap = 0;
     CHECK_THROWS_AS(MultibodyProvider(rig.model, config), mechsim::engine::InvalidConfigError);
+}
+
+// The least-index rule (rope.hpp, A set that comes back, 3) on a built problem: e = q - W K e_+ with W symmetric and
+// positive definite and K positive, so one set agrees: segments 1 and 2, found by trying all eight. Changing every
+// segment that disagrees at once goes round three sets for ever; changing the lowest alone ends on it. No rope is known
+// that needs the rule, so the engine's step is not driven here, but the function it decides with.
+TEST_CASE("changing one taut segment at a time ends where changing all at once goes round", "[ENG-047][ENG-025]") {
+    using mechsim::engine::next_taut_set;
+    using mechsim::engine::SegmentVerdict;
+    using Set = std::vector<std::uint8_t>;
+    Eigen::Matrix3d w;
+    w << 31.0, -8.8, 16.0, -8.8, 3.0, -3.5, 16.0, -3.5, 11.0;
+    const Eigen::Vector3d k(35.0, 53.0, 1.4);
+    const Eigen::Vector3d q(-1.4, 0.61, -0.0093);
+    REQUIRE(w(0, 0) > 0.0);
+    REQUIRE(w.topLeftCorner<2, 2>().determinant() > 0.0);
+    REQUIRE(w.determinant() > 0.0);
+    const auto next = [&](const Set& set, bool one_at_a_time) {
+        const Eigen::Vector3d pulls = k.cwiseProduct(Eigen::Vector3d(set[0], set[1], set[2]));
+        const Eigen::Matrix3d system = Eigen::Matrix3d::Identity() + w * pulls.asDiagonal();
+        const Eigen::Vector3d e = system.partialPivLu().solve(q);
+        std::vector<SegmentVerdict> verdicts(3);
+        for (std::size_t i = 0; i < 3; ++i) {
+            verdicts[i].in_set = set[i];
+            verdicts[i].by_length = 1;
+            verdicts[i].judged = true;
+            verdicts[i].stretch = e[static_cast<Eigen::Index>(i)];
+        }
+        return next_taut_set(verdicts, one_at_a_time);
+    };
+    std::vector<Set> agree;
+    for (const std::uint8_t a : {std::uint8_t{0}, std::uint8_t{1}}) {
+        for (const std::uint8_t b : {std::uint8_t{0}, std::uint8_t{1}}) {
+            for (const std::uint8_t c : {std::uint8_t{0}, std::uint8_t{1}}) {
+                const Set set{a, b, c};
+                if (next(set, false) == set) {
+                    agree.push_back(set);
+                }
+            }
+        }
+    }
+    REQUIRE(agree == std::vector<Set>{Set{0, 1, 1}});
+    Set at_once{0, 0, 0};
+    std::vector<Set> met;
+    while (std::find(met.begin(), met.end(), at_once) == met.end()) {
+        met.push_back(at_once);
+        at_once = next(at_once, false);
+    }
+    CHECK(next(at_once, false) != at_once);
+    Set alone = at_once;
+    int solves = 1;
+    while (next(alone, true) != alone && solves <= 8) {
+        alone = next(alone, true);
+        ++solves;
+    }
+    std::printf("ENG-047 least index: all at once goes round after %d sets; one at a time ends in %d solves\n",
+                static_cast<int>(met.size()), solves);
+    CHECK(alone == agree[0]);
+    CHECK(solves <= 8);
+    // One segment not judged changes by its length beside the one judged that may; inside its band a segment stays.
+    std::vector<SegmentVerdict> mixed(3);
+    mixed[0].by_length = 1;
+    mixed[1].judged = true;
+    mixed[1].stretch = 1.0;
+    mixed[2].judged = true;
+    mixed[2].stretch = 1.0;
+    CHECK(next_taut_set(mixed, true) == Set{1, 1, 0});
+    CHECK(next_taut_set(mixed, false) == Set{1, 1, 1});
+    mixed[1].band = 1.0;
+    mixed[2].in_set = 1;
+    mixed[2].stretch = -1.0;
+    CHECK(next_taut_set(mixed, true) == Set{1, 0, 0});
+}
+
+// ===== Energy from nothing (brief M9-E3) ===================================
+// The share of its energy a rope's step makes from nothing (rope.hpp, Energy from nothing).
+
+// Two points joined by a rope and nothing else: gravity's work is exact at the step's velocity, so all the energy the
+// pair gains in a step is made, and the share is that gain over the kinetic energy about their common motion and the
+// springs', read here from the states. Thrown about each other at 30 rad/s, the nodes of eight undamped segments kicked
+// 5 m/s to either side in turn, they gain at 1 ms. The
+// energies are read from positions and speeds of order 1 m and 10 m/s, about 1e-15 of some 100 J each; the share leaves
+// out the round-off of the stretches on purpose, k e times 16 units of 2^-52 of the ends' distance a segment.
+TEST_CASE("a rope's energy share is what the step adds to a free pair", "[ENG-047]") {
+    RopeRig rig = mechsim::engine::test::falling_rig(0.3, 8);
+    rig.model.ropes[0].damping = 0.0;
+    MultibodyConfig config;
+    config.rope_energy_limit = std::numeric_limits<double>::infinity();
+    MultibodyProvider provider(rig.model, config);
+    SemiImplicitEuler integrator(StepConfig{1e-3});
+    State state = rig.start;
+    const Rope& rope = rig.model.ropes[0];
+    const double k = rope.axial_rigidity * rope.segments / rope.rest_length;
+    std::vector<Eigen::Index> bodies{rope.from_body, rope.to_body};
+    bodies.insert(bodies.end(), rope.nodes.begin(), rope.nodes.end());
+    const auto start = provider.body_states(state.q, state.v);
+    for (const Eigen::Index b : bodies) {
+        state.v[provider.velocity_offset(b)] = 30.0 * (start[static_cast<std::size_t>(b)].position.z() + 0.1);
+    }
+    double kick = 5.0;
+    for (const Eigen::Index node : rope.nodes) {
+        state.v[provider.velocity_offset(node)] += kick;
+        kick = -kick;
+    }
+    double energy = mechanical_energy(provider, state);
+    int gained = 0;
+    double worst = 0.0;
+    double largest = 0.0;
+    for (int n = 0; n < 400; ++n) {
+        static_cast<void>(provider.step(integrator, state));
+        const double next = mechanical_energy(provider, state);
+        double mass = 0.0;
+        double motion = 0.0;
+        double fall = 0.0;
+        double reach = 0.0;
+        Eigen::Vector3d momentum = Eigen::Vector3d::Zero();
+        for (const Eigen::Index b : bodies) {
+            const auto& out = provider.outputs().bodies[static_cast<std::size_t>(b)];
+            const double m = rig.model.bodies[static_cast<std::size_t>(b)].mass;
+            mass += m;
+            momentum += m * out.origin_velocity;
+            motion += 0.5 * m * out.origin_velocity.squaredNorm();
+            fall -= m * rig.model.gravity.dot(out.position);
+            reach = std::max(reach, out.position.norm());
+        }
+        const double held = next - fall - 0.5 * momentum.squaredNorm() / mass;
+        const double share = provider.outputs().ropes[0].energy_share;
+        const double made = std::max(next - energy, 0.0);
+        const double stretch = std::sqrt(2.0 * std::max(next - fall - motion, 0.0) / k) + std::sqrt(2.0 * held / k);
+        const double left_out =
+            rope.segments * 3.0 * k * stretch * Rope::stretch_round_off * std::ldexp(1.0, -52) * 2.0 * (reach + 0.1);
+        const double read = 64.0 * std::ldexp(1.0, -52) * (std::abs(next) + std::abs(fall) + motion);
+        worst = std::max(worst, std::abs(share * held - made) / (left_out + read));
+        gained += static_cast<int>(share > 0.0);
+        largest = std::max(largest, share);
+        energy = next;
+    }
+    std::printf(
+        "ENG-047 energy share, a free pair: %d of 400 steps gain, up to %.3f of the energy; off the states' by "
+        "at most %.2f of the round-off\n",
+        gained, largest, worst);
+    CHECK(gained > 0);
+    CHECK(largest > MultibodyConfig::default_rope_energy_limit);
+    CHECK(worst <= 1.0);
+}
+
+// Two like the stage review's: a rod spun hard on a free hinge, light nodes on a stiff rope, a set that comes back in
+// the first steps. At 1 ms they went from a few joules to thousands; now the run ends by name, the state as it was. At
+// 0.1 ms they run and gain nothing.
+TEST_CASE("a rope that gains energy from nothing ends the run once its set has come back", "[ENG-047][ENG-025]") {
+    using mechsim::engine::test::spinning_rod_rig;
+    for (const RopeRig& rig : {spinning_rod_rig(0.349, 17.1, 11, 8.9, 0.079, 0.107, 1.61e6),
+                               spinning_rod_rig(0.156, 23.2, 11, 0.0, 1.08, 0.105, 1.34e6)}) {
+        CAPTURE(rig.name);
+        const auto run = [&rig](const MultibodyConfig& config, double h, int steps, double& rise, bool& kept) {
+            MultibodyProvider provider(rig.model, config);
+            SemiImplicitEuler integrator(StepConfig{h});
+            State state = rig.start;
+            const double first = mechanical_energy(provider, state);
+            for (int n = 0; n < steps; ++n) {
+                const State held = state;
+                try {
+                    static_cast<void>(provider.step(integrator, state));
+                } catch (const UnresolvedStepError& error) {
+                    kept = state.q == held.q && state.v == held.v && state.t == held.t;
+                    return std::string(error.what());
+                }
+                rise = std::max(rise, mechanical_energy(provider, state) - first);
+            }
+            return std::string();
+        };
+        double rise = 0.0;
+        bool kept = false;
+        const std::string message = run(MultibodyConfig{}, 1e-3, 250, rise, kept);
+        CHECK(kept);
+        MultibodyConfig unlimited;
+        unlimited.rope_energy_limit = std::numeric_limits<double>::infinity();
+        double let_go = 0.0;
+        CHECK(run(unlimited, 1e-3, 250, let_go, kept).empty());
+        const double arm = rig.model.ropes[0].from_point.norm();
+        const double began = 0.5 * rig.model.bodies[0].mass * arm * arm / 3.0 * rig.start.v[0] * rig.start.v[0];
+        double fine = 0.0;
+        CHECK(run(MultibodyConfig{}, 1e-4, 1000, fine, kept).empty());
+        std::printf(
+            "ENG-047 %s: %s\n  energy up to %.3g J over the start's before the end, %.3g J without the limit, "
+            "%.3g J at 0.1 ms\n",
+            rig.name.c_str(), message.c_str(), rise, let_go, fine);
+        CHECK(message.find("rope 'sling'") != std::string::npos);
+        CHECK(message.find("smaller physics step or fewer segments") != std::string::npos);
+        // More than all the motion it began with, the rod's m arm^2 / 3 at its rate.
+        CHECK(let_go > began);
+        CHECK(fine <= 0.0);
+    }
+}
+
+// The rigs whose set comes back and whose answer stands run within the limit at 1 ms; a rope that gains energy with no
+// set come back goes on as it always did, its share there to be reported.
+TEST_CASE("the energy limit leaves alone what is within it and what no set came back in", "[ENG-047]") {
+    using mechsim::engine::test::driven_rod_rig;
+    using mechsim::engine::test::falling_rig;
+    using mechsim::engine::test::four_bar_rig;
+    using mechsim::engine::test::off_center_rig;
+    const auto run = [](const RopeRig& rig, int steps, int& returned) {
+        MultibodyProvider provider(rig.model);
+        SemiImplicitEuler integrator(StepConfig{1e-3});
+        State state = rig.start;
+        double largest = 0.0;
+        for (int n = 0; n < steps; ++n) {
+            Eigen::VectorXd input = Eigen::VectorXd::Zero(provider.velocity_size());
+            if (rig.inputs) {
+                rig.inputs(n * 1e-3, provider, input);
+            }
+            provider.set_generalized_forces(input);
+            static_cast<void>(provider.step(integrator, state));
+            const mechsim::engine::RopeOutput& rope = provider.outputs().ropes[0];
+            CHECK(rope.set_returned == (provider.outputs().rope_returns > 0));
+            returned += static_cast<int>(rope.set_returned);
+            largest = std::max(largest, rope.energy_share);
+        }
+        std::printf("ENG-047 %s: %d of %d steps came back, largest energy share %.3g\n", rig.name.c_str(), returned,
+                    steps, largest);
+        return largest;
+    };
+    for (const RopeRig& rig : {four_bar_rig(4, 20.0), off_center_rig(8, 20.0, 0.03, 0.35), driven_rod_rig(0.1, 4, 20.0),
+                               falling_rig(0.3, 12)}) {
+        CAPTURE(rig.name);
+        int returned = 0;
+        CHECK(run(rig, 450, returned) <= MultibodyConfig::default_rope_energy_limit);
+        CHECK(returned > 0);
+    }
+    for (const unsigned seed : {57U, 355U}) {
+        const RopeRig rig = mechsim::engine::test::random_rig(seed);
+        CAPTURE(rig.name);
+        int returned = 0;
+        CHECK(run(rig, 1000, returned) > MultibodyConfig::default_rope_energy_limit);
+        CHECK(returned == 0);
+    }
+    MultibodyConfig config;
+    for (const double limit : {0.0, -0.1, std::numeric_limits<double>::quiet_NaN()}) {
+        config.rope_energy_limit = limit;
+        CHECK_THROWS_AS(MultibodyProvider(four_bar_rig(1, 0.0).model, config), mechsim::engine::InvalidConfigError);
+    }
 }

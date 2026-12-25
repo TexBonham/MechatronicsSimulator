@@ -494,6 +494,7 @@ struct NativeAdapter::Engine {
     std::shared_ptr<CarriedRecord> carried;                       // per member, deflection and lag (ENG-052)
     std::shared_ptr<StaticStartRecord> static_start;              // ENG-054: requested, applied by the first step
     std::shared_ptr<TierRecord> tier;                             // PHY-038, PHY-039: the integrator tier
+    std::shared_ptr<RopeRecord> rope_reports;
     bool on_tier = false;
 };
 
@@ -671,6 +672,8 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
     *static_start_record_ = StaticStartRecord{};
     *contact_record_ = ContactActivationRecord{};
     e->static_start = static_start_record_;
+    *rope_record_ = RopeRecord{};
+    e->rope_reports = rope_record_;
     *tier_record_ = TierRecord{};
     e->tier = tier_record_;
     e->rate = physics_rate;
@@ -862,6 +865,9 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
             };
             for (const json::Value& r : ropes) {
                 eng::Rope rope;
+                if (r.has("name")) {
+                    rope.name = r.at("name").string("rope name");
+                }
                 rope.from_body = body_index(r.at("from_body"), "rope from_body", doc_bodies, true);
                 rope.from_point = vec3(r.at("from_point"), "rope from_point");
                 rope.to_body = body_index(r.at("to_body"), "rope to_body", doc_bodies, true);
@@ -887,6 +893,8 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
             }
         }
 
+        rope_record_->limit = config.rope_energy_limit;
+        rope_record_->ropes.assign(model.ropes.size(), RopeReport{});
         e->provider = std::make_unique<eng::MultibodyProvider>(model, config);
         eng::MultibodyProvider& provider = *e->provider;
         std::vector<eng::Geometry> shapes;
@@ -1096,6 +1104,7 @@ void NativeAdapter::load(const kernel::PreparedModel& prepared, const kernel::Ra
         e->state.v = Eigen::VectorXd::Zero(provider.velocity_size());
         e->state.t = 0.0;
         contact_record_->h = e->h;
+        rope_record_->h = e->h;
         for (std::size_t b = 0; b < e->neutral_bodies; ++b) {
             bool shaped = false;
             double lowest = std::numeric_limits<double>::infinity();
@@ -1334,6 +1343,32 @@ void NativeAdapter::keep_scheme_decay(Engine& e) {
     }
 }
 
+// PHY-041, PHY-036: what the engine step that began at start (s) says of each rope.
+void NativeAdapter::keep_ropes(Engine& e, double start) {
+    RopeRecord& record = *e.rope_reports;
+    ++record.steps;
+    const std::vector<eng::RopeOutput>& ropes = e.provider->outputs().ropes;
+    for (std::size_t r = 0; r < ropes.size(); ++r) {
+        const eng::RopeOutput& out = ropes[r];
+        RopeReport& kept = record.ropes[r];
+        if (out.set_returned) {
+            if (kept.returned_steps == 0) {
+                kept.first_return = start;
+            }
+            ++kept.returned_steps;
+        }
+        if (out.energy_share > record.limit) {
+            ++kept.steps_over;
+        }
+        if (out.energy_share > kept.share) {
+            kept.share = out.energy_share;
+            kept.share_time = start;
+            kept.turn = out.turn;
+        }
+        kept.held_tension = out.held_tension;
+    }
+}
+
 // PHY-039: the tier's counts and the bias line's velocity part, the largest angular rate of a neutral body's joint
 // (a revolute or planar rotation rate, a spherical or free joint's angular speed; engine order angular first).
 void NativeAdapter::keep_tier(Engine& e) {
@@ -1488,6 +1523,7 @@ void NativeAdapter::step() {
     // Per drive: joint_drive_force summed over the substeps (PHY-040).
     std::vector<double> through_backlash(e.drives.size(), 0.0);
     for (int sub = 0; sub < e.substeps; ++sub) {
+        const double start = e.state.t;
         try {
             if (sub > 0) {
                 apply_inputs(e, e.inputs);
@@ -1524,6 +1560,7 @@ void NativeAdapter::step() {
         collect_events(provider.outputs().events, e.events, changes);
         keep_scheme_decay(e);
         keep_efficiency_damping(e);
+        keep_ropes(e, start);
         for (std::size_t m = 0; m < e.carried_deflection.size(); ++m) {
             e.carried_deflection[m] =
                 std::max(e.carried_deflection[m], provider.outputs().members[m].carried_deflection);
@@ -1726,6 +1763,8 @@ std::shared_ptr<const StaticStartRecord> NativeAdapter::static_start_record() co
 std::shared_ptr<const ContactActivationRecord> NativeAdapter::contact_activation_record() const {
     return contact_record_;
 }
+
+std::shared_ptr<const RopeRecord> NativeAdapter::rope_record() const { return rope_record_; }
 
 std::shared_ptr<const TierRecord> NativeAdapter::tier_record() const {
     return tier_record_;

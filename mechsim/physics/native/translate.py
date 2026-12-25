@@ -697,6 +697,7 @@ def _rope(
     if rope.breaking_tension is not None:
         breaking = float(rope.breaking_tension)
     out: dict[str, Any] = {
+        "name": rope.name,
         "from_body": index.get(rope.from_body, -1),
         "from_point": _floats(rope.from_point),
         "to_body": index.get(rope.to_body, -1),
@@ -976,6 +977,56 @@ def tier_lines(values: tuple[str, float, int, int, int, float, float, float, flo
             f"second-order tier: {int(class_changes)} of {int(steps)} engine steps ({share:.3g}) changed an element's "
             "class (a slack chain, a stopping lossy shaft) and took the start rule's acceleration, first order on "
             "those steps (ENG-055, round 7 ruling 17, PHY-039)"
+        )
+    return tuple(lines)
+
+
+RopeReport = tuple[int, float, float, float, float, int, float]
+RopeValues = tuple[int, float, float, Sequence[RopeReport]]
+
+
+def held_tensions(values: RopeValues) -> list[float]:
+    """Per rope, from `NativeAdapter.rope_record().values()`: the engine's `held_tension`, N, the largest force over the
+    breaking tension that a step begun before the evaluation start applied along a segment, 0 without one (PHY-036)."""
+    return [float(report[6]) for report in values[3]]
+
+
+def rope_lines(model: PhysicsModel, values: RopeValues) -> tuple[str, ...]:
+    """The run's rope lines (PHY-041) from `NativeAdapter.rope_record().values()`: (engine steps, engine step h (s),
+    limit of the share, per rope in model order (steps its taut set came back in, start of the first (s), largest share
+    of its energy one step made from nothing, start of that step (s), most a segment turned in it (rad), steps above the
+    limit, held tension (N))). One line when a set came back in any rope, one when any rope's step passed the limit;
+    none otherwise. The engine ends a run that does both (ENG-047)."""
+    steps, h, limit, reports = values
+    returned: list[str] = []
+    over: list[str] = []
+    for rope, report in zip(model.ropes, reports, strict=True):
+        count, first, share, at, turn, above, _held = report
+        if int(count) > 0:
+            returned.append(
+                f"rope '{rope.name}' in {int(count)} of {int(steps)} engine steps, the first at {float(first):.6g} s "
+                f"(at most {100.0 * float(share):.3g} % of its energy made from nothing in one step, limit "
+                f"{100.0 * float(limit):.3g} %)"
+            )
+        if int(above) > 0:
+            over.append(
+                f"rope '{rope.name}' in {int(above)} of {int(steps)} engine steps, the worst at {float(at):.6g} s "
+                f"({100.0 * float(share):.3g} % of the energy it and what it joins held then, a segment turning by "
+                f"{float(turn):.3g} rad)"
+            )
+    lines: list[str] = []
+    if returned:
+        lines.append(
+            "taut segments settled by the stretch their pull is made of, not by their length at the step's end, where "
+            f"the two do not agree: {'; '.join(returned)}; a segment may then be off its rest length by the arc its "
+            "end moves on, which falls with the step squared (ENG-047, PHY-041)"
+        )
+    if over:
+        lines.append(
+            f"the step of {float(h):.6g} s is too long for how fast a rope moves: a step made more than "
+            f"{100.0 * float(limit):.3g} % of the energy from nothing, {'; '.join(over)}; the rope's motion and "
+            "tension are not to be relied on from there: use a smaller physics step or fewer segments (ENG-047, "
+            "PHY-041)"
         )
     return tuple(lines)
 

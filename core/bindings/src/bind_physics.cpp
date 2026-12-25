@@ -321,6 +321,23 @@ void bind_adapter(py::module_& m) {
             "gravity mode omega_b at the start pose rad/s, largest neutral joint angular rate rad/s, engine step s, "
             "refusal bound on x_b, balanced start).");
 
+    py::class_<physics::native::RopeRecord, py::smart_holder>(
+        m, "RopeRecord", "What the native run's report says of its ropes, shared (PHY-041, PHY-036).")
+        .def(
+            "values",
+            [](const physics::native::RopeRecord& record) {
+                std::vector<std::tuple<std::int64_t, double, double, double, double, std::int64_t, double>> ropes;
+                ropes.reserve(record.ropes.size());
+                for (const physics::native::RopeReport& r : record.ropes) {
+                    ropes.emplace_back(r.returned_steps, r.first_return, r.share, r.share_time, r.turn, r.steps_over,
+                                       r.held_tension);
+                }
+                return std::make_tuple(record.steps, record.h, record.limit, ropes);
+            },
+            "A copy: (engine steps, engine step s, limit of the share, per rope (steps its taut set came back in, start "
+            "of the first s, largest share of its energy one step made from nothing, start of that step s, most a "
+            "segment turned in it rad, steps above the limit, held tension N)).");
+
     py::class_<physics::native::CarriedRecord, py::smart_holder>(
         m, "CarriedRecord",
         "The native run's carried-joint deflection, lag stability, work and validity per member, shared (ENG-052).")
@@ -387,6 +404,13 @@ void bind_adapter(py::module_& m) {
                     adapter.contact_activation_record());
             },
             "The contact activation line's numbers of this load (PHY-039 (6)), set by load.")
+        .def(
+            "rope_record",
+            [](const physics::native::NativeAdapter& adapter) {
+                return std::const_pointer_cast<physics::native::RopeRecord>(adapter.rope_record());
+            },
+            "What the run's report says of its ropes (PHY-041, PHY-036): take it before PhysicsParty takes the adapter, "
+            "read it after the run.")
         .def(
             "tier_record",
             [](const physics::native::NativeAdapter& adapter) {

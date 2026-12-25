@@ -783,7 +783,7 @@
     },
     "RopeSnapEntry": {
       "additionalProperties": false,
-      "description": "Tier 2 rope snap (INT-031, round 5 ruling 53): a rope whose tension passes its breaking tension snaps and drops\nits load. Absent: no rope snaps, whatever breaking tension the design states.",
+      "description": "Tier 2 rope snap (INT-031, round 5 ruling 53): a rope that a step pulls with more than its breaking tension snaps\nand drops its load. The rope table's `snap` flag reads the recorded tension instead (INT-022). Absent: no rope\nsnaps, whatever breaking tension the design states.",
       "properties": {
         "check": {
           "const": "rope_snap",

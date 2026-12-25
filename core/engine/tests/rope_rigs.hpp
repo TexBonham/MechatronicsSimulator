@@ -130,6 +130,28 @@ inline RopeRig falling_rig(double rest, int segments) {
     return rig;
 }
 
+// A rod of 0.5 kg on a free hinge, set spinning, a point on undamped or damped rope hung at rest from its tip; no
+// input.
+inline RopeRig spinning_rod_rig(double arm, double rate, int segments, double damping, double mass, double rest,
+                                double rigidity) {
+    RopeRig rig;
+    rig.name = "rod of " + std::to_string(arm) + " m spinning at " + std::to_string(rate) + " rad/s, " +
+               std::to_string(segments) + " segments";
+    rig.model.gravity = Eigen::Vector3d(0.0, -gravity, 0.0);
+    rig.model.bodies.push_back(rod("rod", -1, Eigen::Vector3d::Zero(), arm, 0.5));
+    const Eigen::Vector3d tip(arm, 0.0, 0.0);
+    const Eigen::Vector3d end = tip - Eigen::Vector3d(0.0, rest, 0.0);
+    const Eigen::Index load = add_bob(rig.model, end, mass);
+    Rope rope = rig_rope(0, load, segments, rest, damping);
+    rope.name = "sling";
+    rope.axial_rigidity = rigidity;
+    rope.from_point = tip;
+    static_cast<void>(add_rope(rig.model, rope, tip, end));
+    start_at_rest(rig);
+    rig.start.v[0] = rate;
+    return rig;
+}
+
 // Drawn from a seed: 1 to 12 segments, 0 or 1 to 400 N s, 3 kN to 2 MN, 0.1 to 1 m of rope laid within 57 degrees of
 // the vertical up to 40 % short, a point or an off-centre free load of 0.03 to 10 kg, half of them moving; from a fixed
 // rod, a driven one, one under a torque or a free body of 5 kg.
@@ -230,6 +252,17 @@ struct SegmentStep {
     double transverse = 0.0;  // h abs(u across n)
     double stiffness = 0.0;   // EA / l
     double damping = 0.0;     // damping / l
+    double opening = 0.0;     // n . u, m/s
+    double distance = 0.0;    // of the two ends from the origin at the start, together, m
+    double speeds = 0.0;      // and of their solved rates, m/s
+
+    // The round-off of the pull (ENG-047's row "Rope, a set that comes back", the balance's bound): what it is read
+    // from is k times the ends' places and h times their speeds, and c times those speeds; 64 units of 2^-53 stand for
+    // the backward error of the step's solve, which grows with its unknowns, 45 at most in these rigs.
+    [[nodiscard]] double round_off(double h) const {
+        constexpr double units = 64.0;
+        return units * std::ldexp(1.0, -53) * (stiffness * (distance + h * speeds) + damping * speeds);
+    }
 };
 
 inline std::vector<SegmentStep> segment_steps(const MultibodyProvider& provider, const State& before,
@@ -296,6 +329,9 @@ inline std::vector<SegmentStep> segment_steps(const MultibodyProvider& provider,
         seg.damping = rope.damping / l;
         seg.start = seg.stiffness * (d0.norm() - l);
         seg.rate = n.dot(early[s + 1] - early[s]);
+        seg.opening = n.dot(u);
+        seg.distance = from[s].norm() + from[s + 1].norm();
+        seg.speeds = rate[s].norm() + rate[s + 1].norm();
         seg.transverse = h * (u - n * n.dot(u)).norm();
     }
     return out;

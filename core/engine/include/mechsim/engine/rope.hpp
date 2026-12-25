@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Eigen/Core>
+#include <cstdint>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace mechsim::engine {
@@ -89,22 +91,28 @@ struct MultibodyModel;
 //    segments, v_f its solution without them, j_i the row of n_i . (u of segment i) in v, k and c as above, c = 0 for a
 //    segment that starts slack:
 //      e' = q - h^2 W F,  W = J A^-1 J^T,  F_i = (k + c / h) e'_i - (c / h) e0_i in the set, 0 out of it,
-//    with one q and one W for every set. A is symmetric and positive definite, so W is positive semidefinite, a loop
-//    included (A^-1 is then what is left of it along the motions the loop allows). With no damper, I + h^2 W K
-//    has positive principal minors: a P-matrix, for which the linear complementarity problem has one solution, so
-//    exactly one set is consistent. (A transmission with slip makes A unsymmetric; its symmetric part then has to be
-//    positive definite.) With a damper at least one is. The step then sits at a stationary point of
+//    with one q and one W for every set of the judged segments, the other segments' set given (they change by length,
+//    outside all of this). It holds while A is symmetric and positive definite, so with no slip or loss in a
+//    transmission, and while no one-sided row (a travel limit, a self-locking screw) acts in one pass and not in
+//    another. Then W is positive semidefinite, a loop included (A^-1 is what is left of it along the motions the loop
+//    allows). With no damper, I + h^2 W K has positive principal minors: a P-matrix, for which the linear
+//    complementarity problem has one solution, so exactly one set is consistent. With a damper at least one is. The step
+//    then sits at a stationary point of
 //      (v - v_f)^T A (v - v_f) / 2 + sum of psi_i(e'_i),  psi = 0 below 0, (k + c / h) e'^2 / 2 - (c / h) e0 e' above,
 //    which grows without bound and so has a lowest point. That point lies at no e'_i = 0, where the slope of psi falls
 //    by (c / h) e0: one of the two directions leads down from there. Hence every segment agrees with its side of 0.
 //    Two sets can be consistent when one of them ends a segment that started taut at 0 <= e' < c e0 / (c + h k), where
 //    its damper pushes; judged by F >= 0 instead, the set would again be one. The one the passes meet is taken.
 // 3. From the third return only the lowest judged segment that disagrees changes, in rope and segment order: Murty's
-//    least-index rule (Opsearch 11, 1974), which for a P-matrix meets no set twice, so it ends within 2^n solves, n the
-//    judged segments. For a damped rope that end is not proven; no counterexample was found. MultibodyConfig::
-//    iteration_cap (50) would cut the proven search from 6 segments on, so a step has rope_return_cap solves of its own
-//    after the first return, 4096 = 2^12: every set of 12 segments. Past it the run ends in SolverNonConvergenceError
-//    with the time, the rope and the judged segments; the remedy is a smaller step, in which the arcs shrink with h^2.
+//    least-index rule (Opsearch 11, 1974), which for a P-matrix meets no set twice, so under the assumptions of 2, no
+//    damper and the others at rest it ends within 2^n solves, n the judged segments. That it ends with a damper, with
+//    slip or loss, or beside a one-sided row is only seen, on random ropes, not proven. No rig is known that needs the
+//    rule: the few in which a set came back a third time settle without it too. MultibodyConfig::iteration_cap (50)
+//    would cut the search the proof covers from 6 segments on, so a settle has rope_return_cap solves of its own after
+//    the first return, 4096 = 2^12, which covers 12 judged segments, not every rope or pair of ropes. (The joint drives'
+//    flanks and the efficiency's second solve settle anew, each with its own cap.) Past it the run ends in
+//    SolverNonConvergenceError with the time, the rope and the judged segments. Where arcs bring the set back a smaller
+//    step helps, since they shrink with h^2; where round-off does, it does not.
 // What it costs. Let a be the arcs of a segment's two ends together and x = sqrt((l + e')^2 + (h u_t)^2) - (l + e')
 // what its rate u_t across n adds to its length.
 //   - In the set a judged segment ends at a true length of at least l + e' - a, so short of l by at most a (and the
@@ -115,11 +123,38 @@ struct MultibodyModel;
 //     the next step.
 //   - Without the transverse term the pull keeps the direction n while the segment turns by d = atan(h u_t / (l + e')):
 //     it is off the direction it ends in by 2 F sin(d / 2). The term left out is T h u_t / abs(d0).
-//   - Energy. The pull works over e' and the spring stores by the true length, so a step can gain at most
+//   - Energy. The pull works over e' and the spring stores by the true length, so the geometry of one segment can add
 //       k e'_+ (x + a) + k (x + a)^2 / 2
-//     per segment, a damper and the scheme's own losses aside. In a step solved in full the transverse term takes
-//     T (h u_t)^2 / abs(d0), more than the part of it in x; the part in a is any step's on a turning body.
-// MultibodyOutputs::rope_returns counts the returns of a step.
+//     in a step, the scheme's own gains elsewhere aside (semi-implicit Euler gains a little on a body on a hinge under
+//     gravity, and on one of unequal inertias). In a step solved in full the transverse term takes T (h u_t)^2 /
+//     abs(d0), more than the part of it in x; the part in a is any step's on a turning body. The amount is read from the
+//     step's own motion and says nothing of whether that is worth having: Energy from nothing does.
+// The costs of one step shrink with h^2; the number of such steps need not. MultibodyOutputs::rope_returns is how often
+// a set came back within the step, RopeOutput::set_returned whether in this rope.
+//
+// Energy from nothing (proposed, brief M9-E3). How far a step is off in energy, against the motion it stands in. The
+// ends of a segment move by h u_1 as the step solved it, on which its force F works F . h u_1, and its spring goes from
+// k e0_+^2 / 2 to k e1_+^2 / 2, e0 and e1 its true stretches at the step's ends. A body's kinetic energy changes by the
+// work of the forces on it at the solved velocity less that of the change dv, dv^T I dv / 2 with I its spatial inertia
+// at the start: backward Euler's loss. Summed over the segments, the nodes and the two bodies the rope joins, their
+// energy grows by the work of everything else on them and by
+//   made = sum of [k e1_+^2 / 2 - k e0_+^2 / 2 - F . h u_1] - sum of dv^T I dv / 2,
+// exactly, but for what the two bodies' own turning and joints add. Where it is above 0 the step has put in energy that
+// nothing supplied. For an undamped segment of the set the bracket is
+//   - k (e' - e0)^2 / 2 + k e' (x + a) + k (x + a)^2 / 2 - T (h u_t)^2 / abs(d0):
+// a resolved step loses. It gains where the segment turns by theta = h u_t / l far enough: against the motion across it
+// of its two ends, reduced mass m, by (h^2 k / m) theta^2 / 4 + h^2 F / (m l), so with h^2 k / m in the thousands, as on
+// nodes of a gram at 1 ms, a few hundredths of a radian in a step double that motion's energy. No bound on theta alone
+// says so, and none on made alone what it is worth. Hence the share
+//   made / (the kinetic energy of the nodes and the two bodies, less that of their common motion where neither end is
+//   held by the world, + the segments' springs, all at the step's end),
+// 0 where made is not above the round-off of its stretches (the dead band above). Backward Euler's steps only: the
+// second-order tier and a held step read 0.
+// Limit. MultibodyConfig::rope_energy_limit, 0.1, chosen: between 0.05 and 0.2 it parts the same ropes, those that keep
+// to the energy they had from those that gain it from nothing. A run whose taut set has come back, which until now ended
+// there, ends at the first step, state as it was, at which it has a step over the limit behind it or at hand:
+// UnresolvedStepError with the rope's name, the share, how far a segment turned and what helps. A run in which no set
+// came back goes on, as it did; what the adapter reports of it is in PHY-041.
 //
 // Attachment (round 5 ruling 14): the top segment hangs from from_body through a damped spherical joint. With
 // omega_rel = P (n x (v_b - v_a) / d - omega_from), P = I - n n^T, the joint torque on the segment is
@@ -135,7 +170,8 @@ struct MultibodyModel;
 // c v, and the next step, which stops the node, applies about its momentum over h. The second-order tier applies its
 // force between a step's ends and records the start's (ENG-055), so there the start's T is judged: no segment changes
 // class on that tier, so the law, damper included, acted on both sides of every state it judges, and a segment just
-// gone taut, whose damper has not acted yet, does not occur. A held step (static start) records and judges the start's
+// gone taut, whose damper has not acted yet, does not occur. A snap there comes one step after the state that exceeded,
+// its event's time h later than that state's. A held step (static start) records and judges the start's
 // force too, at rest. Only from MultibodyConfig::rope_snap_evaluation_start (INT-031, ruling 75; counted in steps: the
 // first judged step is n = ceil((start - t_0) / h - 1e-9) after load): in a step starting before it the exceedance is
 // published as RopeOutput::held_tension and the load stays attached.
@@ -151,6 +187,7 @@ struct Rope {
     static constexpr double snatch_resolution_limit = 0.2;    // omega_s h, round 5 ruling 15
     static constexpr double stretch_round_off = 16.0;         // units of 2^-52 (A set that comes back, 1)
 
+    std::string name;                                           // what an error calls it; empty: its index
     Eigen::Index from_body = -1;                                // -1 is the world
     Eigen::Vector3d from_point = Eigen::Vector3d::Zero();       // from_body frame (world for -1), m
     Eigen::Index to_body = -1;                                  // -1 is the world
@@ -180,6 +217,11 @@ struct RopeOutput {
     bool snatch_underestimated = false;  // snatch_omega_h > Rope::snatch_resolution_limit: first snatch peak
                                          // about 15 % low
     double scheme_decay = 0.0;           // pi omega h of the swing mode (ruling 21); 0 without gravity
+    // Energy from nothing: the step's share and the most a segment turned in it, rad. 0 on the second-order tier and in a
+    // held step.
+    double energy_share = 0.0;
+    double turn = 0.0;
+    bool set_returned = false;  // the step's taut set came back in this rope (A set that comes back)
     // The largest applied force above breaking_tension (Snap) in a step before MultibodyConfig::
     // rope_snap_evaluation_start, since load, N: a snap held back (not released); 0 when none.
     double held_tension = 0.0;
@@ -221,6 +263,20 @@ struct RopeStepForce {
 // alone (A set that comes back, 2).
 [[nodiscard]] RopeStepForce rope_step_force(const RopeSegment& segment, double rest, double stiffness, double damping,
                                             bool transverse = true);
+
+// What decides a segment's place in the set to solve with next: its place now, whether it is judged by its pull (A set
+// that comes back, 1) and then by which stretch against which band, else what its length at the step's end says.
+struct SegmentVerdict {
+    std::uint8_t in_set = 0;
+    std::uint8_t by_length = 0;
+    bool judged = false;
+    double stretch = 0.0;  // e', m
+    double band = 0.0;     // m, >= 0
+};
+
+// The next set, segment by segment in the order given; one_at_a_time: of the judged segments that disagree only the
+// first changes (A set that comes back, 3).
+[[nodiscard]] std::vector<std::uint8_t> next_taut_set(const std::vector<SegmentVerdict>& segments, bool one_at_a_time);
 
 // Throws InvalidModelError when a rope parameter is out of range (also used for the per-step rest length).
 void validate_rope_parameters(const Rope& rope, Eigen::Index index);

@@ -128,4 +128,30 @@ Eigen::Vector3d RopeStepForce::applied(const Eigen::Vector3d& start_rate, const 
     return start + damping * (axial * (solved_rate - start_rate)) + h * (stiffness * solved_rate);
 }
 
+std::vector<std::uint8_t> next_taut_set(const std::vector<SegmentVerdict>& segments, bool one_at_a_time) {
+    std::vector<std::uint8_t> out;
+    out.reserve(segments.size());
+    bool changed = false;
+    for (const SegmentVerdict& segment : segments) {
+        if (!segment.judged) {
+            out.push_back(segment.by_length);
+            continue;
+        }
+        std::uint8_t next = segment.in_set;
+        if (segment.stretch > segment.band) {
+            next = 1;
+        } else if (segment.stretch < -segment.band) {
+            next = 0;
+        }
+        if (next != segment.in_set && one_at_a_time) {
+            if (changed) {
+                next = segment.in_set;
+            }
+            changed = true;
+        }
+        out.push_back(next);
+    }
+    return out;
+}
+
 }  // namespace mechsim::engine

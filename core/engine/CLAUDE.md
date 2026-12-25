@@ -269,7 +269,10 @@ end-of-step length is >= rest; `step()` re-solves from the start with the set re
 going taut in the step pulls k (d - l) affine, no damper until a step starts taut; a rope that stays taut: 1 pass, bit-identical;
 a set that comes back (rope.hpp "A set that comes back", brief M9-E3; `rope_next_set`, `rope_set_returned`, both reading `rope_returns_` and
 `rope_judged_`, step-scoped): from return 1 the segments that differed judged by e' = e0 + h n . u with a dead band, from 2 without their T / d term
-(`rope_segment_pull`), from 3 one flip a pass, lowest first; `rope_return_cap` (4096) solves, then the error names rope and segments; `outputs().rope_returns`;
+(`rope_segment_pull`), from 3 one flip a pass, lowest first; `next_taut_set` the decision alone; `rope_return_cap` (4096) solves a settle, then the error names rope and segments; `outputs().rope_returns` in the step;
+energy from nothing (rope.hpp, brief M9-E3; `weigh_ropes` after the solve, before anything is recorded): `RopeOutput::energy_share`, `turn`,
+`set_returned`; a run whose set has come back ends (`UnresolvedStepError`, `Rope::name`) at the first step with a share over `rope_energy_limit` (0.1)
+behind it or at hand; one in which none came back goes on, the adapter's `rope_record()` reports it (PHY-041);
 recorded reactions (rope.hpp "Force in the step"): `record_outputs(.., ForceReading::AsApplied)` takes each segment's
 force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the solved velocity before a Free root's carry
 (`SolvedStep`, one kinematics pass more a step, 0.8 % of G9's engine time), and the attachment's torque at the solved rate
@@ -350,18 +353,18 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | EPA | src/collision.cpp | 589 |
 | Face manifold | src/collision.cpp | 749 |
 | Narrow phase | src/collision.cpp | 1102 |
-| Helpers | src/multibody_provider.cpp | 47 |
-| Construction | src/multibody_provider.cpp | 333 |
-| Kinematics | src/multibody_provider.cpp | 442 |
-| Dynamics | src/multibody_provider.cpp | 572 |
-| Transmissions | src/multibody_provider.cpp | 899 |
-| Constraints | src/multibody_provider.cpp | 1101 |
-| Members, ropes and model changes | src/multibody_provider.cpp | 1377 |
+| Helpers | src/multibody_provider.cpp | 48 |
+| Construction | src/multibody_provider.cpp | 337 |
+| Kinematics | src/multibody_provider.cpp | 446 |
+| Dynamics | src/multibody_provider.cpp | 576 |
+| Transmissions | src/multibody_provider.cpp | 903 |
+| Constraints | src/multibody_provider.cpp | 1105 |
+| Members, ropes and model changes | src/multibody_provider.cpp | 1381 |
 | Static start | src/static_start.cpp | 168 |
-| Air drag | src/multibody_provider.cpp | 3171 |
-| Inputs and outputs | src/multibody_provider.cpp | 3278 |
-| Joint backlash | src/multibody_provider.cpp | 3357 |
-| Second-order tier hooks | src/multibody_provider.cpp | 4004 |
+| Air drag | src/multibody_provider.cpp | 3290 |
+| Inputs and outputs | src/multibody_provider.cpp | 3397 |
+| Joint backlash | src/multibody_provider.cpp | 3476 |
+| Second-order tier hooks | src/multibody_provider.cpp | 4127 |
 | Travel and the moment channel | tests/test_carried_stability.cpp | 302 |
 | Work and validity | tests/test_carried_validity.cpp | 45 |
 | Two-member finding (ruling 69) | tests/test_carried_validity.cpp | 337 |
@@ -378,17 +381,18 @@ SI, units per field (ENG-004) No threads, unordered containers or fast-math in t
 | ENG-019 closed-form contact set | tests/test_reference_contact.cpp | 43 |
 | Face manifold oracles 1-8 (briefs M4-E14, M4-E14b) | tests/test_contact_manifold.cpp | 105 |
 | ENG-021 rest and hard stop | tests/test_reference_contact.cpp | 195 |
-| Chain construction | tests/test_rope.cpp | 36 |
-| Tension law | tests/test_rope.cpp | 141 |
-| Attachment damping and friction | tests/test_rope.cpp | 190 |
-| Winch and slack | tests/test_rope.cpp | 245 |
-| Snap | tests/test_rope.cpp | 287 |
-| Snap evaluation start | tests/test_rope.cpp | 349 |
-| Snap evaluation start by step count | tests/test_rope.cpp | 462 |
-| Release and payload mass | tests/test_rope.cpp | 505 |
+| Chain construction | tests/test_rope.cpp | 37 |
+| Tension law | tests/test_rope.cpp | 145 |
+| Attachment damping and friction | tests/test_rope.cpp | 194 |
+| Winch and slack | tests/test_rope.cpp | 249 |
+| Snap | tests/test_rope.cpp | 291 |
+| Snap evaluation start | tests/test_rope.cpp | 353 |
+| Snap evaluation start by step count | tests/test_rope.cpp | 466 |
+| Release and payload mass | tests/test_rope.cpp | 509 |
 | Recorded reactions with a rope (brief M8-E1) | tests/test_rope_reaction.cpp | 32 |
-| Snap on the applied force (brief M9-E3) | tests/test_rope_reaction.cpp | 779 |
-| A set that comes back (brief M9-E3) | tests/test_rope_taut.cpp | 374 |
+| Snap on the applied force (brief M9-E3) | tests/test_rope_reaction.cpp | 780 |
+| A set that comes back (brief M9-E3) | tests/test_rope_taut.cpp | 378 |
+| Energy from nothing (brief M9-E3) | tests/test_rope_taut.cpp | 764 |
 | Applied weld force (brief M9-E2) | tests/test_applied_reaction.cpp | 120 |
 | Applied contact force | tests/test_applied_reaction.cpp | 291 |
 | Applied drag | tests/test_applied_reaction.cpp | 464 |
