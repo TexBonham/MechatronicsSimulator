@@ -71,7 +71,21 @@ are the record as it stood at the gate.
 
 Gated on the criteria, not a date.
 
-## After milestone 8: fidelity items and carry
+## Milestone 9: what is recorded is what acted, and what is said can be acted on (round 12)
+
+| | M9 |
+|---|---|
+| Goal | A recorded force is the force the step applied; a line of `validate` or of the report is true and says what to do |
+| Recorded forces | Welds (ENG-035), contacts (ENG-020) and drag (ENG-053) as the step applied them, with the reactions they carry (ENG-013); a rope lets go on the force that acted (ENG-047, ENG-034) and ends the run where its taut set gains energy past a tenth (ADR 0016 amendment 2026-12-25) |
+| Engine faults found | A load on a flexible body refused by round-off at sound time steps (ENG-052, held to 60 digits); a static start on a stiff wire (ENG-054); a tick's motor pulses all in the first of its finer steps (SIG-038) |
+| Checks | Impact read as a rise over a time (INT-011); a tool's rated load as a criterion (`rated_load`, SCO-014) |
+| New at `validate` | Likely mistakes as warnings: switches, coils, supplies, a driver too weak, encoder lines (DES-061); one set of rules with the run (DES-058, TST-030) |
+| Report | Each approximation in plain words with what to do, its detail in the archive (SCO-013); a motor judged at a time step of 0.2 ms (SIG-033) |
+| Archive, baseline | All that lies beside a design, and a digest over it (REC-030); a baseline keeps a `pass` or `fail`, and says what moved |
+| The proof | Four readers with only `designs/GUIDE.md` and the command line built and used a jib arm (ACC-056, `tests/fixtures/jib/`); two reviewers a carriage on a screw (ACC-057, `tests/fixtures/carriage/`) and a belt drive with little to spare. A turntable with types of its own joined ACC-055, native and emulated |
+| Gate | Running since 2026-12-25: Opus audit without blocker or major; the Fable gate review at `0c59357` failed one item, the advice on motors, closed by brief M9-P5 |
+
+## After milestone 9: fidelity items and carry
 
 The fidelity items were assigned here by ruling 8 of 2026-12-08 (`docs/briefs/round-06/plan.md`) under M4-6: kept, not
 dropped, and taken up by the next milestone that needs them. Milestone 5's carry was closed by round 9, and

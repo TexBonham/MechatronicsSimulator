@@ -78,3 +78,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P5: a motor's report leads to the right answer; the pulses of a tick even | inline | ~350K | 108 random screw drives; `m9-p5.md`, 0e75c22 |
 | 2026-12-25 | Re-check of M9-P5 | Fable (general-purpose) | 228K, 35 calls | blocker closed; one false pass left (an undamped belt, 0.025 N m to spare) |
 | 2026-12-25 | M9-P5, after its re-check | inline | ~120K | f1914a3 |
+| 2026-12-25 | Second pass of the re-check of M9-P5 | Fable, resumed | 268K whole transcript, 10 calls | blocker and false pass closed; 15 machines followed to the end |
