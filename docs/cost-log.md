@@ -74,3 +74,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P, the fourth reader | general-purpose (Opus) | 241K, 19 calls | 19 of 22 lines followed came true; `m9-p-result.md` |
 | 2026-12-25 | Texts after the fourth reader, landing 5 joined, the gate's briefs | inline | ~100K | `wip/12-land5` 0c59357 |
 | 2026-12-25 | Gate: invariant audit of round 12 | invariant-auditor (Opus) | 228K, 25 calls | no blocker, no major, six minor |
+| 2026-12-25 | Gate: review of round 12 | Fable (general-purpose) | 235K, 37 calls | FAIL on one item, the reader's proof on a screw carriage; `review-round12-gate.md` |
+| 2026-12-25 | M9-P5: a motor's report leads to the right answer; the pulses of a tick even | inline | ~350K | 108 random screw drives; `m9-p5.md`, 0e75c22 |
