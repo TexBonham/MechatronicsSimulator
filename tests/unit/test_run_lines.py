@@ -28,6 +28,7 @@ from mechsim.physics.native.translate import (
     CONTACT_ACTIVATION_LIMIT,
     COUNTS_ASKED,
     GONE,
+    KEPT_ALONE,
     KEPT_GOAL,
     LARGEST_ADVISED,
     Scheme,
@@ -443,19 +444,34 @@ def test_the_substeps_a_ringing_line_advises_are_enough_and_no_fewer_are(scheme:
     wanted = {"advised", "followed", "beyond"}
     if substeps > LARGEST_ADVISED:
         wanted = {"followed", "beyond"}
-    for x in (0.01, 0.1, 0.3, 0.5, 2.0, 20.0, 500.0):
+    if not scheme.tier:
+        # What the tier follows it leaves above `KEPT_ALONE` (PHY-039).
+        wanted.add("ended by the step")
+    for x in (0.001, 0.01, 0.1, 0.3, 0.5, 2.0, 20.0, 500.0):
         step = x * substeps / omega
         line, kept = mode(substeps, step)
         assert_plain(line)
         printed = line.plain.printed()
         needed = substeps_for(x, scheme, substeps)
         if needed == substeps:
-            # The belt states no damping: no "Nothing to do", but what would end the ringing (F1).
+            # The belt states no damping: no "Nothing to do", but what would end the ringing (F1), and up to
+            # `KEPT_ALONE` the run that leaves it nearly all, for a motor that has little to spare.
             assert "unresolved" not in line
             assert kept >= KEPT_GOAL
             assert "Nothing to do" not in printed
-            assert "State that if you know it: `damping_ratio`." in printed
-            seen.add("followed")
+            alone = substeps_for(x, scheme, substeps, KEPT_ALONE)
+            if alone == substeps:
+                assert kept >= KEPT_ALONE
+                assert "State that if you know it: `damping_ratio`." in printed
+                seen.add("followed")
+                continue
+            seen.add("ended by the step")
+            if alone > LARGEST_ADVISED:
+                assert printed.endswith("a swing. State `damping_ratio` if you know it.")
+                continue
+            assert printed.endswith(f"State `damping_ratio`, or run again with `physics: {{substeps: {alone}}}`.")
+            assert mode(alone, step)[1] >= KEPT_ALONE
+            assert mode(alone - 1, step)[1] <= KEPT_ALONE
             continue
         finer, finer_kept = mode(needed, step)
         assert "unresolved" not in finer
@@ -491,16 +507,25 @@ def test_nothing_to_do_is_said_of_a_followed_mode_only_where_the_part_has_dampin
     assert "no damping is stated for the part. State that if you know it: `damping_ratio`." in printed[0]
     assert "Nothing to do" not in printed[0]
     assert "besides what the part's own damping takes. Nothing to do for the ringing." in printed[1]
+    (coarser,) = [i for i in prepare.prepare_model(model, step=1e-4).report if i.startswith("transmission '")]
+    assert_plain(coarser)
+    assert "(93 %): no damping is stated, so only this time step ends the ringing, " in coarser.plain.printed()
+    assert coarser.plain.printed().endswith(" State `damping_ratio`, or run again with `physics: {substeps: 7}`.")
     shaft = [body.name for body in model.bodies].index("motor")
     followed = [(shaft, math.pi * 0.01)]
+    (beside,) = translate.driven_mode_lines(model, followed)
+    assert_plain(beside)
+    belt = model.transmissions[0].name
+    assert beside.plain.printed().endswith(f"What to do about the ringing says the line on '{belt}'.")
+    model = PhysicsModel.model_validate(data)
     (damped,) = translate.driven_mode_lines(model, followed)
     (undamped,) = translate.driven_mode_lines(model, followed, undamped=("motor_joint",))
     assert_plain(damped)
     assert_plain(undamped)
-    assert damped == undamped
+    assert beside == damped == undamped
     assert damped.plain.printed().startswith("Motor shaft 'motor_joint' (97 %): ")
     assert damped.plain.printed().endswith("Nothing to do for the ringing.")
-    assert undamped.plain.printed().endswith("State that if you know it: `viscous_damping`.")
+    assert undamped.plain.printed().endswith("State `viscous_damping`, or run again with `physics: {substeps: 4}`.")
     (early,) = translate.driven_mode_lines(model, [(shaft, math.pi * 0.7)])
     assert_plain(early)
     assert "peak torque reads low, after a blow high" in early.plain.printed()

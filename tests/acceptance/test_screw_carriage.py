@@ -91,13 +91,16 @@ def test_what_the_report_advises_leads_to_a_motor_that_keeps_every_step(carriage
         "with `rates: {physics_step: 0.2 ms}`, not more `substeps`."
     )
     assert COUNT.search(said) is None, said
-    code, said, _, _ = _at(carriage, "0.2", 1)
+    code, said, found, _ = _at(carriage, "0.2", 1)
     assert code == EXIT_PASS, said
     assert "approximation: Motor 'screw_motor'" not in said
-    advised = max(int(number) for number in COUNT.findall(said))
-    code, said, found, _ = _at(carriage, "0.2", advised)
-    assert code == EXIT_PASS, said
-    assert COUNT.search(said) is None, said
+    advised = 1
+    while COUNT.search(said) is not None:
+        named = max(int(number) for number in COUNT.findall(said))
+        assert named > advised, said
+        advised = named
+        code, said, found, _ = _at(carriage, "0.2", advised)
+        assert code == EXIT_PASS, said
     code, said, finer, _ = _at(carriage, "0.1", advised)
     assert code == EXIT_PASS, said
     assert abs(found["torque_to_spare"][1] - finer["torque_to_spare"][1]) <= ACC_057_MARGIN
