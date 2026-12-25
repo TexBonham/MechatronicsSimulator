@@ -13,6 +13,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -158,6 +159,12 @@ constexpr const char* two_holders =
     "both would hold the one massless part behind the backlash, which this tier does not solve (ENG-015)";
 
 void validate_config(const MultibodyConfig& config) {
+    if (!(config.rope_energy_limit > 0.0)) {
+        throw InvalidConfigError(0.0, "rope energy limit must be positive");
+    }
+    if (config.rope_return_cap < 1) {
+        throw InvalidConfigError(0.0, "rope return cap must be at least 1");
+    }
     if (config.iteration_cap < 1) {
         throw InvalidConfigError(0.0, "constraint iteration cap must be at least 1");
     }
@@ -1496,6 +1503,51 @@ std::vector<RopeSegment> MultibodyProvider::rope_segments(const std::vector<Rope
     return segments;
 }
 
+std::vector<Eigen::Vector3d> MultibodyProvider::rope_forces(Eigen::Index rope, const std::vector<RopePoint>& points,
+                                                            const std::vector<RopeSegment>& segments,
+                                                            const std::vector<RopePoint>& ends, double h) const {
+    std::vector<Eigen::Vector3d> forces(segments.size(), Eigen::Vector3d::Zero());
+    for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
+        const RopeSegment& seg = at(segments, s);
+        if (!rope_segment_in_set(rope, s, seg)) {
+            continue;
+        }
+        const RopeStepForce pull = rope_segment_pull(rope, s, seg);
+        at(forces, s) = pull.start;
+        if (!ends.empty()) {
+            at(forces, s) = pull.applied(at(points, s + 1).velocity - at(points, s).velocity,
+                                         at(ends, s + 1).velocity - at(ends, s).velocity, h);
+        }
+    }
+    return forces;
+}
+
+std::vector<std::vector<double>> MultibodyProvider::rope_pulls(const Kinematics& kin, const SolvedStep* solved) const {
+    std::vector<std::vector<double>> out(model_.ropes.size());
+    std::shared_ptr<KinematicsEntry> solved_entry;
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        if (std::isinf(at(model_.ropes, r).breaking_tension)) {
+            continue;
+        }
+        const std::vector<RopePoint> points = rope_points(kin, r, false);
+        std::vector<RopePoint> ends;
+        double h = 0.0;
+        if (solved != nullptr) {
+            if (solved_entry == nullptr) {
+                solved_entry = kinematics_entry(solved->q, solved->v, false);
+            }
+            ends = rope_points(*solved_entry->kin, r, false);
+            h = solved->h;
+        }
+        const std::vector<RopeSegment> segments = rope_segments(points, r);
+        const std::vector<Eigen::Vector3d> forces = rope_forces(r, points, segments, ends, h);
+        for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
+            at(out, r).push_back(at(forces, s).dot(at(segments, s).direction));
+        }
+    }
+    return out;
+}
+
 void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
                                           std::vector<Vector6d>& wrenches) const {
     const auto apply = [&](const RopePoint& p, const Eigen::Vector3d& torque, const Eigen::Vector3d& force) {
@@ -1503,32 +1555,27 @@ void MultibodyProvider::add_rope_wrenches(const Kinematics& kin, const SolvedSte
             at(wrenches, p.body) += to_body(at(kin.world, p.body), p.position, torque, force);
         }
     };
-    std::optional<Kinematics> solved_kin;
+    std::shared_ptr<KinematicsEntry> solved_entry;
+    double h = 0.0;
     if (solved != nullptr && !model_.ropes.empty()) {
-        solved_kin = kinematics(solved->q, solved->v);
+        solved_entry = kinematics_entry(solved->q, solved->v, false);
+        h = solved->h;
     }
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const Rope& rope = at(model_.ropes, r);
         const std::vector<RopePoint> points = rope_points(kin, r, false);
         std::vector<RopePoint> ends;
-        if (solved_kin.has_value()) {
-            ends = rope_points(*solved_kin, r, false);
+        if (solved_entry != nullptr) {
+            ends = rope_points(*solved_entry->kin, r, false);
         }
         const std::vector<RopeSegment> segments = rope_segments(points, r);
-        const double l = at(rope_rest_, r) / rope.segments;
+        const std::vector<Eigen::Vector3d> forces = rope_forces(r, points, segments, ends, h);
         for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
-            const RopeSegment& seg = at(segments, s);
-            if (!rope_segment_in_set(r, s, seg)) {
+            if (!rope_segment_in_set(r, s, at(segments, s))) {
                 continue;
             }
-            const RopeStepForce pull = rope_step_force(seg, l, rope.axial_rigidity / l, rope.damping / l);
-            Eigen::Vector3d force = pull.start;
-            if (solved != nullptr) {
-                force = pull.applied(at(points, s + 1).velocity - at(points, s).velocity,
-                                     at(ends, s + 1).velocity - at(ends, s).velocity, solved->h);
-            }
-            apply(at(points, s), Eigen::Vector3d::Zero(), force);
-            apply(at(points, s + 1), Eigen::Vector3d::Zero(), -force);
+            apply(at(points, s), Eigen::Vector3d::Zero(), at(forces, s));
+            apply(at(points, s + 1), Eigen::Vector3d::Zero(), -at(forces, s));
         }
         if (rope.segments == 1 && at(rope_attached_, r) == 0) {
             continue;
@@ -1558,13 +1605,12 @@ void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& ter
         const Rope& rope = at(model_.ropes, r);
         const std::vector<RopePoint> points = rope_points(kin, r, true);
         const std::vector<RopeSegment> segments = rope_segments(points, r);
-        const double l = at(rope_rest_, r) / rope.segments;
         for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
             const RopeSegment& seg = at(segments, s);
             if (!rope_segment_in_set(r, s, seg)) {
                 continue;
             }
-            const RopeStepForce pull = rope_step_force(seg, l, rope.axial_rigidity / l, rope.damping / l);
+            const RopeStepForce pull = rope_segment_pull(r, s, seg);
             const Eigen::MatrixXd relative = at(points, s + 1).jacobian - at(points, s).jacobian;
             terms.stiffness += relative.transpose() * pull.stiffness * relative;
             if (pull.damping > 0.0) {
@@ -1588,9 +1634,20 @@ void MultibodyProvider::add_rope_terms(const Kinematics& kin, DynamicsTerms& ter
     }
 }
 
-std::vector<std::vector<std::uint8_t>> MultibodyProvider::rope_length_set(const Eigen::VectorXd& q,
-                                                                           const Eigen::VectorXd& v) const {
-    std::vector<std::vector<std::uint8_t>> out;
+RopeStepForce MultibodyProvider::rope_segment_pull(Eigen::Index rope, Eigen::Index segment,
+                                                   const RopeSegment& seg) const {
+    const Rope& r = at(model_.ropes, rope);
+    const double l = at(rope_rest_, rope) / r.segments;
+    bool transverse = true;
+    if (rope_set_active_ && rope_returns_ > 1) {
+        transverse = at(at(rope_judged_, rope), segment) == 0;
+    }
+    return rope_step_force(seg, l, r.axial_rigidity / l, r.damping / l, transverse);
+}
+
+MultibodyProvider::RopeFlags MultibodyProvider::rope_length_set(const Eigen::VectorXd& q,
+                                                                const Eigen::VectorXd& v) const {
+    RopeFlags out;
     if (model_.ropes.empty()) {
         return out;
     }
@@ -1607,6 +1664,219 @@ std::vector<std::vector<std::uint8_t>> MultibodyProvider::rope_length_set(const 
             taut.push_back(flag);
         }
         out.push_back(taut);
+    }
+    return out;
+}
+
+MultibodyProvider::RopeFlags MultibodyProvider::rope_next_set(const State& before, const State& after,
+                                                              double h) const {
+    RopeFlags out = rope_length_set(after.q, after.v);
+    if (rope_returns_ == 0) {
+        return out;
+    }
+    const std::shared_ptr<KinematicsEntry> start = kinematics_entry(before.q, before.v, false);
+    const std::shared_ptr<KinematicsEntry> solved = kinematics_entry(before.q, solved_velocity(after), false);
+    std::vector<SegmentVerdict> verdicts;
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const std::vector<RopePoint> ends = rope_points(*solved->kin, r, false);
+        const std::vector<RopeSegment> segments = rope_segments(rope_points(*start->kin, r, false), r);
+        const double l = at(rope_rest_, r) / at(model_.ropes, r).segments;
+        for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
+            const RopePoint& a = at(ends, s);
+            const RopePoint& b = at(ends, s + 1);
+            const RopeSegment& seg = at(segments, s);
+            SegmentVerdict verdict;
+            verdict.in_set = at(at(rope_set_, r), s);
+            verdict.by_length = at(at(out, r), s);
+            verdict.judged = at(at(rope_judged_, r), s) != 0;
+            verdict.stretch = (seg.length - l) + h * seg.direction.dot(b.velocity - a.velocity);
+            verdict.band = stretch_band(a, b, h);
+            verdicts.push_back(verdict);
+        }
+    }
+    const std::vector<std::uint8_t> next = next_taut_set(verdicts, rope_returns_ > 2);
+    std::size_t k = 0;
+    for (std::vector<std::uint8_t>& rope : out) {
+        for (std::uint8_t& flag : rope) {
+            flag = next[k];
+            ++k;
+        }
+    }
+    return out;
+}
+
+// The round-off of a stretch read between two points at the start configuration with the rates the step solved.
+double MultibodyProvider::stretch_band(const RopePoint& a, const RopePoint& b, double h) {
+    const double read_from = a.position.norm() + b.position.norm() + h * (a.velocity.norm() + b.velocity.norm());
+    return Rope::stretch_round_off * std::numeric_limits<double>::epsilon() * read_from;
+}
+
+// rope.hpp, Energy from nothing. Fills rope_work_ for the step just solved, before anything is recorded; throws when a
+// run whose taut set has come back, in this step or before, has a step over the limit, in this step or before.
+void MultibodyProvider::weigh_ropes(const State& before, const State& after, double h) {
+    rope_work_.assign(model_.ropes.size(), RopeWork{});
+    if (model_.ropes.empty()) {
+        return;
+    }
+    const std::shared_ptr<KinematicsEntry> start = kinematics_entry(before.q, before.v, false);
+    const std::shared_ptr<KinematicsEntry> solved = kinematics_entry(before.q, solved_velocity(after), false);
+    const std::shared_ptr<KinematicsEntry> end = kinematics_entry(after.q, after.v, false);
+    std::vector<double> made(model_.ropes.size(), 0.0);
+    std::vector<RopeEnd> held_by;
+    for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
+        const Rope& rope = at(model_.ropes, r);
+        const std::vector<RopePoint> points = rope_points(*start->kin, r, false);
+        const std::vector<RopePoint> rates = rope_points(*solved->kin, r, false);
+        const std::vector<RopeSegment> segments = rope_segments(points, r);
+        const std::vector<RopePoint> places = rope_points(*end->kin, r, false);
+        const std::vector<RopeSegment> ends = rope_segments(places, r);
+        const std::vector<Eigen::Vector3d> forces = rope_forces(r, points, segments, rates, h);
+        const double l = at(rope_rest_, r) / rope.segments;
+        const double k = rope.axial_rigidity / l;
+        const bool attached = at(rope_attached_, r) != 0;
+        RopeWork& work = at(rope_work_, r);
+        work.time = before.t;
+        for (Eigen::Index s = 0; s < count(segments.size()); ++s) {
+            if (s == rope.segments - 1 && !attached) {
+                continue;
+            }
+            const RopeSegment& seg = at(segments, s);
+            const double e0 = std::max(seg.length - l, 0.0);
+            const double e1 = std::max(at(ends, s).length - l, 0.0);
+            const Eigen::Vector3d move = h * (at(rates, s + 1).velocity - at(rates, s).velocity);
+            const double band = stretch_band(at(rates, s), at(rates, s + 1), h);
+            const double store = 0.5 * k * e1 * e1;
+            const double pull = at(forces, s).norm();
+            at(made, r) += store - 0.5 * k * e0 * e0 - at(forces, s).dot(move) - band * (k * (e0 + e1 + band) + pull);
+            work.energy += store;
+            if (pull > 0.0) {
+                const double along = seg.length + seg.direction.dot(move);
+                const double across = (move - seg.direction * seg.direction.dot(move)).norm();
+                work.turn = std::max(work.turn, std::atan2(across, along));
+            }
+        }
+        std::vector<RopeMotionPoint> motion;
+        for (std::size_t i = 0; i < rope.nodes.size(); ++i) {
+            const Eigen::Index node = rope.nodes[i];
+            at(made, r) -= solve_loss(*start->kin, *solved->kin, node);
+            motion.push_back({places[i + 1].velocity, at(model_.bodies, node).mass * Eigen::Matrix3d::Identity()});
+        }
+        bool held = false;
+        const auto weigh_end = [&](Eigen::Index body, const Eigen::Vector3d& point, const RopePoint& place,
+                                   double pull) {
+            if (fixed_to_world(body)) {
+                held = true;
+                return;
+            }
+            const Body& b = at(model_.bodies, body);
+            const Eigen::Matrix3d to_world = at(end->kin->world, body).rotation.transpose();
+            motion.push_back(
+                {place.velocity, to_world * rope_end_mass(b.mass, point - b.com, b.inertia) * to_world.transpose()});
+            held_by.push_back({r, body, pull});
+        };
+        weigh_end(rope.from_body, rope.from_point, places.front(), forces.front().norm());
+        if (attached) {
+            weigh_end(rope.to_body, rope.to_point, places.back(), forces.back().norm());
+        }
+        work.energy += rope_motion_energy(motion, held);
+    }
+    for (const RopeEnd& one : held_by) {
+        double pulls = 0.0;
+        double ropes = 0.0;
+        for (const RopeEnd& other : held_by) {
+            if (other.body == one.body) {
+                pulls += other.pull;
+                ropes += 1.0;
+            }
+        }
+        double part = 1.0 / ropes;
+        if (pulls > 0.0) {
+            part = one.pull / pulls;
+        }
+        at(made, one.rope) -= part * solve_loss(*start->kin, *solved->kin, one.body);
+    }
+    for (Eigen::Index r = 0; r < count(rope_work_.size()); ++r) {
+        RopeWork& work = at(rope_work_, r);
+        if (at(made, r) > 0.0 && work.energy > 0.0) {
+            work.share = at(made, r) / work.energy;
+        }
+    }
+    const bool returned = rope_run_returned_ || rope_returns_ > 0;
+    for (Eigen::Index r = 0; r < count(rope_work_.size()); ++r) {
+        RopeWork worst = at(rope_worst_, r);
+        if (at(rope_work_, r).share > worst.share) {
+            worst = at(rope_work_, r);
+        }
+        if (returned && worst.share > config_.rope_energy_limit) {
+            throw UnresolvedStepError(before.t, unresolved_rope(r, worst, h));
+        }
+    }
+    rope_run_returned_ = returned;
+    for (Eigen::Index r = 0; r < count(rope_work_.size()); ++r) {
+        if (at(rope_work_, r).share > at(rope_worst_, r).share) {
+            at(rope_worst_, r) = at(rope_work_, r);
+        }
+    }
+}
+
+// Backward Euler's loss of a body in the solve: that of the change of its velocity at the start configuration, J.
+double MultibodyProvider::solve_loss(const Kinematics& start, const Kinematics& solved, Eigen::Index body) const {
+    const Vector6d change = at(solved.velocity, body) - at(start.velocity, body);
+    return 0.5 * change.dot(at(inertia_, body) * change);
+}
+
+std::string MultibodyProvider::unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const {
+    std::string name = "rope " + std::to_string(rope);
+    if (!at(model_.ropes, rope).name.empty()) {
+        name = "rope '" + at(model_.ropes, rope).name + "'";
+    }
+    std::ostringstream out;
+    out.precision(3);
+    out << name << " moves too fast for a step of " << h << " s: the step from " << work.time << " s made "
+        << 100.0 * work.share << " % of the energy of the rope's own motion and stretch from nothing (limit "
+        << 100.0 * config_.rope_energy_limit << " %, ENG-047), a segment turning by " << work.turn
+        << " rad in it; use a smaller physics step or fewer segments";
+    return out.str();
+}
+
+bool MultibodyProvider::rope_set_returned(std::vector<RopeFlags>::const_iterator first,
+                                          std::vector<RopeFlags>::const_iterator last) {
+    ++rope_returns_;
+    if (rope_judged_.empty()) {
+        for (const std::vector<std::uint8_t>& rope : *first) {
+            rope_judged_.emplace_back(rope.size(), std::uint8_t{0});
+        }
+    }
+    bool joined = false;
+    for (auto set = first; set != last; ++set) {
+        for (Eigen::Index r = 0; r < count(set->size()); ++r) {
+            for (Eigen::Index s = 0; s < count(at(*set, r).size()); ++s) {
+                std::uint8_t& judged = at(at(rope_judged_, r), s);
+                if (at(at(*set, r), s) != at(at(*first, r), s) && judged == 0) {
+                    judged = 1;
+                    joined = true;
+                }
+            }
+        }
+    }
+    return rope_returns_ == 2 || (rope_returns_ > 2 && joined);
+}
+
+std::string MultibodyProvider::judged_segments() const {
+    std::string out;
+    for (Eigen::Index r = 0; r < count(rope_judged_.size()); ++r) {
+        std::string segments;
+        for (Eigen::Index s = 0; s < count(at(rope_judged_, r).size()); ++s) {
+            if (at(at(rope_judged_, r), s) != 0) {
+                segments += " " + std::to_string(s);
+            }
+        }
+        if (!segments.empty()) {
+            if (!out.empty()) {
+                out += ",";
+            }
+            out += " rope " + std::to_string(r) + " segments" + segments;
+        }
     }
     return out;
 }
@@ -1699,6 +1969,7 @@ void MultibodyProvider::setup_members_and_ropes() {
         rope_rest_.push_back(rope.rest_length);
         rope_attached_.push_back(1);
         rope_held_tension_.push_back(0.0);
+        rope_worst_.emplace_back();
     }
 }
 
@@ -2749,37 +3020,50 @@ void MultibodyProvider::record_members_and_ropes(const State& before, const Stat
             record_carried_validity(kin, pairs, before, after, h);
         }
     }
+    outputs_.rope_returns = 0;
+    if (rope_set_active_) {
+        outputs_.rope_returns = rope_returns_;
+    }
     outputs_.ropes = rope_states(after.q, after.v);
     for (Eigen::Index r = 0; r < count(model_.ropes.size()); ++r) {
         const Rope& rope = at(model_.ropes, r);
         RopeOutput& out = at(outputs_.ropes, r);
+        if (rope_set_active_ && !rope_work_.empty()) {
+            out.energy_share = at(rope_work_, r).share;
+            out.turn = at(rope_work_, r).turn;
+            out.set_returned = rope_returns_ > 0 && std::ranges::any_of(at(rope_judged_, r), [](std::uint8_t judged) {
+                return judged != 0;
+            });
+        }
         if (rope.to_body >= 0) {
             const double mass = at(model_.bodies, rope.to_body).mass;
             out.snatch_omega_h = std::sqrt(rope.axial_rigidity / (at(rope_rest_, r) * mass)) * h;
             out.snatch_underestimated = out.snatch_omega_h > Rope::snatch_resolution_limit;
         }
-        if (at(rope_attached_, r) == 0 || !(out.max_tension > rope.breaking_tension)) {
+        Eigen::Index worst = 0;
+        double pull = 0.0;
+        for (Eigen::Index s = 0; s < count(at(rope_pulls_, r).size()); ++s) {
+            if (at(at(rope_pulls_, r), s) > pull) {
+                worst = s;
+                pull = at(at(rope_pulls_, r), s);
+            }
+        }
+        if (at(rope_attached_, r) == 0 || !(pull > rope.breaking_tension)) {
             out.held_tension = at(rope_held_tension_, r);
             continue;
         }
         if (step_index_ < rope_start_step_) {
-            at(rope_held_tension_, r) = std::max(at(rope_held_tension_, r), out.max_tension);
+            at(rope_held_tension_, r) = std::max(at(rope_held_tension_, r), pull);
             out.held_tension = at(rope_held_tension_, r);
             continue;
         }
         out.held_tension = at(rope_held_tension_, r);
-        Eigen::Index worst = 0;
-        for (Eigen::Index s = 0; s < count(out.tension.size()); ++s) {
-            if (at(out.tension, s) > at(out.tension, worst)) {
-                worst = s;
-            }
-        }
         out.attached = false;
         ModelChangeEvent event;
         event.kind = ModelChange::RopeSnapped;
         event.target = r;
         event.index = worst;
-        event.value = out.max_tension;
+        event.value = pull;
         event.limit = rope.breaking_tension;
         event.time = after.t;
         outputs_.events.push_back(event);
@@ -3399,20 +3683,44 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
     // transmission.hpp (iv)) is one more such solve, from the same start, with the set the first one settled on.
     const auto settle = [&]() {
         int count_passes = 0;
+        int returned_solves = 0;
         bool settled = false;
+        std::vector<RopeFlags> solved_with;
         while (!settled) {
             state = before;
             health = integrator.step(*this, state);
             restarts += health.scheme_restarts;
             health.scheme_restarts = restarts;
             ++count_passes;
-            std::vector<std::vector<std::uint8_t>> end = rope_length_set(state.q, state.v);
-            settled = end == rope_set_;
-            if (!settled && count_passes >= config_.iteration_cap) {
+            RopeFlags next = rope_next_set(before, state, h);
+            settled = next == rope_set_;
+            if (rope_returns_ > 0) {
+                ++returned_solves;
+            }
+            if (!settled) {
+                solved_with.push_back(rope_set_);
+                const auto back = std::find(solved_with.cbegin(), solved_with.cend(), next);
+                if (back != solved_with.cend()) {
+                    const bool changed = rope_set_returned(back, solved_with.cend());
+                    next = rope_next_set(before, state, h);
+                    settled = next == rope_set_ && !changed;
+                    solved_with.clear();
+                    if (!changed) {
+                        solved_with.push_back(rope_set_);
+                    }
+                }
+            }
+            if (!settled && rope_returns_ == 0 && count_passes >= config_.iteration_cap) {
                 throw SolverNonConvergenceError(before.t, "rope segments' taut set did not settle within " +
                                                               std::to_string(config_.iteration_cap) + " passes");
             }
-            rope_set_ = std::move(end);
+            if (!settled && returned_solves >= config_.rope_return_cap) {
+                throw SolverNonConvergenceError(
+                    before.t, "the taut set of" + judged_segments() + " came back and did not settle in " +
+                                  std::to_string(config_.rope_return_cap) +
+                                  " more solves (rope return cap); run it at a smaller physics step");
+            }
+            rope_set_ = std::move(next);
         }
         return count_passes;
     };
@@ -3447,6 +3755,8 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
             at(start_lossless, i) = -start.n * start.output.force;
         }
         rope_set_ = rope_length_set(before.q, before.v);
+        rope_judged_.clear();
+        rope_returns_ = 0;
         rope_set_active_ = true;
         passes = solve();
         bool resolve = false;
@@ -3476,6 +3786,10 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
         if (resolve) {
             passes += solve();
             health.efficiency_resolves = 1;
+        }
+        rope_work_.clear();
+        if (backward_euler) {
+            weigh_ropes(before, state, h);
         }
     } catch (...) {
         state = before;
@@ -3596,19 +3910,24 @@ void MultibodyProvider::record_step_forces(const Kinematics& kin, const SolvedSt
     }
 }
 
+Eigen::VectorXd MultibodyProvider::solved_velocity(const State& after) const {
+    if (free_split_ && free_carry_.size() == nv_) {
+        return after.v - free_carry_;
+    }
+    return after.v;
+}
+
 void MultibodyProvider::record_outputs(const State& before, const State& after, double h, ForceReading reading) {
     const std::shared_ptr<KinematicsEntry> entry = kinematics_entry(before.q, before.v, false);
     const Kinematics& kin = *entry->kin;
-    Eigen::VectorXd solved = after.v;
-    if (free_split_ && free_carry_.size() == nv_) {
-        solved = after.v - free_carry_;
-    }
+    const Eigen::VectorXd solved = solved_velocity(after);
     const SolvedStep step{before.q, solved, h};
     const SolvedStep* applied = nullptr;
     if (reading == ForceReading::AsApplied) {
         applied = &step;
     }
     std::vector<Vector6d> external = applied_body_wrenches(kin, applied);
+    rope_pulls_ = rope_pulls(kin, applied);
     outputs_.constraints.clear();
     const std::vector<ConstraintRows>& rows = entry_rows(*entry);
     for (Eigen::Index c = 0; c < count(rows.size()); ++c) {
@@ -3970,7 +4289,10 @@ std::vector<std::string> MultibodyProvider::unilateral_elements() const {
 // the tier by name; on a parent fixed in space J_P = 0, r = 0, the pair is feed-forward (gravity, applied loads) and
 // the check of prepare_carried has nothing to decide, as on the default tier.
 bool MultibodyProvider::carried_parent_fixed(const CarriedJoint& joint) const {
-    Eigen::Index body = at(model_.members, joint.member).parent;
+    return fixed_to_world(at(model_.members, joint.member).parent);
+}
+
+bool MultibodyProvider::fixed_to_world(Eigen::Index body) const {
     while (body >= 0) {
         if (at(model_.bodies, body).joint.type != JointType::Fixed) {
             return false;

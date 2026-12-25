@@ -91,6 +91,8 @@ struct MultibodyModel {
 struct MultibodyConfig {
     static constexpr int default_iteration_cap = 50;                // ENG-025
     static constexpr double default_velocity_tolerance = 1e-9;     // m/s or rad/s, constraint velocity residual
+    static constexpr int default_rope_return_cap = 4096;           // rope.hpp, A set that comes back, 3
+    static constexpr double default_rope_energy_limit = 0.1;       // ENG-047 (chosen): rope.hpp, Energy from nothing
     static constexpr int default_projection_iterations = 3;         // Gauss-Newton position projection
     static constexpr double default_drift_threshold_m = 1e-6;      // ENG-024
     static constexpr double default_drift_threshold_rad = 1e-6;    // ENG-024
@@ -98,6 +100,10 @@ struct MultibodyConfig {
     static constexpr double default_friction_slip_threshold = 1e-4;  // rad/s; Coulomb friction regularisation
 
     int iteration_cap = default_iteration_cap;                       // >= 1
+    int rope_return_cap = default_rope_return_cap;  // >= 1, solves of a settle after its taut set first came back
+    // > 0, infinity never ends a run: how much of the energy of a rope's own motion and stretch a step may make from
+    // nothing in a run whose taut set has come back, as a share.
+    double rope_energy_limit = default_rope_energy_limit;
     double velocity_tolerance = default_velocity_tolerance;          // finite, > 0
     int projection_iterations = default_projection_iterations;       // >= 0
     double drift_threshold_m = default_drift_threshold_m;            // finite, > 0
@@ -122,9 +128,9 @@ struct MultibodyConfig {
     // it from the model document's carried_evaluation_start (PHY-035).
     double carried_evaluation_start = 0.0;
     // The rope snap's evaluation start, s (ENG-047, INT-031, ruling 75; rope.hpp, Snap): a step starting before it
-    // does not release a load whose tension exceeds the breaking tension (a release from slack or straight can double
-    // the static tension, which is not a load case); it publishes the exceedance as RopeOutput::held_tension. From the
-    // first step starting at or after it the snap is unchanged. The adapter sets it from the model document's
+    // does not release a load whose applied force exceeds the breaking tension (a release from slack or straight can
+    // double the static tension, which is not a load case); it publishes the exceedance as RopeOutput::held_tension.
+    // From the first step starting at or after it the snap is unchanged. The adapter sets it from the model document's
     // rope_snap_evaluation_start; 0 (default) is the behaviour before the key.
     double rope_snap_evaluation_start = 0.0;
 };

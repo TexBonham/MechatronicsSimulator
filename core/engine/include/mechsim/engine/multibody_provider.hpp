@@ -71,7 +71,8 @@ enum class ModelChange : std::uint8_t {
     ConstraintDisabled,  // target constraint
     LoadReleased,        // source Constraint: target constraint; Rope: target rope (its to_body end);
                          // Payload: target payload body, index the carrier it left
-    RopeSnapped,         // target rope, index segment, value tension (N), limit breaking tension (N)
+    RopeSnapped,         // target rope, index segment, value the force the step applied along it (N), limit
+                         // breaking tension (N) (rope.hpp, Snap)
     PayloadAttached,     // target payload body, index carrier (-1 the world) (ENG-035)
     PayloadMass          // target payload body, value mass (kg) (ENG-035)
 };
@@ -86,7 +87,7 @@ struct ModelChangeEvent {
     double value = 0.0;
     double limit = 0.0;
     double time = 0.0;  // s: a requested change takes effect at this time (the next step's start); a snap at the
-                        // end of the step whose tension exceeded the limit
+                        // end of the step whose applied force exceeded the limit
     LoadSource source = LoadSource::Constraint;  // LoadReleased only
 };
 
@@ -108,6 +109,9 @@ struct MultibodyOutputs {
     // 1 when the start set held (always without ropes, a transmission's efficiency re-solve and a joint drive's
     // opened or closed flank, joint_backlash.hpp, aside).
     int rope_passes = 0;
+    // How often a set of taut segments came back in the step (rope.hpp, A set that comes back): 0 in a step solved in
+    // full; from 1 some segments are judged by their pull, from 2 they pull without their transverse term.
+    int rope_returns = 0;
 };
 
 struct ConstraintError {
@@ -391,15 +395,53 @@ private:
     [[nodiscard]] std::vector<RopePoint> rope_points(const Kinematics& kin, Eigen::Index rope, bool jacobian) const;
     [[nodiscard]] std::vector<RopeSegment> rope_segments(const std::vector<RopePoint>& points,
                                                          Eigen::Index rope) const;
+    // F of every segment of a rope on its upper end (rope.hpp, Force in the step), zero outside the set: with `ends`,
+    // the rope's points at the start configuration and the solved rates, as the step of h applied it; without, the
+    // start's.
+    [[nodiscard]] std::vector<Eigen::Vector3d> rope_forces(Eigen::Index rope, const std::vector<RopePoint>& points,
+                                                           const std::vector<RopeSegment>& segments,
+                                                           const std::vector<RopePoint>& ends, double h) const;
+    // F . n per rope and segment, what a snap is judged by (rope.hpp, Snap); empty for a rope that never breaks.
+    [[nodiscard]] std::vector<std::vector<double>> rope_pulls(const Kinematics& kin, const SolvedStep* solved) const;
     void add_rope_wrenches(const Kinematics& kin, const SolvedStep* solved,
                            std::vector<spatial::Vector6d>& wrenches) const;
     void add_rope_terms(const Kinematics& kin, DynamicsTerms& terms) const;
     void validate_drag_model() const;
     [[nodiscard]] std::vector<std::string> drag_owners() const;
     void add_drag_terms(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
-    // Per rope, per segment (from end first): 1 when the segment's length at (q, v) is at or above its rest length.
-    [[nodiscard]] std::vector<std::vector<std::uint8_t>> rope_length_set(const Eigen::VectorXd& q,
-                                                                         const Eigen::VectorXd& v) const;
+    // Per rope, per segment (from end first), a flag.
+    using RopeFlags = std::vector<std::vector<std::uint8_t>>;
+    // 1 when the segment's length at (q, v) is at or above its rest length.
+    [[nodiscard]] RopeFlags rope_length_set(const Eigen::VectorXd& q, const Eigen::VectorXd& v) const;
+    // The set to solve the step with after rope_set_ ended at `after`; rope_set_ itself when the two agree (rope.hpp,
+    // Taut set; once a set has come back, A set that comes back).
+    [[nodiscard]] RopeFlags rope_next_set(const State& before, const State& after, double h) const;
+    [[nodiscard]] static double stretch_band(const RopePoint& a, const RopePoint& b, double h);
+    // rope.hpp, Energy from nothing: of the step that began at time, the share made of energy (E, J) and the most a
+    // segment that pulled turned, rad.
+    struct RopeWork {
+        double share = 0.0;
+        double energy = 0.0;
+        double turn = 0.0;
+        double time = 0.0;
+    };
+    // A body a rope ends on and the force the rope pulled it with in the step, N.
+    struct RopeEnd {
+        Eigen::Index rope = -1;
+        Eigen::Index body = -1;
+        double pull = 0.0;
+    };
+    void weigh_ropes(const State& before, const State& after, double h);
+    [[nodiscard]] double solve_loss(const Kinematics& start, const Kinematics& solved, Eigen::Index body) const;
+    [[nodiscard]] std::string unresolved_rope(Eigen::Index rope, const RopeWork& work, double h) const;
+    // A set came back: the segments that differ between the sets from first to last (those of the cycle) are judged by
+    // their pull from here. Whether that changed the step's terms.
+    bool rope_set_returned(std::vector<RopeFlags>::const_iterator first, std::vector<RopeFlags>::const_iterator last);
+    [[nodiscard]] std::string judged_segments() const;
+    // What a segment of the set pulls with in the step.
+    [[nodiscard]] RopeStepForce rope_segment_pull(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
+    // The velocity the step solved: v of its end, a Free root's before its carry.
+    [[nodiscard]] Eigen::VectorXd solved_velocity(const State& after) const;
     // Whether segment s of rope r is taut in the step: the step's set while step() settles it, else seg's length.
     [[nodiscard]] bool rope_segment_in_set(Eigen::Index rope, Eigen::Index segment, const RopeSegment& seg) const;
     void setup_members_and_ropes();
@@ -524,11 +566,17 @@ private:
     std::vector<double> rope_rest_;                 // per rope, current rest length, m
     std::vector<std::uint8_t> rope_attached_;       // per rope, to_body attachment held
     std::vector<double> rope_held_tension_;         // per rope, RopeOutput::held_tension
+    std::vector<std::vector<double>> rope_pulls_;   // rope_pulls of the step recorded last
     // The taut set of the step in progress (rope.hpp, Taut set), read by the rope terms only while rope_set_active_.
     // Mutable for the second-order tier only: its evaluations swap in their smooth set and restore it (brief
     // M4-E12b2, Part B); the default tier's code never writes it from a const member.
-    mutable std::vector<std::vector<std::uint8_t>> rope_set_;
+    mutable RopeFlags rope_set_;
     bool rope_set_active_ = false;
+    RopeFlags rope_judged_;  // while a step's set has come back: the segments judged by their pull; else empty
+    int rope_returns_ = 0;   // how often a set has come back in this step
+    std::vector<RopeWork> rope_work_;   // per rope, of the step in progress; empty on the second-order tier
+    std::vector<RopeWork> rope_worst_;  // per rope, the step of the largest share since load
+    bool rope_run_returned_ = false;    // a set has come back in some step since load
     std::vector<ModelChangeEvent> pending_events_;  // listed in the next step's outputs
     struct CarriedJoint {
         Eigen::Index member = 0;
@@ -623,6 +671,8 @@ private:
     [[nodiscard]] Eigen::VectorXd tier_pair_force(const Kinematics& kin, const CarriedPair& pair, double force,
                                                   double moment) const;
     [[nodiscard]] bool carried_parent_fixed(const CarriedJoint& joint) const;
+    // The world, or a body that only Fixed joints hold to it.
+    [[nodiscard]] bool fixed_to_world(Eigen::Index body) const;
     mutable std::vector<std::vector<std::uint8_t>> tier_rope_smooth_;
     [[nodiscard]] std::int64_t tier_key(const TierPoint& point, const std::vector<std::int64_t>& taken) const;
     mutable bool tier_smooth_ = false;

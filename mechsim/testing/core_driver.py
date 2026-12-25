@@ -60,9 +60,10 @@ from mechsim.physics.native.translate import (
     contact_activation_lines,
     driven_mode_lines,
     efficiency_damping_lines,
+    held_tensions,
     member_node_names,
+    rope_lines,
     static_start_lines,
-    steps_before,
     tier_lines,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
@@ -89,7 +90,6 @@ from mechsim.record.layout import (
     JOINT_POSITIONS,
     MEMBER_SERIES,
     NAMED_GROUPS,
-    ROPE_MAX_TENSION,
     ROPE_SERIES,
     Columns,
 )
@@ -459,24 +459,6 @@ def _taken(block: RowBlock, decoded: Sequence[RowEvent]) -> int:
     return _taken_count(block.columns["time/tick"], decoded)
 
 
-def _hold_rope_peaks(held: list[float], block: RowBlock, held_steps: int) -> None:
-    """The largest rope tension of the rows stamped within the first `held_steps` steps (rows end their step,
-    KER-009), as the per-row `max(held, tension)` gives it: a value replaces the peak only when larger, NaN never."""
-    ticks = block.columns["time/tick"]
-    maxima = block.columns[ROPE_MAX_TENSION]
-    rows = np.flatnonzero(ticks - 1 < held_steps)
-    if rows.size == 0:
-        return
-    for index in range(min(len(held), maxima.shape[1])):
-        values = maxima[rows, index]
-        values = values[~np.isnan(values)]
-        if values.size == 0:
-            continue
-        peak = float(values.max())
-        if peak > held[index]:
-            held[index] = peak
-
-
 # ===== Driver ===========================================================
 
 
@@ -766,6 +748,7 @@ class CoreDriver:
         carried_record = adapter.carried_record()
         static_record = adapter.static_start_record()
         tier_record = adapter.tier_record()
+        rope_record = adapter.rope_record()
         if not scheme.tier:
             contact_record = adapter.contact_activation_record()
             self.approximations = (*self.approximations, *contact_activation_lines(model, contact_record.values()))
@@ -811,6 +794,8 @@ class CoreDriver:
             self.approximations = (*self.approximations, *driven_mode_lines(model, decays, scheme))
         if tier_record is not None:
             self.approximations = (*self.approximations, *tier_lines(tier_record.values()))
+        if rope_record is not None:
+            self.approximations = (*self.approximations, *rope_lines(model, rope_record.values()))
         if efficiency_record is not None:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
@@ -831,15 +816,14 @@ class CoreDriver:
         if self._runner is not None:
             decoded = [RowEvent(tick, "controller", kind, detail) for tick, kind, detail in self._runner.events]
             decoded.sort(key=lambda event: event.time)
-        held = [0.0] * len(model.ropes)
-        held_steps = steps_before(self._evaluate_from(), config.physics_rate, config.physics_substeps)
         digests = CouplingDigests()
         for raw in sink.drain_blocks():
             block = row_block(raw, decoded, not_valid, config.base_rate, digests)
             decoded = decoded[_taken(block, decoded) :]
-            _hold_rope_peaks(held, block, held_steps)
             recorder.write_block(block)
-        self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
+        if rope_record is not None:
+            held = held_tensions(rope_record.values())
+            self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, self._registry(self._build))
             lines = run_damping_lines(self._build.physics, model, self._payload, stated)
@@ -1348,15 +1332,16 @@ def _notes_entry(notes: tuple[str, ...]) -> dict[str, str]:
 
 
 def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) -> tuple[str, ...]:
-    """One line per rope whose largest recorded tension over the steps begun before the evaluation start exceeded its
-    breaking tension (INT-031, PHY-036, ruling 75): the engine held that snap back, so the rope did not snap then."""
+    """One line per rope that a step begun before the evaluation start pulled with more than its breaking tension
+    (INT-031, PHY-036, ruling 75): the engine held that snap back, so the rope did not snap then. `held` is the engine's
+    held tension per rope, the largest such force (`held_tensions`)."""
     lines: list[str] = []
     for rope, tension in zip(model.ropes, held, strict=True):
         if rope.breaking_tension is None or not tension > float(rope.breaking_tension):
             continue
         lines.append(
-            f"rope '{rope.name}': before the evaluation start {start:.6g} s its tension reached {tension:.6g} N, above "
-            f"its breaking tension {float(rope.breaking_tension):.6g} N; the engine holds a snap back before the "
+            f"rope '{rope.name}': before the evaluation start {start:.6g} s a step pulled it with {tension:.6g} N, "
+            f"above its breaking tension {float(rope.breaking_tension):.6g} N; the engine holds a snap back before the "
             "start, so the rope did not snap then (INT-031, PHY-036, ruling 75)"
         )
     return tuple(lines)
