@@ -229,21 +229,22 @@ double lag_spectral_radius(const Eigen::MatrixXd& lag, const Eigen::VectorXd& om
     if (n == 0) {
         return 0.0;
     }
-    const Eigen::MatrixXd stiffness = omega_squared.asDiagonal();
-    const Eigen::MatrixXd system = Eigen::MatrixXd::Identity(n, n) + (h * damping) + ((h * h) * stiffness);
-    const Eigen::PartialPivLU<Eigen::MatrixXd> lu(system);
-    // a_n = A^-1 (B a_{n-1} - K u_n - (D + h K) v_n) on the state (u_n, v_n, a_{n-1}).
+    // The state in one unit, (u_n, h v_n, h^2 a_{n-1}): member_loads.hpp says what (u, v, a) costs.
+    const Eigen::MatrixXd stiffness = (h * h) * Eigen::MatrixXd(omega_squared.asDiagonal());
+    const Eigen::MatrixXd damped = h * damping;
+    const Eigen::PartialPivLU<Eigen::MatrixXd> lu(Eigen::MatrixXd::Identity(n, n) + damped + stiffness);
+    // h^2 a_n = A^-1 (B h^2 a_{n-1} - h^2 K u_n - (h D + h^2 K) h v_n).
     Eigen::MatrixXd from(n, 3 * n);
     from.leftCols(n) = -stiffness;
-    from.middleCols(n, n) = -(damping + (h * stiffness));
+    from.middleCols(n, n) = -(damped + stiffness);
     from.rightCols(n) = lag;
     const Eigen::MatrixXd acceleration = lu.solve(from);
     Eigen::MatrixXd step = Eigen::MatrixXd::Zero(3 * n, 3 * n);
     step.topLeftCorner(n, n).setIdentity();
-    step.block(0, n, n, n) = h * Eigen::MatrixXd::Identity(n, n);
-    step.topRows(n) += (h * h) * acceleration;
+    step.block(0, n, n, n).setIdentity();
     step.block(n, n, n, n).setIdentity();
-    step.middleRows(n, n) += h * acceleration;
+    step.topRows(n) += acceleration;
+    step.middleRows(n, n) += acceleration;
     step.bottomRows(n) = acceleration;
     const Eigen::EigenSolver<Eigen::MatrixXd> solver(step, false);
     return solver.eigenvalues().cwiseAbs().maxCoeff();

@@ -115,6 +115,14 @@ namespace mechsim::engine {
 // own basin. The rope taut set, contact set and lock rows are read afresh from each iterate's q. No time enters: t
 // stays the start time.
 //
+// Ropes (brief M9-P1). A segment that hangs less than d past its rest length is slack at one end of the difference and
+// taut at the other: column i of D is then no tangent, D_ij - D_ji is of the order of the segment's stiffness (1e4 to
+// 4e5 N/m on eight segments of 4.5e6 N/m that stretch by 3.2e-6 m under the load), nu with it, (a) sets the machine's
+// real stiffnesses below that to zero and the solve wanders. A solve that ends without a static state is therefore made
+// once more with the taut set of each iterate held through its own differences (the set that a step's solve holds,
+// rope.hpp): D is then the tangent of the segments taut at that iterate, and the set is read afresh at the next. Only
+// then, so a start that the first solve finds is the same to the bit; a second failure is the error reported.
+//
 // Stopping. The residual is measured per coordinate kind: |b_i| over the scale of its kind, the
 // largest applied generalized force max(|f_i(q0, 0)|, |c_i(q0, 0)|) at the start pose among the translational
 // coordinates (N) for a translational one, among the rotational ones (N m) for a rotational one (Planar: x, y
@@ -155,7 +163,9 @@ namespace mechsim::engine {
 // outcome is within the floor's effect, inside the tolerance. Measured exits: the ENG-054 row. A residual still above
 // the tolerance at the exit is a SolverNonConvergenceError, the state unchanged (invariant 7): "unsupported", naming
 // the coordinate, what acts on it and its tangent stiffness, when the worst coordinate lies on a loaded neutral
-// direction (the coordinate named is the one with the largest share of that direction) or its T(i, i) is at most the
+// direction l (the coordinate named is the one with the largest share of it, the stiffness printed l^T D l) that is one as
+// measured too, l^T D l at most the residual per metre or radian (brief M9-P1: a stiffer one would balance what is left
+// within 1 m or 1 rad, so a nu that is no noise called it neutral), or its T(i, i) is at most the
 // tolerance times the scale per metre or radian (no stiffness holds it: a free body under gravity keeps lowering its
 // energy at a constant residual and reaches the cap, an error in a bounded number of solves, not a fall and not a
 // hang), else "did not converge" with the largest residual, its coordinate and its scale. At the converged point a

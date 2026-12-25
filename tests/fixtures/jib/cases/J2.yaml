@@ -1,0 +1,61 @@
+id: J2
+title: The power fails half way up; the arm may drop 3 degrees
+design: {name: jib, version: 0.1.0}
+controller_mode: native
+seed: 1
+physics: {static_start: true, substeps: 10}
+integrity: {evaluate_from: 2 ms}
+initial_state:
+  joints:
+    - {joint: shoulder, position: -10 deg, velocity: 0 rad/s}
+    - {joint: hook_pivot, position: 10 deg, velocity: 0 rad/s}
+  controller: {state: releasing}
+  payload: {attached: true, body: hook, mass: 1.5 kg}
+# The hook is not asked for here: the brake's catch pulls 3.1 kg on it, which the report flags (INT-039) and the task
+# does not limit in this case.
+# At 4 s the arm is at 14 degrees, half way from the switch to 45. Mains off: both supplies go.
+faults:
+  - {kind: power_loss, rail: motor_power, start: 4 s, end: 7 s}
+  - {kind: power_loss, rail: logic, start: 4 s, end: 7 s}
+end: {at: 7 s, max_duration: 7 s}
+criteria:
+  - name: it_was_raising
+    check: event
+    event: state:raising
+    expect: present
+    window: {start: 0 s, end: 4 s}
+  - name: half_way_up
+    check: value
+    quantity: joint:shoulder.position
+    statistic: maximum
+    comparison: within
+    target: 14 deg
+    limit: 2 deg
+    window: {start: 3.99 s, end: 4 s}
+  - name: the_power_is_off
+    check: value
+    quantity: rail:motor_power
+    statistic: maximum
+    comparison: at_most
+    limit: "0"
+    window: {start: 4.001 s, end: 7 s}
+  # Half of highest less lowest, from the last moment with power on: at most 1.5 is a drop of 3 at most.
+  - name: drops_3_degrees_at_most
+    check: value
+    quantity: joint:shoulder.position
+    statistic: amplitude
+    comparison: at_most
+    limit: 1.5 deg
+    window: {start: 4 s, end: 7 s}
+  - name: clear_of_the_lower_end
+    check: value
+    quantity: joint:shoulder.position
+    statistic: minimum
+    comparison: at_least
+    limit: -19.5 deg
+  - name: tube_three_times_strong
+    check: value
+    quantity: safety_factor:tube
+    statistic: minimum
+    comparison: at_least
+    limit: "3"

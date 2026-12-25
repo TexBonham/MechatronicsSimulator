@@ -244,6 +244,10 @@ public:
     // Generalized force at q of the carried joints' rerouted pairs with the loads the next step applies (ENG-052);
     // before the first step, the first step's static loads at (q, 0).
     [[nodiscard]] Eigen::VectorXd carried_generalized_forces(const Eigen::VectorXd& q) const;
+    // Whether a run's first step from `before`, of length h and with the joint drives as they stand, passes the check
+    // of the carried loads (ENG-052) that ends it with CarriedLagError otherwise: that same check on a copy, so this
+    // provider is as it was. Shorter steps are refused sooner, but not strictly: ask each length that is to be taken.
+    [[nodiscard]] bool carried_start_taken(const State& before, double h) const;
     // The carried masses' block of the generalized mass matrix at q, the sum of m_c G^T G (ENG-052, member_loads.hpp
     // Carried mass): (1/2) v^T B v is the kinetic energy of the carried masses' deflection motion. Zero without
     // carried joints.
@@ -388,7 +392,12 @@ private:
     [[nodiscard]] StaticTrial static_trial(double t, const Eigen::VectorXd& q, double step, const Eigen::MatrixXd& raw,
                                            const StaticSetup& setup);
     [[nodiscard]] Eigen::VectorXd static_residual(double t, const Eigen::VectorXd& q) const;
-    [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q);
+    [[nodiscard]] Eigen::MatrixXd static_tangent(double t, const Eigen::VectorXd& q, bool hold_ropes);
+    StaticStartResult solve_static_start(State& state, bool hold_ropes);
+    // What the start's errors call a coordinate: `coordinate_label`, a rope's node by the rope's name.
+    [[nodiscard]] std::string start_label(Eigen::Index dof) const;
+    // Each rope that ends on the coordinate's body and is slack at q, for the start's error; empty for none.
+    [[nodiscard]] std::string slack_ropes_at(const Eigen::VectorXd& q, Eigen::Index dof) const;
     [[nodiscard]] std::vector<spatial::Vector6d> static_carried_loads_at(const Eigen::VectorXd& q) const;
     [[nodiscard]] RopePoint rope_point(const Kinematics& kin, Eigen::Index body, const Eigen::Vector3d& local,
                                        bool jacobian) const;
@@ -461,6 +470,7 @@ private:
     void add_carried_momentum_force(const Kinematics& kin, const Eigen::VectorXd& v, DynamicsTerms& terms) const;
     void prepare_carried(const State& before, double h);
     void check_carried_stability(const State& before, double h);
+    [[nodiscard]] std::string carried_subject(Eigen::Index member, Eigen::Index body) const;
     void compute_member_compliance(const Kinematics& kin, const Eigen::MatrixXd& modes,
                                    const Eigen::VectorXd& omega_squared, const Eigen::MatrixXd& modal_damping,
                                    double h);

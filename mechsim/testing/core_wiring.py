@@ -75,6 +75,7 @@ from mechsim.builder.result import InstanceWiring, WiringTable
 from mechsim.builder.run_rules import (
     FRAME_BITS,
     FRAME_PULSES,
+    SIGNIFICANT_DIGITS,
     brake_fault,
     carried_selections,
     carried_words,
@@ -1805,31 +1806,47 @@ def undamped_motors(build: CoreBuild | None) -> frozenset[str]:
     )
 
 
-def stepper_renewal_lines(
-    build: CoreBuild, model: PhysicsModel, step: float, substeps: int
-) -> tuple[Approximation, ...]:
-    """One line per stepper that turns an undamped transmission in a run of several engine steps per physics step
-    (`step`, s): its drive, the detent's tangent at the angle predicted for the step's end (SIG-033), is renewed once
-    per physics step however many engine steps follow it (PHY-034), and with little of the engine's own loss left that
-    can feed the ringing of its load until it loses steps. Seen on the turntable of ACC-055, 10 us an engine step both:
-    1 ms with 100 substeps loses 8 full steps, 0.1 ms with 10 none, and none at 280 with a damping ratio of 0.02."""
-    if substeps <= 1:
+# The longest physics step (s) in which a stepper's lost steps and `torque_margin` are judged without a line, from 108
+# random screw drives (SIG-033).
+MOTOR_STEP = 2e-4
+
+
+def motor_step(step: Fraction) -> str:
+    """The longest physics step up to `MOTOR_STEP`, in ms, that is a whole part of `step` (s) and can be written out: a
+    run takes only whole parts of the firmware's tick (`rate_refusal`), and `step` is one. A step of a case has at most
+    `SIGNIFICANT_DIGITS` digits, so a tenth, a hundredth and so on of it always can."""
+    parts = math.ceil(step / Fraction(repr(MOTOR_STEP)))
+    while True:
+        part = 1000 * step / parts
+        text = f"{float(part):.{SIGNIFICANT_DIGITS}g}"
+        if Fraction(text) == part:
+            return text
+        parts += 1
+
+
+def stepper_step_lines(build: CoreBuild, step: Fraction, static_start: bool = False) -> tuple[Approximation, ...]:
+    """One line per stepper in a run whose physics step (s) is longer than `MOTOR_STEP`: its drive, the detent's tangent
+    at the angle predicted for the step's end, is renewed once per physics step however many engine steps follow it
+    (SIG-033, PHY-034). `static_start` whether the run starts at rest, which a finer step can refuse (ENG-054)."""
+    if step <= Fraction(repr(MOTOR_STEP)):
         return ()
+    end = "."
+    if static_start:
+        end = "; if `static_start` fails, do as the error says."
+    text = (
+        "lost steps and `torque_margin` can be wrong at this time step. Judge both with "
+        f"`rates: {{physics_step: {motor_step(step)} ms}}`, not more `substeps`{end}"
+    )
     lines: list[Approximation] = []
-    undamped = {item.shaft_joint: item for item in model.transmissions if not float(item.damping) > 0.0}
     for instance in build.wiring.instances:
-        if core_type(instance) != STEPPER or _shaft_joint(instance) not in undamped:
+        if core_type(instance) != STEPPER:
             continue
-        transmission = undamped[_shaft_joint(instance)].name
         detail = (
-            f"motor '{instance.name}': the detent tangent (K, rest) is renewed once per physics step of {step:.6g} s, "
-            f"for {substeps} engine steps (SIG-033, PHY-034), and transmission '{transmission}' has no damping: with "
-            "more engine steps than its driven mode needs the held tangent can feed that mode, and missed steps and "
-            "torque peaks are then the drive's, not the machine's"
-        )
-        text = (
-            f"the pull is renewed only once every {1e3 * step:.6g} ms. More `substeps` than a line advised can shake a "
-            "motor on a gear or belt without `damping_ratio` until steps are lost that a real one keeps."
+            f"motor '{instance.name}': the detent tangent (K, rest) at the angle predicted for the step's end is "
+            f"renewed once per physics step of {float(step):.6g} s (SIG-033, PHY-034): what the rotor does within the "
+            "step is not in the torque margin nor in the loss of synchronism, and with more engine steps per physics "
+            "step the held tangent can feed the rotor's swing until steps are lost that the machine keeps; judged at "
+            f"{MOTOR_STEP:g} s or less"
         )
         lines.append(Approximation(detail, Plain(text, "Motor", ((instance.name, ""),))))
     return tuple(lines)

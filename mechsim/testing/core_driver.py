@@ -34,7 +34,7 @@ from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
 from mechsim.builder.preflight import design_problems
 from mechsim.builder.result import BuildResult as CoreBuild
-from mechsim.builder.run_damping import run_damping_lines, stated_ratios
+from mechsim.builder.run_damping import member_mass_lines, run_damping_lines, stated_ratios
 from mechsim.design.schema import DESIGN_FILE, Design, DesignError, blob_hash, design_materials, design_registry
 from mechsim.integrity.config import IntegrityConfig
 from mechsim.integrity.plugin import IntegrityError
@@ -62,10 +62,13 @@ from mechsim.physics.native.translate import (
     efficiency_damping_lines,
     held_tensions,
     member_node_names,
+    motor_step_first,
     rope_lines,
     static_start_lines,
     tier_lines,
     transmission_kind,
+    within_reach,
+    without_ringing_advice,
 )
 from mechsim.physics.native.translate import StartStateError as NativeStartStateError
 from mechsim.physics.native.translate import UnmappableElementError as NativeUnmappableElementError
@@ -119,7 +122,7 @@ from mechsim.record.tick import (
 )
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
-from mechsim.run_lines import PLAIN_KEY, Approximation, Plain, number_text, plain_json
+from mechsim.run_lines import NOTES_PLAIN_KEY, PLAIN_KEY, Approximation, Plain, number_text, plain_json
 from mechsim.testing import core_wiring
 from mechsim.testing.core_wiring import (
     WIRED_FAULTS,
@@ -133,7 +136,7 @@ from mechsim.testing.core_wiring import (
     operator_message,
     power_on_state,
     signal_layer,
-    stepper_renewal_lines,
+    stepper_step_lines,
     tier_approximations,
     undamped_motors,
     work_directory,
@@ -708,15 +711,16 @@ class CoreDriver:
         scheme = Scheme(config.physics_integrator, config.physics_rho_inf)
         # The native adapter is the only one, so that line says no more than the next, which names its step.
         first = Approximation(f"physics adapter: {NATIVE_ADAPTER}", prepared_native.report[0].plain)
-        self.approximations = (first, *prepared_native.report)
+        motors: tuple[Approximation, ...] = ()
+        if self._build is not None:
+            motors = stepper_step_lines(self._build, 1 / config.physics_rate, config.physics_static_start)
+        self.approximations = (first, *motors, *prepared_native.report)
         if self._build is not None:
             self.approximations = (
                 *self.approximations,
                 *own_lines(unused_value_lines(self._build.design, self._registry(self._build))),
                 *own_lines(component_mass_lines(self._build.design, self._registry(self._build))),
             )
-            renewed = stepper_renewal_lines(self._build, model, step, config.physics_substeps)
-            self.approximations = (*self.approximations, *renewed)
         prepared = core.PreparedModel(prepared_native.model_json, "", prepared_native.version)
         document = json.loads(prepared_native.model_json)
         if gains:
@@ -815,12 +819,15 @@ class CoreDriver:
             flagged_damping = [
                 (int(index), float(ratio), float(time)) for index, ratio, time in efficiency_record.values()
             ]
-            self.approximations = (*self.approximations, *efficiency_damping_lines(model, flagged_damping))
+            self.approximations = (
+                *self.approximations,
+                *efficiency_damping_lines(model, flagged_damping, config.physics_substeps),
+            )
         validity: tuple[CarriedValidity, ...] = ()
         if carried_record is not None:
             carried_values = carried_record.values()
             self.approximations = (
-                *self.approximations,
+                *without_ringing_advice(self.approximations, model, carried_values),
                 *carried_member_lines(model, carried_values),
                 *carried_validity_lines(model, carried_values),
             )
@@ -841,9 +848,15 @@ class CoreDriver:
             self.approximations = (*self.approximations, *held_rope_lines(model, held, self._evaluate_from()))
         if self._build is not None and self._build.physics is not None:
             stated = stated_ratios(self._build, self._registry(self._build))
-            lines = run_damping_lines(self._build.physics, model, self._payload, stated)
+            built = self._build.physics
+            lines = (*member_mass_lines(built), *run_damping_lines(built, model, self._payload, stated))
             kinds = {str(item.name): transmission_kind(item) for item in model.transmissions}
             self.approximations = (*self.approximations, *own_lines(lines, kinds))
+        if len(motors) > 0:
+            self.approximations = (*motor_step_first(self.approximations),)
+        if carried_record is not None:
+            takes = carried_record.takes_substeps
+            self.approximations = (*within_reach(self.approximations, config.physics_substeps, takes),)
         self.subscriber_errors = tuple(str(error) for error in sink.subscriber_errors())
         self._view = RecordingView(
             recorder.recording(),
@@ -860,7 +873,7 @@ class CoreDriver:
             reason = "end_time"
         notes: tuple[str, ...] = fitting_lines
         if static_record is not None:
-            notes = (*notes, *static_start_lines(static_record.values()))
+            notes = (*notes, *static_start_lines(static_record.values(), model))
         if len(self.slow_path) > 0:
             period = int(config.base_rate / config.physics_rate)
             notes = (*notes, slow_path_line(self.slow_path, -(-int(report.ticks) // period)))
@@ -1342,10 +1355,14 @@ class RecordArchiver:
 
 
 def _notes_entry(notes: tuple[str, ...]) -> dict[str, str]:
-    """Archive key of the run's report notes, written only when there are any so other archives keep their bytes."""
+    """Archive key of the run's report notes, written only when there are any so other archives keep their bytes, and
+    that of their plain texts, written only when one has such a text (SCO-013, REC-012)."""
     if len(notes) == 0:
         return {}
-    return {"notes": json.dumps(list(notes))}
+    entries = {"notes": json.dumps(list(notes))}
+    if any(isinstance(note, Approximation) for note in notes):
+        entries[NOTES_PLAIN_KEY] = plain_json(notes)
+    return entries
 
 
 def held_rope_lines(model: PhysicsModel, held: Sequence[float], start: float) -> tuple[Approximation, ...]:

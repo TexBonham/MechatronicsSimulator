@@ -24,7 +24,7 @@ from mechsim.physics.native.prepare import prepare_model
 from mechsim.physics.neutral import PhysicsModel
 from mechsim.record.layout import Recording
 from mechsim.record.stream import Recorder
-from mechsim.run_lines import report_lines
+from mechsim.run_lines import Approximation, report_lines
 from mechsim.testing.core_driver import model_columns, tick_record
 from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_builder_support import MATERIAL
@@ -180,6 +180,11 @@ def test_the_translation_writes_the_carried_body_index_and_the_approximation_lin
     document = json.loads(out.text)
     names = [body["name"] for body in document["bodies"]]
     assert document["members"][0]["carried"] == [names.index("carriage")]
+    # The names of an error (brief M9-P1): the design's body and the joint, not the engine's numbers.
+    carriage = model.bodies[names.index("carriage")].joint
+    assert carriage is not None
+    assert document["members"][0]["carried_joints"] == [carriage.name]
+    assert document["members"][0]["name"] == "bar"
     assert any("carries 'carriage' by load-path coupling" in line for line in out.report)
     (coupling,) = [line for line in out.report if "load-path coupling" in line]
     assert (
@@ -401,13 +406,19 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
     )
     assert len(flagged) == 2
     assert_plain(lines[0])
-    assert "this run shows no sign of that" in lines[0].plain.printed()
-    # Where the result is not valid no line says it is, and both lines are one printed line (SCO-013).
+    assert (
+        lines[0].plain.printed().startswith(f"Flexible body 'bar' ({ratio:.3g}): the body bent at most the number in ")
+    )
+    # Where the result is not valid no line says it is, and a second one says what to do (SCO-013).
     for line in flagged:
         assert_plain(line)
-    (printed,) = report_lines(flagged)
-    assert printed.text.startswith("Flexible body 'bar': from 2.125 s on ")
-    assert "not valid" in printed.text
+    printed, by_hand = [line.text for line in report_lines(flagged)]
+    assert printed.startswith("Flexible body 'bar': from 2.125 s on ")
+    assert "13.5 times as far as a steady pull" in printed
+    assert "not valid after that, and nothing judges them." in printed
+    # A bar on two supports: no joint's moment is its own (the arm of ACC-056 is a cantilever on the one that turns it).
+    assert "what the body bears after that, this run cannot say. Make the blow softer" in by_hand
+    assert "divide" not in by_hand
     assert "static deflection over its travel) 13.5 against" in flagged[0]
     assert "the foot at 0.25 m, the largest nodal relative deflection 0.00135 m" in flagged[0]
     assert "the window peak 2e-05 m and the floor 0.0001 m" in flagged[0]
@@ -417,6 +428,93 @@ def test_a_run_reports_each_carrying_member_s_work_ratio_and_validity() -> None:
     )
     assert "ruling 69" in flagged[1]
     assert translate.carried_validity_lines(_physics(_design([])), [(0.0,) * 14]) == ()
+
+
+@pytest.mark.req("PHY-035", "SCO-013")
+def test_what_the_line_makes_of_how_far_the_body_rang() -> None:
+    """Brief M9-P3: nothing judged is no all-clear, up to `SHAKEN` the body hardly rang alone, from there to the limit
+    it is right to the ratio at best."""
+    model = _physics(_design(["slide"]))
+    said: dict[float, str] = {}
+    for ratio in (0.0, 1e-3, 1.2, 1.2001, 2.04):
+        value = (1e-3, 0.0, 0.0, 0.0, 0.1, 50.0, 1e-3, ratio, False, 0.0, 0.25, 1e-4, 2e-5, 1.35e-3)
+        (line,) = translate.carried_validity_lines(model, [value])
+        assert_plain(line)
+        said[ratio] = line.plain.printed()
+    assert translate.SHAKEN == 1.2
+    assert said[0.0].startswith("Flexible body 'bar': this run judged no bending under a load, ")
+    assert "Nothing to do" not in said[0.0]
+    for ratio, shown in ((1e-3, "0.001"), (1.2, "1.2")):
+        assert said[ratio].startswith(f"Flexible body 'bar' ({shown}): the body bent at most ")
+        assert said[ratio].endswith("up to 1.2 the body hardly rang alone. Nothing to do.")
+    for ratio, shown in ((1.2001, "1.2"), (2.04, "2.04")):
+        assert said[ratio].startswith(f"Flexible body 'bar' ({shown}): the body rang and bent ")
+        assert said[ratio].endswith("right to that factor at best, too high or too low.")
+
+
+@pytest.mark.req("PHY-035", "SCO-013")
+def test_beyond_shaken_no_finer_step_is_advised_for_the_members_own_ringing() -> None:
+    """Brief M9-P4: the chain rings without its load, so a finer step takes its bending further from that of a body that
+    swings with its load. Every other line stays, and up to `SHAKEN` that one too."""
+    model = _physics(_design(["slide"]))
+    report = prepare_model(model, None, 1e-3).report
+    value = (1e-3, 0.0, 0.0, 0.0, 0.1, 50.0, 1e-3)
+    rest = (0.0, 0.25, 1e-4, 2e-5, 1.35e-3)
+    kept = translate.without_ringing_advice(report, model, [(*value, translate.SHAKEN, False, *rest)])
+    assert [line.plain for line in kept if isinstance(line, Approximation)] == [line.plain for line in report]
+    for ratio, flagged in ((1.21, False), (3.0, True)):
+        told = translate.without_ringing_advice(report, model, [(*value, ratio, flagged, *rest)])
+        assert [str(line) for line in told] == [str(line) for line in report]
+        changed = [
+            (before, after)
+            for before, after in zip(report, told, strict=True)
+            if isinstance(after, Approximation) and after.plain != before.plain
+        ]
+        ((before, after),) = changed
+        assert "Run again with `physics: {substeps: " in before.plain.printed()
+        assert after.plain.printed() == f"Flexible body 'bar': {translate.RINGS_ALONE}"
+        assert_plain(after)
+
+
+@pytest.mark.req("PHY-035", "SCO-013")
+def test_the_joints_torque_is_the_stress_only_of_a_cantilever_that_joint_turns() -> None:
+    """What a line past the limit says to do: of a tube clamped to the body that a revolute joint turns at the tube's
+    own root and about the axis it bends about, with nothing else on that body, and of no other member. A counterweight
+    behind the joint takes from the joint's moment and not from the tube's."""
+    model = _physics(_design(["slide"]))
+    (member,) = model.lumped_members
+    value = (1e-3, 0.0, 0.0, 0.0, 10.7, 50.0, 1e-3, 13.5, True, 2.125, 0.25, 1e-4, 2e-5, 1.35e-3)
+    bodies = list(model.bodies)
+    index = [body.name for body in bodies].index(member.parent)
+    joint = bodies[index].joint
+    assert joint is not None
+
+    def hung(axis: tuple[float, float, float], more: tuple[Any, ...] = ()) -> PhysicsModel:
+        turning = joint.model_copy(update={"type": "revolute", "axis": axis})
+        bodies[index] = bodies[index].model_copy(update={"joint": turning})
+        return model.model_copy(update={"bodies": (*bodies, *more)})
+
+    revolute = hung((0.0, 0.0, 1.0))
+    sideways = hung((0.0, 1.0, 0.0))
+    child = next(body for body in model.bodies if body.name in member.carries)
+    weighted = hung((0.0, 0.0, 1.0), (child.model_copy(update={"name": "counterweight"}),))
+    turned = {"root": "clamped", "end": "free", "position": (0.0, 0.0, 0.0)}
+    seen: list[str] = []
+    for base, changes in (
+        (revolute, turned),
+        (hung((0.0, 0.0, -2.0)), turned),
+        (model, turned),
+        (sideways, turned),
+        (weighted, turned),
+        (revolute, {**turned, "end": "roller"}),
+        (revolute, {**turned, "root": "pinned"}),
+        (revolute, {**turned, "position": (0.1, 0.0, 0.0)}),
+    ):
+        changed = base.model_copy(update={"lumped_members": (member.model_copy(update=changes),)})
+        _, by_hand = translate.carried_validity_lines(changed, [value])
+        assert_plain(by_hand)
+        seen.append(by_hand.plain.text)
+    assert seen == [*([translate.STRESS_BY_HAND] * 2), *([translate.STRESS_UNKNOWN] * 6)]
 
 
 @pytest.mark.req("PHY-035")

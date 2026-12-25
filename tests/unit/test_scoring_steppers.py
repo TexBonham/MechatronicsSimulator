@@ -12,11 +12,13 @@ import numpy as np
 import pytest
 
 from mechsim.library.registry import default_registry
+from mechsim.run_lines import note_text
 from mechsim.scoring.score import LOAD_TORQUE, StepperDrive, available_torque, score_run
 from mechsim.testing.core_driver import core_services
 from mechsim.testing.driver import RunReport, Series
 from mechsim.testing.runner import prepare, stepper_drives
 from mechsim.testing.schema import cross_check
+from tests.unit.run_lines_support import assert_plain
 from tests.unit.test_runner_fakes import FakeRecording, recording_from
 from tests.unit.test_scoring import ENDED, case_with, value
 
@@ -269,6 +271,11 @@ def test_the_stepper_quantities_judge_the_span_from_the_rest_before_the_evaluati
             "that rest (SCO-031, SCO-032, rulings 91, 93)",
             COARSE,
         )
+        assert_plain(score.notes[0])
+        assert note_text(score.notes[0]) == (
+            "Motor 'm': `missed_steps` and `torque_margin` are judged from 2 s on, when it stood still. Before that no "
+            "step was lost and the least margin was 0.05 N m: nothing to do."
+        )
 
 
 @pytest.mark.req("SCO-031")
@@ -442,6 +449,11 @@ def test_a_start_after_the_last_sample_takes_the_last_rest_unchanged() -> None:
         "(first beyond half a step at 1 s), least torque margin 0.05 N m at 1 s; the sizing criteria judge from "
         "that rest (SCO-031, SCO-032, rulings 91, 93)",
         COARSE,
+    )
+    assert_plain(score.notes[0])
+    assert note_text(score.notes[0]).endswith(
+        "from 3 s on, when it stood still. Before that they came to 1 and 0.05 N m: if your firmware counts steps, the "
+        "machine is off by as many."
     )
 
 

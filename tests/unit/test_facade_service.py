@@ -19,7 +19,7 @@ import pytest
 from mechsim.facade.decimate import bucket_select, decimate
 from mechsim.facade.files import confine
 from mechsim.facade.live import Batch, LiveDriver, Subscription
-from mechsim.facade.service import Facade, FacadeError, FacadeServices
+from mechsim.facade.service import DiffEntry, Facade, FacadeError, FacadeServices
 from mechsim.record.archive import write_archive
 from mechsim.record.layout import PINS, Recording
 from mechsim.record.stream import Recorder
@@ -217,6 +217,30 @@ def test_validate_refuses_a_case_of_another_design_and_says_both_names(tmp_path:
         .startswith(f"{case}: design.name: the case is for design 'swing', --design names 'pendulum' ({other})")
     )
     assert design.is_file()
+
+
+@pytest.mark.req("FAC-010")
+def test_a_run_and_a_suite_refuse_a_case_of_another_design(tmp_path: Path) -> None:
+    """The case names 'swing', the design given is the pendulum in a folder beside swing's: a run opens the design its
+    case names, and would take that one without a word."""
+    design, case = _outside(tmp_path, "swing")
+    other = design.parent.parent / "pendulum" / "design.yaml"
+    other.parent.mkdir()
+    other.write_text((ROOT / "designs" / "pendulum" / "design.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    facade = Facade(fake_services(tmp_path))
+    said = f"{case}: design.name: the case is for design 'swing', --design names 'pendulum' ({other})"
+    calls = {
+        "run": lambda: facade.run_case(case, other, out_dir=tmp_path / "runs"),
+        "suite": lambda: facade.run_suite(case.parent, other, out_dir=tmp_path / "runs"),
+        "id": lambda: facade.run_id_of(case, other),
+    }
+    for name, call in calls.items():
+        with pytest.raises(FacadeError) as raised:
+            call()
+        assert (raised.value.code, raised.value.field) == ("validation_failed", "case"), name
+        assert raised.value.message.startswith(said), name
+    assert not (tmp_path / "runs").exists() or list((tmp_path / "runs").iterdir()) == []
+    assert facade.run_id_of(case, design).startswith("P1-seed")
 
 
 @pytest.mark.req("FAC-010")
@@ -419,6 +443,9 @@ def test_suite_report_and_diff_are_served_by_suite_id(tmp_path: Path) -> None:
     assert [(e.section, e.case, e.criterion, e.old, e.new) for e in diff.entries] == [
         ("unchanged", "M1", "final_angle", "not_run", "fail")
     ]
+    assert [(e.files, e.values) for e in diff.entries] == [(None, None)]
+    # A client of before the two fields were builds and reads an entry without them.
+    assert DiffEntry(section="added", case="M1", criterion="a", old=None, new="pass").values is None
     assert diff.text == "Regression diff against the baseline:\n  unchanged: M1/final_angle (not_run -> fail)\n"
     with pytest.raises(FacadeError) as raised:
         facade.report("nope")

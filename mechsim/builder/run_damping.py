@@ -18,7 +18,9 @@ returns the stated ratio). Per damped compliant transmission (output damper D, s
 sqrt(k m)), m the driven mass, the same count the builder's anchor uses (brief M3-X1h), so the build-time figure is
 the stated ratio. Per damped gear pair (a revolute output, round 8 ruling 1): realised zeta = D / (2 sqrt(k I)), I
 the same subtree's inertia about the driven joint's axis at the reference configuration (`driven.driven_inertia`),
-the builder's anchor for a gear."""
+the builder's anchor for a gear.
+
+`member_mass_lines`: what a flexible body weighs, the body's own mass and its chain's (BLD-048)."""
 
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ from mechsim.builder import structure
 from mechsim.builder.physics import transmission_values
 from mechsim.builder.result import BuildError, BuildResult
 from mechsim.library.registry import Registry
-from mechsim.physics.driven import driven_inertia, driven_subtree
+from mechsim.physics.driven import chain_mass, driven_inertia, driven_subtree
 from mechsim.physics.neutral import BeltPulley, GearPair, LeadScrew, LumpedMember, PhysicsModel
 
 CasePayload = tuple[str, str, float, bool]
@@ -153,6 +155,40 @@ def stated_ratios(build: BuildResult, registry: Registry) -> dict[str, float]:
         if registry.has_type(component.type) and registry.component_type(component.type).category == "transmission":
             stated[component.name] = float(transmission_values(component, registry).get("damping_ratio", 0.0))
     return stated
+
+
+# What becomes of the half segment at a member's root, by its support (BLD-048).
+ROOT_HALVES = {
+    "clamped": "the half segment at the clamped root, {half:.6g} kg, is the parent's and weighs nothing",
+    "pinned": "the half segment at the pinned root weighs, {half:.6g} kg",
+}
+
+
+def _member_mass_line(built: PhysicsModel, member: LumpedMember) -> str:
+    own = next(float(body.mass) for body in built.bodies if body.name == member.parent)
+    section = member.section
+    segments = int(member.segments)
+    whole = float(section.density) * float(section.area) * float(section.length)
+    chain = chain_mass(member)
+    title = member.name
+    if member.structural_member is not None:
+        title = member.structural_member
+    half = whole / (2.0 * segments)
+    far = f"that at the free end weighs, {half:.6g} kg"
+    if member.end != "free":
+        roller = float(member.roller_mass_fraction) * whole
+        far = f"that at the {member.end} end weighs, {half:.6g} kg, and with it a roller of {roller:.6g} kg"
+    return (
+        f"flexible body '{title}': weighs {own + chain:.6g} kg in all, {chain:.6g} kg of it its section's and "
+        f"{own:.6g} kg the body's own, from its mass_properties or its shapes: the chain of {segments} segments stands "
+        f"beside the body, not in its place; the whole section is rho A L = {whole:.6g} kg, of which "
+        f"{ROOT_HALVES[member.root].format(half=half)}, and {far} (BLD-048)"
+    )
+
+
+def member_mass_lines(built: PhysicsModel) -> tuple[str, ...]:
+    """One line per lumped member of the build's model `built` on what its body weighs (BLD-048)."""
+    return tuple(_member_mass_line(built, member) for member in built.lumped_members)
 
 
 def run_damping_lines(

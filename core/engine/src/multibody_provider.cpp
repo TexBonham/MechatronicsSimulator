@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iomanip>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -2648,14 +2649,55 @@ void MultibodyProvider::check_carried_stability(const State& before, double h) {
         branch = ", single-mode boundary below: -(1 + x^2 / 4) = " +
                  std::to_string(lag_stability_lower_boundary(named.lag_omega_h));
     }
-    throw InvalidModelError(
-        before.t, "member " + std::to_string(c.member) + ": carried joint of body " + std::to_string(c.body) +
-                      " at s = " + std::to_string(named.position) +
-                      " m: the one-step-lagged load path grows on a parent free across the member or in rotation "
-                      "about its bending axis (r = " +
-                      std::to_string(named.lag_ratio) + branch + " at omega h = " +
-                      std::to_string(named.lag_omega_h) + ", undamped spectral radius " +
-                      std::to_string(named.radius) + " per step; ENG-052, rulings 67, 68)");
+    std::ostringstream length;
+    length << std::setprecision(3) << 1e3 * h;
+    throw CarriedLagError(
+        before.t,
+        carried_subject(c.member, c.body) + ": the time step of " + length.str() +
+            " ms is too short for how this body carries its load",
+        "member " + std::to_string(c.member) + ": carried joint of body " + std::to_string(c.body) +
+            " at s = " + std::to_string(named.position) +
+            " m: the one-step-lagged load path grows on a parent free across the member or in rotation "
+            "about its bending axis, r = " +
+            std::to_string(named.lag_ratio) + branch + " at omega h = " + std::to_string(named.lag_omega_h) +
+            ", undamped spectral radius " + std::to_string(named.radius) + " per step; ENG-052, rulings 67, 68");
+}
+
+// The flexible body and the joint it carries, by their names in the design where the model has them.
+std::string MultibodyProvider::carried_subject(Eigen::Index member, Eigen::Index body) const {
+    const LumpedBeam& beam = at(model_.members, member);
+    std::string subject = "member " + std::to_string(member);
+    if (!beam.name.empty()) {
+        subject = "flexible body '" + beam.name + "'";
+    }
+    std::string joint = "the joint of body " + std::to_string(body);
+    if (!at(model_.bodies, body).name.empty()) {
+        joint = "the joint of body '" + at(model_.bodies, body).name + "'";
+    }
+    for (std::size_t i = 0; i < beam.carried_joints.size() && i < beam.carried.size(); ++i) {
+        if (beam.carried[i] == body) {
+            joint = "joint '" + beam.carried_joints[i] + "'";
+        }
+    }
+    return subject + ", which carries " + joint;
+}
+
+bool MultibodyProvider::carried_start_taken(const State& before, double h) const {
+    if (carried_.empty()) {
+        return true;
+    }
+    MultibodyProvider trial = *this;
+    trial.loss_torque_.assign(model_.transmissions.size(), LossTorque{});
+    if (!backlash_dofs_.empty()) {
+        trial.start_drive_cut(before);
+        trial.drive_cut_active_ = true;
+    }
+    try {
+        trial.check_carried_stability(before, h);
+    } catch (const CarriedLagError&) {
+        return false;
+    }
+    return true;
 }
 
 std::vector<Vector6d> MultibodyProvider::static_carried_loads_at(const Eigen::VectorXd& q) const {

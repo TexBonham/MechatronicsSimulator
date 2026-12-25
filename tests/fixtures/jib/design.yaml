@@ -1,0 +1,181 @@
+# Jib arm on a wall, in the vertical x-y plane: y is up, every joint turns about z. shoulder = 0 is the arm level,
+# plus is up. The ends of its travel are at -20 and +60 degrees.
+name: jib
+version: 0.1.0
+source_hash: unset
+status: draft
+description: A geared stepper raises an aluminium tube with a bucket on the hook at its tip.
+catalog: parts
+environment:
+  gravity: [0 m/s**2, -9.81 m/s**2, 0 m/s**2]
+  ambient_temperature: 293.15 K
+bodies:
+  - name: wall
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [-60 mm, 0 mm, -30 mm], size: [40 mm, 200 mm, 100 mm]}
+  - name: motor_shaft
+    material: bearing_steel_52100
+    process: {kind: machined}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: cylinder, position: [0 mm, 0 mm, 0 mm], radius: 4 mm, length: 20 mm}
+  - name: tube
+    material: aluminium_6063_t5_extrusion
+    process: {kind: extrusion}
+    # 25 mm outside, 21 mm inside, 400 mm long. The section below brings the tube's 0.1555 kg along; with that mass
+    # here as well the gearbox carried the tube twice. So next to nothing here.
+    mass_properties:
+      mass: 0.0001 kg
+      com: [200 mm, 0 mm, 0 mm]
+      inertia: {ixx: 1e-8 kg*m**2, iyy: 1e-8 kg*m**2, izz: 1e-8 kg*m**2}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [200 mm, 0 mm, 0 mm], size: [400 mm, 25 mm, 25 mm]}
+    flexible:
+      section:
+        area: 1.4451e-4 m**2
+        second_moment_y: 9.6282e-9 m**4
+        second_moment_z: 9.6282e-9 m**4
+        fibre_y: 12.5 mm
+        fibre_z: 12.5 mm
+        length: 400 mm
+      supports: [clamped, free]
+      segments: 8
+      carries: [hook_pivot]
+      damping_ratio: "0.02"
+  - name: hook
+    material: bearing_steel_52100
+    process: {kind: machined}
+    # 50 g, chosen. 70 mm deep so that the bucket hangs clear of the tube when the arm is up.
+    mass_properties:
+      mass: 0.05 kg
+      com: [0 mm, -35 mm, 0 mm]
+      inertia: {ixx: 2.1e-5 kg*m**2, iyy: 1.0e-6 kg*m**2, izz: 2.1e-5 kg*m**2}
+    geometry:
+      kind: primitives
+      shapes:
+        - {shape: box, position: [0 mm, -35 mm, 0 mm], size: [10 mm, 70 mm, 10 mm]}
+joints:
+  - name: wall_mount
+    type: fixed
+    parent: world
+    child: wall
+    placement: {position: [0 mm, 1000 mm, 0 mm]}
+  - name: motor_spin
+    type: revolute
+    parent: wall
+    child: motor_shaft
+    placement: {position: [0 mm, 0 mm, -58 mm]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: shoulder
+    type: revolute
+    parent: wall
+    child: tube
+    placement: {position: [0 mm, 0 mm, 0 mm]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      - {limits: {lower: -20 deg, upper: 60 deg}, friction: 0 N*m, damping: 0 N*m*s/rad, backlash: 0 rad}
+  - name: hook_pivot
+    type: revolute
+    parent: tube
+    child: hook
+    placement: {position: [400 mm, 0 mm, 0 mm]}
+    axis: [0.0, 0.0, 1.0]
+    angular:
+      # Damping chosen: about 5 % of critical for the hanging bucket.
+      - {friction: 0 N*m, damping: 0.02 N*m*s/rad, backlash: 0 rad}
+components:
+  - name: arm_motor
+    type: stepper_behavioral
+    part: jib_stepper_1n26
+    mechanical:
+      - {mount: face, body: wall}
+      - {mount: shaft, joint: motor_spin}
+  - name: arm_gear
+    type: planetary_gearbox
+    part: jib_gearbox_20
+    mechanical:
+      - {mount: input, joint: motor_spin}
+      - {mount: output, body: tube}
+  - name: arm_driver
+    type: step_dir_driver
+    part: jib_driver_4a
+    signals:
+      - {name: arm_driver.step, pin: step, direction: consumes}
+      - {name: arm_driver.dir, pin: dir, direction: consumes}
+      - {name: arm_driver.enable, pin: enable, direction: consumes}
+  - name: arm_brake
+    type: brake
+    part: jib_brake_1nm
+    mechanical:
+      - {mount: body, body: wall}
+    signals:
+      - {name: arm_brake.release, pin: release, direction: consumes}
+    acts_on: {joint: motor_spin}
+  - name: arm_encoder
+    type: incremental_encoder
+    part: jib_encoder_2400
+    mechanical:
+      - {mount: flange, body: wall}
+    signals:
+      - {name: arm_encoder.channel_a, pin: channel_a, direction: emits}
+      - {name: arm_encoder.channel_b, pin: channel_b, direction: emits}
+    senses: {joint: shoulder}
+  - name: home_switch
+    type: rotary_limit_switch
+    part: rotary_microswitch_generic
+    mechanical:
+      - {mount: body, body: wall}
+    signals:
+      - {name: home_switch.out, pin: out, direction: emits}
+    senses: {joint: shoulder, position: -17 deg, actuate_above: false}
+  - name: bucket_hook
+    type: hook
+    part: jib_hook_3kg
+    mechanical:
+      - {mount: attach, body: hook}
+  - name: motor_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+  - name: logic_supply
+    type: power_supply
+    part: psu_24v_10a_generic
+    overrides: {output_voltage: 3.3 V, max_current: 1 A}
+wiring:
+  - {source: motor_supply.v_out, destination: arm_driver.vmot}
+  - {source: motor_supply.gnd, destination: arm_driver.gnd}
+  - {source: arm_driver.coil_a, destination: arm_motor.coil_a}
+  - {source: arm_driver.coil_b, destination: arm_motor.coil_b}
+  - {source: motor_supply.v_out, destination: arm_brake.vcc}
+  - {source: motor_supply.gnd, destination: arm_brake.ground}
+  - {source: logic_supply.v_out, destination: arm_encoder.vcc}
+  - {source: logic_supply.gnd, destination: arm_encoder.gnd}
+  - {source: logic_supply.gnd, destination: home_switch.common}
+pin_bindings:
+  - {signal: arm_driver.step, pin: PK0, mode: pulse_output}
+  - {signal: arm_driver.dir, pin: PJ0, mode: digital_output}
+  - {signal: arm_driver.enable, pin: PJ1, mode: digital_output}
+  - {signal: arm_brake.release, pin: PJ2, mode: digital_output}
+  - {signal: home_switch.out, pin: PF0, mode: digital_input}
+  - {signal: arm_encoder.channel_a, pin: PA15, mode: counter_input}
+  - {signal: arm_encoder.channel_b, pin: PB3, mode: counter_input}
+power:
+  rails:
+    - {name: motor_power, supply: motor_supply, consumers: [arm_driver, arm_brake]}
+    - {name: logic, supply: logic_supply, consumers: [arm_encoder]}
+  controller_rail: logic
+firmware:
+  path: firmware
+  application: firmware
+  chip: stm32h7
+  tick_rate: 1 kHz
+  state_codes: {1: releasing, 2: homing, 3: raising, 4: trimming, 5: holding, 6: fault}
+  fault_codes: {0: none, 1: no_switch, 2: position_lost}

@@ -1,0 +1,93 @@
+# The jib's own parts. "Chosen" marks a value no data sheet gave me.
+types:
+  - name: planetary_gearbox
+    version: 1.0.0
+    category: transmission
+    description: Planetary reduction; ratio is the input's angle over the output's.
+    parameters:
+      - {name: mass, dimension: "[mass]", minimum: 0 kg}
+      - {name: ratio, dimension: dimensionless, minimum: "1", maximum: "100"}
+      - {name: efficiency, dimension: dimensionless, minimum: "0.01", maximum: "1"}
+      - {name: stiffness, dimension: "[mass] * [length] ** 2 / [time] ** 2 / [angle]", minimum: 0 N*m/rad}
+      - {name: backlash, dimension: "[angle]", minimum: 0 rad, default: 0 rad}
+      - {name: slip, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+      - {name: self_locking, kind: flag, default: false}
+      - {name: damping_ratio, dimension: dimensionless, minimum: "0", maximum: "1", default: "0"}
+    tiers:
+      - {name: rigid, parameters: [mass, ratio, efficiency, slip, self_locking]}
+      - {name: compliant, parameters: [stiffness, backlash, damping_ratio]}
+    mechanical:
+      mass: {source: parameter, parameter: mass}
+      mounts:
+        - {name: input, kind: shaft, offset: [0 mm, 0 mm, 0 mm]}
+        - {name: output, kind: clamp, offset: [0 mm, 0 mm, 0 mm]}
+      shaft_axis: [0.0, 0.0, 1.0]
+    electrical: {pins: []}
+    ratings: {absolute_maximums: []}
+    thermal: {held_constant: true, temperature: 298.15 K}
+    transmission: gear_pair
+    plugin: {cpp: gear_pair}
+parts:
+  - name: jib_stepper_1n26
+    type: stepper_behavioral
+    tier: behavioral
+    description: The jib's motor, two phases, 1.8 degrees, 2.8 A.
+    source: >-
+      The motor's data sheet, driven at 24 V and 16 microsteps. Chosen are viscous_damping (the guide's for a NEMA 23),
+      max_voltage (the 24 V of the curve) and the curve's 0 rpm point (the holding torque).
+    values:
+      mass: 0.7 kg
+      step_angle: 1.8 deg
+      holding_torque: 1.26 N*m
+      rotor_inertia: 300 g*cm**2
+      viscous_damping: 8e-3 N*m*s
+      rated_current: 2.8 A
+      max_voltage: 24 V
+    torque_speed_curve:
+      - {speed: 0 rpm, torque: 1.26 N*m}
+      - {speed: 60 rpm, torque: 1.0 N*m}
+      - {speed: 300 rpm, torque: 0.95 N*m}
+      - {speed: 600 rpm, torque: 0.6 N*m}
+  - name: jib_gearbox_20
+    type: planetary_gearbox
+    tier: compliant
+    description: The jib's planetary gearbox, 20 to 1.
+    source: The gearbox's data. Chosen are stiffness (the guide's example) and damping_ratio (the guide's).
+    values: {mass: 0.4 kg, ratio: "20", efficiency: "0.85", stiffness: 1500 N*m/rad, backlash: 0.2 deg, damping_ratio: "0.02"}
+  - name: jib_brake_1nm
+    type: brake
+    tier: ideal
+    description: The spring-applied brake on the motor's shaft.
+    source: The brake's data. Chosen are mass, engage_delay and coil_current (those of the shipped brake).
+    values:
+      mass: 0.3 kg
+      brake_torque: 1.0 N*m
+      engage_delay: 20 ms
+      release_delay: 30 ms
+      coil_voltage: 24 V
+      coil_current: 0.25 A
+      power_off_engaged: true
+  - name: jib_hook_3kg
+    type: hook
+    tier: ideal
+    description: The hook at the tip, good for 3 kg.
+    source: The task. Its mass (chosen, 50 g) is counted in the hook's body.
+    values: {mass: 0 kg, capacity: 3 kg}
+  - name: jib_driver_4a
+    type: step_dir_driver
+    tier: behavioral
+    description: A driver that can give the motor its 2.8 A; the shipped one stops at 2 A.
+    source: Chosen, no data sheet; microsteps are the motor curve's 16.
+    values:
+      mass: 0.1 kg
+      microsteps: "16"
+      max_output_current: 4 A
+      max_supply_voltage: 40 V
+      logic_voltage: 3.3 V
+      min_step_pulse: 2.5 us
+  - name: jib_encoder_2400
+    type: incremental_encoder
+    tier: ideal
+    description: Encoder on the arm's shaft, 2400 counts a turn, for 3.3 V.
+    source: Chosen, no data sheet; the shipped encoder's values, but for 5 V.
+    values: {mass: 0.1 kg, resolution: 0.15 deg, sample_rate: 1 kHz, supply_voltage: 3.3 V, max_speed: 5000 rpm}
