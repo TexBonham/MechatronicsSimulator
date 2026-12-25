@@ -86,4 +86,29 @@ void validate_drag(const Drag& drag, const std::string& owner) {
     }
 }
 
+Eigen::Vector3d DragForce::relative(const Eigen::Vector3d& velocity) const {
+    if (across.has_value()) {
+        return *across * (velocity - wind);
+    }
+    return velocity - wind;
+}
+
+Eigen::Vector3d DragForce::at(const Eigen::Vector3d& velocity) const {
+    if (across.has_value()) {
+        return -coefficient * (*across * (velocity - wind));
+    }
+    return -coefficient * (velocity - wind);
+}
+
+Eigen::VectorXd DragForce::generalized(const Eigen::MatrixXd& jacobian, const Eigen::Vector3d& velocity) const {
+    return -coefficient * (jacobian.transpose() * relative(velocity));
+}
+
+Eigen::MatrixXd DragForce::damping(const Eigen::MatrixXd& jacobian) const {
+    if (across.has_value()) {
+        return coefficient * (jacobian.transpose() * *across * jacobian);
+    }
+    return coefficient * (jacobian.transpose() * jacobian);
+}
+
 }  // namespace mechsim::engine

@@ -1,28 +1,46 @@
 """What a run would refuse, found in the design alone (DES-058): `design_problems(design, registry)`.
 
-Every line names the instance or the field, says what is missing and what to add, in the words of the design file. The
-check needs no compiled core, no CMake and no firmware build. An open value is never a problem: a case closes it. What
-the core's signal layer asks of a built-in (one source per input) is data, `BUILT_INS` in `mechsim/library/registry.py`,
+Every line names the instance or the field, says what is missing and what to add, in the words of the design file.
+`mechsim validate` tells these lines and a run is refused with them (`run_case`), so the words are these alone. The
+check needs no compiled core, no CMake and no firmware build. An open value is never a problem: a case closes it. A
+condition the wiring of a build by hand asks as well stands in `mechsim/builder/run_rules.py`, once for both. What the
+core's signal layer asks of a built-in (one source per input) is data, `BUILT_INS` in `mechsim/library/registry.py`,
 since the core may not be built; `tests/unit/test_preflight.py` compares it with the core's own components."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from mechsim.builder.application import application_problems, design_channels_header
 from mechsim.builder.build import build
+from mechsim.builder.held_back import held_back
 from mechsim.builder.physics import Collector
 from mechsim.builder.result import BuildError
-from mechsim.builder.wiring import build_wiring
-from mechsim.design.chip import shipped_chips
+from mechsim.builder.run_rules import (
+    FRAME_BITS,
+    brake_fault,
+    broken_rate,
+    carried_selections,
+    carried_words,
+    has_curve,
+    imu_rates,
+    modelled,
+    moves_nothing,
+    readable_joint,
+    shaft_joint,
+    turns_several,
+    whole_hertz,
+)
+from mechsim.builder.wiring import _rail
 from mechsim.design.schema import (
     ComponentInstance,
     Design,
     DesignError,
     OpenValue,
+    Rail,
     design_materials,
     open_name,
 )
@@ -44,7 +62,7 @@ from mechsim.library.registry import (
     BuiltIn,
     Registry,
 )
-from mechsim.library.schema import CatalogPart, ComponentType, DataRegister, QuantityParameter, TransmissionForm
+from mechsim.library.schema import CatalogPart, ComponentType, QuantityParameter, TransmissionForm
 from mechsim.materials.schema import MaterialError
 from mechsim.physics.neutral import DRIVEN_JOINT_TYPES
 from mechsim.units import dimensions_equal
@@ -86,9 +104,6 @@ WORDS: dict[str, str] = {
 }
 FORM_WORDS: dict[TransmissionForm, str] = {"belt_pulley": "belt", "lead_screw": "lead screw", "gear_pair": "gear"}
 BIND_MODES: dict[str, str] = {"step": "pulse_output", "uart_tx": "uart_tx", "uart_rx": "uart_rx"}
-# The native frame channel's two's complement words and its selections (ADR 0018), the wiring's too.
-FRAME_BITS = 24
-FRAME_PULSES = (25, 26, 27)
 # What to do about a builder failure that says only what is wrong.
 ADVICE: tuple[tuple[str, str], ...] = (
     (
@@ -115,8 +130,7 @@ class _Found:
 
 @dataclass(frozen=True)
 class _Drive:
-    """A transmission instance: the joints its mounts reach, and whether its shaft's, or any mount's, is an open
-    value."""
+    """A transmission instance: the joints its mounts reach, None where an open value may decide it."""
 
     name: str
     transmission: TransmissionForm | None
@@ -125,7 +139,7 @@ class _Drive:
     shaft_mounts: tuple[str, ...]
     other_mounts: tuple[str, ...]
     open_shaft: bool
-    open: bool
+    open_driven: bool
 
 
 def _is_open(value: object) -> bool:
@@ -189,14 +203,20 @@ class _View:
         shaft: str | None = None
         driven: str | None = None
         open_shaft = False
-        unset = False
+        open_driven = False
         for binding in component.mechanical:
-            open_shaft = open_shaft or _is_open(binding.joint)
-            unset = unset or open_shaft or _is_open(binding.body)
-            if mounts.get(binding.mount) == "shaft" and isinstance(binding.joint, str):
+            on_shaft = mounts.get(binding.mount) == "shaft"
+            open_shaft = open_shaft or (on_shaft and _is_open(binding.joint))
+            open_driven = open_driven or _is_open(binding.body)
+            if on_shaft and isinstance(binding.joint, str):
                 shaft = binding.joint
             elif isinstance(binding.body, str):
                 driven = self.child_joints.get(binding.body, driven)
+        # The model takes the last mount that names one, which the open one may come to be.
+        if open_shaft:
+            shaft = None
+        if open_driven:
+            driven = None
         return _Drive(
             component.name,
             self.kinds[component.name].transmission,
@@ -205,30 +225,59 @@ class _View:
             tuple(name for name, kind in mounts.items() if kind == "shaft"),
             tuple(name for name, kind in mounts.items() if kind != "shaft"),
             open_shaft,
-            unset,
+            open_driven,
         )
 
 
-def design_problems(design: Design, registry: Registry, root: Path | None = None) -> list[str]:
+def design_problems(
+    design: Design,
+    registry: Registry,
+    root: Path | None = None,
+    *,
+    failures: Sequence[str] | None = None,
+    builds: bool = False,
+) -> list[str]:
     """Every reason, at once, for which a run of `design` as written is refused whatever the case (DES-058); empty for
     a design that starts. `registry` is the run's catalog; `root` is the folder `firmware.path` is relative to, the
-    repository's by default, as the run reads it.
+    repository's by default, as the run reads it. With `builds` the caller builds the firmware next: whether the tree
+    has the design's application is then the build's to say, which reads the tree's CMake files and does not only look
+    for the name.
 
     A design whose bodies are flexible is built with rigid members here: solving a member needs the compiled core, so a
-    member that cannot be solved is found by the run alone (BLD-019)."""
+    member that cannot be solved is found by the run alone (BLD-019). `failures` are the builder's when the caller has
+    built the design itself."""
     found = _Found()
-    view = _View(design, registry)
-    _check_firmware(view, found, root or ROOT)
-    _check_rails(view, found)
-    _check_transmissions(view, found)
-    _check_motors(view, found)
-    _check_brakes(view, found)
-    _check_sensors(view, found)
-    _check_links(view, found)
-    _check_signals(view, found)
-    _check_inputs(view, found)
-    _check_builder(view, found)
+    try:
+        view = _View(design, registry)
+    except Exception as error:
+        return [failed_check(error)]
+    rules: tuple[Callable[[], None], ...] = (
+        lambda: _check_firmware(view, found, root or ROOT, builds),
+        lambda: _check_models(view, found),
+        lambda: _check_rails(view, found),
+        lambda: _check_transmissions(view, found),
+        lambda: _check_motors(view, found),
+        lambda: _check_brakes(view, found),
+        lambda: _check_sensors(view, found),
+        lambda: _check_links(view, found),
+        lambda: _check_signals(view, found),
+        lambda: _check_inputs(view, found),
+        lambda: _check_builder(view, found, failures),
+    )
+    for rule in rules:
+        try:
+            rule()
+        except Exception as error:
+            found.lines.append(failed_check(error))
     return found.lines
+
+
+CHECK_FAILED = "the check of the design failed: "
+
+
+def failed_check(error: Exception) -> str:
+    """An error of the check itself, as a line beside those of the rules that did not fail (invariant 7)."""
+    return f"{CHECK_FAILED}{type(error).__name__}: {error}"
 
 
 # ===== Firmware =========================================================
@@ -239,7 +288,7 @@ def app_target(design: Design) -> str:
     return f"mechsim_fw_{design.name}"
 
 
-def _check_firmware(view: _View, found: _Found, root: Path) -> None:
+def _check_firmware(view: _View, found: _Found, root: Path, builds: bool) -> None:
     firmware = view.design.firmware
     if firmware is None:
         electrical = [name for name in view.components if view.category(name) in SIGNAL_CATEGORIES]
@@ -252,20 +301,20 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
             )
         return
     rate = firmware.tick_rate
-    if isinstance(rate, float) and not rate.is_integer():
-        found.add(f"firmware.tick_rate: {rate!r} Hz is not a whole number of hertz: give one, such as '1 kHz'")
+    if isinstance(rate, float) and not whole_hertz(rate):
+        found.add(broken_rate("firmware.tick_rate", rate))
     if len(firmware.state_codes) == 0:
         found.add(
             "firmware.state_codes: missing, and a run names the state the firmware reports at power on: add "
             "'state_codes' with a name for each state_code value the firmware sets, such as '\"1\": ready'"
         )
+    tree = root / str(firmware.path)
     if firmware.application is not None:
         try:
             header = design_channels_header(view.design, view.registry)
         except BuildError:
             header = None  # What the builder refuses is said below, and makes no header to compare.
-        found.lines.extend(application_problems(view.design, header))
-    tree = root / str(firmware.path)
+        found.lines.extend(application_problems(view.design, header, tree))
     if not tree.is_dir():
         found.add(
             f"firmware.path: '{firmware.path}' is no folder under {root}, which the path is relative to: name the "
@@ -278,7 +327,7 @@ def _check_firmware(view: _View, found: _Found, root: Path) -> None:
                 f"firmware.path: '{firmware.path}' has no {needed}, which the build of the firmware needs: add it "
                 f"(the shipped one is 'firmware/{needed}')"
             )
-    if firmware.application is not None:
+    if firmware.application is not None or builds:
         return
     # Another tree's applications are its own: the build of a run says which target it lacks.
     if tree.resolve() == (root / SHIPPED_TREE).resolve() and not names_target(tree, app_target(view.design)):
@@ -314,6 +363,18 @@ def names_target(tree: Path, target: str) -> bool:
     return False
 
 
+def _check_models(view: _View, found: _Found) -> None:
+    """A type of the signal layer names a C++ built-in there is, or a Python class alone."""
+    for name, component in view.components.items():
+        built_in = view.built_in(name)
+        if view.category(name) in SIGNAL_CATEGORIES and built_in is not None and not modelled(built_in):
+            found.add(
+                f"{view.label(name)}: its type '{component.type}' names '{built_in}' under 'plugin.cpp', and there is "
+                f"no C++ built-in of that name: write one of {', '.join(sorted(BUILT_INS))} there in its catalog file, "
+                "or leave 'cpp' out and name a Python class under 'plugin.python'"
+            )
+
+
 # ===== Power ============================================================
 
 
@@ -330,6 +391,58 @@ def _inlet(view: _View, name: str) -> str:
         if pin.direction == "power_in":
             return f"{name}.{pin.name}"
     return name
+
+
+def _supplies(view: _View, rail: Rail) -> tuple[list[str], str | None]:
+    """The supplies the rail may have, and the one to go by among them: its own, or an open value's default."""
+    if isinstance(rail.supply, str):
+        return [rail.supply], rail.supply
+    defaults = {item.name: item.default for item in view.design.open_parameters}
+    supplies = [name for name in view.components if view.category(name) == "power"]
+    default = defaults.get(rail.supply.name)
+    if isinstance(default, str) and default in supplies:
+        return supplies, default
+    return supplies, None
+
+
+def _check_supplied(view: _View, found: _Found, rail: Rail, index: int, supply: str) -> tuple[str, ...]:
+    """What the wires and the rail's `gated_by` and `consumers` disagree on when `supply` feeds it; whom it feeds."""
+    given = rail.model_copy(update={"supply": supply})
+    wired, _ = _rail(given, index, view.design, view.registry, Collector())
+    if wired.derived is None:
+        return ()
+    label = f"rail '{rail.name}'"
+    chain = list(wired.gates)
+    if _gated_otherwise(rail, chain):
+        gates = _listed([str(gate) for gate in rail.gated_by])
+        found.add(
+            f"{label}: its wires pass through {_listed(chain)}, its 'gated_by' says {gates}: write "
+            f"'gated_by: [{', '.join(chain)}]', or wire the power through the gates in the order it names",
+            f"{label}: the wiring gates it",
+        )
+    source = _outlet(view, [supply, *chain][-1])
+    for name in rail.consumers:
+        if name not in wired.derived:
+            found.add(
+                f"{view.label(name)}: {label} lists it as a consumer and no wire brings it that power: wire "
+                f"'{source}' to '{_inlet(view, name)}' under 'wiring'",
+                f"{label}: declared consumers",
+            )
+    for name in wired.derived:
+        if name not in rail.consumers:
+            found.add(
+                f"{view.label(name)}: wired to {label} but not listed there: add '{name}' to that rail's "
+                "'consumers' under 'power.rails'",
+                f"{label}: declared consumers",
+            )
+    return tuple(wired.derived)
+
+
+def _gated_otherwise(rail: Rail, chain: Sequence[str]) -> bool:
+    """Whether the wires pass through other gates than the rail says; an open one may be any, but takes one place."""
+    if len(rail.gated_by) != len(chain):
+        return True
+    return any(isinstance(gate, str) and gate != at for gate, at in zip(rail.gated_by, chain, strict=True))
 
 
 def _check_rails(view: _View, found: _Found) -> None:
@@ -349,40 +462,28 @@ def _check_rails(view: _View, found: _Found) -> None:
             )
         return
     reached: set[str] = set()
-    table, _ = build_wiring(design, view.registry, shipped_chips(), Collector())
-    for rail, wired in zip(design.power.rails, table.rails, strict=True):
-        if wired.derived is None or not isinstance(rail.supply, str):
-            continue
-        label = f"rail '{rail.name}'"
-        gates = [gate for gate in rail.gated_by if isinstance(gate, str)]
-        chain = list(wired.gates)
-        if len(gates) == len(rail.gated_by) and gates != chain:
+    for index, rail in enumerate(design.power.rails):
+        supplies, stands = _supplies(view, rail)
+        if len(supplies) == 0:
             found.add(
-                f"{label}: its wires pass through {_listed(chain)}, its 'gated_by' says {_listed(gates)}: write "
-                f"'gated_by: [{', '.join(chain)}]', or wire the power through the gates in the order it names",
-                f"{label}: the wiring gates it",
+                f"rail '{rail.name}': its 'supply' is left open, and the design has no power component to give it: add "
+                "one to 'components', such as of type 'power_supply', and wire its power pin to what the rail feeds"
             )
-        source = _outlet(view, [rail.supply, *chain][-1])
-        reached.update(wired.derived)
-        for name in rail.consumers:
-            if name not in wired.derived:
-                found.add(
-                    f"{view.label(name)}: {label} lists it as a consumer and no wire brings it that power: wire "
-                    f"'{source}' to '{_inlet(view, name)}' under 'wiring'",
-                    f"{label}: declared consumers",
-                )
-        for name in wired.derived:
-            if name not in rail.consumers:
-                found.add(
-                    f"{view.label(name)}: wired to {label} but not listed there: add '{name}' to that rail's "
-                    "'consumers' under 'power.rails'",
-                    f"{label}: declared consumers",
-                )
+        tried: list[tuple[tuple[bool, bool, int], _Found, tuple[str, ...]]] = []
+        for supply in supplies:
+            said = _Found()
+            fed = _check_supplied(view, said, rail, index, supply)
+            tried.append(((len(said.lines) > 0, supply != stands, len(said.lines)), said, fed))
+        # An open supply that some instance makes right is no problem. When none does the rail is wrong whichever it
+        # comes to be, and is told as the default leaves it, else as the supply with the least to mend does.
+        for _, said, fed in sorted(tried, key=lambda item: item[0])[:1]:
+            found.lines.extend(said.lines)
+            found.restated.extend(said.restated)
+            reached.update(fed)
     for name in powered:
         pin = _power_pin(view, name)
         named = [rail.name for rail in design.power.rails if name in rail.consumers]
-        unset = any(not isinstance(rail.supply, str) for rail in design.power.rails)
-        if len(named) == 0 and name not in reached and not unset:
+        if len(named) == 0 and name not in reached:
             found.add(
                 f"{view.label(name)}: no supply reaches its pin '{pin}': wire a supply's power pin, or the last safety "
                 f"gate's, to '{name}.{pin}' under 'wiring', and add '{name}' to that rail's 'consumers' under "
@@ -426,22 +527,29 @@ def _listed(names: Sequence[str]) -> str:
 
 def _check_transmissions(view: _View, found: _Found) -> None:
     for drive in view.drives:
-        if drive.open:
-            continue
         label = view.label(drive.name)
         builder = f"transmission '{drive.name}'"
-        if drive.shaft is None:
+        if drive.transmission is None:
+            kind = view.components[drive.name].type
+            found.add(
+                f"{label}: its type '{kind}' has no 'transmission' in its catalog file, so no run builds it: write the "
+                f"form it moves in there, one of {', '.join(FORM_WORDS)}",
+                f"{builder}: type '{kind}' has no neutral transmission model",
+            )
+        if drive.shaft is None and not drive.open_shaft:
             found.add(
                 f"{label}: no shaft turns it: add 'mount: {_first(drive.shaft_mounts)}' with 'joint: <the motor's "
                 "shaft joint>' under its 'mechanical'",
                 f"{builder}: needs a shaft joint",
             )
-        elif view.joints.get(drive.shaft) != "revolute":
+        elif drive.shaft is not None and view.joints.get(drive.shaft) != "revolute":
             found.add(
                 f"{label}: its shaft joint '{drive.shaft}' is {view.joints.get(drive.shaft)}, and a shaft turns: make "
                 "that joint 'type: revolute', or name the motor's shaft joint",
                 f"{builder}: shaft joint",
             )
+        if drive.driven is None and drive.open_driven:
+            continue
         if drive.driven is None:
             found.add(
                 f"{label}: it moves nothing: add 'mount: {_first(drive.other_mounts)}' with 'body: <the body it "
@@ -466,7 +574,7 @@ def _check_transmissions(view: _View, found: _Found) -> None:
             )
     for joint in view.joints:
         names = view.drives_on(joint)
-        if len(names) > 1:
+        if turns_several(names):
             found.add(
                 f"{view.labels(names)}: all on shaft joint '{joint}', which turns one: remove one, or give each its "
                 "own motor and shaft joint"
@@ -481,13 +589,11 @@ def _first(names: Sequence[str]) -> str:
 
 def _shaft_of(view: _View, motor: ComponentInstance) -> tuple[str | None, bool]:
     """The joint the motor's shaft mount names, and whether it is an open value."""
-    shafts = {mount.name for mount in view.kinds[motor.name].mechanical.mounts if mount.kind == "shaft"}
-    for binding in motor.mechanical:
-        if binding.mount in shafts:
-            if isinstance(binding.joint, str):
-                return binding.joint, False
-            return None, _is_open(binding.joint)
-    return None, False
+    kinds = {mount.name: mount.kind for mount in view.kinds[motor.name].mechanical.mounts}
+    joint = shaft_joint((kinds.get(binding.mount), binding.joint) for binding in motor.mechanical)
+    if isinstance(joint, str):
+        return joint, False
+    return None, _is_open(joint)
 
 
 def _check_motors(view: _View, found: _Found) -> None:
@@ -501,14 +607,18 @@ def _check_motors(view: _View, found: _Found) -> None:
                 f"{label}: its shaft is on no joint: add 'mount: {_first(mounts)}' with 'joint: <a revolute joint of "
                 "its own>' under its 'mechanical'"
             )
-        elif shaft is not None and len(view.drives_on(shaft)) == 0 and not any(d.open_shaft for d in view.drives):
+        elif (
+            shaft is not None
+            and moves_nothing(view.drives_on(shaft))
+            and not any(drive.open_shaft for drive in view.drives)
+        ):
             found.add(
                 f"{label}: no belt, screw or gear is on its shaft joint '{shaft}', and a motor moves nothing by "
                 f"itself: add a transmission whose shaft mount names joint '{shaft}' and whose other mount names the "
                 "body to move (if that joint is the one to move, first give the motor a small shaft body on a "
                 "revolute joint of its own)"
             )
-        if not _has_curve(view.part(motor.name)):
+        if not has_curve(view.part(motor.name).torque_speed_curve):
             found.add(
                 f"{label}: its part '{motor.part}' states no torque-speed curve: add 'torque_speed_curve' to the part "
                 "in its catalog file, or choose a part that has one"
@@ -524,10 +634,6 @@ def _check_motors(view: _View, found: _Found) -> None:
             found.add(
                 f"{label}: its coils are wired to {view.labels(named)}: wire both coils to one driver under 'wiring'"
             )
-
-
-def _has_curve(part: CatalogPart) -> bool:
-    return part.torque_speed_curve is not None and len(part.torque_speed_curve) > 0
 
 
 def _coil_drivers(view: _View) -> dict[str, list[str]]:
@@ -547,14 +653,15 @@ def _check_brakes(view: _View, found: _Found) -> None:
             continue
         joint = brake.acts_on.joint
         label = view.label(brake.name)
-        if joint in driven:
+        fault = brake_fault(joint, view.joints[joint], driven)
+        if fault == "moved":
             drive = driven[joint]
             shaft = drive.shaft or "<the motor's shaft joint>"
             found.add(
                 f"{label}: it cannot hold joint '{joint}', which {view.label(drive.name)} moves: a brake grips the "
                 f"motor's side, so write 'acts_on: {{joint: {shaft}}}'"
             )
-        elif view.joints[joint] != "revolute":
+        elif fault == "type":
             found.add(
                 f"{label}: it cannot hold joint '{joint}', which is {view.joints[joint]}: a brake grips a shaft, so "
                 "name a revolute joint under its 'acts_on'"
@@ -586,7 +693,7 @@ def _check_sensors(view: _View, found: _Found) -> None:
         if not isinstance(joint, str) or joint not in view.joints:
             continue
         kind = view.joints[joint]
-        if kind not in ("revolute", "prismatic"):
+        if not readable_joint(kind):
             found.add(
                 f"{view.label(name)}: it cannot read joint '{joint}', which is {kind}: name a revolute or prismatic "
                 "joint under its 'senses'"
@@ -609,8 +716,7 @@ def _check_sensors(view: _View, found: _Found) -> None:
         facet = view.part(frame.component).frame_device
         if facet is None:
             continue
-        pulses = tuple(sorted(item.pulses for item in facet.selections))
-        if facet.word_bits != FRAME_BITS or not facet.signed or pulses != FRAME_PULSES:
+        if not carried_words(facet) or not carried_selections(facet):
             found.add(
                 f"{view.label(frame.component)}: its part '{view.components[frame.component].part}' cannot be read "
                 f"over 'frame_devices', which carries signed {FRAME_BITS}-bit words selected by 25, 26 or 27 clock "
@@ -619,11 +725,7 @@ def _check_sensors(view: _View, found: _Found) -> None:
 
 
 def _check_imu(view: _View, imu: ComponentInstance, found: _Found) -> None:
-    device = view.part(imu.name).serial_device
-    outputs: set[str] = set()
-    if device is not None:
-        outputs = {register.output for register in device.registers if isinstance(register, DataRegister)}
-    if not {"accel_x", "gyro_x"} <= outputs:
+    if imu_rates(view.part(imu.name)) is None:
         found.add(
             f"{view.label(imu.name)}: its part '{imu.part}' has no data registers for accel_x and gyro_x, which a run "
             "reads it by: choose a part whose 'serial_device' lists them, or add them in its catalog file"
@@ -769,16 +871,21 @@ def _unfed(view: _View, name: str, port: str) -> str:
 # ===== The builder's own failures =======================================
 
 
-def _check_builder(view: _View, found: _Found) -> None:
-    """What the model builder refuses (BLD-025), but for what a line above already says."""
-    try:
-        build(view.design, view.registry, design_materials(view.design), rigid_members=True)
-    except BuildError as error:
-        failures = error.failures
-    except (DesignError, MaterialError) as error:
-        failures = [str(error)]
-    else:
-        return
+def _check_builder(view: _View, found: _Found, failures: Sequence[str] | None) -> None:
+    """What the model builder refuses (BLD-025), but for what a line above already says. It stops short of the model
+    while a value is open or once it has refused an item: what it would then have refused of the others follows."""
+    whole = False
+    if failures is None:
+        failures = []
+        try:
+            built = build(view.design, view.registry, design_materials(view.design), rigid_members=True)
+            whole = built.physics is not None
+        except BuildError as error:
+            failures = error.failures
+        except (DesignError, MaterialError) as error:
+            failures = [str(error)]
+    if not whole:
+        failures = list(dict.fromkeys([*failures, *held_back(view.design, view.registry)]))
     for failure in failures:
         pieces = [failure]
         if failure.startswith("physics model: "):

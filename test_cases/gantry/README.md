@@ -508,3 +508,11 @@ not as it stood at the step's start (ENG-047, brief M8-E1), and the rail's carri
 `safety_factor_rail_y` 21.749 -> 21.500, and the two settled deflections by under 3e-8 relative. Design hashes changed (99) and G12's case
 hash (7), from edits of those files' text since the last one that move no value here. Every archive digest changed, as always between commits.
 Outside the baseline: the payload joint's largest force in G7 and G9 is 72.6 N, where a push that never acted read 129.5 N and 129.6 N.
+
+Regenerated whole on landing 2 of round 12 (2026-12-25; two halves side by side, joined in the file's order by the project's writer, the
+note kept and extended). What reaches it: the forces of welds, contacts and the air are recorded as the step applied them, as a rope's
+already was (ENG-020, ENG-035, ENG-053, brief M9-E2); the impact check reads a rise over 20 ms (INT-011, brief M9-R2), which no
+criterion reads. 99 entries, none added or removed, no status and no time moved. One measured value: G15 `safety_factor_rail_x` 37.4799960236 ->
+37.4799960238, the air's force on what the rail carries. Every archive digest changed, as always between commits. Outside the baseline, the
+impact rows of the 19 runs: G7 and G9 six each (least margin 2.183 and 2.193), G12 one, flagged (`rail_x_mount`, 22.527 s, 0.962), G16's
+`lift_motor` sweep 22 (2.231), none elsewhere. The arm's baseline was run as well and no value moved; its file is left as it is.

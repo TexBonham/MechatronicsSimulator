@@ -32,6 +32,7 @@ from mechsim.builder.breakable import breakable_fastenings, weld_gains
 from mechsim.builder.build import component_mass_lines, unused_value_lines
 from mechsim.builder.drag import payload_note
 from mechsim.builder.payload import PAYLOAD_EDGE, with_payload
+from mechsim.builder.preflight import design_problems
 from mechsim.builder.result import BuildResult as CoreBuild
 from mechsim.builder.run_damping import run_damping_lines, stated_ratios
 from mechsim.design.schema import DESIGN_FILE, Design, DesignError, blob_hash, design_materials, design_registry
@@ -110,6 +111,7 @@ from mechsim.record.tick import (
 )
 from mechsim.record.tick import RecordedEvent as RowEvent
 from mechsim.record.validity import NOT_VALID_KIND, VALIDITY_KEY, CarriedValidity, flagged, validity_json
+from mechsim.testing import core_wiring
 from mechsim.testing.core_wiring import (
     WIRED_FAULTS,
     RunnerParty,
@@ -1384,9 +1386,25 @@ def core_builder(design: Design, adapter: str = DEFAULT_PHYSICS_ADAPTER, registr
     if refusal is not None:
         raise DriverError(refusal)
     try:
-        return build(design, design_registry(design, registry), design_materials(design))
-    except (BuildError, DesignError, MaterialError) as error:
+        known = design_registry(design, registry)
+    except DesignError as error:
+        # Without its catalog nothing more of the design can be asked.
         raise DriverError(str(error)) from error
+    try:
+        return build(design, known, design_materials(design))
+    except BuildError as error:
+        cause: Exception = error
+        failures = error.failures
+    except (DesignError, MaterialError) as error:
+        cause = error
+        failures = [str(error)]
+    lines = design_problems(design, known, core_wiring.ROOT, failures=failures, builds=True)
+    raise DriverError("\n".join(lines)) from cause
+
+
+def run_problems(design: Design, registry: Registry | None = None) -> list[str]:
+    """What `mechsim validate` says no run of the design starts with (DES-058)."""
+    return design_problems(design, design_registry(design, registry), core_wiring.ROOT, builds=True)
 
 
 def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None = None) -> Services:
@@ -1411,4 +1429,5 @@ def core_services(designs_root: Path = DESIGNS_ROOT, registry: Registry | None =
         integrity=IntegrityService(designs_root, registry=registry),
         rules=rules,
         emulated=emulated_refusals,
+        problems=partial(run_problems, registry=registry),
     )

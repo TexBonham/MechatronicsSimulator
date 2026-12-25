@@ -12,9 +12,10 @@ import json
 import math
 import re
 import sys
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     BeforeValidator,
@@ -343,7 +344,9 @@ class SensesFacet(StrictModel):
 # ===== ComponentType ===================================================
 
 
-class ComponentType(StrictModel):
+class TypeForm(StrictModel):
+    """A component type as its fields read one by one; `ComponentType` holds them to each other."""
+
     name: Name
     version: SemVer
     category: Category
@@ -411,77 +414,114 @@ class ComponentType(StrictModel):
                 return candidate.name
         raise KeyError(f"type {self.name!r} has no parameter {name!r}")
 
+
+class ComponentType(TypeForm):
     @model_validator(mode="after")
     def _consistent(self) -> ComponentType:
-        names = [parameter.name for parameter in self.parameters]
-        _unique(names, f"type {self.name!r} parameter")
-        _unique([tier.name for tier in self.tiers], f"type {self.name!r} tier")
-        _unique([pin.name for pin in self.electrical.pins], f"type {self.name!r} pin")
-        _unique([mount.name for mount in self.mechanical.mounts], f"type {self.name!r} mount")
-        _unique([item.name for item in self.ratings.absolute_maximums], f"type {self.name!r} absolute maximum")
-        _unique(list(self.failure_modes), f"type {self.name!r} failure mode")
-        placed: list[str] = []
-        for tier in self.tiers:
-            for parameter_name in tier.parameters:
-                if parameter_name not in names:
-                    raise ValueError(
-                        f"type {self.name!r} tier {tier.name!r} references unknown parameter {parameter_name!r}"
-                    )
-                if parameter_name in placed:
-                    raise ValueError(f"type {self.name!r} parameter {parameter_name!r} is placed in more than one tier")
-                placed.append(parameter_name)
-        for parameter_name in names:
-            if parameter_name not in placed:
-                raise ValueError(f"type {self.name!r} parameter {parameter_name!r} belongs to no tier")
-        if isinstance(self.mechanical.mass, MassFromParameter):
-            self._reference(self.mechanical.mass.parameter, "[mass]", "mechanical.mass")
-        for pin in self.electrical.pins:
-            if pin.voltage_rating is not None:
-                self._reference(pin.voltage_rating, "[mass] * [length] ** 2 / [time] ** 3 / [current]", "pin voltage")
-            if pin.current_rating is not None:
-                self._reference(pin.current_rating, "[current]", "pin current")
-        for item in self.ratings.absolute_maximums:
-            self._reference(item.parameter, None, f"absolute maximum {item.name!r}")
-        if self.ratings.holding_torque is not None:
-            self._reference(self.ratings.holding_torque, "[mass] * [length] ** 2 / [time] ** 2", "holding_torque")
-        for required in REQUIRED_BY_CATEGORY.get(self.category, ()):
-            if required not in names:
-                raise ValueError(f"{self.category} type {self.name!r} must carry parameter {required!r}")
-        for field, category in DECLARING_CATEGORY.items():
-            if getattr(self, field) is not None and self.category != category:
-                raise ValueError(
-                    f"type {self.name!r} declares {field!r}, which only a type of category {category!r} does; its "
-                    f"category is {self.category!r} (LIB-008)"
-                )
-        _unique(list(self.events), f"type {self.name!r} event")
-        if self.category in ATTACH_CATEGORIES and ATTACH_MOUNT not in [m.name for m in self.mechanical.mounts]:
-            raise ValueError(f"{self.category} type {self.name!r} must carry an {ATTACH_MOUNT!r} mount (LIB-031)")
-        if self.category == "end_effector":
-            missing = [event for event in END_EFFECTOR_EVENTS if event not in self.events]
-            if len(missing) > 0:
-                raise ValueError(f"end_effector type {self.name!r} must list the events {missing} (LIB-031)")
-            self._reference("capacity", "[mass]", "capacity")
-        elif len(self.events) > 0:
-            raise ValueError(f"type {self.name!r}: only an end_effector lists attach and release events (LIB-031)")
-        if self.category == "payload":
-            self._reference("mass", "[mass]", "payload mass")
-        if self.category == "sensor" and len(self.failure_modes) == 0:
-            raise ValueError(f"sensor type {self.name!r} must list the failure modes it supports")
-        if self.category == "transmission":
-            slip = self.parameter("slip")
-            if not isinstance(slip, QuantityParameter) or slip.default != 0.0:
-                raise ValueError(f"transmission type {self.name!r} parameter 'slip' must default to zero")
+        problems = type_problems(self)
+        if len(problems) > 0:
+            raise ValueError("\n".join(problems))
         return self
 
-    def _reference(self, name: str, dimension: str | None, where: str) -> None:
-        try:
-            parameter = self.parameter(name)
-        except KeyError as error:
-            raise ValueError(f"type {self.name!r} {where} references unknown parameter {name!r}") from error
-        if not isinstance(parameter, QuantityParameter):
-            raise ValueError(f"type {self.name!r} {where} references flag parameter {name!r}")
-        if dimension is not None and not dimensions_equal(parameter.dimension, dimension):
-            raise ValueError(f"type {self.name!r} {where} parameter {name!r} must have dimension {dimension}")
+
+def type_problems(kind: TypeForm, unread: Collection[str] = ()) -> list[str]:
+    """What a type states that does not fit together, a line each (LIB-007). `unread` is what of its entry has a form
+    that could not be read (`ReadType`): nothing is said to be missing that may be there."""
+    where = f"type {kind.name!r}"
+    known: str | None = kind.category
+    if "category" in unread:
+        known = None
+    names = [parameter.name for parameter in kind.parameters]
+    mounts = [mount.name for mount in kind.mechanical.mounts]
+    problems: list[str] = []
+    for values, what in (
+        (names, "parameter"),
+        ([tier.name for tier in kind.tiers], "tier"),
+        ([pin.name for pin in kind.electrical.pins], "pin"),
+        (mounts, "mount"),
+        ([item.name for item in kind.ratings.absolute_maximums], "absolute maximum"),
+        (list(kind.failure_modes), "failure mode"),
+        (list(kind.events), "event"),
+    ):
+        problems.extend(f"duplicate {where} {what} {value!r}" for value in _twice(values))
+    placed: list[str] = []
+    for tier in kind.tiers:
+        for name in tier.parameters:
+            if name not in names and not may_hold(unread, "parameters", name):
+                problems.append(f"{where} tier {tier.name!r} references unknown parameter {name!r}")
+            placed.append(name)
+    problems.extend(f"{where} parameter {name!r} is placed in more than one tier" for name in _twice(placed))
+    if "tiers" not in unread:
+        problems.extend(f"{where} parameter {name!r} belongs to no tier" for name in names if name not in placed)
+    problems.extend(_reference_problems(kind, known, unread))
+    for required in REQUIRED_BY_CATEGORY.get(known or "", ()):
+        if required not in names and not may_hold(unread, "parameters", required):
+            problems.append(f"{known} {where} must carry parameter {required!r}")
+    for field, category in DECLARING_CATEGORY.items():
+        if getattr(kind, field) is not None and known not in (None, category):
+            problems.append(
+                f"{where} declares {field!r}, which only a type of category {category!r} does; its category is "
+                f"{known!r} (LIB-008)"
+            )
+    if known in ATTACH_CATEGORIES and ATTACH_MOUNT not in mounts and not may_hold(unread, "mounts", ATTACH_MOUNT):
+        problems.append(f"{known} {where} must carry an {ATTACH_MOUNT!r} mount (LIB-031)")
+    missing = [event for event in END_EFFECTOR_EVENTS if event not in kind.events]
+    if known == "end_effector" and len(missing) > 0 and "events" not in unread:
+        problems.append(f"end_effector {where} must list the events {missing} (LIB-031)")
+    if known not in (None, "end_effector") and len(kind.events) > 0:
+        problems.append(f"{where}: only an end_effector lists attach and release events (LIB-031)")
+    if known == "sensor" and len(kind.failure_modes) == 0 and "failure_modes" not in unread:
+        problems.append(
+            f"sensor {where} must list the failure modes it supports under 'failure_modes', of "
+            f"{', '.join(get_args(FailureMode))}"
+        )
+    if known == "transmission" and "slip" in names and not may_hold(unread, "parameters", "slip"):
+        slip = kind.parameter("slip")
+        if not isinstance(slip, QuantityParameter) or slip.default != 0.0:
+            problems.append(f"transmission {where} parameter 'slip' must default to zero")
+    return problems
+
+
+def may_hold(unread: Collection[str], section: str, name: str) -> bool:
+    """Whether what could not be read of a type may be the item `name` of `section`."""
+    return section in unread or f"{section}.{name}" in unread
+
+
+def _reference_problems(kind: TypeForm, category: str | None, unread: Collection[str]) -> list[str]:
+    """A field that names a parameter names one of the type's, a quantity of the dimension the field has."""
+    named: list[tuple[str, str | None, str]] = []
+    if isinstance(kind.mechanical.mass, MassFromParameter):
+        named.append((kind.mechanical.mass.parameter, "[mass]", "mechanical.mass"))
+    for pin in kind.electrical.pins:
+        if pin.voltage_rating is not None:
+            named.append((pin.voltage_rating, "[mass] * [length] ** 2 / [time] ** 3 / [current]", "pin voltage"))
+        if pin.current_rating is not None:
+            named.append((pin.current_rating, "[current]", "pin current"))
+    named.extend((item.parameter, None, f"absolute maximum {item.name!r}") for item in kind.ratings.absolute_maximums)
+    if kind.ratings.holding_torque is not None:
+        named.append((kind.ratings.holding_torque, "[mass] * [length] ** 2 / [time] ** 2", "holding_torque"))
+    declared = {parameter.name: parameter for parameter in kind.parameters}
+    # Of a parameter the category requires, its absence is told by that rule.
+    if category == "end_effector" and "capacity" in declared:
+        named.append(("capacity", "[mass]", "capacity"))
+    if category == "payload" and "mass" in declared:
+        named.append(("mass", "[mass]", "payload mass"))
+    problems: list[str] = []
+    for name, dimension, where in named:
+        head = f"type {kind.name!r} {where}"
+        parameter = declared.get(name)
+        if parameter is None:
+            if not may_hold(unread, "parameters", name):
+                problems.append(f"{head} references unknown parameter {name!r}")
+        elif not isinstance(parameter, QuantityParameter):
+            problems.append(f"{head} references flag parameter {name!r}")
+        elif dimension is not None and not dimensions_equal(parameter.dimension, dimension):
+            problems.append(f"{head} parameter {name!r} must have dimension {dimension}")
+    return list(dict.fromkeys(problems))
+
+
+def _twice(values: Sequence[str]) -> list[str]:
+    return [value for value in dict.fromkeys(values) if values.count(value) > 1]
 
 
 def _unique(values: list[str], what: str) -> None:
@@ -1194,6 +1234,138 @@ def yaml_loader() -> YAML:
     return yaml
 
 
+# ===== What can be read of a refused type ===============================
+
+
+@dataclass(frozen=True)
+class ReadType:
+    """A type of a catalog file whose entry pydantic refuses, as far as it can be read: `kind` without the fields and
+    items of a wrong form, a stand-in where one is required, and `unread` naming them (`parameters.<name>`,
+    `pins.<name>`, `mounts.<name>`, else the top field or the whole list). `refused` is false when its form is right
+    and only its parts do not fit together."""
+
+    index: int
+    kind: TypeForm
+    unread: frozenset[str]
+    refused: bool
+
+
+# What stands in for a required field that is missing or of a wrong form, by its place.
+_STAND_INS: dict[tuple[str, ...], Any] = {
+    ("name",): "unread",
+    ("version",): "0.0.0",
+    ("category",): "body",
+    ("parameters",): [{"name": "unread", "dimension": "dimensionless"}],
+    ("tiers",): [{"name": "unread", "parameters": []}],
+    ("mechanical",): {"mass": {"source": "geometry"}, "mounts": []},
+    ("mechanical", "mass"): {"source": "geometry"},
+    ("mechanical", "mounts"): [],
+    ("electrical",): {"pins": []},
+    ("electrical", "pins"): [],
+    ("ratings",): {"absolute_maximums": []},
+    ("ratings", "absolute_maximums"): [],
+    ("thermal",): {"held_constant": True, "temperature": "298.15 K"},
+    ("plugin",): {"python": "unread:unread"},
+}
+_NAMED_LISTS: dict[tuple[str, ...], str] = {
+    ("parameters",): "parameters",
+    ("electrical", "pins"): "pins",
+    ("mechanical", "mounts"): "mounts",
+}
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _leave_out(entry: dict[str, Any], place: tuple[str | int, ...], absent: bool, unread: set[str]) -> bool:
+    """Take out of `entry` what the error at `place` is about, or what lacks the field it is about when that is
+    `absent`; False when there is nothing to take. An error's place also holds the names of union branches, which are
+    no keys."""
+    keys: list[str | int] = []
+    held: Any = entry
+    holders: list[Any] = []
+    for key in place:
+        there = isinstance(held, dict) and key in held
+        if there or (isinstance(held, list) and isinstance(key, int) and key < len(held)):
+            keys.append(key)
+            holders.append(held)
+            held = held[key]
+    if absent and (*keys, place[-1]) in _STAND_INS:
+        keys.append(place[-1])
+        holders.append(held)
+    while len(keys) > 0:
+        where = tuple(keys)
+        for section, name in _NAMED_LISTS.items():
+            if where == section[: len(where)]:
+                unread.add(name)
+            elif where[: len(section)] == section:
+                item = holders[len(section)][where[len(section)]]
+                label = name
+                if isinstance(item, dict) and isinstance(item.get("name"), str):
+                    label = f"{name}.{item['name']}"
+                unread.add(label)
+        if where[0] not in ("parameters", "electrical", "mechanical"):
+            unread.add(str(where[0]))
+        if where == ("parameters",):
+            unread.add("tiers")
+        stand_in = _STAND_INS.get(where)  # type: ignore[arg-type]
+        if stand_in is None:
+            del holders[-1][keys[-1]]
+            return True
+        if holders[-1].get(keys[-1]) != stand_in:
+            holders[-1][keys[-1]] = _plain(stand_in)
+            return True
+        keys.pop()
+        holders.pop()
+    return False
+
+
+def _read_type(index: int, entry: dict[str, Any]) -> ReadType | None:
+    unread: set[str] = set()
+    refused = False
+    stated = str(entry.get("name"))
+    while True:
+        try:
+            kind = TypeForm.model_validate(entry).model_copy(update={"name": stated})
+            return ReadType(index, kind, frozenset(unread), refused)
+        except ValidationError as error:
+            refused = True
+            first = error.errors(include_url=False)[0]
+            if not _leave_out(entry, first["loc"], first["type"] == "missing", unread):
+                return None
+
+
+def refused_types(data: Any) -> list[ReadType]:
+    """The types of a catalog file that pydantic refuses, as far as each can be read."""
+    if not isinstance(data, Mapping) or not isinstance(data.get("types"), list):
+        return []
+    found: list[ReadType] = []
+    for index, raw in enumerate(data["types"]):
+        if not isinstance(raw, Mapping):
+            continue
+        try:
+            ComponentType.model_validate(raw)
+        except ValidationError:
+            read = _read_type(index, _plain(raw))
+            if read is not None:
+                found.append(read)
+    return found
+
+
+def _types_beside(data: Any) -> list[str]:
+    """What does not fit together in the types whose form is refused, which pydantic then does not look at."""
+    lines: list[str] = []
+    for read in refused_types(data):
+        if read.refused:
+            lines.extend(f"types.{read.index}: {line}" for line in type_problems(read.kind, read.unread))
+    return lines
+
+
 class _StatedTypes(StrictModel):
     model_config = ConfigDict(extra="ignore", strict=True, title="ComponentCatalogFile")
 
@@ -1225,6 +1397,7 @@ def stated_types(path: Path, data: Any, known: Mapping[str, ComponentType] | Non
                 CatalogFile.model_validate(data)
             except ValidationError as whole:
                 lines = [*format_errors(whole), *_parts_beside(data, whole, known, all_types=False)]
+            lines.extend(_types_beside(data))
         raise _refused(path, lines) from error
 
 

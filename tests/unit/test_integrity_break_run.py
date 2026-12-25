@@ -124,18 +124,19 @@ CRATE_HEAVY = 3.0
 
 
 def first_loaded_force() -> tuple[float, float]:
-    """The block weld's recorded force before the crate's change and in the row two ticks after it, derived from one
+    """The block weld's recorded force before the crate's change and in the row one tick after it, derived from one
     step of the engine's scheme (backward Euler on the welds' springs and dampers, positions q + h v').
 
     At rest each weld carries what hangs below it exactly: the block weld (M_w = BLOCK + CRATE_HEAVY, sized for the
     crate's heaviest mass: k_b = M_w w^2, c_b = 2 M_w w) holds F_0 = (BLOCK + CRATE_START) g at the sag x_0 = -F_0 /
     k_b; the crate's default weld (k_c = m w^2 with the crate's current mass m, ENG-035) sags g / w^2 whatever m. The
-    change to m2 is applied before the step at t_s (the physics party's schedule), so the row t_s + h still records
-    the state at t_s, F_0. In the step from t_s the crate's weld, re-scaled to m2, holds m2 g at the same sag, so
+    change to m2 is applied before the step at t_s (the physics party's schedule), so the row t_s, whose step came
+    before it, records F_0. In the step from t_s the crate's weld, re-scaled to m2, holds m2 g at the same sag, so
     with a = k_c h + c_c = m2 (w^2 h + 2 w), b = k_b h + c_b = M_w (w^2 h + 2 w) and the relative rate v_c - v_b:
       crate: m2 v_c / h = -(a)(v_c - v_b)                  -> v_c = a v_b / (m2 / h + a)
       block: BLOCK v_b / h = -(m2 - CRATE_START) g - b v_b + a (v_c - v_b)
-    and the weld force at the new state, the row t_s + 2h, is F_1 = -k_b (x_0 + h v_b) - c_b v_b = F_0 - b v_b."""
+    and the weld force that step applied, recorded in the row t_s + h (ENG-035), is F_1 = -k_b (x_0 + h v_b) - c_b v_b =
+    F_0 - b v_b."""
     m2 = CRATE_HEAVY
     weld = BLOCK + CRATE_HEAVY
     a = m2 * (W * W * H + 2.0 * W)
@@ -193,10 +194,10 @@ def _weld_forces(driver: CoreDriver) -> Any:
 def test_a_load_crossing_the_breaking_load_between_ticks_releases_the_block_at_the_derived_tick(
     tmp_path: Path,
 ) -> None:
-    # The crate's change at t_s = 120 ms lifts the block weld's recorded force from F_0 (rows up to 121 ms) to F_1
-    # (row 122 ms, first_loaded_force); B halfway between, so the load crosses B strictly between the rows 121 and
-    # 122 ms, after the evaluation start. The party requests the release in row 122 ms, physics applies it before its
-    # next step and lists it in row 123 ms (ruling 26); nothing before.
+    # The crate's change at t_s = 120 ms lifts the block weld's recorded force from F_0 (rows up to 120 ms) to F_1
+    # (row 121 ms, first_loaded_force); B halfway between, so the load crosses B strictly between the rows 120 and
+    # 121 ms, after the evaluation start. The party requests the release in row 121 ms, physics applies it before its
+    # next step and lists it in row 122 ms (ruling 26); nothing before.
     f_0, f_1 = first_loaded_force()
     breaking = 0.5 * (f_0 + f_1)
     print(f"block weld: F_0 {f_0:.9g} N, F_1 {f_1:.9g} N, breaking load {breaking:.9g} N")
@@ -205,17 +206,17 @@ def test_a_load_crossing_the_breaking_load_between_ticks_releases_the_block_at_t
     times, positions = _positions(driver)
     forces = np.linalg.norm(_weld_forces(driver)[:, 0, :], axis=1)
     row = {round(float(t) * 1000.0): n for n, t in enumerate(times)}
-    print(f"recorded block weld force: 121 ms {forces[row[121]]:.9g} N, 122 ms {forces[row[122]]:.9g} N")
-    assert np.all(forces[: row[121] + 1] < breaking)
-    assert forces[row[121]] == pytest.approx(f_0, rel=1e-9)
-    assert forces[row[122]] == pytest.approx(f_1, rel=1e-9)
+    print(f"recorded block weld force: 120 ms {forces[row[120]]:.9g} N, 121 ms {forces[row[121]]:.9g} N")
+    assert np.all(forces[: row[120] + 1] < breaking)
+    assert forces[row[120]] == pytest.approx(f_0, rel=1e-9)
+    assert forces[row[121]] == pytest.approx(f_1, rel=1e-9)
     trace = driver.integrity_trace
     assert len(trace.requests) == 1
     # The block's weld (payload 1, carrier the post 0) once; the crate's weld (payload 2) is released by the case's
     # fault at 190 ms, listed at 191 ms.
     released = [change for change in _changes(driver) if change[1].startswith("load_released")]
     assert len(released) == 2
-    assert released[0][0] == pytest.approx(0.123, abs=1e-12)
+    assert released[0][0] == pytest.approx(0.122, abs=1e-12)
     assert released[0][1] == "load_released payload 1 value 0"
     assert released[1][0] == pytest.approx(0.191, abs=1e-12)
     assert released[1][1] == "load_released payload 2 value 1"
@@ -224,15 +225,15 @@ def test_a_load_crossing_the_breaking_load_between_ticks_releases_the_block_at_t
     assert "fastening 'block_mount' built breakable: 'block' welded to 'post'" in lines[0]
     assert f"composite M = {BLOCK + CRATE_HEAVY:.6g} kg" in lines[0]
     assert lines[0] in result.report.approximations
-    # Free from the step at 122 ms: the block and the crate interact only through the crate's weld, an internal
+    # Free from the step at 121 ms: the block and the crate interact only through the crate's weld, an internal
     # force, so their centre of mass moves by the engine's free-body recurrence under g alone, y_(k+1) - 2 y_k +
     # y_(k-1) = -g h^2 exactly (rounding only, 1e-12 m), from the row after the first free step until the crate's
-    # release (internal too) and the end. Before 122 ms the block stays within its weld's static figure.
+    # release (internal too) and the end. Before 121 ms the block stays within its weld's static figure.
     com = (BLOCK * positions[:, 1, 1] + CRATE_HEAVY * positions[:, 2, 1]) / (BLOCK + CRATE_HEAVY)
-    second = com[row[123] + 1 :] - 2.0 * com[row[123] : -1] + com[row[123] - 1 : -2]
+    second = com[row[122] + 1 :] - 2.0 * com[row[122] : -1] + com[row[122] - 1 : -2]
     print(f"free centre of mass: second difference {second.min():.12e} to {second.max():.12e}, -g h^2 {-G * H * H:.6e}")
     np.testing.assert_allclose(second, -G * H * H, rtol=0.0, atol=1e-12)
-    assert np.all(np.abs(positions[: row[122] + 1, 1, 1]) <= G / W**2 + 1e-9)
+    assert np.all(np.abs(positions[: row[121] + 1, 1, 1]) <= G / W**2 + 1e-9)
 
 
 @pytest.mark.req("INT-030", "BLD-031")

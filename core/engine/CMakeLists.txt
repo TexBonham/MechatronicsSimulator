@@ -32,6 +32,7 @@ target_include_directories(mechsim_engine PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc
 target_link_libraries(mechsim_engine PUBLIC Eigen3::Eigen PRIVATE mechsim_warnings)
 
 add_executable(mechsim_engine_tests
+    tests/test_applied_reaction.cpp
     tests/test_carried_loads.cpp
     tests/test_carried_mass.cpp
     tests/test_carried_stability.cpp

@@ -7,11 +7,11 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 
 | File | Holds |
 |---|---|
-| `schema.py` | pydantic models, `load_catalog_file(path, types=None)` (`types`: those other files state, LIB-007; its steps `read_catalog`, `stated_types`, `catalog_file`), `--write-schema` |
+| `schema.py` | pydantic models, `load_catalog_file(path, types=None)` (`types`: those other files state, LIB-007; its steps `read_catalog`, `stated_types`, `catalog_file`), `--write-schema`; `TypeForm` is a type's fields, `ComponentType` holds them to each other by `type_problems(kind, unread=())`, every line at once; `refused_types(data)` = the types pydantic refuses as far as they can be read (`ReadType`: stand-ins for what is wrong, `unread` naming it), so that the other faults are told with those of form; a new rule asks `may_hold(unread, section, name)` before it says a thing is missing |
 | `catalog/*.yaml` | One file per type: `types:` plus `parts:`; hook validates against `component.json` |
 | `plugin.py` | LIB-009 resolution: `resolve_signal_plugin(type, slow_path, base)` -> `SignalPlugin(cpp or python class)`: `plugin.cpp` unless `slow_path` names the type, else `plugin.python`; `signal_component_class` (imported by `pkg.mod:Class`, a `base` subclass defining every `SIGNAL_METHODS`), `slow_path_problems(names, registry, (type, category) pairs)` (duplicate, unknown, no `plugin.python`, no signal-layer instance) and `check_slow_path` raising it; `override_tier_problem(kind, part, tier, parameter)` (LIB-016, every type); `python_calls(cls, base)` of `LAYER_CALLS`; every failure a `PluginError` (ValueError) naming type, module path and cause |
 | `slow_path/` | `SlowPathComponent` (Python base: names, faults, clock, `SignalRng` from the clock seed, notes) and the counterparts `LimitSwitch`, `IncrementalEncoder` (also `linear_encoder`), `LoadCell` (`cls(instance, params)` with `make_signal_component`'s keys; operation order in `sig.md`, SIG-030); needs the built extension |
-| `registry.py` | `Registry` (types and parts merged from every catalog file; `joined(files)` reads all types before any part, `without(path)`), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `check_catalog_file(path, registry)` (`validate`: beside the registry and the folder's other files, so a folder loads when each file passes), `default_registry()` (only the default of an entry point given no registry: pass the run's); `BUILT_INS`: per C++ signal-layer built-in the category, parameters (`needs`, `takes`, `optional`, with dimensions), pins (`ports`, `outputs` it drives, `runner` the run feeds; `inputs()`, `driven()`, `rail()`) and declarations (`targets`, `required`, `fields`, `acts_on`) it reads of a type (LIB-008); `FORMS`: the same per transmission form, for a type that declares `transmission`, whose `plugin.cpp` may name no built-in and no other form; both checked at load by `built_in_problem(kind)` and `tier_problem(kind, part)`; the built-ins' names (`STEPPER`, `BRAKE`, ...) are its constants; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>` of a type of category `fastener`, unknown raises) |
+| `registry.py` | `Registry` (types and parts merged from every catalog file; `joined(files)` reads all types before any part, `without(path)`), `load_registry(dir, *extra)` (extra: user catalog folders beside the shipped one), `check_catalog_file(path, registry)` (`validate`: beside the registry and the folder's other files, so a folder loads when each file passes), `default_registry()` (only the default of an entry point given no registry: pass the run's); `BUILT_INS`: per C++ signal-layer built-in the category, parameters (`needs`, `takes`, `optional`, with dimensions), pins (`ports`, `outputs` it drives, `runner` the run feeds; `inputs()`, `driven()`, `rail()`) and declarations (`targets`, `required`, `fields`, `acts_on`) it reads of a type (LIB-008); `FORMS`: the same per transmission form, for a type that declares `transmission`, whose `plugin.cpp` may name no built-in and no other form; both checked at load by `built_in_problem(kind, unread=())` (nothing `type_problems` says as well) and `tier_problem(kind, part)` (`not_given(values, *names)`, which `core_wiring.py` asks too); the built-ins' names (`STEPPER`, `BRAKE`, ...) are its constants; `resolve_part(name, overrides)`; `parameter_override(type, parameter, value)` (LIB-016: dimension or flag checked, returns the value to store) and `substitute_part(type, part)` (LIB-017: part exists and is of that type), both raise `RegistryError`; `fastener_grade(grade, size)` (LIB-039: part `fastener_grade_name(grade, size)` = `iso898_<class>_<size>` of a type of category `fastener`, unknown raises) |
 
 ## Model
 
@@ -71,8 +71,9 @@ Component types and shipped catalog (LIB). Schema `schemas/component.json` from 
 
 | Section | File | Line |
 |---|---|---|
-| Parameters | schema.py | 128 |
-| Facets | schema.py | 222 |
-| ComponentType | schema.py | 343 |
-| CatalogPart | schema.py | 495 |
-| CatalogFile | schema.py | 1073 |
+| Parameters | schema.py | 129 |
+| Facets | schema.py | 223 |
+| ComponentType | schema.py | 344 |
+| CatalogPart | schema.py | 535 |
+| CatalogFile | schema.py | 1113 |
+| What can be read of a refused type | schema.py | 1237 |

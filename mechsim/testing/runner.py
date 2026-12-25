@@ -23,6 +23,8 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
+from mechsim.builder.preflight import failed_check
+from mechsim.builder.run_rules import SIGNIFICANT_DIGITS, broken_rate, rate_fraction, whole_hertz
 from mechsim.builder.wiring import core_type
 from mechsim.design.schema import (
     CHOICE,
@@ -113,7 +115,6 @@ from mechsim.units import (
 )
 
 DEFAULT_PHYSICS_STEP = 0.001
-SIGNIFICANT_DIGITS = 12
 BASELINE_FILE = "baseline.yaml"
 # The design of a case or suite that did not load far enough to name one.
 UNKNOWN_DESIGN = DesignRef(name="unknown", version="0.0.0")
@@ -146,10 +147,6 @@ class RunnerError(ValueError):
 
 def seconds_fraction(seconds: float) -> Fraction:
     return Fraction(f"{seconds:.{SIGNIFICANT_DIGITS}g}")
-
-
-def rate_fraction(hertz: float) -> Fraction:
-    return Fraction(f"{hertz:.{SIGNIFICANT_DIGITS}g}")
 
 
 def rational_lcm(first: Fraction, second: Fraction) -> Fraction:
@@ -484,6 +481,21 @@ def prepare(
     return Prepared(case_path, design_path, written, case, design, limits, bound, design_file, case_file)
 
 
+def design_without(prepared: Prepared, name: str) -> Design:
+    """The design of the prepared case but for the value its `parameters` give `name`: the parameter's default, or open
+    again, or the instance's own part or value."""
+    path = prepared.design_path
+    registry = design_registry(prepared.design)
+    raw = _plain(path, "design")
+    written = _validate_design(raw, path, registry, prepared.design._loaded_catalog)
+    kept = {key: value for key, value in prepared.written.parameters.items() if key != name}
+    values, instances = split_instance_values(kept)
+    declared = {item.name: item for item in (*written.open_parameters, *prepared.written.open_parameters)}
+    apply_instance_overrides(raw, written, instances, registry)
+    data = _substitute(raw, resolve_open_values(declared, values, {}), frozenset({"open_parameters"}))
+    return _validate_design(data, path, registry, prepared.design._loaded_catalog)
+
+
 def _noise_problems(case: Case, design: Design, registry: Registry) -> list[str]:
     """Each `sensor_noisy` fault whose standard deviation is in another unit than its sensor's reading (TST-004). The
     unit is that of the type's own noise parameters, a density's (per root hertz) without the density; a type with no
@@ -529,18 +541,35 @@ def _si(value: Any, what: str) -> float:
     raise RunnerError(f"{what}: unresolved {value}")
 
 
+def _set_rate(case: Case) -> Any:
+    """The controller's rate the case sets in place of the design's `firmware.tick_rate`; None when it sets none."""
+    if case.rates is None:
+        return None
+    return case.rates.control_rate
+
+
+def design_as_run(case: Case, design: Design) -> Design:
+    """The design a run of the case takes: the controller ticks at the rate the case sets, where it sets one. That rate
+    is the case's to answer for (`rate_problems`): one the firmware cannot be built for stands here as the whole number
+    above it, so that nothing is said of the design's own field."""
+    rate = _set_rate(case)
+    if design.firmware is None or rate is None:
+        return design
+    if isinstance(rate, float) and not whole_hertz(rate):
+        rate = float(math.ceil(rate))
+    firmware = design.firmware.model_copy(update={"tick_rate": rate})
+    return design.model_copy(update={"firmware": firmware})
+
+
 def run_rates(case: Case, design: Design) -> tuple[Fraction, Fraction | None, Fraction]:
     """Physics, control (None without one) and base rate: from the case, else the design (firmware tick) and the 1 ms
     default step."""
     step = DEFAULT_PHYSICS_STEP
     control: Fraction | None = None
     if design.firmware is not None:
-        control = rate_fraction(_seconds(design.firmware.tick_rate, "firmware.tick_rate"))
-    if case.rates is not None:
-        if case.rates.physics_step is not None:
-            step = _seconds(case.rates.physics_step, "rates.physics_step")
-        if case.rates.control_rate is not None:
-            control = rate_fraction(_seconds(case.rates.control_rate, "rates.control_rate"))
+        control = rate_fraction(_seconds(_set_rate(case) or design.firmware.tick_rate, "the controller's rate"))
+    if case.rates is not None and case.rates.physics_step is not None:
+        step = _seconds(case.rates.physics_step, "rates.physics_step")
     physics = 1 / seconds_fraction(step)
     if control is None:
         return physics, None, physics
@@ -557,6 +586,19 @@ def rate_refusal(physics: Fraction, control: Fraction | None, base: Fraction) ->
         f"rates.physics_step: the controller's tick of {float(1 / control):.6g} s is not a whole number of physics "
         f"steps of {float(1 / physics):.6g} s: give that tick or a whole part of it"
     )
+
+
+def rate_problems(case: Case, design: Design) -> list[str]:
+    """Why no run has these rates, each line by the field the value stands in: the design's own tick rate is its check's
+    to tell (DES-058)."""
+    problems: list[str] = []
+    rate = _set_rate(case)
+    if design.firmware is not None and isinstance(rate, float) and not whole_hertz(rate):
+        problems.append(broken_rate("rates.control_rate", rate))
+    refusal = rate_refusal(*run_rates(case, design))
+    if refusal is not None:
+        problems.append(refusal)
+    return problems
 
 
 def run_config(case: Case, design: Design, build: BuildResult, dry: bool = False) -> RunConfig:
@@ -713,14 +755,11 @@ def _check_evaluation_start(case: Case, design: Design) -> None:
 def start_problems(case: Case, design: Design) -> list[str]:
     """Every reason in the case itself for which `run_case` refuses it between `prepare` and the driver, all at once
     (TST-030): the run's own functions say them. A value left open is not one: what closes it may be."""
-    problems: list[str] = []
     try:
-        physics, control, base = run_rates(case, design)
+        physics, _, base = run_rates(case, design)
     except RunnerError:
-        return problems
-    refusal = rate_refusal(physics, control, base)
-    if refusal is not None:
-        problems.append(refusal)
+        return []
+    problems = rate_problems(case, design)
     checks: list[Callable[[], object]] = [
         lambda: _check_static_start_window(case, physics),
         lambda: fault_timeline(case, base),
@@ -776,7 +815,8 @@ class RunResult:
 class Services:
     """What a run needs from outside the runner: a fresh driver per run, the builder, the archive writer, the
     integrity check that attaches the per-member table to each run (brief I1; none until it lands), the design rules,
-    and what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039)."""
+    what emulated mode refuses of a build and the case's faults before the emulator starts (CTL-009, CTL-039), and why
+    the driver runs no case of a design, given as the case runs it (`design_as_run`, DES-058)."""
 
     driver: DriverFactory
     builder: Builder
@@ -786,6 +826,7 @@ class Services:
     integrity: IntegrityCheck | None = None
     rules: Callable[[Any, Path], RulesReport | None] | None = None
     emulated: Callable[[Any, Sequence[ScheduledFault]], list[str]] | None = None
+    problems: Callable[[Design], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -919,7 +960,7 @@ def run_case(
         case = case.model_copy(update={"seed": variant.seed})
     rules: RulesReport | None = None
     try:
-        build = services.builder(prepared.design, case.physics.adapter)
+        build = _built(services, case, prepared.design)
         rules = design_rules(services, build)
         config = run_config(case, prepared.design, build, dry)
         commands = command_timeline(case, config.base_rate)
@@ -1018,6 +1059,32 @@ def run_case(
         remarks,
     )
     return RunResult(_scored(score, variant), report, metadata, archive, config, tuple(commands), tuple(faults))
+
+
+def _built(services: Services, case: Case, design: Design) -> BuildResult:
+    """The model of the design as the case runs it, or everything it is refused for (DES-058) and what is wrong with the
+    rates the case runs it at (TST-030), before any firmware is built. The builder is
+    asked although the check has refused the design, and its words come first: `suite --write-baseline` tells a design
+    that does not build from one a driver cannot run by which of the two refuses it (TST-027)."""
+    problems: list[str] = []
+    rates = rate_problems(case, design)
+    design = design_as_run(case, design)
+    if services.problems is not None:
+        try:
+            problems = [*rates, *services.problems(design)]
+        except RunnerError:
+            raise
+        except Exception as error:
+            raise RunnerError(failed_check(error)) from error
+    try:
+        build = services.builder(design, case.physics.adapter)
+    except RunnerError as error:
+        said = str(error).splitlines()
+        rest = [line for line in problems if not set(line.splitlines()) <= set(said)]
+        raise RunnerError("\n".join([str(error), *rest])) from error
+    if len(problems) > 0:
+        raise RunnerError("\n".join(problems))
+    return build
 
 
 def _design_folder(design: Design, report: RunReport) -> tuple[tuple[str, bytes], ...]:
