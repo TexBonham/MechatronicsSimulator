@@ -33,4 +33,5 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-D1: the archive repeats its run, a digest over a design's files | schema-author | 374K | 262897c; the gantry suite run whole in scratch, nothing moved |
 | 2026-12-25 | Invariant audit of M9-D1 | invariant-auditor (Sonnet) | 90K | a run ended by a changed file could replace a good baseline entry (V3's file) |
 | 2026-12-25 | M9-V3: validate warns; a baseline keeps its results | module-writer | 490K, 93 calls | 5abb334; twelve kinds of mistake, three warnings on shipped files (the gantry's upper switches) |
-| 2026-12-25 | Stage review of M9-D1 | Fable (general-purpose) | see its notice | 26 calls; accept with fixes; 104 edits at six moments of a run, no archive that is not what ran |
+| 2026-12-25 | Stage review of M9-D1 | Fable (general-purpose) | 219K | 26 calls; accept with fixes; 104 edits at six moments of a run, no archive that is not what ran |
+| 2026-12-25 | Invariant audit of M9-V3 | invariant-auditor (Sonnet) | see its notice | no invariant broken; the list of what no run reads can fall behind |
