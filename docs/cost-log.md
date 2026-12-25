@@ -42,3 +42,4 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-E3 part 2: a taut set that always settles | module-writer (resumed) | 531K, 58 calls (whole transcript) | cdd5187; 224 of 400 random rigs stopped before, none now |
 | 2026-12-25 | Invariant audit of M9-E3 | invariant-auditor (Sonnet) | 106K | no user told of a settled step; a test's bound wider than its row |
 | 2026-12-25 | Stage review of M9-E3 | Fable (general-purpose) | 311K | 43 calls; part 1 accepted; part 2: runs that ended in an error now pass with energy from nothing |
+| 2026-12-25 | M9-E3 fix round: a rope's energy from nothing weighed, the run ended or the line written | module-writer (resumed) | 747K, 49 calls (whole transcript) | 23b3997; the stop reaches ordinary steps of a run whose set came back |
