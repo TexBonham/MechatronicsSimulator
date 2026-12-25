@@ -1835,7 +1835,7 @@ std::string MultibodyProvider::unresolved_rope(Eigen::Index rope, const RopeWork
     out << name << " moves too fast for a step of " << h << " s: the step from " << work.time << " s made "
         << 100.0 * work.share << " % of the energy of the rope's own motion and stretch from nothing (limit "
         << 100.0 * config_.rope_energy_limit << " %, ENG-047), a segment turning by " << work.turn
-        << " rad in it; use a smaller physics step or fewer segments";
+        << " rad in it; use a smaller physics step (more substeps) or fewer segments";
     return out.str();
 }
 
@@ -3718,7 +3718,7 @@ StepHealth MultibodyProvider::step(Integrator& integrator, State& state) {
                 throw SolverNonConvergenceError(
                     before.t, "the taut set of" + judged_segments() + " came back and did not settle in " +
                                   std::to_string(config_.rope_return_cap) +
-                                  " more solves (rope return cap); run it at a smaller physics step");
+                                  " more solves (rope return cap); run it at a smaller physics step (more substeps)");
             }
             rope_set_ = std::move(next);
         }

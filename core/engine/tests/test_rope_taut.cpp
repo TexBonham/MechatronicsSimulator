@@ -1205,7 +1205,7 @@ TEST_CASE("a rope that gains energy from nothing ends the run once its set has c
             rig.name.c_str(), message.c_str(), rise, let_go, fine);
         CHECK(message.find("rope 'sling'") != std::string::npos);
         CHECK(message.find("% of the energy of the rope's own motion and stretch from nothing") != std::string::npos);
-        CHECK(message.find("smaller physics step or fewer segments") != std::string::npos);
+        CHECK(message.find("smaller physics step (more substeps) or fewer segments") != std::string::npos);
         // More than all the motion it began with, the rod's m arm^2 / 3 at its rate.
         CHECK(let_go > began);
         CHECK(fine <= 0.0);

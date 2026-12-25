@@ -1356,6 +1356,11 @@ def rope_lines(model: PhysicsModel, values: RopeValues, substeps: int = 1) -> tu
                 "pieces go slack and taut within one time step: up to the share in brackets of the rope's energy came "
                 f"from nothing. If swing or pull matters, raise `substeps` until that is {share_text(0.0)}."
             )
+            if share_text(float(share)) == share_text(0.0):
+                text = (
+                    "pieces go slack and taut within one time step, and the share in brackets of the rope's energy at "
+                    "most came from nothing. Nothing to do."
+                )
             returned.append(Approximation(detail, Plain(text, "Rope", ((rope.name, share_text(float(share))),))))
         if int(above) > 0:
             again, needed = advice(TOO_FAST_FACTOR * substeps)
@@ -1364,12 +1369,15 @@ def rope_lines(model: PhysicsModel, values: RopeValues, substeps: int = 1) -> tu
                 f"{100.0 * float(limit):.3g} % of the energy of the rope's own motion and stretch made from nothing in "
                 f"{int(above)} of {int(steps)} engine steps, the worst at {float(at):.6g} s "
                 f"({100.0 * float(share):.3g} %, a segment turning by {float(turn):.3g} rad); its motion and tension "
-                "are not to be relied on from there: use a smaller physics step or fewer segments (ENG-047, PHY-041)"
+                "are not to be relied on from there: use a smaller physics step (more substeps) or "
+                "fewer segments (ENG-047, PHY-041)"
             )
             text = (
                 "too fast for this time step: one made the share in brackets of the rope's energy from nothing. Swing "
                 f"and pull are wrong after that: {again}."
             )
+            if again == TAKES_MORE:
+                text = text.replace(again, "a run they can be trusted in takes about {substeps} `substeps`")
             subject = (rope.name, f"{share_text(float(share))} at {float(at):.3g} s")
             over.append(Approximation(detail, Plain(text, "Rope", (subject,), needed)))
     return (*returned, *over)

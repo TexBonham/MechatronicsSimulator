@@ -101,7 +101,7 @@ def test_a_returned_set_and_a_step_over_the_limit_have_a_line_each() -> None:
     assert second.startswith("rope 'stay': ")
     assert "more than 10 % of the energy of the rope's own motion and stretch made from nothing in 7 of 2000" in second
     assert "the worst at 0.75 s (42 %, a segment turning by 0.31 rad)" in second
-    assert "smaller physics step or fewer segments" in second
+    assert "smaller physics step (more substeps) or fewer segments" in second
     assert "sling" not in second
     both = rope_lines(model, (2000, 5e-4, 0.1, [came_back, over]))
     assert both == (first, second)
@@ -155,6 +155,9 @@ def test_the_adapter_counts_the_steps_a_set_came_back_in() -> None:
     assert "(under 0.1 %)" not in line.plain.printed()
     (finer,) = rope_lines(model, _run(model, 1.5, 600, substeps=5).rope_record().values(), 5)
     assert "(under 0.1 %)" in finer.plain.printed()
+    assert finer.plain.printed().endswith("Nothing to do.")
+    assert "raise `substeps` until that is under 0.1 %" in line.plain.printed()
+    assert_plain(finer)
     record = adapter.rope_record()
     adapter.reset()
     joint = model.bodies[0].joint
@@ -172,7 +175,7 @@ def test_a_run_whose_set_came_back_ends_at_a_step_over_the_limit_by_name() -> No
     with pytest.raises(core.AdapterError, match=r"rope 'sling' moves too fast for a step of 0\.001 s") as caught:
         _run(model, 1.5, 600)
     assert "% of the energy of the rope's own motion and stretch from nothing (limit 10 %" in str(caught.value)
-    assert "use a smaller physics step or fewer segments" in str(caught.value)
+    assert "use a smaller physics step (more substeps) or fewer segments" in str(caught.value)
     fine = _run(model, 1.5, 6000, rate=10000).rope_record().values()
     assert fine[3][0][5] == 0
     assert fine[3][0][2] <= fine[2]

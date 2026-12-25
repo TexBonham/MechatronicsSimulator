@@ -351,9 +351,11 @@ uv run python -c "import h5py, json; print(*json.loads(h5py.File('../lever/runs/
 
 **`substeps`** are how many steps the simulator takes within each of its time steps of 1 ms: a `physics: {substeps: 7}` in the case. The
 run takes up to that many times as long, the recording stays as big. Where several lines name a number take the largest, run again, and
-trust what stays. More is not better with a stepper motor on a gear or belt without `damping_ratio`: its pull is worked out once every
-1 ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at
-28, as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none.
+trust what stays. More is not better with a stepper motor on a gear or belt without `damping_ratio`: its pull is worked out once every 1
+ms, and beyond the largest number a line named it can shake itself until it loses steps that a real one keeps. A turntable passed at 28,
+as advised, and lost 16 steps at 280; with `damping_ratio: "0.02"` on its gear it lost none (a gear or belt type of your own declares
+that parameter first, as the gearbox below does). A run that ends with `moves too fast for a step` names a rope: run it again with ten
+times the `substeps`.
 
 **`ringing dies out too soon`**, as in the lever's own: something in the machine, here the motor on its gear, swings faster than steps of
 1 ms can follow, and its swings come out too small. On the lift with 5 `substeps` the end height moved by 0.001 mm and the least torque
