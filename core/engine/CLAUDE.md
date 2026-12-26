@@ -149,7 +149,7 @@ cap `iteration_cap` (50) else `SolverNonConvergenceError`; then `projection_iter
 min-norm steps; drift > `drift_threshold_m/_rad` (1e-6) throws `DriftError(t, cause, index)`.
 `step(integrator, state)`: steps, records `outputs()` (body pose and twists; joint `S^T f` and wrench; constraint
 impulse, force, errors; `contacts`; `payloads`), clears inputs. `record_step_forces` puts contacts, drag and welds into the balance and the outputs as the step
-applied them: `ContactRecord`, `DragRecord`, `WeldRecord` hold each term's law, its map from v and its start rate from the last `evaluate`, read at the solved velocity (`SolvedStep`; brief M9-E2). G1 and P1, whose digests INV-022 stores, have no weld, contact or drag, so that brief moved neither.
+applied them: `ContactRecord`, `DragRecord`, `WeldRecord` hold each term's law, its map from v and its start rate from the last `evaluate`, read at the solved velocity (`SolvedStep`; brief M9-E2).
 Inputs: `set_generalized_forces(tau)`, `apply_body_wrench(body, torque, force)` world-aligned at the com.
 Also `constraint_errors(q)`, `body_states(q, v)`, `neutral_positions()`, `*_offset(b)`.
 Hooks write mutable `impulse_`/`error_`; single-threaded (ENG-023).
@@ -278,7 +278,7 @@ ropes' pulls; `turn` (segments that pull), `set_returned`; a run whose set has c
 share over `rope_energy_limit` (0.1) behind it or at hand; one in which none came back goes on, the adapter's `rope_record()` reports it (PHY-041);
 recorded reactions (rope.hpp "Force in the step"): `record_outputs(.., ForceReading::AsApplied)` takes each segment's
 force as the step applied it, T n + c n n^T (u_1 - u_0) + h S u_1, u_1 at the solved velocity before a Free root's carry
-(`SolvedStep`, one kinematics pass more a step, 0.8 % of G9's engine time), and the attachment's torque at the solved rate
+(`SolvedStep`, one kinematics pass more a step), and the attachment's torque at the solved rate
 (`SwingMap`: that rate and its Jacobian in D), so a free joint reads 0 and a hanger m (a - g), but for a Free load's step from rest (ENG-011); the held step and the
 second-order tier keep the start force (`AtStart`; the tier's contacts are its rows' impulse / h); payload weld, contact and drag as applied too (contact.hpp, drag.hpp); `RopeOutput::tension` is the end state's law;
 top attachment damping and friction (spherical joint torque, in D); `set_rope_rest_length(r, L)` (winch);

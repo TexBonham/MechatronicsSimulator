@@ -107,7 +107,7 @@ built.
 - Snatch peaks are underestimated at 1 ms when a segment's natural frequency times the step exceeds 0.2; the adapter records an approximation line when a rope crosses it.
 - Snatch flag (ruling 22, M3-E2 fix round): the flag keeps the rope's fundamental with the load, omega_s = sqrt(EA / (L M)); its text reads "first snatch peak about 15 percent low at the 0.2 threshold".
 
-## Amendment 2026-12-25 (brief M9-E3; proposed, for the owner)
+## Amendment 2026-12-25 (brief M9-E3; owner 2026-12-26, milestone 9 gate)
 
 - Snap rule: the rope lets go in the step whose applied force along a segment first exceeds `breaking_tension`, the
   force the step's joint reactions carry since brief M8-E1 (`rope.hpp`, Force in the step), instead of the law's tension

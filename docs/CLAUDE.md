@@ -2,12 +2,12 @@
 
 | Path | Holds |
 |---|---|
-| `Mechatronic Simulator — Architecture and Technology Recommendation.md` | Founding architecture doc; Decisions log rows 1-57; invariants; layout; Risks |
+| `Mechatronic Simulator — Architecture and Technology Recommendation.md` | Founding architecture doc; Decisions log rows 1-61; invariants; layout; Risks |
 | `Mechatronic Simulator — Requirements.md` | Gantry reference design, G1-G16, acceptance criteria, milestone plan |
 | `adr/` | Architecture decision records; index in `adr/README.md` |
 | `spec/` | One spec per module, numbered requirements (ADR 0008; written in phase 0b) |
 | `rulings/` | Planning rulings, the handoff records for ADRs |
-| `milestones.md` | Milestones 1-6, engine packages, MuJoCo retirement criteria and record (retired 2026-11-15), open values |
+| `milestones.md` | Milestones 1-9, engine packages, MuJoCo retirement criteria and record (retired 2026-11-15), open values |
 | `queue.md` | Dispatch queue and next brief |
 | `cost-log.md` | Session cost log; archive in `cost-log-archive.md` |
 | `briefs/` | Dispatch briefs of record, one folder per round (from round 3's integration wave) |
