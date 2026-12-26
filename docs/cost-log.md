@@ -80,3 +80,7 @@ type live in the root `CLAUDE.md` dispatch table once measured.
 | 2026-12-25 | M9-P5, after its re-check | inline | ~120K | f1914a3 |
 | 2026-12-25 | Second pass of the re-check of M9-P5 | Fable, resumed | 268K whole transcript, 10 calls | blocker and false pass closed; 15 machines followed to the end |
 | 2026-12-25 | Invariant audit of M9-P5 | invariant-auditor (Sonnet) | 82K, 14 calls | one major: 0.2 ms is refused beside a tick of 2 kHz or 400 Hz; fixed in d45f9a1 |
+| 2026-12-25 | Close sweep of the round's contracts | docs-indexer (Haiku) | 122K, 29 calls | local on `wip/12-close` |
+| 2026-12-25 | Gate: reference tier of round 12, read from CI | reference-validator (Sonnet) | 93K, 18 calls | no miss |
+| 2026-12-25 | Gate: the verdict confirmed | Fable (general-purpose, fresh) | 158K, 27 calls | pass with owner confirmations; the guide's early stop was wrong; `review-round12-gate-confirm.md` |
+| 2026-12-25 | Landings 5 and 6, the decision list corrected, the gate report | inline | ~100K | 3de6c14; `wip/12-land6` |
